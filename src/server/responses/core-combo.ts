@@ -26,7 +26,7 @@ import {
   isDeclaredReasoningEffort,
   resolveEffortAtOrBelow,
 } from "../../reasoning-effort";
-import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
+import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, earliestReopeningRefusal, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { recordAttemptRequestedEffort } from "../request-log";
 import { bindLinkTurnChild, failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
 import {
@@ -810,13 +810,18 @@ export async function executeComboResponses(
   }
   let jevDecision: JevDecision | undefined;
   let failedPinEffortDecision: JevDecision | undefined;
+  // Every target the key's scope closed, so a choice set or ladder that ends on them reports the earliest reopening.
+  const scopeRefusals: AdmissionModelDeniedError[] = [];
   if (combo.strategy === "jev" && !toolLoopPin) {
     // Live spend authority only: consent and the key's current scope.
     const spendAllowed = (scope: typeof admissionScope) => (target: (typeof combo.targets)[number]): boolean => {
       if (!maySpendOnTarget(target)) return false;
       if (!scope) return true;
       try {
-        return routeAllowedByScope(scope, routeConcreteModel(config, `${target.provider}/${target.model}`));
+        const route = routeConcreteModel(config, `${target.provider}/${target.model}`);
+        if (routeAllowedByScope(scope, route)) return true;
+        scopeRefusals.push(new AdmissionModelDeniedError(clientModelLabel, route, scope));
+        return false;
       } catch (error) {
         if (error instanceof ModelDeniedError) { denial.observe(error); }
         return false;
@@ -828,6 +833,7 @@ export async function executeComboResponses(
       target => targetEligible(target) && spendAllowed(decisionScope)(target), Date.now(), pick.cooldownReprobeTargets);
     const first = choices[0];
     if (!first) {
+      if (scopeRefusals.length > 0) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(earliestReopeningRefusal(scopeRefusals), logCtx));
       return comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
         targetEligible(target) && target.provider !== JEV_PROVIDER_ID && jevChoiceEfforts(config, target, false) !== undefined));
     }
@@ -1136,6 +1142,7 @@ export async function executeComboResponses(
     const scopeAllowed = targetRoute !== null && routeAllowedByScope(dispatchScope, targetRoute);
     if (targetRoute === null || !scopeAllowed || !maySpendOnTarget(pick.target, targetRoute)) {
       if (scopeAllowed && combo.quotaOnlyFallback) return comboMeteredConsentRefused();
+      if (!scopeAllowed && targetRoute !== null) scopeRefusals.push(new AdmissionModelDeniedError(clientModelLabel, targetRoute, dispatchScope));
       const skipped: ComboPick = pick;
       pick = combo.quotaOnlyFallback ? null : await pickWithWait({
         exclude: skipped.attempted,
@@ -1146,10 +1153,7 @@ export async function executeComboResponses(
       if (options.abortSignal?.aborted) return clientCancelledResponse();
       if (!pick) {
         // A scope refusal keeps the child's own 403; a consent refusal ends like any exhausted ladder.
-        if (!scopeAllowed && targetRoute !== null) {
-          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(
-            new AdmissionModelDeniedError(clientModelLabel, targetRoute), logCtx));
-        }
+        if (!scopeAllowed && targetRoute !== null) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(earliestReopeningRefusal(scopeRefusals), logCtx));
         // A member that was permitted and attempted owns the answer here: the policy refusal
         // belongs to a ladder with no permitted destination left, so lastFailure comes first.
         if (lastFailure) return exhaustedFailure();
@@ -1463,7 +1467,7 @@ export async function executeComboResponses(
         || !pinnedRouteStillResolves(liveConfig, targetKey(admittedTarget), pinnedRouteIdentity);
       const sendRefusal = (): Response | undefined => {
         if ((keyListedAtAdmission && !admittedKeyListed()) || !routeAllowedByScope(currentAdmissionScope(), targetRoute)) {
-          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, targetRoute), logCtx));
+          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, targetRoute, currentAdmissionScope()), logCtx));
         }
         if (pinnedSend && pinnedRouteChanged()) return toolLoopTargetUnavailableResponse();
         // The model lock also covers the model the bridge child settled on.

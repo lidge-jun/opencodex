@@ -86,7 +86,9 @@ export function handleHubUsageWindows(req: Request, config: OcxConfig, policy: R
   const admission = resolveDataPlaneAdmissionSecret(token, config, dedicated ? "dedicated" : "bearer", {
     linkIngress: policy.linkIngress?.allowedKeyIds,
   });
-  const scope = admission?.kind === "configured" ? resolveAdmissionModelScope(config, admission) : undefined;
+  // Budgets stay out: reading cached windows spends nothing, and only the configured lists decide
+  // which account the key may observe.
+  const scope = admission?.kind === "configured" ? resolveAdmissionModelScope(config, admission, { budgets: false }) : undefined;
   const [provider] = scope?.providers ?? [];
   if (!provider || scope?.providers.length !== 1 || scope.models.length !== 0 || scope.allOf) {
     return error("usage_windows_unauthorized", "A configured client key scoped to one provider and all its models is required", 401);

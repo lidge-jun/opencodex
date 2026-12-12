@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { loadManifest, renderIndex, runStructureChecks, writeGeneratedIndex, type Manifest } from "../../scripts/structure-ssot";
+import { loadManifest, readManifest, renderIndex, runStructureChecks, writeGeneratedIndex, type Manifest } from "../../scripts/structure-ssot";
 import { fixtureGitEnv } from "../helpers/git-fixture";
 import { repoRoot } from "../helpers/repo-root";
 
@@ -111,6 +111,14 @@ const fires = (root: string, needle: string): void => {
   expect(runStructureChecks(root).join("\n")).toContain(needle);
 };
 
+/** Move doc entries into tier files listed by docFiles, the layout this repository uses. */
+function useDocFiles(root: string, files: Record<string, Manifest["docs"]>): void {
+  const { docs: _inline, ...rest } = manifestOf(root);
+  for (const [file, docs] of Object.entries(files)) write(root, "structure/" + file, JSON.stringify(docs, null, 2) + "\n");
+  write(root, "structure/manifest.json", JSON.stringify({ ...rest, docFiles: Object.keys(files) }, null, 2) + "\n");
+  writeGeneratedIndex(root);
+}
+
 /**
  * The negative cases above run in a plain temp directory, where git has no index and the gate falls
  * back to the filesystem. That leaves the index branch — the one the module argues hardest for —
@@ -145,7 +153,7 @@ describe("structure/ SSOT", () => {
   test("a doc on disk that the manifest does not list", () => {
     const root = scaffold();
     write(root, "structure/orphan.md", "# Orphan\n");
-    fires(root, "structure/orphan.md is not listed in manifest.json");
+    fires(root, "structure/orphan.md is not listed in structure/manifest.json");
   });
 
   test("a manifest doc that is not on disk", () => {
@@ -513,7 +521,112 @@ describe("structure/ SSOT", () => {
 
   test("INDEX.md in this repository is the generated file", () => {
     const root = repoRoot();
-    expect(readFileSync(join(root, "structure/INDEX.md"), "utf8").replace(/\r\n/g, "\n")).toBe(renderIndex(manifestOf(root)));
+    const loaded = readManifest(root);
+    if ("error" in loaded) throw new Error(loaded.error);
+    expect(readFileSync(join(root, "structure/INDEX.md"), "utf8").replace(/\r\n/g, "\n")).toBe(renderIndex(loaded.manifest));
+  });
+
+  test("doc entries in a listed doc file count as manifest docs", () => {
+    const root = scaffold();
+    const { docs, ...rest } = manifestOf(root);
+    write(root, "structure/manifest/foundation.json", JSON.stringify(docs, null, 2) + "\n");
+    write(root, "structure/manifest.json", JSON.stringify({ ...rest, docFiles: ["manifest/foundation.json"] }, null, 2) + "\n");
+    expect(runStructureChecks(root)).toEqual([]);
+
+    write(root, "structure/second.md", "# Second\n");
+    fires(root, "structure/second.md is not listed in structure/manifest.json");
+  });
+
+  test("a doc file that is missing or malformed is named in the failure", () => {
+    const root = scaffold();
+    const { docs: _inline, ...rest } = manifestOf(root);
+    write(root, "structure/manifest.json", JSON.stringify({ ...rest, docFiles: ["manifest/ghost.json"] }, null, 2) + "\n");
+    fires(root, "docFiles lists structure/manifest/ghost.json but the file is missing");
+
+    write(root, "structure/manifest/ghost.json", JSON.stringify([{ path: "ghost.md", tier: 1 }]) + "\n");
+    fires(root, "manifest/ghost.json[0].title must be a string");
+
+    write(root, "structure/manifest/ghost.json", "{not json");
+    fires(root, "structure/manifest/ghost.json is not valid JSON");
+  });
+
+  test("docFiles names only JSON files directly under structure/manifest/", () => {
+    const { docs: _inline, ...rest } = manifestOf(scaffold());
+    for (const file of ["manifest.json", "../package.json", "manifest/nested/tier.json", "manifest/tier.md", "/etc/hosts"]) {
+      const loaded = loadManifest(JSON.stringify({ ...rest, docFiles: [file] }), () => "[]");
+      expect(loaded).toHaveProperty("error");
+      expect((loaded as { error: string }).error).toContain("docFiles[0] must name a .json file directly under structure/manifest/");
+    }
+  });
+
+  test("a directory named like a doc file is a manifest problem, not a crash", () => {
+    const root = scaffold();
+    const { docs: _inline, ...rest } = manifestOf(root);
+    mkdirSync(join(root, "structure/manifest/foundation.json"), { recursive: true });
+    write(root, "structure/manifest.json", JSON.stringify({ ...rest, docFiles: ["manifest/foundation.json"] }, null, 2) + "\n");
+    fires(root, "docFiles lists structure/manifest/foundation.json but the file is missing");
+  });
+
+  test("doc entries live inline or in doc files, never both", () => {
+    const root = scaffold();
+    const manifest = manifestOf(root);
+    write(root, "structure/manifest/foundation.json", JSON.stringify(manifest.docs, null, 2) + "\n");
+    write(root, "structure/manifest.json", JSON.stringify({ ...manifest, docFiles: ["manifest/foundation.json"] }, null, 2) + "\n");
+    fires(root, "docs and docFiles both hold doc entries");
+  });
+
+  test("each doc file holds one tier, and the files follow the tier order", () => {
+    const tiered = (): { root: string; overview: Manifest["docs"][number]; second: Manifest["docs"][number] } => {
+      const root = scaffold();
+      const manifest = manifestOf(root);
+      manifest.tiers.push({ id: 2, name: "Second", purpose: "second tier" });
+      saveManifest(root, manifest);
+      write(root, "structure/second.md", "# Second\n");
+      const second = { path: "second.md", tier: 2, title: "Second", scope: "s", documents: [] };
+      return { root, overview: manifest.docs[0]!, second };
+    };
+
+    const ordered = tiered();
+    useDocFiles(ordered.root, { "manifest/foundation.json": [ordered.overview], "manifest/second.json": [ordered.second] });
+    expect(runStructureChecks(ordered.root)).toEqual([]);
+
+    const mixed = tiered();
+    useDocFiles(mixed.root, { "manifest/foundation.json": [mixed.overview, mixed.second] });
+    fires(mixed.root, "structure/manifest/foundation.json holds tiers 1, 2; a doc file holds one tier");
+
+    const reversed = tiered();
+    useDocFiles(reversed.root, { "manifest/second.json": [reversed.second], "manifest/foundation.json": [reversed.overview] });
+    fires(reversed.root, "structure/manifest/foundation.json holds tier 1, which does not come after the tier of the doc file listed before it");
+  });
+
+  test("a doc file that docFiles does not list is reported", () => {
+    const root = scaffold();
+    useDocFiles(root, { "manifest/foundation.json": manifestOf(root).docs });
+    expect(runStructureChecks(root)).toEqual([]);
+    write(root, "structure/manifest/stray.json", "[]\n");
+    fires(root, "structure/manifest/stray.json is not listed in docFiles");
+  });
+
+  test("a missing or duplicated doc is reported against the doc file holding its entry", () => {
+    const missing = scaffold();
+    const overview = manifestOf(missing).docs[0]!;
+    useDocFiles(missing, {
+      "manifest/foundation.json": [overview, { path: "ghost.md", tier: 1, title: "Ghost", scope: "s", documents: [] }],
+    });
+    fires(missing, "structure/manifest/foundation.json lists structure/ghost.md but the file is missing");
+
+    const duplicated = scaffold();
+    const manifest = manifestOf(duplicated);
+    manifest.tiers.push({ id: 2, name: "Second", purpose: "second tier" });
+    saveManifest(duplicated, manifest);
+    useDocFiles(duplicated, {
+      "manifest/foundation.json": [manifest.docs[0]!],
+      "manifest/second.json": [{ ...manifest.docs[0]!, tier: 2 }],
+    });
+    fires(
+      duplicated,
+      "structure/overview.md is listed twice: first in structure/manifest/foundation.json, again in structure/manifest/second.json",
+    );
   });
 
   test("a tracked tree is judged by the index: a case variant is named, not silently accepted", () => {
@@ -536,6 +649,18 @@ describe("structure/ SSOT", () => {
     // overview.md is staged so the reference is read; scratch.ts deliberately is not.
     expect(Bun.spawnSync(["git", "add", "structure/overview.md"], { cwd: root, env: fixtureGitEnv() }).exitCode).toBe(0);
     fires(root, "names src/alpha/scratch.ts, which this tree does not have");
+  });
+
+  test("a tracked tree rejects a docFiles tier file until it is staged", () => {
+    const root = gitScaffold();
+    const { docs, ...rest } = manifestOf(root);
+    write(root, "structure/manifest/foundation.json", JSON.stringify(docs, null, 2) + "\n");
+    write(root, "structure/manifest.json", JSON.stringify({ ...rest, docFiles: ["manifest/foundation.json"] }, null, 2) + "\n");
+    // The main manifest is staged and the tier file is not: a clean checkout would not have it.
+    expect(Bun.spawnSync(["git", "add", "structure/manifest.json"], { cwd: root, env: fixtureGitEnv() }).exitCode).toBe(0);
+    fires(root, "lists structure/manifest/foundation.json in docFiles, but git does not track it");
+    stage(root);
+    expect(runStructureChecks(root)).toEqual([]);
   });
 
   test("a record shown inside a fenced example is not a second owner", () => {

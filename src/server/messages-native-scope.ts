@@ -2,7 +2,7 @@ import { ADVISOR_SERVER_TOOL_NAME, planAnthropicServerTools } from "../adapters/
 import type { OcxProviderConfig } from "../types";
 import { clientFacingModelLabel } from "../lib/error-destination";
 import {
-  AdmissionModelDeniedError, routeAllowedByScope, UNNAMED_DESTINATION_MODEL, type AdmissionModelScope,
+  AdmissionModelDeniedError, destinationAllowedByScope, type AdmissionModelScope,
 } from "./admission-model-scope";
 
 type Rec = Record<string, unknown>;
@@ -21,7 +21,8 @@ export function nativeMessagesToolScopeDenial(
     const denial = nativeMessagesToolScopeDenial(part, providerName, requestedModel, body);
     if (denial) return denial;
   }
-  if (scope.models.length === 0) return undefined;
+  // Without a model list or an exhausted budget, no Advisor model can fall outside this scope.
+  if (scope.models.length === 0 && !scope.excluded?.length) return undefined;
   const definitions = new Map<string, Rec[]>();
   const withdrawn = new Set<string>();
   const anonymous: Rec[] = [];
@@ -60,8 +61,8 @@ export function nativeMessagesToolScopeDenial(
   for (const tool of active) {
     if (!isAdvisor(tool)) continue;
     const modelId = typeof tool.model === "string" && tool.model.trim() ? tool.model : undefined;
-    if (modelId === undefined || !routeAllowedByScope(scope, { providerName, modelId })) {
-      return new AdmissionModelDeniedError(clientFacingModelLabel(requestedModel), { providerName, modelId: modelId ?? UNNAMED_DESTINATION_MODEL });
+    if (!destinationAllowedByScope(scope, { providerName, modelId })) {
+      return new AdmissionModelDeniedError(clientFacingModelLabel(requestedModel), { providerName, modelId }, scope);
     }
   }
   return undefined;

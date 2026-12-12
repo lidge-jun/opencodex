@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -167,6 +168,7 @@ export const zh: Record<TKey, string> = {
   ...remoteLinkDiagnosticsCopy("zh"),
   ...remoteLinkChildCopy("zh"),
   ...gatewayClientsCopy("zh"),
+  ...apiKeyPoliciesCopy("zh"),
   ...connectionsCopy("zh"),
   ...modelsV2Copy("zh"),
   ...modelsOverallCopy("zh"),
@@ -2924,10 +2926,7 @@ export const zh: Record<TKey, string> = {
   "api.rotation.failed": "轮换操作未完成。请刷新后重试。",
   "api.rotation.startFailed": "无法开始密钥轮换。",
   "api.key.copyFailed": "无法复制密钥。关闭此面板前请手动选中并复制。",
-  "api.attribution.title": "按密钥统计的用量",
   "api.attribution.requests7d": "最近 7 天请求数",
-  "api.attribution.totalRequests": "已归属请求总数",
-  "api.attribution.totalRequestsAvailable": "可用历史中的请求",
   "api.attribution.sinceAvailable": "可用归属记录起始时间",
   "api.attribution.lastUsed": "最近使用",
   "api.attribution.since": "统计起始",

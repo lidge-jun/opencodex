@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -169,6 +170,7 @@ export const en = {
   ...remoteLinkDiagnosticsCopy("en"),
   ...remoteLinkChildCopy("en"),
   ...gatewayClientsCopy("en"),
+  ...apiKeyPoliciesCopy("en"),
   ...connectionsCopy("en"),
   ...modelsV2Copy("en"),
   ...modelsOverallCopy("en"),
@@ -3649,10 +3651,7 @@ export const en = {
   "api.rotation.failed": "The rotation action did not complete. Refresh before retrying.",
   "api.rotation.startFailed": "Could not start key rotation.",
   "api.key.copyFailed": "Could not copy the key. Select it and copy it manually before dismissing this panel.",
-  "api.attribution.title": "Attributed usage",
   "api.attribution.requests7d": "Requests, last 7 days",
-  "api.attribution.totalRequests": "Total attributed requests",
-  "api.attribution.totalRequestsAvailable": "Requests in available history",
   "api.attribution.sinceAvailable": "Available attribution since",
   "api.attribution.lastUsed": "Last used",
   "api.attribution.since": "Attribution available since",

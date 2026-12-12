@@ -123,6 +123,8 @@ export interface PersistedUsageAttempt {
   /** Absent on historic attempts and routes whose subscription attribution is unknown. */
   credentialSource?: UsageCredentialSource;
   model: string;
+  /** The OpenAI virtual model (a Pro selector) a combo child chose, when `model` is its wire id. */
+  selectedModel?: string;
   adapter: string;
   status: number;
   durationMs: number;
@@ -787,6 +789,9 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
       ? { credentialSource: attempt.credentialSource }
       : {}),
     model: attempt.model,
+    ...(typeof attempt.selectedModel === "string" && attempt.selectedModel
+      ? { selectedModel: capMetadataString(attempt.selectedModel) }
+      : {}),
     adapter: attempt.adapter,
     status: attempt.status,
     durationMs: attempt.durationMs,

@@ -19,13 +19,18 @@
  * `config.json` can hold, and each lands in a different branch.
  */
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   localAdmissionToken,
   localInferenceDestination,
   localLoopbackInferencePorts,
   localManagementOrigin,
+  selfFetchAdmissionToken,
 } from "../../src/lib/local-destinations";
 import type { OcxConfig } from "../../src/types";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const TAILNET = "100.76.170.81";
 const PUBLIC_PORT = 10_100;
@@ -250,6 +255,31 @@ describe("localAdmissionToken", () => {
       OPENCODEX_ADMIN_AUTH_TOKEN: `ocx_admin_${"t".repeat(43)}`,
       OCX_API_TOKEN_FILE: "/nonexistent/ocx-token",
     })).toBeUndefined();
+  });
+});
+
+describe("selfFetchAdmissionToken", () => {
+  test("a token file holding a disabled key's secret yields to the next credential; an unmatched one keeps its place", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ocx-self-fetch-token-"));
+    try {
+      const file = join(dir, "token");
+      const config = {
+        apiKeys: [
+          { id: "off", name: "off", key: "ocx_data_disabledsecret", createdAt: "2026-01-01T00:00:00Z", disabled: true },
+          { id: "on", name: "on", key: "ocx_data_activesecret", createdAt: "2026-01-01T00:00:00Z" },
+        ],
+      } as Partial<OcxConfig> as OcxConfig;
+      const keyed = { requiresAdmissionToken: true };
+      writeFileSync(file, "ocx_data_disabledsecret\n", { mode: 0o600 });
+      expect(selfFetchAdmissionToken(config, keyed, { OCX_API_TOKEN_FILE: file })).toBe("ocx_data_activesecret");
+      writeFileSync(file, "ocx_data_servicetoken\n", { mode: 0o600 });
+      expect(selfFetchAdmissionToken(config, keyed, { OCX_API_TOKEN_FILE: file })).toBe("ocx_data_servicetoken");
+      // The environment token is environment authority, honoured before any key's status.
+      const onlyDisabled = { apiKeys: [config.apiKeys![0]!] } as Partial<OcxConfig> as OcxConfig;
+      expect(selfFetchAdmissionToken(onlyDisabled, keyed, { OPENCODEX_API_AUTH_TOKEN: "ocx_data_disabledsecret" })).toBe("ocx_data_disabledsecret");
+    } finally {
+      removeTreeWithRetry(dir);
+    }
   });
 });
 

@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -168,6 +169,7 @@ export const de: Record<TKey, string> = {
   ...remoteLinkDiagnosticsCopy("de"),
   ...remoteLinkChildCopy("de"),
   ...gatewayClientsCopy("de"),
+  ...apiKeyPoliciesCopy("de"),
   ...connectionsCopy("de"),
   ...modelsV2Copy("de"),
   ...modelsOverallCopy("de"),
@@ -2904,10 +2906,7 @@ export const de: Record<TKey, string> = {
   "api.rotation.failed": "Die Rotationsaktion wurde nicht abgeschlossen. Vor einem neuen Versuch aktualisieren.",
   "api.rotation.startFailed": "Schlüsselrotation konnte nicht gestartet werden.",
   "api.key.copyFailed": "Schlüssel konnte nicht kopiert werden. Vor dem Schließen dieses Panels manuell markieren und kopieren.",
-  "api.attribution.title": "Zugeordnete Nutzung",
   "api.attribution.requests7d": "Anfragen, letzte 7 Tage",
-  "api.attribution.totalRequests": "Zugeordnete Anfragen gesamt",
-  "api.attribution.totalRequestsAvailable": "Anfragen im verfügbaren Verlauf",
   "api.attribution.sinceAvailable": "Verfügbare Zuordnung seit",
   "api.attribution.lastUsed": "Zuletzt verwendet",
   "api.attribution.since": "Zuordnung verfügbar seit",

@@ -1,0 +1,558 @@
+/**
+ * API-key budget runtime: records consumption, reports budget status, and turns exhausted
+ * budgets into scope exclusions.
+ *
+ * The store is opened lazily. A process whose config carries no budget, and whose home never had
+ * one, opens nothing: recording checks for the file once and then stops looking. The first key
+ * that gets a budget creates the store and imports the history `usage.jsonl` still holds.
+ * See structure/api-key-policies.md.
+ */
+import { join } from "node:path";
+import { getConfigDir } from "../../config/paths";
+import { resolveOpenAiVirtualModel, type OpenAiVirtualModelResolution } from "../../providers/openai-virtual-models";
+import type { OcxApiKeyBudget, OcxApiKeyEntry, OcxConfig } from "../../types";
+import { scanUsageLedgerCooperatively } from "../../usage/ledger-scanner";
+import { currentUsageLogRevision, usageLogIdentityKey, type PersistedUsageEntry } from "../../usage/log";
+import { computeEntryCost } from "../../usage/summary";
+import { usageDisplayTotalTokens } from "../../usage/totals";
+import {
+  budgetCoversDestination, budgetModelKey, budgetPeriodBounds, budgetProviderKey, sameBudgetProvider, utcDayKey, type BudgetExclusion,
+} from "./policy";
+import {
+  API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageAlias, type KeyUsageBucket,
+  type KeyUsageIncrement, type KeyUsageTotals,
+} from "./store";
+
+/** A budget with its consumption over the current period. */
+export interface ApiKeyBudgetStatus extends OcxApiKeyBudget {
+  /** In the budget's own unit: dollars, tokens or requests. */
+  used: number;
+  /** Requests with usage but no known price; counted as zero dollars. */
+  unpricedRequests: number;
+  periodStart: string | null;
+  resetsAt: string | null;
+  exhausted: boolean;
+  /** Storage could not be read. The budget is enforced as exhausted until it can. */
+  unavailable?: true;
+}
+
+const STATUS_CACHE_TTL_MS = 60_000;
+const UNAVAILABLE_RETRY_MS = 5_000;
+const IMPORT_BATCH_SIZE = 500;
+/** Wait before a history import that met a locked database starts over. */
+const IMPORT_RETRY_MS = 1_000;
+
+interface StoreSlot {
+  home: string;
+  store: ApiKeyBudgetStore | null;
+  /** When opening failed; a later open is retried only after UNAVAILABLE_RETRY_MS. */
+  failedAt?: number;
+}
+
+let slot: StoreSlot | null = null;
+let importRun: Promise<void> | null = null;
+/**
+ * Consumption and migration aliases a failed write could not record, the consumption merged per
+ * bucket. They are written before anything newer, and until they are, the budgets of the keys they
+ * belong to read as unavailable. Each write is one transaction, so a failed attempt wrote nothing
+ * and retrying it counts nothing twice. They do not survive a restart.
+ */
+const unwritten = new Map<string, KeyUsageIncrement>();
+const unwrittenAliases: KeyUsageAlias[] = [];
+/**
+ * The request ids of the rows whose consumption is held. A store created while they are held records
+ * them as `import_skip`, and its history import leaves those rows out: the held consumption counts
+ * them, whether their ledger append succeeded or not, and wherever ledger retention moved them.
+ */
+const heldRequestIds = new Set<string>();
+/** Per key: its statuses, and the aliases they were read with so recorded rows can be folded in. */
+const statusCache = new Map<string, {
+  signature: string;
+  validUntil: number;
+  statuses: ApiKeyBudgetStatus[];
+  aliases: readonly KeyUsageAlias[];
+}>();
+
+/**
+ * The store for the current home. With `create`, a missing store is created and its history import
+ * starts. Without it, a missing store answers null, and that answer is remembered for the home.
+ * A store that exists but failed to open is retried after UNAVAILABLE_RETRY_MS either way, so
+ * recording resumes once it can be read.
+ */
+function currentStore(create: boolean): ApiKeyBudgetStore | null {
+  const home = getConfigDir();
+  if (slot && slot.home !== home) resetApiKeyBudgetRuntime();
+  if (slot?.store) return slot.store;
+  if (slot && slot.failedAt === undefined && !create) return null;
+  if (slot?.failedAt !== undefined && Date.now() - slot.failedAt < UNAVAILABLE_RETRY_MS) return null;
+  const path = join(home, API_KEY_BUDGETS_DB_FILENAME);
+  try {
+    const store = ApiKeyBudgetStore.open(home, path, { create });
+    slot = { home, store };
+    if (!store) return null;
+    const state = store.getMeta("import_state") as BudgetImportState | undefined;
+    if (state === undefined) {
+      // Captured in the same synchronous turn that created the store. Every row before this
+      // offset is imported; every row after it reaches `recordApiKeyUsage`. Nothing is counted twice.
+      const revision = currentUsageLogRevision();
+      store.setMeta({
+        import_state: "pending",
+        import_offset: String(revision?.size ?? 0),
+        import_identity: usageLogIdentityKey(revision),
+        // Rows whose consumption is held are counted when it is written, never by the import.
+        import_skip: JSON.stringify([...heldRequestIds]),
+      });
+      startImport(store);
+    } else if (state === "pending") {
+      // An import a previous process did not finish starts over from its staging table.
+      startImport(store);
+    }
+    return store;
+  } catch {
+    slot = { home, store: null, failedAt: Date.now() };
+    return null;
+  }
+}
+
+function startImport(store: ApiKeyBudgetStore): void {
+  const run = (async () => {
+    // A locked database (another writer holding it) is transient: the import starts over from the
+    // same boundary once it is free, instead of giving up on history it can still read.
+    for (;;) {
+      try {
+        return await importHistory(store);
+      } catch (error) {
+        if (!isSqliteBusy(error) || slot?.store !== store) throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, IMPORT_RETRY_MS));
+    }
+  })().catch(() => {
+    try {
+      store.clearImport();
+      store.setMeta({ import_state: "incomplete" });
+    } catch { /* the store itself is unavailable; statuses report it */ }
+  }).finally(() => {
+    if (importRun === run) importRun = null;
+    statusCache.clear();
+  });
+  importRun = run;
+}
+
+function isSqliteBusy(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && (code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED"));
+}
+
+/** The request ids a store's history import leaves out, as its creation recorded them. */
+function importSkip(recorded: string | undefined): Set<string> {
+  try {
+    const ids: unknown = JSON.parse(recorded ?? "[]");
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** One attempt at the history import, from an empty staging table to its commit. */
+async function importHistory(store: ApiKeyBudgetStore): Promise<void> {
+  store.clearImport();
+  const offset = Number(store.getMeta("import_offset") ?? "0");
+  if (!Number.isSafeInteger(offset) || offset <= 0) {
+    store.commitImport();
+    return;
+  }
+  let pending: KeyUsageIncrement[] = [];
+  let skippedBeforeOffset = false;
+  const skip = importSkip(store.getMeta("import_skip"));
+  const flush = () => {
+    store.add(pending, "import_days");
+    pending = [];
+  };
+  const scan = await scanUsageLedgerCooperatively({
+    onEntry: (entry, rowStartBytes) => {
+      if (rowStartBytes >= offset || skip.has(entry.requestId)) return;
+      pending.push(...usageIncrements(entry));
+      if (pending.length >= IMPORT_BATCH_SIZE) flush();
+    },
+    onSkippedRow: rowStartBytes => {
+      if (rowStartBytes < offset) skippedBeforeOffset = true;
+    },
+  });
+  flush();
+  if (slot?.store !== store) return;
+  // A compacted or replaced ledger shifted its offsets: the rows below the recorded offset are no
+  // longer the rows that predate the store, so the import cannot be trusted.
+  if (usageLogIdentityKey(scan.revision) !== store.getMeta("import_identity")) {
+    store.clearImport();
+    store.setMeta({ import_state: "incomplete" });
+    return;
+  }
+  // A row the scan could not read before the offset is missing from the history for good: keep
+  // what was read, but say the history is incomplete.
+  store.commitImport(skippedBeforeOffset ? "incomplete" : "complete");
+}
+
+/**
+ * The bucket increments one finalized usage row contributes. A combo row is split per attempt so
+ * each model's budget sees its own tokens and cost; the request itself counts on the attempt that
+ * answered, and only when it succeeded.
+ * An OpenAI virtual model (a Pro selector) is sent as its wire model, and its attempts record that
+ * wire model. Budgets name the selector the client chose, so an attempt that sent the row's own
+ * selector counts under the selector, and only there.
+ */
+export function usageIncrements(entry: PersistedUsageEntry): KeyUsageIncrement[] {
+  if (entry.admissionKind !== "configured" || !entry.apiKeyId) return [];
+  const timestamp = entry.timestamp;
+  if (typeof timestamp !== "number" || !Number.isFinite(timestamp) || Number.isNaN(new Date(timestamp).getTime())) return [];
+  const keyId = entry.apiKeyId;
+  const day = utcDayKey(timestamp);
+  const cost = computeEntryCost(entry);
+  const succeeded = entry.status < 400 ? 1 : 0;
+  const attempts = entry.attempts ?? [];
+  const virtualModel = rowVirtualModel(entry);
+  const parts = attempts.length > 0
+    ? attempts.map((attempt, index) => ({
+      provider: attempt.provider,
+      // A combo child records the selector it chose on its attempt; a direct row names it on the row.
+      model: attempt.selectedModel
+        ?? (virtualModel && attempt.provider === entry.provider && attempt.model === virtualModel.wireModelId
+          ? virtualModel.selectedModelId
+          : attempt.model),
+      tokens: usageDisplayTotalTokens(attempt.usage, attempt.totalTokens) ?? 0,
+      costUsd: cost.attemptEstimates?.[index]?.cost.total,
+      hasUsage: attempt.usage !== undefined,
+      requests: index === attempts.length - 1 ? succeeded : 0,
+    }))
+    : [{
+      provider: entry.provider,
+      model: rowModelId(entry),
+      tokens: usageDisplayTotalTokens(entry.usage, entry.totalTokens) ?? 0,
+      costUsd: cost.estimate?.cost.total,
+      hasUsage: entry.usage !== undefined,
+      requests: succeeded,
+    }];
+  return parts.map(part => ({
+    keyId,
+    day,
+    provider: budgetProviderKey(part.provider),
+    model: budgetModelKey(part.model),
+    requests: part.requests,
+    tokens: Number.isFinite(part.tokens) ? Math.max(0, Math.round(part.tokens)) : 0,
+    costMicroUsd: part.costUsd !== undefined && Number.isFinite(part.costUsd) ? Math.max(0, Math.round(part.costUsd * 1e6)) : 0,
+    unpricedRequests: part.costUsd === undefined && part.hasUsage ? 1 : 0,
+  }));
+}
+
+/** The virtual model a row selected, when its model is one. A combo row names the combo instead. */
+/**
+ * The row's model without a `<row provider>/` prefix. A row without attempts (standalone search)
+ * can record the selector the client sent, `devin/swe-2`; admission judged the routed `swe-2`, so
+ * that is what a bare model budget has to see. A model id that only contains a slash is left as is.
+ */
+function rowModelId(entry: PersistedUsageEntry): string {
+  const prefix = entry.provider + "/";
+  return entry.model.startsWith(prefix) ? entry.model.slice(prefix.length) : entry.model;
+}
+
+function rowVirtualModel(entry: PersistedUsageEntry): OpenAiVirtualModelResolution | undefined {
+  try {
+    return resolveOpenAiVirtualModel(entry.provider, rowModelId(entry));
+  } catch {
+    // An invalid registry definition is refused at routing; the row keeps its recorded models.
+    return undefined;
+  }
+}
+
+/**
+ * Record one finalized usage row. Called by `persistUsageRow` (src/server/request-log-usage-row.ts)
+ * before the row is appended to usage.jsonl, so consumption counts even when the append fails.
+ * Never throws: budget accounting must not fail the request it accounts for, nor skip the append.
+ * A write that fails is held and retried, and the key's budgets fail closed until it lands.
+ */
+export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
+  if (entry.admissionKind !== "configured" || !entry.apiKeyId) return;
+  const store = currentStore(false);
+  // No store in this home: nothing records until a budget creates one.
+  if (!store && slot?.failedAt === undefined) return;
+  let increments: KeyUsageIncrement[] = [];
+  try {
+    increments = usageIncrements(entry);
+    if (!store || !writeUnwritten(store)) throw new Error("api-key budget storage unavailable");
+    store.add(increments);
+  } catch {
+    // An open store recorded its import boundary already; only a store yet to be opened needs ids.
+    holdUnwritten(store ? undefined : entry.requestId, increments);
+    statusCache.delete(entry.apiKeyId);
+    return;
+  }
+  try {
+    addToCachedStatuses(entry.apiKeyId, increments);
+  } catch {
+    statusCache.delete(entry.apiKeyId);
+  }
+}
+
+function holdUnwritten(requestId: string | undefined, increments: readonly KeyUsageIncrement[]): void {
+  if (requestId !== undefined && increments.length > 0) heldRequestIds.add(requestId);
+  for (const increment of increments) {
+    const bucket = [increment.keyId, increment.day, increment.provider, increment.model].join("\u0000");
+    const held = unwritten.get(bucket);
+    unwritten.set(bucket, held ? {
+      ...held,
+      requests: held.requests + increment.requests,
+      tokens: held.tokens + increment.tokens,
+      costMicroUsd: held.costMicroUsd + increment.costMicroUsd,
+      unpricedRequests: held.unpricedRequests + increment.unpricedRequests,
+    } : { ...increment });
+  }
+}
+
+/** Write the held aliases, then the held consumption. Returns whether nothing is left. */
+function writeUnwritten(store: ApiKeyBudgetStore | null): boolean {
+  if (unwritten.size === 0 && unwrittenAliases.length === 0) return true;
+  if (!store) return false;
+  try {
+    if (unwrittenAliases.length > 0) {
+      store.addAliases(unwrittenAliases);
+      unwrittenAliases.length = 0;
+    }
+    store.add([...unwritten.values()]);
+  } catch {
+    return false;
+  }
+  unwritten.clear();
+  heldRequestIds.clear();
+  return true;
+}
+
+/** Whether a key has consumption or aliases still waiting to be written. */
+function hasUnwritten(keyId: string): boolean {
+  return unwrittenAliases.some(alias => alias.keyId === keyId)
+    || [...unwritten.values()].some(increment => increment.keyId === keyId);
+}
+
+/**
+ * Every identity a bucket recorded under `provider` and `model` counts as through these aliases,
+ * its own first. An alias applies to an identity its `from` fields match, an absent field matching
+ * any value, and replaces the fields its `to` names. Aliases therefore chain, so a provider renamed
+ * and then a model renamed on the new provider reach the identity both name. An identity already
+ * reached is not added again, which also ends a cycle.
+ */
+function aliasedIdentities(aliases: readonly KeyUsageAlias[], provider: string, model: string): Array<{ provider: string; model: string }> {
+  const identities = [{ provider, model }];
+  for (let index = 0; index < identities.length; index++) {
+    const identity = identities[index]!;
+    for (const alias of aliases) {
+      if (alias.from.provider !== undefined && !sameBudgetProvider(alias.from.provider, identity.provider)) continue;
+      if (alias.from.model !== undefined && alias.from.model !== identity.model) continue;
+      const next = { provider: alias.to.provider ?? identity.provider, model: alias.to.model ?? identity.model };
+      if (identities.some(known => sameBudgetProvider(known.provider, next.provider) && known.model === next.model)) continue;
+      identities.push(next);
+    }
+  }
+  return identities;
+}
+
+/**
+ * Whether a budget covers consumption recorded under `provider` and `model`, or an identity that
+ * the budget's own aliases among the key's `aliases` map it to. Fresh statuses and the cached
+ * update both decide through here, so they agree.
+ */
+function budgetCountsBucket(budget: OcxApiKeyBudget, aliases: readonly KeyUsageAlias[], provider: string, model: string): boolean {
+  const budgetAliases = aliases.filter(alias => alias.budgetId === budget.id);
+  return aliasedIdentities(budgetAliases, provider, model)
+    .some(identity => budgetCoversDestination(budget, identity.provider, identity.model));
+}
+
+/**
+ * Fold increments just written into a key's cached statuses, so a busy key's next admission does
+ * not read the store again. Matches what a fresh read would now return.
+ */
+function addToCachedStatuses(keyId: string, increments: readonly KeyUsageIncrement[]): void {
+  const cached = statusCache.get(keyId);
+  if (!cached) return;
+  // Statuses cached while the store was unreadable hold no consumption to add to.
+  if (cached.statuses.some(status => status.unavailable)) {
+    statusCache.delete(keyId);
+    return;
+  }
+  cached.statuses = cached.statuses.map(status => {
+    const sinceDay = status.periodStart === null ? "" : utcDayKey(Date.parse(status.periodStart));
+    let { used, unpricedRequests } = status;
+    for (const increment of increments) {
+      if (increment.day < sinceDay) continue;
+      if (!budgetCountsBucket(status, cached.aliases, increment.provider, increment.model)) continue;
+      // Dollars are summed in micro-dollars, as the store does, so the cached value equals a fresh read.
+      used = status.metric === "usd" ? (Math.round(used * 1e6) + increment.costMicroUsd) / 1e6
+        : used + (status.metric === "tokens" ? increment.tokens : increment.requests);
+      unpricedRequests += increment.unpricedRequests;
+    }
+    return { ...status, used, unpricedRequests, exhausted: used >= status.limit };
+  });
+}
+
+function isoOrNull(value: number | null): string | null {
+  return value === null ? null : new Date(value).toISOString();
+}
+
+/**
+ * Every budget of a key with its consumption over the current period. Creates the store if needed.
+ * The key's buckets are read once per distinct period start, grouped by provider and model, and
+ * each budget sums the groups it counts.
+ */
+export function apiKeyBudgetStatuses(
+  entry: Pick<OcxApiKeyEntry, "id" | "budgets">,
+  now = Date.now(),
+): ApiKeyBudgetStatus[] {
+  const budgets = entry.budgets ?? [];
+  if (budgets.length === 0) return [];
+  const signature = JSON.stringify(budgets);
+  const cached = statusCache.get(entry.id);
+  if (cached && cached.signature === signature && now < cached.validUntil) return cached.statuses;
+  const store = currentStore(true);
+  // Consumption or aliases still held after a failed write are missing from the store, so this
+  // key's budgets cannot be read until they are written.
+  const unrecorded = !writeUnwritten(store) && hasUnwritten(entry.id);
+  let unavailable = store === null || unrecorded;
+  let aliases: readonly KeyUsageAlias[] | undefined;
+  const bucketsBySinceDay = new Map<string | null, readonly KeyUsageBucket[]>();
+  const statuses = budgets.map((budget): ApiKeyBudgetStatus => {
+    const bounds = budgetPeriodBounds(budget.period, now);
+    const base = { ...budget, periodStart: isoOrNull(bounds.start), resetsAt: isoOrNull(bounds.resetsAt) };
+    try {
+      if (!store || unrecorded) throw new Error("api-key budget storage unavailable");
+      const keyAliases = aliases ??= store.aliases(entry.id);
+      const sinceDay = bounds.start === null ? null : utcDayKey(bounds.start);
+      let buckets = bucketsBySinceDay.get(sinceDay);
+      if (!buckets) {
+        buckets = store.buckets(entry.id, sinceDay);
+        bucketsBySinceDay.set(sinceDay, buckets);
+      }
+      const counted = buckets.filter(bucket => budgetCountsBucket(budget, keyAliases, bucket.provider, bucket.model));
+      const sum = (field: keyof KeyUsageTotals) => counted.reduce((total, bucket) => total + bucket[field], 0);
+      const used = budget.metric === "usd" ? sum("costMicroUsd") / 1e6
+        : sum(budget.metric === "tokens" ? "tokens" : "requests");
+      return { ...base, used, unpricedRequests: sum("unpricedRequests"), exhausted: used >= budget.limit };
+    } catch {
+      unavailable = true;
+      return { ...base, used: 0, unpricedRequests: 0, exhausted: true, unavailable: true };
+    }
+  });
+  const nextReset = Math.min(...statuses.map(status => status.resetsAt === null ? Infinity : Date.parse(status.resetsAt)));
+  const ttl = unavailable ? UNAVAILABLE_RETRY_MS : STATUS_CACHE_TTL_MS;
+  statusCache.set(entry.id, { signature, validUntil: Math.min(now + ttl, nextReset), statuses, aliases: aliases ?? [] });
+  return statuses;
+}
+
+/** Destinations this key's exhausted budgets close, or undefined when nothing is closed. */
+export function apiKeyBudgetExclusions(
+  entry: Pick<OcxApiKeyEntry, "id" | "budgets">,
+  now = Date.now(),
+): readonly BudgetExclusion[] | undefined {
+  if (!entry.budgets?.length) return undefined;
+  const exhausted = apiKeyBudgetStatuses(entry, now).filter(status => status.exhausted);
+  if (exhausted.length === 0) return undefined;
+  return exhausted.map(status => ({
+    budgetId: status.id,
+    ...(status.provider !== undefined ? { provider: budgetProviderKey(status.provider) } : {}),
+    ...(status.model !== undefined ? { model: budgetModelKey(status.model) } : {}),
+    resetsAt: status.resetsAt === null ? null : Date.parse(status.resetsAt),
+  }));
+}
+
+/**
+ * The aliases that keep one re-pointed budget's consumption. A changed provider, or a changed
+ * `provider/` prefix of its model, aliases the key's buckets on the old provider. A changed model
+ * id aliases the key's buckets of the old id, on the budget's provider when it names one.
+ */
+function budgetUsageAliases(keyId: string, before: OcxApiKeyBudget, after: OcxApiKeyBudget): KeyUsageAlias[] {
+  const aliases: KeyUsageAlias[] = [];
+  const budgetId = after.id;
+  const aliasProvider = (from: string, to: string) => {
+    if (!sameBudgetProvider(from, to)) aliases.push({ keyId, budgetId, from: { provider: from }, to: { provider: to } });
+  };
+  if (before.provider !== undefined && after.provider !== undefined) {
+    aliasProvider(budgetProviderKey(before.provider), budgetProviderKey(after.provider));
+  }
+  if (before.model === undefined || after.model === undefined) return aliases;
+  const from = budgetModelKey(before.model);
+  const to = budgetModelKey(after.model);
+  if (from === to) return aliases;
+  const fromSlash = from.indexOf("/");
+  const toSlash = to.indexOf("/");
+  if (fromSlash > 0 && toSlash > 0) {
+    const provider = to.slice(0, toSlash);
+    aliasProvider(from.slice(0, fromSlash), provider);
+    const fromId = from.slice(fromSlash + 1);
+    const toId = to.slice(toSlash + 1);
+    if (fromId !== toId) aliases.push({ keyId, budgetId, from: { provider, model: fromId }, to: { model: toId } });
+    return aliases;
+  }
+  const provider = after.provider === undefined ? {} : { provider: budgetProviderKey(after.provider) };
+  aliases.push({ keyId, budgetId, from: { ...provider, model: from }, to: { model: to } });
+  return aliases;
+}
+
+/**
+ * Carry recorded consumption across a migration that re-pointed budgets (a provider-id migration
+ * through `rewriteProviderReferences`, a registry model rename) by recording, for each re-pointed
+ * budget, an alias of its changed provider or model. That budget keeps counting what it counted
+ * before, on top of anything already recorded under its new provider or model. A budget the
+ * migration left alone, including one that already named the new identity, reports the same `used`
+ * before and after. `before` and `after` are the config on either side of the migration. Call it
+ * once `after` is committed, or adopted for the run when the config cannot be persisted, and never
+ * for a projection that may be discarded.
+ * A missing store is created, so the aliases apply to the history its import then reads. Never
+ * throws: when the store cannot be written, the aliases are held and retried like unwritten
+ * consumption, their keys' budgets read as unavailable meanwhile, and a warning says so.
+ */
+export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConfig, "apiKeys">): void {
+  const aliases: KeyUsageAlias[] = [];
+  for (const entry of after.apiKeys ?? []) {
+    const previous = before.apiKeys?.find(candidate => candidate.id === entry.id)?.budgets ?? [];
+    for (const budget of entry.budgets ?? []) {
+      const old = previous.find(candidate => candidate.id === budget.id);
+      if (old) aliases.push(...budgetUsageAliases(entry.id, old, budget));
+    }
+  }
+  if (aliases.length === 0) return;
+  statusCache.clear();
+  const store = currentStore(true);
+  try {
+    if (!store) throw new Error("api-key budget storage unavailable");
+    store.addAliases(aliases);
+  } catch (error) {
+    unwrittenAliases.push(...aliases);
+    console.warn(
+      "[api-key-budgets] re-pointed budgets read as unavailable until the consumption recorded under their previous provider or model can be carried over: "
+      + (error instanceof Error ? error.message : String(error)),
+    );
+  }
+}
+
+/** Whether the history import is done, running, or could not be trusted. Undefined without a store. */
+export function apiKeyBudgetHistoryState(): "complete" | "importing" | "incomplete" | undefined {
+  try {
+    const state = currentStore(false)?.getMeta("import_state");
+    if (state === "pending") return "importing";
+    return state === "complete" || state === "incomplete" ? state : undefined;
+  } catch {
+    return "incomplete";
+  }
+}
+
+/** Close the store and forget cached state. Also used when the config home changes. */
+export function resetApiKeyBudgetRuntime(): void {
+  slot?.store?.close();
+  slot = null;
+  statusCache.clear();
+  unwritten.clear();
+  unwrittenAliases.length = 0;
+  heldRequestIds.clear();
+}
+
+/** Test seam: resolves once the running history import, if any, has finished. */
+export async function waitForApiKeyBudgetImportForTests(): Promise<void> {
+  await importRun;
+}
+

@@ -794,7 +794,7 @@ Labels are read on login/import or refresh, never inferred from quota percentage
 | `PUT /api/providers/keys/active` | Select a provider's active key | 400 invalid input; 404 provider/key missing |
 | `PUT /api/providers/keys/alias` | Set or clear a provider-key alias | 400 invalid input; 404 provider/key missing |
 | `PUT /api/providers/keys/pause` | Pause or resume one provider API key. Body `{ name, id, paused }`; pausing the active key selects the next usable key in ring order. Success includes the resulting `activeAccountId` (or `null`) and `activeAccountChanged`. | 400 invalid input; 404 provider/key missing |
-| `GET, POST, PATCH, DELETE /api/keys` | List, create, edit, or delete data-plane admission keys | 400 invalid body/id; 404 key missing |
+| `GET, POST, PATCH, DELETE /api/keys` | List, create, edit, or delete data-plane admission keys. `POST` and `PATCH` accept the policy fields `allowedProviders`, `allowedModels`, `allowMeteredComboTargets`, `disabled`, `expiresAt` and `budgets`; a field not sent is left unchanged and `null` clears it. `expiresAt` is an ISO 8601 instant with `Z` or an offset; a bare date is refused. `GET` adds each key's `status` (`active`, `disabled` or `expired`), the state of each budget, and a dataset-level `budgetHistory`; see [Data-plane key budgets](#data-plane-key-budgets). | 400 invalid body/id or policy field; 404 key missing |
 | `PUT /api/oauth/accounts/affinity-reset` | Confirm a provider-wide session-affinity reset without requiring an account. Body `{ provider }`; success includes `affinityResetConfirmed: true`. CLI: `ocx account reset-affinity anthropic --json` (`anthropic2` supported). | 400 invalid body/provider; 503 `affinity_reset_not_persisted`, `retryable: true` |
 
 The dashboard retains an unconfirmed affinity-reset warning even when the saved account disappears. Loading errors and paused or reauthentication-blocked active targets keep their retry with feedback. Once a loaded list confirms absence, Retry uses `PUT /api/oauth/accounts/affinity-reset` with `{ provider }`; it clears the warning only after `affinityResetConfirmed: true`. This provider-wide operation clears all bindings, including those created since the first failure, without selecting or resuming an account, and also works with an empty roster. Deleting an account with an outstanding reset sends `retryAffinityReset=true`; a failed publication returns 503 `affinity_reset_not_persisted`, `deletionCommitted: true` and `retryable: true`. The account is already deleted: retry the reset-only endpoint, not deletion. Plain deletion preserves surviving-account affinity. Reset-only cleanup is limited to the registered Anthropic OAuth instances and retains the ordinary management authentication/origin checks.
@@ -806,6 +806,31 @@ For Anthropic, `routes` is an ordered array of `{name, match, accounts, fallback
 
 Credential list responses are deliberately masked. OAuth access tokens and complete provider API
 keys are not returned to dashboard clients.
+
+#### Data-plane key budgets
+
+Each element of `budgets` in a `POST` or `PATCH /api/keys` body is
+`{ metric, limit, period, provider?, model?, id? }`. `metric` is `usd`, `tokens` or `requests`.
+`limit` is a positive number, a whole number for `tokens` and `requests`. `period` is `day`,
+`week` (ISO, from Monday), `month` or `total`, in UTC. `provider` limits the budget to one
+provider, and `model` to a bare model id or a `provider/model` pair. A budget sent without `id`
+gets one. A key holds at most 32 budgets with unique ids. The list replaces the key's budgets, and
+`[]` or `null` removes them all. An invalid budget refuses the whole request with 400 and changes
+nothing.
+
+In `GET /api/keys`, and in the key returned by `POST` and `PATCH`, each budget repeats those
+fields and adds its state: `used` in the budget's own unit, `unpricedRequests` (requests with usage
+but no known price, counted as $0), `periodStart` and `resetsAt` (ISO instants, `null` for a
+`total` budget), `exhausted`, and `unavailable: true` when budget storage cannot be read. An
+unavailable budget is enforced as exhausted. `PATCH` ignores these state fields, so a client can
+send back the `budgets` it read with only the edited entry changed.
+
+The list response carries `budgetHistory` once budget storage exists, which happens the first time
+a key with budgets is read. `importing` means consumption recorded in `usage.jsonl` before that
+moment is still being added, so `used` can still rise. `complete` means the import finished.
+`incomplete` means the import could not read all of that history: the usage ledger changed
+during the import, a row in it could not be read, or the import failed. Earlier consumption may
+be missing from `used`.
 
 ### Protocol paths
 

@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -167,6 +168,7 @@ export const fr: Record<TKey, string> = {
   ...remoteLinkDiagnosticsCopy("fr"),
   ...remoteLinkChildCopy("fr"),
   ...gatewayClientsCopy("fr"),
+  ...apiKeyPoliciesCopy("fr"),
   ...connectionsCopy("fr"),
   ...modelsV2Copy("fr"),
   ...modelsOverallCopy("fr"),
@@ -3565,10 +3567,7 @@ export const fr: Record<TKey, string> = {
   "api.rotation.failed": "L’action de rotation n’a pas abouti. Actualisez avant de réessayer.",
   "api.rotation.startFailed": "Impossible de démarrer la rotation de la clé.",
   "api.key.copyFailed": "Impossible de copier la clé. Sélectionnez-la et copiez-la manuellement avant de fermer ce panneau.",
-  "api.attribution.title": "Utilisation attribuée",
   "api.attribution.requests7d": "Requêtes des 7 derniers jours",
-  "api.attribution.totalRequests": "Total des requêtes attribuées",
-  "api.attribution.totalRequestsAvailable": "Requêtes dans l’historique disponible",
   "api.attribution.sinceAvailable": "Attribution disponible depuis le",
   "api.attribution.lastUsed": "Dernière utilisation",
   "api.attribution.since": "Attribution disponible depuis le",

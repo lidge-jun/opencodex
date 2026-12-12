@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -167,6 +168,7 @@ export const ru: Record<TKey, string> = {
   ...remoteLinkDiagnosticsCopy("ru"),
   ...remoteLinkChildCopy("ru"),
   ...gatewayClientsCopy("ru"),
+  ...apiKeyPoliciesCopy("ru"),
   ...connectionsCopy("ru"),
   ...modelsV2Copy("ru"),
   ...modelsOverallCopy("ru"),
@@ -3554,10 +3556,7 @@ export const ru: Record<TKey, string> = {
   "api.rotation.failed": "Операция не завершилась. Обновите данные перед повторной попыткой.",
   "api.rotation.startFailed": "Не удалось начать ротацию ключа.",
   "api.key.copyFailed": "Не удалось скопировать ключ. Выделите и скопируйте его вручную, прежде чем закрыть панель.",
-  "api.attribution.title": "Использование по ключам",
   "api.attribution.requests7d": "Запросы за 7 дней",
-  "api.attribution.totalRequests": "Всего учтённых запросов",
-  "api.attribution.totalRequestsAvailable": "Запросы в доступной истории",
   "api.attribution.sinceAvailable": "Доступная атрибуция с",
   "api.attribution.lastUsed": "Последнее использование",
   "api.attribution.since": "Учёт ведётся с",

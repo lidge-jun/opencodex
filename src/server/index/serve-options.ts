@@ -120,6 +120,8 @@ import {
 import { managementSessionIssuance } from "../management-auth";
 import { resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
+import { captureChatListenerAdmissionPolicy } from "./chat-listener-admission-policy";
+import { codexAccountModelRows } from "./codex-account-model-rows";
 import {
   disableResponsesRequestTimeout,
   handleResponses,
@@ -219,6 +221,7 @@ import { dispatchOllamaRoute } from "./ollama-routes";
 import { isGeminiNativePath } from "../gemini-native-paths";
 import { geminiError } from "../gemini-inbound";
 import { dispatchGeminiRoute } from "./gemini-routes";
+import { dispatchKeyScopedRead } from "./key-scoped-reads";
 
 import { readyProtocolMetadata } from "../../remote/protocol";
 import { homeInstanceId, stampServedBy } from "../../remote/served-by";
@@ -847,15 +850,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         );
       }
 
-      if (url.pathname === "/v1/usage" && req.method === "GET") {
-        const { handleHubUsage } = await import("../hub-usage");
-        return handleHubUsage(req, config, policy);
-      }
-
-      if (url.pathname === "/v1/usage/windows" && req.method === "GET") {
-        const { handleHubUsageWindows } = await import("../hub-usage-windows");
-        return handleHubUsageWindows(req, config, policy);
-      }
+      const keyScopedRead = dispatchKeyScopedRead(req, url, config, policy);
+      if (keyScopedRead) return keyScopedRead;
 
       if (url.pathname === "/v1/hub-state" && (req.method === "GET" || req.method === "HEAD")) {
         // #4236: a connected client had no way to learn which providers this hub can actually
@@ -1099,11 +1095,12 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             ? { contextWindow: tier.defaultWindow, longContextWindow: tier.longWindow }
             : { contextWindow: nativeOpenAiContextWindow(metadataId, nativeLimits) };
         };
-        const nativeModelRow = (id: string, metadataId = id) => ({
+        const nativeModelRow = (id: string, metadataId = id, policyId?: string) => ({
             id,
             object: "model",
             created: 0,
             owned_by: "openai",
+            ...(policyId ? { policy_id: policyId } : {}),
             ...grokEffortFields(
               nativeReasoningEfforts(metadataId),
               nativeDefaultReasoningEffort(metadataId),
@@ -1141,12 +1138,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             ? bareSelectorNativeSlugs.filter(slug => !shadowedNativeSlugs.has(slug))
             : visibleNativeSlugs(config)
           : [];
-        const visibleAccountNatives = accountSelectors.flatMap(selector =>
-          (accountNativeSlugsBySelector.get(selector) ?? []).filter(metadataId => !disabledNatives.has(metadataId)).flatMap(metadataId => {
-            const id = `${selector}/${metadataId}`;
-            return disabledModels.has(id) ? [] : [{ id, metadataId }];
-          })
-        );
+        const visibleAccountNatives = codexAccountModelRows(accountSelectors, accountNativeSlugsBySelector, disabledNatives, disabledModels);
         // What a scoped key may see, filtered by the same predicate that refuses
         // it on the data plane, so the catalog and the send path cannot disagree.
         // This is a convenience, never the boundary: hiding a row only stops a
@@ -1155,7 +1147,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         // Filtering happens where the resolved provider and model are still in
         // hand -- a published id is a selector, and re-resolving one here would
         // re-run combo selection just to render a list.
-        const listScope = resolveAdmissionModelScope(config, admission);
+        // Budgets stay out of the listing: a model whose budget ran out is still the key's to call
+        // after the reset, and its refusal says so. Hiding it would read as a scope change.
+        const listScope = resolveAdmissionModelScope(config, admission, { budgets: false });
         const listAllows = (providerName: string, modelId: string): boolean =>
           routeAllowedByScope(listScope, { providerName, modelId });
         // The projection is opt-in. Keep the default path free of Cursor install detection,
@@ -1174,9 +1168,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const cursorEffortTable = effortRowsEnabled
           ? (deps.managementApi?.loadCursorEffortTable ?? loadCursorEffortTable)(privateInference)
           : null;
-        const expandedNativeModelRow = (id: string, metadataId = id) => {
+        const expandedNativeModelRow = (id: string, metadataId = id, policyId?: string) => {
           const reasoningEfforts = nativeReasoningEfforts(metadataId);
-          return expandCursorEffortRow(nativeModelRow(id, metadataId), reasoningEfforts, config, {
+          return expandCursorEffortRow(nativeModelRow(id, metadataId, policyId), reasoningEfforts, config, {
             knownIds: effortRowKnownIds,
             table: cursorEffortTable,
             supportsReasoning: reasoningEfforts.length > 0,
@@ -1255,7 +1249,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             .flatMap(id => expandedNativeModelRow(id)),
           ...visibleAccountNatives
             .filter(({ metadataId }) => listAllows(OPENAI_CODEX_PROVIDER_ID, metadataId))
-            .flatMap(({ id, metadataId }) => expandedNativeModelRow(id, metadataId)),
+            .flatMap(({ id, metadataId, policyId }) => expandedNativeModelRow(id, metadataId, policyId)),
           ...routedRows.flat(),
         ];
         return jsonResponse({ object: "list", data }, 200, req, policy);
@@ -1604,7 +1598,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         // Only expose an id when the handler or a logged refusal owns its history row.
         let ownsRequestLog = false;
         // Capture at authentication: runAdmittedHttpTurn can wait for body capacity first (#7859).
-        const advisorAdmissionPolicy = captureAdmissionPolicy(config, admission);
+        const advisorAdmissionPolicy = captureChatListenerAdmissionPolicy(req, config, admission);
         const response = await runAdmittedHttpTurn(sessionReq, policy, async turnAdmissionLease => {
           ownsRequestLog = true;
           return withCors(

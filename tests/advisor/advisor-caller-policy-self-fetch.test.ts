@@ -26,9 +26,13 @@ import { postLocalChatCompletion } from "../../src/lib/local-chat-completion";
 import { registerAdvisorAdmissionPolicy, SIDECAR_ADMISSION_POLICY_HEADER, SIDECAR_INTERNAL_CAPABILITY_HEADER } from "../../src/server/advisor-admission-scope";
 import { captureAdmissionPolicy } from "../../src/server/capture-admission-policy";
 import { internalCallCapability } from "../../src/lib/local-internal-call-capability";
+import { proposeDelegationModel } from "../../src/server/management/codex-role-auto-assign";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
+import { apiKeyBudgetStatuses, resetApiKeyBudgetRuntime, waitForApiKeyBudgetImportForTests } from "../../src/server/api-key-budgets/runtime";
+import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
 import { collectSse } from "../helpers/responses-conformance";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
 
 const originalFetch = globalThis.fetch;
@@ -141,13 +145,13 @@ function routeSelfFetch(config: OcxConfig, serve: ReturnType<typeof listener>, v
   return seen;
 }
 
-async function workerTurn(serve: ReturnType<typeof listener>, callerKey?: string) {
+async function workerTurn(serve: ReturnType<typeof listener>, callerKey?: string, ingress = publicServer) {
   const response = await serve.fetch(new Request("http://localhost/v1/responses", {
     method: "POST",
     headers: { "content-type": "application/json", "thread-id": "thread-r3-" + crypto.randomUUID(),
       ...(callerKey ? { "x-opencodex-api-key": callerKey } : {}) },
     body: JSON.stringify({ model: "worker/deepseek-v4", input: "Fix the failing auth tests", stream: true }),
-  }), publicServer as unknown as ServerArg);
+  }), ingress as unknown as ServerArg);
   expect(response.status).toBe(200);
   const frames = await collectSse(response.body!);
   expect(frames.some(frame => frame.event === "response.completed")).toBe(true);
@@ -252,5 +256,109 @@ describe("the credential a loopback-bind self-fetch presents", () => {
       expect(outcome).toEqual({ text: ADVICE });
       expect(seen).toEqual([{ status: 200, presented: null }]);
     } finally { registration.release(); }
+  });
+});
+
+describe("the credential a self-fetch presents to a bind that requires admission", () => {
+  const FLEET_KEY = "ocx_data_" + "e".repeat(40);
+  test.each([
+    ["disabled", { disabled: true }],
+    ["expired", { expiresAt: "2026-01-02T00:00:00.000Z" }],
+  ] as const)("a first key that is %s is never offered; the first active key carries the consult", async (_label, inactive) => {
+    const h = harness({ hostname: "0.0.0.0", advisorModel: "expert/gpt-6-astra",
+      apiKeys: [key("host", HOST_KEY, inactive), key("fleet", FLEET_KEY), key("caller", CALLER_KEY)] });
+    const serve = listener(h.config);
+    const seen = routeSelfFetch(h.config, serve, false);
+    await workerTurn(serve, CALLER_KEY);
+    expect(seen).toEqual([{ status: 200, presented: FLEET_KEY }]);
+    expect(h.expertCalls).toBe(1);
+    expect(h.workerBodies[1]!).toContain(ADVICE);
+  });
+});
+
+describe("whose budget a self-fetch's consumption counts against", () => {
+  const previousHome = process.env.OPENCODEX_HOME;
+  let budgetHome = "";
+  beforeEach(() => {
+    budgetHome = mkdtempSync(join(tmpdir(), "ocx-self-fetch-budgets-"));
+    // The spend lease follows the home: take it again inside this one.
+    releaseSpendHome?.();
+    process.env.OPENCODEX_HOME = budgetHome;
+    releaseSpendHome = acquireOwnedSpendHome();
+    resetApiKeyBudgetRuntime();
+    clearRequestLogsForTests();
+  });
+  afterEach(async () => {
+    releaseSpendHome?.();
+    releaseSpendHome = undefined;
+    await waitForApiKeyBudgetImportForTests();
+    resetApiKeyBudgetRuntime();
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome;
+    removeTreeWithRetry(budgetHome);
+  });
+
+  test("a consult the caller's key caused counts against that key, never the self-fetch key", async () => {
+    const expertBudget = () => [{ id: "expert", metric: "requests" as const, limit: 10, period: "month" as const, provider: "expert" }];
+    const host = key("host", HOST_KEY, { budgets: expertBudget() });
+    const caller = key("caller", CALLER_KEY, { budgets: expertBudget() });
+    const h = harness({ hostname: "0.0.0.0", advisorModel: "expert/gpt-6-astra", apiKeys: [host, caller] });
+    apiKeyBudgetStatuses(host);
+    await waitForApiKeyBudgetImportForTests();
+    const serve = listener(h.config);
+    const seen = routeSelfFetch(h.config, serve, false);
+    await workerTurn(serve, CALLER_KEY);
+    // The consult was admitted with the self-fetch key, but the caller's turn caused it.
+    expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
+    expect(apiKeyBudgetStatuses(caller)[0]?.used).toBe(1);
+    expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
+  });
+
+  test("a consult a loopback caller caused is logged as loopback and charges nothing to the self-fetch key", async () => {
+    const host = key("host", HOST_KEY, { budgets: [{ id: "expert", metric: "requests", limit: 10, period: "month", provider: "expert" }] });
+    const h = harness({ hostname: "0.0.0.0", advisorModel: "expert/gpt-6-astra", apiKeys: [host] });
+    apiKeyBudgetStatuses(host);
+    await waitForApiKeyBudgetImportForTests();
+    const serve = listener(h.config);
+    const seen = routeSelfFetch(h.config, serve, false);
+    await workerTurn(serve, undefined, loopbackServer);
+    // The bind requires admission, so the consult presented the self-fetch key to the public listener.
+    expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
+    const consult = getRequestLogEntries().filter(entry => entry.provider === "expert");
+    expect(consult.map(entry => [entry.admissionKind, entry.apiKeyId])).toEqual([["loopback", undefined]]);
+    expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
+  });
+
+  test("role sizing the operator asks for is logged as loopback and charges nothing to the self-fetch key", async () => {
+    const host = key("host", HOST_KEY, { budgets: [{ id: "expert", metric: "requests", limit: 10, period: "month", provider: "expert" }] });
+    const h = harness({ hostname: "0.0.0.0", advisorModel: "expert/gpt-6-astra", apiKeys: [host] });
+    apiKeyBudgetStatuses(host);
+    await waitForApiKeyBudgetImportForTests();
+    const seen = routeSelfFetch(h.config, listener(h.config), false);
+    await proposeDelegationModel({ config: h.config, work: "Fix the failing auth tests", offered: [], models: [], sizingModel: "expert/gpt-6-astra" });
+    expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
+    const sizing = getRequestLogEntries().filter(entry => entry.provider === "expert");
+    expect(sizing.map(entry => [entry.admissionKind, entry.apiKeyId])).toEqual([["loopback", undefined]]);
+    expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
+  });
+
+  test("role sizing on a keyed public bind reaches a metered target only through a combo that opted in", async () => {
+    const host = key("host", HOST_KEY, { allowMeteredComboTargets: true,
+      budgets: [{ id: "expert", metric: "requests", limit: 10, period: "month", provider: "expert" }] });
+    const meteredTarget = [{ provider: "expert", model: "m", metered: true }];
+    const h = harness({ hostname: "0.0.0.0", advisorModel: "expert/gpt-6-astra", apiKeys: [host],
+      combos: { opted: { allowMeteredTargets: true, targets: meteredTarget }, closed: { targets: meteredTarget } } });
+    apiKeyBudgetStatuses(host);
+    await waitForApiKeyBudgetImportForTests();
+    const seen = routeSelfFetch(h.config, listener(h.config), false);
+    const size = (sizingModel: string) =>
+      proposeDelegationModel({ config: h.config, work: "Fix the failing auth tests", offered: [], models: [], sizingModel });
+    await size("combo/opted");
+    expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
+    expect(h.expertCalls).toBe(1);
+    await size("combo/closed");
+    expect(seen.length).toBe(2);
+    expect(seen[1]!.status).not.toBe(200);
+    expect(h.expertCalls).toBe(1);
+    expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
   });
 });

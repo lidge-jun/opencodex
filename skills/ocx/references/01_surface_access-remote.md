@@ -569,9 +569,9 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx access key set`
 
-Usage: `ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--json]`
+Usage: `ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <instant|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--json]`
 
-Replace selected provider/model scope dimensions.
+Replace selected scope dimensions, lifecycle and budgets of a key.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -585,9 +585,14 @@ State-changing: yes. JSON mode: `payload`.
 | `--allow-provider` | string | Provider scope; repeatable, replaces that dimension. |
 | `--allow-model` | string | Model scope; repeatable, replaces that dimension. |
 | `--clear` | boolean | Clear both dimensions; submitted allow options then override their dimension. |
+| `--disable` | boolean | Suspend the key; it is refused like an unknown key. |
+| `--enable` | boolean | Re-admit a disabled key. |
+| `--expires` | string | ISO 8601 expiry instant with Z or an offset, such as 2027-01-31T00:00:00Z, or never to clear it; a bare date is refused. |
+| `--budget` | string | <usd\|tokens\|requests>:<limit>/<day\|week\|month\|total>[@<model>\|@provider=<name>]; repeatable, replaces the budget list. |
+| `--clear-budgets` | boolean | Remove every budget of the key. |
 | `--json` | boolean | Emit the result as JSON. |
 
-- At least one scope option is required. Unspecified dimensions are preserved; this command does not rename keys.
+- At least one scope, lifecycle or budget option is required. Unspecified fields are preserved; this command does not rename keys.
 
 ### `ocx access key rotate commit`
 

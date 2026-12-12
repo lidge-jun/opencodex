@@ -486,6 +486,16 @@ Rename returns `{id,name,createdAt}` plus allowedProviders/allowedModels when
 present. It returns no plaintext or key prefix; list remains masked. Omitted
 scope fields in the PATCH preserve policy, and rename is not rotation or CAS.
 
+`access key list/get --json` rows, and the key `access key set --json` prints,
+carry `status` (`active`, `disabled`, `expired`), `disabled:true` and
+`expiresAt` when set, and `budgets` when present. Each budget keeps its
+`{id,metric,limit,period,provider?,model?}` and adds `used` (in its metric's
+unit), `unpricedRequests` (usage with no known price, counted as $0),
+`periodStart`/`resetsAt` (ISO, `null` for `total`), `exhausted`, and
+`unavailable:true` when budget storage is unreadable; an unavailable budget
+reads as exhausted. The list envelope's dataset-level `budgetHistory` is
+`complete`, `importing` or `incomplete`; while importing, `used` may still rise.
+
 ## Filtered log snapshots
 
 `ocx logs filter --json` returns a CLI view, distinct from follow events:

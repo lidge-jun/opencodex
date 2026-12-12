@@ -11,6 +11,7 @@ import type { OcxLinkHomeConfig, OcxLinkTransportConfig } from "./link";
 import type { OcxRoutingProfileConfig } from "./routing-profile";
 import type { OcxComboSpeedTier } from "./combo-speed-tier";
 import type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
+import type { OcxApiKeyPolicy } from "./api-key-policy";
 export type { AnthropicAccountPoolConfig, AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackKind, OcxFallbackSwitches } from "./fallback";
 export type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
@@ -373,7 +374,7 @@ export interface OcxCustomModel {
  * the server except in the one-time POST /api/keys response; every other surface
  * sees only the masked prefix.
  */
-export interface OcxApiKeyEntry {
+export interface OcxApiKeyEntry extends OcxApiKeyPolicy {
   id: string;
   name: string;
   key: string;

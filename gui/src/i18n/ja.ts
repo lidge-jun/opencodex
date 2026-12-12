@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -167,6 +168,7 @@ export const ja: Record<TKey, string> = {
   ...remoteLinkDiagnosticsCopy("ja"),
   ...remoteLinkChildCopy("ja"),
   ...gatewayClientsCopy("ja"),
+  ...apiKeyPoliciesCopy("ja"),
   ...connectionsCopy("ja"),
   ...modelsV2Copy("ja"),
   ...modelsOverallCopy("ja"),
@@ -3463,10 +3465,7 @@ export const ja: Record<TKey, string> = {
   "api.rotation.failed": "操作を完了できませんでした。更新してから再試行してください。",
   "api.rotation.startFailed": "キーのローテーションを開始できませんでした。",
   "api.key.copyFailed": "キーをコピーできませんでした。このパネルを閉じる前に手動で選択してコピーしてください。",
-  "api.attribution.title": "キー別の使用状況",
   "api.attribution.requests7d": "直近 7 日のリクエスト",
-  "api.attribution.totalRequests": "集計済みリクエスト総数",
-  "api.attribution.totalRequestsAvailable": "利用可能な履歴のリクエスト",
   "api.attribution.sinceAvailable": "利用可能な集計開始日",
   "api.attribution.lastUsed": "最終使用",
   "api.attribution.since": "集計開始",

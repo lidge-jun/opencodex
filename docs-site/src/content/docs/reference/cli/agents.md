@@ -756,12 +756,89 @@ ocx access key list --json
 ```
 
 Use an actual unique ID or unambiguous name. Rename sends only `{id,name}` and
-preserves provider/model scopes; it does not rotate/delete a key. The response
+preserves provider/model scopes; it does not rotate/delete a key. Its output
 contains id/name/createdAt and optional allowedProviders/allowedModels, never
-plaintext or a prefix. List remains masked. Names are control-free, trimmed,
+plaintext or a prefix. Read the key's status, expiry and budgets with
+`ocx access key get`. List remains masked. Names are control-free, trimmed,
 nonempty and at most 64 JavaScript string units. The read/rename sequence is not
 CAS; inspect the masked roster after an unknown outcome before retrying. The
 root `api-key rename` alias uses the same command.
+
+### Limit what a shared key may reach and spend
+
+```bash
+ocx access key set friend --allow-model openai/gpt-5-mini --allow-model anthropic/claude-sonnet-4-5 --json
+ocx access key set friend --budget usd:20/month --budget tokens:2000000/week@claude-sonnet-4-5 --json
+ocx access key set friend --expires 2027-01-31T00:00:00Z --json
+ocx access key set friend --disable --json
+ocx access key get friend
+```
+
+These limits apply to callers the proxy admits with the key, which happens on a
+non-loopback bind and for linked callers. A loopback bind admits most local
+callers without reading any key, so the key's scope, budgets, expiry and disabled
+state are not checked for them. Audio transcription (`POST /v1/audio/transcriptions`)
+always requires a valid key, so a disabled or expired key is refused there even on a
+loopback bind.
+
+Local client configurations the proxy writes, such as the Claude Code
+environment, the Claude Desktop profile and the OpenCode provider, present the
+first key in `apiKeys` whatever its status. On a non-loopback bind, disabling or
+expiring that key also refuses those local clients. Keep a key for your own
+machine first in the list and put limits on the keys you share. To recover,
+enable the first key again or clear its expiry (`--enable`, `--expires never`),
+or move an active key ahead of it in `config.json`; a client configuration
+keeps the key it was written with until it is written again.
+
+A budget is `<usd|tokens|requests>:<limit>/<day|week|month|total>`, optionally
+followed by `@<model>` (bare or `provider/model`) or `@provider=<name>`.
+`--budget` replaces the whole budget list; `--clear-budgets` removes it.
+Periods are UTC calendar periods and weeks start on Monday. `usd` is the
+dashboard's estimated cost, `tokens` its displayed input-plus-output total, and
+`requests` counts requests that ended below status 400.
+
+`--expires` takes an ISO 8601 instant with `Z` or an offset, such as
+`2027-01-31T00:00:00Z`. A bare date such as `2027-01-31` is refused with 400, and
+`never` clears the expiry.
+
+In `ocx access key list --json` and `ocx access key get --json`, each key has a
+`status` (`active`, `disabled` or `expired`), `disabled: true` and
+`expiresAt` when set, and `budgets` when it has any. Each budget repeats its
+`id`, `metric`, `limit`, `period`, `provider` and `model`, and adds `used`
+in its own unit, `unpricedRequests` (requests with usage but no known price,
+counted as $0), `periodStart` and `resetsAt` (ISO instants, `null` for a
+`total` budget), `exhausted`, and `unavailable: true` when budget storage
+cannot be read. `ocx access key set --json` prints the updated key with the
+same status, lifecycle and budget fields.
+
+When a budget is exhausted, requests to the destinations it covers are refused
+until it resets: HTTP 403 with `type: model_not_allowed_for_key`,
+`code: key_budget_exceeded` and `resets_at` (in epoch seconds, when the
+destination reopens: the latest reset among the exhausted budgets covering it,
+absent when one of them is a `total` budget). A combo skips the closed target
+and tries its next one. When every target of a combo is closed, the combo
+answers with the refusal of the target that reopens first among those a budget
+closed, with that target's `resets_at`. A target closed by a `total` budget
+decides only when no other target reopens. A combo with no target closed by a
+budget gets a plain scope refusal, without `code` or `resets_at`.
+`/v1/models`, the Gemini model list, model lookup and
+`:countTokens`, and Ollama `/api/tags` and `/api/show` keep listing the model,
+and only generation is refused. A disabled or
+expired key is refused like an unknown key (401). `--enable` and
+`--expires never` undo those two.
+
+A budget on a model also covers requests that name no model, such as a search
+request without `model` or a join to a live or Realtime session, because they
+cannot be shown to use another model. Once a budget with a model and no
+provider runs out, those requests are refused on every provider until it
+resets. A budget that also names a provider closes them on that provider only.
+
+The holder of a key can read its own policy with `GET /v1/key/info` (dedicated
+header or bearer): name, status, expiry, allowed providers and models, and each
+budget with its consumption and reset date. The response never contains the key
+id or secret. The same settings are editable in the dashboard under
+**Route → API Keys**, where each key also shows its consumption by model; see
+[Web Dashboard](/guides/web-dashboard/#remote-hub-sessions-keys-and-usage).
 
 ### Explicit-key model and audio checks
 

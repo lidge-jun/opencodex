@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -169,6 +170,7 @@ export const vi: Record<TKey, string> = {
   ...remoteLinkDiagnosticsCopy("vi"),
   ...remoteLinkChildCopy("vi"),
   ...gatewayClientsCopy("vi"),
+  ...apiKeyPoliciesCopy("vi"),
   ...connectionsCopy("vi"),
   ...modelsV2Copy("vi"),
   ...modelsOverallCopy("vi"),
@@ -3576,10 +3578,7 @@ export const vi: Record<TKey, string> = {
   "api.rotation.failed": "Hành động luân chuyển không thể hoàn tất. Hãy làm mới trước khi thử lại.",
   "api.rotation.startFailed": "Không thể bắt đầu luân chuyển khóa.",
   "api.key.copyFailed": "Không thể sao chép khóa. Hãy chọn và sao chép thủ công trước khi đóng bảng này.",
-  "api.attribution.title": "Mức sử dụng được quy kết",
   "api.attribution.requests7d": "Số requests, 7 ngày qua",
-  "api.attribution.totalRequests": "Tổng số requests được quy kết",
-  "api.attribution.totalRequestsAvailable": "Số requests trong lịch sử hiện có",
   "api.attribution.sinceAvailable": "Dữ liệu quy kết có sẵn từ",
   "api.attribution.lastUsed": "Lần sử dụng cuối",
   "api.attribution.since": "Dữ liệu quy kết có sẵn từ",

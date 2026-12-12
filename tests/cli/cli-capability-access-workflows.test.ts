@@ -72,16 +72,89 @@ describe("access capability workflows preserve consent and handler grammar", () 
       { method: "GET", path: "/api/keys", body: null },
     ]);
   });
+  test("key list prints each key's status so disabled and expired keys stand out", async () => {
+    const io = transport({ keys: [
+      { id: "live-id", name: "live", status: "active", prefix: "p" },
+      { id: "off-id", name: "off", status: "disabled", prefix: "p" },
+      { id: "old-id", name: "old", status: "expired", prefix: "p" },
+      { id: "legacy-id", name: "legacy", prefix: "p" },
+    ] });
+    expect(await handleAccessCommand(["key", "list"], io.deps)).toBe(0);
+    const lines = output.mock.calls.map(call => String(call[0])).join("\n").split("\n");
+    expect(lines[0]).toMatch(/^ID\s+NAME\s+STATUS\s+PREFIX/);
+    const statusOf = (id: string) => lines.find(line => line.startsWith(id + " "))?.split(/\s+/)[2];
+    expect([statusOf("live-id"), statusOf("off-id"), statusOf("old-id"), statusOf("legacy-id")])
+      .toEqual(["active", "disabled", "expired", "-"]);
+  });
+  test("key get prints every budget with its provider, model, reset and unpriced requests", async () => {
+    const resetsAt = "2027-01-01T00:00:00.000Z";
+    const io = transport({ keys: [{ id: "fixture-id", name: "Fixture", status: "active", expiresAt: "2027-06-01T00:00:00.000Z", budgets: [
+      { id: "b1", metric: "usd", limit: 5, period: "month", provider: "p", model: "m", used: 1.5, unpricedRequests: 3, resetsAt, exhausted: false },
+      { id: "b2", metric: "tokens", limit: 1000, period: "day", model: "p/m", used: 1000, unpricedRequests: 2, resetsAt, exhausted: true },
+      { id: "b3", metric: "requests", limit: 10, period: "total", used: 4, unpricedRequests: 0, resetsAt: null, exhausted: false },
+      { id: "b4", metric: "usd", limit: 20, period: "month", used: 0, unpricedRequests: 0, resetsAt, exhausted: true, unavailable: true },
+    ] }] });
+    expect(await handleAccessCommand(["key", "get", "Fixture"], io.deps)).toBe(0);
+    const budgetLines = output.mock.calls.map(call => String(call[0])).join("\n").split("\n")
+      .filter(line => line.trimStart().startsWith("budget:"))
+      .map(line => line.replace(/^\s*budget:\s+/, ""));
+    expect(budgetLines).toEqual([
+      "usd $1.50 / $5.00 per month on provider p, model m, resets " + resetsAt + ", 3 unpriced requests counted as $0",
+      "tokens 1,000 / 1,000 per day on model p/m, resets " + resetsAt + " (exhausted)",
+      "requests 4 / 10 per total on all models",
+      // Unreadable storage reports a zero that measures nothing, so the line says so instead.
+      "usd unavailable / $20.00 per month on all models, resets " + resetsAt + " (storage unreadable: requests it covers are refused)",
+    ]);
+  });
   test("scope set replaces named dimensions and preserves repeatable values", async () => {
     const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
     const leaf = capability("access key set");
     expect(leaf.routes).toEqual([{ method: "GET", path: "/api/keys" }, { method: "PATCH", path: "/api/keys" }]);
-    expect(leaf.flags.map(flag => flag.name)).toEqual(["--allow-provider", "--allow-model", "--clear", "--json"]);
+    expect(leaf.flags.map(flag => flag.name)).toEqual([
+      "--allow-provider", "--allow-model", "--clear", "--disable", "--enable", "--expires", "--budget", "--clear-budgets", "--json",
+    ]);
     expect(await handleAccessCommand(["key", "set", "Fixture", "--clear", "--allow-provider", "p1", "--allow-provider", "p2", "--json"], io.deps)).toBe(0);
     expect(io.requests).toEqual([
       { method: "GET", path: "/api/keys", body: null },
       { method: "PATCH", path: "/api/keys", body: { id: "fixture-id", allowedProviders: ["p1", "p2"], allowedModels: null } },
     ]);
+  });
+  test("lifecycle and budget options become one PATCH without touching the scope", async () => {
+    const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
+    expect(await handleAccessCommand([
+      "key", "set", "Fixture", "--disable", "--expires", "never",
+      "--budget", "usd:20/month", "--budget", "tokens:500000/day@p/model", "--budget", "requests:10/week@provider=p", "--json",
+    ], io.deps)).toBe(0);
+    expect(io.requests[1]).toEqual({ method: "PATCH", path: "/api/keys", body: {
+      id: "fixture-id",
+      disabled: true,
+      expiresAt: null,
+      budgets: [
+        { metric: "usd", limit: 20, period: "month" },
+        { metric: "tokens", limit: 500000, period: "day", model: "p/model" },
+        { metric: "requests", limit: 10, period: "week", provider: "p" },
+      ],
+    } });
+    const refused = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
+    expect(await handleAccessCommand(["key", "set", "Fixture", "--budget", "euros:5/month", "--json"], refused.deps)).toBe(2);
+    expect(refused.requests).toEqual([]);
+  });
+  test("enable, an expiry instant and clear-budgets reach the PATCH as sent", async () => {
+    const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
+    expect(await handleAccessCommand([
+      "key", "set", "Fixture", "--enable", "--expires", "2027-01-31T00:00:00+01:00", "--clear-budgets", "--json",
+    ], io.deps)).toBe(0);
+    // The server parses and normalizes the instant; the CLI passes it through untouched.
+    expect(io.requests[1]).toEqual({ method: "PATCH", path: "/api/keys", body: {
+      id: "fixture-id", disabled: false, expiresAt: "2027-01-31T00:00:00+01:00", budgets: null,
+    } });
+  });
+  test("contradictory lifecycle or budget options refuse before any request", async () => {
+    for (const flags of [["--disable", "--enable"], ["--budget", "usd:5/day", "--clear-budgets"]]) {
+      const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
+      expect(await handleAccessCommand(["key", "set", "Fixture", ...flags, "--json"], io.deps)).toBe(2);
+      expect(io.requests).toEqual([]);
+    }
   });
   test("ambiguous key name refuses without changing either key", async () => {
     const io = transport({ keys: [{ id: "one", name: "same" }, { id: "two", name: "same" }] });

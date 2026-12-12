@@ -15,14 +15,30 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconTrash } from "../../icons";
-import { useT } from "../../i18n/shared";
-import { formatCreatedDate, type ApiKeyEntry, type RevealKeyResult } from "../../pages/api-keys-utils";
+import { useT, type TKey } from "../../i18n/shared";
+import {
+  formatCreatedDate,
+  mostUsedBudget,
+  readBudgetStatuses,
+  type ApiKeyBudgetMetric,
+  type ApiKeyEntry,
+  type RevealKeyResult,
+} from "../../pages/api-keys-utils";
+import ApiKeyStatusBadge from "./ApiKeyStatusBadge";
+import { formatBudgetAmount } from "./api-key-policy-format";
 import type { UsageReadMetadata } from "../../usage-summary-resource";
 import { UsageIncompleteNotice } from "../usage-incomplete-notice";
 import { Notice } from "../../ui";
 import { isStandaloneRuntime, standaloneApiTargets } from "../../api-targets";
 import { ConnectPairingForm } from "../../connect-pairing";
 import { useKeyDisclosure, type DisclosureResetReason } from "../../use-key-disclosure";
+
+/** A dollar amount names its own unit, so only token and request budgets add one to the list line. */
+const LIST_BUDGET_COPY: Record<ApiKeyBudgetMetric, TKey> = {
+  usd: "apiKeyPolicy.list.budget",
+  tokens: "apiKeyPolicy.list.budgetTokens",
+  requests: "apiKeyPolicy.list.budgetRequests",
+};
 
 export default function ApiKeysListPanel({
   keys,
@@ -252,19 +268,31 @@ export default function ApiKeysListPanel({
               {keys.map(k => {
                 const full = currentReveal(k);
                 const confirming = confirmId === k.id;
+                const budget = mostUsedBudget(readBudgetStatuses(k.budgets));
                 return (
                   <tr key={k.id} className={confirming ? "awi-keylist-row is-confirming" : "awi-keylist-row"}>
                     <td>
-                      {/* A real button, not a clickable row: a `<tr>` with onClick is
-                          unreachable by keyboard. */}
-                      <button
-                        type="button"
-                        className="awi-keylist-name"
-                        disabled={rowLocked}
-                        onClick={() => onSelect(k.id)}
-                      >
-                        {k.name}
-                      </button>
+                      <span className="akp-list-name">
+                        {/* A real button, not a clickable row: a `<tr>` with onClick is
+                            unreachable by keyboard. */}
+                        <button
+                          type="button"
+                          className="awi-keylist-name"
+                          disabled={rowLocked}
+                          onClick={() => onSelect(k.id)}
+                        >
+                          {k.name}
+                        </button>
+                        <ApiKeyStatusBadge status={k.status} quietWhenActive />
+                      </span>
+                      {budget && (
+                        <span className={`akp-list-budget${budget.exhausted ? " is-exhausted" : ""}`}>
+                          {t(LIST_BUDGET_COPY[budget.metric], {
+                            used: formatBudgetAmount(budget.metric, budget.used, localeTag),
+                            limit: formatBudgetAmount(budget.metric, budget.limit, localeTag),
+                          })}
+                        </span>
+                      )}
                     </td>
                     <td className="awi-keylist-keycell">
                       {onReveal ? (

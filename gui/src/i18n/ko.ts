@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -167,6 +168,7 @@ export const ko: Record<TKey, string> = {
   ...remoteLinkDiagnosticsCopy("ko"),
   ...remoteLinkChildCopy("ko"),
   ...gatewayClientsCopy("ko"),
+  ...apiKeyPoliciesCopy("ko"),
   ...connectionsCopy("ko"),
   ...modelsV2Copy("ko"),
   ...modelsOverallCopy("ko"),
@@ -2951,10 +2953,7 @@ export const ko: Record<TKey, string> = {
   "api.rotation.failed": "요청을 끝내지 못했습니다. 새로고침한 뒤 다시 시도하세요.",
   "api.rotation.startFailed": "키 교체를 시작하지 못했습니다.",
   "api.key.copyFailed": "키를 복사하지 못했습니다. 이 패널을 닫기 전에 직접 선택해서 복사하세요.",
-  "api.attribution.title": "키별 사용량",
   "api.attribution.requests7d": "최근 7일 요청",
-  "api.attribution.totalRequests": "집계된 전체 요청",
-  "api.attribution.totalRequestsAvailable": "사용 가능한 기록의 요청",
   "api.attribution.sinceAvailable": "사용 가능한 집계 시작일",
   "api.attribution.lastUsed": "마지막 사용",
   "api.attribution.since": "집계 시작",

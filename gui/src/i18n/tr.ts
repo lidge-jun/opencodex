@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -168,6 +169,7 @@ export const tr: Record<TKey, string> = {
   ...remoteLinkDiagnosticsCopy("tr"),
   ...remoteLinkChildCopy("tr"),
   ...gatewayClientsCopy("tr"),
+  ...apiKeyPoliciesCopy("tr"),
   ...connectionsCopy("tr"),
   ...modelsV2Copy("tr"),
   ...modelsOverallCopy("tr"),
@@ -3582,10 +3584,7 @@ export const tr: Record<TKey, string> = {
   "api.rotation.failed": "İşlem tamamlanmadı. Yeniden denemeden önce yenileyin.",
   "api.rotation.startFailed": "Anahtar döndürme başlatılamadı.",
   "api.key.copyFailed": "Otomatik kopyalanamadı. Kapatmadan önce anahtarı manuel olarak seçip kopyalayın — tekrar gösterilmeyecektir.",
-  "api.attribution.title": "Atfedilen kullanım",
   "api.attribution.requests7d": "Son 7 gün istekleri",
-  "api.attribution.totalRequests": "Toplam atfedilen istekler",
-  "api.attribution.totalRequestsAvailable": "Mevcut geçmişteki istekler",
   "api.attribution.sinceAvailable": "Mevcut atıf başlangıcı",
   "api.attribution.lastUsed": "Son kullanım",
   "api.attribution.since": "Atıf başlangıcı",

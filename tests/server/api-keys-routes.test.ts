@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { loadConfig, readConfigDiagnostics, saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
 import { findAvailablePort } from "../../src/server/ports";
@@ -13,7 +14,9 @@ import { isDataPlaneAdmissionSecret } from "../../src/server/auth-cors";
 import { ownAdmissionTokens } from "../../src/claude/auth-detect";
 import { commitClientKeyRotation, startClientKeyRotation } from "../../src/client/hub-client";
 import type { OcxConfig } from "../../src/types";
+import { watchdogMs } from "../helpers/ci-watchdog";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { repoPath, repoRoot } from "../helpers/repo-root";
 
 // The /api/keys handlers had no direct test before this file: GET masking, POST
 // persistence and DELETE semantics were only ever exercised through a CLI fixture
@@ -610,6 +613,51 @@ describe("PATCH /api/keys", () => {
       expect((loadConfig().apiKeys ?? [])[0]!.name).toBe("keep");
     } finally {
       await server.stop(true);
+    }
+  });
+
+  test("a save refused before publication leaves the live key as disk records it, and a retry applies", async () => {
+    const config = baseConfig();
+    config.apiKeys = [{ id: "held", name: "held", key: "ocx_data_heldkeyfixture", createdAt: "2026-01-01T00:00:00Z", disabled: true }];
+    saveConfig(config);
+    const readyPath = join(testHome, "lock-holder-ready");
+    const releasePath = join(testHome, "lock-holder-release");
+    const holder = Bun.spawn([process.execPath, "-e", `
+      import { existsSync, writeFileSync } from "node:fs";
+      import { withConfigMutationLockSync } from ${JSON.stringify(pathToFileURL(repoPath("src/config.ts")).href)};
+      withConfigMutationLockSync(() => {
+        writeFileSync(${JSON.stringify(readyPath)}, "ready");
+        while (!existsSync(${JSON.stringify(releasePath)})) Bun.sleepSync(10);
+      });
+    `], { cwd: repoRoot(), env: { ...process.env, OPENCODEX_HOME: testHome }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const live = loadConfig();
+    const patch = () => {
+      const url = new URL("http://127.0.0.1/api/keys");
+      const ctx: ManagementContext = {
+        req: new Request(url, { method: "PATCH", body: JSON.stringify({ id: "held", disabled: false }) }),
+        url, config: live, deps: {}, version: "fixture", principal: "admin-token",
+        trustedLoopbackIngress: false, guiSessionIssuance: null,
+        convergeCodexCatalog: async () => { throw new Error("a key edit must not converge the catalog"); },
+        syncClaudeAgentDefsBestEffort: async () => { throw new Error("a key edit must not sync agent definitions"); },
+      };
+      return handleOauthAccountRoutes(ctx);
+    };
+    try {
+      const deadline = performance.now() + watchdogMs(5_000);
+      while (!existsSync(readyPath) && holder.exitCode === null && performance.now() < deadline) await Bun.sleep(10);
+      expect(existsSync(readyPath)).toBe(true);
+      await expect(patch()).rejects.toThrow("Config mutation already in progress");
+      // The refused enable did not stay live.
+      expect(live.apiKeys![0]!.disabled).toBe(true);
+      writeFileSync(releasePath, "release");
+      expect(await holder.exited).toBe(0);
+      expect(await (await patch())!.json()).toMatchObject({ status: "active" });
+      expect(live.apiKeys![0]!.disabled).toBeUndefined();
+      expect((readRawConfig().apiKeys as Array<Record<string, unknown>>)[0]!.disabled).toBeUndefined();
+    } finally {
+      writeFileSync(releasePath, "release");
+      holder.kill();
+      await holder.exited;
     }
   });
 

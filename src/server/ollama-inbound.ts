@@ -60,8 +60,12 @@ export function handleOllamaVersion(): Response {
   return Response.json({ version: VERSION });
 }
 
+/**
+ * Routes `/api/tags` and `/api/show` describe. Budgets stay out of the scope, as on `/v1/models`:
+ * a model whose budget ran out is still the key's to call after the reset. Generation refuses it.
+ */
 function eligibleRoutes(config: OcxConfig, req: Request, admission: DataPlaneAdmission) {
-  const scope = resolveAdmissionModelScope(config, admission);
+  const scope = resolveAdmissionModelScope(config, admission, { budgets: false });
   return listOllamaRoutes(config, req)
     .filter(row => routeAllowedByScope(scope, { providerName: row.route.providerName, modelId: row.route.modelId }));
 }
@@ -82,7 +86,7 @@ export async function handleOllamaShow(config: OcxConfig, req: Request, admissio
   // Same eligibility as /api/tags: a configured concrete route the caller's key may use.
   // Same eligibility as /api/tags, resolved for this selector only.
   const row = findOllamaRoute(config, model, req);
-  const scope = resolveAdmissionModelScope(config, admission);
+  const scope = resolveAdmissionModelScope(config, admission, { budgets: false });
   if (!row || !routeAllowedByScope(scope, { providerName: row.route.providerName, modelId: row.route.modelId })) return ollamaError(404, "model not found");
   // Only facts this proxy knows. No file size, digest, template, license or local model details.
   return Response.json({ details: {}, model_info: {}, capabilities: ["completion"] });

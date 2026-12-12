@@ -18,7 +18,7 @@ const USAGE = `Usage:
   ocx access key create [name] [--json]
   ocx access key get <id-or-name> [--json]
   ocx access key rename <id-or-name> <name> [--json]
-  ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--json]
+  ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <instant|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--json]
   ocx access key rotate <id> [--json]
   ocx access key rotate commit <id> <rotation-id> [--json]
   ocx access key rotate abort <id> <rotation-id> [--json]
@@ -55,9 +55,12 @@ function isUtcIsoInstant(value: unknown): value is string {
  * `attributionSince` and `historyTruncated` describe the DATA SET, not a key, so they print
  * once as a footer. Without `attributionSince`, an absent `lastUsedAt` is unreadable: it
  * could mean "never used" or "nothing is attributable yet".
+ *
+ * STATUS is the server's `active`, `disabled` or `expired`. A proxy that predates key
+ * lifecycle sends none, which prints `-` rather than a guessed `active`.
  */
 function formatKeyRows(payload: Record<string, unknown>, keys: Array<Record<string, unknown>>): string[] {
-  const cells: string[][] = [["ID", "NAME", "PREFIX", "REQ 7D", "TOTAL", "LAST USED"]];
+  const cells: string[][] = [["ID", "NAME", "STATUS", "PREFIX", "REQ 7D", "TOTAL", "LAST USED"]];
   // A string that is not an ISO-8601 UTC instant is not attribution data: treat it like an
   // absent field so malformed payloads still render "unavailable" instead of usage values.
   const attributionSince = isUtcIsoInstant(payload.attributionSince) ? payload.attributionSince : undefined;
@@ -69,6 +72,7 @@ function formatKeyRows(payload: Record<string, unknown>, keys: Array<Record<stri
     cells.push([
       String(entry.id ?? ""),
       String(entry.name ?? ""),
+      typeof entry.status === "string" ? entry.status : "-",
       String(entry.prefix ?? ""),
       // One marker spanning both numeric columns: the union guarantees neither exists.
       !usageAvailable ? "unavailable" : ambiguous ? "ambiguous" : num(usage.requests7d),
@@ -129,11 +133,54 @@ function findKeyRow(keys: Array<Record<string, unknown>>, selector: string): Rec
 function scopeLines(entry: Record<string, unknown>): string[] {
   const list = (value: unknown): string =>
     Array.isArray(value) && value.length > 0 ? (value as string[]).join(", ") : "(any)";
+  const budgets = Array.isArray(entry.budgets) ? entry.budgets as Array<Record<string, unknown>> : [];
   return [
     "API key " + String(entry.name ?? "") + " (" + String(entry.id ?? "") + ")",
+    ...(typeof entry.status === "string" ? ["  status:            " + entry.status] : []),
+    ...(typeof entry.expiresAt === "string" ? ["  expires:           " + entry.expiresAt] : []),
     "  allowed providers: " + list(entry.allowedProviders),
     "  allowed models:    " + list(entry.allowedModels),
+    ...budgets.map(budget => "  budget:            " + formatBudget(budget)),
   ];
+}
+
+/**
+ * One budget as `ocx access key get` prints it: what it covers, how much is used, when it resets.
+ * A budget can name a provider and a model at once, so both are printed. Unpriced requests count
+ * as $0, so a `usd` budget says how many it holds. When budget storage cannot be read, the zero
+ * the server reports is no measurement, so the line says the budget is unavailable instead.
+ */
+function formatBudget(budget: Record<string, unknown>): string {
+  const scope = [
+    ...(typeof budget.provider === "string" ? ["provider " + budget.provider] : []),
+    ...(typeof budget.model === "string" ? ["model " + budget.model] : []),
+  ];
+  const target = scope.length > 0 ? scope.join(", ") : "all models";
+  const amount = (value: unknown): string => typeof value !== "number" ? "?"
+    : budget.metric === "usd" ? "$" + value.toFixed(2) : value.toLocaleString("en-US");
+  const resets = typeof budget.resetsAt === "string" ? ", resets " + budget.resetsAt : "";
+  const unpriced = budget.metric === "usd" && typeof budget.unpricedRequests === "number" && budget.unpricedRequests > 0
+    ? ", " + budget.unpricedRequests.toLocaleString("en-US") + " unpriced requests counted as $0" : "";
+  const state = budget.exhausted === true ? " (exhausted)" : "";
+  const used = budget.unavailable === true ? "unavailable" : amount(budget.used);
+  const closed = budget.unavailable === true ? " (storage unreadable: requests it covers are refused)" : state;
+  return String(budget.metric) + " " + used + " / " + amount(budget.limit)
+    + " per " + String(budget.period) + " on " + target + resets + unpriced + closed;
+}
+
+const BUDGET_SPEC_RE = /^(usd|tokens|requests):([0-9]+(?:\.[0-9]+)?)\/(day|week|month|total)(?:@(.+))?$/;
+
+/**
+ * Parse `<metric>:<limit>/<period>[@<target>]`. The target is a model, bare or `provider/model`,
+ * or `provider=<name>` for every model of one provider. The server validates the result again.
+ */
+function parseBudgetSpec(spec: string): Record<string, unknown> {
+  const match = BUDGET_SPEC_RE.exec(spec.trim());
+  if (!match) throw new CliUsageError("invalid --budget " + spec + "; expected <usd|tokens|requests>:<limit>/<day|week|month|total>[@<model>|@provider=<name>]", USAGE);
+  const [, metric, limit, period, target] = match;
+  const scope = target === undefined ? {}
+    : target.startsWith("provider=") ? { provider: target.slice("provider=".length) } : { model: target };
+  return { metric, limit: Number(limit), period, ...scope };
 }
 
 async function key(argv: string[], deps: RuntimeApiDeps): Promise<void> {
@@ -178,9 +225,17 @@ async function key(argv: string[], deps: RuntimeApiDeps): Promise<void> {
     const clear = takeFlag(args, "--clear");
     const providers = takeAllOptions(args, "--allow-provider");
     const models = takeAllOptions(args, "--allow-model");
+    const disable = takeFlag(args, "--disable");
+    const enable = takeFlag(args, "--enable");
+    const expires = takeOption(args, "--expires");
+    const budgets = takeAllOptions(args, "--budget").map(parseBudgetSpec);
+    const clearBudgets = takeFlag(args, "--clear-budgets");
     rejectArgs(args, USAGE);
-    if (!clear && providers.length === 0 && models.length === 0) {
-      throw new CliUsageError("set requires --allow-provider, --allow-model, or --clear", USAGE);
+    if (disable && enable) throw new CliUsageError("--disable and --enable cannot be combined", USAGE);
+    if (budgets.length > 0 && clearBudgets) throw new CliUsageError("--budget and --clear-budgets cannot be combined", USAGE);
+    if (!clear && providers.length === 0 && models.length === 0 && !disable && !enable && expires === undefined
+      && budgets.length === 0 && !clearBudgets) {
+      throw new CliUsageError("set requires a scope, lifecycle or budget option", USAGE);
     }
     const listed = await runtimeRequest<Record<string, unknown>>("/api/keys", {}, deps);
     const target = findKeyRow(Array.isArray(listed.keys) ? listed.keys as Array<Record<string, unknown>> : [], selector);
@@ -194,6 +249,11 @@ async function key(argv: string[], deps: RuntimeApiDeps): Promise<void> {
     }
     if (providers.length > 0) body.allowedProviders = providers;
     if (models.length > 0) body.allowedModels = models;
+    if (disable || enable) body.disabled = disable;
+    if (expires !== undefined) body.expiresAt = expires === "never" ? null : expires;
+    // Budgets are replaced as a whole list, like the scope dimensions.
+    if (budgets.length > 0) body.budgets = budgets;
+    if (clearBudgets) body.budgets = null;
     const result = await runtimeRequest<Record<string, unknown>>("/api/keys", {
       method: "PATCH",
       body: JSON.stringify(body),

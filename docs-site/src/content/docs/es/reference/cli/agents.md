@@ -473,7 +473,36 @@ ocx access key rename key-example 'Research client' --json
 ocx access key list --json
 ```
 
-Use un ID único real o un nombre inequívoco. Renombrar solo envía `{id,name}` y conserva los ámbitos de proveedor/modelo; no rota ni elimina una clave. La respuesta contiene id/name/createdAt y, opcionalmente, allowedProviders/allowedModels, nunca texto sin formato ni un prefijo. La lista sigue enmascarada. Los nombres no contienen caracteres de control, se recortan, no están vacíos y ocupan como máximo 64 unidades de cadena de JavaScript. La secuencia de lectura y renombrado no es CAS; inspeccione la lista enmascarada tras un resultado desconocido antes de reintentar. El alias raíz `api-key rename` usa el mismo comando.
+Use un ID único real o un nombre inequívoco. Renombrar solo envía `{id,name}` y conserva los ámbitos de proveedor/modelo; no rota ni elimina una clave. Su salida contiene id/name/createdAt y, opcionalmente, allowedProviders/allowedModels, nunca texto sin formato ni un prefijo. El estado, la caducidad y los presupuestos de la clave se leen con `ocx access key get`. La lista sigue enmascarada. Los nombres no contienen caracteres de control, se recortan, no están vacíos y ocupan como máximo 64 unidades de cadena de JavaScript. La secuencia de lectura y renombrado no es CAS; inspeccione la lista enmascarada tras un resultado desconocido antes de reintentar. El alias raíz `api-key rename` usa el mismo comando.
+
+<a id="limit-what-a-shared-key-may-reach-and-spend"></a>
+
+### Limitar lo que una clave compartida puede alcanzar y gastar
+
+```bash
+ocx access key set friend --allow-model openai/gpt-5-mini --allow-model anthropic/claude-sonnet-4-5 --json
+ocx access key set friend --budget usd:20/month --budget tokens:2000000/week@claude-sonnet-4-5 --json
+ocx access key set friend --expires 2027-01-31T00:00:00Z --json
+ocx access key set friend --disable --json
+ocx access key get friend
+```
+
+Estos límites se aplican a quienes el proxy admite con la clave, lo que ocurre en un enlace no loopback y para las personas que llaman vinculadas. Un enlace loopback admite a la mayoría de quienes llaman localmente sin leer ninguna clave, así que para ellos no se comprueban el ámbito, los presupuestos, la caducidad ni la desactivación de la clave. La transcripción de audio (`POST /v1/audio/transcriptions`) siempre exige una clave válida, así que una clave desactivada o caducada se rechaza allí incluso en un enlace loopback.
+
+Las configuraciones de clientes locales que escribe el proxy, como el entorno de Claude Code, el perfil de Claude Desktop y el proveedor de OpenCode, presentan la primera clave de `apiKeys` sea cual sea su estado. En un enlace no loopback, desactivar esa clave o dejarla caducar también rechaza a esos clientes locales. Mantén primero en la lista una clave para tu propia máquina y pon los límites en las claves que compartes. Para recuperarte, vuelve a activar la primera clave o borra su caducidad (`--enable`, `--expires never`), o coloca una clave activa delante de ella en `config.json`; una configuración de cliente conserva la clave con la que se escribió hasta que se vuelve a escribir.
+
+Un presupuesto se escribe `<usd|tokens|requests>:<limit>/<day|week|month|total>`, seguido opcionalmente de `@<model>` (simple o `provider/model`) o de `@provider=<name>`. `--budget` reemplaza la lista completa de presupuestos; `--clear-budgets` la elimina. Los períodos son períodos del calendario UTC y las semanas empiezan el lunes. `usd` es el coste estimado del panel, `tokens` su total mostrado de entrada más salida, y `requests` cuenta las solicitudes que terminaron con un estado inferior a 400.
+
+`--expires` recibe un instante ISO 8601 con `Z` o un desfase, como `2027-01-31T00:00:00Z`. Una fecha sola como `2027-01-31` se rechaza con 400, y `never` borra la caducidad.
+
+En `ocx access key list --json` y `ocx access key get --json`, cada clave tiene un `status` (`active`, `disabled` o `expired`), `disabled: true` y `expiresAt` cuando están definidos, y `budgets` cuando tiene alguno. Cada presupuesto repite su `id`, `metric`, `limit`, `period`, `provider` y `model`, y añade `used` en su propia unidad, `unpricedRequests` (solicitudes con uso pero sin precio conocido, contadas como $0), `periodStart` y `resetsAt` (instantes ISO, `null` para un presupuesto `total`), `exhausted`, y `unavailable: true` cuando no se puede leer el almacenamiento de presupuestos. `ocx access key set --json` imprime la clave actualizada con los mismos campos de estado, ciclo de vida y presupuestos.
+
+Cuando un presupuesto se agota, las solicitudes a los destinos que cubre se rechazan hasta que se restablece: HTTP 403 con `type: model_not_allowed_for_key`, `code: key_budget_exceeded` y `resets_at` (en segundos de época, cuando el destino vuelve a abrirse: el último restablecimiento entre los presupuestos agotados que lo cubren, ausente si alguno de ellos es un presupuesto `total`). Un combo omite el destino cerrado y prueba el siguiente. Cuando todos los destinos de un combo están cerrados, el combo responde con el rechazo del destino que vuelve a abrirse primero entre los que cerró un presupuesto, con el `resets_at` de ese destino. Un destino cerrado por un presupuesto `total` decide solo cuando ningún otro destino vuelve a abrirse. Un combo sin ningún destino cerrado por un presupuesto recibe un rechazo de alcance simple, sin `code` ni `resets_at`. `/v1/models`, la lista de modelos de Gemini, su consulta de modelo y `:countTokens`, y `/api/tags` y `/api/show` de Ollama siguen listando el modelo, y solo se rechaza la generación. Una clave desactivada o caducada se rechaza como una clave desconocida (401). `--enable` y `--expires never` deshacen esas dos cosas.
+
+Un presupuesto sobre un modelo también cubre las solicitudes que no nombran ningún modelo, como una búsqueda sin `model` o la unión a una sesión live o Realtime, porque no se puede demostrar que usen otro modelo. Cuando se agota un presupuesto con modelo y sin proveedor, esas solicitudes se rechazan en todos los proveedores hasta que se restablece. Un presupuesto que además nombra un proveedor las cierra solo en ese proveedor.
+
+Quien tiene una clave puede leer su propia política con `GET /v1/key/info` (encabezado dedicado o bearer): nombre, estado, caducidad, proveedores y modelos permitidos, y cada presupuesto con su consumo y su fecha de restablecimiento. La respuesta nunca contiene el id ni el secreto de la clave. Los mismos ajustes se editan en el panel, en **Enrutamiento → Claves**, donde cada clave muestra también su consumo por modelo; consulta [Dashboard web](/es/guides/web-dashboard/#remote-hub-sessions-keys-and-usage).
+
 
 <a id="explicit-key-model-and-audio-checks"></a>
 

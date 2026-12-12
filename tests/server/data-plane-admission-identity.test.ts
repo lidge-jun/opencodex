@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import {
+  type DataPlaneAdmission,
   hasValidApiAuth,
   isDataPlaneAdmissionSecret,
   isContextPrincipalCurrent,
@@ -23,6 +24,7 @@ import { clearKeptSessionsForTests, keepSessionForTests, takeKeptSession } from 
 import { parsed as acpParsed } from "../fixtures/agy-acp/harness";
 import { acpResumeOwner } from "../../src/server/responses/replay-owner";
 import { createWebsocketHandler } from "../../src/server/index/websocket-handler";
+import { LIVE_SIDEBAND_ADMISSION_SWEEP_MS } from "../../src/server/index/live-sideband-admission";
 import { mintConnectionReplayScope, releaseConnectionReplayScope } from "../../src/responses/state/connection-scope";
 import type { OcxConfig } from "../../src/types";
 import { OPENAI_PROVIDER_TIER_VERSION } from "../../src/types";
@@ -232,6 +234,153 @@ test("only a new-history WebSocket warmup retires the prior ACP conversation bef
   handler.message(socket, JSON.stringify(warmup));
   expect(completed).toEqual([original.lifetime.signal, fresh.lifetime.signal, fresh.lifetime.signal]);
   expect(data.acpResumeConnection).toBe(fresh);
+});
+
+/** A Responses socket admitted at its handshake by `secret`; each turn returns what it answered. */
+function keySocketTurns(config: OcxConfig, secret: string) {
+  const admission = resolveDataPlaneAdmissionSecret(secret, config)!;
+  const data = buildResponsesWsData(new Headers(), admission);
+  const frames: Array<{ type: string; status?: number; error?: { type?: string; code?: string } }> = [];
+  const handler = createWebsocketHandler({ config, deps: {} } as Parameters<typeof createWebsocketHandler>[0]);
+  const socket = {
+    data, readyState: 1, send(text: string) { frames.push(JSON.parse(text)); return 1; },
+  } as unknown as Parameters<typeof handler.message>[0];
+  return () => {
+    frames.length = 0;
+    handler.message(socket, JSON.stringify({ type: "response.create", generate: false, model: "test/gpt-test" }));
+    return frames.map(frame => frame.type === "error" ? [frame.status, frame.error?.type, frame.error?.code] : frame.type);
+  };
+}
+
+const refusedTurn = [[401, "authentication_error", "invalid_api_key"]];
+
+test("a key disabled, expired or deleted after the handshake takes no new turn on its open socket", () => {
+  const config = remoteConfig();
+  const key = config.apiKeys![0]!;
+  const turn = keySocketTurns(config, key.key);
+  expect(turn()).toContain("response.completed");
+  key.disabled = true;
+  expect(turn()).toEqual(refusedTurn);
+  delete key.disabled;
+  key.expiresAt = new Date(Date.now() - 1).toISOString();
+  expect(turn()).toEqual(refusedTurn);
+  key.expiresAt = new Date(Date.now() + 60_000).toISOString();
+  expect(turn()).toContain("response.completed");
+  config.apiKeys = config.apiKeys!.slice(1);
+  expect(turn()).toEqual(refusedTurn);
+});
+
+test("a secret rotated away after the handshake takes no new turn; the replacement's socket keeps going", () => {
+  const config = remoteConfig();
+  const key = config.apiKeys![0]!;
+  const replacement = "ocx_data_firstreplacement";
+  key.pendingRotation = {
+    id: "rotation", key: replacement, createdAt: "2026-07-31T00:00:00.000Z", expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  const original = keySocketTurns(config, key.key);
+  const rotated = keySocketTurns(config, replacement);
+  expect(original()).toContain("response.completed");
+  expect(rotated()).toContain("response.completed");
+  // Committing the rotation, as api-key-rotation.ts does: the replacement becomes the key.
+  key.key = replacement;
+  delete key.pendingRotation;
+  expect(original()).toEqual(refusedTurn);
+  expect(rotated()).toContain("response.completed");
+  // A rotation abandoned or left to expire retires the secret it offered.
+  const abandoned = "ocx_data_firstabandoned";
+  key.pendingRotation = { id: "abandoned", key: abandoned, createdAt: "2026-07-31T00:00:00.000Z", expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  const pending = keySocketTurns(config, abandoned);
+  expect(pending()).toContain("response.completed");
+  key.pendingRotation.expiresAt = new Date(Date.now() - 1).toISOString();
+  expect(pending()).toEqual(refusedTurn);
+  expect(rotated()).toContain("response.completed");
+});
+
+/** An attached live sideband relay admitted by `admission`, recording what reached each side. */
+function liveSideband(handler: ReturnType<typeof createWebsocketHandler>, admission: DataPlaneAdmission) {
+  const relayed: unknown[] = [];
+  const closes: Array<[number, string]> = [];
+  const upstreamCloses: number[] = [];
+  const listeners = new Map<string, (event: { code: number; reason: string }) => void>();
+  const upstream = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send(frame: unknown) { relayed.push(frame); },
+    close(code: number, reason: string) {
+      upstreamCloses.push(code);
+      upstream.readyState = 3;
+      listeners.get("close")?.({ code, reason });
+    },
+    addEventListener(type: string, listener: (event: { code: number; reason: string }) => void) { listeners.set(type, listener); },
+    removeEventListener() {},
+  };
+  let released = 0;
+  const data: WsData = {
+    kind: "live-sideband",
+    admission,
+    liveUpstream: upstream as unknown as WebSocket,
+    liveUpstreamHandoff: { failure: () => undefined, take: () => ({ ok: true, frames: [] }) },
+    liveOpened: true,
+    liveTurnAdmissionLease: { release: () => { released++; } } as unknown as WsData["liveTurnAdmissionLease"],
+  };
+  const socket = {
+    data,
+    readyState: 1,
+    send: () => 1,
+    close(code: number, reason: string) {
+      if (socket.readyState !== 1) return;
+      socket.readyState = 3;
+      closes.push([code, reason]);
+      handler.close(socket as unknown as Parameters<typeof handler.close>[0], code, reason);
+    },
+  };
+  const ws = socket as unknown as Parameters<typeof handler.message>[0];
+  handler.open(ws);
+  return { send: (frame: string) => handler.message(ws, frame), relayed, closes, upstreamCloses, released: () => released };
+}
+
+const revokedSideband: Array<[number, string]> = [[4401, "api key revoked"]];
+
+test("a key disabled after a live sideband handshake stops relaying its next frame and closes the call", () => {
+  const config = remoteConfig();
+  const key = config.apiKeys![0]!;
+  const handler = createWebsocketHandler({ config, deps: {} } as Parameters<typeof createWebsocketHandler>[0]);
+  const relay = liveSideband(handler, resolveDataPlaneAdmissionSecret(key.key, config)!);
+  relay.send("before");
+  expect(relay.relayed).toEqual(["before"]);
+  key.disabled = true;
+  relay.send("after");
+  expect(relay.relayed).toEqual(["before"]);
+  expect(relay.closes).toEqual(revokedSideband);
+  expect(relay.upstreamCloses).toEqual([4401]);
+  expect(relay.released()).toBe(1);
+});
+
+test("a quiet live sideband whose key is revoked closes at the next sweep; loopback and current keys keep relaying", () => {
+  jest.useFakeTimers();
+  try {
+    const config = remoteConfig();
+    const [first, second] = config.apiKeys!;
+    const handler = createWebsocketHandler({ config, deps: {} } as Parameters<typeof createWebsocketHandler>[0]);
+    const expired = liveSideband(handler, resolveDataPlaneAdmissionSecret(first!.key, config)!);
+    const current = liveSideband(handler, resolveDataPlaneAdmissionSecret(second!.key, config)!);
+    const loopback = liveSideband(handler, { kind: "loopback", source: "loopback" });
+    first!.expiresAt = new Date(Date.now() - 1).toISOString();
+    jest.advanceTimersByTime(LIVE_SIDEBAND_ADMISSION_SWEEP_MS - 1);
+    expect(expired.closes).toEqual([]);
+    jest.advanceTimersByTime(1);
+    expect(expired.closes).toEqual(revokedSideband);
+    expect(expired.upstreamCloses).toEqual([4401]);
+    config.apiKeys = [];
+    current.send("still relayed");
+    expect(current.closes).toEqual(revokedSideband);
+    loopback.send("loopback frame");
+    jest.advanceTimersByTime(LIVE_SIDEBAND_ADMISSION_SWEEP_MS);
+    expect(loopback.relayed).toEqual(["loopback frame"]);
+    expect(loopback.closes).toEqual([]);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test.each([false, true])("closing a socket retires its ACP owner before turn cancellation (authenticated=%s)", authenticated => {

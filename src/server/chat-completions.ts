@@ -254,6 +254,13 @@ async function handleChatCompletionsWithBudget(
   const advisorAdmissionPolicy = callerPolicy ? intersectAdmissionPolicies(hostPolicy, callerPolicy) : hostPolicy;
   const admission = callerPolicy ? inheritAdmissionPolicy(logIds?.admission, advisorAdmissionPolicy) : logIds?.admission;
   const inheritedAdmissionScope = callerPolicy ? advisorAdmissionPolicy.modelScope : undefined;
+  // An internal hop spends on behalf of the request that caused it, so its usage rows, and the
+  // budgets of that request's key, name the originating admission instead of this listener's.
+  const origin = callerPolicy?.usageAttribution;
+  if (origin) {
+    logCtx.admissionKind = origin.admissionKind;
+    logCtx.apiKeyId = origin.apiKeyId;
+  }
   let chatBody: Rec;
   try {
     const rawBody = await readChatBody(req, translatorBudget, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
