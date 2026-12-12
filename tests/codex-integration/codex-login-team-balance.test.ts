@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { handleCodexAuthLoginStart } from "../../src/codex/auth-api/login-flow";
 import { CODEX_LOGIN_TERMINAL_TTL_MS, codexAuthLoginState } from "../../src/codex/auth-api/login-state";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { getAccountQuota } from "../../src/codex/quota";
+import { clearAccountQuota, getAccountQuota, settleQuotaPersistenceForTests } from "../../src/codex/quota";
 import { saveConfig } from "../../src/config";
 import { clearLoginState, OAUTH_PROVIDERS, waitForLoginSettled } from "../../src/oauth";
 import { saveCredential } from "../../src/oauth/store";
@@ -28,6 +28,8 @@ function planJwt(): string {
 
 afterEach(async () => {
   clearLoginState("chatgpt");
+  clearAccountQuota();
+  await settleQuotaPersistenceForTests();
   if (priorOcxHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = priorOcxHome;
   if (priorCodexHome === undefined) delete process.env.CODEX_HOME;
