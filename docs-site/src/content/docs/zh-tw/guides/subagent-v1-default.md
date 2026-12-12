@@ -34,7 +34,7 @@ ocx v2 mode v2-plaintext --live --acknowledge-plaintext-agent-messages
 }
 ```
 
-復原方式：以 `ocx v2 model-mode <model> v1` 將發起該任務的父模型固定為 V1，然後開啟新對話，因為既有對話會保留加密的代理訊息。若 Codex App 仍沿用舊設定，請執行 `ocx sync` 並重新啟動應用程式。這會修改本機目標。對於獨立的線上執行環境，請執行 `ocx v2 off --live`（僅限基礎模式）與 `ocx v2 model-mode <model> v1 --live`，再以 `ocx v2 status --live --json` 確認。在基礎模式下，只要 Codex 的全域 `multi_agent_v2` 覆寫仍開啟，固定就會被拒絕，因此請先執行 `ocx v2 off`。在明確的 `ocx v2 mode` 下，固定會關閉該覆寫，未固定模型的新工作階段也可能使用 V1。若要復原，請在執行 `ocx v2 on` 之前以 `ocx v2 model-mode <model> default` 移除每個固定。
+復原方式：以 `ocx v2 model-mode <model> v1` 將發起該任務的父模型固定為 V1，然後開啟新對話，因為既有對話會保留加密的代理訊息。若 Codex App 仍沿用舊設定，請執行 `ocx sync` 並重新啟動應用程式。這會修改本機目標。對於獨立的線上執行環境，請執行 `ocx v2 off --live`（僅限基礎模式）與 `ocx v2 model-mode <model> v1 --live`，再以 `ocx v2 status --live --json` 確認。在基礎模式下，只要 Codex 的全域 `multi_agent_v2` 覆寫仍開啟，固定就會被拒絕，因此請先執行 `ocx v2 off`。在明確的 `ocx v2 mode` 下，固定會關閉該覆寫，未固定模型的新工作階段也可能使用 V1。
 
 結果是 HTTP 400，而且密文絕不回顯。刻意採取失敗關閉：轉送無法讀取的內容，會讓子代理收到空白指令，卻給出看似肯定的錯誤答案。
 

@@ -42,7 +42,7 @@ The spawn is rejected rather than silently producing an empty child task:
 }
 ```
 
-To recover, pin the parent model that spawned the task with `ocx v2 model-mode <model> v1` and start a new thread, because an existing thread keeps its encrypted agent messages. If a long-running Codex App still uses the old surface, run `ocx sync` and restart the app. This changes the local target. For a separate live runtime, run `ocx v2 off --live` (base mode only) and `ocx v2 model-mode <model> v1 --live`, then confirm with `ocx v2 status --live --json`. In base mode the pin is refused while Codex's global `multi_agent_v2` override is on, so run `ocx v2 off` first. Under an explicit `ocx v2 mode`, the pin turns that override off, so new sessions of unpinned models can also use V1. To undo, remove each pin with `ocx v2 model-mode <model> default` before running `ocx v2 on`.
+To recover, pin the parent model that spawned the task with `ocx v2 model-mode <model> v1` and start a new thread, because an existing thread keeps its encrypted agent messages. If a long-running Codex App still uses the old surface, run `ocx sync` and restart the app. This changes the local target. For a separate live runtime, run `ocx v2 off --live` (base mode only) and `ocx v2 model-mode <model> v1 --live`, then confirm with `ocx v2 status --live --json`. In base mode the pin is refused while Codex's global `multi_agent_v2` override is on, so run `ocx v2 off` first. Under an explicit `ocx v2 mode`, the pin turns that override off, so new sessions of unpinned models can also use V1.
 
 HTTP 400, and the ciphertext is never echoed back. Failing closed is deliberate: forwarding an
 unreadable payload would give the child an empty instruction and a confidently wrong answer.
