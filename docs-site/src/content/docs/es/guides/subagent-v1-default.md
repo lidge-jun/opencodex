@@ -31,10 +31,12 @@ La creación del subagente se rechaza para evitar que reciba una tarea vacía si
 {
   "error": {
     "code": "unreadable_encrypted_agent_task",
-    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread."
+    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread (if the old surface persists, run 'ocx sync' and restart the Codex App)."
   }
 }
 ```
+
+Para recuperarte, fija en V1 el modelo padre que creó la tarea con `ocx v2 model-mode <model> v1` y abre un hilo nuevo, porque un hilo existente conserva sus mensajes de agente cifrados. Si la Codex App sigue usando la configuración anterior, ejecuta `ocx sync` y reinicia la aplicación.
 
 La respuesta es HTTP 400 y nunca devuelve el texto cifrado. El rechazo es deliberado: reenviar una carga ilegible entregaría al subagente instrucciones vacías y podría producir una respuesta incorrecta presentada con seguridad.
 

@@ -23,10 +23,12 @@ OpenCodex をインストールすると、サブエージェントのサーフ�
 {
   "error": {
     "code": "unreadable_encrypted_agent_task",
-    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread."
+    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread (if the old surface persists, run 'ocx sync' and restart the Codex App)."
   }
 }
 ```
+
+復旧するには、タスクを生成した親モデルを `ocx v2 model-mode <model> v1` で V1 に固定し、新しいスレッドを開始してください。既存のスレッドには暗号化されたエージェントメッセージが残るためです。Codex App が古い設定のままの場合は `ocx sync` を実行してアプリを再起動してください。
 
 HTTP 400 が返され、暗号文は応答に含まれません。読めないペイロードを転送すると、子は空の指示から自信ありげな誤答を返しかねないため、安全側で拒否します。
 

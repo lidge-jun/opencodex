@@ -31,10 +31,12 @@ ocx v2 mode v2-plaintext --live --acknowledge-plaintext-agent-messages
 {
   "error": {
     "code": "unreadable_encrypted_agent_task",
-    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread."
+    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread (if the old surface persists, run 'ocx sync' and restart the Codex App)."
   }
 }
 ```
+
+恢复方法：用 `ocx v2 model-mode <model> v1` 将发起该任务的父模型固定为 V1，然后新建会话，因为已有会话会保留加密的代理消息。如果 Codex App 仍使用旧设置，请运行 `ocx sync` 并重启应用。
 
 响应为 HTTP 400，密文绝不会回传。有意采用封闭式失败：转发无法读取的载荷会让子代理收到空指令，却给出看似确定的错误答案。
 
