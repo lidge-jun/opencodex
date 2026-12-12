@@ -316,7 +316,7 @@ export async function captureGitWorkspaceSnapshot(
       if (hashed < MAX_HASHED_FILES) {
         hashed++;
         worktreeDigest = await fingerprintWorktreePath(canonicalWorkspace, relPath, trackFileMode);
-        if (worktreeDigest === "UNREADABLE") incomplete = true;
+        if (worktreeDigest === "UNREADABLE" || worktreeDigest === "DIR") incomplete = true;
       } else {
         hashTruncated = true;
         worktreeDigest = "UNHASHED";
@@ -380,7 +380,9 @@ export async function diffGitWorkspaceSnapshots(
     const bothHashed = beforeEntry.worktreeDigest !== "UNHASHED"
       && afterEntry.worktreeDigest !== "UNHASHED"
       && beforeEntry.worktreeDigest !== "UNREADABLE"
-      && afterEntry.worktreeDigest !== "UNREADABLE";
+      && afterEntry.worktreeDigest !== "UNREADABLE"
+      && beforeEntry.worktreeDigest !== "DIR"
+      && afterEntry.worktreeDigest !== "DIR";
     const digestChanged = bothHashed && beforeEntry.worktreeDigest !== afterEntry.worktreeDigest;
     if (statusChanged || stagedChanged || digestChanged) {
       changed.add(path);

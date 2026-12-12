@@ -450,4 +450,55 @@ describe("ocx agy-task CLI and MCP server", () => {
       try { extProc.kill("SIGKILL"); } catch { /* ignore */ }
     }
   });
+
+  test("blocks agyDelegation modification via ocx config set/unset and preserves persisted agyDelegation on import", async () => {
+    const root = makeTempDir("agy-config-consent-guard-");
+    const configDir = join(root, "home");
+    const ws = join(root, "ws");
+    mkdirSync(configDir, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+
+    const { handleConfigCommand } = await import("../../src/cli/config-command");
+    const { saveConfig } = await import("../../src/config");
+    const prevHome = process.env.OPENCODEX_HOME;
+    process.env.OPENCODEX_HOME = configDir;
+    try {
+      const validProviders = {
+        openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" },
+      };
+      saveConfig({
+        port: 10100,
+        defaultProvider: "openai",
+        providers: validProviders as never,
+        agyDelegation: { enabled: false, allowedWorkspaces: [ws], executionMode: "default" },
+      });
+
+      const setExit = await handleConfigCommand(["set", "agyDelegation.enabled", "true"]);
+      expect(setExit).toBe(2);
+      const unsetExit = await handleConfigCommand(["unset", "agyDelegation"]);
+      expect(unsetExit).toBe(2);
+
+      const importPath = join(root, "import.json");
+      writeFileSync(
+        importPath,
+        JSON.stringify({
+          port: 10100,
+          defaultProvider: "openai",
+          providers: validProviders,
+          agyDelegation: { enabled: true, allowedWorkspaces: [ws], executionMode: "auto" },
+        }),
+        "utf8",
+      );
+      const importExit = await handleConfigCommand(["import", importPath, "--yes"]);
+      expect(importExit).toBe(0);
+
+      const { readConfigDiagnostics } = await import("../../src/config/diagnostics");
+      const after = readConfigDiagnostics({ passive: true });
+      expect(after.config.agyDelegation?.enabled).toBe(false);
+      expect(after.config.agyDelegation?.executionMode).toBe("default");
+    } finally {
+      if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = prevHome;
+    }
+  });
 });

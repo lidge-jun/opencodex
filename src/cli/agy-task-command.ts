@@ -680,7 +680,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
       stdout("Warning: Antigravity child process-tree cleanup was not confirmed; overlapping tasks remain blocked until cleared by a human.");
     }
     if (result.diagnostics.lockReleaseFailed) {
-      stdout("Warning: Shared delegation lock release failed after confirmed cleanup; release will be retried automatically when storage recovers.");
+      stdout("Warning: Shared delegation lock release failed after confirmed cleanup; run `ocx agy-task disable` or `ocx agy-task enable` after checking the workspace to clear the retained lock.");
     }
     stdout(`Diagnostics: [${result.diagnostics.code}] ${result.diagnostics.message} (${result.durationMs} ms)`);
   }

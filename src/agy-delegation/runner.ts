@@ -2,6 +2,7 @@ import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import {
   ACP_AUTH_REQUIRED,
   MAX_ACP_LINE_BYTES,
+  MAX_ACP_PROMPT_BYTES,
   MAX_ACP_TOTAL_BYTES,
   acpTerminal,
   agyDisabledTools,
@@ -723,9 +724,10 @@ export async function runAgyDelegatedTask(
         );
       }
 
-      if (earlyCloseCode !== undefined) {
+      if (earlyCloseCode !== undefined || activeChild.exitCode !== null || activeChild.signalCode !== null) {
         const cleanupMsg = await reapAndBuildCleanupSuffix(true);
-        const exitMsg = `Antigravity CLI exited before ACP startup (exit code ${earlyCloseCode ?? "null"}).`;
+        const exitCodeShown = earlyCloseCode ?? activeChild.exitCode ?? "null";
+        const exitMsg = `Antigravity CLI exited before ACP startup (exit code ${exitCodeShown}).`;
         return makeFailureResult(
           startedAt,
           "failed",
@@ -846,7 +848,7 @@ export async function runAgyDelegatedTask(
       diagnostics: {
         ...result.diagnostics,
         lockReleaseFailed: true,
-        message: `${result.diagnostics.message} (Shared delegation lock release failed after confirmed cleanup; release will be retried automatically when storage recovers.)`,
+        message: `${result.diagnostics.message} (Shared delegation lock release failed after confirmed cleanup; for MCP hosts the owning host retries release on its next lock operation, while one-shot CLI runs require a verified \`ocx agy-task disable\` or \`ocx agy-task enable\` reset.)`,
       },
     };
   }
@@ -1114,10 +1116,28 @@ async function driveDelegationSession(params: {
     return true;
   };
 
+  const confirmModelBeforePrompt = (): boolean => {
+    const modelSelector = findSelector(state, "model");
+    selectedModel = modelSelector.ok ? currentSelection(modelSelector.selector)?.value : undefined;
+    if (request.model) {
+      const matched = modelSelector.ok ? matchValue(modelSelector.selector.values, [request.model]) : { ok: false as const };
+      if (!matched.ok || selectedModel !== matched.value.value) {
+        finish("failed", "agy_model_unconfirmed", "Antigravity CLI changed or dropped the requested model before prompting.");
+        return false;
+      }
+    }
+    return true;
+  };
+
   const sendPrompt = (): void => {
     if (settled || !sessionId) return;
     if (!confirmModeBeforePrompt()) return;
+    if (!confirmModelBeforePrompt()) return;
     const prompt = buildDelegationPrompt(request, workspaceName);
+    if (Buffer.byteLength(prompt, "utf8") > MAX_ACP_PROMPT_BYTES) {
+      finish("invalid_request", "agy_prompt_too_large", "The delegated task prompt exceeds the ACP prompt byte limit.");
+      return;
+    }
     const frame = sessionPromptFrame(nextId, sessionId, prompt);
     const line = `${JSON.stringify(frame)}\n`;
     if (Buffer.byteLength(line, "utf8") > MAX_ACP_LINE_BYTES) {

@@ -1,4 +1,5 @@
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { isPathWithinRoot } from "./workspace";
@@ -102,31 +103,25 @@ function isEntryOwnerAlive(entry: Pick<CrossProcessLockEntry, "id" | "pid">): bo
 function withLockMutex<T>(configDir: string, fn: (statePath: string) => T): T {
   const lockDir = join(configDir, "agy-delegation-locks");
   mkdirSync(lockDir, { recursive: true });
-  const mutexPath = join(lockDir, "lock.mutex");
+  const mutexDbPath = join(lockDir, "lock.sqlite");
   const statePath = join(lockDir, "active.json");
-  const deadline = Date.now() + 1_000;
-  let fd: number | undefined;
-  while (fd === undefined) {
-    try {
-      fd = openSync(mutexPath, "wx");
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException | null)?.code;
-      if (code !== "EEXIST") throw error;
-      try {
-        const st = statSync(mutexPath);
-        if (Date.now() - st.mtimeMs > 10_000) unlinkSync(mutexPath);
-      } catch {
-        /* ignore race */
-      }
-      if (Date.now() >= deadline) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
+  const db = new Database(mutexDbPath, { create: true });
+  let txOpen = false;
   try {
-    return fn(statePath);
+    db.exec("PRAGMA busy_timeout = 1000; BEGIN IMMEDIATE");
+    txOpen = true;
+    const result = fn(statePath);
+    db.exec("COMMIT");
+    txOpen = false;
+    return result;
+  } catch (error) {
+    if (txOpen) {
+      try { db.exec("ROLLBACK"); } catch { /* close below releases the OS lock */ }
+      txOpen = false;
+    }
+    throw error;
   } finally {
-    try { closeSync(fd); } catch { /* ignore */ }
-    try { unlinkSync(mutexPath); } catch { /* ignore */ }
+    try { db.close(); } catch { /* ignore */ }
   }
 }
 
@@ -491,16 +486,26 @@ export function acquireCrossProcessSlot(
 }
 
 /** Clear tainted unconfirmed-cleanup workspace locks after human operator verification/reset. */
-export function clearUnconfirmedDelegationLocks(configDir = getConfigDir()): ClearDelegationLocksResult {
+export function clearUnconfirmedDelegationLocks(
+  configDir = getConfigDir(),
+  options: { expectedEntries?: ReadonlyArray<{ id: string; status: CrossProcessLockStatus }> } = {},
+): ClearDelegationLocksResult {
+  const expectedMap = options.expectedEntries
+    ? new Map(options.expectedEntries.map(item => [item.id, item.status]))
+    : undefined;
   return withLockMutex(configDir, statePath => {
     const state = readLockStateStrict(statePath);
     const plan = prepareLockReconciliation(configDir, state);
     const nextEpoch = state.resetEpoch + 1;
     let clearedFromEntries = 0;
+    const clearedIds = new Set<string>(plan.clearedTaintIds);
     const retained: CrossProcessLockEntry[] = [];
     for (const entry of plan.entries) {
-      if (entry.status === "unconfirmed_cleanup" || (entry.status === "child_launched" && !isEntryOwnerAlive(entry))) {
+      const eligible = entry.status === "unconfirmed_cleanup" || (entry.status === "child_launched" && !isEntryOwnerAlive(entry));
+      const matchesTarget = !expectedMap || expectedMap.get(entry.id) === entry.status;
+      if (eligible && matchesTarget) {
         clearedFromEntries++;
+        clearedIds.add(entry.id);
       } else {
         retained.push(entry);
       }
@@ -508,7 +513,15 @@ export function clearUnconfirmedDelegationLocks(configDir = getConfigDir()): Cle
     const clearedCount = clearedFromEntries + plan.clearedTaintIds.size + plan.flushedReleaseIds.size;
     writeLockStateAtomic(statePath, { resetEpoch: nextEpoch, entries: retained });
     commitLockReconciliation(configDir, plan, nextEpoch);
-    localTaintedSlots.delete(configDir);
+    if (!expectedMap) {
+      localTaintedSlots.delete(configDir);
+    } else {
+      const taints = localTaintedSlots.get(configDir);
+      if (taints) {
+        for (const id of clearedIds) taints.delete(id);
+        if (taints.size === 0) localTaintedSlots.delete(configDir);
+      }
+    }
     return {
       clearedCount,
       retainedActiveCount: retained.length,
