@@ -36,7 +36,7 @@ ocx v2 mode v2-plaintext --live --acknowledge-plaintext-agent-messages
 }
 ```
 
-복구하려면 작업을 생성한 부모 모델을 `ocx v2 model-mode <model> v1`로 V1에 고정하고 새 스레드를 시작하세요. 기존 스레드에는 암호화된 에이전트 메시지가 남아 있기 때문입니다. Codex App이 이전 설정을 계속 사용하면 `ocx sync`를 실행하고 앱을 다시 시작하세요. 이 명령은 로컬 대상을 변경합니다. 라이브 런타임에는 `--live`를 추가하고 `ocx v2 status --live --json`으로 확인하세요. 기본 모드에서는 Codex의 전역 `multi_agent_v2` 재정의가 켜져 있으면 고정이 거부됩니다(먼저 `ocx v2 off` 실행). 명시적인 `ocx v2 mode`에서는 고정이 이 재정의를 끄므로 고정하지 않은 모델의 새 세션도 V1을 사용할 수 있습니다. `ocx v2 on`으로 되돌릴 수 있습니다.
+복구하려면 작업을 생성한 부모 모델을 `ocx v2 model-mode <model> v1`로 V1에 고정하고 새 스레드를 시작하세요. 기존 스레드에는 암호화된 에이전트 메시지가 남아 있기 때문입니다. Codex App이 이전 설정을 계속 사용하면 `ocx sync`를 실행하고 앱을 다시 시작하세요. 이는 로컬 대상을 변경합니다. 별도의 라이브 런타임에서는 `ocx v2 off --live`(기본 모드에서만)와 `ocx v2 model-mode <model> v1 --live`를 실행한 뒤 `ocx v2 status --live --json`으로 확인하세요. 기본 모드에서는 Codex의 전역 `multi_agent_v2` 재정의가 켜져 있으면 고정이 거부되므로 먼저 `ocx v2 off`를 실행하세요. 명시적인 `ocx v2 mode`에서는 고정이 이 재정의를 끄므로 고정하지 않은 모델의 새 세션도 V1을 사용할 수 있습니다. 되돌리려면 `ocx v2 on` 전에 각 고정을 `ocx v2 model-mode <model> default`로 제거하세요.
 
 HTTP 400을 반환하며 암호문은 응답에 포함하지 않습니다. 읽을 수 없는 페이로드를 전달하면 자식은 빈 지시를 받고 틀린 답을 확신 있게 내놓을 수 있어 의도적으로 안전하게 실패합니다.
 

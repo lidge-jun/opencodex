@@ -36,7 +36,7 @@ ocx v2 mode v2-plaintext --live --acknowledge-plaintext-agent-messages
 }
 ```
 
-恢复方法：用 `ocx v2 model-mode <model> v1` 将发起该任务的父模型固定为 V1，然后新建会话，因为已有会话会保留加密的代理消息。如果 Codex App 仍使用旧设置，请运行 `ocx sync` 并重启应用。该命令修改本地目标；对于在线运行时，请加上 `--live` 并用 `ocx v2 status --live --json` 确认。在基础模式下，只要 Codex 的全局 `multi_agent_v2` 覆盖处于开启状态，固定就会被拒绝（请先运行 `ocx v2 off`）。在显式的 `ocx v2 mode` 下，固定会关闭该覆盖，因此未固定模型的新会话也可能改用 V1；`ocx v2 on` 可恢复。
+恢复方法：用 `ocx v2 model-mode <model> v1` 将发起该任务的父模型固定为 V1，然后新建会话，因为已有会话会保留加密的代理消息。如果 Codex App 仍使用旧设置，请运行 `ocx sync` 并重启应用。这会修改本地目标。对于独立的在线运行时，请运行 `ocx v2 off --live`（仅基础模式）和 `ocx v2 model-mode <model> v1 --live`，然后用 `ocx v2 status --live --json` 确认。在基础模式下，只要 Codex 的全局 `multi_agent_v2` 覆盖处于开启状态，固定就会被拒绝，因此请先运行 `ocx v2 off`。在显式的 `ocx v2 mode` 下，固定会关闭该覆盖，未固定模型的新会话也可能使用 V1。如需撤销，请在运行 `ocx v2 on` 之前用 `ocx v2 model-mode <model> default` 移除每个固定。
 
 响应为 HTTP 400，密文绝不会回传。有意采用封闭式失败：转发无法读取的载荷会让子代理收到空指令，却给出看似确定的错误答案。
 
