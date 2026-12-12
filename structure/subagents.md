@@ -124,8 +124,9 @@ injection; V2 can additionally receive natural-priority guidance when its catalo
 The helper tests pin guidance behavior, not native tool-description equivalence.
 
 A nonblank bare id in `modelPickerOrder` opts into complete-picker display ordering. Exact
-ids take precedence over raw/encoded equivalents; routed-only and empty lists keep the legacy
-ordering behavior. This does not change the separate `opencodex_spawn_priority` contract.
+ids take precedence over raw/encoded equivalents; manual routed-only and empty lists keep the
+legacy ordering behavior. Saved presets order the current visible routed rows, including featured
+rows, while retaining their natural ranks for `opencodex_spawn_priority`.
 Retained rows recompute their natural ranks from the current featured roster and account-selector
 stride before display order is applied, so a discovery outage cannot preserve an obsolete
 featured or picker rank. Canonical `opencode-go` rows retain their configured reasoning ladder
@@ -500,14 +501,13 @@ behaviors.
 
 ### Saved picker presets
 
-The Models page saves routed snapshots in `modelPickerOrder` and records their origin in
-`modelPickerOrderMode` (`alphabetical`, `provider`, `most-used`). Mode is UI provenance, not a
-catalog sorting policy: catalog writers consume the saved array. Routed-only featured/native
-bands and complete-picker natural-rank preservation remain as described above. Public
-`buildCatalogEntries` accepts the order before optional native-source inputs and applies the complete-order
-pass after building. On-disk convergence retains its existing post-merge final pass.
+The Models page saves `modelPickerOrder` and its preset in `modelPickerOrderMode`
+(`alphabetical`, `provider`, `most-used`). Writers apply presets to current routed rows,
+including outage-retained rows; manual orders and native rows keep their existing treatment.
+`buildCatalogEntries` applies the preset to live Codex lists. Most-used refreshes from the cooperative usage aggregate on visible-set changes.
+A successful commit persists it only while picker settings and inventory match; incomplete usage retains the snapshot.
 
-Claude ModelInfo ordering receives optional `{ modelPickerOrder, featured }` after `fastRows`.
+Claude ModelInfo ordering receives optional `{ modelPickerOrder, modelPickerOrderMode, featured }` after `fastRows`.
 It orders routed output groups after alias deduplication, preserving the collision winner and
 base/1M/Fast siblings. Native groups and explicit Desktop profile ownership are unchanged.
 Native Codex advertisements still follow display priority; private guidance ranks do not freeze them.

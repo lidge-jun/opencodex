@@ -32,9 +32,11 @@ test("ambiguous raw identity does not choose a catalog row", () => {
     { provider: "p", id: "upstream", namespaced: "p/a" }, { provider: "p", id: "upstream", namespaced: "p/b" },
   ])).toEqual(["p/a", "p/b"]);
 });
-test("saved mode is snapshot provenance across roster drift; full native orders remain Custom", () => {
+test("saved mode survives model drift; full native orders remain Custom", () => {
   expect(modelPickerOrderMode(models, [])).toBe("default");
-  expect(modelPickerOrderMode(models, ["alpha/alpha", "alpha/zeta", "zeta/beta"])).toBe("provider");
+  expect(modelPickerOrderMode([], [], "provider")).toBe("provider");
+  expect(modelPickerOrderMode(models, ["alpha/alpha", "alpha/zeta", "zeta/beta"])).toBe("custom");
+  expect(modelPickerOrderMode(models, ["alpha/alpha", "alpha/zeta", "zeta/beta"], "provider")).toBe("provider");
   expect(modelPickerOrderMode([...models, "new/model"], ["gone/model", "alpha/zeta"], "most-used")).toBe("most-used");
   expect(modelPickerOrderMode(models, ["gpt-5.5", "alpha/zeta"], "most-used")).toBe("custom");
   expect(modelPickerOrderMode(models, ["alpha/zeta"])).toBe("custom");

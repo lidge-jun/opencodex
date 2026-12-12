@@ -23,7 +23,7 @@ priorities `i * N + j`, where `j` is the selector's zero-based position; a route
 rows are moved outside those selector groups. Codex still advertises only the first five
 picker-visible rows.
 
-Without complete-picker ordering, the relevant no-selector priorities are:
+Without complete-picker ordering or a saved preset, the relevant no-selector priorities are:
 
 | Catalog entry | Priority | Source |
 | --- | ---: | --- |
@@ -131,7 +131,7 @@ model choice. If supporting accounts exist but are temporarily exhausted or unav
 as a retryable rate limit. These states are never reported as an invalid API key; choose another
 available model or wait for the capable account's quota window to reopen.
 
-Use `modelPickerOrder` for display-only ordering of routed `<provider>/<model>` rows beyond that
+Use a manual `modelPickerOrder` for display-only ordering of routed `<provider>/<model>` rows beyond that
 featured block:
 
 ```json
@@ -168,7 +168,7 @@ their selector-qualified id in the list.
 Previously, native ids in `modelPickerOrder` were ignored. An existing list containing
 a bare native id now activates complete-picker ordering, including featured rows.
 Remove bare native ids to keep the previous routed-only behavior. Unset, empty and
-routed-only lists retain their behavior; OpenCodex's natural-priority guidance candidate calculation is unchanged.
+manual routed-only lists retain their behavior; OpenCodex's natural-priority guidance candidate calculation is unchanged.
 
 `modelPickerOrder` preserves OpenCodex's natural-priority calculation of up to five preferred
 candidates for subagent guidance. Each moved row retains its natural priority separately from
@@ -188,11 +188,13 @@ not ordering controls. There is no separate `modelOrder`, `providerOrder`, or pr
 
 ## Dashboard picker presets
 
-On **Models**, choose **Default**, **A–Z by model**, **Group by provider**, or **Most used snapshot**, then **Apply order**. This saves the currently visible routed ids and `modelPickerOrderMode` (`alphabetical`, `provider`, or `most-used`). Most used reads all retained usage once when applied; reloads restore the snapshot without fetching usage again. New or removed models do not automatically recompute it. A manually saved order, including a complete/native order, remains untouched until you explicitly apply a replacement. Default clears both picker fields, even when no routed models are available.
+On **Models**, choose **Default**, **A–Z by model**, **Group by provider**, or **Most used snapshot**, then **Apply order**. The saved preset applies automatically as routed models appear or disappear. Most used refreshes its retained-usage snapshot when the visible model set changes and keeps that ranking otherwise. If usage is incomplete, the previous snapshot is retained and the refresh can retry later. A manually saved order, including a complete/native order, remains untouched until you explicitly apply a replacement. Default clears both picker fields, even when no routed models are available.
+
+An older saved array without a preset is shown as **Custom order**. Apply a preset once to enable automatic updates.
 
 The controls use `GET/PUT /api/subagent-models`: `chosen` and `available` retain saved roster choices, including disabled or missing models; `pickerAvailable` contains only eligible routed catalog ids. The Models page sends `pickerOrder` and `pickerOrderMode`, never `models`. Roster-only saves preserve picker settings. Invalid combined updates and failed persistence leave the previous picker/roster state intact.
 
-Routed-only presets keep the existing featured/native priority bands. They affect the Codex catalog and Claude discovery's routed groups; Claude's native prefix and explicit Desktop profile/alias ownership remain unchanged. OpenCodex guidance ranks and configured fallback settings are preserved, but native Codex's advertised five and recommended default can change with display priority. Saving does not restart clients; a catalog refresh may remain pending, and clients holding an old catalog may need reopening.
+Routed presets order all current routed rows, including featured models; native rows retain their own priorities. They affect the Codex catalog and Claude discovery's routed groups; Claude's native prefix and explicit Desktop profile/alias ownership remain unchanged. OpenCodex guidance ranks and configured fallback settings are preserved, but native Codex's advertised five and recommended default can change with display priority. Saving does not restart clients; a catalog refresh may remain pending, and clients holding an old catalog may need reopening.
 
 
 ### Custom routed order

@@ -69,7 +69,7 @@ export async function renderAnthropicModelListing(options: {
     config.fastMode,
     // Explicit opt-out omits the Fast predicate.
     config.fastRows !== false ? fastEligible : undefined,
-    { modelPickerOrder: config.modelPickerOrder, featured: config.subagentModels }, configuredRoutedDisplayName(config),
+    { modelPickerOrder: config.modelPickerOrder, modelPickerOrderMode: config.modelPickerOrderMode, featured: config.subagentModels }, configuredRoutedDisplayName(config),
   );
   return jsonResponse({ data }, 200, req, policy);
 }
