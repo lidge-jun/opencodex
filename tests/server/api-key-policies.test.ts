@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
@@ -33,6 +33,7 @@ import { internalCallCapability } from "../../src/lib/local-internal-call-capabi
 import {
   apiKeyStatus,
   budgetModelKey,
+  budgetProviderKey,
   budgetCoversDestination,
   budgetPeriodBounds,
   parseBudgetsInput,
@@ -217,6 +218,12 @@ describe("API key policy", () => {
     // An account-label suffix is recognized only as written, so these two configured providers stay apart.
     expect(budgetCoversDestination({ provider: "work" }, "work-PABCDEF", "gpt-5.5")).toBe(false);
     expect(budgetCoversDestination({ provider: "work-PABCDEF" }, "work", "gpt-5.5")).toBe(false);
+    // A stored key normalizes to itself, so accounting and exclusions round-trip the same provider.
+    const stored = budgetProviderKey("work-PABCDEF");
+    expect(budgetProviderKey(stored)).toBe(stored);
+    expect(budgetCoversDestination({ provider: "work-PABCDEF" }, stored, "gpt-5.5")).toBe(true);
+    expect(budgetCoversDestination({ provider: "work" }, stored, "gpt-5.5")).toBe(false);
+    expect(budgetCoversDestination({ provider: stored }, "work-PABCDEF", "gpt-5.5")).toBe(true);
     expect(budgetCoversDestination({}, "test", "gpt-test")).toBe(true);
   });
 
@@ -383,6 +390,9 @@ describe("API key budgets", () => {
     // A Fast-only key's budget on the lane id counts the logical model its usage is bucketed under.
     expect(budgetCoversDestination({ model: "xai/" + wire }, "xai", logical)).toBe(true);
     expect(budgetCoversDestination({ model: wire }, "xai", logical)).toBe(true);
+    // Off xAI, the same id is just a model another provider may serve, matched as named.
+    expect(budgetCoversDestination({ provider: "custom", model: wire }, "custom", wire)).toBe(true);
+    expect(budgetCoversDestination({ provider: "custom", model: wire }, "custom", logical)).toBe(false);
     expect(routeAllowedByScope({ providers: [], models: ["xai/" + wire], excluded: [{ budgetId: "lane", model: "xai/" + wire, resetsAt: null }] }, fast)).toBe(false);
   });
 
@@ -606,10 +616,11 @@ describe("API key budgets", () => {
   });
 
   test.each([
-    ["reached the ledger", true, 0],
-    ["never reached the ledger", false, 0],
-    ["reached a ledger with earlier history", true, 1],
-  ])("a row held while the first store could not be opened is counted once when its append %s", async (_label, appended, earlier) => {
+    ["reached the ledger", true, 0, false],
+    ["never reached the ledger", false, 0, false],
+    ["reached a ledger with earlier history", true, 1, false],
+    ["reached a ledger that retention then replaced", true, 1, true],
+  ])("a row held while the first store could not be opened is counted once when its append %s", async (_label, appended, earlier, replaced) => {
     for (let index = 0; index < earlier; index++) appendUsageEntry(row());
     const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
     const foreign = new Database(path, { create: true });
@@ -621,6 +632,11 @@ describe("API key budgets", () => {
     const finalized = row();
     recordApiKeyUsage(finalized);
     if (appended) appendUsageEntry(finalized);
+    if (replaced) {
+      // Retention rewrites the ledger as a new file that still holds the row.
+      writeFileSync(usageLogPath() + ".next", readFileSync(usageLogPath()));
+      renameSync(usageLogPath() + ".next", usageLogPath());
+    }
     rmSync(path);
     try {
       setSystemTime(new Date(Date.now() + 10_000));

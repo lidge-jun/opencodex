@@ -1,6 +1,6 @@
 import type { OcxConfig } from "../types";
 import { deleteConfigTopLevelKey } from "../config/rebase-provenance";
-import { budgetProviderKey } from "../server/api-key-budgets/policy";
+import { sameBudgetProvider } from "../server/api-key-budgets/policy";
 
 export interface ProviderRewriteResult {
   /** Number of references re-pointed. */
@@ -156,15 +156,14 @@ export function rewriteProviderReferences(config: OcxConfig, from: string, to: s
   // API-key budgets name a bare provider and a `provider/model`, compared the way the runtime
   // compares them (`budgetCoversDestination`). A budget left on the old id would cover nothing,
   // silently lifting its ceiling.
-  const fromKey = budgetProviderKey(from);
   for (const keyEntry of config.apiKeys ?? []) {
     for (const budget of keyEntry.budgets ?? []) {
-      if (budget.provider !== undefined && budgetProviderKey(budget.provider) === fromKey) {
+      if (budget.provider !== undefined && sameBudgetProvider(budget.provider, from)) {
         budget.provider = to;
         changed += 1;
       }
       const slash = budget.model?.indexOf("/") ?? -1;
-      if (budget.model !== undefined && slash > 0 && budget.model.slice(0, slash).trim().toLowerCase() === fromKey) {
+      if (budget.model !== undefined && slash > 0 && sameBudgetProvider(budget.model.slice(0, slash), from)) {
         budget.model = `${to}${budget.model.slice(slash)}`;
         changed += 1;
       }

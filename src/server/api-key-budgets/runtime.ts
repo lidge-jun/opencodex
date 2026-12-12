@@ -16,7 +16,7 @@ import { currentUsageLogRevision, usageLogIdentityKey, type PersistedUsageEntry 
 import { computeEntryCost } from "../../usage/summary";
 import { usageDisplayTotalTokens } from "../../usage/totals";
 import {
-  budgetCoversDestination, budgetModelKey, budgetPeriodBounds, budgetProviderKey, utcDayKey, type BudgetExclusion,
+  budgetCoversDestination, budgetModelKey, budgetPeriodBounds, budgetProviderKey, sameBudgetProvider, utcDayKey, type BudgetExclusion,
 } from "./policy";
 import {
   API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageAlias, type KeyUsageBucket,
@@ -60,11 +60,11 @@ let importRun: Promise<void> | null = null;
 const unwritten = new Map<string, KeyUsageIncrement>();
 const unwrittenAliases: KeyUsageAlias[] = [];
 /**
- * Where the ledger ended when consumption was first held, before that row was appended. A store
- * created while consumption is held imports only the rows below this point: every row from here on
- * went through `recordApiKeyUsage` and is held, whether or not its ledger append then succeeded.
+ * The request ids of the rows whose consumption is held. A store created while they are held records
+ * them as `import_skip`, and its history import leaves those rows out: the held consumption counts
+ * them, whether their ledger append succeeded or not, and wherever ledger retention moved them.
  */
-let heldFrom: { offset: number; identity: string } | undefined;
+const heldRequestIds = new Set<string>();
 /** Per key: its statuses, and the aliases they were read with so recorded rows can be folded in. */
 const statusCache = new Map<string, {
   signature: string;
@@ -95,17 +95,12 @@ function currentStore(create: boolean): ApiKeyBudgetStore | null {
       // Captured in the same synchronous turn that created the store. Every row before this
       // offset is imported; every row after it reaches `recordApiKeyUsage`. Nothing is counted twice.
       const revision = currentUsageLogRevision();
-      const identity = usageLogIdentityKey(revision);
-      // Consumption held while this store could not be opened is written once the store is; the
-      // import stops where holding began so it does not read those rows a second time.
-      // A ledger that did not exist when holding began holds only rows written since: all of them held.
-      const offset = heldFrom && (heldFrom.identity === identity || heldFrom.identity === usageLogIdentityKey(null))
-        ? heldFrom.offset
-        : revision?.size ?? 0;
       store.setMeta({
         import_state: "pending",
-        import_offset: String(offset),
-        import_identity: identity,
+        import_offset: String(revision?.size ?? 0),
+        import_identity: usageLogIdentityKey(revision),
+        // Rows whose consumption is held are counted when it is written, never by the import.
+        import_skip: JSON.stringify([...heldRequestIds]),
       });
       startImport(store);
     } else if (state === "pending") {
@@ -148,6 +143,16 @@ function isSqliteBusy(error: unknown): boolean {
   return typeof code === "string" && (code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED"));
 }
 
+/** The request ids a store's history import leaves out, as its creation recorded them. */
+function importSkip(recorded: string | undefined): Set<string> {
+  try {
+    const ids: unknown = JSON.parse(recorded ?? "[]");
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
 /** One attempt at the history import, from an empty staging table to its commit. */
 async function importHistory(store: ApiKeyBudgetStore): Promise<void> {
   store.clearImport();
@@ -158,13 +163,14 @@ async function importHistory(store: ApiKeyBudgetStore): Promise<void> {
   }
   let pending: KeyUsageIncrement[] = [];
   let skippedBeforeOffset = false;
+  const skip = importSkip(store.getMeta("import_skip"));
   const flush = () => {
     store.add(pending, "import_days");
     pending = [];
   };
   const scan = await scanUsageLedgerCooperatively({
     onEntry: (entry, rowStartBytes) => {
-      if (rowStartBytes >= offset) return;
+      if (rowStartBytes >= offset || skip.has(entry.requestId)) return;
       pending.push(...usageIncrements(entry));
       if (pending.length >= IMPORT_BATCH_SIZE) flush();
     },
@@ -264,7 +270,7 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
     if (!store || !writeUnwritten(store)) throw new Error("api-key budget storage unavailable");
     store.add(increments);
   } catch {
-    holdUnwritten(increments);
+    holdUnwritten(entry.requestId, increments);
     statusCache.delete(entry.apiKeyId);
     return;
   }
@@ -275,11 +281,8 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
   }
 }
 
-function holdUnwritten(increments: readonly KeyUsageIncrement[]): void {
-  if (increments.length > 0 && !heldFrom) {
-    const revision = currentUsageLogRevision();
-    heldFrom = { offset: revision?.size ?? 0, identity: usageLogIdentityKey(revision) };
-  }
+function holdUnwritten(requestId: string, increments: readonly KeyUsageIncrement[]): void {
+  if (increments.length > 0) heldRequestIds.add(requestId);
   for (const increment of increments) {
     const bucket = [increment.keyId, increment.day, increment.provider, increment.model].join("\u0000");
     const held = unwritten.get(bucket);
@@ -307,7 +310,7 @@ function writeUnwritten(store: ApiKeyBudgetStore | null): boolean {
     return false;
   }
   unwritten.clear();
-  heldFrom = undefined;
+  heldRequestIds.clear();
   return true;
 }
 
@@ -329,10 +332,10 @@ function aliasedIdentities(aliases: readonly KeyUsageAlias[], provider: string, 
   for (let index = 0; index < identities.length; index++) {
     const identity = identities[index]!;
     for (const alias of aliases) {
-      if (alias.from.provider !== undefined && alias.from.provider !== identity.provider) continue;
+      if (alias.from.provider !== undefined && !sameBudgetProvider(alias.from.provider, identity.provider)) continue;
       if (alias.from.model !== undefined && alias.from.model !== identity.model) continue;
       const next = { provider: alias.to.provider ?? identity.provider, model: alias.to.model ?? identity.model };
-      if (identities.some(known => known.provider === next.provider && known.model === next.model)) continue;
+      if (identities.some(known => sameBudgetProvider(known.provider, next.provider) && known.model === next.model)) continue;
       identities.push(next);
     }
   }
@@ -455,7 +458,7 @@ function budgetUsageAliases(keyId: string, before: OcxApiKeyBudget, after: OcxAp
   const aliases: KeyUsageAlias[] = [];
   const budgetId = after.id;
   const aliasProvider = (from: string, to: string) => {
-    if (from !== to) aliases.push({ keyId, budgetId, from: { provider: from }, to: { provider: to } });
+    if (!sameBudgetProvider(from, to)) aliases.push({ keyId, budgetId, from: { provider: from }, to: { provider: to } });
   };
   if (before.provider !== undefined && after.provider !== undefined) {
     aliasProvider(budgetProviderKey(before.provider), budgetProviderKey(after.provider));
@@ -534,7 +537,7 @@ export function resetApiKeyBudgetRuntime(): void {
   statusCache.clear();
   unwritten.clear();
   unwrittenAliases.length = 0;
-  heldFrom = undefined;
+  heldRequestIds.clear();
 }
 
 /** Test seam: resolves once the running history import, if any, has finished. */

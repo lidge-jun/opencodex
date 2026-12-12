@@ -58,15 +58,22 @@ export function utcDayKey(timestamp: number): string {
 }
 
 /**
- * The provider name budgets, buckets and routes are compared under. The usage aliases of OpenAI
- * (`chatgpt`, `openai-multi`) are recognized in any case, so `CHATGPT` counts `openai` usage. The
- * account-label suffix is stripped from the name as written, before lowercasing, so a configured
- * provider whose name only looks like one in another case (`work-PABCDEF`) stays its own provider.
+ * The provider identity budgets, buckets and exclusions store. The usage aliases of OpenAI
+ * (`chatgpt`, `openai-multi`) are recognized in any case, so `CHATGPT` counts `openai` usage. Any
+ * other name keeps its case: the account-label suffix is recognized only as written, so lowercasing
+ * here would turn `work-PABCDEF` into a name the next normalization reads as `work`. Keeping the
+ * case makes the key stable when a stored key is normalized again. Compare keys with
+ * `sameBudgetProvider`, which ignores case.
  */
 export function budgetProviderKey(provider: string): string {
   const name = provider.trim();
   const alias = canonicalUsageProviderLabel(name.toLowerCase());
-  return alias !== name.toLowerCase() ? alias : baseProviderLabel(name).toLowerCase();
+  return alias !== name.toLowerCase() ? alias : baseProviderLabel(name);
+}
+
+/** Whether two provider names reach the same budget identity, ignoring case. */
+export function sameBudgetProvider(a: string, b: string): boolean {
+  return budgetProviderKey(a).toLowerCase() === budgetProviderKey(b).toLowerCase();
 }
 
 /** The model name budgets, buckets and routes are compared under. */
@@ -75,16 +82,16 @@ export function budgetModelKey(model: string): string {
 }
 
 /**
- * The model a budget counts. A budget naming a serving lane's wire id (a Fast-only key's
- * `xai/grok-4.7-build-fast`) counts the logical model that lane's usage is bucketed under
- * (`grok-4.7`); every other model counts as named. A bare lane id can only be xAI's.
+ * On an xAI destination, the model a budget naming a serving lane's wire id counts: the logical
+ * model that lane's usage is bucketed under (a Fast-only key's `xai/grok-4.7-build-fast` counts
+ * `grok-4.7`). Undefined for any other model, which counts only as named.
  */
-function budgetAccountingModel(modelKey: string): string {
+function xaiLaneLogicalModel(modelKey: string): string | undefined {
   const slash = modelKey.indexOf("/");
-  const provider = slash > 0 ? modelKey.slice(0, slash) : "xai";
-  const logical = xaiOauthFastLogicalModel(provider, slash > 0 ? modelKey.slice(slash + 1) : modelKey);
-  if (logical === undefined) return modelKey;
-  return slash > 0 ? provider + "/" + logical : logical;
+  if (slash > 0 && modelKey.slice(0, slash) !== "xai") return undefined;
+  const logical = xaiOauthFastLogicalModel("xai", slash > 0 ? modelKey.slice(slash + 1) : modelKey);
+  if (logical === undefined) return undefined;
+  return slash > 0 ? "xai/" + logical : logical;
 }
 
 /** A destination an exhausted budget closes until its period resets. */
@@ -109,14 +116,15 @@ export function budgetCoversDestination(
   provider: string,
   model: string | undefined,
 ): boolean {
-  const providerKey = budgetProviderKey(provider);
-  if (budget.provider !== undefined && budgetProviderKey(budget.provider) !== providerKey) return false;
+  if (budget.provider !== undefined && !sameBudgetProvider(budget.provider, provider)) return false;
   if (budget.model === undefined) return true;
   // A destination whose model nobody named cannot be shown to fall outside a model budget.
   if (model === undefined) return true;
-  const wanted = budgetAccountingModel(budgetModelKey(budget.model));
+  const providerKey = budgetProviderKey(provider).toLowerCase();
   const modelKey = budgetModelKey(model);
-  return wanted === modelKey || wanted === providerKey + "/" + modelKey;
+  const names = (wanted: string | undefined) => wanted === modelKey || wanted === providerKey + "/" + modelKey;
+  const wanted = budgetModelKey(budget.model);
+  return names(wanted) || (providerKey === "xai" && names(xaiLaneLogicalModel(wanted)));
 }
 
 export type ParsedField<T> = { value: T } | { error: string };

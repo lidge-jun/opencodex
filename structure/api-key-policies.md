@@ -59,8 +59,9 @@ A budget (`OcxApiKeyBudget` in `src/types/api-key-policy.ts`) has a metric (`usd
 `requests`), a limit, a UTC calendar period (`day`, ISO `week` from Monday, `month`, or `total`)
 and an optional `provider` and `model`. `model` uses the `allowedModels` grammar: a bare id or
 `provider/model`. Providers compare after `baseProviderLabel`, case-insensitively (`budgetProviderKey`): the
-OpenAI usage aliases fold in any case, while the account-label suffix is stripped only as written, so
-`work` and `work-PABCDEF` stay two providers.
+OpenAI usage aliases fold in any case, while the account-label suffix is stripped only as written and
+the key keeps its case, so `work` and `work-PABCDEF` stay two providers and a stored key normalizes to
+itself. Keys compare with `sameBudgetProvider`, which ignores case.
 `apiKeyBudgetSchema` in `src/config/schema/leaf-validators.ts` is strict and never `.catch`ed, like
 the scope lists: a damaged budget, `disabled` or `expiresAt` drops the key rather than lifting the
 limit. At most 32 budgets, with unique ids.
@@ -131,7 +132,8 @@ authentication and read by a later internal hop reopens with the budget, as a fr
 It also closes a serving lane sent under its own wire id when the budget covers the lane's logical
 model, the identity its usage is bucketed under: an xAI Fast request (`grok-4.7-build-fast`) is
 closed by a budget on `grok-4.7` (`xaiOauthFastLogicalModel`). The configured lists keep matching the wire id.
-A budget naming the lane's wire id, as a Fast-only key's picker offers it, counts that logical model too.
+On an xAI destination, a budget naming the lane's wire id, as a Fast-only key's picker offers it, counts
+that logical model too; on any other provider the id is matched as named.
 A combo whose every target the scope skips answers with the refusal of the target that reopens
 first (`earliestReopeningRefusal`): a target closed by a `total` budget decides only when no other
 budget-closed target reopens, and with no target closed by a budget the refusal is a plain scope refusal.
@@ -220,10 +222,10 @@ increments are held in memory, merged per bucket, and written before the next wr
 read. Until they land, the budgets of the keys they belong to read as `unavailable` and fail
 closed. `add` is one transaction, so a retried write counts nothing twice. Held increments do
 not survive a restart.
-A store created after its first open failed takes as its import offset the ledger position where
-holding began (`heldFrom`, or zero when no ledger existed then): every later row was held, whether or
-not its ledger append succeeded, so the import reads only what came before and nothing is counted
-twice or lost. Held consumption and aliases are dropped when the config home changes.
+A store created while consumption is held records the held rows' request ids as `import_skip`, and
+its history import leaves those rows out: the held consumption counts them once, whether their ledger
+append succeeded or not and wherever ledger retention moved them, and a restarted import reads the
+same list. Held consumption and aliases are dropped when the config home changes.
 Migration aliases `carryApiKeyBudgetUsage` could not write are held the same way, written before
 held increments, and keep their keys' budgets `unavailable` until they land.
 

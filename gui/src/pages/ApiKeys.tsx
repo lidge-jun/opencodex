@@ -448,8 +448,8 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
       // change from the whole list (budgets) must never start from the list before this save, so an
       // answer whose body cannot be read is replaced by a read of the committed list, and the save
       // only resolves once one of them supplied it.
-      const saved = await readJsonIfOk<Partial<ApiKeyEntry>>(res).catch(() => null);
-      const answered = saved?.id === body.id && typeof saved.name === "string" ? saved : null;
+      const answer = await readJsonIfOk<Partial<ApiKeyEntry>>(res).catch(() => null);
+      const answered = answer?.id === body.id && typeof answer.name === "string" ? answer : null;
       const reread = answered ? null : await fetchKeys(bounded.signal).catch(() => null);
       // Checked after the body is read: the user may have switched targets while it arrived.
       if (currentApiBase.current !== apiBase) {
@@ -458,8 +458,12 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
       }
       if (!answered && !reread) return { ok: false, kind: "failed" };
       const current = latestKeysData.current;
-      const next = reread
-        ?? (current && answered ? { ...current, keys: current.keys.map(key => key.id === body.id ? withSavedPolicy(key, answered, body) : key) } : null);
+      // Either way only the fields this PATCH sent are taken: the read may predate a save another
+      // section made since, and publishing its whole list would undo that save on screen.
+      const saved = answered ?? reread?.keys.find(key => key.id === body.id);
+      const next = current && saved
+        ? { ...current, keys: current.keys.map(key => key.id === body.id ? withSavedPolicy(key, saved, body) : key) }
+        : reread;
       if (next) {
         writeSessionListCacheEntry(keysCacheKey, next);
         setClientResourceData(keysResourceKey, next);
