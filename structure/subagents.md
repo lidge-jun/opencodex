@@ -21,7 +21,7 @@ CLI installation inspection reason codes, including Windows deferral, follow the
 
 ## Plaintext V2 agent messages
 
-`src/responses/plaintext-v2-agent-messages.ts` owns the experimental request compiler and response restoration. `src/types/multi-agent.ts` owns the shared surface-mode type used by configuration and re-exported by catalog parsing. The legacy `plaintextV2AgentMessages` field defaults to unset; explicit true, the explicitly selected `v2-plaintext` mode, or a per-model `v2-plaintext` entry in `multiAgentModeByModel` enables it through `isPlaintextV2AgentMessagesEnabled` in `src/config/multi-agent-surface.ts`; `isPlaintextV2AgentMessagesEnabledForModel` decides per request, and a model's own entry overrides the global mode. Selecting or leaving that mode preserves the independent legacy field. Only Responses ingress to the final canonical ChatGPT forward route activates rewriting. Catalog pins affect new sessions, but the compiler predicate is evaluated for every eligible request, including later requests from existing V2 sessions. Disabling this setting does not delete retained history, provider, response-cache or diagnostic copies.
+`src/responses/plaintext-v2-agent-messages.ts` owns the experimental request compiler and response restoration. `src/types/multi-agent.ts` owns the shared surface-mode type used by configuration and re-exported by catalog parsing. The legacy `plaintextV2AgentMessages` field defaults to unset; explicit true, the explicitly selected `v2-plaintext` mode, or a per-model `v2-plaintext` entry in `multiAgentModeByModel` enables it through `isPlaintextV2AgentMessagesEnabled` in `src/config/multi-agent-surface.ts`; `isPlaintextV2AgentMessagesEnabledForModel` decides per request, and a model's own entry overrides the global mode. Selecting or leaving that mode preserves the independent legacy field. Responses ingress to the final canonical ChatGPT forward route activates rewriting. The separate default-off `plaintextV2AzureResponses` opt-in extends it to key-auth `openai-responses` routes at HTTPS `*.openai.azure.com` hosts, without granting native identity or credential forwarding. Catalog pins affect new sessions, but the compiler predicate is evaluated for every eligible request, including later requests from existing V2 sessions. Disabling this setting does not delete retained history, provider, response-cache or diagnostic copies.
 A default collaboration catalog is required: top-level `tools`, or, when that field is absent,
 the first input item's developer `additional_tools` catalog used by Responses Lite. Explicit
 top-level catalogs take precedence; user-role and later historical catalogs do not opt in.
@@ -50,8 +50,8 @@ upstream behavior, and does not decrypt existing tasks or replace authenticated 
 Restored calls and selectors carry an explicit collaboration namespace and unqualified child name.
 Restoration treats a null namespace as absent, rejects non-string namespace types, and restores the native namespace/name pair before HTTP/WS delivery and continuation publication.
 Codex treats qualified names literally and defaults absent namespaces to functions. Only child
-declarations inherit their restored namespace container; the compiler never invents an empty
-encryption marker when the upstream omitted it or returned a nonempty marker.
+declarations inherit their restored namespace container. Canonical ChatGPT calls preserve the upstream marker unchanged.
+A separately opted-in Azure call can gain an empty marker only for a completed, request-authorized message alias with a nonempty JSON string message and no upstream marker. Fernet-looking messages are not marked plaintext; a contradictory empty marker fails closed.
 
 Shared parsing and streaming follow the [request-copy](transports/byte-accounting.md#request-copy-accounting) and [stream-buffer accounting](transports/byte-accounting.md#stream-buffer-accounting) contracts. Response-attached WebSocket telemetry follows the [stage record identity contract](transports/responses-wire-shapes.md#passthrough-sse-stream-shapes-314).
 
@@ -169,7 +169,7 @@ other fragment layouts and mixed readable content retain their documented residu
 
 Two questions about an `agent_message` were asked in two places, and the gap between them was
 open. `hasUnreadableEncryptedAgentTask` asks whether the CURRENT worker task can be read and
-inspects only the tail item; `normalizeRoutedAgentMessages` asks whether EVERY part can be lowered
+inspects the tail after skipping trailing developer instructions and metadata; `normalizeRoutedAgentMessages` asks whether EVERY part can be lowered
 onto a public message and forwards the private item verbatim when one cannot. An item mixing
 `input_text` with `encrypted_content` is readable by the first measure and unlowerable by the
 second, so it passed the guard, kept its private type through the raw Responses passthrough, and

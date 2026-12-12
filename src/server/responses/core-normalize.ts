@@ -19,7 +19,7 @@ import type { HandleResponsesOptions } from "./core-options";
 import { prepareEffortNormalization, stripEmptyLadderEffort, supportedLadderFor } from "../effort-policy";
 import { resolveOpenCodeGoTransport } from "../../providers/opencode-go-transport";
 import { getOrAllocateRequestSessionLane } from "../request-log-conversation";
-import { shouldPreparePlaintextV2AgentMessages } from "../../responses/plaintext-v2-agent-messages";
+import { isAzureOpenAiPlaintextV2Provider, shouldPreparePlaintextV2AgentMessages } from "../../responses/plaintext-v2-agent-messages";
 import { isPlaintextV2AgentMessagesEnabledForModel } from "../../config/multi-agent-surface";
 import { hasValidatedActiveReasoningEffort } from "../../responses/parser";
 import { responseTierAuthorityForProvider } from "../../providers/openai-tiers-destination";
@@ -230,6 +230,7 @@ export async function applyFinalRouteRequestNormalization(args: {
       && isPlaintextV2AgentMessagesEnabledForModel(config, logCtx.requestedModel ?? responseModelId),
     inboundWire,
     canonicalChatGpt: isCanonicalOpenAiForwardProvider(route.provider),
+    azureOpenAi: config.plaintextV2AzureResponses === true && isAzureOpenAiPlaintextV2Provider(route.provider),
     requestBody: parsed._rawBody,
   });
   if (parsed._plaintextV2AgentMessages) parsed._plaintextV2EverPrepared = true;

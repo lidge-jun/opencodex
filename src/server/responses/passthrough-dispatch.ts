@@ -80,7 +80,7 @@ import {
   parseMuseSubscriptionUsage,
 } from "../../providers/muse-subscription-usage";
 import { restoreMuseToolNames } from "../../responses/muse-tool-name-alias";
-import { restorePlaintextV2AgentMessageCalls } from "../../responses/plaintext-v2-agent-messages";
+import { isAzureOpenAiPlaintextV2Provider, restorePlaintextV2AgentMessageCalls } from "../../responses/plaintext-v2-agent-messages";
 import {
   recordAdapterReasoning,
   recordAdapterTier,
@@ -642,6 +642,7 @@ export async function preparePassthroughExchange(
         : restored) as { id?: unknown; output?: unknown; status?: unknown };
       const plaintextRestore = restorePlaintextV2AgentMessageCalls(
         normalizedResponse, responseEffects.plaintextV2AgentMessageToolNames, responseEffects.plaintextV2AgentMessageAliasedToolNames,
+        parsed._plaintextV2AgentMessages === true && isAzureOpenAiPlaintextV2Provider(route.provider),
       );
       if (plaintextRestore.overflowed) return;
       const restoredResponse = plaintextRestore.value as typeof normalizedResponse;

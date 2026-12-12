@@ -170,8 +170,8 @@ export function hasMultiAgentModelMode(config: ModelModeConfig, mode: MultiAgent
 type PlaintextConfig = Pick<OcxConfig, "multiAgentMode" | "plaintextV2AgentMessages"> & ModelModeConfig;
 
 /**
- * Whether v2 collaboration messages can be compiled to plaintext on the canonical
- * ChatGPT forward route. Three independent opt-ins activate it: the standalone
+ * Whether v2 collaboration messages can be compiled to plaintext on an eligible
+ * route. Three independent opt-ins activate it: the standalone
  * experimental `plaintextV2AgentMessages` flag, mode `"v2-plaintext"`, and a per-model
  * `"v2-plaintext"` entry; the last two are themselves the operator's explicit consent.
  * Mode transitions never rewrite the flag, and the flag alone never changes the resolved mode.
