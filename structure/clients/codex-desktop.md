@@ -225,9 +225,11 @@ The `routed-provider-capacity` activation scope is a standing alternative to tha
 exhausted ChatGPT account whose user routes turns to other OpenCodex providers. It needs the same
 account-wide consent and identity check but no exhaustion observation, and it has no trial
 deadline. Each eligible record is corrected only while `routed-capacity.ts` finds a configured,
-enabled provider other than the native ChatGPT forward provider whose provider quota report is not
-exhausted; it reads the dashboard's provider quota reports, so a provider without quota evidence
-never counts. Otherwise the original record passes. The runtime rechecks capacity every 30 seconds
+enabled provider other than the native ChatGPT forward provider with a non-exhausted quota report,
+or a route with a resolvable active API key for which OpenCodex has no quota probe. If a report
+exists, its exhaustion result takes precedence. A failed supported quota probe does not count as
+capacity. API routes retain the limits enforced by their upstream provider. Otherwise the
+original record passes. The runtime rechecks capacity every 30 seconds
 and closes bound usage streams when it changes, so the app reads a matching snapshot. A failed
 capacity read is not a change. The watch is bound to the activation generation, so each routed
 activation starts from a fresh baseline even when observation and a new activation both happen
@@ -330,6 +332,29 @@ The status CLI verb remains deferred to this integration owner.
 `#codex-set/desktop`. It uses the machine API base, never the shared hub base. Managed
 OpenCodex client mode does not offer these controls because its local listener deliberately
 does not admit durable machine mutations through a dashboard bootstrap session.
+
+**Set up everything** (`runCompatibilitySetup`) is one confirmed click that sends, in order and only
+when status shows the step is missing, the same single POSTs as the individual buttons: prepare,
+trust, start, a settings write turning on both `startOnProxyStart` and `routedProviderUnlock`, then
+`apply` with `scope: "routed-provider-capacity"` (after an Observe that ends a running trial). Trust of
+an existing prepared certificate is bound to the fingerprint the user confirmed and refuses with
+`certificate_changed` if it differs; a certificate prepared by the same run binds the fingerprint read
+right after preparation. Setup succeeds only when the final runtime is running routed, otherwise it
+fails with `setup_incomplete`. Nothing is retried: a failure needs a status refresh, then a new
+confirmed click, which resumes after the last completed step.
+
+The startup setting row has a routed toggle whose enable path needs its own consent checkbox, discarded
+on a machine-session change. It saves the preference, then `syncRoutedRuntime` moves a running service
+into the routed policy (or back to observation when turned off). If the save succeeded but the runtime
+step did not, a refresh reads both settings and runtime and, while they disagree, offers a runtime-only
+retry; the settings POST is never replayed.
+
+The panel reports ready, and folds the pairing card into a collapsed section, only when the certificate
+is trusted, the service runs routed now, and both startup preferences are saved. That describes the
+current runtime plus the saved intent: the next proxy start resumes the routed policy without action
+only when startup observation starts (its prerequisites and readiness hold) and the routed activation
+is accepted; otherwise the proxy warns as described under "Proxy startup preference". Interactive
+panel actions, including Open Codex, still need a valid Desktop authorization.
 
 `gui/src/desktop-compatibility-api.ts` projects public status and issues one POST per action through
 `fetchDesktopSession` in `gui/src/api.ts`, bypassing automatic renewal, admin fallback and replay.

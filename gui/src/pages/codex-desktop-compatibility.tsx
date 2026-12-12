@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/shared";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
-import { CompatibilityApiError, readCompatibilityCertificate, readCompatibilityRuntime, readCompatibilitySnapshot, runCompatibilityAction,
+import { CompatibilityApiError, readCompatibilityCertificate, readCompatibilityRuntime, readCompatibilitySnapshot, runCompatibilityAction, runCompatibilitySetup, syncRoutedRuntime,
   type CompatibilityAction, type CompatibilitySnapshot } from "../desktop-compatibility-api";
 import { setClientResourceData, useClientResource } from "../client-resource";
 import DesktopCompatibilityStartupSetting from "./desktop-compatibility-startup-setting";
@@ -11,7 +11,10 @@ import { SESSION_CHANGED_EVENT } from "../api";
 import { InlineBanner, StatusDot } from "../components/v2-accounts/surface";
 
 const label = { prepare: "desktopCompat.prepare", trust: "desktopCompat.trust", "remove-trust": "desktopCompat.remove", renew: "desktopCompat.renew",
-  start: "desktopCompat.start", stop: "desktopCompat.stop", launch: "desktopCompat.launch", observe: "desktopCompat.observe", apply: "desktopCompat.apply" } as const;
+  start: "desktopCompat.start", stop: "desktopCompat.stop", launch: "desktopCompat.launch", observe: "desktopCompat.observe", apply: "desktopCompat.apply",
+  routed: "desktopCompat.routed", setup: "desktopCompat.setup" } as const;
+type PanelAction = CompatibilityAction | { target: "setup"; action: "setup"; fingerprint?: string };
+const confirmed = ["trust", "remove-trust", "renew", "apply", "routed", "setup"];
 const errorLabel = { build_unverified: "desktopCompat.blockedByBuild", egress_proxy_invalid: "desktopCompat.blockedByProxy",
   desktop_authorization_required: "desktopCompat.authorizeHint",
   renewal_required: "desktopCompat.renew",
@@ -23,7 +26,8 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const { t, locale } = useI18n();
   const [needsRefresh, setNeedsRefresh] = useState(false), [mutating, setMutating] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null), [done, setDone] = useState(false);
-  const [choice, setChoice] = useState<CompatibilityAction | null>(null), [acknowledged, setAcknowledged] = useState(false);
+  const [doneAction, setDoneAction] = useState<PanelAction["action"] | null>(null);
+  const [choice, setChoice] = useState<PanelAction | null>(null), [acknowledged, setAcknowledged] = useState(false);
   const [authorizationCurrent, setAuthorizationCurrent] = useState(true);
   const authorizationKey = `desktop-authorization:${apiBase}`;
   const authorization = useClientResource(authorizationKey, signal => readDesktopAuthorization(apiBase, signal), { enabled: active, deadlineMs: 10000, staleAfterMs: 0, pollMs: 5000 });
@@ -36,6 +40,9 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const certificateKey = `desktop-compatibility-certificate:${apiBase}`, runtimeKey = `desktop-compatibility-runtime:${apiBase}`;
   const certificate = useClientResource(certificateKey, signal => readCompatibilityCertificate(apiBase, signal), { enabled: active, deadlineMs: 15000, staleAfterMs: 0 });
   const runtime = useClientResource(runtimeKey, signal => readCompatibilityRuntime(apiBase, signal), { enabled: active, deadlineMs: 10000, staleAfterMs: 0, pollMs: 5000 });
+  // Shared with the startup setting row: readiness also needs both saved startup preferences.
+  const startup = useClientResource(`desktop-compatibility-startup:${apiBase}`, signal => readCompatibilityStartupSettings(apiBase, signal), { enabled: active, deadlineMs: 15000, staleAfterMs: 0 });
+  const refreshStartup = startup.refresh;
   const snapshot: CompatibilitySnapshot | null = certificate.data && runtime.data ? { certificate: certificate.data, runtime: runtime.data } : null;
   const fresh = !needsRefresh && certificate.lastAttemptOk && runtime.lastAttemptOk && !certificate.refreshing && !runtime.refreshing;
   const busy = mutating || certificate.loading || runtime.loading;
@@ -54,19 +61,29 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
     return () => { window.removeEventListener(SESSION_CHANGED_EVENT, expire); current.alive = false; current.generation++; current.pending = false;
       for (const op of current.operations) { op.controller.abort(); op.clear(); } current.operations.clear(); };
   }, []);
-  const execute = useCallback(async (action?: CompatibilityAction) => {
+  const execute = useCallback(async (action?: PanelAction) => {
     const current = lifecycle.current;
     if (current.pending || (action && !authorized)) return;
     current.pending = true; const generation = ++current.generation;
     setMutating(true); setActionError(null); setDone(false); setNeedsRefresh(true);
     const op = createBoundedFetch(action ? 140000 : 15000); current.operations.add(op);
     try {
-      if (action) await runCompatibilityAction(apiBase, action, op.signal);
+      if (action?.target === "setup") setClientResourceData(`desktop-compatibility-startup:${apiBase}`, await runCompatibilitySetup(apiBase, op.signal, action.fingerprint));
+      // syncRoutedRuntime ends a running trial first; the server accepts routed activation only from observation.
+      else if (action?.target === "runtime" && action.action === "routed") {
+        const result = await syncRoutedRuntime(apiBase, true, op.signal);
+        if (result.phase !== "running" || result.usage?.mode !== "routed") throw new CompatibilityApiError("routed_not_active");
+      }
+      else if (action) await runCompatibilityAction(apiBase, action, op.signal);
       const value = await readCompatibilitySnapshot(apiBase, op.signal);
       if (current.alive && current.generation === generation) {
         setClientResourceData(certificateKey, value.certificate); setClientResourceData(runtimeKey, value.runtime);
-        setNeedsRefresh(false); setAuthorizationCurrent(true); setDone(!!action); setChoice(null); setAcknowledged(false);
+        setNeedsRefresh(false); setAuthorizationCurrent(true); setDone(!!action); setDoneAction(action?.action ?? null); setChoice(null); setAcknowledged(false);
       }
+      // Re-read the startup preferences through their shared resource: a failed setup may have
+      // committed them, and a stale revision would make the next toggle write fail. The resource
+      // records a read failure (disabling the switches) without blocking this status. No POST is replayed.
+      if (action?.target !== "setup" && current.alive && current.generation === generation) refreshStartup();
     } catch (cause) {
       if (current.alive && current.generation === generation) {
         setActionError(cause instanceof CompatibilityApiError ? cause.code : "connection_unconfirmed"); setChoice(null); setAcknowledged(false);
@@ -76,7 +93,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       current.operations.delete(op); op.clear();
       if (current.generation === generation) { current.pending = false; if (current.alive) setMutating(false); }
     }
-  }, [apiBase, certificateKey, runtimeKey, authorizationKey, authorized]);
+  }, [apiBase, certificateKey, runtimeKey, authorizationKey, authorized, refreshStartup]);
 
   async function authorizedFresh() {
     setChoice(null); setAcknowledged(false); setDone(false); setNeedsRefresh(true);
@@ -94,9 +111,18 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const available = !!snapshot?.certificate.supported && !!snapshot.runtime.supported;
   const idle = snapshot?.runtime.phase === "off" && !snapshot.certificate.busy;
   const running = snapshot?.runtime.phase === "running";
-  const actions: CompatibilityAction[] = [];
+  const routingInvalid = running && snapshot?.runtime.contextFailure === "native_routing_unverified";
+  // Drop confirmations when the action can no longer run.
+  if (snapshot && (choice?.target === "runtime" && (!running || routingInvalid)
+    || choice?.target === "setup" && running && snapshot.runtime.contextFailure)) { setChoice(null); setAcknowledged(false); }
+  const routedActive = running && !snapshot?.runtime.contextFailure && snapshot?.runtime.usage?.mode === "routed";
+  // Ready: routed now and saved to resume at the next proxy start, so the pairing card can fold away.
+  const ready = available && snapshot?.certificate.state === "trusted" && routedActive
+    && startup.data?.startOnProxyStart === true && startup.data.routedProviderUnlock;
+  const actions: PanelAction[] = [];
   if (snapshot && available) {
     const cert = snapshot.certificate;
+    if (!ready && (idle || running && !snapshot.runtime.contextFailure) && ["missing", "prepared", "trusted"].includes(cert.state)) actions.push({ target: "setup", action: "setup", fingerprint: cert.fingerprint });
     if (idle && cert.state === "missing") actions.push({ target: "certificate", action: "prepare" });
     if (idle && cert.fingerprint) {
       if (cert.state === "prepared") actions.push({ target: "certificate", action: "trust", fingerprint: cert.fingerprint });
@@ -105,7 +131,8 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       if (["prepared", "trusted", "expired", "renewal-required"].includes(cert.state)) actions.push({ target: "certificate", action: "renew", fingerprint: cert.fingerprint });
     }
     if (idle && cert.state === "trusted") actions.push({ target: "runtime", action: "start" });
-    if (running) actions.push({ target: "runtime", action: "launch" }, { target: "runtime", action: "observe" }, { target: "runtime", action: "apply" });
+    if (running && !routingInvalid) actions.push({ target: "runtime", action: "launch" }, { target: "runtime", action: "observe" }, { target: "runtime", action: "apply" });
+    if (running && !routingInvalid && !routedActive) actions.push({ target: "runtime", action: "routed" });
     if (running || snapshot.runtime.phase === "cleanup-required") actions.push({ target: "runtime", action: "stop" });
   }
   const certTone = snapshot?.certificate.state === "trusted" ? "ok" : snapshot?.certificate.state === "missing" ? "idle" : "warn";
@@ -121,12 +148,17 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
     <button type="button" className="btn btn-ghost btn-sm acc-desktop__refresh" disabled={busy} onClick={() => void execute()}>{busy ? t("common.loading") : t("desktopCompat.refresh")}</button>
     {authorization.data?.supported === false && <p className="notice-warn" role="status">{t("desktopCompat.authorizationUnavailable")}</p>}
     {authorization.data?.supported && authorization.data.rememberedSession && <p className="notice-warn" role="status">{t("desktopCompat.rememberedSession")}</p>}
-    {authorization.data?.supported && !authorization.data.rememberedSession && <div className="acc-desktop__card">
-      <DesktopCompatibilityAuthorization apiBase={apiBase} authorized={authorized} onAuthorized={authorizedFresh} />
-    </div>}
+    {ready && <InlineBanner tone="ok" role="status">{t("desktopCompat.ready")}</InlineBanner>}
+    {authorization.data?.supported && !authorization.data.rememberedSession && (ready && !authorized
+      ? <details className="acc-desktop__card"><summary>{t("desktopCompat.changeSettings")}</summary>
+        <DesktopCompatibilityAuthorization apiBase={apiBase} authorized={authorized} onAuthorized={authorizedFresh} /></details>
+      : <div className="acc-desktop__card">
+        <DesktopCompatibilityAuthorization apiBase={apiBase} authorized={authorized} onAuthorized={authorizedFresh} />
+      </div>)}
     <DesktopCompatibilityStartupSetting apiBase={apiBase} active={active} authorized={authorized && !needsRefresh} />
     {error && <InlineBanner tone="err" role="alert"><p className="m-0">{t(error in errorLabel ? errorLabel[error as keyof typeof errorLabel] : "desktopCompat.error")}</p><code className="text-[12px] text-fg-muted">{error}</code></InlineBanner>}
-    {done && <InlineBanner tone="ok" role="status">{t("desktopCompat.done")}</InlineBanner>}
+    {/* The setup message names the startup resume, so it only stays while that is still saved (ready). */}
+    {done && (doneAction !== "setup" || ready) && <InlineBanner tone="ok" role="status">{t(doneAction === "setup" ? "desktopCompat.setupDone" : "desktopCompat.done")}</InlineBanner>}
     {snapshot && <>
       {!available && <InlineBanner tone="warn">{t("desktopCompat.unsupported")}</InlineBanner>}
       {/* Status as a short stat list: plain label, the state word, and its detail underneath. */}
@@ -151,24 +183,26 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       {snapshot.runtime.usage?.mode === "apply" && <InlineBanner tone="warn">{t("desktopCompat.trialRisk")}</InlineBanner>}
       {snapshot.runtime.usage?.mode === "observe" && snapshot.runtime.usage.phase.endsWith("awaiting-original-response") && <InlineBanner tone="warn" role="status">{t("desktopCompat.cacheRefreshHint")}</InlineBanner>}
       {snapshot.runtime.contextFailure && <InlineBanner tone="warn" role="status">{t(errorLabel[snapshot.runtime.contextFailure])}</InlineBanner>}
-      {running && <p className="muted text-control">{t("desktopCompat.reconnectHint")}</p>}
+      {running && !routingInvalid && <p className="muted text-control">{t("desktopCompat.reconnectHint")}</p>}
       {snapshot.runtime.usage?.observation && <p className="muted text-control" role="status">{t("desktopCompat.observation", {
         json: snapshot.runtime.usage.observation.jsonSnapshots, sse: snapshot.runtime.usage.observation.streamSnapshots,
         streams: snapshot.runtime.usage.observation.validatedActiveStreams,
       })}</p>}
     </>}
     {actions.length > 0 && <div className="acc-desktop__actions flex flex-wrap gap-2">
-      {actions.map(action => <button key={action.action} type="button" className="btn btn-ghost btn-sm" disabled={busy || !fresh || !authorized}
+      {actions.map(action => <button key={action.action} type="button" className={`btn btn-sm ${action.action === "setup" ? "btn-primary" : "btn-ghost"}`} disabled={busy || !fresh || !authorized}
         onClick={() => {
-          if (["trust", "remove-trust", "renew", "apply"].includes(action.action)) { setChoice(action); setAcknowledged(false); setDone(false); }
+          if (confirmed.includes(action.action)) { setChoice(action); setAcknowledged(false); setDone(false); }
           else void execute(action);
         }}>{t(label[action.action])}</button>)}
     </div>}
     {choice && <fieldset className="acc-desktop__confirm" disabled={busy || !authorized}>
       <legend>{t(label[choice.action])}</legend>
-      <InlineBanner tone="warn">{t(choice.action === "apply" ? "desktopCompat.trialRisk" : "desktopCompat.risk")}</InlineBanner>
+      {choice.action !== "apply" && choice.action !== "routed" && <InlineBanner tone="warn">{t("desktopCompat.risk")}</InlineBanner>}
+      {choice.action === "apply" && <InlineBanner tone="warn">{t("desktopCompat.trialRisk")}</InlineBanner>}
+      {(choice.action === "routed" || choice.action === "setup") && <InlineBanner tone="warn">{t("desktopCompat.routedRisk")}</InlineBanner>}
       {choice.action === "apply" && <p className="muted text-control">{t("desktopCompat.cacheRefreshHint")}</p>}
-      {choice.target === "certificate" && choice.fingerprint && <code style={{ overflowWrap: "anywhere" }}>{choice.fingerprint}</code>}
+      {choice.target !== "runtime" && choice.fingerprint && <code style={{ overflowWrap: "anywhere" }}>{choice.fingerprint}</code>}
       <label className="row"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />{t("desktopCompat.acknowledge")}</label>
       <div className="row" style={{ gap: "var(--space-2)" }}>
         <button type="button" className="btn btn-primary btn-sm" disabled={!acknowledged || !fresh || !authorized} onClick={() => void execute(choice)}>{t("desktopCompat.confirm")}</button>

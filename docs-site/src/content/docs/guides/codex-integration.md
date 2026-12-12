@@ -1321,6 +1321,34 @@ If prerequisites are missing, observation stays off and the model proxy continue
 Saving this preference does not start or stop the current service. Use its separate service
 controls for immediate changes. If a save cannot be confirmed, refresh its status before retrying.
 
+To keep Send open while the ChatGPT account is exhausted and another provider is available,
+use **Set up everything** after authorizing Desktop actions. One confirmation prepares and trusts
+the certificate, starts the service, turns on **Resume observation when OpenCodex starts** and
+**Keep Send open while another provider is available**, and starts that routed policy immediately.
+An enabled API provider with an active key can count even when it has no quota endpoint.
+Its own billing and rate limits still apply. A provider with a reported exhausted quota does not count.
+An already prepared certificate is trusted only if it still has the fingerprint shown when you
+confirmed. If setup stops partway, choose **Refresh status**, resolve any reported prerequisite,
+then choose **Set up everything** and confirm again; steps already done are skipped. When setup
+succeeds, save drafts, close Codex and choose **Open Codex** in the panel.
+
+If the panel says native routing no longer matches, review the integration, save drafts and close
+Codex. Choose **Stop service**, then **Set up everything** to verify the current routing before using
+**Open Codex** again. You can reuse the trusted certificate.
+
+Once both startup preferences are on, each OpenCodex start resumes observation and the routed
+policy without any action or code. If startup observation cannot start (a missing prerequisite or
+the startup sync failing as described above), the service stays off and the proxy logs a warning.
+If observation starts but the routed activation is refused, the service keeps observing and the
+proxy warns that only the routed policy did not start. Interactive panel actions, including
+**Open Codex** after a
+normal Codex launch or update and changing these settings, still require valid Desktop
+authorization; once it expires, obtain a new one-use code and authorize again. The
+routed toggle saves `"desktopCompatibility": { "startOnProxyStart": true, "routedProviderUnlock": true }`
+and also moves a running service into or out of the routed policy at once, ending a running
+3-minute trial first. The correction stays account-wide: GPT turns still reach the exhausted
+account and fail upstream.
+
 A running service does not establish that Codex is connected through it. A normal app launch or
 an app updater can omit the managed connection argument. Save drafts, close Codex, then use
 **Open Codex** in this panel to restore that connection. This control never closes the app for you.
