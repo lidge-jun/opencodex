@@ -4,6 +4,19 @@
  */
 export const OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1";
 
+/**
+ * Chat models whose Go `monthly_usage` is null and whose text prices are both zero.
+ * They do not draw the shared 5-hour, weekly, or monthly allowance (opencode.ai/docs/console/go).
+ * Decision and embedding models stay on the allowance even when their output price is zero.
+ * Listed from https://opencode.ai/inference/go/v1/models on 2026-12-11. An unknown model is not free.
+ */
+export const OPENCODE_GO_SHARED_ALLOWANCE_EXEMPT_MODELS: ReadonlySet<string> = new Set([
+  "beam-contributor",
+  "iceman-contributor-free",
+  "muse-ember-1.1-free",
+  "subq-savant-1.4-free",
+]);
+
 export const OPENCODE_GO_MODEL_WIRES: Readonly<Record<string, "google" | "anthropic" | "openai-responses">> = Object.freeze({
   "gemini-4-argon-contributor": "google",
   "claude-haiku-5-5": "anthropic",

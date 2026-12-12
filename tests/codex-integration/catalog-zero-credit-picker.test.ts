@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { clearCachedProviderQuotas, setCachedProviderQuotaForTests, replaceCachedProviderQuotas, providerQuotaRoutingBinding, type ProviderQuotaRoutingEvidence } from "../../src/providers/quota-routing-cache";
-import { quotaInactiveReason } from "../../src/combos/resolve";
+import { comboTargetSkipTrigger, pickComboTarget, quotaInactiveReason } from "../../src/combos/resolve";
+import { comboDestinationQuotaExhausted } from "../../src/router";
+import { OPENCODE_GO_BASE_URL } from "../../src/types/opencode-go";
 import { buildCatalogEntries, CATALOG_INACTIVE_REASON_FIELD, deriveEntry } from "../../src/codex/catalog/sync";
 import type { RawEntry } from "../../src/codex/catalog/parsing";
 import type { OcxConfig } from "../../src/types";
@@ -30,6 +32,16 @@ function exhausted(updatedAt = NOW): ProviderQuota {
 
 function funded(updatedAt = NOW): ProviderQuota {
   return { updatedAt, creditsUsd: { remaining: 12.5, percent: 40, unlimited: false } } as ProviderQuota;
+}
+
+function goConfig(name = "opencode-go"): OcxConfig {
+  return {
+    port: 10100,
+    providers: {
+      [name]: { adapter: "openai-chat", baseUrl: OPENCODE_GO_BASE_URL, apiKey: "sk-go" },
+    },
+    defaultProvider: name,
+  } as OcxConfig;
 }
 
 function config(extra: Partial<OcxConfig> = {}): OcxConfig {
@@ -118,6 +130,86 @@ describe("quota-inactive catalog rows (#1711)", () => {
       creditsUsd: { remaining: 0, percent: 40, unlimited: false },
     } as ProviderQuota);
     expect(quotaInactiveReason(config(), [{ provider: "alpha" }], NOW)).toBeUndefined();
+  });
+
+  test("a spent Go allowance does not block a free model, and still blocks a paid one", () => {
+    const cfg = goConfig();
+    setCachedProviderQuotaForTests("opencode-go", { updatedAt: NOW, weeklyPercent: 100, weeklyResetAt: NOW + 60_000 });
+    const free = { provider: "opencode-go", model: "muse-ember-1.1-free" };
+    const paid = { provider: "opencode-go", model: "kimi-k3" };
+    expect(quotaInactiveReason(cfg, [free], NOW)).toBeUndefined();
+    expect(quotaInactiveReason(cfg, [paid], NOW)).toBe("no_credit");
+    expect(comboTargetSkipTrigger(cfg, free, NOW)).toBe("unavailable");
+    expect(comboTargetSkipTrigger(cfg, paid, NOW)).toBe("quota_exhausted");
+    expect(comboDestinationQuotaExhausted(cfg, free, NOW)).toBe(false);
+    expect(comboDestinationQuotaExhausted(cfg, paid, NOW)).toBe(true);
+
+    const renamed = goConfig("go-main");
+    setCachedProviderQuotaForTests("go-main", { updatedAt: NOW, fiveHourPercent: 100, fiveHourResetAt: NOW + 60_000 });
+    expect(quotaInactiveReason(renamed, [{ provider: "go-main", model: "OpenCode-Go/subq-savant-1.4-free" }], NOW)).toBeUndefined();
+
+    setCachedProviderQuotaForTests("alpha", { updatedAt: NOW, weeklyPercent: 100, weeklyResetAt: NOW + 60_000 });
+    expect(quotaInactiveReason(config(), [{ provider: "alpha", model: "muse-ember-1.1-free" }], NOW)).toBe("no_credit");
+
+    setCachedProviderQuotaForTests("opencode-go", {
+      updatedAt: NOW,
+      weeklyPercent: 100,
+      creditsUsd: { remaining: 0, percent: 100, unlimited: false },
+    } as ProviderQuota);
+    expect(quotaInactiveReason(cfg, [free], NOW)).toBe("no_credit");
+  });
+
+  test("combo selection keeps a free-model alias and its native id, and still stops a paid model", () => {
+    const cfg = goConfig();
+    cfg.providers["opencode-go"]!.modelAliases = { "muse-ember-1.1-free": "ember" };
+    cfg.combos = {
+      alias: { strategy: "priority", targets: [{ provider: "opencode-go", model: "ember" }] },
+      native: { strategy: "priority", targets: [{ provider: "opencode-go", model: "muse-ember-1.1-free" }] },
+      paid: { strategy: "priority", targets: [{ provider: "opencode-go", model: "kimi-k3" }] },
+    } as OcxConfig["combos"];
+    setCachedProviderQuotaForTests("opencode-go", { updatedAt: NOW, weeklyPercent: 100, weeklyResetAt: NOW + 60_000 });
+    expect(pickComboTarget(cfg, "alias", { now: NOW })?.target.model).toBe("ember");
+    expect(pickComboTarget(cfg, "native", { now: NOW })?.target.model).toBe("muse-ember-1.1-free");
+    expect(pickComboTarget(cfg, "paid", { now: NOW })).toBeNull();
+  });
+
+  test("a paid native id keeps its exclusion when a free model's alias spells that id", () => {
+    const cfg = goConfig();
+    cfg.providers["opencode-go"]!.modelAliases = { "muse-ember-1.1-free": "kimi-k3" };
+    cfg.combos = {
+      paid: { strategy: "priority", targets: [{ provider: "opencode-go", model: "kimi-k3" }] },
+      free: { strategy: "priority", targets: [{ provider: "opencode-go", model: "muse-ember-1.1-free" }] },
+    } as OcxConfig["combos"];
+    setCachedProviderQuotaForTests("opencode-go", { updatedAt: NOW, weeklyPercent: 100, weeklyResetAt: NOW + 60_000 });
+    expect(pickComboTarget(cfg, "paid", { now: NOW })).toBeNull();
+    expect(comboDestinationQuotaExhausted(cfg, { provider: "opencode-go", model: "kimi-k3" }, NOW)).toBe(true);
+    expect(pickComboTarget(cfg, "free", { now: NOW })?.target.model).toBe("muse-ember-1.1-free");
+    expect(comboDestinationQuotaExhausted(cfg, { provider: "opencode-go", model: "muse-ember-1.1-free" }, NOW)).toBe(false);
+  });
+
+  test("a vendor segment in a native id does not inherit the free-model exemption", () => {
+    const cfg = goConfig();
+    cfg.combos = {
+      vendor: { strategy: "priority", targets: [{ provider: "opencode-go", model: "vendor/muse-ember-1.1-free" }] },
+      free: { strategy: "priority", targets: [{ provider: "opencode-go", model: "muse-ember-1.1-free" }] },
+    } as OcxConfig["combos"];
+    setCachedProviderQuotaForTests("opencode-go", { updatedAt: NOW, weeklyPercent: 100, weeklyResetAt: NOW + 60_000 });
+    expect(pickComboTarget(cfg, "vendor", { now: NOW })).toBeNull();
+    expect(comboDestinationQuotaExhausted(cfg, { provider: "opencode-go", model: "vendor/muse-ember-1.1-free" }, NOW)).toBe(true);
+    expect(pickComboTarget(cfg, "free", { now: NOW })?.target.model).toBe("muse-ember-1.1-free");
+  });
+
+  test("a template alias of a configured free model stays eligible", () => {
+    const cfg = goConfig();
+    const provider = cfg.providers["opencode-go"]!;
+    provider.alias = "go";
+    provider.models = ["muse-ember-1.1-free"];
+    provider.aliasTemplate = "{providerAlias}-{modelBasename}";
+    cfg.combos = {
+      templated: { strategy: "priority", targets: [{ provider: "opencode-go", model: "go-muse-ember-1.1-free" }] },
+    } as OcxConfig["combos"];
+    setCachedProviderQuotaForTests("opencode-go", { updatedAt: NOW, weeklyPercent: 100, weeklyResetAt: NOW + 60_000 });
+    expect(pickComboTarget(cfg, "templated", { now: NOW })?.target.model).toBe("go-muse-ember-1.1-free");
   });
 
   test("an unlimited plan is never out of credit", () => {
