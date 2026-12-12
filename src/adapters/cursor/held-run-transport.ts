@@ -38,9 +38,10 @@ function streamGone(host: LiveCursorTransport): boolean {
 export function parkCursorRunForReuse(host: LiveCursorTransport): boolean {
   const key = host.heldRunKey;
   const modelId = host.heldModelId;
+  const policy = host.heldPolicy;
   const pending = host.heldPending;
   const binding = host.currentBinding;
-  if (!key || !modelId || pending.length === 0 || !binding?.parkComplete || host.http1Connection || streamGone(host)) return false;
+  if (!key || !modelId || !policy || pending.length === 0 || !binding?.parkComplete || host.http1Connection || streamGone(host)) return false;
   const stream = host.stream!;
   const session = host.session!;
   host.heldPending = [];
@@ -84,7 +85,7 @@ export function parkCursorRunForReuse(host: LiveCursorTransport): boolean {
       evict();
     },
   });
-  parkHeldCursorRun(key, { owner: host, pending, modelId });
+  parkHeldCursorRun(key, { owner: host, pending, modelId, policy });
   binding.parkComplete();
   return true;
 }
