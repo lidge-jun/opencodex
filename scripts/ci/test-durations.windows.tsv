@@ -1894,7 +1894,7 @@
 316	tests/providers/minimax-quota.test.ts
 262	tests/providers/minimax-reasoning-split.test.ts
 1431	tests/providers/mistral-budget-quota.test.ts
-1019	tests/providers/mistral-image-limit.test.ts
+1019	tests/adapters/openai/openai-chat-image-limit.test.ts
 467	tests/providers/mistral-reasoning-efforts.test.ts
 3501	tests/providers/mistral-recovery.test.ts
 1572	tests/providers/model-discovery-skip-invalid-rows.test.ts

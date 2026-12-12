@@ -182,6 +182,12 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
       return { inputTypes: body.input.map(i => i.type), hasTools: Array.isArray(body.tools) && body.tools.length > 0 };
     },
   },
+  omitImageDetail: {
+    seed: { omitImageDetail: true },
+    probe: provider => (nativeBody(provider, {
+      messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "https://relay.example/cat.png", detail: "high" } }] }],
+    }).messages as Array<{ content: Array<{ image_url: unknown }> }>)[0]!.content[0]!.image_url,
+  },
   foldDeveloperRoleToSystem: {
     seed: { foldDeveloperRoleToSystem: true },
     probe: provider => (nativeBody(provider, {
@@ -633,6 +639,19 @@ describe("PATCH and POST validate the settings they name", () => {
     });
   });
 
+  test("PATCH writes, clears and refuses omitImageDetail", async () => {
+    await withServer({ relay: { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay" } }, async url => {
+      expect((await send(url, "/api/providers?name=relay", "PATCH", { omitImageDetail: true })).status).toBe(200);
+      expect(loadConfig().providers.relay?.omitImageDetail).toBe(true);
+      const refused = await send(url, "/api/providers?name=relay", "PATCH", { omitImageDetail: "yes" });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: "omitImageDetail must be a boolean" });
+      expect(loadConfig().providers.relay?.omitImageDetail).toBe(true);
+      expect((await send(url, "/api/providers?name=relay", "PATCH", { omitImageDetail: null })).status).toBe(200);
+      expect(loadConfig().providers.relay).not.toHaveProperty("omitImageDetail");
+    });
+  });
+
   // A malformed retry block must never reach disk. The config schema rejects these at load, and a
   // rejected config is replaced by the default one, so a PATCH that stored one would not corrupt a
   // single field: it would take the whole provider table down on the next load.
@@ -657,6 +676,7 @@ describe("PATCH and POST validate the settings they name", () => {
     await withServer({}, async url => {
       for (const provider of [
         { foldDeveloperRoleToSystem: "yes" },
+        { omitImageDetail: "yes" },
         { reasoningWireFormat: "flat" },
         { preserveReasoningContentModels: "relay-thinker" },
       ]) {
