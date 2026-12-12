@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleManagementAPI } from "../../src/server/management-api";
+import { loadConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import { ManagementRequest as Request } from "../helpers/management-auth";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -80,6 +81,27 @@ describe("web-search sidecar master switch", () => {
     expect(config.webSearchSidecar?.model).toBe("gpt-5.6-luna");
     expect(persistedWebSearch()).toMatchObject({ model: "gpt-5.6-luna" });
     expect("enabled" in (persistedWebSearch() ?? {})).toBe(false);
+  });
+
+  test("provider-native search can be selected without disabling Codex search", async () => {
+    const config = emptyConfig({ webSearchSidecar: { backend: "openai", model: "gpt-5.6-luna" } });
+    const useProvider = await putSidecarSettings(config, { useProviderSearch: true, enabled: true });
+    expect(useProvider.status).toBe(200);
+    expect(await useProvider.json()).toMatchObject({ webSearch: { useProviderSearch: true, enabled: true, model: "gpt-5.6-luna" } });
+    expect(persistedWebSearch()).toMatchObject({ useProviderSearch: true, model: "gpt-5.6-luna" });
+    expect(loadConfig().webSearchSidecar?.useProviderSearch).toBe(true);
+    const override = await putSidecarSettings(config, { useProviderSearch: false });
+    expect(override.status).toBe(200);
+    expect(await override.json()).toMatchObject({ webSearch: { useProviderSearch: false, enabled: true } });
+    expect(persistedWebSearch()).not.toHaveProperty("useProviderSearch");
+  });
+
+  test("invalid provider-native search choices are refused", async () => {
+    const config = emptyConfig();
+    for (const value of ["true", 1, null, {}]) {
+      const response = await putSidecarSettings(config, { useProviderSearch: value });
+      expect(response.status).toBe(400);
+    }
   });
 
   test("invalid enabled values are refused without mutation", async () => {

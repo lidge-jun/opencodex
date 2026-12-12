@@ -299,7 +299,8 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       // its exact conversation and serving identity and recorded by the bridge itself, so a
       // provider without the opt-in computes no identity and keeps the body reference it already
       // had. This runs before query backfill because a restored cell is no longer one to repair.
-      if (provider.webSearchBridge?.enabled === true) {
+      if (provider.webSearchBridge?.enabled === true || (parsed._restoreRoutedSearchHistory === true
+        && provider.authMode !== "forward" && provider.authMode !== "oauth")) {
         outBody = restoreBridgedWebSearchCalls(outBody, bridgeSearchReplayScope(parsed._reasoningReplayScope));
       }
       // Repair stored history from before the bridge emitted both keys, in either

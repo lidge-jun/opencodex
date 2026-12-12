@@ -1165,6 +1165,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         ...(ws.anthropicInstance ? { anthropicInstance: ws.anthropicInstance } : {}),
         anthropicPool: sidecarAnthropicPoolOptions(config, ws),
         streamRoutedModelOutput: ws.streamRoutedModelOutput === true,
+        useProviderSearch: ws.useProviderSearch === true,
         ...(ws.xSearch ? { xSearch: ws.xSearch } : {}),
       },
       vision: publicVisionSidecarSettings(config, vision),
@@ -1184,7 +1185,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     if (raw.webSearch !== undefined && !isPlainRecord(raw.webSearch)) return jsonResponse({ error: "webSearch must be an object" }, 400);
     if (raw.vision !== undefined && !isPlainRecord(raw.vision)) return jsonResponse({ error: "vision must be an object" }, 400);
     const body = raw as {
-      webSearch?: { enabled?: unknown; model?: unknown; backend?: unknown; anthropicInstance?: unknown; reasoning?: unknown; streamRoutedModelOutput?: unknown; exaApiKey?: unknown; xSearch?: unknown };
+      webSearch?: { enabled?: unknown; model?: unknown; backend?: unknown; anthropicInstance?: unknown; reasoning?: unknown; streamRoutedModelOutput?: unknown; useProviderSearch?: unknown; exaApiKey?: unknown; xSearch?: unknown };
       vision?: {
         model?: unknown;
         backend?: unknown;
@@ -1195,10 +1196,10 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         timeoutMs?: unknown;
       };
     };
-    const WEB_SEARCH_BACKENDS_UNION = ["openai", "anthropic", "xai", "gemini", "exa"] as const;
+    const WEB_SEARCH_BACKENDS_UNION = ["openai", "anthropic", "xai", "gemini", "exa", "routed"] as const;
     if (body.webSearch && body.webSearch.backend !== undefined && body.webSearch.backend !== null
       && !WEB_SEARCH_BACKENDS_UNION.includes(body.webSearch.backend as never)) {
-      return jsonResponse({ error: "webSearch.backend must be openai, anthropic, xai, gemini, exa, or null" }, 400);
+      return jsonResponse({ error: "webSearch.backend must be openai, anthropic, xai, gemini, exa, routed, or null" }, 400);
     }
     if (body.webSearch?.model !== undefined && typeof body.webSearch.model !== "string") {
       return jsonResponse({ error: "webSearch.model must be a string" }, 400);
@@ -1206,6 +1207,10 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     if (body.webSearch && body.webSearch.streamRoutedModelOutput !== undefined
       && typeof body.webSearch.streamRoutedModelOutput !== "boolean") {
       return jsonResponse({ error: "webSearch.streamRoutedModelOutput must be a boolean" }, 400);
+    }
+    if (body.webSearch && body.webSearch.useProviderSearch !== undefined
+      && typeof body.webSearch.useProviderSearch !== "boolean") {
+      return jsonResponse({ error: "webSearch.useProviderSearch must be a boolean" }, 400);
     }
     if (body.webSearch && body.webSearch.enabled !== undefined && typeof body.webSearch.enabled !== "boolean") {
       return jsonResponse({ error: "webSearch.enabled must be a boolean" }, 400);
@@ -1387,6 +1392,10 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
           if (body.webSearch.streamRoutedModelOutput) webSearchCandidate.streamRoutedModelOutput = true;
           else delete webSearchCandidate.streamRoutedModelOutput;
         }
+        if (typeof body.webSearch.useProviderSearch === "boolean") {
+          if (body.webSearch.useProviderSearch) webSearchCandidate.useProviderSearch = true;
+          else delete webSearchCandidate.useProviderSearch;
+        }
         if (typeof body.webSearch.enabled === "boolean") {
           // `true` is the default — drop the key so a disable/re-enable cycle does not rewrite the
           // file, exactly like the Vision master switch.
@@ -1457,6 +1466,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         ...(ws.anthropicInstance ? { anthropicInstance: ws.anthropicInstance } : {}),
         anthropicPool: sidecarAnthropicPoolOptions(config, ws),
         streamRoutedModelOutput: ws.streamRoutedModelOutput === true,
+        useProviderSearch: ws.useProviderSearch === true,
         ...(ws.xSearch ? { xSearch: ws.xSearch } : {}),
       },
       codexWebSearch,

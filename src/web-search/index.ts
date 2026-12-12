@@ -5,6 +5,7 @@ import type { SidecarSettings } from "./executor";
 import type { CodexAuthPolicyConfig } from "../codex/auth-context";
 import { isCodexReserveRequestEligible } from "../codex/loopback-target";
 import type { DataPlaneAdmission } from "../server/auth-cors";
+import { resolveAdmissionModelScope, routeAllowedByScope } from "../server/admission-model-scope";
 import type { ResolvedOpenAiForwardSidecar } from "../providers/openai-sidecar";
 import { resolveSidecarAuth, resolveAnthropicHelperInstance, withAnthropicHelperRefusal } from "../sidecar/auth";
 import { validateXaiSearchOptions, type XaiSearchOptions } from "./xai-executor";
@@ -15,9 +16,11 @@ import {
   findAnthropicSidecarProvider,
   findGeminiSidecarProvider,
   findXaiSidecarProvider,
+  findRoutedWebSearchSidecar,
   resolveSidecarBackend,
   xaiSearchOptionsFromConfig,
   type AnthropicSidecarProvider,
+  type RoutedWebSearchSidecar,
   type WebSearchBackendId,
 } from "./sidecar-providers";
 
@@ -27,13 +30,16 @@ export { runAnthropicWebSearch, parseAnthropicSidecarSSE } from "./anthropic-exe
 export { runXaiWebSearch, parseXaiResponsesSSE, validateXaiSearchOptions, type XaiSearchOptions } from "./xai-executor";
 export { runGeminiWebSearch, mapCcaGroundedResponse } from "./gemini-executor";
 export { runExaWebSearch, mapExaSearchResponse } from "./exa-executor";
+export { runRoutedWebSearch } from "./routed-executor";
 export {
   findAnthropicSidecarProvider,
   findGeminiSidecarProvider,
   findXaiSidecarProvider,
+  findRoutedWebSearchSidecar,
   resolveSidecarBackend,
   xaiSearchOptionsFromConfig,
   type AnthropicSidecarProvider,
+  type RoutedWebSearchSidecar,
   type WebSearchBackendId,
 };
 
@@ -113,6 +119,8 @@ export interface SidecarPlan {
   xaiSidecar?: { providerName: string; provider: OcxProviderConfig };
   /** Present for the gemini backend (Antigravity CCA grounding path). */
   geminiSidecar?: { providerName: string; provider: OcxProviderConfig };
+  /** Present for the routed backend (the operator-named keyed openai-responses provider). */
+  routedSidecar?: { providerName: string; provider: OcxProviderConfig };
   /** Opt-in x_search options for the xai backend (validated at the management layer and again in the executor). */
   xaiSearchOptions?: XaiSearchOptions;
   /** Presence marker for the exa backend — the API key itself never rides the plan. */
@@ -136,7 +144,7 @@ export function shouldResolveOpenAiWebSearchSidecar(
   if (!parsed._webSearch || isPassthrough) return false;
   if (!toolChoiceToolPredicate(parsed.options.toolChoice)(buildWebSearchTool())) return false;
   const cfg = config.webSearchSidecar ?? {};
-  return cfg.enabled !== false && resolveSidecarBackend(cfg.backend) === "openai";
+  return cfg.enabled !== false && cfg.useProviderSearch !== true && resolveSidecarBackend(cfg.backend) === "openai";
 }
 
 /**
@@ -153,7 +161,7 @@ export function planWebSearch(
   modelId: string,
   openAiSidecar?: ResolvedOpenAiForwardSidecar,
   options: {
-    admission?: Pick<DataPlaneAdmission, "source">;
+    admission?: DataPlaneAdmission;
     codexAuthPolicy?: CodexAuthPolicyConfig;
     providerName?: string;
     routedTransport?: "http" | "runTurn";
@@ -162,7 +170,7 @@ export function planWebSearch(
   if (!parsed._webSearch || isPassthrough) return undefined;
   if (!toolChoiceToolPredicate(parsed.options.toolChoice)(buildWebSearchTool())) return undefined;
   const cfg = config.webSearchSidecar ?? {};
-  if (cfg.enabled === false) return undefined;
+  if (cfg.enabled === false || cfg.useProviderSearch === true) return undefined;
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const routedModelStallTimeoutMs = resolveRoutedModelStallTimeoutMs(cfg.routedModelStallTimeoutMs);
   // Only the HTTP loop waits for response headers under this deadline.
@@ -258,6 +266,29 @@ export function planWebSearch(
       exaConfigured: true,
       hostedTool: parsed._webSearch,
       settings: { model: cfg.model ?? DEFAULT_SIDECAR_MODEL, reasoning, timeoutMs, describeImages },
+      maxSearches,
+      routedModelStallTimeoutMs,
+      stallTimeoutSec,
+      streamRoutedModelOutput,
+    };
+  }
+
+  // routed (L10): explicit-only, dispatched to the operator-NAMED keyed openai-responses
+  // provider with its own API key. The namespaced sidecar model ("provider/model") resolves
+  // here — vision routed parity — and the deployment must implement the hosted web_search
+  // tool (Azure: GPT-4-and-later deployments). Fail-closed when the model is not
+  // namespaced or names an ineligible provider: no plan, request takes the normal path.
+  if (backend === "routed") {
+    const routedSidecar = findRoutedWebSearchSidecar(config);
+    if (!routedSidecar) return undefined;
+    if (!routeAllowedByScope(resolveAdmissionModelScope(config, options.admission), {
+      providerName: routedSidecar.providerName, modelId: routedSidecar.model,
+    })) return undefined;
+    return {
+      backend: "routed",
+      routedSidecar: { providerName: routedSidecar.providerName, provider: routedSidecar.provider },
+      hostedTool: parsed._webSearch,
+      settings: { model: routedSidecar.model, reasoning, timeoutMs, describeImages },
       maxSearches,
       routedModelStallTimeoutMs,
       stallTimeoutSec,
