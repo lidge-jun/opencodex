@@ -2,8 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { QuotaSummaryChips } from "../src/components/quota-summary-bar/QuotaSummaryBar";
-import type { TFn } from "../src/i18n/shared";
+import QuotaSummaryBar, { QuotaSummaryChips } from "../src/components/quota-summary-bar/QuotaSummaryBar";
+import { en } from "../src/i18n/en";
+import { I18nContext, type TFn, type TKey } from "../src/i18n/shared";
 import { freshQuotaReportsFromResponse } from "../src/provider-workspace/report";
 import { buildQuotaSummary } from "../src/quota-summary";
 
@@ -37,14 +38,14 @@ const rows = buildQuotaSummary(freshQuotaReportsFromResponse([
   { provider: "kimi", label: "Kimi", updatedAt: now, quota: { weeklyPercent: 31, updatedAt: now } },
 ], now), provider => provider);
 
-async function mount(renderRows = rows) {
+async function mount(renderRows = rows, renderT: TFn = t, renderNow?: number) {
   const container = document.createElement("div");
   document.body.append(container);
   const { createRoot } = await import("react-dom/client");
   let root!: Root;
   await act(async () => {
     root = createRoot(container);
-    root.render(<QuotaSummaryChips rows={renderRows} t={t} locale="en" />);
+    root.render(<QuotaSummaryChips rows={renderRows} t={renderT} locale="en" now={renderNow} />);
   });
   const list = container.querySelector("ul")!;
   return {
@@ -349,4 +350,133 @@ test("a clicked chip keeps its detail closed under the resting pointer until the
   await pointer("pointerover", document.body);
   expect(tooltip()?.textContent).toContain("xAI Grok");
   await view.unmount();
+});
+
+test("active full standard windows show per-window full labels aligned with #9515 while expired resets and vendor custom windows stay clear", async () => {
+  const fixedNow = Date.UTC(2026, 11, 11, 12, 0, 0);
+  const future = fixedNow + 3_600_000;
+  const past = fixedNow - 60_000;
+  const enT = ((key: TKey, params?: Record<string, string | number>) => {
+    let text = String(en[key] ?? key);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v));
+    }
+    return text;
+  }) as unknown as TFn;
+
+  const reports = freshQuotaReportsFromResponse([
+    { provider: "anthropic", label: "Anthropic", updatedAt: fixedNow, quota: { fiveHourPercent: 100, fiveHourResetAt: future, weeklyPercent: 30, updatedAt: fixedNow } },
+    { provider: "openai", label: "OpenAI", updatedAt: fixedNow, quota: { fiveHourPercent: 0, weeklyPercent: 100, updatedAt: fixedNow } },
+    { provider: "kiro", label: "Kiro", updatedAt: fixedNow, quota: { monthlyPercent: 100, monthlyResetAt: future, updatedAt: fixedNow } },
+    { provider: "expired", label: "Expired", updatedAt: fixedNow, quota: { fiveHourPercent: 20, weeklyPercent: 100, weeklyResetAt: past, updatedAt: fixedNow } },
+    { provider: "custom", label: "Custom", updatedAt: fixedNow, quota: { weeklyPercent: 30, customWindows: [{ label: "Opus", percent: 100, resetAt: future }], updatedAt: fixedNow } },
+  ], fixedNow);
+  const summaryRows = buildQuotaSummary(reports, provider => provider, fixedNow);
+  expect(summaryRows[0]!.headline.labelKey).toBe("quota.fiveHourLimit");
+  expect(summaryRows[0]!.headline.percent).toBe(100);
+  expect(summaryRows[1]!.headline.labelKey).toBe("quota.weeklyLimit");
+  expect(summaryRows[2]!.headline.labelKey).toBe("quota.monthlyLimit");
+  expect(summaryRows[3]!.headline.labelKey).toBe("quota.fiveHourLimit");
+  expect(summaryRows[3]!.headline.percent).toBe(20);
+  expect(summaryRows[4]!.headline.labelKey).toBe("quota.weeklyLimit");
+  expect(summaryRows[4]!.headline.percent).toBe(30);
+
+  const view = await mount(summaryRows, enT, fixedNow);
+  const anthropicChip = view.chip("Anthropic");
+  expect(anthropicChip.closest("li")?.className).toContain("critical");
+  expect(anthropicChip.textContent).toContain("100%");
+  expect(anthropicChip.textContent).toContain("5-hour full");
+  expect(anthropicChip.textContent).not.toContain("Unavailable");
+
+  const openaiChip = view.chip("OpenAI");
+  expect(openaiChip.textContent).toContain("Weekly full");
+  expect(openaiChip.textContent).not.toContain("Unavailable");
+
+  const kiroChip = view.chip("Kiro");
+  expect(kiroChip.textContent).toContain("Monthly full");
+
+  const expiredChip = view.chip("Expired");
+  expect(expiredChip.textContent).toContain("20%");
+  expect(expiredChip.textContent).not.toContain("full");
+
+  const customChip = view.chip("Custom");
+  expect(customChip.textContent).toContain("30%");
+  expect(customChip.textContent).not.toContain("full");
+
+  await act(async () => {
+    anthropicChip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
+  });
+  const popover = view.container.querySelector(".quota-summary-popover");
+  expect(popover?.textContent).toMatch(/5-hour 100%, resets \d{2}:\d{2}/);
+  expect(popover?.textContent).not.toContain("Unavailable");
+  expect(popover?.textContent).toContain("30%");
+
+  await act(async () => {
+    openaiChip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
+  });
+  const popovers = [...view.container.querySelectorAll(".quota-summary-popover")];
+  expect(popovers.some(el => el.textContent?.includes("Weekly 100%") && !el.textContent?.includes("resets"))).toBe(true);
+  await view.unmount();
+});
+
+test("mounted QuotaSummaryBar recomputes headline and severity back to weekly 45% once an exhausted 5-hour window crosses its reset without refetching", async () => {
+  const enT = ((key: TKey, params?: Record<string, string | number>) => {
+    let text = String(en[key] ?? key);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v));
+    }
+    return text;
+  }) as unknown as TFn;
+
+  const start = Date.now();
+  const resetAt = start + 150;
+  let fetches = 0;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (!String(input).endsWith("/api/provider-quotas")) throw new Error(`Unexpected fetch: ${String(input)}`);
+    fetches++;
+    return Response.json({
+      reports: [{
+        provider: "openai",
+        label: "OpenAI",
+        updatedAt: start,
+        quota: { weeklyPercent: 45, fiveHourPercent: 100, fiveHourResetAt: resetAt, updatedAt: start },
+      }],
+    });
+  }) as unknown as typeof fetch;
+
+  const container = document.createElement("div");
+  document.body.append(container);
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <I18nContext.Provider value={{ locale: "en", setLocale: () => {}, t: enT }}>
+          <QuotaSummaryBar apiBase="http://localhost:19382-reset" />
+        </I18nContext.Provider>,
+      );
+    });
+
+    const item = () => container.querySelector("li.quota-summary-item");
+    const headlinePct = () => container.querySelector(".quota-summary-pct")?.textContent;
+    expect(Date.now()).toBeLessThan(resetAt);
+    expect(headlinePct()).toBe("100%");
+    expect(item()?.className).toContain("quota-summary-item--critical");
+    expect(container.textContent).toContain("5-hour full");
+    expect(fetches).toBe(1);
+
+    await act(async () => {
+      await Bun.sleep(Math.max(0, resetAt - Date.now()) + 60);
+    });
+
+    expect(headlinePct()).toBe("45%");
+    expect(item()?.className).toContain("quota-summary-item--normal");
+    expect(container.textContent).not.toContain("5-hour full");
+    expect(fetches).toBe(1);
+  } finally {
+    await act(async () => { root.unmount(); });
+    globalThis.fetch = previousFetch;
+  }
 });
