@@ -179,13 +179,13 @@ export function isUnsupportedOpenAiNativeSlug(slug: string): boolean {
 export const NATIVE_GPT56_CONTEXT_WINDOW = 272_000;
 
 /**
- * Hard ceiling: the largest input the native GPT-5.6 family actually accepts (measured).
+ * ChatGPT Codex-login native ceiling for the GPT-5.6 family.
  *
- * Equal to the advertised window above rather than below it, because that window is already
- * capped under this ceiling. The clamp stays because routed and API-key rows carry the same
- * family at a 1,050,000 window, where 90% (945,000) WOULD overshoot this limit.
+ * Matches ChatGPT's live `/backend-api/codex/models` `max_context_window: 872000` (the same
+ * 872,000 ceiling every GPT-6.x native ships). API-key rows separately retain their 1,050,000 /
+ * 922,000 public API contract in the provider registry.
  */
-export const NATIVE_GPT56_MAX_INPUT_TOKENS = 922_000;
+export const NATIVE_GPT56_MAX_INPUT_TOKENS = 872_000;
 
 /** User-facing 1M opt-in: the largest window the native 5.6 family may advertise. */
 export const NATIVE_GPT56_OPT_IN_CONTEXT_WINDOW = NATIVE_GPT56_MAX_INPUT_TOKENS;

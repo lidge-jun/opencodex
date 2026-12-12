@@ -532,7 +532,7 @@ GPT-5.6 Sol / Terra / Luna se siembran en las listas de reserva del proveedor pa
 
 | Ruta Codex | IDs de modelos de semillas | Codex - contexto visible |
 | --- | --- | --- |
-| Codex inicio de sesión ( Pool o Direct) | `gpt-5.6-*` | 922,000 |
+| Codex inicio de sesión ( Pool o Direct) | `gpt-5.6-*` | 272,000 / 872,000 |
 | OpenAI (clave API) | `openai-apikey/gpt-5.6-*` más `*-pro` | 922.000 (922.000 entradas máximas) |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` | 922,000 |
 | Codex | `gpt-6.1-terra` | 500,000 / 872,000 |
