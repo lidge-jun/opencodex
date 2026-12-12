@@ -120,6 +120,9 @@ transport; it does not infer subscription attribution from the inbound protocol.
   reject later `system` messages and do not accept `developer`, while later `user` messages
   are valid. This preserves order but cannot preserve developer-role precedence. Other models
   keep their configured developer-role behavior; native Chat passthrough is unchanged.
+- On `qwen3.8-flash-sfnx-arena`, a pending command in Codex Code Mode gets a reminder
+  to poll it with `tools.write_stdin` inside `exec`. The adapter accepts a command receipt
+  or a single running session reported by Desktop. XML returned as assistant text stays text.
 - **Clamps `reasoning_effort`** to the model's advertised subset when an exact tier is unavailable;
   `xhigh` and `max` remain distinct labels unless a provider explicitly configures an alias. The
   adapter **omits it entirely** for ids in `provider.noReasoningModels`.
