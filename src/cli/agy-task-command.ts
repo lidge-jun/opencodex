@@ -542,7 +542,14 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
         return 1;
       }
       if (parsed.subcommand === "disable" || parsed.subcommand === "enable") {
-        clearUnconfirmedDelegationLocks(configDir);
+        try {
+          clearUnconfirmedDelegationLocks(configDir);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          throw new ConfigWritePublishedError(
+            `Configuration was saved, but delegation locks could not be reset: ${detail}`,
+          );
+        }
       }
       if (parsed.json) {
         stdout(JSON.stringify({ ok: true, agyDelegation: savedNext }));

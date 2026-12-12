@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -336,5 +336,45 @@ describe("ocx agy-task CLI and MCP server", () => {
     });
     expect(clearBinCode).toBe(0);
     expect((savedCleared as { binaryPath?: string }).binaryPath).toBeUndefined();
+  });
+
+  test("returns config_write_published_incomplete when delegation lock reset fails on enable", async () => {
+    const root = makeTempDir("agy-task-cli-lockfail-");
+    const configDir = join(root, "config");
+    const ws = join(root, "ws");
+    mkdirSync(configDir, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+
+    const lockDir = join(configDir, "agy-delegation-locks");
+    const lockStatePath = join(lockDir, "active.json");
+    mkdirSync(lockDir, { recursive: true });
+    writeFileSync(lockStatePath, "{corrupt-lock-json", "utf8");
+
+    const out: string[] = [];
+    const err: string[] = [];
+    let savedEnabled = false;
+    const code = await runAgyTaskCommand(["enable", "--workspace", ws, "--json"], {
+      configDir,
+      env: {},
+      readConfig: () => ({
+        config: { port: 10100, defaultProvider: "openai", providers: {} },
+        source: "default",
+        path: join(root, "opencodex.json"),
+        error: null,
+      }),
+      saveConfig: cfg => {
+        savedEnabled = cfg.agyDelegation?.enabled === true;
+      },
+      stdout: line => out.push(line),
+      stderr: line => err.push(line),
+    });
+
+    expect(code).toBe(1);
+    expect(savedEnabled).toBe(true);
+    expect(readFileSync(lockStatePath, "utf8")).toBe("{corrupt-lock-json");
+    const parsed = JSON.parse(out[0]!) as { ok: boolean; error: string; published: boolean };
+    expect(parsed.ok).toBe(false);
+    expect(parsed.error).toBe("config_write_published_incomplete");
+    expect(parsed.published).toBe(true);
   });
 });

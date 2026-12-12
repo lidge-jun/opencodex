@@ -18,11 +18,14 @@ export interface GitSnapshotEntry {
   worktreeDigest: string;
 }
 
+export type GitHeadState = "commit" | "unborn" | "unavailable";
+
 export interface GitWorkspaceSnapshot {
   repoRoot: string;
   workspaceDir: string;
   workspacePrefix: string;
   headSha: string | null;
+  headState: GitHeadState;
   indexEvidenceAvailable: boolean;
   statusTruncated: boolean;
   incomplete: boolean;
@@ -260,6 +263,19 @@ export async function captureGitWorkspaceSnapshot(
     if (statusOut === null) return null;
 
     const headSha = headOut?.trim() || null;
+    let headState: GitHeadState = headSha ? "commit" : "unavailable";
+    if (!headSha) {
+      const checkTimeoutMs = Math.max(100, captureDeadline - Date.now());
+      const symOut = await runGit(repoRoot, ["symbolic-ref", "--quiet", "HEAD"], checkTimeoutMs);
+      const symRef = symOut?.trim();
+      if (symRef) {
+        const refCheckTimeoutMs = Math.max(100, captureDeadline - Date.now());
+        const refOut = await runGit(repoRoot, ["for-each-ref", "--format=%(objectname)", symRef], refCheckTimeoutMs);
+        if (refOut !== null && refOut.trim() === "") {
+          headState = "unborn";
+        }
+      }
+    }
     const indexEvidenceAvailable = cachedOut !== null;
     const fileModeNorm = fileModeOut?.trim().toLowerCase();
     const trackFileMode = fileModeNorm === "true"
@@ -281,7 +297,7 @@ export async function captureGitWorkspaceSnapshot(
     const entries = new Map<string, GitSnapshotEntry>();
     let hashed = 0;
     let hashTruncated = false;
-    let incomplete = !indexEvidenceAvailable;
+    let incomplete = !indexEvidenceAvailable || headState === "unavailable";
 
     const paths = new Set<string>([...statuses.keys(), ...stagedHashes.keys()]);
     for (const relPath of paths) {
@@ -308,6 +324,7 @@ export async function captureGitWorkspaceSnapshot(
       workspaceDir: canonicalWorkspace,
       workspacePrefix,
       headSha,
+      headState,
       indexEvidenceAvailable,
       statusTruncated,
       incomplete,
@@ -366,10 +383,16 @@ export async function diffGitWorkspaceSnapshots(
     }
   }
 
-  const headChanged = before.headSha !== after.headSha;
-  if (headChanged && after.headSha) {
+  const headStateKnown = before.headState !== "unavailable" && after.headState !== "unavailable";
+  if (!headStateKnown) {
+    incomplete = true;
+  }
+  const headChanged = headStateKnown
+    ? (before.headSha !== after.headSha || before.headState !== after.headState)
+    : false;
+  if (headChanged && after.headState === "commit" && after.headSha) {
     const scopeArgs = buildLiteralScopeArgs(after.workspacePrefix);
-    const diffArgs = before.headSha
+    const diffArgs = before.headState === "commit" && before.headSha
       ? ["diff", "--name-only", "--no-renames", "-z", before.headSha, after.headSha, ...scopeArgs]
       : ["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "--root", after.headSha, ...scopeArgs];
     const committedOut = await runGit(after.repoRoot, diffArgs, timeoutMs);

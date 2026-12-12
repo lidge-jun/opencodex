@@ -5,9 +5,9 @@ import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import type { AgyAcpChild, AgyAcpSpawn, TurnWorkspace } from "../../src/adapters/agy-acp/process";
+import { AgyAcpCleanupError, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { captureGitWorkspaceSnapshot, diffGitWorkspaceSnapshots } from "../../src/agy-delegation/git-evidence";
-import { createAgyDelegationLimiter, runAgyDelegatedTask, type AgyDelegationDeps } from "../../src/agy-delegation/runner";
+import { clearUnconfirmedDelegationLocks, createAgyDelegationLimiter, runAgyDelegatedTask, type AgyDelegationDeps } from "../../src/agy-delegation/runner";
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { isPathWithinRoot, validateAuthorizedWorkspace } from "../../src/agy-delegation/workspace";
 
@@ -1267,5 +1267,288 @@ describe("agy-delegation runner and workspace security", () => {
     expect(siblingCommitRes.status).toBe("permission_refused");
     expect(siblingCommitRes.completion.partialExecution).toBe(false);
     expect(siblingCommitRes.observed.headChanged).toBe(true);
+  });
+
+  test("enforces 3-state cross-process lock invariants across real-process reset, dead child_launched, and cleanup failure", async () => {
+    const root = makeTempDir("agy-lock-invariants-");
+    const configDir = join(root, "config");
+    const wsActive = join(root, "ws-active");
+    const wsOther = join(root, "ws-other");
+    mkdirSync(configDir, { recursive: true });
+    mkdirSync(wsActive, { recursive: true });
+    mkdirSync(wsOther, { recursive: true });
+    const realWsActive = realpathSync(wsActive);
+    const realWsOther = realpathSync(wsOther);
+    const cfg = resolveAgyDelegationConfig(
+      { enabled: true, allowedWorkspaces: [wsActive, wsOther], executionMode: "auto", maxConcurrentTasks: 2 },
+      configDir,
+    );
+
+    const lockDir = join(configDir, "agy-delegation-locks");
+    const lockStatePath = join(lockDir, "active.json");
+    mkdirSync(lockDir, { recursive: true });
+    writeFileSync(
+      lockStatePath,
+      JSON.stringify({
+        resetEpoch: 0,
+        entries: [
+          {
+            id: "prior-taint",
+            pid: 99999999,
+            startedAt: Date.now() - 60_000,
+            workspacePath: realWsOther,
+            status: "unconfirmed_cleanup",
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    // Dead child_launched entry on wsActive must NOT auto-prune, blocking new admission until operator reset.
+    writeFileSync(
+      lockStatePath,
+      JSON.stringify({
+        resetEpoch: 0,
+        entries: [
+          {
+            id: "dead-child-launched",
+            pid: 99999999,
+            startedAt: Date.now() - 30_000,
+            workspacePath: realWsActive,
+            status: "child_launched",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const blockedByDeadChild = await runAgyDelegatedTask(
+      { task: "Blocked by orphaned child_launched", workspace: wsActive },
+      { config: cfg, configDir },
+    );
+    expect(blockedByDeadChild.status).toBe("busy");
+    expect(blockedByDeadChild.diagnostics.code).toBe("workspace_busy");
+
+    // Operator reset clears dead child_launched and prior unconfirmed_cleanup.
+    writeFileSync(
+      lockStatePath,
+      JSON.stringify({
+        resetEpoch: 0,
+        entries: [
+          {
+            id: "dead-child-launched",
+            pid: 99999999,
+            startedAt: Date.now() - 30_000,
+            workspacePath: realWsActive,
+            status: "child_launched",
+          },
+          {
+            id: "prior-taint",
+            pid: 99999999,
+            startedAt: Date.now() - 60_000,
+            workspacePath: realWsOther,
+            status: "unconfirmed_cleanup",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    clearUnconfirmedDelegationLocks(configDir);
+
+    // Put a prior unconfirmed_cleanup on wsOther while running an active task on wsActive.
+    const stateAfterClear = JSON.parse(readFileSync(lockStatePath, "utf8")) as { resetEpoch: number; entries: unknown[] };
+    expect(stateAfterClear.entries).toEqual([]);
+    writeFileSync(
+      lockStatePath,
+      JSON.stringify({
+        resetEpoch: stateAfterClear.resetEpoch,
+        entries: [
+          {
+            id: "prior-taint-2",
+            pid: 99999999,
+            startedAt: Date.now() - 10_000,
+            workspacePath: realWsOther,
+            status: "unconfirmed_cleanup",
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const { workspace: tempWs } = createFakeTempWorkspace(root);
+    const child = new FakeAgyChild();
+    let finishPrompt!: () => void;
+    let promptStarted!: () => void;
+    const promptStartedPromise = new Promise<void>(resolve => { promptStarted = resolve; });
+    attachScriptedAcp(child, ({ frameId }) => {
+      promptStarted();
+      finishPrompt = () => child.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } });
+    });
+
+    const runningPromise = runAgyDelegatedTask(
+      { task: "Active task during external reset", workspace: wsActive },
+      { config: cfg, configDir },
+      {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+        createTempWorkspace: async () => tempWs,
+        reap: async () => { throw new AgyAcpCleanupError("Process tree still alive"); },
+        spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+        runGit: async () => null,
+      },
+    );
+
+    await promptStartedPromise;
+
+    // Verify lock transitioned to child_launched before/during ACP prompt.
+    const duringRun = JSON.parse(readFileSync(lockStatePath, "utf8")) as {
+      resetEpoch: number;
+      entries: Array<{ workspacePath: string; status: string }>;
+    };
+    expect(duringRun.entries.some(e => e.workspacePath === realWsActive && e.status === "child_launched")).toBe(true);
+
+    // Run clearUnconfirmedDelegationLocks in a separate process while active task is running.
+    const runnerPath = join(process.cwd(), "src", "agy-delegation", "runner.ts");
+    execFileSync(
+      process.execPath,
+      [
+        "-e",
+        `const { clearUnconfirmedDelegationLocks } = await import(process.env.RUNNER_PATH); clearUnconfirmedDelegationLocks(process.env.TEST_CONFIG_DIR);`,
+      ],
+      {
+        cwd: process.cwd(),
+        env: { ...process.env, RUNNER_PATH: runnerPath, TEST_CONFIG_DIR: configDir },
+        stdio: "pipe",
+      },
+    );
+
+    // Invariant 1 & 5: prior taint on wsOther cleared, resetEpoch bumped, active child_launched on wsActive preserved!
+    const afterSeparateReset = JSON.parse(readFileSync(lockStatePath, "utf8")) as {
+      resetEpoch: number;
+      entries: Array<{ workspacePath: string; status: string }>;
+    };
+    expect(afterSeparateReset.resetEpoch).toBe(stateAfterClear.resetEpoch + 1);
+    expect(afterSeparateReset.entries.some(e => e.workspacePath === realWsOther)).toBe(false);
+    expect(afterSeparateReset.entries.some(e => e.workspacePath === realWsActive && e.status === "child_launched")).toBe(true);
+
+    const blockedWhileRunning = await runAgyDelegatedTask(
+      { task: "Must remain blocked while active task still owns lock", workspace: wsActive },
+      { config: cfg, configDir },
+    );
+    expect(blockedWhileRunning.status).toBe("busy");
+    expect(blockedWhileRunning.diagnostics.code).toBe("workspace_busy");
+
+    // Invariant 2: subsequent cleanup failure on active task MUST still be recorded despite bumped resetEpoch.
+    finishPrompt();
+    const activeResult = await runningPromise;
+    expect(activeResult.status).toBe("failed");
+    expect(activeResult.diagnostics.cleanupUnconfirmed).toBe(true);
+
+    const afterCleanupFail = JSON.parse(readFileSync(lockStatePath, "utf8")) as {
+      resetEpoch: number;
+      entries: Array<{ workspacePath: string; status: string }>;
+    };
+    expect(afterCleanupFail.entries.some(e => e.workspacePath === realWsActive && e.status === "unconfirmed_cleanup")).toBe(true);
+
+    const blockedAfterCleanupFail = await runAgyDelegatedTask(
+      { task: "Blocked by post-reset cleanup failure", workspace: wsActive },
+      { config: cfg, configDir },
+    );
+    expect(blockedAfterCleanupFail.status).toBe("busy");
+    expect(blockedAfterCleanupFail.diagnostics.code).toBe("workspace_busy");
+
+    // Invariant 6: second operator reset clears the new unconfirmed_cleanup lock and allows admission.
+    clearUnconfirmedDelegationLocks(configDir);
+    const { workspace: tempWs2 } = createFakeTempWorkspace(root);
+    const child2 = new FakeAgyChild();
+    attachScriptedAcp(child2, ({ frameId }) => {
+      setTimeout(() => child2.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } }), 15);
+    });
+    const finalRes = await runAgyDelegatedTask(
+      { task: "Allowed after second reset", workspace: wsActive },
+      { config: cfg, configDir },
+      {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+        createTempWorkspace: async () => tempWs2,
+        reap: async () => child2.finishExit(0),
+        spawn: (() => child2 as unknown as AgyAcpChild) as AgyAcpSpawn,
+        runGit: async () => null,
+      },
+    );
+    expect(finalRes.status).toBe("completed");
+  });
+
+  test("distinguishes unavailable HEAD from confirmed unborn HEAD and scopes literal :api pathspecs", async () => {
+    const root = makeTempDir("agy-git-head-pathspec-");
+    const repo = join(root, "repo");
+    const normalApi = join(repo, "api");
+    mkdirSync(normalApi, { recursive: true });
+    execFileSync("git", ["init"], { cwd: repo, stdio: "ignore" });
+
+    // 1. Unavailable / timed-out HEAD (`rev-parse` and `symbolic-ref` both fail) -> incomplete, headChanged = false
+    const unavailBefore = await captureGitWorkspaceSnapshot(normalApi, async (_dir, args) => {
+      if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return `${repo}\n`;
+      if (args[0] === "rev-parse" && args[1] === "--verify") return null;
+      if (args[0] === "symbolic-ref") return null;
+      return "";
+    });
+    expect(unavailBefore?.headState).toBe("unavailable");
+    expect(unavailBefore?.incomplete).toBe(true);
+
+    const commitAfter = await captureGitWorkspaceSnapshot(normalApi, async (_dir, args) => {
+      if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return `${repo}\n`;
+      if (args[0] === "rev-parse" && args[1] === "--verify") return "1111111111111111111111111111111111111111\n";
+      return "";
+    });
+    expect(commitAfter?.headState).toBe("commit");
+    const unavailDiff = await diffGitWorkspaceSnapshots(unavailBefore, commitAfter, async () => "");
+    expect(unavailDiff.headChanged).toBe(false);
+    expect(unavailDiff.changedFilesStatus).toBe("unavailable");
+    expect(unavailDiff.snapshotTruncated).toBe(true);
+
+    // 2. Real unborn branch -> headState = "unborn", incomplete = false, first commit diffed via --root
+    const unbornSnap = await captureGitWorkspaceSnapshot(normalApi);
+    expect(unbornSnap?.headState).toBe("unborn");
+    expect(unbornSnap?.incomplete).toBe(false);
+
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repo, stdio: "ignore" });
+    writeFileSync(join(normalApi, "first.ts"), "export const v = 1;\n");
+    execFileSync("git", ["add", "."], { cwd: repo, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "initial"], { cwd: repo, stdio: "ignore" });
+
+    const firstCommitSnap = await captureGitWorkspaceSnapshot(normalApi);
+    expect(firstCommitSnap?.headState).toBe("commit");
+    const unbornToCommitDiff = await diffGitWorkspaceSnapshots(unbornSnap, firstCommitSnap);
+    expect(unbornToCommitDiff.headChanged).toBe(true);
+    expect(unbornToCommitDiff.changedFilesStatus).toBe("observed");
+    expect(unbornToCommitDiff.changedFiles).toEqual(["first.ts"]);
+
+    // 3. Literal `:api` pathspec uses `:(literal):api` instead of unprefixed `:api` (and runs on real POSIX repo)
+    const seenArgs: string[][] = [];
+    await captureGitWorkspaceSnapshot(
+      "/virtual/repo/:api",
+      async (_dir, args) => {
+        seenArgs.push([...args]);
+        if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return "/virtual/repo\n";
+        if (args[0] === "rev-parse" && args[1] === "--verify") return "abc123\n";
+        return "";
+      },
+      { platform: "linux" },
+    );
+    const statusCall = seenArgs.find(a => a[0] === "status");
+    expect(statusCall).toContain(":(literal):api");
+
+    if (process.platform !== "win32") {
+      const colonSub = join(repo, ":api");
+      mkdirSync(colonSub, { recursive: true });
+      writeFileSync(join(colonSub, "colon.ts"), "export const c = 1;\n");
+      const colonBefore = await captureGitWorkspaceSnapshot(colonSub);
+      writeFileSync(join(colonSub, "colon.ts"), "export const c = 2;\n");
+      writeFileSync(join(normalApi, "first.ts"), "export const v = 2;\n");
+      const colonAfter = await captureGitWorkspaceSnapshot(colonSub);
+      const colonDiff = await diffGitWorkspaceSnapshots(colonBefore, colonAfter);
+      expect(colonDiff.changedFiles).toEqual(["colon.ts"]);
+    }
   });
 });
