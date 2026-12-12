@@ -157,11 +157,22 @@ test("a restart from the PAGE-HEAD button refreshes staleness", async () => {
   expect(reloads).toBe(1);
 });
 
-test("refreshes staleness after local stops even when SSH could not be verified", async () => {
+test.each([
+  ["SSH could not be verified", { sshAppServer: "unverified" }],
+  ["the SSH server survived a partial stop", {
+    success: false,
+    code: "partially_stopped",
+    requested: [4243],
+    stopped: [4243],
+    surviving: [4242],
+    sshAppServer: "busy",
+    sshAppServerPid: 4242,
+  }],
+] satisfies [string, Partial<CodexRestartResponse>][])("refreshes staleness after local stops when %s", async (_scenario, outcome) => {
   let reloads = 0;
   Object.defineProperty(globalThis, "fetch", {
     configurable: true,
-    value: async () => new Response(JSON.stringify(restartBody({ sshAppServer: "unverified" })), {
+    value: async () => new Response(JSON.stringify(restartBody(outcome)), {
       status: 200,
       headers: { "content-type": "application/json" },
     }),
