@@ -561,7 +561,8 @@ to stay below the 255s HTTP listener idle timeout; `nextCallArguments` (`{ consu
 accepts any nonnegative integer cursor alongside `notifications/progress` heartbeats.
 The MCP bridge maps model-provided `taskId`/`sessionId` values to the budget-only `budgetId` field;
 those values never enter transcript discovery, while explicit `context` remains available. Operator-facing CLI/API callers retain explicit transcript selection.
-The MCP client bounds the local HTTP request and body read to `waitMs` plus one second, combines caller cancellation, and advises polling the same ID after a transport deadline.
+The MCP client shares a deadline of `waitMs` plus one second across CLI preflight and the local HTTP request and body read, and combines it with caller cancellation. A preflight timeout reports that no request was sent. After a transport deadline, a new consultation may still be running. A poll can be retried with the same ID.
+The standalone executable dispatches an exact `advisor mcp` invocation through `src/cli/standalone-entry.ts`. It resolves relative `OPENCODEX_HOME` against the launch directory. A resolution failure surfaces on a tool call. The first consultation or poll runs the normal CLI preflight before authenticated runtime discovery. Other CLI commands and invocations marked as update-restart children use the normal CLI entrypoint.
 Advisor CLI settings output reports MCP reconciliation errors separately from mounted-client trust status; JSON retains the management response.
 The dashboard keeps a failed MCP reconciliation retry available across edits and failed saves, until a response confirms successful reconciliation.
 Choosing automatic client sync enables auto-mount and clears manual selection together; client checkboxes use their client names as accessible labels.

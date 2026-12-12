@@ -55,7 +55,7 @@ for (const [key, entry] of Object.entries(WORKER_ENTRIES)) {
 // Override only the compiler's view. The tracked placeholder can be open in a
 // source process or another target's build for the entire compile.
 await Bun.build({
-  entrypoints: [join(repoRoot, "src", "cli", "index.ts")],
+  entrypoints: [join(repoRoot, "src", "cli", "standalone-entry.ts")],
   target: "bun",
   files: {
     [join(repoRoot, "src", "generated", "worker-bundles.gen.ts")]:
