@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { apiKeyBudgetsSchema, apiKeyEntrySchema } from "../../config/schema/leaf-validators";
 import { baseProviderLabel, canonicalUsageProviderLabel } from "../../providers/label";
+import { xaiOauthFastLogicalModel } from "../../providers/xai-fast-model";
 import type { OcxApiKeyBudget, OcxApiKeyEntry } from "../../types";
 import type { ApiKeyBudgetStatus } from "./runtime";
 
@@ -73,6 +74,19 @@ export function budgetModelKey(model: string): string {
   return model.trim().toLowerCase();
 }
 
+/**
+ * The model a budget counts. A budget naming a serving lane's wire id (a Fast-only key's
+ * `xai/grok-4.7-build-fast`) counts the logical model that lane's usage is bucketed under
+ * (`grok-4.7`); every other model counts as named. A bare lane id can only be xAI's.
+ */
+function budgetAccountingModel(modelKey: string): string {
+  const slash = modelKey.indexOf("/");
+  const provider = slash > 0 ? modelKey.slice(0, slash) : "xai";
+  const logical = xaiOauthFastLogicalModel(provider, slash > 0 ? modelKey.slice(slash + 1) : modelKey);
+  if (logical === undefined) return modelKey;
+  return slash > 0 ? provider + "/" + logical : logical;
+}
+
 /** A destination an exhausted budget closes until its period resets. */
 export interface BudgetExclusion {
   readonly budgetId: string;
@@ -100,7 +114,7 @@ export function budgetCoversDestination(
   if (budget.model === undefined) return true;
   // A destination whose model nobody named cannot be shown to fall outside a model budget.
   if (model === undefined) return true;
-  const wanted = budgetModelKey(budget.model);
+  const wanted = budgetAccountingModel(budgetModelKey(budget.model));
   const modelKey = budgetModelKey(model);
   return wanted === modelKey || wanted === providerKey + "/" + modelKey;
 }

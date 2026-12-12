@@ -131,6 +131,7 @@ authentication and read by a later internal hop reopens with the budget, as a fr
 It also closes a serving lane sent under its own wire id when the budget covers the lane's logical
 model, the identity its usage is bucketed under: an xAI Fast request (`grok-4.7-build-fast`) is
 closed by a budget on `grok-4.7` (`xaiOauthFastLogicalModel`). The configured lists keep matching the wire id.
+A budget naming the lane's wire id, as a Fast-only key's picker offers it, counts that logical model too.
 A combo whose every target the scope skips answers with the refusal of the target that reopens
 first (`earliestReopeningRefusal`): a target closed by a `total` budget decides only when no other
 budget-closed target reopens, and with no target closed by a budget the refusal is a plain scope refusal.
@@ -195,7 +196,8 @@ The store is created the first time a key with budgets is read (management `GET`
 `PATCH`, or admission). Creation records the current `usage.jsonl` size and identity in the same synchronous turn;
 rows below that offset are imported into a staging table by a cooperative scan and merged in one
 transaction, rows after it are recorded live, so nothing is counted twice. An import interrupted by
-a restart starts over from an empty staging table. A ledger whose identity changed during the import
+a restart starts over from an empty staging table, and so does one that meets a locked database
+(`SQLITE_BUSY`/`SQLITE_LOCKED`), after a second. A ledger whose identity changed during the import
 marks it `incomplete`. So does a row before the offset that the scan skipped (malformed,
 schema-invalid or oversized, reported through `onSkippedRow`): the rows that were read are still
 committed. A skipped row after the offset is live recording's, so it changes nothing.

@@ -380,6 +380,10 @@ describe("API key budgets", () => {
     // A model list still names the lane by the id it is sent as.
     expect(routeAllowedByScope({ providers: [], models: ["xai/" + logical] }, fast)).toBe(false);
     expect(routeAllowedByScope({ providers: [], models: ["xai/" + wire] }, fast)).toBe(true);
+    // A Fast-only key's budget on the lane id counts the logical model its usage is bucketed under.
+    expect(budgetCoversDestination({ model: "xai/" + wire }, "xai", logical)).toBe(true);
+    expect(budgetCoversDestination({ model: wire }, "xai", logical)).toBe(true);
+    expect(routeAllowedByScope({ providers: [], models: ["xai/" + wire], excluded: [{ budgetId: "lane", model: "xai/" + wire, resetsAt: null }] }, fast)).toBe(false);
   });
 
   test("a refusal outside the configured scope stays a scope refusal", async () => {
@@ -689,6 +693,22 @@ describe("API key budgets", () => {
     }
     resetApiKeyBudgetRuntime();
     expect(apiKeyBudgetStatuses(renamed)[0]).toMatchObject({ used: 1, exhausted: true });
+  });
+
+  test("a history import that meets a locked database starts over instead of giving up on the history", async () => {
+    appendUsageEntry(row());
+    const commit = spyOn(ApiKeyBudgetStore.prototype, "commitImport");
+    commit.mockImplementationOnce(() => { throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" }); });
+    try {
+      const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 10, period: "total" }] });
+      apiKeyBudgetStatuses(entry);
+      await waitForApiKeyBudgetImportForTests();
+      expect(commit).toHaveBeenCalledTimes(2);
+      expect(apiKeyBudgetHistoryState()).toBe("complete");
+      expect(apiKeyBudgetStatuses(entry)[0]?.used).toBe(1);
+    } finally {
+      commit.mockRestore();
+    }
   });
 
   test("history rows the import could not read mark it incomplete and keep the rows it read", async () => {

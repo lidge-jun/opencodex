@@ -39,6 +39,8 @@ export interface ApiKeyBudgetStatus extends OcxApiKeyBudget {
 const STATUS_CACHE_TTL_MS = 60_000;
 const UNAVAILABLE_RETRY_MS = 5_000;
 const IMPORT_BATCH_SIZE = 500;
+/** Wait before a history import that met a locked database starts over. */
+const IMPORT_RETRY_MS = 1_000;
 
 interface StoreSlot {
   home: string;
@@ -119,40 +121,16 @@ function currentStore(create: boolean): ApiKeyBudgetStore | null {
 
 function startImport(store: ApiKeyBudgetStore): void {
   const run = (async () => {
-    store.clearImport();
-    const offset = Number(store.getMeta("import_offset") ?? "0");
-    if (!Number.isSafeInteger(offset) || offset <= 0) {
-      store.commitImport();
-      return;
+    // A locked database (another writer holding it) is transient: the import starts over from the
+    // same boundary once it is free, instead of giving up on history it can still read.
+    for (;;) {
+      try {
+        return await importHistory(store);
+      } catch (error) {
+        if (!isSqliteBusy(error) || slot?.store !== store) throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, IMPORT_RETRY_MS));
     }
-    let pending: KeyUsageIncrement[] = [];
-    let skippedBeforeOffset = false;
-    const flush = () => {
-      store.add(pending, "import_days");
-      pending = [];
-    };
-    const scan = await scanUsageLedgerCooperatively({
-      onEntry: (entry, rowStartBytes) => {
-        if (rowStartBytes >= offset) return;
-        pending.push(...usageIncrements(entry));
-        if (pending.length >= IMPORT_BATCH_SIZE) flush();
-      },
-      onSkippedRow: rowStartBytes => {
-        if (rowStartBytes < offset) skippedBeforeOffset = true;
-      },
-    });
-    flush();
-    if (slot?.store !== store) return;
-    // A compacted or replaced ledger shifted its offsets: the rows below the recorded offset are no
-    // longer the rows that predate the store, so the import cannot be trusted.
-    if (usageLogIdentityKey(scan.revision) !== store.getMeta("import_identity")) {
-      store.clearImport();
-      store.setMeta({ import_state: "incomplete" });
-      return;
-    }
-    // A row the scan could not read before the offset is missing from the history for good: keep
-    // what was read, but say the history is incomplete.
-    store.commitImport(skippedBeforeOffset ? "incomplete" : "complete");
   })().catch(() => {
     try {
       store.clearImport();
@@ -163,6 +141,49 @@ function startImport(store: ApiKeyBudgetStore): void {
     statusCache.clear();
   });
   importRun = run;
+}
+
+function isSqliteBusy(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && (code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED"));
+}
+
+/** One attempt at the history import, from an empty staging table to its commit. */
+async function importHistory(store: ApiKeyBudgetStore): Promise<void> {
+  store.clearImport();
+  const offset = Number(store.getMeta("import_offset") ?? "0");
+  if (!Number.isSafeInteger(offset) || offset <= 0) {
+    store.commitImport();
+    return;
+  }
+  let pending: KeyUsageIncrement[] = [];
+  let skippedBeforeOffset = false;
+  const flush = () => {
+    store.add(pending, "import_days");
+    pending = [];
+  };
+  const scan = await scanUsageLedgerCooperatively({
+    onEntry: (entry, rowStartBytes) => {
+      if (rowStartBytes >= offset) return;
+      pending.push(...usageIncrements(entry));
+      if (pending.length >= IMPORT_BATCH_SIZE) flush();
+    },
+    onSkippedRow: rowStartBytes => {
+      if (rowStartBytes < offset) skippedBeforeOffset = true;
+    },
+  });
+  flush();
+  if (slot?.store !== store) return;
+  // A compacted or replaced ledger shifted its offsets: the rows below the recorded offset are no
+  // longer the rows that predate the store, so the import cannot be trusted.
+  if (usageLogIdentityKey(scan.revision) !== store.getMeta("import_identity")) {
+    store.clearImport();
+    store.setMeta({ import_state: "incomplete" });
+    return;
+  }
+  // A row the scan could not read before the offset is missing from the history for good: keep
+  // what was read, but say the history is incomplete.
+  store.commitImport(skippedBeforeOffset ? "incomplete" : "complete");
 }
 
 /**
