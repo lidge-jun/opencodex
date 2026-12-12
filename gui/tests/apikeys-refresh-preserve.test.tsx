@@ -668,6 +668,74 @@ test("a read standing in for an unreadable answer does not undo a save another s
 });
 
 
+test("a read standing in for an answer never ends the history import's polling on its own", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+  let patched = false;
+  let readsAfterPatch = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      if (!patched) return Response.json({ ...KEYS_OK, budgetHistory: "importing", keys: [{ ...EXISTING_KEY, status: "active" }] });
+      readsAfterPatch += 1;
+      // The read standing in for the answer sees the import done; the refresh after it fails.
+      if (readsAfterPatch === 1) return Response.json({ ...KEYS_OK, budgetHistory: "complete", keys: [{ ...EXISTING_KEY, status: "active", expiresAt: "2099-03-16T00:00:00.000Z" }] });
+      return new Response(null, { status: 500 });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      patched = true;
+      return new Response("{truncated", { status: 200 });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label)!;
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    await act(async () => { container.querySelector<HTMLButtonElement>(".awi-keylist-name")!.click(); });
+    await settle();
+    expect(container.textContent).toContain("Counting this key's earlier usage.");
+    await act(async () => { button("Set a date").click(); });
+    const date = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!.call(date, "2099-03-15");
+      date.dispatchEvent(new testWindow.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    await act(async () => { button("Save date").click(); });
+    await settle();
+    // No full read has published the imported figures yet, so the import is still shown and polled.
+    expect(container.textContent).toContain("Counting this key's earlier usage.");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+
 test("while budget history is importing the page reads the key list again until it completes", async () => {
   const testWindow = new Window({ url: "http://localhost/" });
   const container = testWindow.document.createElement("div");

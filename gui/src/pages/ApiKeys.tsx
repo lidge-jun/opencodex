@@ -459,13 +459,14 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
       if (!answered && !reread) return { ok: false, kind: "failed" };
       const current = latestKeysData.current;
       // Either way only the fields this PATCH sent are taken: the read may predate a save another
-      // section made since, and publishing its whole list would undo that save on screen. A read also
-      // brings the history import's state, which keeps the importing notice and its polling right.
+      // section made since, and publishing its whole list would undo that save on screen. A read can
+      // turn the history import's polling on, never off: it publishes no figures, so the read that
+      // ends the import has to be a full one.
       const saved = answered ?? reread?.keys.find(key => key.id === body.id);
       const next = current && saved
         ? {
           ...current,
-          ...(reread ? { budgetHistory: reread.budgetHistory } : {}),
+          ...(reread?.budgetHistory === "importing" ? { budgetHistory: "importing" as const } : {}),
           keys: current.keys.map(key => key.id === body.id ? withSavedPolicy(key, saved, body) : key),
         }
         : reread;
