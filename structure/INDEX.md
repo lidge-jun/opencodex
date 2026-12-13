@@ -488,7 +488,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/providers/reasoning-metadata.ts` | [`transports/responses-combo-boundaries.md`](transports/responses-combo-boundaries.md) |
 | `src/providers/registry-static-headers.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |
 | `src/providers/registry.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |
-| `src/providers/registry/entries-extended.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |
+| `src/providers/registry/entries-gateways.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |
 | `src/providers/request-pacing.ts` | [`providers/anthropic-key-billing.md`](providers/anthropic-key-billing.md) |
 | `src/providers/routed-config.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |
 | `src/providers/workbuddy-credit-balance.ts` | [`providers/workbuddy.md`](providers/workbuddy.md) |
