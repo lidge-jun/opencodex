@@ -1,5 +1,8 @@
 import type { OcxConfig } from "../../types";
+import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
+import { codexAccountUsesCreditsAfterLimit } from "../../codex/account-credit-use";
 import { forceMainUsageRead } from "../../codex/auth-api/main-hard-lock-refusal-read";
+import { clearStaleNonCreditMainRecoveryBackoff } from "../../codex/auth-api/pool-mode-gate";
 import { captureMainAccountIdentityGeneration, getObservedMainQuotaIdentityKey } from "../../codex/main-account-cache";
 import { getMainAccountHardLockStatus, type MainAccountHardLockStatus } from "../../codex/main-account-hard-lock";
 import {
@@ -7,6 +10,7 @@ import {
   type ActiveMainHardLockOverride, type MainHardLockWindowKind,
 } from "../../codex/main-account-hard-lock-override";
 import { getMainPolicyQuota } from "../../codex/quota";
+import { hasSpendableCodexCredits } from "../../codex/quota-types";
 
 export const MAIN_HARD_LOCK_UNLOCK_KEY = "codexMainAccountHardLockUnlock";
 export const MAIN_HARD_LOCK_RESUME_KEY = "codexMainAccountHardLockResume";
@@ -80,9 +84,12 @@ export async function handleMainHardLockUnlockRequest(
   }
 
   let current = snapshot(config);
-  if (windows.some(kind => resetOf(current.status, kind) === undefined)) {
-    // The unlock binds to a reset instance; learn the reset when it is unknown. Guards may skip the
-    // read (backoff, pause, maintenance), in which case the window keeps its unknown-reset bound.
+  const needsCreditsRefresh = codexAccountUsesCreditsAfterLimit(config, MAIN_CODEX_ACCOUNT_ID)
+    && !hasSpendableCodexCredits(getMainPolicyQuota());
+  if (windows.some(kind => resetOf(current.status, kind) === undefined) || needsCreditsRefresh) {
+    // The unlock binds to a reset instance; learn the reset when it is unknown, and refresh
+    // missing or stale credits when opted in on __main__ so reaching 100% can spend them at once.
+    // Guards may skip the read (backoff, pause, maintenance), in which case unlock still proceeds.
     try { await forceRead(config, { signal }); } catch (error) {
       if (signal?.aborted) throw error;
     }
@@ -108,5 +115,6 @@ export async function handleMainHardLockUnlockRequest(
     return json({ error: "Usage changed while unlocking; retry." }, 409);
   }
   addMainHardLockOverrides(built.entries);
+  if (codexAccountUsesCreditsAfterLimit(config, MAIN_CODEX_ACCOUNT_ID)) clearStaleNonCreditMainRecoveryBackoff();
   return result(config);
 }

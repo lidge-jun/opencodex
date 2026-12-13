@@ -35,7 +35,9 @@ export function joinMainUsageReadFlight(key: MainUsageReadFlightKey): Promise<bo
  * Claim the key synchronously. Undefined when a same-key read is already in flight (join it
  * instead). A claim under a new key supersedes an older key's flight for joiners of the new key.
  */
-export function claimMainUsageReadFlight(key: MainUsageReadFlightKey): { finish(published: boolean): void } | undefined {
+export function claimMainUsageReadFlight(
+  key: MainUsageReadFlightKey,
+): { finish(published: boolean): void; updateCredential(expectedIdentity: number, credential: number): void } | undefined {
   if (current && sameKey(current.key, key)) return undefined;
   let resolve!: (published: boolean) => void;
   const done = new Promise<boolean>(settle => { resolve = settle; });
@@ -44,7 +46,14 @@ export function claimMainUsageReadFlight(key: MainUsageReadFlightKey): { finish(
     resolve(published);
   } };
   current = flight;
-  return { finish: flight.finish };
+  return {
+    finish: flight.finish,
+    updateCredential: (expectedIdentity: number, credential: number) => {
+      if (current === flight && flight.key.identity === expectedIdentity && credential >= flight.key.credential) {
+        flight.key.credential = credential;
+      }
+    },
+  };
 }
 
 /** Test-only: forget any in-flight claim. */

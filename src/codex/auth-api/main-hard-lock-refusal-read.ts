@@ -1,9 +1,11 @@
-import type { OcxConfig } from "../../types";
+import type { CodexAccountMode, OcxConfig } from "../../types";
 import { MAIN_CODEX_ACCOUNT_ID } from "../account-id";
+import { codexAccountUsesCreditsAfterLimit } from "../account-credit-use";
 import { reconcileMainCodexAccountRuntimeState } from "../account-lifecycle";
 import { isCodexAccountPaused } from "../account-pause";
 import { isAccountNeedsReauth } from "../account-runtime-state";
 import { getMainAccountHardLockStatus } from "../main-account-hard-lock";
+import type { MainHardLockRefusalDetails } from "../main-account-hard-lock-message";
 import { getValidMainAccountToken, mainAccountTokenIsCurrent, mainAccountTokenQuotaWriter } from "../main-account";
 import {
   captureMainAccountIdentityGeneration, captureMainQuotaDispatch, getMainQuotaCredentialGeneration, getObservedMainQuotaIdentityKey,
@@ -12,9 +14,11 @@ import {
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { isNativeMainTrafficBlocked } from "../native-profile-startup";
 import {
-  getMainPolicyUsageObservedAt, getMainPolicyWindowObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence,
+  getMainPolicyQuota, getMainPolicyUsageObservedAt, getMainPolicyWindowObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence,
   parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
 } from "../quota";
+import { CODEX_CREDITS_FRESHNESS_MS, hasSpendableCodexCredits } from "../quota-types";
+import { mainCreditsHoldResetAt } from "../request-owned-main-pin";
 import { fetchCodexUsage, nextCodexUsageQueryAt } from "../quota-query-backoff";
 import { WHAM_REQUEST_TIMEOUT_MS } from "../quota-recovery-timing";
 import { captureConfigGeneration } from "../../lib/state-store-sweeper";
@@ -78,6 +82,32 @@ export async function refreshMainHardLockBeforeRefusal(
   return (await readMainHardLockBeforeRefusal(config, policy, signal, caller, now)) === "released";
 }
 
+/**
+ * Whether main's cached credit evidence is missing, stale (> 5 min), or re-observable while the
+ * operator opted into spending credits on `__main__`. Fresh (< 5 min) explicit negative verdicts
+ * (zero balance, spend_control reached, overage, hasCredits: false) and explicit non-unavailable
+ * retractions keep the refusal without re-reading WHAM on every request; once a negative verdict
+ * ages past `CODEX_CREDITS_FRESHNESS_MS`, one paced WHAM read may discover newly added credits.
+ */
+export function mainCreditsRefusalReadNeeded(
+  policy: Pick<OcxConfig, "creditCodexAccountIds">,
+  now = Date.now(),
+): boolean {
+  if (!codexAccountUsesCreditsAfterLimit(policy, MAIN_CODEX_ACCOUNT_ID)) return false;
+  const quota = getMainPolicyQuota();
+  if (!quota || hasSpendableCodexCredits(quota, now)) return false;
+  const credits = quota.credits;
+  if (credits === undefined) return true;
+  if (credits === null) return quota.creditObservationUnavailable === true;
+  if (!Number.isFinite(credits.observedAt)) return true;
+  const age = now - credits.observedAt;
+  if (age < 0 || age > CODEX_CREDITS_FRESHNESS_MS) return true;
+  if (credits.allowed === false || credits.overageLimitReached === true || credits.hasCredits === false) return false;
+  if (credits.unlimited !== true && typeof credits.balance === "number"
+    && Number.isFinite(credits.balance) && credits.balance <= 0) return false;
+  return true;
+}
+
 export async function readMainHardLockBeforeRefusal(
   config: OcxConfig,
   policy: Parameters<typeof getMainAccountHardLockStatus>[0] = config,
@@ -91,7 +121,12 @@ export async function readMainHardLockBeforeRefusal(
   const measuredAt = () => new Map((["short", "weekly", "monthly"] as const).map(period => [period, getMainPolicyWindowObservedAt(period)]));
   const confirmed = (before: ReturnType<typeof measuredAt>) => getMainAccountHardLockStatus(policy, now()).windows
     .filter(window => window.state === "blocked")
-    .every(window => { const at = getMainPolicyWindowObservedAt(window.period); return at !== undefined && at !== before.get(window.period); });
+    .every(window => {
+      const at = getMainPolicyWindowObservedAt(window.period);
+      if (at === undefined) return false;
+      const age = now() - at;
+      return at !== before.get(window.period) || (age >= 0 && age < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS);
+    });
   if (!blocked()) return "released";
   if (caller === null) return "skipped";
   // A read already in flight answers this refusal too, even when the cached reading still looks
@@ -107,13 +142,87 @@ export async function readMainHardLockBeforeRefusal(
     joinedFailed = true;
   }
   // The usage measurement's age, not the snapshot's write time: credits-only merges rewrite the latter.
+  // When credits are opted in on __main__, fresh header usage still needs a WHAM read if credits are
+  // missing, stale, or re-observable because response headers never carry credit balances.
   const observedAt = getMainPolicyUsageObservedAt();
-  if (observedAt !== undefined && now() - observedAt < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS) return joinedFailed ? "failed" : "fresh-enough";
+  const usageFresh = observedAt !== undefined && now() - observedAt < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS;
+  if (usageFresh && !mainCreditsRefusalReadNeeded(policy, now())) return joinedFailed ? "failed" : "fresh-enough";
   const before = measuredAt();
   const outcome = await readMainUsageOnce(config, signal, caller, now);
   if (!blocked()) return "released";
   if (outcome === "published") return confirmed(before) ? "still-blocked" : "failed";
   return outcome === "failed" ? "failed" : "skipped";
+}
+
+export async function readMainCreditsBeforeRefusal(
+  config: OcxConfig,
+  policy: Pick<OcxConfig, "creditCodexAccountIds"> = config,
+  signal?: AbortSignal,
+  caller?: MainHardLockRefusalCaller | null,
+  now: () => number = Date.now,
+): Promise<"released" | "still-held" | "unchanged"> {
+  if (!codexAccountUsesCreditsAfterLimit(policy, MAIN_CODEX_ACCOUNT_ID)) return "unchanged";
+  const held = () => mainCreditsHoldResetAt(policy, now()) !== undefined;
+  if (!held()) return "released";
+  if (caller === null) return "unchanged";
+  const joined = joinMainUsageReadFlight({
+    identity: captureMainAccountIdentityGeneration(),
+    credential: getMainQuotaCredentialGeneration(),
+  });
+  if (joined) {
+    const published = await abortable(joined, signal);
+    if (!held()) return "released";
+    if (published) return "still-held";
+  }
+  if (!mainCreditsRefusalReadNeeded(policy, now())) return "unchanged";
+  const outcome = await readMainUsageOnce(config, signal, caller, now);
+  if (!held()) return "released";
+  return outcome === "published" ? "still-held" : "unchanged";
+}
+
+/**
+ * Before a main credits-off refusal on an opted-in account (e.g. when the 98% hard lock is
+ * unlocked or disabled and usage reaches 100%), join any in-flight main usage read or perform one
+ * paced WHAM read when credit evidence is missing, stale, or re-observable.
+ */
+export async function refreshMainCreditsBeforeRefusal(
+  config: OcxConfig,
+  policy: Pick<OcxConfig, "creditCodexAccountIds"> = config,
+  signal?: AbortSignal,
+  caller?: MainHardLockRefusalCaller | null,
+  now: () => number = Date.now,
+): Promise<boolean> {
+  return (await readMainCreditsBeforeRefusal(config, policy, signal, caller, now)) === "released";
+}
+
+export type MainPolicyRefusalTarget =
+  | { kind: "hard-lock"; error: { details: MainHardLockRefusalDetails; resetAt?: number }; mode: CodexAccountMode }
+  | { kind: "credits-off" };
+
+/** Shared refusal-time WHAM refresh for `resolveCodexAuthContext` (hard-lock and opted-in credits-off). */
+export async function refreshMainPolicyBeforeRefusal(
+  config: OcxConfig,
+  policy: Parameters<typeof getMainAccountHardLockStatus>[0],
+  target: MainPolicyRefusalTarget,
+  signal?: AbortSignal,
+  caller?: MainHardLockRefusalCaller | null,
+  now: () => number = Date.now,
+): Promise<"released" | "recheck-policy" | "keep"> {
+  if (target.kind === "credits-off") {
+    const outcome = await readMainCreditsBeforeRefusal(config, policy, signal, caller, now);
+    return outcome === "released" ? "released" : outcome === "still-held" ? "recheck-policy" : "keep";
+  }
+  const outcome = await readMainHardLockBeforeRefusal(config, policy, signal, caller, now);
+  target.error.details.mode = target.mode;
+  if (outcome === "released") return "released";
+  target.error.details.recheck = outcome === "fresh-enough" ? "not-needed" : outcome;
+  const status = getMainAccountHardLockStatus(policy, now());
+  const windows = status.windows.filter(window => window.state === "blocked");
+  if (windows.length > 0) {
+    target.error.details.windows = windows;
+    target.error.resetAt = status.resetAt;
+  }
+  return "keep";
 }
 
 /**
@@ -131,6 +240,7 @@ export async function forceMainUsageRead(
 async function readMainUsageOnce(
   config: OcxConfig, signal: AbortSignal | undefined, caller: MainHardLockRefusalCaller | undefined, now: () => number,
 ): Promise<"published" | "failed" | "skipped"> {
+  signal?.throwIfAborted();
   const key = { identity: captureMainAccountIdentityGeneration(), credential: getMainQuotaCredentialGeneration() };
   // Join first: a read already in flight for this identity and credential answers this decision too.
   const joined = joinMainUsageReadFlight(key);
@@ -158,7 +268,7 @@ async function readMainUsageOnce(
       const lease = tryAcquireNativeMainProfileClaim();
       if (!lease) return "skipped";
       lastReadAt.set(identity, now());
-      read = readMainUsage(config, lease).finally(() => lease.release());
+      read = readMainUsage(config, lease, key.identity, claim.updateCredential).finally(() => lease.release());
     }
   } finally {
     if (!read) claim.finish(false);
@@ -167,16 +277,25 @@ async function readMainUsageOnce(
   return await abortable(settled, signal) ? "published" : "failed";
 }
 
-async function readMainUsage(config: OcxConfig, lease: AdmissionLease): Promise<boolean> {
+async function readMainUsage(
+  config: OcxConfig,
+  lease: AdmissionLease,
+  claimedIdentity: number,
+  updateFlightCredential?: (expectedIdentity: number, credential: number) => void,
+): Promise<boolean> {
   reconcileMainCodexAccountRuntimeState();
-  const identityGeneration = captureMainAccountIdentityGeneration();
+  // Never proceed or update the flight under a replacement identity observed during reconciliation.
+  if (!isMainAccountIdentityGenerationLive(claimedIdentity)) return false;
   // Refresh can need an exclusive credential claim, so obtain the token before WHAM's shared claim.
   const prepared = await getValidMainAccountToken({ preserveReauth: true });
   if (!prepared) return false;
   if (mainAccountTokenQuotaWriter(prepared)) {
     if (!mainAccountTokenIsCurrent(prepared)) return false;
   } else observeMainQuotaCredential(prepared.accessToken, prepared.chatgptAccountId);
-  if (!isMainAccountIdentityGenerationLive(identityGeneration) || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return false;
+  if (!isMainAccountIdentityGenerationLive(claimedIdentity) || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return false;
+  // First-time credential observation bumps credentialGeneration; keep the flight key aligned so
+  // concurrent refusals join this in-flight WHAM read instead of missing the key and skipping.
+  updateFlightCredential?.(claimedIdentity, getMainQuotaCredentialGeneration());
   // Paced in every account mode: a failed or Retry-After answer must defer the next read.
   const result = await fetchMainAccountInfoAttempt(true, 1, lease, false, false, false, config,
     { passive: true, preparedToken: prepared, paced: true });

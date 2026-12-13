@@ -34,6 +34,9 @@ export interface ClaudeInboundDebugEntry {
   rowTruncated?: true;
   hasMetadataUserId: boolean;
   hasSystem: boolean;
+  /** Closed thread mode for message-threads requests; never stores thread or message ids. */
+  threadType?: "create" | "continue";
+  hasPreviousMessageId?: boolean;
   /** Raw anthropic-beta header (comma list) — carries context-1m / effort betas. */
   anthropicBeta?: string;
   /** Ephemeral equality tags (process-salted HMAC, 8 chars) — run-local identity only. */
@@ -104,6 +107,11 @@ export function captureClaudeInbound(
   const metadata = isRec(body.metadata) ? body.metadata : undefined;
   const userId = metadata && typeof metadata.user_id === "string" ? metadata.user_id : undefined;
   const system = systemText(body.system);
+  const thread = isRec(body.thread) ? body.thread : undefined;
+  const threadType = thread?.type === "create" || thread?.type === "continue" ? thread.type : undefined;
+  const hasPreviousMessageId = thread !== undefined
+    ? typeof thread.previous_message_id === "string" && thread.previous_message_id.trim().length > 0
+    : undefined;
   const metadataNames = metadata ? Object.keys(metadata) : [];
   const entry: ClaudeInboundDebugEntry = {
     id: ++nextCaptureId,
@@ -120,6 +128,8 @@ export function captureClaudeInbound(
     ...(metadataNames.length > MAX_CLAUDE_INBOUND_METADATA_KEYS ? { metadataKeysDropped: metadataNames.length - MAX_CLAUDE_INBOUND_METADATA_KEYS } : {}),
     hasMetadataUserId: userId !== undefined,
     hasSystem: system !== undefined,
+    ...(threadType ? { threadType } : {}),
+    ...(hasPreviousMessageId !== undefined ? { hasPreviousMessageId } : {}),
     ...(anthropicBeta ? { anthropicBeta: truncateRetainedUtf8(anthropicBeta, MAX_DIAGNOSTIC_VALUE_BYTES) } : {}),
     ...(userId !== undefined ? { userIdTag: tag(userId) } : {}),
     ...(system !== undefined ? { systemTag: tag(system) } : {}),
