@@ -362,13 +362,17 @@ export async function readBoundedJsonRequestBody(
   let releaseText: (() => void) | undefined;
   try {
     const decoded = decodeRequestBody(raw, encoding, maxBytes);
-    recordRequestBodyFacts(req, raw.byteLength, encoding, decoded.byteLength);
-    releaseDecoded = decoded === raw ? undefined : budget?.observeAcceptedRequestCopy(decoded.byteLength);
+    const rawBytes = raw.byteLength;
+    // Release the wire copy once decoding produced its own buffer; it is not needed again below.
+    let rawReleased = false;
+    if (decoded !== raw) { raw = new Uint8Array(0); rawReleased = true; }
+    recordRequestBodyFacts(req, rawBytes, encoding, decoded.byteLength);
+    releaseDecoded = !rawReleased ? undefined : budget?.observeAcceptedRequestCopy(decoded.byteLength);
     const text = new TextDecoder().decode(decoded);
     // Count UTF-8 without allocating another request-sized byte array for diagnostics.
     releaseText = budget?.observeAcceptedRequestCopy(Buffer.byteLength(text, "utf8"));
     if (options && "emptyBodyFallback" in options && text.trim() === "") {
-      updateInboundBodyReservation(req, Math.max(raw.byteLength, decoded.byteLength));
+      updateInboundBodyReservation(req, Math.max(rawBytes, decoded.byteLength));
       return options.emptyBodyFallback;
     }
     const parsed = JSON.parse(text);
@@ -376,7 +380,7 @@ export async function readBoundedJsonRequestBody(
     // measurement walks iteratively, so a deeply nested valid body cannot overflow the stack.
     const parsedBytes = serializedJsonByteLength(parsed);
     budget?.observeAcceptedRequestCopy(parsedBytes);
-    updateInboundBodyReservation(req, Math.max(raw.byteLength, decoded.byteLength, parsedBytes));
+    updateInboundBodyReservation(req, Math.max(rawBytes, decoded.byteLength, parsedBytes));
     return parsed;
   } finally {
     releaseText?.();

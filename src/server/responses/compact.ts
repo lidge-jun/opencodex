@@ -203,7 +203,7 @@ import { codexAccountSelectionForTurn, registerTurn, trackStreamLifetime, unregi
 import type { AdmissionLease } from "../../lib/admission";
 import { redactSecretString } from "../../lib/redact";
 import { resolveConnectTimeoutMs } from "../../stall-timeout";
-import { bufferCompactResponse, readCompactResponseBytes } from "./compact-response-body";
+import { bufferCompactResponse, bufferCompactResponseWithBytes, readCompactResponseBytes } from "./compact-response-body";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import { isRateLimitOrQuotaFailureMessage } from "../../lib/errors";
 import { isProxyError } from "../../lib/client-error-body";
@@ -1597,7 +1597,7 @@ async function handleResponsesCompactInTurn(
     ].filter(Boolean);
     // An alternate's failure can still reach the model handoff or native 404 fallback.
     await hasUpstreamReplayRefusal(upstream, req.signal, { requireCompleteBody: true });
-    const buffered = await bufferCompactResponse(upstream, req.signal, config.stallTimeoutSec, isLocalUpstream(compactUrl));
+    const bufferedResult = await bufferCompactResponseWithBytes(upstream, req.signal, config.stallTimeoutSec, isLocalUpstream(compactUrl)); const buffered = bufferedResult.response;
     const bufferedErrorText = buffered.ok
       ? ""
       : await buffered.clone().text().catch(() => "");
@@ -1635,7 +1635,7 @@ async function handleResponsesCompactInTurn(
     // request log; the routed branch gets the same through handleResponses. The
     // synthetic buffer errors are not upstream bodies and stay uninspected.
     if (buffered.ok) {
-      const compactText = await buffered.clone().text();
+      const compactText = bufferedResult.bytes ? new TextDecoder().decode(bufferedResult.bytes) : await buffered.clone().text();
       if (gatewayReplayParsed) {
         try {
           if (nativeCompactResponseSchema.safeParse(JSON.parse(compactText)).success) {
@@ -1871,3 +1871,4 @@ async function handleResponsesCompactInTurn(
     if (!keepArchive && retention.archived) rmSync(retention.archived.path, { force: true });
   }
 }
+

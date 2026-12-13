@@ -33,6 +33,7 @@ export type MemorySample = MemorySampleBase & {
   observedBytes: number;
   /** Counter that produced observedBytes. */
   observedMetric: MemoryMetric;
+  gcRuns?: number;
 };
 
 export type MemoryMetric = "rss" | "external" | "arrayBuffers";
@@ -43,6 +44,7 @@ export type MemoryWatchdogState = {
   lastWarnAt: number | null;
   observedBytes: number;
   observedMetric: MemoryMetric;
+  gcRuns?: number;
 };
 
 export type MemoryWatchdog = {
@@ -54,6 +56,8 @@ const DEFAULT_INTERVAL_MS = 60_000;
 const DEFAULT_WARN_THRESHOLD_BYTES = 4 * 1024 ** 3; // 4 GiB
 const DEFAULT_RING_SIZE = 360; // ≈6h at 60s
 const WARN_INTERVAL_MS = 30 * 60_000;
+const DEFAULT_GC_RESERVE_THRESHOLD_BYTES = 32 * 1024 * 1024; // free reserve that triggers an idle GC
+const GC_MIN_INTERVAL_MS = 60_000;
 const DOCS_URL = "https://opencodex.me/troubleshooting/windows-memory/";
 
 let active: MemoryWatchdog | null = null;
@@ -106,6 +110,9 @@ export function startMemoryWatchdog(opts?: {
   now?: () => number;
   sample?: () => MemorySampleBase;
   warn?: (msg: string) => void;
+  gcReserveThresholdBytes?: number;
+  getActiveTurnCount?: () => number;
+  forceGc?: () => void;
 }): MemoryWatchdog {
   active?.stop();
   const intervalMs = opts?.intervalMs ?? DEFAULT_INTERVAL_MS;
@@ -119,8 +126,12 @@ export function startMemoryWatchdog(opts?: {
   let lastWarnAt: number | null = null;
   let observedBytes = 0;
   let observedMetric: MemoryMetric = "rss";
+  let lastGcAt: number | null = null;
+  let gcRuns = 0;
+  let heapStatsFn: (() => { heapSize: number; heapCapacity: number }) | null = null;
+  let heapStatsTried = false;
 
-  const tick = () => {
+  const tick = async () => {
     let s: MemorySample;
     try {
       s = normalizeSample(sample());
@@ -131,6 +142,25 @@ export function startMemoryWatchdog(opts?: {
     if (samples.length > ringSize) samples.splice(0, samples.length - ringSize);
     observedBytes = s.observedBytes;
     observedMetric = s.observedMetric;
+    // Idle GC: reclaim free reserve only with no active turn, at most once per minute.
+    try {
+      const turns = opts?.getActiveTurnCount ? opts.getActiveTurnCount() : null;
+      let reserve = 0;
+      if (!heapStatsTried) {
+        heapStatsTried = true;
+        try { const mod = await import("bun:jsc"); heapStatsFn = mod.heapStats as never; } catch { heapStatsFn = null; }
+      }
+      if (heapStatsFn) { try { const st = heapStatsFn(); reserve = Math.max(0, st.heapCapacity - st.heapSize); } catch { reserve = 0; } }
+      if (turns === 0 && reserve >= (opts?.gcReserveThresholdBytes ?? DEFAULT_GC_RESERVE_THRESHOLD_BYTES)) {
+        const tnow = now();
+        if (lastGcAt === null || tnow - lastGcAt >= GC_MIN_INTERVAL_MS) {
+          lastGcAt = tnow;
+          const runGc = opts?.forceGc ?? (() => { (globalThis as { Bun?: { gc?: (f?: boolean) => void } }).Bun?.gc?.(true); });
+          runGc();
+          gcRuns += 1;
+        }
+      }
+    } catch { /* GC must never break the server */ }
     if (s.observedBytes >= warnThresholdBytes && (lastWarnAt === null || now() - lastWarnAt >= WARN_INTERVAL_MS)) {
       lastWarnAt = now();
       const observedMb = Math.round(s.observedBytes / (1024 * 1024));
@@ -148,7 +178,7 @@ export function startMemoryWatchdog(opts?: {
       if (active === instance) active = null;
     },
     snapshot() {
-      return { samples: [...samples], warnThresholdBytes, lastWarnAt, observedBytes, observedMetric };
+      return { samples: [...samples], warnThresholdBytes, lastWarnAt, observedBytes, observedMetric, gcRuns };
     },
   };
   active = instance;

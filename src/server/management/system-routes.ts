@@ -108,7 +108,7 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
 	          warnThresholdBytes: snap.warnThresholdBytes,
 	          lastWarnAt: snap.lastWarnAt,
 	          observedBytes: snap.observedBytes,
-	          observedMetric: snap.observedMetric,
+	          observedMetric: snap.observedMetric, gcRuns: snap.gcRuns ?? 0,
 	          samples: snap.samples.slice(-ENDPOINT_SAMPLE_LIMIT),
 	        };
       })()
@@ -252,3 +252,4 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
 
   return null;
 }
+
