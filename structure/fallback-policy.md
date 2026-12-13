@@ -240,3 +240,7 @@ A Responses combo advances past a local hosted web-search deadline using a reque
 pick in `src/combos/resolve.ts`. This preserves the primary’s round-robin sticky state
 and leaves target cooldown unchanged. For a committed hosted web-search stream, the combo
 counts a sticky success and clears any matching reprobe cooldown only on successful completion.
+
+## Concurrent request limit 403/429 classification
+
+`src/routing/concurrent-limit.ts` (`isConcurrentRequestLimit`) distinguishes transient in-flight concurrency caps returned as HTTP 403 or 429 (such as Kimi Code's 403 `access_terminated_error` "concurrent request limit") from authorization refusals and quota/billing exhaustion. URLs are stripped before matching, and billing/credit words, explicit reset dates, and longer plan windows (daily/weekly/monthly/billing-cycle) stay non-transient. `fallbackTriggerForStatus` in `src/routing/fallback-policy.ts` classifies matching 403 bodies as `rate_limited`, and `src/providers/key-failover.ts` uses the short transient `CONCURRENT_LIMIT_COOLDOWN_MS` (5 s) without marking keys quota-spent. Coverage: `tests/routing/concurrent-limit-classification.test.ts`.

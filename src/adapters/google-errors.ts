@@ -1,5 +1,6 @@
 import { parseUpstreamJsonPayload, safeUpstreamErrorString, sanitizeUpstreamErrorText } from "./upstream-http-error";
 import { isLocationUnsupportedMessage } from "../lib/errors";
+import { isConcurrentRequestLimit } from "../routing/concurrent-limit";
 import { googleErrorDetails, isAntigravityTosViolationBody } from "./google-error-details";
 
 export const ANTIGRAVITY_VALIDATION_REQUIRED_PREFIX = "Antigravity account validation required (VALIDATION_REQUIRED)";
@@ -74,18 +75,18 @@ const GOOGLE_TRANSIENT_RATE_LIMIT_PATTERNS = [
   // Upstream writes the header name both ways in prose ("retry-after: 60"); matching only the
   // spaced spelling let a transient 429 fall through to the exhaustion needles below.
   "retry-after",
-  "concurrent request limit",
 ];
 
 /** Whether the text names a transient rate limit rather than hard quota exhaustion. */
 export function isGoogleTransientRateLimitText(text: string): boolean {
   const lower = text.toLowerCase();
-  return GOOGLE_TRANSIENT_RATE_LIMIT_PATTERNS.some(needle => lower.includes(needle));
+  return GOOGLE_TRANSIENT_RATE_LIMIT_PATTERNS.some(needle => lower.includes(needle))
+    || isConcurrentRequestLimit(429, text);
 }
 
 export function isGoogleQuotaExhaustedText(text: string): boolean {
   const lower = text.toLowerCase();
-  if (GOOGLE_TRANSIENT_RATE_LIMIT_PATTERNS.some(needle => lower.includes(needle))) return false;
+  if (isGoogleTransientRateLimitText(text)) return false;
   return GOOGLE_QUOTA_EXHAUSTED_NEEDLES.some(needle => lower.includes(needle));
 }
 
@@ -253,7 +254,8 @@ function classifyGoogle(label: string, status: number | undefined, enumStatus: s
   const lower = `${enumStatus ?? ""} ${text}`.toLowerCase();
   const quotaExhausted = isGoogleQuotaExhaustedText(lower);
   if ((!enumStatus || enumStatus === "RESOURCE_EXHAUSTED") && quotaExhausted) return `${label} quota exhausted`;
-  if (status === 429 || enumStatus === "RESOURCE_EXHAUSTED" || lower.includes("rate limit")) {
+  if (status === 429 || enumStatus === "RESOURCE_EXHAUSTED" || lower.includes("rate limit")
+    || (status === 403 && enumStatus !== "PERMISSION_DENIED" && isConcurrentRequestLimit(403, text))) {
     return `${label} rate limit exceeded`;
   }
   if (status === 401 || enumStatus === "UNAUTHENTICATED" || lower.includes("unauthenticated") || lower.includes("invalid authentication") || lower.includes("expired")) {

@@ -1921,5 +1921,10 @@
   "claude-intercept-linked-child.test.ts": "claude-integration",
   "claude-remote-tunnel.test.ts": "claude-integration",
   "cli-doctor-claude-first-party.test.ts": "cli",
-  "responses-compaction-preturn-429-fallback.test.ts": "responses"
+  "responses-compaction-preturn-429-fallback.test.ts": "responses",
+  "volcengine-ark-plan-quota.test.ts": "providers",
+  "openai-reasoning-sampling.test.ts": "adapters/openai",
+  "openai-chat-google-thought-signature.test.ts": "adapters/openai",
+  "antigravity-claude-tool-ids.test.ts": "adapters/google",
+  "concurrent-limit-classification.test.ts": "routing"
 }

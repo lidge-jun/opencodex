@@ -17,6 +17,8 @@ import { getTokenForAccountQuotaProbe } from "./account-cache";
 import type { AccountQuotaMode, ProviderQuota, ProviderQuotaCreditsUsd } from "../quota-types";
 import { markDisplayOnlyQuota } from "../quota-types";
 import type { OcxProviderConfig } from "../../types";
+import { volcengineArkPlanForBaseUrl } from "../volcengine-ark-plan";
+import { fetchVolcenginePlanQuota } from "./volcengine";
 
 // A quota probe must use the provider's inference route so it neither reports a false healthy path nor leaks a key through another exit.
 async function quotaFetch(providerName: string, config: OcxProviderConfig, url: string, init: RequestInit): Promise<Response> {
@@ -1619,6 +1621,7 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   // Abliteration has no registry preset, so it is usually a custom provider under any name; the
   // canonical-URL guard alone decides eligibility and keeps the key off lookalike hosts.
   if (isCanonicalAbliterationBaseUrl(provider.baseUrl)) return fetchAbliterationQuota;
+  if (volcengineArkPlanForBaseUrl(provider.baseUrl) !== null) return fetchVolcenginePlanQuota;
   return null;
 }
 

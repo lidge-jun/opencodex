@@ -912,7 +912,7 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     authKind: "key",
     // Ark's plan route does not document `service_tier`; fail closed like DeepSeek.
     supportsServiceTier: false,
-    preserveCustomDestination: true,
+    preserveCustomDestination: true, destinationAliases: [{ baseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3", adapter: "openai-chat" }],
     dashboardUrl: "https://console.volcengine.com/ark/region:ark+cn-beijing/overview",
     // Was `deepseek-v4-pro` until DeepSeek retired it; the plan roster's other DeepSeek
     // entry takes over so a fresh install still lands on a working default.
