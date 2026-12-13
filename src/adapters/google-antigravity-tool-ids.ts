@@ -135,42 +135,46 @@ export function ensureAntigravityClaudeToolCallIds(modelName: string, contents: 
       }
     }
 
-    // Pass 0b: named reverse partial-ID pairing — reuse an unmatched explicit response ID on a
-    // matching ID-less functionCall by tool name before any positional pairing.
+    // Pass 1: pair all unclaimed named responses FIFO against unclaimed calls with the same tool
+    // name before positional pairing or standalone synthesis. This preserves FIFO order for
+    // repeated tool names with partial IDs while reusing explicit call/response IDs whenever one
+    // side already carries one.
     for (let ri = 0; ri < exchange.responses.length; ri++) {
       const resp = exchange.responses[ri]!;
-      if (!resp.hasId || !resp.name || claimedResponseIndices.has(ri)) continue;
-      const ci = exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && !call.hasId && call.name === resp.name);
-      if (ci >= 0) {
-        const call = exchange.calls[ci]!;
+      if (claimedResponseIndices.has(ri) || !resp.name) continue;
+      const ci = exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && call.name === resp.name);
+      if (ci < 0) continue;
+      const call = exchange.calls[ci]!;
+      if (!call.hasId && resp.hasId) {
         call.id = resp.id;
         call.target.id = resp.id;
         call.hasId = true;
-        claimedCallIndices.add(ci);
-        claimedResponseIndices.add(ri);
+        modified = true;
+      } else if (call.hasId && !resp.hasId) {
+        resp.id = call.id;
+        resp.target.id = call.id;
+        resp.hasId = true;
+        modified = true;
+      } else if (!call.hasId && !resp.hasId) {
+        const id = nextSyntheticId();
+        call.id = id;
+        call.target.id = id;
+        call.hasId = true;
+        resp.id = id;
+        resp.target.id = id;
+        resp.hasId = true;
         modified = true;
       }
+      claimedCallIndices.add(ci);
+      claimedResponseIndices.add(ri);
     }
 
-    // Pass 0c: reserve unclaimed calls that match an ID-less named response so positional reverse
-    // pairing below cannot steal a call owned by a later named response.
-    const reservedForNamedResponses = new Set<number>();
-    for (let ri = 0; ri < exchange.responses.length; ri++) {
-      const resp = exchange.responses[ri]!;
-      if (resp.hasId || !resp.name || claimedResponseIndices.has(ri)) continue;
-      const ci = exchange.calls.findIndex(
-        (call, i) => !claimedCallIndices.has(i) && !reservedForNamedResponses.has(i) && call.name === resp.name,
-      );
-      if (ci >= 0) reservedForNamedResponses.add(ci);
-    }
-
-    // Pass 0d: positional reverse partial-ID pairing for remaining unmatched explicit response IDs.
+    // Pass 2: positional reverse partial-ID pairing for remaining unmatched explicit-ID responses
+    // (e.g. nameless response carrying an explicit ID paired with an unclaimed ID-less call).
     for (let ri = 0; ri < exchange.responses.length; ri++) {
       const resp = exchange.responses[ri]!;
       if (!resp.hasId || claimedResponseIndices.has(ri)) continue;
-      const ci = exchange.calls.findIndex(
-        (call, i) => !claimedCallIndices.has(i) && !reservedForNamedResponses.has(i) && !call.hasId,
-      );
+      const ci = exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && !call.hasId);
       if (ci >= 0) {
         const call = exchange.calls[ci]!;
         call.id = resp.id;
@@ -182,7 +186,7 @@ export function ensureAntigravityClaudeToolCallIds(modelName: string, contents: 
       }
     }
 
-    // Pass 1: assign synthetic IDs to any remaining functionCall missing an ID.
+    // Pass 3: assign synthetic IDs to any remaining functionCall missing an ID.
     for (const call of exchange.calls) {
       if (!call.hasId) {
         call.id = nextSyntheticId();
@@ -192,22 +196,10 @@ export function ensureAntigravityClaudeToolCallIds(modelName: string, contents: 
       }
     }
 
-    // Pass 2: match missing-ID responses by tool name first (FIFO).
-    for (const resp of exchange.responses) {
-      if (resp.hasId || !resp.name) continue;
-      const idx = exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && call.name === resp.name);
-      if (idx >= 0) {
-        claimedCallIndices.add(idx);
-        resp.id = exchange.calls[idx]!.id;
-        resp.target.id = resp.id;
-        resp.hasId = true;
-        modified = true;
-      }
-    }
-
-    // Pass 3: match remaining missing-ID responses (including nameless ones) positionally.
-    for (const resp of exchange.responses) {
-      if (resp.hasId) continue;
+    // Pass 4: match remaining missing-ID responses (including nameless ones) positionally.
+    for (let ri = 0; ri < exchange.responses.length; ri++) {
+      const resp = exchange.responses[ri]!;
+      if (resp.hasId || claimedResponseIndices.has(ri)) continue;
       const idx = exchange.calls.findIndex((_, i) => !claimedCallIndices.has(i));
       if (idx >= 0) {
         claimedCallIndices.add(idx);
@@ -215,6 +207,7 @@ export function ensureAntigravityClaudeToolCallIds(modelName: string, contents: 
       } else {
         resp.id = nextSyntheticId();
       }
+      claimedResponseIndices.add(ri);
       resp.target.id = resp.id;
       resp.hasId = true;
       modified = true;

@@ -973,6 +973,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       && (!billingRecoveryActive || Math.max(physicalSendsUsed, physicalBudget.used) < physicalBudget.policy.maxTotalModelSends);
     let autoPauseMoves = 0;
     const recoveryPasses = activeProvider._apiKeyAttempt?.distributed ? activeProvider.apiKeyPool?.length ?? 1 : 1;
+    const triedKeyPoolKeys = new Set<string>();
     for (let pass = 0; ; pass++) {
       let priorResponse = response;
       for (; !isAutomaticReplayBlocked(response) && wasAccountAutoPaused(response) && !oauthBinding && config.providers[route.providerName]?.apiKey && autoPauseMoves < 3 && keySendAvailable(); autoPauseMoves++) {
@@ -987,13 +988,14 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
 
       // A credential-scoped 401 on a static key pool says nothing about the sibling keys.
       while (response.status === 401 && !isAutomaticReplayBlocked(response) && distributedResponseOwnsKey && hasKeyPoolFailover(activeProvider) && keySendAvailable()) {
+        if (activeProvider.apiKey) triedKeyPoolKeys.add(activeProvider.apiKey);
         const rotated = rotateProviderTransportOn401(config, route.providerName, activeProvider, {
           now: Date.now(),
           attemptedKey: activeProvider.apiKey,
           attemptedSelection: activeProvider._apiKeyAttempt,
         });
         pendingDistributedFailure = undefined; // Rotation already records this physical failure.
-        if (!rotated) break;
+        if (!rotated || (rotated.apiKey && triedKeyPoolKeys.has(rotated.apiKey))) break;
         sealCredentialRefusal(logCtx, response.status, "key-401");
         discard(response);
         rebuildFor(rotated);
@@ -1030,6 +1032,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       }
       while ((response.status === 429 || (response.status === 403 && !wasAccountAutoPaused(response))) && distributedResponseOwnsKey && !isAutomaticReplayBlocked(response) && hasKeyPoolFailover(activeProvider)) {
         const failureStatus = response.status;
+        if (activeProvider.apiKey) triedKeyPoolKeys.add(activeProvider.apiKey);
         const peeked = await readQuotaResetAt(response, { signal: upstream.signal });
         carryReplayRefusal(response, peeked.response);
         carryProxyError(response, peeked.response);
@@ -1049,7 +1052,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
             errorBody: peeked.text,
           });
         if (failureStatus === 429 || rotated) pendingDistributedFailure = undefined; // Rotation already records this physical failure.
-        if (!rotated) break;
+        if (!rotated || (rotated.apiKey && triedKeyPoolKeys.has(rotated.apiKey))) break;
         // Rotation already recorded the cooldown; keep the terminal 429 when no send remains.
         if (!keySendAvailable()) break;
         sealCredentialRefusal(logCtx, response.status, "key-429");
@@ -1063,6 +1066,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       if (wasAccountAutoPaused(response) && autoPauseMoves < 3) continue;
       if (distributedResponseOwnsKey && (
         (billingRecoveryActive && [401, 429].includes(response.status))
+        || (hasKeyPoolFailover(activeProvider) && response.status === 401)
         || (activeProvider.adapter === "anthropic" && hasKeyPoolFailover(activeProvider) && [400, 402].includes(response.status))
       )) continue;
       if (!activeProvider._apiKeyAttempt?.distributed || !distributedResponseOwnsKey

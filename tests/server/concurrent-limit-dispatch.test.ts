@@ -483,4 +483,131 @@ describe("concurrent request limit 403/429 dispatcher wiring", () => {
       ]);
     }
   });
+
+  test("native chat and messages bound key walk even when key 1 cooldown expires before key 2 refuses", async () => {
+    // 1. chat-native: A returns 403 concurrency cap, cooldown expires before B returns 403 -> stops at [A, B]
+    const chatAuth: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const auth = authHeader(input, init);
+      chatAuth.push(auth);
+      if (auth === "Bearer sk-key-2") clearKeyCooldowns(); // simulate A's 5s cooldown expiring while B was in-flight
+      return new Response(KIMI_CONCURRENT_403, { status: 403, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    const chatRes = await handleChatCompletions(
+      new Request("http://localhost/v1/chat/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "kimi-pool/kimi-k2", stream: false, messages: [{ role: "user", content: "hi" }] }),
+      }),
+      pooledChatConfig(),
+      { model: "", provider: "" } as RequestLogContext,
+    );
+    expect(chatRes.status).toBe(403);
+    expect(chatAuth).toEqual(["Bearer sk-key-1", "Bearer sk-key-2"]);
+
+    // 2. messages-native: same bounded walk [A, B] when A's cooldown expires mid-flight
+    resetState();
+    const msgAuth: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const auth = authHeader(input, init);
+      msgAuth.push(auth);
+      if (auth === "sk-ant-2") clearKeyCooldowns();
+      return new Response(KIMI_CONCURRENT_403, { status: 403, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    const msgRes = await handleClaudeMessages(
+      new Request("http://localhost/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json", "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({ model: "kimi-anthropic/claude-sonnet-4-6", max_tokens: 32, stream: false, messages: [{ role: "user", content: "hi" }] }),
+      }),
+      pooledAnthropicConfig(),
+      { model: "", provider: "" } as RequestLogContext,
+    );
+    expect(msgRes.status).toBe(403);
+    expect(msgAuth).toEqual(["sk-ant-1", "sk-ant-2"]);
+  });
+
+  test("A403 concurrency cap -> B401 -> C200 re-enters 401 credential recovery in adapter-dispatch and messages-native", async () => {
+    const threeKeyChat = getDefaultConfig();
+    threeKeyChat.defaultProvider = "kimi-three";
+    threeKeyChat.providers = {
+      "kimi-three": {
+        adapter: "openai-chat",
+        baseUrl: "https://api.kimi.example/v1",
+        authMode: "key",
+        apiKey: "sk-1",
+        apiKeyPool: [
+          { id: "k1", key: "sk-1" },
+          { id: "k2", key: "sk-2" },
+          { id: "k3", key: "sk-3" },
+        ],
+        models: ["kimi-k2"],
+      },
+    };
+    saveConfig(threeKeyChat);
+
+    const respAuth: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const auth = authHeader(input, init);
+      respAuth.push(auth);
+      if (auth === "Bearer sk-1") return new Response(KIMI_CONCURRENT_403, { status: 403, headers: { "content-type": "application/json" } });
+      if (auth === "Bearer sk-2") return Response.json({ error: { message: "invalid api key", type: "authentication_error" } }, { status: 401 });
+      return chatSuccess("ok from key 3", "kimi-k2");
+    }) as typeof fetch;
+
+    const respRes = await handleResponses(
+      new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "kimi-three/kimi-k2", stream: false, input: "hello" }),
+      }),
+      threeKeyChat,
+      { model: "", provider: "" } as RequestLogContext,
+    );
+    expect(respRes.status).toBe(200);
+    expect(respAuth).toEqual(["Bearer sk-1", "Bearer sk-2", "Bearer sk-3"]);
+
+    resetState();
+    const threeKeyAnt = getDefaultConfig();
+    threeKeyAnt.defaultProvider = "ant-three";
+    threeKeyAnt.protocols = { rollout: { managedMessagesNative: true } };
+    threeKeyAnt.providers = {
+      "ant-three": {
+        adapter: "anthropic",
+        baseUrl: "https://api.kimi-anthropic.example",
+        authMode: "key",
+        apiKey: "sk-a1",
+        apiKeyPool: [
+          { id: "k1", key: "sk-a1" },
+          { id: "k2", key: "sk-a2" },
+          { id: "k3", key: "sk-a3" },
+        ],
+        models: ["claude-sonnet-4-6"],
+      },
+    };
+    saveConfig(threeKeyAnt);
+
+    const antAuth: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const auth = authHeader(input, init);
+      antAuth.push(auth);
+      if (auth === "sk-a1") return new Response(KIMI_CONCURRENT_403, { status: 403, headers: { "content-type": "application/json" } });
+      if (auth === "sk-a2") return Response.json({ type: "error", error: { type: "authentication_error", message: "invalid key" } }, { status: 401 });
+      return anthropicOk("claude-sonnet-4-6");
+    }) as typeof fetch;
+
+    const antRes = await handleClaudeMessages(
+      new Request("http://localhost/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json", "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({ model: "ant-three/claude-sonnet-4-6", max_tokens: 32, stream: false, messages: [{ role: "user", content: "hello" }] }),
+      }),
+      threeKeyAnt,
+      { model: "", provider: "" } as RequestLogContext,
+    );
+    expect(antRes.status).toBe(200);
+    expect(antAuth).toEqual(["sk-a1", "sk-a2", "sk-a3"]);
+  });
 });

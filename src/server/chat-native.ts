@@ -663,6 +663,7 @@ export async function runNativeChatAttempt(
     const retryPolicy = rateLimitRetryPolicyFor(activeProvider);
     let retries = 0;
     let autoPauseMoves = 0;
+    const triedKeyPoolKeys = new Set<string>();
     for (;;) {
       let priorResponse = response;
       for (; wasAccountAutoPaused(response) && !isAutomaticReplayBlocked(response) && config.providers[route.providerName]?.apiKey && autoPauseMoves < 3 && transientSendAvailable(); autoPauseMoves++) {
@@ -705,6 +706,7 @@ export async function runNativeChatAttempt(
     while ((response.status === 429 || (response.status === 403 && !wasAccountAutoPaused(response)) || (response.status === 401 && activeProvider._apiKeyAttempt?.distributed))
       && responseOwnsDistributedKey && !isAutomaticReplayBlocked(response) && hasKeyPoolFailover(activeProvider)) {
       const failureStatus = response.status;
+      if (activeProvider.apiKey) triedKeyPoolKeys.add(activeProvider.apiKey);
       let errorBody = "";
       let quotaResetAt: number | undefined;
       if (failureStatus !== 401) {
@@ -731,7 +733,7 @@ export async function runNativeChatAttempt(
             quotaResetAt,
             errorBody,
           });
-      if (!rotated) break;
+      if (!rotated || (rotated.apiKey && triedKeyPoolKeys.has(rotated.apiKey))) break;
       // Rotation also records the failed key's cooldown and persists the next healthy key.
       // Keep that bookkeeping when this request has spent its final send, but preserve the
       // terminal 429 body and do not dispatch with the replacement credential.

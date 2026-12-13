@@ -134,5 +134,29 @@ describe("Antigravity Claude missing tool call ID synthesis (CLIProxyAPI 0037714
     expect(respA).toBe("call_1");
     expect(callB).toBe("X");
     expect(respB).toBe("X");
+
+    // Repeated tool name with partial IDs preserves FIFO ownership: first call pairs with first
+    // response (synthesized call_1), second call reuses the second response's explicit ID "X".
+    const repeatedNamePartial = [
+      {
+        role: "model",
+        parts: [
+          { functionCall: { name: "f", args: { n: 1 } } },
+          { functionCall: { name: "f", args: { n: 2 } } },
+        ],
+      },
+      {
+        role: "user",
+        parts: [
+          { functionResponse: { name: "f", response: { result: "1" } } },
+          { functionResponse: { id: "X", name: "f", response: { result: "2" } } },
+        ],
+      },
+    ];
+    expect(ensureAntigravityClaudeToolCallIds("claude-sonnet-4-6", repeatedNamePartial)).toBe(true);
+    expect((repeatedNamePartial[0]!.parts[0] as { functionCall: { id?: string } }).functionCall.id).toBe("call_1");
+    expect((repeatedNamePartial[1]!.parts[0] as { functionResponse: { id?: string } }).functionResponse.id).toBe("call_1");
+    expect((repeatedNamePartial[0]!.parts[1] as { functionCall: { id?: string } }).functionCall.id).toBe("X");
+    expect((repeatedNamePartial[1]!.parts[1] as { functionResponse: { id?: string } }).functionResponse.id).toBe("X");
   });
 });

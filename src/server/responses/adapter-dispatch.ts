@@ -929,6 +929,7 @@ export async function prepareAdapterExchange(
       });
     };
    // Keep recovery kinds in sync with the native Responses `passthroughRecovery:` loop above.
+   const triedKeyPoolKeys = new Set<string>();
    recovery: for (;;) {
       await observeResponsesRecoveryResponse(upstreamResponse, upstream.signal);
       await rejectAnthropicPerMessageEffort(parsed, upstreamResponse, upstream.signal);
@@ -1310,13 +1311,14 @@ export async function prepareAdapterExchange(
         const peeked = await readQuotaRefusal(upstreamResponse, options.abortSignal).catch(() => undefined);
         if (!peeked || options.abortSignal?.aborted) { cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse(); }
         upstreamResponse = peeked.response;
+        if (route.provider.apiKey) triedKeyPoolKeys.add(route.provider.apiKey);
         const keyOpts = { retryAfter: upstreamResponse.headers.get("retry-after"), now: Date.now(), attemptedKey: route.provider.apiKey, promptCacheKey: parsed.options.promptCacheKey };
         const rotated = upstreamResponse.status === 403
           ? rotateProviderTransportOnConcurrentLimit(config, route.providerName, route.provider, 403, peeked.text, keyOpts)
           : rotateProviderTransportOn429(config, route.providerName, route.provider, {
             ...keyOpts, quotaResetAt: peeked.at, quotaExhausted: peeked.quotaExhausted, errorBody: peeked.text,
           });
-        if (!rotated) break;
+        if (!rotated || (rotated.apiKey && triedKeyPoolKeys.has(rotated.apiKey))) break;
         if (billingRecoveryActive && (options.abortSignal?.aborted || upstream.signal.aborted)) {
           cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse();
         }
@@ -1358,7 +1360,7 @@ export async function prepareAdapterExchange(
           // Rotating on the refusal would also write a cooldown against a key that rate-limited
           // nothing, which outlives the request.
           if (isAutomaticReplayBlocked(upstreamResponse)
-            || (billingRecoveryActive && upstreamResponse.status === 401)
+            || (hasKeyPoolFailover(route.provider) && upstreamResponse.status === 401)
             || (route.provider.adapter === "anthropic" && [400, 402].includes(upstreamResponse.status))) continue recovery;
         } finally {
           if (billingHop) { sendBudgetState.pendingHopPermit = undefined; billingHop.permit?.release(); }
