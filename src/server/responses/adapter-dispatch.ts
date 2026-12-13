@@ -1360,7 +1360,7 @@ export async function prepareAdapterExchange(
           // Rotating on the refusal would also write a cooldown against a key that rate-limited
           // nothing, which outlives the request.
           if (isAutomaticReplayBlocked(upstreamResponse)
-            || (hasKeyPoolFailover(route.provider) && upstreamResponse.status === 401)
+            || upstreamResponse.status === 401
             || (route.provider.adapter === "anthropic" && [400, 402].includes(upstreamResponse.status))) continue recovery;
         } finally {
           if (billingHop) { sendBudgetState.pendingHopPermit = undefined; billingHop.permit?.release(); }
