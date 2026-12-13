@@ -61,6 +61,7 @@
         "src/server/",
         "src/web-search/header-deadline.ts",
         "src/clients/config-export.ts",
+        "src/clients/config-export/opencode.ts",
         "src/config/schema/leaf-validators.ts",
         "src/types/config.ts"
       ]
