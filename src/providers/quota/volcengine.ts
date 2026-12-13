@@ -33,11 +33,11 @@ import {
   volcengineArkPlanForBaseUrl,
   volcengineArkRegionForBaseUrl,
 } from "../volcengine-ark-plan";
-import {
-  keyReport,
-  TERMINAL_QUOTA_FAILURE,
-  type ProviderQuotaProbeResult,
-} from "./report-cache";
+
+export type VolcengineQuotaFetchResult =
+  | { kind: "quota"; source: "volcengine:afp" | "volcengine:coding-plan"; quota: ProviderQuota; credentialId: string }
+  | { kind: "terminal" }
+  | { kind: "unavailable" };
 
 export const VOLCENGINE_OPENAPI_HOST = "open.volcengineapi.com";
 const VOLCENGINE_API_VERSION = "2024-01-01";
@@ -265,14 +265,14 @@ function resolveVolcengineQuotaAccessKeys(): { accessKeyId: string; secretAccess
  * Probe Volcengine Ark subscription quota (`GetAFPUsage` for `/api/plan*`, `GetCodingPlanUsage`
  * for `/api/coding*`). Opt-in via AK/SK env vars; never sends the inference API key.
  */
-export async function fetchVolcenginePlanQuota(
+export async function probeVolcenginePlanQuota(
   provider: string,
   config: OcxProviderConfig,
-): Promise<ProviderQuotaProbeResult> {
+): Promise<VolcengineQuotaFetchResult> {
   const plan = volcengineArkPlanForBaseUrl(config.baseUrl);
-  if (!plan) return null;
+  if (!plan) return { kind: "unavailable" };
   const creds = resolveVolcengineQuotaAccessKeys();
-  if (!creds) return null;
+  if (!creds) return { kind: "unavailable" };
 
   const region = volcengineArkRegionForBaseUrl(config.baseUrl);
   const action = plan === "agent" ? "GetAFPUsage" : "GetCodingPlanUsage";
@@ -303,35 +303,35 @@ export async function fetchVolcenginePlanQuota(
       ...providerEgressFetchInit(egress),
     });
   } catch {
-    return null;
+    return { kind: "unavailable" };
   }
 
   if (response.status === 401 || response.status === 403) {
     void response.body?.cancel().catch(() => undefined);
-    return TERMINAL_QUOTA_FAILURE;
+    return { kind: "terminal" };
   }
 
   const parsed = await readQuotaJson(response);
   if (parsed === QUOTA_JSON_READ_FAILURE) {
     return response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429
-      ? TERMINAL_QUOTA_FAILURE
-      : null;
+      ? { kind: "terminal" }
+      : { kind: "unavailable" };
   }
   const body = asRecord(parsed);
-  if (!body) return null;
+  if (!body) return { kind: "unavailable" };
 
   const errorCode = extractVolcengineErrorCode(body);
   if (errorCode !== undefined) {
-    return isVolcengineAuthErrorCode(errorCode) ? TERMINAL_QUOTA_FAILURE : null;
+    return isVolcengineAuthErrorCode(errorCode) ? { kind: "terminal" } : { kind: "unavailable" };
   }
-  if (!response.ok) return null;
+  if (!response.ok) return { kind: "unavailable" };
 
   const quota = plan === "agent"
     ? parseVolcengineAfpQuota(body)
     : parseVolcengineCodingPlanQuota(body);
-  if (!quota) return null;
+  if (!quota) return { kind: "unavailable" };
 
   const source = plan === "agent" ? "volcengine:afp" : "volcengine:coding-plan";
   // Display-only: AK/SK belongs to the Volcengine account, separate from the inference key pool.
-  return keyReport(provider, source, markDisplayOnlyQuota(quota), config, creds.accessKeyId);
+  return { kind: "quota", source, quota: markDisplayOnlyQuota(quota), credentialId: creds.accessKeyId };
 }
