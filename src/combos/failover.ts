@@ -13,6 +13,7 @@ import { PersistedCooldownMap } from "./cooldown-store";
 import { MAX_COOLDOWN_MS, MAX_SERVER_DELAY_MS, parseRetryAfterMs } from "./retry-after-delay";
 import { registerOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
 import { isDefiniteContextOverflow } from "../lib/context-overflow-verdict";
+import { generationAlreadyReconciled, generationWriterMayCommit } from "../lib/generation-fence";
 
 // The verdict lives in a dependency-free leaf so the presentation classifier can share it.
 export { isDefiniteContextOverflow };
@@ -216,7 +217,7 @@ export function coolComboTarget(
   const now = options?.now ?? Date.now();
   const writerGeneration = options?.writerGeneration ?? captureConfigGeneration();
   const ownerKey = `${comboId}::${targetKey(target)}`;
-  if (writerGeneration < lastReconciledGeneration && !liveComboTargets.has(ownerKey)) return false;
+  if (!generationWriterMayCommit(lastReconciledGeneration, writerGeneration, liveComboTargets.has(ownerKey))) return false;
   // A server-provided Retry-After is authoritative, including an immediate `0` directive.
   // A quota reset is the next-most-specific signal (#3256); configured and default cooldowns
   // are only fallbacks when upstream supplied neither usable value.
@@ -352,7 +353,7 @@ export function earliestComboCooldownExpiry(
 }
 
 export function reconcileComboTargetCooldowns(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(lastReconciledGeneration, context.generation)) return 0;
   liveComboTargets = new Set(context.comboTargets);
   lastReconciledGeneration = context.generation;
   return 0;

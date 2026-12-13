@@ -2,6 +2,7 @@
 import { getCombo, targetKey } from "../../combos/types";
 import { captureConfigGeneration, type GenerationContext } from "../../lib/state-store-sweeper";
 import type { OcxComboDefaultEffort, OcxConfig, OcxComboTarget } from "../../types";
+import { generationWriterMayCommit, generationAlreadyReconciled } from "../../lib/generation-fence";
 
 /** The effort a JEV decision set for a lane's turn; `null` is its explicit no-effort choice. */
 export interface ComboTurnEffort {
@@ -88,7 +89,7 @@ export function rememberComboForLane(
   // Reject even a same-named recreated owner: its previous in-flight turn is obsolete. A quota-only turn is judged
   // by the ownership check below and by its route identity when its continuation arrives, so a reconcile that
   // only touched other Combos keeps its pin.
-  if (!routeIdentity && writerGeneration < Math.max(lastReconciledGeneration, captureConfigGeneration())) return;
+  if (!generationWriterMayCommit(Math.max(lastReconciledGeneration, captureConfigGeneration()), writerGeneration, Boolean(routeIdentity))) return;
   // An unretainable model id DECLINES the write; it must not clear the lane. Every other
   // rejection above returns the same way, and clearing here would let a late completion erase
   // a newer selection that this function has no ordering information to compare against.
@@ -225,7 +226,7 @@ export function sweepExpiredComboRecall(now: number): number {
 }
 
 export function reconcileComboRecall(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(lastReconciledGeneration, context.generation)) return 0;
   lastReconciledGeneration = context.generation;
   liveOwners = {
     comboIds: new Set(context.comboIds),
