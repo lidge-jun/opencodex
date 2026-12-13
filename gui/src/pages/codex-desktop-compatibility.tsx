@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/shared";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
-import { CompatibilityApiError, readCompatibilityCertificate, readCompatibilityRuntime, readCompatibilitySnapshot, runCompatibilityAction, runCompatibilitySetup, syncRoutedRuntime,
+import { CompatibilityApiError, CompatibilitySetupError, readCompatibilityCertificate, readCompatibilityRuntime, readCompatibilitySnapshot, runCompatibilityAction, runCompatibilitySetup, syncRoutedRuntime,
   type CompatibilityAction, type CompatibilitySnapshot } from "../desktop-compatibility-api";
 import { setClientResourceData, useClientResource } from "../client-resource";
 import DesktopCompatibilityStartupSetting from "./desktop-compatibility-startup-setting";
@@ -27,6 +27,8 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const [needsRefresh, setNeedsRefresh] = useState(false), [mutating, setMutating] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null), [done, setDone] = useState(false);
   const [doneAction, setDoneAction] = useState<PanelAction["action"] | null>(null);
+  // Setup stopped after saving the startup preferences: they and the running service are shown apart.
+  const [partialSetup, setPartialSetup] = useState(false);
   const [choice, setChoice] = useState<PanelAction | null>(null), [acknowledged, setAcknowledged] = useState(false);
   const [authorizationCurrent, setAuthorizationCurrent] = useState(true);
   const authorizationKey = `desktop-authorization:${apiBase}`;
@@ -37,7 +39,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
     setPreviousAuthorization(scopeAuthorized); setChoice(null); setAcknowledged(false);
   }
   const lifecycle = useRef({ alive: true, pending: false, generation: 0, operations: new Set<BoundedFetch>() });
-  const certificateKey = `desktop-compatibility-certificate:${apiBase}`, runtimeKey = `desktop-compatibility-runtime:${apiBase}`;
+  const certificateKey = `desktop-compatibility-certificate:${apiBase}`, runtimeKey = `desktop-compatibility-runtime:${apiBase}`, startupKey = `desktop-compatibility-startup:${apiBase}`;
   const certificate = useClientResource(certificateKey, signal => readCompatibilityCertificate(apiBase, signal), { enabled: active, deadlineMs: 15000, staleAfterMs: 0 });
   const runtime = useClientResource(runtimeKey, signal => readCompatibilityRuntime(apiBase, signal), { enabled: active, deadlineMs: 10000, staleAfterMs: 0, pollMs: 5000 });
   // Shared with the startup setting row: readiness also needs both saved startup preferences.
@@ -66,6 +68,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
     if (current.pending || (action && !authorized)) return;
     current.pending = true; const generation = ++current.generation;
     setMutating(true); setActionError(null); setDone(false); setNeedsRefresh(true);
+    if (action) setPartialSetup(false);
     const op = createBoundedFetch(action ? 140000 : 15000); current.operations.add(op);
     try {
       if (action?.target === "setup") setClientResourceData(`desktop-compatibility-startup:${apiBase}`, await runCompatibilitySetup(apiBase, op.signal, action.fingerprint));
@@ -87,13 +90,20 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
     } catch (cause) {
       if (current.alive && current.generation === generation) {
         setActionError(cause instanceof CompatibilityApiError ? cause.code : "connection_unconfirmed"); setChoice(null); setAcknowledged(false);
+        if (cause instanceof CompatibilitySetupError) {
+          // Publish what the server confirmed and what it reports now. Nothing is replayed, and
+          // the action buttons stay disabled until a status refresh.
+          setClientResourceData(startupKey, cause.settings);
+          if (cause.status) { setClientResourceData(certificateKey, cause.status.certificate); setClientResourceData(runtimeKey, cause.status.runtime); }
+          setPartialSetup(true);
+        }
         if (cause instanceof CompatibilityApiError && cause.code === "desktop_authorization_required") setClientResourceData(authorizationKey, { supported: true, authorized: false });
       }
     } finally {
       current.operations.delete(op); op.clear();
       if (current.generation === generation) { current.pending = false; if (current.alive) setMutating(false); }
     }
-  }, [apiBase, certificateKey, runtimeKey, authorizationKey, authorized, refreshStartup]);
+  }, [apiBase, certificateKey, runtimeKey, startupKey, authorizationKey, authorized, refreshStartup]);
 
   async function authorizedFresh() {
     setChoice(null); setAcknowledged(false); setDone(false); setNeedsRefresh(true);
@@ -119,6 +129,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   // Ready: routed now and saved to resume at the next proxy start, so the pairing card can fold away.
   const ready = available && snapshot?.certificate.state === "trusted" && routedActive
     && startup.data?.startOnProxyStart === true && startup.data.routedProviderUnlock;
+  if (partialSetup && ready) setPartialSetup(false);
   const actions: PanelAction[] = [];
   if (snapshot && available) {
     const cert = snapshot.certificate;
@@ -157,6 +168,10 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       </div>)}
     <DesktopCompatibilityStartupSetting apiBase={apiBase} active={active} authorized={authorized && !needsRefresh} />
     {error && <InlineBanner tone="err" role="alert"><p className="m-0">{t(error in errorLabel ? errorLabel[error as keyof typeof errorLabel] : "desktopCompat.error")}</p><code className="text-[12px] text-fg-muted">{error}</code></InlineBanner>}
+    {partialSetup && snapshot && <InlineBanner tone="warn" role="status">
+      {startup.data?.startOnProxyStart && startup.data.routedProviderUnlock && <p className="m-0">{t("desktopCompat.setupSaved")}</p>}
+      <p className="m-0">{t("desktopCompat.setupRuntime", { state: snapshot.runtime.phase + (snapshot.runtime.usage ? " · " + snapshot.runtime.usage.mode : "") })}</p>
+    </InlineBanner>}
     {/* The setup message names the startup resume, so it only stays while that is still saved (ready). */}
     {done && (doneAction !== "setup" || ready) && <InlineBanner tone="ok" role="status">{t(doneAction === "setup" ? "desktopCompat.setupDone" : "desktopCompat.done")}</InlineBanner>}
     {snapshot && <>

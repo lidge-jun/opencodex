@@ -25,6 +25,16 @@ export class CompatibilityApiError extends Error {
   readonly code: string;
   constructor(code: string) { super(code); this.code = code; }
 }
+/**
+ * Setup stopped after the startup preferences were saved. They stay saved and apply at the next proxy
+ * start, so they are reported apart from the status read once afterwards (null if it was unreadable).
+ */
+export class CompatibilitySetupError extends CompatibilityApiError {
+  readonly settings: CompatibilityStartupSettings; readonly status: CompatibilitySnapshot | null;
+  constructor(code: string, settings: CompatibilityStartupSettings, status: CompatibilitySnapshot | null) {
+    super(code); this.settings = settings; this.status = status;
+  }
+}
 async function reply(response: Response): Promise<Record<string, unknown>> {
   if (response.status === 401) { await response.body?.cancel(); throw new CompatibilityApiError("desktop_authorization_required"); }
   let value: unknown; try { value = await response.json(); } catch { throw new CompatibilityApiError("invalid_response"); }
@@ -161,6 +171,8 @@ export async function syncRoutedRuntime(apiBase: string, routed: boolean, signal
  * when status shows it is already done, so a partial failure can be resumed after a status refresh.
  * An existing prepared certificate is trusted only when it still has the fingerprint the user
  * confirmed; one prepared by this run binds the fingerprint read right after preparation.
+ * A failure after the settings step throws CompatibilitySetupError with the saved preferences and
+ * the certificate and runtime status read afterwards (GETs only); no POST is repeated.
  */
 export async function runCompatibilitySetup(apiBase: string, signal: AbortSignal, confirmedFingerprint?: string): Promise<CompatibilityStartupSettings> {
   let certificate = await readCompatibilityCertificate(apiBase, signal);
@@ -179,9 +191,15 @@ export async function runCompatibilitySetup(apiBase: string, signal: AbortSignal
   if (runtime.phase === "off") await runCompatibilityAction(apiBase, { target: "runtime", action: "start" }, signal);
   let settings = await readCompatibilityStartupSettings(apiBase, signal);
   if (!settings.startOnProxyStart || !settings.routedProviderUnlock) settings = await saveCompatibilityStartupSettings(apiBase, settings, true, signal, true);
-  const final = await syncRoutedRuntime(apiBase, true, signal);
-  if (final.contextFailure) throw new CompatibilityApiError(final.contextFailure);
-  if (final.phase !== "running" || final.usage?.mode !== "routed") throw new CompatibilityApiError("setup_incomplete");
+  let code: string | null;
+  try {
+    const final = await syncRoutedRuntime(apiBase, true, signal);
+    code = final.contextFailure ?? (final.phase !== "running" || final.usage?.mode !== "routed" ? "setup_incomplete" : null);
+  } catch (cause) {
+    code = cause instanceof CompatibilityApiError ? cause.code : "connection_unconfirmed";
+  }
+  // A rejected or unconfirmed activation leaves the runtime in whatever mode it reached: read it, never replay.
+  if (code) throw new CompatibilitySetupError(code, settings, await readCompatibilitySnapshot(apiBase, signal).catch(() => null));
   return settings;
 }
 

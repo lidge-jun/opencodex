@@ -342,6 +342,10 @@ an existing prepared certificate is bound to the fingerprint the user confirmed 
 right after preparation. Setup succeeds only when the final runtime is running routed, otherwise it
 fails with `setup_incomplete`. Nothing is retried: a failure needs a status refresh, then a new
 confirmed click, which resumes after the last completed step.
+A failure after the settings write throws `CompatibilitySetupError`, which carries the preferences
+the server confirmed and one certificate and runtime read (GETs only). The panel publishes both and
+shows them as separate results, saved for the next proxy start and the current service state, so a
+refused or unconfirmed routed activation does not hide that the preferences were saved.
 
 The startup setting row has a routed toggle whose enable path needs its own consent checkbox, discarded
 on a machine-session change. It saves the preference, then `syncRoutedRuntime` moves a running service

@@ -1314,6 +1314,11 @@ confirmed. If setup stops partway, choose **Refresh status**, resolve any report
 then choose **Set up everything** and confirm again; steps already done are skipped. When setup
 succeeds, save drafts, close Codex and choose **Open Codex** in the panel.
 
+If setup stops after it saved the startup preferences, for example because the routed activation
+was refused or its reply was lost, the panel reports two separate results. The saved preferences
+stay on and apply at the next OpenCodex start. The current service state is shown next to them and
+may still be observation. Nothing is retried automatically.
+
 If the panel says native routing no longer matches, review the integration, save drafts and close
 Codex. Choose **Stop service**, then **Set up everything** to verify the current routing before using
 **Open Codex** again. You can reuse the trusted certificate.

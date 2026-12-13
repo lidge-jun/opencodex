@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { authorizeDesktop, parseCompatibilityCertificate, parseCompatibilityRuntime, runCompatibilityAction, runCompatibilitySetup } from "../src/desktop-compatibility-api";
+import { authorizeDesktop, CompatibilitySetupError, parseCompatibilityCertificate, parseCompatibilityRuntime, runCompatibilityAction, runCompatibilitySetup } from "../src/desktop-compatibility-api";
 import { DICTS } from "../src/i18n/catalogs";
 const originalFetch = globalThis.fetch;
 test("observation counters never upgrade response observations into native recovery proof", () => {
@@ -83,6 +83,34 @@ test("one-click setup runs each missing step once, in order, and skips the ones 
   expect(await run({ cert: "prepared", phase: "off", startup: false, routed: false, fingerprint: "B".repeat(64) }, "A".repeat(64))).toEqual(["error:certificate_changed"]);
   // A service that is no longer running routed at the end is not reported as a finished setup.
   expect(await run({ cert: "trusted", phase: "running", mode: "observe", startup: true, routed: true, stopAtEnd: true })).toEqual(["apply", "error:setup_incomplete"]);
+});
+test.each(["rejected", "ambiguous"] as const)("a setup whose routed activation is %s after the save reports the saved preferences and the runtime apart", async outcome => {
+  const state = { cert: "prepared", phase: "off", startup: false, routed: false }, writes: string[] = [];
+  globalThis.fetch = (async (input, init) => {
+    const path = String(input).split("/").at(-1)!, body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (body) {
+      writes.push(path === "settings" ? "settings" : String(body.action));
+      if (body.action === "trust") state.cert = "trusted"; if (body.action === "start") state.phase = "running";
+      if (path === "settings") { state.startup = body.startOnProxyStart; state.routed = body.routedProviderUnlock; }
+      if (body.action === "apply") {
+        if (outcome === "ambiguous") throw new TypeError("connection lost");
+        return Response.json({ ok: false, activation: { accepted: false, reason: "native-context-changed" } }, { status: 409 });
+      }
+    }
+    if (path === "certificate") return Response.json({ ok: true, certificate: { supported: true, state: state.cert, busy: null, fingerprint: "A".repeat(64) } });
+    if (path === "settings") return Response.json({ ok: true, settings: { startOnProxyStart: state.startup, routedProviderUnlock: state.routed, revision: "b".repeat(64) } });
+    return Response.json({ ok: true, runtime: { supported: true, phase: state.phase, running: state.phase === "running",
+      ...(state.phase === "running" ? { usage: { mode: "observe", phase: "observing", outputs: 0, appCacheConfirmed: false } } : {}) } });
+  }) as typeof fetch;
+  const failure = await runCompatibilitySetup("", new AbortController().signal, "A".repeat(64)).then(() => null, (cause: unknown) => cause);
+  expect(failure).toBeInstanceOf(CompatibilitySetupError);
+  const partial = failure as CompatibilitySetupError;
+  expect(partial.code).toBe(outcome === "rejected" ? "native-context-changed" : "connection_unconfirmed");
+  expect(partial.settings).toMatchObject({ startOnProxyStart: true, routedProviderUnlock: true });
+  expect(partial.status?.certificate.state).toBe("trusted");
+  expect(partial.status?.runtime).toMatchObject({ phase: "running", usage: { mode: "observe" } });
+  // Each write went out once: trust and the account-wide consent are never repeated by the status read.
+  expect(writes).toEqual(["trust", "start", "settings", "apply"]);
 });
 
 test("Desktop authorization checks its own status, keeps codes out of errors and never replays the old action", async () => {
