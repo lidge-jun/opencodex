@@ -1,4 +1,5 @@
 import { isPlainObject } from "./internal";
+import { CLIENT_REPLAY_OUTPUT_TYPE_SET, CLIENT_TOOL_CALL_TYPE_SET } from "../../responses/client-tool-items";
 import {
   mergeRepeatedResponsesToolOutputs,
   normalizeResponsesToolResultAdjacency,
@@ -12,12 +13,8 @@ export class OpenGatewayInputCompatibilityError extends Error {
 }
 
 const TOOL_ROUND_TYPES = new Set([
-  "function_call",
-  "function_call_output",
-  "custom_tool_call",
-  "custom_tool_call_output",
-  "local_shell_call",
-  "local_shell_call_output",
+  ...CLIENT_TOOL_CALL_TYPE_SET,
+  ...CLIENT_REPLAY_OUTPUT_TYPE_SET,
 ]);
 
 function normalizeImageDetail(part: unknown): unknown {

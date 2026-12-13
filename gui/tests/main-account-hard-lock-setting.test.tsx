@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import MainAccountHardLockSetting from "../src/components/MainAccountHardLockSetting";
+import MainHardLockThresholds from "../src/components/MainHardLockThresholds";
 import { CodexAccountPoolMainCard } from "../src/components/codex-account-pool-main-card";
 import CodexSetMultiauth from "../src/pages/codex-set-multiauth";
 import type { CodexAccountEntry, MainAccountHardLockStatus } from "../src/hooks/useCodexAccountPool";
@@ -79,6 +80,58 @@ afterEach(async () => {
 });
 
 describe("main account protection setting", () => {
+  test("threshold save completion cannot affect a changed target", async () => {
+    const pending = deferred<Response>();
+    let saved = 0;
+    let reads = 0;
+    const props = (targetKey: string) => ({ apiBase: "http://proxy", targetKey, thresholds: { short: 90, long: 95 }, issues: [], onSaved: async () => { saved++; return true; } });
+    const host = await mount((async (_input, init) => { if (init?.method === "PUT") return pending.promise; reads++; return response({ mainAccountHardLock: { thresholds: { short: 90, long: 95 } } }); }) as typeof fetch, <MainHardLockThresholds {...props("a")} />);
+    await click([...host.querySelectorAll("button")].find(b => b.textContent === "Save")!);
+    await act(async () => { root!.render(<LanguageProvider><MainHardLockThresholds {...props("b")} /></LanguageProvider>); await flush(); });
+    await act(async () => { pending.resolve(response({})); await flush(); });
+    expect(reads).toBe(0);
+    expect(saved).toBe(0);
+    expect(host.textContent).not.toContain("Could not");
+  });
+  test("shows separate editable short and long thresholds", async () => {
+    const host = await mount((async () => response({ ...settings(true), mainAccountHardLock: {
+      enabled: true, state: "ready", thresholds: { short: 92, long: 97 }, windows: [], configIssues: [],
+    } })) as typeof fetch);
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="5-hour limit"]')?.value).toBe("92");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Weekly limit"]')?.value).toBe("97");
+  });
+
+  test("validates and saves both limits, then reads them back", async () => {
+    let pair = { short: 92, long: 97 };
+    const writes: unknown[] = [];
+    let reads = 0;
+    const host = await mount((async (_input, init) => {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        pair = body.codexMainAccountHardLockThresholds;
+      } else reads++;
+      return response({ ...settings(true), mainAccountHardLock: {
+        enabled: true, state: "ready", thresholds: pair, windows: [], configIssues: ["invalid config"],
+      } });
+    }) as typeof fetch);
+    const short = host.querySelector<HTMLInputElement>('input[aria-label="5-hour limit"]')!;
+    const long = host.querySelector<HTMLInputElement>('input[aria-label="Weekly limit"]')!;
+    const save = [...host.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent === "Save")!;
+    const change = async (input: HTMLInputElement, value: string) => {
+      await act(async () => { Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new testWindow.Event("input", { bubbles: true })); await flush(); });
+    };
+    await change(short, "99");
+    expect(save.disabled).toBe(true);
+    expect(host.textContent).toContain("Enter whole numbers");
+    await change(long, "100");
+    await click(save);
+    expect(writes).toEqual([{ codexMainAccountHardLockThresholds: { short: 99, long: 100 } }]);
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(short.value).toBe("99");
+    expect(long.value).toBe("100");
+    expect(host.textContent).toContain("invalid config");
+  });
   test("does not guess off while loading; failed reads stay disabled and retryable", async () => {
     const initial = deferred<Response>();
     let reads = 0;
@@ -279,7 +332,7 @@ function MainCard({ state, warned = false }: { state: MainAccountHardLockStatus[
     autoSwitchDisabled={false} switchingId={null} onUnpin={() => {}} onOpenReset={() => {}} />;
 }
 test.each([
-  ["blocked", "Blocked by main-account protection (5h 90%, long 98%)", false],
+  ["blocked", "Blocked by main-account protection (5h 98%, long 98%)", false],
   ["unknown", "Protection on · usage unknown", true],
   ["ready", "Protection on · monitoring", true],
 ] as const)("main card uses server %s state, not rounded weekly usage", async (state, label, canSwitch) => {
@@ -287,7 +340,7 @@ test.each([
   expect(host.querySelector(".codex-main-hard-lock-status")?.textContent).toContain(label);
   expect(Boolean(host.querySelector(".codex-account-switch"))).toBe(canSwitch);
   testWindow.location.hash = "#providers";
-  await click(button(host, ".codex-main-hard-lock-status button"));
+  await click(button(host, ".codex-main-hard-lock-manage"));
   expect(testWindow.location.hash).toBe("#codex-set");
 });
 
@@ -302,7 +355,7 @@ test.each([true, false])("outside-usage warning follows the server report (prese
   expect(card.textContent?.includes(warning)).toBe(present);
 });
 
-test("same-page manage opens Advanced; save refreshes the one injected account controller", async () => {
+test("same-page protection is available outside Advanced; save refreshes the account controller", async () => {
   let enabled = true;
   let accountReads = 0;
   let forcedReads = 0;
@@ -322,9 +375,9 @@ test("same-page manage opens Advanced; save refreshes the one injected account c
     return response({});
   }) as typeof fetch, <CodexSetMultiauth apiBase="http://hard-lock-integration" />);
   expect(accountReads).toBe(1);
-  expect(host.querySelector("#codex-main-hard-lock-setting")).toBeNull();
-  await click(button(host, ".codex-main-hard-lock-status button"));
-  expect(button(host, ".codex-auth-advanced__toggle").getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelector("#codex-main-hard-lock-setting")).not.toBeNull();
+  await click(button(host, ".codex-main-hard-lock-manage"));
+  expect(button(host, ".codex-auth-advanced__toggle").getAttribute("aria-expanded")).toBe("false");
   expect(testWindow.document.activeElement?.id).toBe("codex-main-hard-lock-setting");
   await click(toggle(host));
   expect(accountReads).toBe(2);
@@ -360,7 +413,7 @@ test("late proxy A PUT cannot reload A or replace proxy B's parent-owned account
     if (url.pathname === "/api/config") return response({ providers: {} });
     return response({});
   }) as typeof fetch, <CodexSetMultiauth apiBase={proxyA} />);
-  await click(button(host, ".codex-main-hard-lock-status button"));
+  await click(button(host, ".codex-main-hard-lock-manage"));
   await click(toggle(host));
   expect(toggle(host).disabled).toBe(true);
   expect(requests.filter(request => request.startsWith("PUT "))).toHaveLength(1);
@@ -382,7 +435,7 @@ test("late proxy A PUT cannot reload A or replace proxy B's parent-owned account
   expect(host.querySelector(".codex-main-hard-lock-status")?.textContent).toContain("Protection on · usage unknown");
 });
 
-test("collapsing Advanced within the same proxy still refreshes the owner after a delayed save", async () => {
+test("opening Advanced during a delayed save keeps the setting and refreshes the owner", async () => {
   const pendingPut = deferred<Response>();
   let enabled = true;
   let accountReads = 0;
@@ -401,11 +454,11 @@ test("collapsing Advanced within the same proxy still refreshes the owner after 
     if (url.pathname === "/api/config") return response({ providers: {} });
     return response({});
   }) as typeof fetch, <CodexSetMultiauth apiBase="http://hard-lock-collapsed-owner" />);
-  await click(button(host, ".codex-main-hard-lock-status button"));
+  await click(button(host, ".codex-main-hard-lock-manage"));
   await click(toggle(host));
   expect(toggle(host).disabled).toBe(true);
   await click(button(host, ".codex-auth-advanced__toggle"));
-  expect(host.querySelector("#codex-main-hard-lock-setting")).toBeNull();
+  expect(Boolean(host.querySelector("#codex-main-hard-lock-setting"))).toBe(true);
   expect(accountReads).toBe(1);
   enabled = false;
   await act(async () => { pendingPut.resolve(response({ ok: true, ...settings(false) })); await flush(); });
@@ -481,7 +534,7 @@ describe("main account hard-lock fallback setting", () => {
   }
 
   test("an absent section renders the switch off and the model picker ready", async () => {
-    const host = await mount((async (_input, init) => {
+    const host = await mount((async (_input) => {
       if (String(_input).endsWith("/api/models")) return response([]);
       return response(settings(true));
     }) as typeof fetch);

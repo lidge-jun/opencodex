@@ -318,21 +318,6 @@ function shellCatalog(bodyTools: unknown, items: unknown): unknown[] {
   return catalog;
 }
 
-/** True while an assistant tool call is still waiting for its tool result. */
-function hasOpenToolBatch(messages: OcxMessage[]): boolean {
-  let pending = 0;
-  for (const message of messages) {
-    if (message.role === "assistant" && Array.isArray(message.content)) {
-      pending += message.content.filter(part => part.type === "toolCall").length;
-    } else if (message.role === "toolResult") {
-      if (pending > 0) pending -= 1;
-    } else {
-      pending = 0;
-    }
-  }
-  return pending > 0;
-}
-
 /**
  * Validate a Responses body and normalize its tools, options and conversation.
  * Restores signed or opaque reasoning from replayed items; late signatures require
@@ -378,6 +363,17 @@ export function parseRequest(
     }
     return holder;
   };
+  // Hosted-shell text must stay on the assistant side of an unfinished tool batch.
+  // Count normalized calls and results, since not every wire item produces a message.
+  let pendingToolCalls = 0;
+  const appendToolCall = (call: OcxToolCall) => {
+    assistantHolderWithReasoning().content.push(call);
+    pendingToolCalls++;
+  };
+  const appendNonAssistant = (message: Exclude<OcxMessage, OcxAssistantMessage>) => {
+    messages.push(message);
+    pendingToolCalls = message.role === "toolResult" ? Math.max(0, pendingToolCalls - 1) : 0;
+  };
   const preservePendingReplay = () => {
     const replay = pendingReasoning.filter(entry => entry.envelopeSigned || entry.part.redacted?.length);
     if (replay.length > 0) {
@@ -410,7 +406,7 @@ export function parseRequest(
 
   if (typeof data.input === "string") {
     if (data.previous_response_id) continuationConversationMessageIndex = messages.length;
-    messages.push({ role: "user", content: data.input, timestamp: now });
+    appendNonAssistant({ role: "user", content: data.input, timestamp: now });
   } else if (data.input) {
     const inputItems = (webSearchReplay?.items ?? data.input) as typeof data.input;
     const shellReplay = shellReplayKind(shellCatalog(data.tools, inputItems));
@@ -488,11 +484,11 @@ export function parseRequest(
         if (typeof encrypted === "string" && encrypted.startsWith(RETAINED_COMPACTION_PREFIX)) {
           const retained = decodeRetainedCompaction(encrypted);
           if (!retained) throw new Error("Invalid OpenCodex retained compaction envelope");
-          messages.push({ role: "user", content: `${SUMMARY_PREFIX}\n\n${retained.summary}`, timestamp: now });
-          messages.push(...retained.reasoning.map(content => ({ role: "user" as const, content, timestamp: now })));
+          appendNonAssistant({ role: "user", content: `${SUMMARY_PREFIX}\n\n${retained.summary}`, timestamp: now });
+          for (const content of retained.reasoning) appendNonAssistant({ role: "user", content, timestamp: now });
           continue;
         }
-        messages.push({
+        appendNonAssistant({
           role: "user",
           content: compactionItemToText(typeof encrypted === "string" ? encrypted : undefined),
           timestamp: now,
@@ -518,7 +514,7 @@ export function parseRequest(
         // Preserve it as a user-role turn so signed Anthropic thinking blocks
         // on either side are never merged into one modified assistant response.
         pendingReasoning.length = 0;
-        messages.push({
+        appendNonAssistant({
           role: "user",
           content: hasContent ? content : "(sub-agent message received)",
           timestamp: now,
@@ -546,7 +542,7 @@ export function parseRequest(
           case "developer": {
             pendingReasoning.length = 0;
             const content = inputContentParts(msg.content);
-            messages.push({
+            appendNonAssistant({
               role: msg.role,
               // #5217: Codex replays the PARENT session's instruction block as the worker's
               // developer message, so a sub-agent on another model inherits an identity sentence
@@ -664,7 +660,7 @@ export function parseRequest(
             ? replayThoughtSignatureMetadata(call.call_id, replayCacheScope)
             : undefined);
         if (providerMetadata) toolCall.providerMetadata = providerMetadata;
-        assistantHolderWithReasoning().content.push(toolCall);
+        appendToolCall(toolCall);
         continue;
       }
 
@@ -682,7 +678,7 @@ export function parseRequest(
           ...(customNamespace ? { namespace: customNamespace } : {}),
           ...(remembered ? { providerMetadata: remembered } : {}),
         };
-        assistantHolderWithReasoning().content.push(toolCall);
+        appendToolCall(toolCall);
         continue;
       }
 
@@ -697,7 +693,7 @@ export function parseRequest(
         if (callId) {
           const command = Array.isArray(call.action?.command) ? call.action.command : [];
           const remembered = replayThoughtSignatureMetadata(callId, replayCacheScope);
-          assistantHolderWithReasoning().content.push({
+          appendToolCall({
             type: "toolCall", id: callId, name: "shell",
             arguments: command.length > 0 ? { command } : {},
             ...(remembered ? { providerMetadata: remembered } : {}),
@@ -717,7 +713,7 @@ export function parseRequest(
         if (shellReplay !== "text" && callId) {
           const commandText = listed.filter((part): part is string => typeof part === "string" && part.length > 0).join("\n");
           const remembered = replayThoughtSignatureMetadata(callId, replayCacheScope);
-          assistantHolderWithReasoning().content.push({
+          appendToolCall({
             type: "toolCall", id: callId, name: "shell",
             arguments: shellReplay === "custom" ? { input: commandText } : (listed.length > 0 ? { command: listed } : {}),
             ...(shellReplay === "custom" ? { customWireName: "shell" } : {}),
@@ -745,7 +741,7 @@ export function parseRequest(
         const call = item as { id?: string; call_id?: string; arguments?: unknown };
         const callId = call.call_id ?? call.id ?? "";
         const remembered = callId ? replayThoughtSignatureMetadata(callId, replayCacheScope) : undefined;
-        assistantHolderWithReasoning().content.push({
+        appendToolCall({
           type: "toolCall", id: callId, name: "tool_search",
           arguments: isObj(call.arguments) ? call.arguments : {},
           ...(remembered ? { providerMetadata: remembered } : {}),
@@ -772,7 +768,7 @@ export function parseRequest(
           }
         }
         const failed = typeof out.status === "string" && out.status !== "completed" && out.status !== "success";
-        messages.push({
+        appendNonAssistant({
           role: "toolResult", toolCallId: out.call_id ?? "", toolName: "tool_search",
           content: failed && wireNames.length === 0
             ? `Tool search failed (status: ${out.status}).`
@@ -784,27 +780,45 @@ export function parseRequest(
         continue;
       }
 
-      if (effectiveType === "function_call_output" || effectiveType === "shell_call_output") {
+      if (effectiveType === "function_call_output" || effectiveType === "shell_call_output" || effectiveType === "local_shell_call_output") {
         if (effectiveType === "shell_call_output" && shellReplay === "text") {
           pendingReasoning.length = 0;
           const content = shellCallOutputContent((item as { output?: string | unknown[] }).output);
-          if (content.length > 0 && hasOpenToolBatch(messages)) {
+          if (content.length > 0 && pendingToolCalls > 0) {
             assistantHolderWithReasoning().content.push(...assistantReplayTextParts(content));
           } else if (content.length > 0) {
-            messages.push({ role: "user", content, timestamp: now });
+            appendNonAssistant({ role: "user", content, timestamp: now });
           }
           continue;
         }
         if (externalTaskInput !== undefined) {
           pendingReasoning.length = 0;
-          messages.push({ role: "user", content: externalTaskInput, timestamp: now });
+          appendNonAssistant({ role: "user", content: externalTaskInput, timestamp: now });
           continue;
         }
         const output = item as { call_id: string; output?: string | unknown[] };
+        if (effectiveType === "local_shell_call_output") {
+          const callId = typeof output.call_id === "string" ? output.call_id : "";
+          // Strict translated routes reject a tool result with no issued call. The same
+          // request used to skip this item, so keep the text as a user message instead.
+          if (!findToolById(messages, callId).name) {
+            pendingReasoning.length = 0;
+            const rendered = outputToToolResultContent(output.output);
+            const label = `[tool output for ${callId || "unknown call"}]`;
+            appendNonAssistant({
+              role: "user",
+              content: typeof rendered === "string"
+                ? (rendered.length > 0 ? label + "\n" + rendered : label)
+                : [{ type: "text", text: label }, ...rendered],
+              timestamp: now,
+            });
+            continue;
+          }
+        }
         attachPendingReasoningToCallOwner(messages, output.call_id, pendingReasoning);
         pendingReasoning.length = 0;
         const toolInfo = findToolById(messages, output.call_id);
-        messages.push({
+        appendNonAssistant({
           role: "toolResult", toolCallId: output.call_id,
           toolName: toolInfo.name, toolNamespace: toolInfo.namespace,
           content: effectiveType === "shell_call_output"
@@ -821,7 +835,7 @@ export function parseRequest(
         attachPendingReasoningToCallOwner(messages, output.call_id, pendingReasoning);
         pendingReasoning.length = 0;
         const toolInfo = findToolById(messages, output.call_id);
-        messages.push({
+        appendNonAssistant({
           role: "toolResult", toolCallId: output.call_id,
           toolName: toolInfo.name, toolNamespace: toolInfo.namespace,
           // Same payload shape as function_call_output (codex-rs FunctionCallOutputPayload):

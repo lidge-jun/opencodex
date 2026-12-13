@@ -46,6 +46,8 @@ export interface KiroUserInputMessage {
     toolResults?: KiroToolResult[];
   };
   images?: KiroImage[];
+  /** Marks the conversation prefix Kiro may cache; without it every turn re-bills the full prompt. */
+  cachePoint?: { type: "default" };
 }
 export interface KiroHistoryEntry {
   userInputMessage?: KiroUserInputMessage;

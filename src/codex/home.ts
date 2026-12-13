@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, resolve, win32 } from "node:path";
 import { expandUserPath } from "../config/paths";
 import { redactUserPath } from "../lib/redact";
+import { DEFAULT_WSL_AUTOMOUNT_ROOT, isWslRuntime, normalizeAutomountRoot, wslAutomountRoot } from "../lib/wsl-runtime";
 
 export type CodexHomeDeps = {
   env?: NodeJS.ProcessEnv;
@@ -28,64 +29,8 @@ function windowsUserProfileToWslPath(value: string | undefined, automountRoot = 
   return `${root === "/" ? "" : root}/${match[1]!.toLowerCase()}/Users/${match[2]}`;
 }
 
-const DEFAULT_WSL_AUTOMOUNT_ROOT = "/mnt";
-
-function normalizeAutomountRoot(value: string): string {
-  const trimmed = value.replace(/\/+$/, "");
-  return trimmed === "" ? "/" : trimmed;
-}
-
-function readWslConf(): string | null {
-  try {
-    return readFileSync("/etc/wsl.conf", "utf8");
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Windows drive mount root inside WSL: `[automount] root` from /etc/wsl.conf,
- * default `/mnt` (https://learn.microsoft.com/en-us/windows/wsl/wsl-config).
- * Returns a path without a trailing slash (or `/` itself).
- */
-export function wslAutomountRoot(deps: CodexHomeDeps = {}): string {
-  const content = deps.wslConf !== undefined ? deps.wslConf : readWslConf();
-  if (!content) return DEFAULT_WSL_AUTOMOUNT_ROOT;
-  let section = "";
-  for (const rawLine of content.split("\n")) {
-    const line = rawLine.replace(/[#;].*$/, "").trim();
-    if (!line) continue;
-    const sect = line.match(/^\[(.+)\]$/);
-    if (sect) {
-      section = sect[1]!.trim().toLowerCase();
-      continue;
-    }
-    if (section !== "automount") continue;
-    const kv = line.match(/^root\s*=\s*(.+)$/i);
-    if (kv) {
-      const value = kv[1]!.trim().replace(/^["']|["']$/g, "");
-      if (!value.startsWith("/")) return DEFAULT_WSL_AUTOMOUNT_ROOT;
-      return normalizeAutomountRoot(value);
-    }
-  }
-  return DEFAULT_WSL_AUTOMOUNT_ROOT;
-}
-
-function readProcVersion(): string | null {
-  try {
-    return readFileSync("/proc/version", "utf8");
-  } catch {
-    return null;
-  }
-}
-
-export function isWslRuntime(deps: CodexHomeDeps = {}): boolean {
-  if ((deps.platform ?? process.platform) !== "linux") return false;
-  const env = deps.env ?? process.env;
-  if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) return true;
-  const version = `${deps.release ?? ""}\n${deps.procVersion ?? readProcVersion() ?? ""}`;
-  return /microsoft|wsl/i.test(version);
-}
+// WSL detection lives in a leaf module so the startup liveness probe can use it without this module's imports.
+export { isWslRuntime, wslAutomountRoot };
 
 /** All Windows-profile `.codex` homes (with config.toml) visible from WSL, resolved real paths. */
 export function listWslWindowsCodexHomes(deps: CodexHomeDeps = {}): string[] {

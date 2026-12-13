@@ -7,6 +7,8 @@ export interface AdvisorPlanInput {
   config: OcxConfig;
   workerIdentity: string;
   workerModelId: string;
+  /** Route provider name; lets the Advisor recognize a "provider/model" reference to the worker. */
+  workerProviderName?: string;
   callerPrincipal?: string;
   /** Immutable scope captured from the request that is paying for this sidecar. */
   admissionScope?: AdmissionModelScope;

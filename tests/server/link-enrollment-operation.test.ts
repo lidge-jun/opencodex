@@ -15,6 +15,7 @@ import { remoteInspectRuntimeArgv, remotePlantChildArgv, remotePurgePlantedChild
 import { createHash } from "node:crypto";
 import { resetSharedChildOpsEngineForTests, sharedChildOpsEngine } from "../../src/link/child-ops-engine";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { readLinkJson } from "../../gui/src/remote-link-api";
 
 /**
  * O1: ocx link add --operation-id. The journal reserves the link id and key id before any effect, marks an intent
@@ -202,12 +203,81 @@ describe("a live enrollment with an operation id", () => {
     expect({ status: replay.status, code: code(replay), outcome: replay.body.outcome }).toEqual({ status: 502, code: "child_preflight_failed", outcome: "failed_clean" });
   });
 
+  test("a plain full enrollment leaves a readable and resolvable receipt after losing its relay", async () => {
+    const h = harness();
+    h.overrides.catalog = () => ({ code: 1, stdout: "", stderr: "private-remote-output" });
+    const failed = await h.enroll({ operationId: undefined });
+    expect(failed.status).toBe(502);
+    expect(code(failed)).toBe("child_relay_failed");
+    await expect(readLinkJson(Response.json(failed.body, { status: failed.status }))).rejects.toMatchObject({
+      hint: expect.stringContaining("ocx link operations --json"), residual: { linkId: failed.body.linkId },
+    });
+    expect(h.store.links).toEqual([]);
+    expect(h.config.apiKeys).toEqual([]);
+    const reopened = harness();
+    const list = await reopened.call("operations", undefined, "GET");
+    expect(list.status).toBe(200);
+    expect(list.body.operations).toEqual([expect.objectContaining({
+      operationId: failed.body.operationId, alias: ALIAS, state: "residual", childResidual: true,
+      reserved: { linkId: failed.body.linkId, apiKeyId: "unreserved-key", tunnelPort: 2200 },
+      error: { code: "child_relay_failed", status: 502 },
+    })]);
+    expect(JSON.stringify(list.body)).not.toMatch(/fixture-child-key|private-remote-output/);
+    // After the Child is disconnected, the receipt neither blocks the next plain attempt nor gains a sibling entry.
+    delete h.overrides.catalog;
+    h.disconnectChild();
+    const retried = await h.enroll({ operationId: undefined });
+    expect({ status: retried.status, code: code(retried) }).toEqual({ status: 202, code: undefined });
+    expect(h.journal().operations).toHaveLength(1);
+    const id = String(failed.body.operationId);
+    expect((await reopened.call("operations/" + id + "/resolve", {})).body.resolvedAt).toBeString();
+    expect(reopened.ssh).toEqual([]);
+  });
+
+  test("a late journal write failure preserves live scoped recovery and the original error", async () => {
+    const h = harness();
+    h.overrides.catalog = () => {
+      writeFileSync(h.journalPath, "unreadable journal");
+      return { code: 1, stdout: "", stderr: "" };
+    };
+    const failed = await h.enroll({ operationId: undefined });
+    expect(failed).toMatchObject({ status: 502, body: {
+      error: { code: "child_relay_failed" }, residual: true, recoveryRecorded: false,
+    } });
+    expect(failed.body.operationId).toBeUndefined();
+    await expect(readLinkJson(Response.json(failed.body, { status: failed.status }))).rejects.toMatchObject({
+      hint: expect.stringContaining("Keep this link ID"), residual: { linkId: failed.body.linkId },
+    });
+    expect(failed.body.recovery).toContain("ocx disconnect --expect-link " + failed.body.linkId);
+    expect(h.store.links).toEqual([]);
+    expect(h.config.apiKeys).toEqual([]);
+    expect(h.ssh.filter(each => each.step === "connect")).toHaveLength(1);
+    expect(() => h.journal()).toThrow();
+  });
+
+  test("a failed Home cleanup keeps the original enrollment failure in the full Child receipt", async () => {
+    const h = harness();
+    h.breakRevoke();
+    h.overrides.catalog = () => ({ code: 1, stdout: "", stderr: "" });
+    const failed = await h.enroll({ operationId: undefined });
+    expect(failed.status).toBe(500);
+    expect(code(failed)).toBe("compensation_failed");
+    expect(failed.body.error).toMatchObject({ hint: expect.stringContaining("child_relay_failed") });
+    // The live answer still carries the link-bound Child recovery.
+    expect(failed.body).toMatchObject({ linkId: expect.any(String), recovery: expect.stringContaining("ocx disconnect --expect-link " + String(failed.body.linkId)) });
+    expect(h.journal().operations).toEqual([expect.objectContaining({
+      state: "unknown", childResidual: true, error: { code: "child_relay_failed", status: 502 },
+    })]);
+  });
+
   test("a failure after the Child was enrolled is residual, with the Home's key and record undone", async () => {
     const h = harness();
     h.overrides.restart = () => ({ code: 1, stdout: "", stderr: "" });
     const applied = await h.enroll();
     expect({ status: applied.status, code: code(applied), outcome: applied.body.outcome, residual: applied.body.residual }).toEqual({ status: 502, code: "child_restart_failed", outcome: "residual", residual: true });
     expect(h.journal().operations[0]!.state).toBe("residual");
+    // A journalled attempt keeps its own entry; the plain-apply receipt is not written beside it.
+    expect(h.journal().operations).toHaveLength(1);
     expect(h.config.apiKeys).toEqual([]);
     expect(h.store.links).toEqual([]);
   });

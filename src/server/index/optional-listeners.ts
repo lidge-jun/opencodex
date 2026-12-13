@@ -8,6 +8,13 @@ import {
   createClaudeInterceptLifecycle,
   type ClaudeInterceptLifecycle,
 } from "./claude-intercept-lifecycle";
+import { ensureClaudeRemoteProxy } from "../../claude/intercept/runtime";
+import {
+  createClaudeRemoteTunnelSupervisor,
+  getClaudeRemoteTunnelSupervisor,
+  setClaudeRemoteTunnelSupervisor,
+  type ClaudeRemoteTunnelSupervisor,
+} from "../../claude/remote-tunnel";
 import {
   createLinkListenerLifecycle,
   linkListenerOwnsTarget,
@@ -99,6 +106,7 @@ const loadChildOpsHost: ChildOpsHostLoader = async () => {
 export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
   childOps: { load?: ChildOpsHostLoader } = {}): OptionalListenerSet<T> {
   const claudeIntercept: ClaudeInterceptLifecycle<T> = createClaudeInterceptLifecycle<T>();
+  let remoteTunnelSupervisor: ClaudeRemoteTunnelSupervisor | null = null;
   const linkListener: LinkListenerLifecycle<T> = createLinkListenerLifecycle<T>(linkDeps);
   const localControl = createLocalControlListener<T>();
   let activeConfig: OcxConfig | undefined;
@@ -235,6 +243,23 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
         maxRequestBodySize: ctx.maxRequestBodySize,
         dispatch: ctx.dispatch,
       });
+      // Reverse SSH tunnels for host-less remote Claude 1P hosts: reap orphans and sync once
+      // the local intercept pair binds so remote forwards target the actual bound proxy port.
+      const supervisorRemote = createClaudeRemoteTunnelSupervisor({ reapOrphansOnCreate: true });
+      remoteTunnelSupervisor = supervisorRemote;
+      setClaudeRemoteTunnelSupervisor(supervisorRemote);
+      void claudeIntercept.ensure().then(async outcome => {
+        if (outcome.ok && remoteTunnelSupervisor === supervisorRemote) {
+          if ((ctx.config.claudeCode?.remoteHosts ?? []).length > 0) {
+            const remoteProxyPort = await ensureClaudeRemoteProxy();
+            // Re-read after the await so a host removed meanwhile is not restarted.
+            const hosts = ctx.config.claudeCode?.remoteHosts ?? [];
+            if (remoteProxyPort !== null && remoteTunnelSupervisor === supervisorRemote) {
+              supervisorRemote.syncHosts(hosts, remoteProxyPort);
+            }
+          }
+        }
+      }).catch(() => { /* degraded optional integration */ });
       // Last, after every listener started: JEV advisory quota follows the live config while serving.
       stopJevQuotaActivation = startJevQuotaActivation(ctx.config);
     },
@@ -266,6 +291,12 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
         try { await supervisorStop(); } catch (error) { failure ??= error; }
       }
       try { await linkListener.stop(); } catch (error) { failure ??= error; }
+      if (remoteTunnelSupervisor) {
+        const currentRemote = remoteTunnelSupervisor;
+        remoteTunnelSupervisor = null;
+        if (getClaudeRemoteTunnelSupervisor() === currentRemote) setClaudeRemoteTunnelSupervisor(null);
+        try { await currentRemote.stop(); } catch (error) { failure ??= error; }
+      }
       try { await claudeIntercept.stop(); } catch (error) { failure ??= error; }
       unregisterSupervisorAdmission?.();
       unregisterSupervisorAdmission = undefined;

@@ -180,7 +180,7 @@ const wire = async (token = fixture.bearer, id = fixture.accountId) => {
     body: JSON.stringify({ model: "gpt-5.6-sol", input: "synthetic startup probe", stream: false }),
   }), config, { model: "", provider: "" });
   const text = await response.text();
-  return { status: response.status, hardLockError: text.includes("codexMainAccountHardLock") };
+  return { status: response.status, hardLockError: text.includes("OpenCodex paused the ChatGPT main account") };
 };
 
 try {

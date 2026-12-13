@@ -357,3 +357,21 @@ describe("Codex account auto-switch threshold", () => {
     }
   });
 });
+
+describe("main-account protection note", () => {
+  test("names the effective main-account pair next to the auto-switch threshold", () => {
+    const html = renderToStaticMarkup(
+      <LanguageProvider>
+        <AutoSwitchSetting threshold={80} draft="80" saving={false} loadError={false} feedback={null}
+          mainHardLockThresholds={{ short: 90, long: 95 }}
+          onDraftChange={() => {}} onEditingChange={() => {}} onCommit={async () => true}
+          onCancel={() => {}} onToggle={async () => true} onRetry={() => {}} />
+      </LanguageProvider>,
+    );
+    expect(html).toContain("The main account is also protected at 90% (5-hour) and 95% (weekly), unless a window is unlocked, Use remaining quota is on, or credits after the limit are allowed.");
+  });
+
+  test("stays silent when main-account protection is off", () => {
+    expect(renderSetting(80)).not.toContain("The main account is also protected");
+  });
+});

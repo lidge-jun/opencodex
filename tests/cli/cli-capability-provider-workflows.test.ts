@@ -95,6 +95,28 @@ describe("provider/model discovery follows existing handlers", () => {
     expect(calls).toEqual([expected]);
   });
 
+  test.each([{ models: [] }, { models: ["gpt-6-sol"] }])("provider daybreak-models reads only the confirmed roster ($models)", async ({ models }) => {
+    const row = capability("provider daybreak-models");
+    expect(row.mutates).toBe(false);
+    expect(row.routes).toEqual([{ method: "GET", path: "/api/providers/daybreak-models" }]);
+    const calls: Request[] = [];
+    expect(await handleProviderRuntimeCommand("daybreak-models", ["--json"], fake(calls, { models }))).toBe(0);
+    expect(calls).toEqual(row.routes);
+    expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toEqual({ models });
+  });
+
+  test("provider daybreak-models reports a malformed roster as an error without printing an empty result", async () => {
+    expect(await handleProviderRuntimeCommand("daybreak-models", [], fake([], {}))).not.toBe(0);
+    expect(errors.mock.calls.flat().join(" ")).toContain("Invalid Daybreak model roster response");
+    expect(output.mock.calls).toEqual([]);
+  });
+
+  test("provider daybreak-models prints one confirmed ID per line for terminal users", async () => {
+    const models = ["gpt-6.2-sol", "gpt-6-sol"];
+    expect(await handleProviderRuntimeCommand("daybreak-models", [], fake([], { models }))).toBe(0);
+    expect(output.mock.calls.map(([line]) => line)).toEqual(models);
+  });
+
   test.each([
     { key: "provider selected", handler: handleProviderRuntimeCommand },
     { key: "models selected", handler: handleModelsRuntimeCommand },

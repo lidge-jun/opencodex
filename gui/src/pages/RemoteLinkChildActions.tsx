@@ -44,6 +44,14 @@ const ACTIVE_KEY: Record<ChildOp, TKey> = {
 const OWNER_ACTION_KEYS: Record<string, TKey> = {
   "legacy-ocx": "remoteLink.child.ownerAction.legacy-ocx",
   "desktop-app-owned": "remoteLink.child.ownerAction.desktop-app-owned",
+  // #9395: a Desktop Child the Home cannot update; the app's own Check for Updates is the way.
+  "desktop-headless-unsupported": "remoteLink.child.ownerAction.desktop-app-owned",
+  "desktop-elevation-required": "remoteLink.child.ownerAction.desktop-app-owned",
+  "desktop-check-failed": "remoteLink.child.ownerAction.desktop-app-owned",
+  "desktop-swap-unsupported": "remoteLink.child.ownerAction.desktop-app-owned",
+  // Installed, but the running OpenCodex is still the old version or is not running.
+  "desktop-runtime-stale": "remoteLink.child.ownerAction.desktop-runtime-stale",
+  "desktop-runtime-not-running": "remoteLink.child.ownerAction.desktop-runtime-stale",
   goat: "remoteLink.child.ownerAction.goat",
   "launcher-node-missing": "remoteLink.child.ownerAction.launcher-node-missing",
   "launcher-bypassed": "remoteLink.child.ownerAction.launcher-bypassed",

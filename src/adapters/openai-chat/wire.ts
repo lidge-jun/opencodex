@@ -1,3 +1,4 @@
+import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
 import { agentRouterDefaultHeaders } from "../agentrouter";
 import { openaiChatCompletionsUrl } from "../openai-chat-url";
 import type { OcxProviderConfig } from "../../types";
@@ -6,14 +7,7 @@ import type { OcxProviderConfig } from "../../types";
 // Z.AI needs this because its OpenAI path rejects glm-5.2[1m] with 400 code 1211;
 // unflagged OpenAI-compatible providers and the Anthropic adapter keep ids verbatim.
 export function stripBracketedModelSuffix(modelId: string): string {
-  const suffixEnd = modelId.trimEnd().length;
-  if (suffixEnd === 0 || modelId[suffixEnd - 1] !== "]") return modelId;
-
-  let suffixStart = -1;
-  for (let i = suffixEnd - 2; i >= 0 && modelId[i] !== "]"; i--) {
-    if (modelId[i] === "[") suffixStart = i;
-  }
-  return suffixStart === -1 ? modelId : modelId.slice(0, suffixStart);
+  return modelIdWithoutBracketSuffix(modelId, modelId.trimEnd().length);
 }
 
 export function openAIChatTransport(provider: OcxProviderConfig): {

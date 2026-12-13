@@ -191,6 +191,7 @@ const CURSOR_OPUS_48_FAST_PRICING = "https://cursor.com/docs/models/claude-opus-
 const CURSOR_OPUS_5_FAST_PRICING = "https://cursor.com/docs/models/claude-opus-5";
 const CURSOR_OPUS_55_FAST_PRICING = "https://cursor.com/docs/models/claude-opus-5-5";
 
+const CURSOR_COMPOSER_25_PRICING = "https://cursor.com/docs/models (Composer 2.5 0.5 / 0.2 cache read / 2.5; Composer 2.5 (Fast) 3 / 0.5 / 15; no cache-write column)";
 const CURSOR_FAST_PRICE_MODELS = new Set(["claude-opus-4-8", "claude-opus-5", "claude-opus-5-5"]);
 const CURSOR_FAST_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const CURSOR_FAST_PRICE_SOURCES: Readonly<Record<string, string>> = {
@@ -371,23 +372,23 @@ const DEVIN_PRICING = "https://docs.devin.ai/desktop/models (official modelCostD
 const DEVIN_FABLE_52_SOURCE = "https://docs.devin.ai/desktop/models (Claude Fable 5.2 listed at 8 / 40, cache read 0.20, cache write 10, 2026-11-10; uid claude-fable-5-2-<effort>, seed collapses to the base)";
 const DEVIN_SWE2_NOTE = "list rate; $0 self-serve through 2026-10-08 and 75%-off enterprise through 2026-12-31 are time-boxed promos, not baked in";
 
-const GPT62_PRICING = [
-  { modelId: "gpt-6.2-sol", cost4: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
-  { modelId: "gpt-6.2-astra", cost4: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 } },
+const GPT62_63_PRICING = [
+  { modelId: "gpt-6.2-sol", cost4: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }, verifiedAt: "2026-11-18" },
+  { modelId: "gpt-6.2-astra", cost4: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }, verifiedAt: "2026-11-18" },
+  { modelId: "gpt-6.3-astra", cost4: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }, verifiedAt: "2026-12-12" },
 ];
-const GPT62_VERIFIED_AT = "2026-11-18";
 
 export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
-  ...GPT62_PRICING.flatMap(({ modelId, cost4 }): ExpectedPriceOverlay[] => {
+  ...GPT62_63_PRICING.flatMap(({ modelId, cost4, verifiedAt }): ExpectedPriceOverlay[] => {
     const source = `https://developers.openai.com/api/docs/models/${modelId}`;
     return [
-      { provider: "openai-apikey", modelId, cost4, source, verifiedAt: GPT62_VERIFIED_AT, status: "verified" },
-      { provider: "openai", modelId, cost4, source: `API-reference comparison estimate: ${source}`, verifiedAt: GPT62_VERIFIED_AT, status: "verified-derived" },
-      { provider: "openrouter", modelId: `openai/${modelId}`, cost4, source: "https://openrouter.ai/api/v1/models", verifiedAt: GPT62_VERIFIED_AT, status: "verified" },
-      // 261118 preemptive: Devin uid follows gpt-6-1-sol; API-reference estimate, not billing.
+      { provider: "openai-apikey", modelId, cost4, source, verifiedAt, status: "verified" },
+      { provider: "openai", modelId, cost4, source: `API-reference comparison estimate: ${source}`, verifiedAt, status: "verified-derived" },
+      { provider: "openrouter", modelId: `openai/${modelId}`, cost4, source: "https://openrouter.ai/api/v1/models", verifiedAt, status: "verified" },
+      // Preemptive: Devin uid follows gpt-6-1-sol; API-reference estimate, not billing.
       ...(["devin-cli", "devin"] as const).map((provider): ExpectedPriceOverlay => ({
         provider, modelId: modelId.replaceAll(".", "-"), cost4,
-        source: `derived: OpenAI API list price ${source}; Devin uid mirrors gpt-6-1-sol`, verifiedAt: GPT62_VERIFIED_AT, status: "verified-derived",
+        source: `derived: OpenAI API list price ${source}; Devin uid mirrors gpt-6-1-sol`, verifiedAt, status: "verified-derived",
       })),
     ];
   }),
@@ -609,6 +610,14 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   // Morph Ultra — subscription-billed, so the vendor list price is an estimate only.
   { provider: "morph", modelId: "morph-kimik31", cost4: MORPH_KIMI_K31, source: MORPH_ULTRA_PRICING, verifiedAt: "2026-11-13", status: "verified-derived" },
   { provider: "morph", modelId: "morph-dsv41flash-1017", cost4: MORPH_DSV41_FLASH, source: MORPH_ULTRA_PRICING, verifiedAt: "2026-11-13", status: "verified-derived" },
+  // Cursor Composer 2.5: Fast is its own wire id with its own published row, not a multiplier.
+  // No cache-write price is listed, so cache writes bill as fresh input.
+  { provider: "cursor", modelId: "composer-2.5", cost4: { input: 0.5, output: 2.5, cacheRead: 0.2, cacheWrite: 0.5 }, source: CURSOR_COMPOSER_25_PRICING, verifiedAt: "2026-11-13", status: "verified" },
+  { provider: "cursor", modelId: "composer-2.5-fast", cost4: { input: 3, output: 15, cacheRead: 0.5, cacheWrite: 3 }, source: CURSOR_COMPOSER_25_PRICING, verifiedAt: "2026-11-13", status: "verified" },
+  // Workbuddy China channel: `kimi-k3-1` is Kimi K3.1, which Moonshot sells only as K3.1 Pro
+  // (plus a separately named highspeed variant). Moonshot list price, no relay multiplier.
+  // codex-auto-review stays unpriced: OpenAI publishes no rate and no billed-as model for it.
+  { provider: "workbuddy", modelId: "cn:kimi-k3-1", cost4: KIMI_K31_PRO, source: `Moonshot list price applied to the Workbuddy China channel; ${KIMI_K31_PRICING} (re-read 2026-11-13)`, verifiedAt: "2026-11-13", status: "verified-derived" },
   // Neuralwatt — energy-billed, so the published token list price is an estimate only.
   ...NEURALWATT_LIST_PRICES.map(([modelId, input, output, cacheRead]): ExpectedPriceOverlay => ({
     provider: "neuralwatt", modelId, cost4: { input, output, cacheRead, cacheWrite: 0 },
@@ -807,9 +816,9 @@ const ANTHROPIC_FAST_PRICING = "https://platform.claude.com/docs/en/about-claude
  * because they reuse its model slug. Multipliers apply uniformly after cache discounts.
  */
 export const PRIORITY_PRICING_RULES: readonly PriorityPricingRule[] = [
-  ...GPT62_PRICING.flatMap(({ modelId }) => ["openai", "openai-apikey"].map((provider): PriorityPricingRule => ({
+  ...GPT62_63_PRICING.flatMap(({ modelId, verifiedAt }) => ["openai", "openai-apikey"].map((provider): PriorityPricingRule => ({
     provider, modelId, multiplier: 2,
-    source: "https://developers.openai.com/api/docs/pricing", verifiedAt: GPT62_VERIFIED_AT,
+    source: "https://developers.openai.com/api/docs/pricing", verifiedAt,
   }))),
   ...["openai", "openai-apikey"].flatMap(provider =>
     Object.entries(PRIORITY_MULTIPLIERS)
@@ -972,16 +981,16 @@ const OPENAI_CONTEXT_MODELS = [
 ];
 
 export const CONTEXT_TIERS: readonly ContextTier[] = [
-  ...GPT62_PRICING.flatMap(({ modelId }): ContextTier[] => [
+  ...GPT62_63_PRICING.flatMap(({ modelId, verifiedAt }): ContextTier[] => [
     ...["openai", "openai-apikey"].map((provider): ContextTier => ({
       provider, modelId, thresholdInputTokens: 272_000, inclusive: false,
       multiplier: OPENAI_LONG_CONTEXT, confirmedPriorityRelation: "stack",
-      source: `https://developers.openai.com/api/docs/models/${modelId}`, verifiedAt: GPT62_VERIFIED_AT,
+      source: `https://developers.openai.com/api/docs/models/${modelId}`, verifiedAt,
     })),
     {
       provider: "openrouter", modelId: `openai/${modelId}`, thresholdInputTokens: 272_000, inclusive: true,
       multiplier: OPENAI_LONG_CONTEXT,
-      source: "https://openrouter.ai/api/v1/models", verifiedAt: GPT62_VERIFIED_AT,
+      source: "https://openrouter.ai/api/v1/models", verifiedAt,
     },
   ]),
   // Reference bands on preemptive/subscription surfaces follow their reference price, not billing.

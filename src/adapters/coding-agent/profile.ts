@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
 /**
@@ -79,9 +79,17 @@ export function clearCodingAgentBinaryCache(): void {
  * holds a native build of the same name. Only inside the winning directory does a same-stem `.exe`
  * beat the `.cmd` beside it.
  */
+function isExistingFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function whichFromPath(candidate: string, deps: PathLookupDeps = {}): string | undefined {
   const platform = deps.platform ?? process.platform;
-  const exists = deps.exists ?? existsSync;
+  const exists = deps.exists ?? (platform === "win32" ? existsSync : isExistingFile);
   const pathApi = platform === "win32" ? win32 : posix;
   const pathVar = (deps.env ?? process.env).PATH ?? "";
   if (!pathVar) return undefined;

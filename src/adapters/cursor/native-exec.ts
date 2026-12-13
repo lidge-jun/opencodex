@@ -738,7 +738,14 @@ export async function handleCursorNativeExec(execMsg: ExecServerMessage, deps: C
   if (execCase === "grepArgs") return [grepExec(execMsg)];
   if (execCase === "shellArgs") return [shellExec(execMsg, deps.nativeExecRedirectHint)];
   if (execCase === "shellStreamArgs") return shellStreamExec(execMsg, deps.foregroundShellOwner, deps.signal, deps.nativeExecRedirectHint);
-  if (execCase === "backgroundShellSpawnArgs") return [backgroundShellSpawnExec(execMsg, deps.sessionId ?? "")];
+  if (execCase === "backgroundShellSpawnArgs") {
+    // The transport closes this owner before sweeping existing background children.
+    // A spawn frame drained afterward must not create a child outside that cleanup.
+    if (deps.foregroundShellOwner?.isClosed || deps.signal?.aborted) {
+      return [rejectBackgroundShellSpawnExecForPolicy(execMsg, "Cursor background shell cancelled.")];
+    }
+    return [backgroundShellSpawnExec(execMsg, deps.sessionId ?? "")];
+  }
   if (execCase === "writeShellStdinArgs") return [writeShellStdinExec(execMsg, deps.sessionId ?? "")];
   if (execCase === "fetchArgs") return [await fetchExec(execMsg, deps)];
   if (execCase === "mcpArgs" && execMsg.message.value.providerIdentifier === OCX_RESPONSES_TOOL_PROVIDER) {

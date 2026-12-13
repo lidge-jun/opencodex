@@ -81,6 +81,26 @@ describe("OpenGateway input normalization", () => {
     expect(input[3]).toMatchObject({ call_id: "b", output: "done" });
   });
 
+  for (const type of ["shell_call", "computer_call", "apply_patch_call"]) {
+    test(`image messages wait for ${type} history but not the next user turn`, () => {
+      const before = { type: "function_call", call_id: "a", name: "fixture", arguments: "{}" };
+      const nextUser = { type: "message", role: "user", content: [{ type: "input_text", text: "next turn" }] };
+      const call = { type, call_id: "b" };
+      const result = { type: `${type}_output`, call_id: "b", output: "inert" };
+      expect(project([
+        before,
+        { type: "function_call_output", call_id: "a", output: [image("AAA")] },
+        call, result, nextUser,
+      ])).toEqual([
+        before,
+        { type: "function_call_output", call_id: "a", output: "[tool output for a]" },
+        call, result,
+        { type: "message", role: "user", content: [{ type: "input_text", text: "[tool output for a]" }, image("AAA", "high")] },
+        nextUser,
+      ]);
+    });
+  }
+
   test("unsupported or malformed result parts are refused explicitly", () => {
     for (const output of [
       [{ type: "refusal", refusal: "no" }],

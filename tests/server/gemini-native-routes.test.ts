@@ -134,6 +134,16 @@ const post = (base: URL, path: string, headers: Record<string, string> = key) =>
 const get = (base: URL, path: string, headers: Record<string, string> = key) =>
   originalFetch(new URL(path, base), { headers });
 
+test("native Gemini refuses a denied rewritten wire model before dispatch", async () => {
+  const cfg = config(true);
+  cfg.deniedModels = [`${PROVIDER}/${WIRE_MODEL}`];
+  await withServer(cfg, async base => {
+    const response = await post(base, generation());
+    expect(response.status).toBe(403);
+    expect(seen).toHaveLength(0);
+  });
+});
+
 test("opted-in Gemini routes preserve native JSON and replace every ingress credential", async () => {
   await withServer(config(true), async base => {
     const response = await post(base, generation() + `?key=${GOOGLE_KEY}`, {});

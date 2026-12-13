@@ -317,14 +317,14 @@ describe("hasExplicitWireToolCatalog", () => {
 describe("collectDeclaredNamelessClientCallTypes", () => {
   test("maps supported nameless declarations to their client response call types", () => {
     const callTypes = collectDeclaredNamelessClientCallTypes({
-      tools: [{ type: "local_shell" }, { type: "tool_search" }, { type: "web_search" }],
+      tools: [{ type: "local_shell" }, { type: "shell" }, { type: "tool_search" }, { type: "web_search" }],
       input: [{
         type: "additional_tools",
         tools: [{ type: "computer_use_preview" }, { type: "function", name: "exec" }],
       }],
     });
 
-    expect([...callTypes].sort()).toEqual(["computer_call", "local_shell_call", "tool_search_call"]);
+    expect([...callTypes].sort()).toEqual(["computer_call", "local_shell_call", "shell_call", "tool_search_call"]);
   });
 });
 
@@ -707,18 +707,14 @@ describe("undeclared tool call guard", () => {
   });
 
   test("relays a declared nameless client call and rejects an undeclared one", async () => {
-    const upstream = sse("response.output_item.added", {
-      output_index: 0,
-      item: {
-        type: "local_shell_call",
-        id: "sh_1",
-        call_id: "call_1",
-        action: { type: "exec", command: ["echo", "ok"] },
-      },
-    });
-
-    expect(await relay(upstream, [], ["local_shell_call"])).toBe(upstream);
-    expect(await relay(upstream, [])).toContain(UNDECLARED_TOOL_CALL_ERROR_CODE);
+    for (const type of ["local_shell_call", "shell_call"]) {
+      const upstream = sse("response.output_item.added", {
+        output_index: 0,
+        item: { type, id: "sh_1", call_id: "call_1" },
+      });
+      expect(await relay(upstream, [], [type])).toBe(upstream);
+      expect(await relay(upstream, [])).toContain(UNDECLARED_TOOL_CALL_ERROR_CODE);
+    }
   });
 
   test("does not classify a server-executed tool search as a client call", async () => {

@@ -68,6 +68,7 @@ import {
 } from "../codex/legacy-config-keys";
 import { collectStartupHealth, formatStartupRoutingDetail, startupHealthSummary } from "../codex/autostart-health";
 import { collectDesktopSystemProxy, formatDesktopSystemProxyLines } from "../claude/desktop-system-proxy";
+import { collectClaudeFirstPartyDoctorReport, renderClaudeFirstPartyDoctorLines } from "./claude-first-party-doctor";
 import {
   displayCodexRuntimePath,
   effortClampAppliesToRuntime,
@@ -1637,6 +1638,11 @@ export async function runDoctor(args: string[] = []): Promise<void> {
     for (const line of desktopSystemProxyLines) console.log(line);
   }
 
+  console.log("\nClaude Desktop / CLI 1P & SSH Remote");
+  const claudeFirstPartyReport = await collectClaudeFirstPartyDoctorReport(doctorConfig);
+  for (const line of renderClaudeFirstPartyDoctorLines(claudeFirstPartyReport)) console.log(line);
+  if (claudeFirstPartyReport.settings.level === "fail") recordDoctorFailure();
+
   const providerApiKeys = collectProviderApiKeyDiagnostics(doctorConfig.providers);
   console.log("\nProvider API keys (value hidden)");
   if (providerApiKeys.length === 0) {
@@ -1926,6 +1932,7 @@ export async function runDoctor(args: string[] = []): Promise<void> {
   if (dual.interopCodexOnPath) {
     hints.push("The `codex` found on PATH is the Windows launcher reached through WSL interop; ocx will not shim it (a WSL shim breaks Windows invocations). Install codex inside WSL (npm i -g @openai/codex) or run 'ocx ensure' from Windows.");
   }
+  for (const h of claudeFirstPartyReport.hints) hints.push(h);
   if (hints.length > 0) {
     console.log("\nHints");
     for (const h of hints) console.log(`  - ${h}`);

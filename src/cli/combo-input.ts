@@ -1,4 +1,4 @@
-import { JEV_MAX_CANDIDATE_FIELD_CHARS } from "../combos/types";
+import { isComboSpeedTiers, JEV_MAX_CANDIDATE_FIELD_CHARS } from "../combos/types";
 import { isCodexReasoningEffort } from "../reasoning-effort";
 import { readJsonInput } from "./json-input";
 import { CliUsageError, takeOptionWithSyntax, type RuntimeApiDeps } from "./runtime-api";
@@ -7,13 +7,14 @@ type ComboInput = {
   targets?: Array<Record<string, unknown>>;
   imageInput?: "auto" | "disabled";
   reasoningEffortMode?: "strict" | "adaptive";
+  contextWindowPolicy?: "min" | "max";
   jevEffortMode?: "decide" | "client";
   nativeAlias?: boolean;
   allowMeteredTargets?: boolean;
   quotaOnlyFallback?: boolean;
   preserveFallbackModel?: boolean;
 };
-const TARGET_KEYS = new Set(["provider", "model", "weight", "reasoningEfforts", "modelProfile", "lastResort", "metered"]);
+const TARGET_KEYS = new Set(["provider", "model", "weight", "reasoningEfforts", "speedTiers", "modelProfile", "lastResort", "metered"]);
 
 export function parseComboTargets(value: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(value) || value.length === 0) throw new CliUsageError("Targets input must be a nonempty array");
@@ -36,6 +37,9 @@ export function parseComboTargets(value: unknown): Array<Record<string, unknown>
       || target.reasoningEfforts.some((effort: unknown) => typeof effort !== "string" || !isCodexReasoningEffort(effort))
       || new Set(target.reasoningEfforts).size !== target.reasoningEfforts.length)) {
       throw new CliUsageError("Target reasoningEfforts must contain unique low, medium, high, xhigh, max or ultra values");
+    }
+    if (Object.hasOwn(target, "speedTiers") && !isComboSpeedTiers(target.speedTiers)) {
+      throw new CliUsageError("Target speedTiers must be an array containing only unique fast or ultrafast values");
     }
     if (Object.hasOwn(target, "modelProfile") && (typeof target.modelProfile !== "string"
       || !target.modelProfile.trim() || target.modelProfile.length > JEV_MAX_CANDIDATE_FIELD_CHARS
@@ -83,6 +87,7 @@ export async function prepareComboInput(args: string[], deps: RuntimeApiDeps = {
   const file = takeOptionWithSyntax(args, "--targets-file")?.value;
   const image = takeOptionWithSyntax(args, "--image-input")?.value;
   const reasoning = takeOptionWithSyntax(args, "--reasoning-effort-mode")?.value;
+  const contextWindowPolicyRaw = takeOptionWithSyntax(args, "--context-window-policy")?.value;
   const jevEffort = takeOptionWithSyntax(args, "--jev-effort-mode")?.value;
   const nativeAlias = takeNativeAlias(args);
   const metered = takeOnOff(args, "--allow-metered-targets");
@@ -97,6 +102,15 @@ export async function prepareComboInput(args: string[], deps: RuntimeApiDeps = {
   if (reasoning !== undefined && reasoning !== "strict" && reasoning !== "adaptive") {
     throw new CliUsageError("--reasoning-effort-mode must be strict or adaptive");
   }
+  if (contextWindowPolicyRaw !== undefined
+    && contextWindowPolicyRaw !== "min"
+    && contextWindowPolicyRaw !== "max"
+    && contextWindowPolicyRaw !== "-") {
+    throw new CliUsageError("--context-window-policy must be min, max, or -");
+  }
+  const contextWindowPolicy = contextWindowPolicyRaw === undefined
+    ? undefined
+    : contextWindowPolicyRaw === "-" ? "min" : contextWindowPolicyRaw;
   if (jevEffort !== undefined && jevEffort !== "decide" && jevEffort !== "client") {
     throw new CliUsageError("--jev-effort-mode must be decide or client");
   }
@@ -104,6 +118,7 @@ export async function prepareComboInput(args: string[], deps: RuntimeApiDeps = {
     ...(file === undefined ? {} : { targets: parseComboTargets(await readJsonInput(file, deps)) }),
     ...(image === undefined ? {} : { imageInput: image }),
     ...(reasoning === undefined ? {} : { reasoningEffortMode: reasoning }),
+    ...(contextWindowPolicy === undefined ? {} : { contextWindowPolicy }),
     ...(jevEffort === undefined ? {} : { jevEffortMode: jevEffort }),
     ...(nativeAlias === undefined ? {} : { nativeAlias }),
     ...(metered === undefined ? {} : { allowMeteredTargets: metered }),

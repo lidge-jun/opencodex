@@ -1,3 +1,4 @@
+import { projectUsageApps } from "../usage/app-breakdown";
 import type { OcxConfig } from "../types";
 import { MAX_HUB_USAGE_BYTES, parseHubUsage } from "../remote/hub-usage";
 import { parseRange, parseUsageSurface, USAGE_RANGES, USAGE_SURFACES } from "../usage/summary";
@@ -23,12 +24,12 @@ export async function handleHubUsage(req: Request, config: OcxConfig, policy: Re
     const current = resolveDataPlaneAdmissionSecret(token, config, "dedicated", options);
     return current?.kind === "configured" && current.keyId === keyId;
   };
-  return withCors(await serveKeyScopedHubUsage(new URL(req.url).searchParams, keyId, stillAdmitted), req, policy);
+  return withCors(await serveKeyScopedHubUsage(new URL(req.url).searchParams, keyId, stillAdmitted, req.headers.get("accept")), req, policy);
 }
 
 /** Shared projection for authorized Hub clients, with a post-read enrollment check. */
 export async function serveKeyScopedHubUsage(
-  query: URLSearchParams, keyId: string, stillAdmitted: () => boolean,
+  query: URLSearchParams, keyId: string, stillAdmitted: () => boolean, usageAccept: string | null = null,
 ): Promise<Response> {
   const reply = (body: unknown, status = 200) => Response.json(body, {
     status, headers: { "cache-control": "no-store" },
@@ -61,7 +62,7 @@ export async function serveKeyScopedHubUsage(
       return error("hub_usage_unauthorized", "The client key changed during the read", 401);
     }
     const summary = aggregate.accumulator.summarize(parseRange(rangeInput), Date.now(), parseUsageSurface(surfaceInput));
-    const body = parseHubUsage({ ...summary, schemaVersion: 1, source: "hub", scope: "client",
+    const body = parseHubUsage({ ...projectUsageApps(summary, usageAccept), schemaVersion: 1, source: "hub", scope: "client",
       ...(client !== null ? { sourceFilter: { client, scope: "authenticated-key" } } : {}),
       ...(aggregate.usageIncomplete ? { usageIncomplete: true, usageIncompleteReason: "oversized_rows" } : {}),
     });

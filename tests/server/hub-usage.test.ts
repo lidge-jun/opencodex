@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getDefaultConfig, saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
+import { fetchHubUsage } from "../../src/client/hub-client";
+import { USAGE_APP_ACCEPT } from "../../src/usage/app-breakdown";
 import { handleHubUsage } from "../../src/server/hub-usage";
 import { parseHubUsage } from "../../src/remote/hub-usage";
 import * as aggregates from "../../src/server/management/usage-aggregate-cache";
@@ -71,6 +73,49 @@ test("loopback hub reads only the explicitly authenticated key and strips accoun
     expect(body.filter).not.toHaveProperty("apiKeyId");
     expect(response.headers.get("cache-control")).toBe("no-store");
   }
+});
+
+test("older clients keep their usage totals when another app is added to the roster", async () => {
+  appendFileSync(join(home, "usage.jsonl"), JSON.stringify({
+    timestamp: Date.now(), requestId: "new-client", provider: "fixture", model: "model-0",
+    apiKeyId: "client-0", admissionKind: "configured", client: "hermes",
+    status: 200, durationMs: 1, usageStatus: "reported", usage: { inputTokens: 2, outputTokens: 1 },
+  }) + "\n");
+  server = startServer(0);
+  const legacyRequest = await fetch(new URL("/v1/usage?range=all", server.url), {
+    headers: { "x-opencodex-api-key": KEYS[0]! },
+  });
+  expect(legacyRequest.status).toBe(200);
+  const legacy = await legacyRequest.json();
+  expect(legacy).toMatchObject({ schemaVersion: 1, summary: { requests: 2, totalTokens: 6 } });
+  expect(legacy).not.toHaveProperty("apps");
+
+  const upgraded = await fetchHubUsage(server.url.href, KEYS[0]!, new URLSearchParams("range=all"));
+  expect(upgraded.summary).toEqual(legacy.summary);
+  expect(upgraded.apps).toContainEqual(expect.objectContaining({ client: "hermes", requests: 1 }));
+  expect(upgraded.models).toEqual(legacy.models);
+
+  for (const accept of [
+    USAGE_APP_ACCEPT + "; charset=utf-8",
+    USAGE_APP_ACCEPT.replace("; ", '; profile="a;b"; '),
+    `${USAGE_APP_ACCEPT}, text/plain`,
+    `text/plain; profile="a,b", ${USAGE_APP_ACCEPT}`,
+  ]) {
+    const response = await fetch(new URL("/v1/usage?range=all", server.url), {
+      headers: { "x-opencodex-api-key": KEYS[0]!, accept },
+    });
+    expect((await response.json()).apps).toEqual(upgraded.apps);
+  }
+
+  const siblingRoster = await fetch(new URL("/v1/usage?range=all", server.url), {
+    headers: { "x-opencodex-api-key": KEYS[0]!, accept: `application/json; profile="a, application/json; ${USAGE_APP_ACCEPT.split("; ")[1]}"; ocx-apps=other-new-app` },
+  });
+  expect(await siblingRoster.json()).not.toHaveProperty("apps");
+
+  const unaffected = await fetch(new URL("/v1/usage?range=all", server.url), {
+    headers: { "x-opencodex-api-key": KEYS[1]!, accept: USAGE_APP_ACCEPT },
+  });
+  expect(await unaffected.json()).toMatchObject({ apps: [{ client: "unclassified", requests: 1 }] });
 });
 
 test("absent, environment, admin and unknown credentials cannot obtain usage on loopback", async () => {

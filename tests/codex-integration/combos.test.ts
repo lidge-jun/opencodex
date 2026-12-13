@@ -1780,6 +1780,7 @@ describe("persisted combo config parity", () => {
         { id: "free", combo: { targets: [{ provider: "missing", model: "m1" }] } },
         { id: "free", combo: { targets: [{ provider: "a", model: " " }] } },
         { id: "free", combo: { targets: [{ provider: "a", model: "m1", weight: 1.5 }] } },
+        { id: "free", combo: { targets: [{ provider: "a", model: "m1", speedTiers: ["ultrafast", "ultrafast"] }] } },
         { id: "free", combo: { targets: [{ provider: " a ", model: " m1 " }, { provider: "a", model: "m1" }] } },
         { id: "free", combo: VALID_COMBO, providers: { combo: providers.a! } },
         { id: "a", combo: VALID_COMBO },

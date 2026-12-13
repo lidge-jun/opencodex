@@ -1,7 +1,10 @@
+import { redactSecretString } from "../lib/redact";
+export const OPENVIKING_USAGE_CLIENTS = ["openviking-vlm", "openviking-planner", "vikingbot"] as const;
+
 /** A bounded, observational client label. Header values themselves are never returned. */
 export const USAGE_CLIENTS = [
   "codex_cli", "codex_desktop", "codex_ide", "claude_code", "claude_desktop",
-  "grok", "opencode", "aside", "other", "unknown",
+  "grok", "opencode", "hermes", "aside", "antigravity", "agy", ...OPENVIKING_USAGE_CLIENTS, "other", "unknown",
 ] as const;
 
 export type UsageClient = (typeof USAGE_CLIENTS)[number];
@@ -29,15 +32,74 @@ export function classifyUsageClient(headers: Headers): UsageClient {
   else if (originator === "Codex Desktop" || originator === "codex_desktop") originClient = "codex_desktop";
   else if (originator === "codex_vscode") originClient = "codex_ide";
   else if (originator === "opencode") originClient = "opencode";
+  else if (originator === "hermes") originClient = "hermes";
+  else originClient = OPENVIKING_USAGE_CLIENTS.find(client => client === originator);
 
   const claudeEntrypoint = /^claude-cli\/[A-Za-z0-9][A-Za-z0-9._+-]* \(external, ([A-Za-z0-9._-]+)(?:, [^,()]+)*\)$/i.exec(userAgent)?.[1]?.toLowerCase();
   let agentClient: UsageClient | undefined;
   if (claudeEntrypoint === "cli" || claudeEntrypoint === "sdk-cli") agentClient = "claude_code";
   else if (claudeEntrypoint === "claude-desktop" || claudeEntrypoint === "claude-desktop-3p" || claudeEntrypoint === "local-agent") agentClient = "claude_desktop";
   else if (/^claude-code\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "claude_code";
+  else if (/^HermesAgent\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "hermes";
   else if (/^opencode\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "opencode";
   else if (/^codex_cli_rs\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "codex_cli";
+  // Antigravity desktop sends `antigravity/hub/<ver> (...)`; the agy CLI talks through Google's GenAI SDK
+  // with no originator. The SDK prefix alone is generic, so a caller with its own originator keeps its name.
+  else if (/^antigravity\/(?:hub\/)?[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "antigravity";
+  else if ((!originator || originClient) && /^google-genai-sdk\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "agy";
   if (originClient && agentClient && originClient !== agentClient
     && !(originClient.startsWith("codex_") && agentClient.startsWith("codex_"))) return "unknown";
   return originClient ?? agentClient ?? "unknown";
+}
+
+const CLIENT_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
+/** An unbroken letters-and-digits run this long, with at least one of each, reads as a key, not a word. */
+const KEY_LIKE_RUN_RE = /(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{16,}/;
+/** Google API keys (`AIza` + 35 chars) can carry `-`/`_` separators that split alphanumeric runs below 16 chars. */
+const GOOGLE_API_KEY_RE = /aiza[a-z0-9_-]{35}/i;
+
+/**
+ * A product name is a short word chain such as `curl`, `python-requests` or `multica-agent-sdk`.
+ * A token the shared secret redactor would mask (`sk-…`, `ghp_…`), a Google API-key shape, or one
+ * carrying a long mixed letters-and-digits run, is credential-shaped: a caller can put a key in
+ * `originator`, and the name is persisted in request logs and usage rows, so such a token is never a name.
+ */
+function isProductName(token: string): boolean {
+  return CLIENT_NAME_RE.test(token)
+    && !KEY_LIKE_RUN_RE.test(token)
+    && !GOOGLE_API_KEY_RE.test(token)
+    && redactSecretString(token) === token;
+}
+
+/**
+ * A bounded product name for a client the closed roster does not recognize, so the usage report
+ * can say "curl" or "multica-agent-sdk" instead of "unknown". Only the first product token of the
+ * originator or User-Agent is kept, lowercased and without its version; anything that does not
+ * fit the pattern is dropped rather than truncated.
+ */
+export function usageClientName(headers: Headers): string | undefined {
+  const originator = (headers.get("originator") ?? "").trim();
+  const userAgent = (headers.get("user-agent") ?? "").trim();
+  if (originator.length > MAX_HEADER_LENGTH || userAgent.length > MAX_HEADER_LENGTH) return undefined;
+  const claudeEntrypoint = /^claude-cli\/\S+ \(external, ([A-Za-z0-9._-]+)/i.exec(userAgent)?.[1]?.toLowerCase();
+  const token = claudeEntrypoint === "sdk-ts" || claudeEntrypoint === "sdk-py" ? "claude-agent-sdk"
+    : claudeEntrypoint ? `claude-cli-${claudeEntrypoint}`
+    : (originator || userAgent).split(/[\s/;(]/, 1)[0]!.toLowerCase();
+  return isProductName(token) ? token : undefined;
+}
+
+export function normalizeUsageClientName(value: unknown): string | undefined {
+  return typeof value === "string" && isProductName(value) ? value : undefined;
+}
+
+/** Request-log fields for the caller: the closed label, plus a name only when the label is unknown. */
+export function usageClientLogContext(headers: Headers): { client: UsageClient; clientName?: string } {
+  const client = classifyUsageClient(headers);
+  const clientName = client === "unknown" ? usageClientName(headers) : undefined;
+  return clientName ? { client, clientName } : { client };
+}
+
+export function clientNameField(value: unknown): { clientName?: string } {
+  const clientName = normalizeUsageClientName(value);
+  return clientName ? { clientName } : {};
 }

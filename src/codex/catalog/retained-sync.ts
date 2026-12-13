@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { initializeConfigOwnership } from "../../lib/config-ownership";
 import { getConfigDir, loadConfig, ultraFastTierEnabled, websocketsEnabled, withConfigMutationLockSync } from "../../config";
-import { resolveMultiAgentMode } from "../../config/multi-agent-surface";
+import { resolveMultiAgentMode, resolveMultiAgentModeByModel } from "../../config/multi-agent-surface";
 import { resolveRoutedCatalogDefaults } from "../../config/schema/routed-catalog-defaults";
 import { shouldSyncCodexOnStart } from "../desired-state";
 import { legacyCustomModelCatalogSlugs } from "../custom-model-catalog-migration";
@@ -59,7 +59,7 @@ import {
   upstreamNativeEntry,
 } from "./metadata";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
-import { bundledCatalogCacheState, bundledCodexCatalogSnapshot, loadBundledCodexCatalogAsync } from "./bundled";
+import { bundledCatalogCacheState, bundledCatalogObservationSnapshot, bundledCodexCatalogSnapshot, loadBundledCodexCatalogAsync } from "./bundled";
 import { isMultiAgentV2Enabled } from "../features";
 import { clampCatalogModelsToCodexSupport } from "./effort";
 import { suppressedSyntheticMaxCatalogSlugs } from "./model-hints";
@@ -514,6 +514,7 @@ function writeRetainedCatalogSync({
       disabledNativeAccountSlugs: new Set([...disabledNativeSlugs(config)].filter(slug => suppressedBareNativeSlugs.has(slug))),
       multiAgentV2Enabled,
       keepNativeChatGptOnV1: config.keepNativeChatGptOnV1 === true,
+      multiAgentModeByModel: resolveMultiAgentModeByModel(config),
       openaiContextCap,
       accountNativeSlugs,
       accountNativeSlugsBySelector,
@@ -542,6 +543,7 @@ function writeRetainedCatalogSync({
     multiAgentMode,
     multiAgentV2Enabled,
     keepNativeChatGptOnV1: config.keepNativeChatGptOnV1 === true,
+    multiAgentModeByModel: resolveMultiAgentModeByModel(config),
     exactComboSlugs,
     comboDescriptions: comboCatalogDescriptions(config),
     hasPhysicalComboProvider,
@@ -559,7 +561,7 @@ function writeRetainedCatalogSync({
     },
   });
   applyNativeRosterMetadata(catalog.models, modelEntitlements, accountTargets, openaiContextCap, catalogModelsForMerge);
-  clampCatalogModelsToCodexSupport(catalog.models, { observedCatalog: bundledCodexCatalogSnapshot() });
+  clampCatalogModelsToCodexSupport(catalog.models, bundledCatalogObservationSnapshot());
   finalizeAutoReviewModelOverride(catalog.models, catalogModelsForMerge, config);
   advanceNativeInheritanceTemplate(catalog, catalog.models, shouldUpgradeToUpstreamEntry);
   // Last mutation before serialization; see `enforceCatalogSlugUniqueness` for why the ordering

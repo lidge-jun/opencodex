@@ -147,6 +147,15 @@ function boundedLineageComponent(value: string | null): string | undefined {
   return normalized;
 }
 
+/** Bounded identifiers declared on this request, before consulting any recorded lineage. */
+export function codexConversationHeaders(headers: Headers) {
+  return {
+    threadId: boundedLineageComponent(headers.get("thread-id")),
+    sessionId: boundedLineageComponent(headers.get("session-id")),
+    parentThreadId: boundedLineageComponent(headers.get("x-codex-parent-thread-id")),
+  };
+}
+
 /**
  * The single derivation behind both the pool affinity key and lineage records. Keeping it here,
  * rather than duplicated at the call site, is what guarantees a record's `conversationKey` is
@@ -245,9 +254,7 @@ export function codexConversationIdentity(
   headers: Headers,
   now = Date.now(),
 ): CodexConversationIdentity | undefined {
-  const threadId = boundedLineageComponent(headers.get("thread-id"));
-  const sessionId = boundedLineageComponent(headers.get("session-id"));
-  const parentThreadId = boundedLineageComponent(headers.get("x-codex-parent-thread-id"));
+  const { threadId, sessionId, parentThreadId } = codexConversationHeaders(headers);
 
   if (threadId === undefined) {
     if (parentThreadId === undefined) return undefined;

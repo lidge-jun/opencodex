@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { antigravityCliUserAgent } from "../../src/adapters/client-fingerprint";
 import { handleModelsRuntimeCommand } from "../../src/cli/models-runtime";
-import { gatherRoutedModels, getLastComboCatalogOmissions } from "../../src/codex/catalog";
+import { filterCatalogVisibleModels, gatherRoutedModels, getLastComboCatalogOmissions } from "../../src/codex/catalog";
 import { gatherRoutedModelsForCatalogGather } from "../../src/codex/catalog/routed-gather";
 import { clearModelCache, getStaleCached } from "../../src/codex/model-cache";
 import { cmdAccountProbe } from "../../src/cli/account-probe";
@@ -445,6 +445,58 @@ describe("management routes", () => {
     expect(refreshed.json.newArrivals).toEqual([expect.objectContaining({ id: "fresh", state: "auto-disabled" })]);
     expect(live.disabledModels).toContain("live/fresh");
     expect((refreshed.json.recentArrivals as unknown[]).length).toBe(2);
+  });
+
+  test("OpenAI API refresh admits a newly listed model into a curated selection", async () => {
+    const provider = "openai-apikey";
+    const kept = "gpt-5.5";
+    const disabled = "gpt-5.6";
+    const arrival = "gpt-future-refresh-fixture";
+    const embedding = "text-embedding-3-small";
+    let ids = [kept, disabled];
+    const requests: string[] = [];
+    const fixture = {
+      adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", apiKey: "fixture-key",
+      liveModels: true, allowPrivateNetwork: true, newModelPolicy: "admit" as const, selectedModels: [kept, disabled],
+      async fetch(input: RequestInfo | URL, init?: RequestInit) {
+        const request = new Request(input, init);
+        requests.push(`${request.method} ${request.url}`);
+        return Response.json({ object: "list", data: ids.map(id => ({ id, object: "model" })) });
+      },
+    };
+    const live: OcxConfig = {
+      port: 10100, defaultProvider: provider, providers: { [provider]: fixture },
+      disabledModels: [`${provider}/${disabled}`],
+    };
+    const refresh = () => call(live, "/api/model-discovery/refresh", { provider });
+    clearModelCache(provider);
+    try {
+      expect(await refresh()).toMatchObject({ status: 200, json: {
+        discovery: { status: "ok" }, liveModelCount: 2, newArrivals: [],
+      } });
+
+      ids = [...ids, arrival, embedding];
+      const refreshed = await refresh();
+      expect(refreshed).toMatchObject({ status: 200, json: { discovery: { status: "ok" }, liveModelCount: 3 } });
+      expect(refreshed.json.newArrivals).toEqual([expect.objectContaining({ id: arrival, admitted: true, state: "enabled" })]);
+
+      const url = new URL("http://localhost/api/selected-models");
+      const read = await handleManagementAPI(new Request(url), url, live, { saveConfigPreservingClaudeCode: () => {} });
+      expect(read?.status).toBe(200);
+      const picker = await read!.json() as { selected: Record<string, string[]>; available: Record<string, string[]> };
+      expect(picker.selected[provider]).toEqual([kept, disabled, arrival]);
+      expect(picker.available[provider]).not.toContain(embedding);
+      const visible = filterCatalogVisibleModels(await gatherRoutedModels(live), live);
+      expect(visible.map(model => model.id).sort()).toEqual([kept, arrival]);
+
+      const retry = await refresh();
+      expect(retry).toMatchObject({ status: 200, json: {
+        discovery: { status: "ok" }, newArrivals: [], recentArrivals: refreshed.json.newArrivals,
+      } });
+      expect(requests).toEqual(Array(3).fill("GET https://api.openai.com/v1/models"));
+    } finally {
+      clearModelCache(provider);
+    }
   });
 
   test("refresh reports arrival state exactly as GET /api/model-discovery does", async () => {

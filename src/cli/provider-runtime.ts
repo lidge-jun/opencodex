@@ -1,4 +1,5 @@
 import { contextTierRecordConfigError, modelCapabilitiesConfigError } from "../config/provider-validation";
+import { isConcreteCodexDaybreakModelId } from "../providers/model-discovery-limits";
 import {
   CliUsageError,
   csv,
@@ -52,6 +53,7 @@ const USAGE = `Usage:
   ocx provider quota [--refresh] [--json]
   ocx provider resets [--limit <n>] [--json]
   ocx provider presets [--json]
+  ocx provider daybreak-models [--json]
   ocx provider account-mode <pool|direct> [--json]
   ocx provider selected <name> [--set <model,model...>] [--clear] [--json]
   ocx provider keychain <name> [status|store|restore] [--json]`;
@@ -298,6 +300,18 @@ async function resets(argv: string[], deps: RuntimeApiDeps): Promise<void> {
       : "quota-reset notifications are disabled (set quotaResetNotify.enabled)"];
   printData(result, wantsJson, lines);
 }
+async function daybreakModels(argv: string[], deps: RuntimeApiDeps): Promise<void> {
+  const args = [...argv];
+  const wantsJson = takeFlag(args, "--json");
+  rejectArgs(args, "Usage: ocx provider daybreak-models [--json]");
+  const result = await runtimeRequest<{ models?: unknown }>("/api/providers/daybreak-models", {}, deps);
+  if (!Array.isArray(result?.models) || !result.models.every(isConcreteCodexDaybreakModelId)) {
+    throw new Error("Invalid Daybreak model roster response");
+  }
+  const models = result.models;
+  printData({ models }, wantsJson, models.length ? models : ["No confirmed Daybreak Blue models."]);
+}
+
 async function presets(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const args = [...argv];
   const wantsJson = takeFlag(args, "--json");
@@ -386,6 +400,7 @@ export async function handleProviderRuntimeCommand(sub: string, argv: string[], 
     quota,
     resets,
     presets,
+    "daybreak-models": daybreakModels,
     "account-mode": accountMode,
     selected,
     keychain,

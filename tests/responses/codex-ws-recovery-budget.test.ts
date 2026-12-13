@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { handleResponses } from '../../src/server/responses';
 import { capRequestExecutionBudgetSends, capturePhysicalSendRecovery, createPhysicalSendReporter, createRequestExecutionBudget, type SingleUseDispatchPermit } from '../../src/lib/request-execution-budget';
-import { fetchWithResetRetry, fetchWithTransientRetry } from '../../src/lib/upstream-retry';
+import { fetchWithResetRetry, fetchWithTransientRetry, REPLAY_REFUSAL_MESSAGE } from '../../src/lib/upstream-retry';
 import { acquireOwnedSpendHome } from '../helpers/owned-spend-home';
 import { codexWsPool } from '../../src/server/responses/codex-ws-pool';
 import { setCodexWsIncrementalUpload } from '../../src/server/responses/codex-ws-incremental';
 import { setCodexWsReuseAcrossTurns } from '../../src/config/codex-ws-reuse-setting';
 import { saveCodexAccountCredential } from '../../src/codex/account-store';
+import { bindCodexAccountEgressConfig, unbindCodexAccountEgressConfig } from '../../src/codex/account-egress-runtime';
+import { invalidateCodexModelEntitlementsForAccount, resetCodexModelEntitlementCacheForTests } from '../../src/codex/model-entitlements';
 import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY } from '../../src/lib/spend-reservation-ledger';
 import { createRequestSpendTracker } from '../../src/server/responses/request-spend';
 import { estimateTokens } from '../../src/lib/token-estimate';
@@ -32,6 +34,7 @@ let saved: Record<string, string | undefined>;
 let release: () => void;
 class Socket extends EventTarget {
   static all: Socket[] = [];
+  static miss: unknown;
   readyState = 0;
   frames: Record<string, any>[] = [];
   constructor(_url: string, options?: { headers?: Record<string, string> }) {
@@ -46,7 +49,7 @@ class Socket extends EventTarget {
   send(text: string) {
     const frame = JSON.parse(text); this.frames.push(frame);
     queueMicrotask(() => {
-      if (frame.previous_response_id) { this.emit(missing); return; }
+      if (frame.previous_response_id) { this.emit(Socket.miss); return; }
       const id = `fixture-response-${this.frames.length}`;
       this.emit({ type: 'response.created', response: { id } });
       this.emit({ type: 'response.completed', response: { id, status: 'completed', output: [answer] } });
@@ -60,6 +63,7 @@ beforeEach(() => {
   release = acquireOwnedSpendHome();
   saved = Object.fromEntries(proxyKeys.map(key => [key, process.env[key]]));
   for (const key of proxyKeys) delete process.env[key];
+  Socket.miss = missing;
   Socket.all = []; globalThis.WebSocket = Socket as unknown as typeof WebSocket;
   setCodexWsIncrementalUpload(true); setCodexWsReuseAcrossTurns(true);
 });
@@ -95,6 +99,103 @@ async function warmCombo() {
   expect(Socket.all).toHaveLength(1);
   return [...initial, answer, message('next')];
 }
+
+test.each([
+  ['ordinary miss', missing, undefined],
+  ['retryable false', { ...missing, response: { retryable: false } }, 'upstream_response_refused'],
+  ['error retryable false', { ...missing, error: { ...missing.error, retryable: false } }, 'upstream_response_refused'],
+  ['nested incomplete retryable false', { ...missing, response: { incomplete_details: { retryable: false } } }, 'upstream_response_refused'],
+  ['last_error retryable false', { ...missing, last_error: { retryable: false } }, 'upstream_response_refused'],
+  ['header veto', { ...missing, headers: { 'X-Should-Retry': 'false', 'Retry-After': '30' } }, 'upstream_response_refused'],
+  ['recognized refusal', { ...missing, last_error: { code: 'upstream_reset_replay_refused' } }, 'upstream_reset_replay_refused'],
+  ['root refusal code', { ...missing, code: 'upstream_response_refused' }, 'upstream_response_refused'],
+] as const)('cache-miss recovery honors %s before admission', async (_label, frame, code) => {
+  const input = await warmCombo();
+  Socket.miss = frame;
+  const shared = budget(3, true);
+  const log: RequestLogContext = { model: '', provider: '' };
+  const response = await run(input, shared, undefined, poolConfig, 'fixture', log);
+  const body = await response.text();
+  const frames = Socket.all.flatMap(socket => socket.frames).slice(1);
+  expect(frames[0]?.previous_response_id).toBe('fixture-response-1');
+  expect({ sends: frames.length, charged: shared.used, started: shared.physicalStarted,
+    recorded: log.activeAttempt?.sendCount, status: response.status }).toEqual(code
+    ? { sends: 1, charged: 1, started: 1, recorded: 1, status: 429 }
+    : { sends: 2, charged: 2, started: 2, recorded: 1, status: 200 });
+  if (code) {
+    expect(log.activeAttempt?.recoveryKinds).toEqual([]);
+    expect(log.activeAttempt?.recoveryWithheld ?? []).toEqual([]);
+    expect(log.attempts).toEqual([expect.objectContaining({ ordinal: 1, sendCount: 1, recoveryKinds: [] })]);
+    expect(response.headers.get('x-should-retry')).toBe('false');
+    expect(response.headers.get('retry-after')).toBeNull();
+    expect(JSON.parse(body).error).toMatchObject({ code, message: REPLAY_REFUSAL_MESSAGE });
+  } else {
+    expect(frames[1]?.previous_response_id).toBeUndefined();
+    expect(body).toContain('response.completed');
+  }
+});
+
+test.each(['guard-refused', 'sent-then-disconnected'] as const)('Daybreak WebSocket retry spend follows the create frame: %s', async outcome => {
+  const normalFetch = globalThis.fetch;
+  const alias = 'gpt-daybreak-blue-latest', concrete = 'gpt-6-sol';
+  const fixture = { ...poolConfig, codexPool: { poolOnly: true } };
+  bindCodexAccountEgressConfig(fixture);
+  saveCodexAccountCredential(account, { accessToken: 'fixture-blue', refreshToken: 'fixture-refresh',
+    expiresAt: Date.now() + 300_000, chatgptAccountId: 'fixture-blue-workspace' });
+  resetCodexModelEntitlementCacheForTests();
+  setCodexWsReuseAcrossTurns(false);
+  const frames: Record<string, unknown>[] = [];
+  let rejectedAtOpen = false, unexpectedHttp = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith('/models')) {
+      return Response.json({ models: [alias, concrete].map(slug => ({ slug, supported_in_api: true,
+        visibility: 'list', available_access_programs: { cyber: ['daybreak_blue'] } })) });
+    }
+    unexpectedHttp++;
+    return new Response(null, { status: 500 });
+  }) as typeof fetch;
+  class DaybreakSocket extends Socket {
+    constructor(url: string, options?: { headers?: Record<string, string> }) {
+      super(url, options);
+      if (frames.length === 1 && outcome === 'guard-refused') {
+        invalidateCodexModelEntitlementsForAccount(account);
+        rejectedAtOpen = true;
+      }
+    }
+    override send(text: string) {
+      const frame = JSON.parse(text);
+      frames.push(frame);
+      queueMicrotask(() => frames.length === 1 ? this.emit({ type: 'error', status: 400,
+        error: { code: 'invalid_request_error', message: `The '${concrete}' model is not supported when using Codex with a ChatGPT account.` } }) : this.close());
+    }
+  }
+  globalThis.WebSocket = DaybreakSocket as unknown as typeof WebSocket;
+  try {
+    const lines: string[] = [];
+    const ledger = createSpendReservationLedger({ salt: 'fixture-blue-spend', journal: { read: () => [...lines], append: line => { lines.push(line); } },
+      policy: { ...DEFAULT_SPEND_RESERVATION_POLICY, pool: { maxTokens: 100_000 } } });
+    const log: RequestLogContext = { model: '', provider: '', spendInputEstimateTokens: 10 };
+    const tracker = createRequestSpendTracker(log, undefined, ledger);
+    const shared = capRequestExecutionBudgetSends(createRequestExecutionBudget(undefined, undefined, tracker), 2);
+    const response = await run([message('test')], shared, undefined, fixture, alias, log);
+    await response.text().catch(() => undefined); // A socket that closes after the frame may surface a broken body.
+    const sends = outcome === 'guard-refused' ? 1 : 2;
+    expect(frames.map(frame => [frame.type, frame.model, frame.access_programs])).toEqual(
+      Array.from({ length: sends }, () => ['response.create', concrete, { cyber: 'daybreak_blue' }]));
+    expect(rejectedAtOpen).toBe(outcome === 'guard-refused');
+    expect(unexpectedHttp).toBe(0);
+    expect(shared.used).toBe(sends);
+    expect(shared.physicalStarted).toBe(sends);
+    expect(lines.map(line => JSON.parse(line)).filter(record => record.kind === 'dispatch')).toHaveLength(sends);
+    tracker.settle(undefined);
+    await ledger.waitForReporterDrain();
+    expect(ledger.snapshot('pool', 'openai')).toMatchObject({ reserved: 0, unresolved: sends * 10 });
+  } finally {
+    globalThis.fetch = normalFetch;
+    resetCodexModelEntitlementCacheForTests();
+    unbindCodexAccountEgressConfig(fixture);
+  }
+});
 
 test.each([1, 2])('stored credential replay accounts for admitted cache recovery (replay slots=%s)', async replaySlots => {
   const prefix = [message('fixture prefix '.repeat(100))];

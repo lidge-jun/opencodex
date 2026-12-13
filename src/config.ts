@@ -172,7 +172,7 @@ import {
   normalizeClaudeSubagentEffort,
   normalizeNativeSubagentSync,
   sanitizeAliasesForLoad,
-  sanitizeReasoningPinsForLoad,
+  sanitizeModelPinsForLoad,
   sanitizeModelDisplayNamesForLoad,
   sanitizeAutoReviewForLoad,
   sanitizeRetryOn429ForLoad,
@@ -193,6 +193,7 @@ import {
   warnDegradedCodexAccountPicker,
   warnDegradedUpstreamHostCircuitThreshold,
   warnDegradedPlaintextV2AgentMessages,
+  warnDegradedMultiAgentModeByModel,
   warnDegradedAgentTaskRecovery,
   warnDegradedRuntimeRole,
   warnDegradedOptionalRemoteBlocks,
@@ -231,7 +232,7 @@ function loadConfigUnobserved(): OcxConfig {
     projectRemovedOpenCodeFreeSnapshot(parsed, { path: configPath, bytes });
     sanitizeOpenCodeOverridesForLoad(parsed);
     sanitizeAliasesForLoad(parsed);
-    sanitizeReasoningPinsForLoad(parsed);
+    sanitizeModelPinsForLoad(parsed);
     sanitizeModelDisplayNamesForLoad(parsed);
     sanitizeAutoReviewForLoad(parsed);
     sanitizeRetryOn429ForLoad(parsed);
@@ -255,6 +256,7 @@ function loadConfigUnobserved(): OcxConfig {
       warnDegradedCodexAccountPicker(parsed);
       warnDegradedUpstreamHostCircuitThreshold(parsed);
       warnDegradedPlaintextV2AgentMessages(parsed);
+      warnDegradedMultiAgentModeByModel(parsed);
       warnDegradedAgentTaskRecovery(parsed);
       warnDegradedRuntimeRole(parsed);
       warnDegradedOptionalRemoteBlocks(parsed);
@@ -292,6 +294,7 @@ function loadConfigUnobserved(): OcxConfig {
       warnDegradedCodexAccountPicker(parsed);
       warnDegradedUpstreamHostCircuitThreshold(parsed);
       warnDegradedPlaintextV2AgentMessages(parsed);
+      warnDegradedMultiAgentModeByModel(parsed);
       warnDegradedAgentTaskRecovery(parsed);
       warnDegradedRuntimeRole(parsed);
       warnDegradedOptionalRemoteBlocks(parsed);
@@ -322,6 +325,7 @@ function loadConfigUnobserved(): OcxConfig {
         warnDegradedCodexAccountPicker(parsed);
         warnDegradedUpstreamHostCircuitThreshold(parsed);
         warnDegradedPlaintextV2AgentMessages(parsed);
+        warnDegradedMultiAgentModeByModel(parsed);
         warnDegradedAgentTaskRecovery(parsed);
         warnDegradedRuntimeRole(parsed);
         warnDegradedOptionalRemoteBlocks(parsed);

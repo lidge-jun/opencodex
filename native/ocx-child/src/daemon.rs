@@ -24,6 +24,32 @@ pub struct LocalHealthz {
     pub started_at: Option<String>,
     #[serde(default)]
     pub generation_committed: Option<bool>,
+    /// The running build's identity (absent from relays older than build identity).
+    #[serde(default)]
+    pub build_version: Option<String>,
+    #[serde(default)]
+    pub binary_sha256: Option<String>,
+    #[serde(default)]
+    pub exe_replaced: Option<bool>,
+    #[serde(default)]
+    pub relay_in_flight: Option<u64>,
+    #[serde(default)]
+    pub features: Vec<String>,
+}
+
+impl LocalHealthz {
+    pub fn has_feature(&self, name: &str) -> bool {
+        self.features.iter().any(|f| f == name)
+    }
+}
+
+/// What the relay answered to an authenticated shutdown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShutdownReply {
+    Accepted,
+    /// Idle-only shutdown refused: this many relayed requests were in flight.
+    Busy(u64),
+    Failed,
 }
 
 pub fn pick_ephemeral_link_port() -> Result<u16, String> {
@@ -96,12 +122,24 @@ pub fn ensure_port_available_for_attach(port: u16, owned_pid: Option<u32>) -> Re
 
 /// The authenticated shutdown `stop_owned_daemon` sends (public for the link WebSocket's integration test).
 pub fn send_attested_shutdown(port: u16, shutdown_secret: &str) -> bool {
+    send_attested_shutdown_mode(port, shutdown_secret, false) == ShutdownReply::Accepted
+}
+
+/// The authenticated shutdown; with `if_idle` the relay refuses (409) while a relayed request is
+/// in flight. Only send `if_idle` to a relay advertising "shutdown-if-idle": an older relay
+/// ignores the header and stops anyway.
+pub fn send_attested_shutdown_mode(
+    port: u16,
+    shutdown_secret: &str,
+    if_idle: bool,
+) -> ShutdownReply {
+    use ShutdownReply::Failed;
     let Ok(nonce) = random_hex(32) else {
-        return false;
+        return Failed;
     };
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
-        return false;
+        return Failed;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
@@ -109,14 +147,14 @@ pub fn send_attested_shutdown(port: u16, shutdown_secret: &str) -> bool {
         "POST /__ocx_child/shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-ocx-child-shutdown-challenge: {nonce}\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"
     );
     if stream.write_all(req.as_bytes()).is_err() || stream.flush().is_err() {
-        return false;
+        return Failed;
     }
     let Ok(read_stream) = stream.try_clone() else {
-        return false;
+        return Failed;
     };
     let mut reader = BufReader::new(read_stream);
     let Ok(head) = read_response_head(&mut reader) else {
-        return false;
+        return Failed;
     };
     let proof_count = head
         .headers
@@ -129,14 +167,14 @@ pub fn send_attested_shutdown(port: u16, shutdown_secret: &str) -> bool {
         .filter(|(k, _)| k.eq_ignore_ascii_case("x-ocx-child-shutdown-nonce"))
         .count();
     let Some(server_nonce) = head.header("x-ocx-child-shutdown-nonce") else {
-        return false;
+        return Failed;
     };
     let binding = format!("{nonce}{server_nonce}");
     let Some(expected) = compute_child_shutdown_proof(shutdown_secret, "listener", &binding) else {
-        return false;
+        return Failed;
     };
     let Some(caller) = compute_child_shutdown_proof(shutdown_secret, "caller", &binding) else {
-        return false;
+        return Failed;
     };
     let lengths: Vec<&str> = head
         .headers
@@ -157,18 +195,54 @@ pub fn send_attested_shutdown(port: u16, shutdown_secret: &str) -> bool {
             .header("x-ocx-child-shutdown-proof")
             .is_some_and(|proof| constant_time_eq(proof.as_bytes(), expected.as_bytes()))
     {
-        return false;
+        return Failed;
     }
+    let idle_header = if if_idle {
+        "x-ocx-child-shutdown-if-idle: 1\r\n"
+    } else {
+        ""
+    };
     let req = format!(
-        "POST /__ocx_child/shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-ocx-child-shutdown-proof: {caller}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "POST /__ocx_child/shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-ocx-child-shutdown-proof: {caller}\r\n{idle_header}Content-Length: 0\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(req.as_bytes()).is_err() || stream.flush().is_err() {
-        return false;
+        return Failed;
     }
-    read_response_head(&mut reader).is_ok_and(|h| h.status == 200)
+    let Ok(reply) = read_response_head(&mut reader) else {
+        return Failed;
+    };
+    match reply.status {
+        200 => ShutdownReply::Accepted,
+        409 if if_idle => {
+            let in_flight = response_framing(409, "POST", &reply.headers)
+                .ok()
+                .and_then(|framing| read_bounded_body(&mut reader, framing, 1024).ok())
+                .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
+                .and_then(|v| v["relayInFlight"].as_u64())
+                .unwrap_or(1);
+            ShutdownReply::Busy(in_flight)
+        }
+        _ => Failed,
+    }
+}
+
+/// Why the owned daemon was not stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopError {
+    /// Idle-only stop refused: relayed requests were in flight; nothing was stopped.
+    Busy(u64),
+    Other(String),
 }
 
 pub fn stop_owned_daemon(state: &ChildStateV1) -> Result<(), String> {
+    stop_owned_daemon_mode(state, false).map_err(|e| match e {
+        StopError::Busy(n) => format!("child daemon is relaying {n} request(s)"),
+        StopError::Other(m) => m,
+    })
+}
+
+/// Stop the owned daemon; with `if_idle` the relay itself refuses while a request is in flight.
+pub fn stop_owned_daemon_mode(state: &ChildStateV1, if_idle: bool) -> Result<(), StopError> {
     let port = state.listen_port;
     let live_health = probe_local_healthz(port, Duration::from_millis(500));
     let observed_pid = match &live_health {
@@ -185,11 +259,21 @@ pub fn stop_owned_daemon(state: &ChildStateV1) -> Result<(), String> {
         {
             return Ok(());
         }
-        _ => return Err("cannot establish that the child daemon has stopped".to_owned()),
+        _ => {
+            return Err(StopError::Other(
+                "cannot establish that the child daemon has stopped".to_owned(),
+            ));
+        }
     };
 
-    if !send_attested_shutdown(port, &state.shutdown_secret) {
-        return Err("child daemon did not accept the authenticated shutdown".to_owned());
+    match send_attested_shutdown_mode(port, &state.shutdown_secret, if_idle) {
+        ShutdownReply::Accepted => {}
+        ShutdownReply::Busy(n) => return Err(StopError::Busy(n)),
+        ShutdownReply::Failed => {
+            return Err(StopError::Other(
+                "child daemon did not accept the authenticated shutdown".to_owned(),
+            ));
+        }
     }
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline {
@@ -201,9 +285,9 @@ pub fn stop_owned_daemon(state: &ChildStateV1) -> Result<(), String> {
         thread::sleep(Duration::from_millis(40));
     }
 
-    Err(format!(
+    Err(StopError::Other(format!(
         "child daemon on 127.0.0.1:{port} did not stop; refusing unverified termination"
-    ))
+    )))
 }
 
 /// A daemon that is ready but not yet committed. It answers only `/healthz` until
@@ -292,6 +376,17 @@ pub fn start_or_rollover_daemon(
     state: &mut ChildStateV1,
     min_started_at_ms: Option<u64>,
 ) -> Result<PendingDaemon, String> {
+    start_or_rollover_daemon_from(paths, state, min_started_at_ms, None)
+}
+
+/// As `start_or_rollover_daemon`, spawning `exe` when given (replant starts the relay from the
+/// managed plant, never from the staged file it runs from) and the current executable otherwise.
+pub fn start_or_rollover_daemon_from(
+    paths: &ChildPaths,
+    state: &mut ChildStateV1,
+    min_started_at_ms: Option<u64>,
+    exe: Option<&std::path::Path>,
+) -> Result<PendingDaemon, String> {
     stop_owned_daemon(state)?;
     if let Some(floor_ms) = min_started_at_ms {
         let now = now_epoch_ms();
@@ -300,8 +395,11 @@ pub fn start_or_rollover_daemon(
         }
     }
     ensure_port_available_for_attach(state.listen_port, None)?;
-    let exe = std::env::current_exe()
-        .map_err(|e| format!("failed to resolve current executable: {e}"))?;
+    let exe = match exe {
+        Some(path) => path.to_path_buf(),
+        None => std::env::current_exe()
+            .map_err(|e| format!("failed to resolve current executable: {e}"))?,
+    };
     let generation = random_hex(16)?;
     state.daemon_pid = None;
     state.daemon_started_at_ms = None;

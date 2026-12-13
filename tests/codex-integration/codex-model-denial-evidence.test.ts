@@ -273,6 +273,20 @@ describe("upstream refusal as per-account model denial evidence", () => {
     expect(cachedDeniedCodexAccountIdsForModel(ASTRA, now)).toBeUndefined();
   });
 
+  test("observed-only evidence ignores roster absence and retains expiry and later grants", () => {
+    const now = 1_800_000_000_000;
+    const options = { observedOnly: true };
+    seedCodexModelEntitlementsForTests("free", [], now, TEST_CLIENT_VERSION);
+    expect(cachedDeniedCodexAccountIdsForModel(SOL, now)).toEqual(new Set(["free"]));
+    expect(cachedDeniedCodexAccountIdsForModel(SOL, now, options)).toBeUndefined();
+    recordCodexModelDenialEvidence("free", SOL, GEN, now);
+    expect(cachedDeniedCodexAccountIdsForModel(SOL, now, options)).toEqual(new Set(["free"]));
+    expect(cachedDeniedCodexAccountIdsForModel(SOL, now + 7 * 3600_000, options)).toBeUndefined();
+    recordCodexModelDenialEvidence("free", SOL, GEN, now);
+    seedCodexModelEntitlementsForTests("free", [SOL], now, TEST_CLIENT_VERSION);
+    expect(cachedDeniedCodexAccountIdsForModel(SOL, now, options)).toBeUndefined();
+  });
+
   test("a confirmed roster grant outranks an earlier refusal", () => {
     const now = 1_800_000_000_000;
     recordCodexModelDenialEvidence("plus", ASTRA, GEN, now);
@@ -378,8 +392,8 @@ describe("upstream refusal as per-account model denial evidence", () => {
 /**
  * The detector that decides whether a 400 IS that refusal.
  *
- * It gained the wire model because `applyCodexAccountGatedWireNormalization` rewrites Daybreak
- * to `gpt-5.6-sol` before dispatch, so upstream names Sol while `route.modelId` is still
+ * It gained the wire model because `prepareCodexDaybreakWire` resolves Daybreak to the
+ * credential's confirmed model before dispatch, so upstream may name Sol while `route.modelId` is still
  * Daybreak. Comparing against the route model alone made the match fail for the only model that
  * is still account-gated, which disabled both its alternate-account retry and the eight-rung
  * same-account ladder that exists specifically for it.

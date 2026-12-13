@@ -273,6 +273,12 @@ export function classifyCursorError(message: string, sizeContext?: CursorSizeCon
   if (isCursorBenignCancelError(message)) return "Cursor stream suspended";
 
   if (
+    lower.includes("error_conversation_too_long") ||
+    lower.includes("error_max_tokens") ||
+    lower.includes("context limit exceeded")
+  ) return "Cursor context limit exceeded";
+
+  if (
     lower.includes("resource_exhausted") ||
     lower.includes("resource exhausted")
   ) {
@@ -298,6 +304,9 @@ export function classifyCursorError(message: string, sizeContext?: CursorSizeCon
     lower.includes("rate-limit") ||
     lower.includes("too many requests") ||
     lower.includes("throttling") ||
+    lower.includes("usage_limit") ||
+    lower.includes("usage_pricing_required") ||
+    lower.includes("error_rate_limited") ||
     lower.includes("failed with http 429")
   ) return "Cursor rate limit exceeded";
 
@@ -311,6 +320,10 @@ export function classifyCursorError(message: string, sizeContext?: CursorSizeCon
     lower.includes("expired token") ||
     lower.includes("authentication") ||
     lower.includes("access denied") ||
+    lower.includes("error_bad_api_key") ||
+    lower.includes("error_bad_user_api_key") ||
+    lower.includes("error_auth_token_expired") ||
+    lower.includes("error_account_closed") ||
     lower.includes("failed with http 401") ||
     lower.includes("failed with http 403")
   ) return "Cursor authentication failed";
@@ -334,7 +347,9 @@ export function classifyCursorError(message: string, sizeContext?: CursorSizeCon
     lower.includes("unavailable") ||
     lower.includes("overloaded") ||
     lower.includes("temporarily") ||
-    lower.includes("server is busy")
+    lower.includes("server is busy") ||
+    lower.includes("failed with http 502") ||
+    lower.includes("failed with http 503")
   ) return "Cursor server overloaded";
 
   if (
@@ -342,14 +357,22 @@ export function classifyCursorError(message: string, sizeContext?: CursorSizeCon
     lower.includes("not found") ||
     lower.includes("unsupported") ||
     lower.includes("malformed") ||
-    lower.includes("unimplemented")
+    lower.includes("unimplemented") ||
+    lower.includes("error_outdated_client") ||
+    lower.includes("error_bad_model_name") ||
+    lower.includes("error_model_no_longer_supported") ||
+    lower.includes("error_max_mode_required") ||
+    lower.includes("failed with http 400") ||
+    lower.includes("failed with http 404")
   ) return "Cursor invalid request";
 
   if (
     lower.includes("timed out") ||
     lower.includes("timeout") ||
     lower.includes("etimedout") ||
-    lower.includes("deadline")
+    lower.includes("deadline") ||
+    lower.includes("failed with http 408") ||
+    lower.includes("failed with http 504")
   ) return "Cursor request timed out";
 
   if (

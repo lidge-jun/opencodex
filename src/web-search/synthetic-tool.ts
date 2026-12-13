@@ -1,4 +1,5 @@
 import type { OcxMessage, OcxTool } from "../types";
+import { HOSTED_WEB_SEARCH_TYPES } from "../responses/hosted-tool-policy";
 
 /** The function name the chat model sees + the name the loop intercepts. */
 export const WEB_SEARCH_TOOL_NAME = "web_search";
@@ -16,7 +17,8 @@ export function isReplayedSearchResult(message: OcxMessage, callIds: ReadonlySet
 export function extractHostedWebSearch(tools: unknown[] | undefined): Record<string, unknown> | undefined {
   if (!Array.isArray(tools)) return undefined;
   for (const t of tools) {
-    if (t && typeof t === "object" && (t as { type?: string }).type === "web_search") {
+    if (t && typeof t === "object" && typeof (t as { type?: unknown }).type === "string"
+      && HOSTED_WEB_SEARCH_TYPES.has((t as { type: string }).type)) {
       return t as Record<string, unknown>;
     }
   }

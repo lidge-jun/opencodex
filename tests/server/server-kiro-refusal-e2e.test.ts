@@ -400,7 +400,8 @@ describe("Kiro refusal recovery through Responses", () => {
         if (auth === "Bearer access-a")
           return new Response(JSON.stringify({ reason: "MONTHLY_REQUEST_COUNT" }), { status: 400 });
         noteKiroMonthlyRefusal(b!.id, credentialGeneration(b!.credential), Date.now() - 10);
-        return answer("web search ready");
+        // Search is declared, so Kiro ends the turn with its completion tool rather than plain commentary.
+        return completedAnswer("web search ready");
       }
       return realFetch(input, init);
     }) as typeof fetch;

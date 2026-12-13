@@ -24,6 +24,9 @@ import {
 import { findAvailablePort, isAddrInUse, PortUnavailableError, waitForPortAvailable } from "../server/ports";
 import type { ReplacementStartRequest } from "../server/restart-replacement";
 import type { OcxClientConnectionConfig } from "../types";
+import { resolveInboundBodyLimitBytes } from "../server/request-decompress";
+import { requestPolicyView } from "../server/auth-cors";
+import { createLinkedChildClaudeInterceptLifecycle, type LinkedChildClaudeInterceptLifecycle } from "./claude-intercept-child";
 import { createLinkKeySource } from "./link-ingress";
 import { HOME_INITIATED_LINK_TUNNEL } from "./link-relay";
 import { clientInitiatedLinkReadiness, createHomeInitiatedLinkReadiness } from "./link-readiness";
@@ -51,6 +54,7 @@ let activeSupervisor: ClientLinkSupervisor | null = null;
 let activeReporter: LinkParityReporter | null = null;
 let activeRouteWatch: RouteIntentRuntimeWatch | null = null;
 let activeRouteSync: RouteIntentTick | null = null;
+let activeClaudeIntercept: LinkedChildClaudeInterceptLifecycle | null = null;
 let activeHubRelayRefresh: { stop(): void } | null = null;
 // The local-credential observer lives exactly while this process serves (status attestation).
 // Every path that stops serving stops it, including a recycle back to standalone.
@@ -226,6 +230,12 @@ export async function recycleStandalone(
     activeReporter?.stop(); activeReporter = null;
     activeRouteWatch?.stop(); activeRouteWatch = null;
     activeRouteSync?.stop(); activeRouteSync = null;
+    try {
+      await activeClaudeIntercept?.stop();
+    } catch (error) {
+      console.warn(`[client] claude intercept stop failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    activeClaudeIntercept = null;
     try {
       await activeSupervisor?.stop();
     } catch (error) {
@@ -476,6 +486,29 @@ export async function startClientRuntime(
         });
         activeRouteSync = scheduler;
         activeRouteWatch = startRouteIntentWatch(state.value, linkKey, { requestSync: () => scheduler.requestSync() });
+        const linkTunnel = supervisor ?? (homeInitiated ? HOME_INITIATED_LINK_TUNNEL : undefined);
+        if (linkTunnel) {
+          const childIntercept = createLinkedChildClaudeInterceptLifecycle();
+          activeClaudeIntercept = childIntercept;
+          childIntercept.start({
+            config,
+            publicPort: boundPort,
+            requestedPort: preferred,
+            maxRequestBodySize: resolveInboundBodyLimitBytes(config.maxInboundBodyBytes),
+            linkIngress: {
+              tunnelPort: state.value.link.tunnelPort,
+              linkId: state.value.link.linkId,
+              apiKeyId: state.value.apiKeyId,
+              policy: requestPolicyView(config, "127.0.0.1"),
+              linkKey,
+              relay: {
+                diagnostic: recordLinkDiagnostic,
+                bodyLimitBytes: resolveInboundBodyLimitBytes(config.maxInboundBodyBytes),
+                tunnel: linkTunnel,
+              },
+            },
+          });
+        }
       }
     };
     if (!rollback) {
@@ -511,6 +544,12 @@ export async function startClientRuntime(
     activeReporter = null;
     activeRouteWatch?.stop(); activeRouteWatch = null;
     activeRouteSync?.stop(); activeRouteSync = null;
+    try {
+      await activeClaudeIntercept?.stop();
+    } catch (error) {
+      console.warn(`[client] claude intercept stop failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    activeClaudeIntercept = null;
     try {
       await activeSupervisor?.stop();
     } catch (error) {
@@ -683,6 +722,12 @@ export async function startClientRuntime(
       activeReporter = null;
       activeRouteWatch?.stop(); activeRouteWatch = null;
       activeRouteSync?.stop(); activeRouteSync = null;
+      try {
+        await activeClaudeIntercept?.stop();
+      } catch (error) {
+        console.warn(`[client] claude intercept stop failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      activeClaudeIntercept = null;
       try {
         await activeSupervisor?.stop();
       } catch (error) {

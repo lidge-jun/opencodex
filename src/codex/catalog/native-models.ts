@@ -61,6 +61,9 @@ export const NATIVE_GPT61_TERRA_MODEL = "gpt-6.1-terra";
 export const NATIVE_GPT62_SOL_MODEL = "gpt-6.2-sol";
 export const NATIVE_GPT62_ASTRA_MODEL = "gpt-6.2-astra";
 
+/** Self-described flagship pinned from openai/codex #67276 (rust-v0.177.3). */
+export const NATIVE_GPT63_ASTRA_MODEL = "gpt-6.3-astra";
+
 /**
  * Unreleased GPT-6 Astra variant. No public row exists anywhere — neither the codex-rs bundle nor
  * the 2026-09-23 main-account roster probe carries it — so it is ACCOUNT-GATED: hidden and
@@ -138,10 +141,9 @@ export const ACCOUNT_GATED_NATIVE_OPENAI_MODELS: ReadonlySet<string> = new Set([
  * wire id for the separately billed API-key `daybreak-*-latest` surface, so the two never
  * collapse into each other.
  *
- * The ChatGPT/Codex surface is different: an account-gated request IS rewritten to its
- * canonical wire model before it leaves the process (`applyCodexAccountGatedWireNormalization`
- * in src/server/responses/core.ts), because the authenticated backend rejects the gated slug
- * on shards that do not carry it. The catalog keeps the product identity; only the wire moves.
+ * On Codex login, the catalog keeps the selected Daybreak identity. The outgoing concrete
+ * model and Blue program are resolved from the serving credential's authenticated roster in
+ * src/server/responses/codex-daybreak-wire.ts. This capability template does not select the wire model.
  */
 const NATIVE_OPENAI_CAPABILITY_SOURCES: Readonly<Record<string, string>> = Object.freeze({
   [NATIVE_DAYBREAK_BLUE_MODEL]: "gpt-5.6-sol",
@@ -168,6 +170,7 @@ const selfDescribedNativeModels = new Set<string>([
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
 ]);
 
 export const SELF_DESCRIBED_NATIVE_OPENAI_MODELS: ReadonlySet<string> = selfDescribedNativeModels;
@@ -274,6 +277,7 @@ export const BUILT_IN_NATIVE_OPENAI_MODELS: readonly string[] = Object.freeze([
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
   NATIVE_GPT6_ASTRA_MINOR_MODEL,
 ]);
 
@@ -422,4 +426,5 @@ export const NATIVE_MAIN_DRAIN_SENTINEL_MODELS: ReadonlySet<string> = new Set([
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
 ]);

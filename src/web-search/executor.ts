@@ -1,3 +1,4 @@
+import { runOutsideTurnReplay } from "../lib/turn-replay-gate";
 import type { OcxProviderConfig } from "../types";
 import { CODEX_RESPONSES_LITE_HEADER, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
 import { signalWithTimeout, cancelBodyOnAbort } from "../lib/abort";
@@ -5,7 +6,9 @@ import { redactSecretString } from "../lib/redact";
 import { sidecarEnter } from "../lib/sidecar-tracker";
 import {
   applyUpstreamRecoveryInit,
+  cancelResponseBodyBestEffort,
   fetchWithResetRetry,
+  hasUpstreamReplayRefusal, isAutomaticReplayBlocked,
   releaseResponseBodyBestEffort,
   retryBackoffDelayMs,
   sleepWithAbort,
@@ -71,7 +74,7 @@ export type SidecarOutcomeRecorder = (outcome: CodexUpstreamOutcome) => void;
  * has no key of its own), replays the hosted web_search tool config verbatim, and runs the mini at
  * minimal reasoning. Never throws — returns `{error}` so the caller injects a graceful tool result.
  */
-export async function runWebSearch(
+async function runWebSearchInHelperScope(
   query: string,
   hostedTool: Record<string, unknown>,
   forwardProvider: OcxProviderConfig,
@@ -140,7 +143,8 @@ export async function runWebSearch(
     let res = await sendOnce();
     // Checked before the 429 body is released: a budget found spent after the release could only
     // end in a send-budget error, recorded as a connection failure instead of the quota evidence.
-    for (let attempt = 0; res.status === 429 && sendsLeft > 0; attempt++) {
+    for (let attempt = 0; !res.ok; attempt++) {
+      if (await hasUpstreamReplayRefusal(res, linkedSignal.signal, { requireCompleteBody: res.status === 429 }) || res.status !== 429 || sendsLeft <= 0) break;
       const delay = retryBackoffDelayMs(attempt, {
         baseDelayMs: SIDECAR_429_BASE_DELAY_MS,
         maxDelayMs: SIDECAR_429_MAX_DELAY_MS,
@@ -170,6 +174,11 @@ export async function runWebSearch(
     const detachBodyGuard = cancelBodyOnAbort(res.body, linkedSignal.signal);
     if (!res.ok) {
       recordOutcome?.(res.status);
+      if (isAutomaticReplayBlocked(res)) {
+        detachBodyGuard();
+        cancelResponseBodyBestEffort(res);
+        return { text: "", sources: [], error: `sidecar HTTP ${res.status}` };
+      }
       const t = await res.text().catch(() => "");
       detachBodyGuard();
       console.warn(`[web-search] sidecar HTTP ${res.status} for query "${query.slice(0, 80)}" (${Date.now() - t0}ms)`);
@@ -198,4 +207,9 @@ export async function runWebSearch(
     sidecarExit();
     linkedSignal.cleanup();
   }
+}
+
+/** A search sidecar is a separate request: its refusals never seal the caller's turn (src/lib/turn-replay-gate.ts). */
+export function runWebSearch(...args: Parameters<typeof runWebSearchInHelperScope>): ReturnType<typeof runWebSearchInHelperScope> {
+  return runOutsideTurnReplay(() => runWebSearchInHelperScope(...args));
 }

@@ -1,7 +1,8 @@
+import { OPENVIKING_USAGE_CLIENTS } from "./client";
 import type { PersistedUsageEntry } from "./log";
 
 export const USAGE_SOURCE_CLIENTS = [
-  "all", "codex", "claude_code", "claude_desktop", "grok", "opencode", "aside", "other", "unknown",
+  "all", "codex", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside", "antigravity", "agy", ...OPENVIKING_USAGE_CLIENTS, "other", "unknown",
 ] as const;
 export type UsageSourceClient = (typeof USAGE_SOURCE_CLIENTS)[number];
 /**
@@ -27,12 +28,15 @@ export function snapshotConfiguredKeyIds(ids: readonly string[]): string[] {
   return [...new Set(ids)].sort();
 }
 
+/** The row fields a source filter reads; the filter index projects exactly these. */
+export type UsageSourceFields = Pick<PersistedUsageEntry, "client" | "surface" | "apiKeyId" | "admissionKind">;
+
 /** Old rows in the historic Codex surface are disclosed as unclassified, never as a subtype. */
-export function isLegacyCodexUsage(entry: PersistedUsageEntry): boolean {
+export function isLegacyCodexUsage(entry: UsageSourceFields): boolean {
   return entry.client === undefined && entry.surface === undefined;
 }
 
-export function matchesUsageSource(entry: PersistedUsageEntry, filter: UsageSourceFilter, configuredIds?: ReadonlySet<string>): boolean {
+export function matchesUsageSource(entry: UsageSourceFields, filter: UsageSourceFilter, configuredIds?: ReadonlySet<string>): boolean {
   const device = filter.device;
   if (device.kind === "no-key" && entry.apiKeyId !== undefined) return false;
   if (device.kind === "key" && entry.apiKeyId !== device.id) return false;

@@ -2,7 +2,7 @@ import { comboFailureDecision, isProviderModerationRefusal } from "../../combos/
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { isVerifiedModelNotInPlanResponse } from "../../lib/errors";
 import { isShadowSourceModel } from "../../lib/shadow-call";
-import { isNonReplayableResponse } from "../../lib/upstream-retry";
+import { isAutomaticReplayBlocked, replayRefusalBodyCode } from "../../lib/upstream-retry";
 import { finishRequestAttempt, type RequestLogContext } from "../request-log";
 import { restoreLocalFailureState, takeLocalFailureState, type LocalFailureState } from "../request-log-failure-detail";
 import { linkRequestSessionLane } from "../request-log-conversation";
@@ -128,16 +128,19 @@ function errorCodeFromText(text: string): string | undefined {
   }
 }
 
-async function shouldHopPolicyCandidate(response: Response, signal?: AbortSignal): Promise<boolean> {
-  if (response.status < 400 || signal?.aborted) return false;
+async function inspectPolicyHopCandidate(
+  response: Response,
+  signal?: AbortSignal,
+): Promise<{ hop: boolean; bodyText?: string }> {
+  if (response.status < 400 || signal?.aborted) return { hop: false };
   // A response that must not be sent again cannot open a policy-candidate retry either.
-  if (isNonReplayableResponse(response)) return false;
-  if (isPolicyCandidateRefusal(response)) return true;
+  if (isAutomaticReplayBlocked(response)) return { hop: false };
+  if (isPolicyCandidateRefusal(response)) return { hop: true };
   try {
     const inspected = await readBoundedResponseBody(response.clone(), { signal });
-    const complete = inspected.displaySafe && !inspected.truncated;
-    const text = complete ? inspected.text : "";
-    return comboFailureDecision(response.status, text, {
+    if (!inspected.displaySafe || inspected.truncated || replayRefusalBodyCode(inspected.text)) return { hop: false };
+    const text = inspected.text;
+    const hop = comboFailureDecision(response.status, text, {
       code: upstreamCodeForComboFailure(response, errorCodeFromText(text)),
       // A passthrough candidate returns its upstream body unchanged, so the code is not provenance.
       verifiedPlanRefusal: isVerifiedModelNotInPlanResponse(response),
@@ -149,8 +152,9 @@ async function shouldHopPolicyCandidate(response: Response, signal?: AbortSignal
       // terminal code, or an unreadable one) is gone and cannot clear the provider-413 hop (#9017).
       ...(response.status === 413 ? { providerIntakeRefusal: false } : {}),
     }) === "hop";
+    return { hop, bodyText: text };
   } catch {
-    return false;
+    return { hop: false };
   }
 }
 
@@ -182,6 +186,7 @@ function finishFailedPolicyAttempt(logCtx: RequestLogContext, status: number): L
   delete logCtx.affinityModel;
   delete logCtx.cacheAffinityApplicable;
   delete logCtx.terminalSource;
+  delete logCtx.daybreakProgramOutcome;
   return takeLocalFailureState(logCtx);
 }
 
@@ -279,7 +284,9 @@ export async function handleResponsesWithPolicyFallback(
   const policyRoute = `policy/${initialTrace.profile!.id}`;
   let toolChoiceRefusalsOnly = isMandatoryToolChoiceRefusal(response);
 
-  while (!storedPool401ReplayDispatched && await shouldHopPolicyCandidate(response, req.signal)) {
+  while (!storedPool401ReplayDispatched) {
+    const hopCandidate = await inspectPolicyHopCandidate(response, req.signal);
+    if (!hopCandidate.hop) break;
     if (req.signal.aborted) return response;
     const next = rankPolicyFallbackCandidates(initialTrace, tried)
       .find(candidate => staysWithinPolicyAfterRedirect(config, policyEligibility, candidate, policyScope.triedDestinations));
@@ -297,7 +304,7 @@ export async function handleResponsesWithPolicyFallback(
       aliases: [initialRequestedModel ?? initialTrace.requestedModel],
       from: current,
       to: nextTarget,
-      trigger: fallbackTriggerForStatus(response.status),
+      trigger: fallbackTriggerForStatus(response.status, hopCandidate.bodyText),
       admission: options.admission,
       failureStatus: response.status,
       retryAfter: response.headers.get("retry-after"),

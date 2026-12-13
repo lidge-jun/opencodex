@@ -271,6 +271,13 @@ async function handleConnectionStatusRoutesOnDemand(ctx: ManagementContext): Pro
   return handleConnectionStatusRoutes(ctx);
 }
 
+/** Lazy: SSH reverse-tunnel management for host-less remote Claude 1P targets. */
+async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/claude-remote")) return null;
+  const { handleClaudeRemoteRoutes } = await import("./management/claude-remote-routes");
+  return handleClaudeRemoteRoutes(ctx);
+}
+
 export async function handleManagementAPI(
   req: Request,
   url: URL,
@@ -391,6 +398,7 @@ export async function handleManagementAPI(
   let routed: Response | null | undefined;
   try {
     routed = await handleClaudeInterceptRoutes(ctx)
+    ??     (await handleClaudeRemoteRoutesOnDemand(ctx))
     ??     handleSessionRoutes(ctx)
     ??     (await handleLinkRoutesOnDemand(ctx))
     ??     (await handleRemoteWorkspaceRoutesOnDemand(ctx))

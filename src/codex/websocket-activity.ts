@@ -1,18 +1,14 @@
 import { createHash } from "node:crypto";
 import { isAuthorizedProviderExecutedCall, type ProviderExecutedCallType } from "../server/responses-undeclared-tool-guard";
+import { CLIENT_TOOL_CALL_OUTPUT, TOOL_SEARCH_CALL, TOOL_SEARCH_OUTPUT } from "../responses/client-tool-items";
 
 // Logical recency avoids clock adjustments and ties between messages in one millisecond.
 let activityOrder = 0;
 const MAX_PENDING_RESULTS = 1024;
 const MAX_RESULT_ID_LENGTH = 1024;
 const resultTypes: Readonly<Record<string, string>> = {
-  function_call: "function_call_output",
-  custom_tool_call: "custom_tool_call_output",
-  local_shell_call: "function_call_output",
-  shell_call: "shell_call_output",
-  computer_call: "computer_call_output",
-  apply_patch_call: "apply_patch_call_output",
-  tool_search_call: "tool_search_output",
+  ...CLIENT_TOOL_CALL_OUTPUT,
+  [TOOL_SEARCH_CALL]: TOOL_SEARCH_OUTPUT,
   mcp_approval_request: "mcp_approval_response",
 };
 

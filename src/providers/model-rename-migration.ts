@@ -217,6 +217,29 @@ function renameInRecord(value: unknown, from: string, to: string): Record<string
   return next;
 }
 
+/**
+ * Probe provenance labels the declaration it was written with. When the new id already has its own
+ * declaration on an axis, the rename keeps that declaration and discards the retired one, so the
+ * retired id's flag for that axis is dropped instead of moved onto a value the probe never measured.
+ */
+function renameProbeRecord(
+  value: unknown,
+  from: string,
+  to: string,
+  targetDeclares: { inputModalities: boolean; reasoningEfforts: boolean },
+): Record<string, unknown> | null {
+  const next = renameInRecord(value, from, to);
+  if (!next || to in (value as Record<string, unknown>)) return next;
+  const moved = next[to];
+  if (!moved || typeof moved !== "object" || Array.isArray(moved)) return next;
+  const kept: Record<string, unknown> = { ...moved as Record<string, unknown> };
+  if (targetDeclares.inputModalities) delete kept.inputModalities;
+  if (targetDeclares.reasoningEfforts) delete kept.reasoningEfforts;
+  if (kept.inputModalities === true || kept.reasoningEfforts === true) next[to] = kept;
+  else delete next[to];
+  return next;
+}
+
 /** Drop the retired key entirely, leaving any entry already saved under the new id. */
 function dropFromRecord(value: unknown, from: string): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -242,6 +265,19 @@ function targetReasoningMatchesStaleSeed(row: Record<string, unknown>, rename: M
   return !!reasoning && !!efforts && sameStringArray(efforts[rename.to], reasoning.fromEfforts);
 }
 
+function clearReasoningProbeFlag(row: Record<string, unknown>, modelId: string): void {
+  const probes = row.modelCapabilityProbes;
+  if (!probes || typeof probes !== "object" || Array.isArray(probes)) return;
+  const record = probes as Record<string, unknown>;
+  const entry = record[modelId];
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+  const kept: Record<string, unknown> = { ...entry as Record<string, unknown> };
+  delete kept.reasoningEfforts;
+  if (kept.inputModalities === true) record[modelId] = kept;
+  else delete record[modelId];
+  if (Object.keys(record).length === 0) delete row.modelCapabilityProbes;
+}
+
 /** Refresh only exact defaults emitted by the previous registry; preserve user overrides. */
 function refreshTargetSeed(
   row: Record<string, unknown>, rename: ModelRename, savedBefore: { window: boolean; efforts: boolean },
@@ -262,6 +298,7 @@ function refreshTargetSeed(
   const efforts = row.modelReasoningEfforts as Record<string, unknown> | undefined;
   if (!reasoning || !efforts || !sameStringArray(efforts[rename.to], reasoning.fromEfforts)) return changed;
   efforts[rename.to] = [...reasoning.toEfforts];
+  clearReasoningProbeFlag(row, rename.to);
 
   const defaults = (row.modelDefaultReasoningEfforts ??= {}) as Record<string, unknown>;
   if (!(rename.to in defaults)) defaults[rename.to] = reasoning.defaultEffort;
@@ -392,6 +429,11 @@ export function projectModelRenames(
       window: publishes(row.modelContextWindows, rename.to),
       efforts: publishes(row.modelReasoningEfforts, rename.to),
     };
+    // Read before the record loop renames `modelCapabilities` and `modelReasoningEfforts`.
+    const targetDeclares = {
+      inputModalities: publishes(row.modelCapabilities, rename.to),
+      reasoningEfforts: publishes(row.modelReasoningEfforts, rename.to),
+    };
     let touched = false;
     for (const field of MODEL_ID_LISTS) {
       if (isRegistryResidue(seed, field, row[field], rename)) continue;
@@ -413,9 +455,12 @@ export function projectModelRenames(
       if (isRegistryResidue(seed, field, row[field], rename)) continue;
       const next = rename.dropReasoningEffortMap && field === "modelReasoningEffortMap"
         ? dropFromRecord(row[field], rename.from)
-        : renameInRecord(row[field], rename.from, rename.to);
+        : field === "modelCapabilityProbes"
+          ? renameProbeRecord(row[field], rename.from, rename.to, targetDeclares)
+          : renameInRecord(row[field], rename.from, rename.to);
       if (!next) continue;
-      row[field] = next;
+      if (field === "modelCapabilityProbes" && Object.keys(next).length === 0) delete row[field];
+      else row[field] = next;
       touched = true;
     }
     for (const field of MODEL_NESTED_RECORDS) {

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { createTranslatorBudget } from "../../src/lib/translator-budget";
+import { clientFacingModelLabel } from "../../src/lib/error-destination";
+import { preparedInputRefusal } from "../../src/server/responses/input-admission-response";
 import {
   ADMISSION_TOLERANCE,
   checkComboTargetInputAdmission,
@@ -217,6 +220,20 @@ describe("estimateInputTokens", () => {
 });
 
 describe("checkInputAdmission", () => {
+  test("a verified concrete model can refuse an input that fit the Daybreak alias", async () => {
+    const alias = "gpt-daybreak-blue-latest", model = "gpt-6-sol";
+    const route = { providerName: "openai", provider: { ...CANONICAL_NATIVE, modelContextWindows: { [model]: 1_000 } } };
+    const parsed = request([{ role: "user", content: [{ type: "text", text: "a".repeat(25_000) }] }]);
+    const config = { port: 10100, defaultProvider: "openai", providers: { openai: route.provider } };
+    const check = () => preparedInputRefusal(parsed, route, config, {}, clientFacingModelLabel(alias), false, createTranslatorBudget(), {} as never);
+    parsed.modelId = alias;
+    expect(check()).toBeUndefined();
+    parsed.modelId = model;
+    expect(check()?.status).toBe(413);
+    parsed._compactionRequest = true;
+    expect(check()).toBeUndefined();
+  });
+
   const provider: OcxProviderConfig = {
     adapter: "openai-chat",
     baseUrl: "https://example.test/v1",

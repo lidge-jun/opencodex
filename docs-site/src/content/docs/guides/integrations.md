@@ -437,6 +437,13 @@ exception to the conflict rule above: other edits, a different header name, or a
 matching ownership record still require conflict resolution. Unrelated YAML settings and comments
 remain untouched, and the existing snapshot and Restore workflow applies to the upgrade.
 
+## Hermes usage attribution
+
+The exported Hermes provider sends `extra_headers.originator: hermes` to OpenCodex.
+For an existing managed default profile, review and apply the update in **Connect → Hermes**.
+For a named profile, apply it on that profile's page. OpenCodex shows recognized requests
+as **Hermes Agent** in the Usage app filter, the Apps breakdown, and request logs.
+
 ## Hermes profiles
 
 Hermes keeps a separate home for each bot profile. The default profile uses
@@ -517,6 +524,10 @@ source range cannot be identified safely, the operation refuses instead. Kimi Co
 only its own `[providers.opencodex]` and `[models."opencodex/…"]` tables in `config.toml`, keeping
 comments and `[[hooks]]` tables, and refuses when those tables are written another way. For other clients, use
 Restore when you need the previous file bytes: the snapshot is a verbatim copy.
+
+If Refresh or Disable would remove a comment in a managed Kimi table, the file stays unchanged.
+This includes comments after a multiline string's closing quotes. Move the note outside the
+managed table before trying again.
 
 **If a value cannot be rewritten faithfully, the switch refuses instead.** The round
 trip covers the value kinds these formats use in practice, and where it does not —

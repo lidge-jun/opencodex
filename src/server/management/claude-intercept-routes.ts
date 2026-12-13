@@ -9,7 +9,7 @@ export function interceptStartRefusal(ctx: ManagementContext): Response | null {
 }
 
 export async function ensureManagementClaudeIntercept(ctx: ManagementContext): Promise<ClaudeInterceptOutcome> {
-  if (ctx.config.runtimeRole === "client") return { ok: false, reason: "client_role" };
+  if (ctx.config.runtimeRole === "client" && ctx.config.client?.transport !== "link") return { ok: false, reason: "client_role" };
   if (!claudeInterceptEnabled(ctx.config)) return { ok: false, reason: "disabled" };
   if (ctx.deps.ensureClaudeIntercept) return ctx.deps.ensureClaudeIntercept();
   const injected = ctx.deps.getClaudeInterceptState?.();

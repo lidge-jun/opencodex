@@ -1,7 +1,10 @@
+import { usageSessionSnapshot } from "../api";
+import { homeSessionCurrent } from "../home-session-cache";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconRefresh } from "../icons";
 import { type TFn, useI18n } from "../i18n/shared";
 import { readSessionListCache, writeSessionListCache } from "../session-list-cache";
+import { writeStartupChecklistCache } from "../home-session-cache";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
 import { Button } from "@/components/ui-v2/button";
@@ -76,7 +79,7 @@ function deriveCodexRuntimeNotice(
 export default function Startup({ apiBase, machineApiBase = apiBase, connected = false }: { apiBase: string; machineApiBase?: string; connected?: boolean }) {
   const { t } = useI18n();
   const cacheKey = `${STARTUP_PAGE_CACHE_PREFIX}${apiBase}`;
-  const cached = useMemo(() => readSessionListCache<StartupPageCache>(cacheKey), [cacheKey]);
+  const cached = useMemo(() => (!usageSessionSnapshot().blocked ? readSessionListCache<StartupPageCache>(cacheKey) : null), [cacheKey]);
   const startupResourceKey = `startup-page:${apiBase}`;
 
   const [copied, setCopied] = useState<string | null>(null);
@@ -125,6 +128,7 @@ export default function Startup({ apiBase, machineApiBase = apiBase, connected =
   }, [apiBase]);
 
   const fetchStartup = useCallback(async (signal: AbortSignal): Promise<StartupHealthData> => {
+    const sessionGeneration = usageSessionSnapshot().generation;
     const secondaryGeneration = ++secondaryGenerationRef.current;
     const keepSecondary = paintedRef.current;
     // Keep prior notice/tray visible on revalidation; only reserve empty slots on first paint.
@@ -170,12 +174,15 @@ export default function Startup({ apiBase, machineApiBase = apiBase, connected =
       });
       paintedRef.current = true;
       const prevCache = readSessionListCache<StartupPageCache>(cacheKey);
-      writeSessionListCache(cacheKey, {
+      if (homeSessionCurrent(sessionGeneration)) writeSessionListCache(cacheKey, {
         data: next,
         warning: prevCache?.warning ?? null,
         fix: prevCache?.fix ?? null,
         tray: prevCache?.tray ?? null,
       } satisfies StartupPageCache);
+      if (!signal.aborted && homeSessionCurrent(sessionGeneration) && next.diagnosticStale !== true) {
+        writeStartupChecklistCache(apiBase, next);
+      }
 
       const trayPromise = next.platform === "win32"
         ? fetch(`${apiBase}/api/windows-tray`, { signal })
@@ -191,7 +198,7 @@ export default function Startup({ apiBase, machineApiBase = apiBase, connected =
       // Health drives the main page, so publish it before the lower-priority settings/tray
       // requests finish. Their result updates the existing reserved slots independently.
       void Promise.all([settingsPromise, trayPromise]).then(([settings, trayResult]) => {
-        if (signal.aborted || secondaryGeneration !== secondaryGenerationRef.current) return;
+        if (signal.aborted || !homeSessionCurrent(sessionGeneration) || secondaryGeneration !== secondaryGenerationRef.current) return;
         const nextTray = next.platform === "win32" ? trayResult.tray : null;
         if (next.platform === "win32") {
           setTray(nextTray);

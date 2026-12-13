@@ -92,7 +92,10 @@ export class CursorH2SessionPool {
       usable: true,
     };
     this.entries.set(poolKey, entry);
-    session.once("goaway", () => { this.drain(entry, true); });
+    session.once("goaway", (errorCode: number, lastStreamID: number) => {
+      this.evictOnGoaway(entry, errorCode, lastStreamID);
+    });
+    session.once("frameError", () => { this.drain(entry, true); });
     session.on("error", () => { this.drain(entry, false); });
     session.once("close", () => {
       // Identity check: a stale close event from an old session must not evict
@@ -109,15 +112,35 @@ export class CursorH2SessionPool {
     return entry;
   }
 
+  /**
+   * RFC 7540 §6.8 GOAWAY handling: stop admitting new requests immediately by removing the session
+   * from the pool, destroy streams above `lastStreamID` (or every stream on a non-zero error code),
+   * and let accepted in-flight streams finish gracefully before closing the session.
+   */
+  private evictOnGoaway(entry: PoolEntry, errorCode: number, lastStreamID: number): void {
+    entry.usable = false;
+    this.removeEntry(entry);
+    for (const stream of [...entry.streams]) {
+      if (errorCode !== 0 || stream.id === undefined || stream.id > lastStreamID) {
+        entry.streams.delete(stream);
+        stream.destroy();
+      }
+    }
+    entry.session.close();
+  }
+
+  private removeEntry(entry: PoolEntry): void {
+    for (const [key, value] of this.entries) {
+      if (value === entry) { this.entries.delete(key); break; }
+    }
+  }
+
   private drain(entry: PoolEntry, closeSession: boolean): void {
     entry.usable = false;
     for (const stream of [...entry.streams]) stream.destroy();
     entry.streams.clear();
     if (closeSession) entry.session.close();
-    // Remove from map by finding the matching key.
-    for (const [key, value] of this.entries) {
-      if (value === entry) { this.entries.delete(key); break; }
-    }
+    this.removeEntry(entry);
   }
 }
 

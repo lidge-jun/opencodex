@@ -659,7 +659,8 @@ export function modelCapabilities(item: ProviderModelsApiItem): string[] | undef
     if (inspectedCapabilityFields > 256 || out.size >= 32) break;
     if (capabilityFields[key] === true) {
       const normalized = normalizedMetadataString(key, 64);
-      if (normalized) out.add(normalized);
+      // NanoGPT detailed rows use tool_calling for the canonical tools capability.
+      if (normalized) out.add(normalized === "tool_calling" ? "tools" : normalized);
     }
   }
   for (const field of ["supports_tools", "supports_tool_calling", "supports_function_calling"] as const) {
@@ -736,8 +737,10 @@ export function modelInputModalities(
   // Append this fallback after all recognized signals so existing providers keep their
   // resolution, and retain Codex's closed enum rather than advertising output modalities.
   const nestedInput = normalizedStringList(plainRecord(item.modalities)?.input, 8, 24)
-    ?.filter(value => value === "text" || value === "image" || value === "audio");
-  return nestedInput && nestedInput.length > 0 ? nestedInput : undefined;
+    ?.map(value => value === "image/jpeg" || value === "image/png" || value === "image/gif" || value === "image/webp"
+      ? "image" : value)
+    .filter(value => value === "text" || value === "image" || value === "audio");
+  return nestedInput && nestedInput.length > 0 ? [...new Set(nestedInput)] : undefined;
 }
 
 /**
@@ -778,15 +781,48 @@ function discoveredPricingRate(value: unknown): number | undefined {
  * token while the cost overlays and the jawcode bundle quote per 1M, and zero is zero in both.
  */
 export function discoveredPricingStatus(item: ProviderModelsApiItem): "free" | "paid" | "unknown" {
+  const go = discoveredGoTextPricingStatus(item);
+  if (go !== undefined) return go;
   const pricing = plainRecord(item.pricing) ?? plainRecord(plainRecord(item.metadata)?.pricing);
   if (!pricing) return "unknown";
-  const rates = Object.values(pricing).map(discoveredPricingRate);
+  const rates = Object.entries(pricing)
+    .filter(([key, value]) => !(
+      (key === "currency" && typeof value === "string" && /^[A-Z]{3}$/.test(value)) ||
+      (key === "unit" && typeof value === "string" && (value === "per_token" || value === "per_million_tokens"))
+    ))
+    .map(([, value]) => discoveredPricingRate(value));
   if (rates.some(rate => rate !== undefined && rate > 0)) return "paid";
   if (rates.some(rate => rate === undefined)) return "unknown";
   const prompt = discoveredPricingRate(pricing.prompt ?? pricing.input);
   const completion = discoveredPricingRate(pricing.completion ?? pricing.output);
   if (prompt === undefined || completion === undefined) return "unknown";
   return "free";
+}
+
+/**
+ * OpenCode Go publishes `cost.text` instead of a flat `pricing` object. Input and output
+ * prices are required. A present cache rate counts too, so a zero generation price cannot hide
+ * a paid cache. An incomplete or non-numeric cost is unknown, never free.
+ */
+function discoveredGoTextPricingStatus(item: ProviderModelsApiItem): "free" | "paid" | "unknown" | undefined {
+  const text = plainRecord(plainRecord(item.cost)?.text);
+  if (!text) return undefined;
+  const input = plainRecord(text.input);
+  const output = plainRecord(text.output);
+  if (!input || !output || !("price" in input) || !("price" in output)) return "unknown";
+  const rates: Array<number | undefined> = [
+    discoveredPricingRate(input.price),
+    discoveredPricingRate(output.price),
+  ];
+  for (const side of [input, output]) {
+    if (!("cache" in side)) continue;
+    const cache = plainRecord(side.cache);
+    if (!cache || Object.keys(cache).some(key => key !== "read" && key !== "write")) return "unknown";
+    if ("read" in cache) rates.push(discoveredPricingRate(cache.read));
+    if ("write" in cache) rates.push(discoveredPricingRate(cache.write));
+  }
+  if (rates.some(rate => rate === undefined)) return "unknown";
+  return rates.some(rate => rate! > 0) ? "paid" : "free";
 }
 
 export function catalogHintsFromModelsApiItem(providerName: string, item: ProviderModelsApiItem): Partial<CatalogModel> {
@@ -803,6 +839,8 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
   }
   const limits = plainRecord(metadata?.limits);
   const capabilityLimits = plainRecord(plainRecord(item.capabilities)?.limits);
+  // Go publishes its live limits under a singular limit object.
+  const goLimits = providerName === "opencode-go" ? plainRecord(item.limit) : undefined;
   const contextWindow =
     positiveSafeInteger(
       limits?.max_context_length,
@@ -841,6 +879,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
       // OpenGateway publishes a top-level context_window. Keep this last so catalogs
       // already resolving through any recognized field retain their existing window.
       item.context_window,
+      goLimits?.context,
     );
   const maxInputTokens = positiveSafeInteger(limits?.max_input_tokens, item.max_input_tokens);
   const maxOutputTokens = positiveSafeInteger(
@@ -848,6 +887,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     limits?.max_output_tokens,
     metadata?.max_output_tokens,
     item.max_output_tokens,
+    goLimits?.output,
   );
   // Some OpenAI-compatible catalogs expose the selectable ladder under
   // `reasoning_parameters.efforts` instead of the older `reasoning_efforts` key.
@@ -896,3 +936,4 @@ export function boundedOwnedBy(value: unknown): string | undefined {
   if (MODEL_DISCOVERY_METADATA_CONTROL_CHARS.test(value)) return undefined;
   return value;
 }
+

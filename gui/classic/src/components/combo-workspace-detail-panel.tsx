@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type ComboItem,
   type ProviderQuotaStates,
@@ -16,6 +16,7 @@ import { Notice, Switch } from "../ui";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { ComboCapabilities, EffortSelect, StrategySeg, TargetEditor } from "./combo-workspace-controls";
 import { ComboJevDecisionSection } from "./combo-workspace-jev-decision";
+import { applySavedTargetOrder, mergeComboDraft } from "./combo-workspace-merge";
 import { COMBO_STRATEGY_HINT_KEYS, COMBO_TARGETS_HINT_KEYS } from "../combo-workspace-data";
 import { clampedNumberInput, comboDraftErrorText } from "./combo-workspace-utils";
 import type { JevDecisionRow } from "../jev-decision-service";
@@ -76,7 +77,7 @@ export function DetailPanel({
   onBack?: () => void;
   onSaved: (item: ComboItem) => void;
   onRequestRemove?: () => void;
-  onSave: (item: ComboItem, isCreate: boolean, renameFrom?: string) => Promise<{ ok: boolean; error?: string }>;
+  onSave: (item: ComboItem, isCreate: boolean, renameFrom?: string, stored?: ComboItem | null) => Promise<{ ok: boolean; error?: string; item?: ComboItem }>;
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const t = useT();
@@ -104,9 +105,11 @@ export function DetailPanel({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [conflicts, setConflicts] = useState<string[]>([]);
   const dirty = !draftEquals(draft, baseline);
   const allTargetsExhausted = comboQuotaState(draft.targets, providerQuotaStates, providerMap) === "exhausted";
-  const baselineSyncKey = JSON.stringify([baseline.id, baseline.alias, baseline.nativeAlias, baseline.displayName, baseline.strategy, baseline.stickyLimit, baseline.defaultEffort, baseline.imageInput, baseline.reasoningEffortMode, baseline.decisionProvider, baseline.decisionModel, baseline.decisionTimeoutMs, baseline.sessionPin === undefined, baseline.sessionPin, baseline.targets.map(t => [t.provider, t.model, t.weight, t.reasoningEfforts, t.modelProfile])]);
+  const baselineSyncKey = JSON.stringify([baseline.revision, baseline.id, baseline.alias, baseline.nativeAlias, baseline.displayName, baseline.strategy, baseline.stickyLimit, baseline.defaultEffort, baseline.imageInput, baseline.reasoningEffortMode, baseline.decisionProvider, baseline.decisionModel, baseline.decisionTimeoutMs, baseline.sessionPin === undefined, baseline.sessionPin, Boolean(baseline.allowMeteredTargets), Boolean(baseline.quotaOnlyFallback), Boolean(baseline.preserveFallbackModel), baseline.targets.map(t => [t.provider, t.model, t.weight, t.reasoningEfforts, t.speedTiers, t.modelProfile, Boolean(t.metered)])]);
+  const syncedBaseline = useRef({ key: baselineSyncKey, item: baseline });
   const effortMap = useMemo(() => {
     const map = new Map<string, string[] | undefined>();
     for (const model of capabilityModels) {
@@ -125,15 +128,33 @@ export function DetailPanel({
     onDirtyChange(!draftEquals(next, baseline));
   }, [draft, baseline, onDirtyChange]);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDraft(baseline);
-      setMsg(null);
-      setTab("config");
-      onDirtyChange(false);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [baselineSyncKey]);
+  // Reconcile a refresh before another Save event can write the old target policy.
+  useLayoutEffect(() => {
+    if (syncedBaseline.current.key === baselineSyncKey) return;
+    const result = mergeComboDraft(syncedBaseline.current.item, draft, baseline);
+    syncedBaseline.current = { key: baselineSyncKey, item: baseline };
+    setDraft(result.merged);
+    setConflicts(current => [...new Set([...current, ...result.conflicts])]);
+    setMsg(null);
+    setTab("config");
+    onDirtyChange(!draftEquals(result.merged, baseline));
+  }, [baseline, baselineSyncKey, draft, onDirtyChange]);
+
+  const useSavedConflicts = () => {
+    const saved = syncedBaseline.current.item;
+    updateDraft(current => {
+      const next = { ...current };
+      for (const field of conflicts) {
+        if (field === "targets order") continue;
+        Object.assign(next, { [field]: saved[field as keyof ComboItem] });
+      }
+      if (conflicts.includes("targets order") && !conflicts.includes("targets")) {
+        next.targets = applySavedTargetOrder(next.targets, saved.targets);
+      }
+      return next;
+    });
+    setConflicts([]);
+  };
 
   const copyModel = async () => {
     try {
@@ -146,6 +167,7 @@ export function DetailPanel({
   };
 
   const save = async () => {
+    if (conflicts.length) return;
     const code = validateComboDraft(draft, {
       existingIds: otherIds,
       existingAliases: otherAliases,
@@ -172,7 +194,7 @@ export function DetailPanel({
     };
     const renameFrom = !isCreate && trimmedId !== baseline.id ? baseline.id : undefined;
     try {
-      const res = await onSave(item, isCreate, renameFrom);
+      const res = await onSave(item, isCreate, renameFrom, isCreate ? null : syncedBaseline.current.item);
       if (!res.ok) {
         setMsg({ ok: false, text: res.error || t("cws.saveFailed") });
         return;
@@ -181,7 +203,10 @@ export function DetailPanel({
         ok: true,
         text: isCreate ? t("cws.created", { model: item.model }) : t("cws.saved"),
       });
-      onSaved(item);
+      const saved = res.item ?? item;
+      syncedBaseline.current = { key: baselineSyncKey, item: saved };
+      setDraft(saved);
+      onSaved(saved);
     } finally {
       setBusy(false);
     }
@@ -212,13 +237,18 @@ export function DetailPanel({
               <IconTrash width={14} height={14} /> {t("common.remove")}
             </button>
           )}
-          <button id={isCreate ? "cwi-edit-create" : "cwi-edit-save"} type="button" className="btn btn-primary btn-sm" disabled={(!isCreate && !dirty) || busy || allTargetsExhausted} onClick={() => { void save(); }}>
+          <button id={isCreate ? "cwi-edit-create" : "cwi-edit-save"} type="button" className="btn btn-primary btn-sm" disabled={(!isCreate && !dirty) || busy || allTargetsExhausted || conflicts.length > 0} onClick={() => { void save(); }}>
             {busy ? t("common.saving") : t(isCreate ? "cws.create" : "common.save")}
           </button>
         </div>
       </div>
 
       {msg && <Notice tone={msg.ok ? "ok" : "err"}>{msg.text}</Notice>}
+      {conflicts.length > 0 && <Notice tone="err">
+        {t("pws.draftConflictFields")} {conflicts.map(field => field === "targets order" ? t("cws.targets.order") : field).join(", ")} {t("pws.draftConflictResolveFirst")}
+        <button type="button" className="btn btn-ghost btn-sm" onClick={useSavedConflicts}>{t("pws.draftConflictUseSaved")}</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConflicts([])}>{t("pws.draftConflictKeepDraft")}</button>
+      </Notice>}
       {allTargetsExhausted && (
         <div className="cwi-quota-banner" role="status" aria-live="polite">
           {t("cws.quota.allExhausted")}

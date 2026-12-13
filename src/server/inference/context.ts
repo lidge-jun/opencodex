@@ -4,6 +4,7 @@ import { GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST } from "../../oauth/generic-acco
 import type { RequestLogContext } from "../request-log";
 import { attachRequestSpendTracker } from "../responses/request-spend";
 import type { SpendAdmissionPolicy } from "../../lib/spend-reservation-ledger";
+import { adoptIngressTurnReplayState } from "../../lib/turn-replay-gate";
 
 // Only ingress owns an expandable policy. Exact caller budgets and combo-derived scopes
 // never enter this map, even when their policy happens to equal the default profile.
@@ -24,7 +25,9 @@ export function createInferenceSendBudget(
   capturedPolicy?: SpendAdmissionPolicy,
 ): RequestExecutionBudget {
   const policy = { ...CODEX_TEXT_GUARDED_BUDGET_POLICY };
-  const budget = createRequestExecutionBudget(policy, undefined, attachRequestSpendTracker(req, logCtx, undefined, capturedPolicy));
+  // The lane's ingress turn (if one is open and unowned) is this budget's replay state.
+  const budget = createRequestExecutionBudget(policy, undefined, attachRequestSpendTracker(req, logCtx, undefined, capturedPolicy),
+    adoptIngressTurnReplayState());
   ingressPolicies.set(budget, policy);
   return budget;
 }

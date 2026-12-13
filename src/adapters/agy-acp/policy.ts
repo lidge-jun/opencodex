@@ -1,10 +1,8 @@
 /**
  * Use policy for the Antigravity ACP provider (plan 080).
  *
- * Google permits a personal app to launch the official `agy acp` binary for the user's own account
- * when use is interactive and user-directed, not an unattended worker pool or automated agent loop,
- * and points programmatic workloads to a Gemini API key or Vertex AI. OpenCodex documents that and
- * enforces only signals it can know for certain: a subagent turn (`x-codex-parent-thread-id`), an
+ * This OpenCodex preset serves local, interactive use. It checks the signals available at
+ * admission: a subagent turn (`x-codex-parent-thread-id`), an
  * unattended Codex turn that Codex itself labels (a memory-pipeline turn, an automatic compaction or a spawned thread), a
  * combo member or a combo's internal decision call, a route chosen by subagent fallback, and a
  * request the listener classified as remote. No heuristic beyond those is applied.
@@ -38,8 +36,8 @@ export interface AgyAcpPolicyRefusal {
   message: string;
 }
 
-const INTERACTIVE_MESSAGE = "The Antigravity CLI (ACP) provider is for interactive, user-directed turns only: it refuses subagent and spawned-thread turns, Codex memory and automatic compaction turns, combo members and combo decision calls, and subagent-fallback routing, per Google's terms for the agy acp binary. Use a Gemini API key or Vertex AI for programmatic workloads.";
-const LOCAL_MESSAGE = "The Antigravity CLI (ACP) provider requires a local connection to the proxy host. Hub links and connections classified as remote are refused. Use a Gemini API key or Vertex AI for shared or programmatic workloads.";
+const INTERACTIVE_MESSAGE = "OpenCodex reserves the Antigravity CLI (ACP) provider for interactive, user-directed turns only. This preset refuses subagent, memory, automatic compaction, and combo or fallback requests. For automated Gemini model requests, use a Gemini API key or Gemini Enterprise Agent Platform.";
+const LOCAL_MESSAGE = "The Antigravity CLI (ACP) provider requires a local connection to the proxy host. Hub links and connections classified as remote are refused. Use a Gemini API key or Gemini Enterprise Agent Platform for shared or programmatic workloads.";
 
 /** Codex labels its own automatic compaction (`request_kind: "compaction"`, `trigger: "auto"`); a manual /compact is user-directed. */
 function isAutoCompactionMetadata(value: unknown): boolean {

@@ -18,8 +18,8 @@ const expires = "2026-12-01T00:00:00Z";
 const payload = {
   available_count: 3, total_earned_count: 4, ignored: "private",
   credits: [
-    { id: "private-id", granted_at: granted, expires_at: null, reset_type: "weekly", status: "available", title: "x".repeat(205), description: "Reset detail", ignored: "private" },
-    { id: "private-id-2", granted_at: granted, expires_at: expires },
+    { id: "fixture-credit-1", granted_at: granted, expires_at: null, reset_type: "weekly", status: "available", title: "x".repeat(205), description: "Reset detail", ignored: "private" },
+    { id: "fixture-credit-2", granted_at: granted, expires_at: expires },
     { granted_at: granted, status: 42 },
     { expires_at: expires },
   ],
@@ -47,13 +47,13 @@ describe("reset-credit safe DTO", () => {
     await flushConfigDirHardeningForTests();
     removeTreeWithRetry(home);
   });
-  test("route retains non-expiring rows and bounded display fields without ids", async () => {
+  test("route retains non-expiring rows, bounded display fields and the selectable opaque id", async () => {
     const req = new Request("http://localhost/api/codex-auth/reset-credits?accountId=dto-pool");
     const resp = await handleCodexAuthAPI(req, new URL(req.url), config);
     expect(resp?.status).toBe(200);
     expect(await resp?.json()).toEqual({ available_count: 3, total_earned_count: 4, credits: [
-      { granted_at: granted, expires_at: null, reset_type: "weekly", status: "available", title: "x".repeat(200), description: "Reset detail" },
-      { granted_at: granted, expires_at: expires },
+      { id: "fixture-credit-1", granted_at: granted, expires_at: null, reset_type: "weekly", status: "available", title: "x".repeat(200), description: "Reset detail" },
+      { id: "fixture-credit-2", granted_at: granted, expires_at: expires },
       { granted_at: granted, expires_at: null },
     ] });
   });

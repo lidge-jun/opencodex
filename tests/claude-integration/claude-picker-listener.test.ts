@@ -885,3 +885,88 @@ boundedPickerTest("an h2 target the URL parser rejects is refused without upstre
     expect(f.logs).toEqual(["picker session h2", "picker request refused 400", "picker GET other 200"]);
   } finally { session.destroy(); await wait(f.close()); }
 });
+
+test("model_selector refresh for local Desktop surfaces is rewritten and ccr/cowork stream untouched", async () => {
+  const f = await fixture((req, res) => {
+    const pathname = new URL(req.url ?? "/", "https://claude.ai").pathname;
+    const surface = pathname.split("/").pop() ?? "ccd";
+    const payload = Buffer.from(JSON.stringify({
+      model_selector_config: [{ id: surface, revision: 7, models: [{ id: "claude-native", name: "Native", section: "main" }] }],
+      model_selector_state: [{ id: surface, model: "claude-native" }],
+    }));
+    const gzipped = gzipSync(payload);
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Content-Encoding": "gzip",
+      "Content-Length": String(gzipped.length),
+      ETag: "rev-7",
+    });
+    res.end(gzipped);
+  });
+  try {
+    for (const surface of ["ccd", "code", "code_projects_coordinator", "code_projects_threads"] as const) {
+      const received = await f.get(`/api/organizations/org-uuid-1/model_selector/${surface}?model_selector_texts=safeguard_fallback_notices:${surface}`);
+      expect(received.status).toBe(200);
+      expect(received.headers["content-encoding"]).toBeUndefined();
+      expect(received.headers.etag).toBeUndefined();
+      const parsed = JSON.parse(received.body.toString()) as { model_selector_config: Array<{ id: string; revision: number; models: Array<{ id: string }> }>; model_selector_state: Array<{ id: string; model: string }> };
+      expect(parsed.model_selector_config[0]?.revision).toBe(7);
+      expect(parsed.model_selector_config[0]?.models.map(m => m.id)).toEqual(["claude-native", "ocx-model"]);
+      expect(parsed.model_selector_state).toEqual([{ id: surface, model: "claude-native" }]);
+    }
+    for (const surface of ["ccr", "cowork"] as const) {
+      const received = await f.get(`/api/organizations/org-uuid-1/model_selector/${surface}`);
+      expect(received.status).toBe(200);
+      expect(received.headers["content-encoding"]).toBe("gzip");
+      expect(received.headers.etag).toBe("rev-7");
+    }
+    expect(f.logs).toEqual([
+      "picker GET model_selector 200", "picker GET model_selector rewritten(+1)",
+      "picker GET model_selector 200", "picker GET model_selector rewritten(+1)",
+      "picker GET model_selector 200", "picker GET model_selector rewritten(+1)",
+      "picker GET model_selector 200", "picker GET model_selector rewritten(+1)",
+      "picker GET other 200",
+      "picker GET other 200",
+    ]);
+    // Privacy: org UUIDs and paths never reach the log.
+    expect(f.logs.join("\n")).not.toContain("org-uuid-1");
+  } finally { await f.close(); }
+});
+
+test("model_selector fails open on non-200, malformed JSON, and encoded cap overflow", async () => {
+  const malformed = Buffer.from("{bad-json");
+  const notFound = Buffer.from(JSON.stringify({ error: "not_found" }));
+  const oversized = Buffer.from(JSON.stringify({
+    model_selector_config: [{ id: "ccd", models: [{ id: "claude-native", name: "Native", section: "main" }] }],
+    pad: "x".repeat(64),
+  }));
+  const f = await fixture((req, res) => {
+    const pathname = new URL(req.url ?? "/", "https://claude.ai").pathname;
+    if (pathname.includes("/org-404/")) {
+      res.writeHead(404, { "Content-Type": "application/json", "Content-Length": String(notFound.length), ETag: "e404" });
+      res.end(notFound);
+    } else if (pathname.includes("/org-bad/")) {
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": String(malformed.length), ETag: "ebad" });
+      res.end(malformed);
+    } else {
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": String(oversized.length), ETag: "ecap" });
+      res.end(oversized);
+    }
+  }, { maxEncodedBytes: 40 });
+  try {
+    const r404 = await f.get("/api/organizations/org-404/model_selector/ccd");
+    expect(r404.status).toBe(404);
+    expect(r404.body.equals(notFound)).toBe(true);
+    expect(r404.headers.etag).toBe("e404");
+
+    const rBad = await f.get("/api/organizations/org-bad/model_selector/ccd");
+    expect(rBad.status).toBe(200);
+    expect(rBad.body.equals(malformed)).toBe(true);
+    expect(rBad.headers.etag).toBe("ebad");
+
+    const rCap = await f.get("/api/organizations/org-cap/model_selector/ccd");
+    expect(rCap.status).toBe(200);
+    expect(rCap.body.equals(oversized)).toBe(true);
+    expect(rCap.headers.etag).toBe("ecap");
+  } finally { await f.close(); }
+});

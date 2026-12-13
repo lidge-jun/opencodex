@@ -22,8 +22,10 @@ import {
   upsertOAuthProvider,
 } from "../../oauth";
 import { removeCredential } from "../../oauth/store";
+import { projectUsageApps, type UsageAppSummary } from "../../usage/app-breakdown";
 import { getFailureProjection } from "../../usage/failure-projection-cache";
 import { MAX_USAGE_CONFIGURED_KEYS, parseUsageSource, snapshotConfiguredKeyIds } from "../../usage/source-filter";
+import { presentUnfilteredUsageSummary, selectsEverySource } from "./usage-source-presentation";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
 import { enrichProviderFromCatalog, listKeyLoginProviders } from "../../oauth/key-providers";
 import { deriveProviderPresets } from "../../providers/derive";
@@ -72,6 +74,7 @@ import { getRequestLogEntries, queryRequestLogs, type RequestLogEntry } from "..
 import { decodeRequestLogCursor, selectRequestLogPoll } from "../request-log-cursor";
 import { estimateComboCost, estimateRequestCost, normalizeCostTokens, tokensPerSecond } from "../../usage/cost";
 import { userCostOverlayVersion } from "../../usage/user-cost-overlays";
+import { triggerPriceCatalogRefresh } from "../../usage/price-catalog";
 import type { PersistedUsageAttempt } from "../../usage/log";
 import { isAllowedRequestOrigin, jsonResponse, providerManagementConfigError, publicProviderBaseUrl, safeConfigDTO } from "../auth-cors";
 import { applySystemEnvToggle } from "../system-env";
@@ -232,12 +235,22 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     if (denied) return denied;
     if (ctx.config.runtimeRole === "client") return jsonResponse({ error: "device inventory unavailable on a child" }, 403);
     try {
-      const aliases = new Map<string, string | null>();
+      // One entry per configured key: exactly the IDs the facets route can select, bounded like
+      // them, so the picker can list them before (or without) counts. `configured` tells the
+      // picker this server sends that roster; older servers listed only link keys. Remote Link
+      // records only supply labels, so a link whose key was removed adds nothing. A key without a
+      // link (a hub's direct clients) is labelled by the name the operator gave it in the API tab,
+      // with `linked: false` so the picker does not call it a Remote Link. An ambiguous link alias
+      // or an unnamed key stays unlabelled.
+      const links = new Map<string, string | null>();
       for (const link of readStoreFor(ctx).links) {
-        aliases.set(link.apiKeyId, aliases.has(link.apiKeyId) ? null : link.alias);
+        links.set(link.apiKeyId, links.has(link.apiKeyId) ? null : link.alias);
       }
-      const devices = [...aliases].sort(([left], [right]) => left.localeCompare(right))
-        .map(([apiKeyId, alias]) => ({ apiKeyId, alias }));
+      const devices = configuredUsageKeyIds(config).map(id => {
+        if (links.has(id)) return { apiKeyId: id, alias: links.get(id)!, linked: true, configured: true };
+        const name = config.apiKeys?.find(key => key.id === id)?.name.trim() ?? "";
+        return { apiKeyId: id, alias: name && name.length <= 255 ? name : null, linked: false, configured: true };
+      });
       return Response.json({ devices }, { headers: { "cache-control": "no-store" } });
     } catch {
       return jsonResponse({ error: "link_store_unavailable" }, 503);
@@ -245,6 +258,10 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
   }
 
   if (url.pathname === "/api/usage" && req.method === "GET") {
+    const usageAccept = req.headers.get("accept");
+    const usageReply = <T extends { apps?: readonly UsageAppSummary[] }>(body: T): Response =>
+      Response.json(projectUsageApps(body, usageAccept), { headers: { "cache-control": "no-store" } });
+    triggerPriceCatalogRefresh();
     const source = parseUsageSource(url.searchParams);
     if (source.kind === "invalid") return jsonResponse({ error: "invalid usage source filter" }, 400);
     const unconfigured = source.kind === "filtered" && source.filter.device.kind === "unconfigured";
@@ -319,7 +336,8 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
       ...(source.kind === "filtered" ? { sourceFilter: source.filter } : {}),
       ...(configuredIds ? { configuredApiKeyIds: configuredIds } : {}),
     };
-    const filterRequested = source.kind === "filtered" || window !== undefined || [filter.provider, filter.model, filter.apiKeyId]
+    const everySource = selectsEverySource(source);
+    const filterRequested = (source.kind === "filtered" && !everySource) || window !== undefined || [filter.provider, filter.model, filter.apiKeyId]
       .some(value => typeof value === "string" && value.trim() !== "");
     const now = Date.now();
     try {
@@ -341,7 +359,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
         && now < cached.freshUntil
         && now < cached.expiresAt
         && observedSize >= cached.lastSeenSize) {
-        return jsonResponse(refreshedUsageSummary(cached.summary, range, now));
+        return usageReply(presentUnfilteredUsageSummary(refreshedUsageSummary(cached.summary, range, now), everySource));
       }
       if (cached && !filterRequested) discardUsageSummaryCacheEntry(cacheKey);
       if (filterRequested) {
@@ -366,7 +384,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
           snapshotWindowStart: accumulator.snapshotWindow.start,
           snapshotWindowEnd: accumulator.snapshotWindow.end,
         };
-        return unconfigured ? Response.json(body, { headers: { "cache-control": "no-store" } }) : jsonResponse(body);
+        return usageReply(body);
       }
 
       const configuredApiKeyIds = (config.apiKeys ?? []).map(key => key.id);
@@ -400,7 +418,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
         || currentTimeZone !== aggregate.timeZone) {
         // The aggregate is internally consistent, but an input changed after
         // its scan. Serve it uncached and let the next request rebuild.
-        return jsonResponse(requestedSummary);
+        return usageReply(presentUnfilteredUsageSummary(requestedSummary, everySource));
       }
       // Derived from the canonical constants rather than re-listed: a subset
       // literal type-checks perfectly happily, so a range added to the union
@@ -430,7 +448,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
           });
         }
       }
-      return jsonResponse(requestedSummary);
+      return usageReply(presentUnfilteredUsageSummary(requestedSummary, everySource));
     } catch {
       if (sessionGuard && sessionGuard(ctx, "dashboard")) return expiredUsageSession();
       // A missing ledger is handled as an empty installation by the reader. Reaching this catch

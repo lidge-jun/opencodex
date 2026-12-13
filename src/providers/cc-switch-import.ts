@@ -603,6 +603,7 @@ export function isProviderReferencedInConfig(config: OcxConfig, name: string): b
 
   const startsWithPrefix = (v: unknown): boolean => typeof v === "string" && v.trim().startsWith(prefix);
   if (startsWithPrefix(config.claudeCode?.classifierModel)) return true;
+  if (startsWithPrefix(config.claudeCode?.classifierStage1)) return true;
   if ((config.claudeCode?.classifierFallbacks ?? []).some(startsWithPrefix)) return true;
   if (config.subagentModelFallbackByModel) {
     for (const [k, list] of Object.entries(config.subagentModelFallbackByModel)) {

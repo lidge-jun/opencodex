@@ -49,6 +49,7 @@ export const PROVIDER_EXECUTED_DECLARATION_CALL_TYPES = new Map<string, Provider
 /** Nameless declaration kinds whose response items still require client execution. */
 const NAMELESS_CLIENT_DECLARATION_CALL_TYPES = new Map([
   ["local_shell", "local_shell_call"],
+  ["shell", "shell_call"],
   ["tool_search", "tool_search_call"],
   ["computer_use_preview", "computer_call"],
   ["computer_use", "computer_call"],
@@ -56,6 +57,7 @@ const NAMELESS_CLIENT_DECLARATION_CALL_TYPES = new Map([
 
 const NAMELESS_CLIENT_CALL_DISPLAY_NAMES = new Map([
   ["local_shell_call", "local_shell"],
+  ["shell_call", "shell"],
   ["tool_search_call", "tool_search"],
   ["computer_call", "computer_use"],
 ]);
@@ -76,6 +78,7 @@ const NAMELESS_TOOL_SPEC_TYPES = new Set([
   "mcp",
   "tool_search",
   "local_shell",
+  "shell",
   "x_search",
 ]);
 

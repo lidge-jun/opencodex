@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, StrictMode } from "react";
+import { flushSync } from "react-dom";
 import type { Root } from "react-dom/client";
-import { type ComboItem, draftEquals, providerQuotaStatesFromReports, toPutBody } from "../src/combo-workspace-data";
+import { type ComboItem, draftEquals, parseComboList, providerQuotaStatesFromReports, toPutBody } from "../src/combo-workspace-data";
 import ComboWorkspace from "../src/components/ComboWorkspace";
+import { AddComboModal } from "../src/components/combo-workspace-add-modal";
 import { ComboRoutingEditor } from "../src/components/combo-workspace-fallback";
 import { applySavedTargetOrder, mergeComboDraft } from "../src/components/combo-workspace-merge";
 import { LanguageProvider } from "../src/i18n/provider";
+import { chooseOption, selectTrigger } from "./helpers/custom-select";
 
 const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
 let previousGlobals: Record<(typeof globals)[number], unknown>;
@@ -76,6 +79,76 @@ function railButton(container: HTMLElement, model: string): HTMLButtonElement {
   if (!button) throw new Error(`rail row not found: ${model}`);
   return button;
 }
+
+test("target speed rules can be created, reloaded, edited, and cleared", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const primary = { provider: "openai", model: "gpt-5", clientKey: "ct-primary" };
+  const fallback = { provider: "api", model: "backup", clientKey: "ct-backup" };
+  const initialDraft = { ...combos[0]!, targets: [primary, fallback] };
+  const providerQuotaStates = {};
+  const providers = [{ name: "openai" }, { name: "api" }];
+  const models = [{ provider: "openai", id: "gpt-5" }, { provider: "openai", id: "replacement" }, { provider: "api", id: "backup" }];
+  const writes: ReturnType<typeof toPutBody>[] = [];
+  const onSave = (item: ComboItem, stored?: ComboItem | null) => {
+    const body = toPutBody(item, { stored });
+    writes.push(body);
+    const [saved] = parseComboList({ combos: [{ ...body.combo, id: item.id }] });
+    return { ok: true, item: saved! };
+  };
+  const policy = () => [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')]
+    .find(button => button.textContent === "Set speeds per target")!;
+  const tier = (index: number, speed: "fast" | "ultrafast") =>
+    container.querySelectorAll<HTMLInputElement>(`input[type="checkbox"][value="${speed}"]`)[index]!;
+  try {
+    await act(async () => root.render(<LanguageProvider>
+      <AddComboModal existingIds={[]} existingAliases={[]} providerMap={{ openai: {}, api: {} }}
+        providerQuotaStates={providerQuotaStates} providers={providers} models={models}
+        initialDraft={initialDraft} onClose={() => {}} onSubmit={async item => onSave(item, null)} />
+    </LanguageProvider>));
+    expect(policy().getAttribute("aria-checked")).toBe("false");
+    await act(async () => { policy().click(); });
+    await act(async () => { tier(0, "fast").click(); });
+    await act(async () => { tier(0, "ultrafast").click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>("dialog .cwi-modal-actions .btn-primary")!.click(); });
+    expect(writes[0]?.combo.targets).toEqual([
+      { provider: "openai", model: "gpt-5", speedTiers: ["fast", "ultrafast"] },
+      { provider: "api", model: "backup", speedTiers: [] },
+    ]);
+
+    const stored = parseComboList({ combos: [{ ...writes[0]!.combo, id: initialDraft.id }] });
+    await act(async () => root.render(<LanguageProvider>
+      <ComboWorkspace combos={stored} providerQuotaStates={providerQuotaStates} providers={providers}
+        models={models} onRefresh={() => {}} onAdd={() => {}} adding={false}
+        onCloseAdd={() => {}} onCreated={() => {}} onRemove={async () => ({ ok: true })}
+        onSave={async (item, _isCreate, _renameFrom, before) => onSave(item, before)} />
+    </LanguageProvider>));
+    await act(async () => { railButton(container, "combo/alpha").click(); });
+    await flushTimers();
+    expect(policy().getAttribute("aria-checked")).toBe("true");
+    expect(tier(0, "fast").checked).toBe(true);
+    expect(tier(0, "ultrafast").checked).toBe(true);
+    expect(tier(1, "ultrafast").checked).toBe(false);
+
+    await act(async () => { tier(0, "fast").click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.click(); });
+    expect(writes[1]?.combo.targets.map(target => target.speedTiers)).toEqual([["ultrafast"], []]);
+
+    await chooseOption(selectTrigger(container, '[role="combobox"][aria-label="Model"]'), "replacement");
+    expect(tier(0, "ultrafast").checked).toBe(false);
+    await act(async () => { container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.click(); });
+    expect(writes[2]?.combo.targets[0]).toEqual({ provider: "openai", model: "replacement", speedTiers: [] });
+
+    await act(async () => { policy().click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.click(); });
+    expect(writes[3]?.combo.targets.every(target => !Object.hasOwn(target, "speedTiers"))).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
 
 test("Strict Mode: edit, revert, and unsaved navigation keep dirty state coherent", async () => {
   const { createRoot } = await import("react-dom/client");
@@ -225,7 +298,7 @@ test("dirty Save disables for exhausted targets and re-enables on quota recovery
   container.remove();
 });
 
-test("a save before the editor's reset never restores cleared paid-call settings", async () => {
+test.each(["before reset", "after reset"] as const)("cleared paid-call settings stay cleared when Save is clicked %s", async order => {
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
@@ -261,13 +334,24 @@ test("a save before the editor's reset never restores cleared paid-call settings
   await flushTimers();
   await act(async () => { railButton(container, "combo/window").click(); });
   await flushTimers();
-  // The poll lands and the save follows before the editor's reset timer runs.
-  await act(async () => { render([cleared]); });
-  await act(async () => { container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.click(); });
-
-  expect(bodies).toHaveLength(1);
-  expect(bodies[0]!.combo).not.toHaveProperty("allowMeteredTargets");
-  expect(bodies[0]!.combo.targets).toEqual([{ provider: "openai", model: "gpt-5" }]);
+  const save = container.querySelector<HTMLButtonElement>("#cwi-edit-save")!;
+  if (order === "before reset") {
+    await act(async () => {
+      // Commit the poll and click in the same JS task: the scheduled reset cannot run between them.
+      flushSync(() => render([cleared]));
+      expect(save.disabled).toBe(false);
+      save.click();
+    });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]!.combo).not.toHaveProperty("allowMeteredTargets");
+    expect(bodies[0]!.combo.targets).toEqual([{ provider: "openai", model: "gpt-5" }]);
+  } else {
+    await act(async () => { render([cleared]); });
+    await flushTimers();
+    expect(save.disabled).toBe(true);
+    await act(async () => { save.click(); });
+    expect(bodies).toEqual([]);
+  }
 
   await act(async () => { root.unmount(); });
   container.remove();
@@ -548,6 +632,19 @@ test("divergent target reorders conflict while one-sided reorders merge", () => 
   const remoteOnly = mergeComboDraft(previous, previous, remote);
   expect(remoteOnly.conflicts).toEqual([]);
   expect(remoteOnly.merged.targets.map(t => t.model)).toEqual(["a", "c", "b"]);
+});
+
+test("remote speed edits and target removal merge over a local speed-tier reorder", () => {
+  const saved: ComboItem = { ...combos[0]!, targets: [{ ...combos[0]!.targets[0]!, speedTiers: ["fast", "ultrafast"] }] };
+  const reordered: ComboItem = { ...saved, targets: [{ ...saved.targets[0]!, speedTiers: ["ultrafast", "fast"] }] };
+  expect(draftEquals(saved, reordered)).toBe(true);
+
+  const updated: ComboItem = { ...saved, targets: [{ ...saved.targets[0]!, speedTiers: ["fast"] }] };
+  expect(mergeComboDraft(saved, reordered, updated)).toEqual({ merged: updated, conflicts: [] });
+
+  const removed: ComboItem = { ...saved, targets: [] };
+  expect(mergeComboDraft(saved, reordered, removed)).toEqual({ merged: removed, conflicts: [] });
+  expect(reordered.targets[0]!.speedTiers).toEqual(["ultrafast", "fast"]);
 });
 
 test("reconciliation preserves multiple unsaved blank target rows in place", () => {

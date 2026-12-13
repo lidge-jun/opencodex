@@ -26,6 +26,7 @@ const rows = {
   pageChecklist: ["Checklist", "체크리스트", "Checkliste", "Liste de contrôle", "清单", "清單", "Чек-лист", "チェックリスト", "Kontrol listesi", "Danh sách", "Checklist", "Lista de pasos"],
   pageAllSettings: ["All settings", "전체 설정", "Alle Einstellungen", "Tous les réglages", "全部设置", "全部設定", "Все настройки", "すべての設定", "Tüm ayarlar", "Mọi cài đặt", "Todos os ajustes", "Toda la configuración"],
   pageProxyDetails: ["Proxy details", "프록시 세부", "Proxy-Details", "Détails du proxy", "代理详情", "代理詳情", "Детали прокси", "プロキシ詳細", "Proxy ayrıntıları", "Chi tiết proxy", "Detalhes do proxy", "Detalles del proxy"],
+  sidebarMore: ["Preferences & links", "환경설정 및 링크", "Einstellungen & Links", "Préférences et liens", "偏好与链接", "偏好與連結", "Настройки и ссылки", "設定とリンク", "Tercihler ve bağlantılar", "Tùy chọn & liên kết", "Preferências e links", "Preferencias y enlaces"],
   // ---- home -------------------------------------------------------------------
   homeOk: ["Everything is running", "모든 게 정상이에요", "Alles läuft", "Tout fonctionne", "一切正常", "一切正常", "Всё работает", "すべて正常です", "Her şey çalışıyor", "Mọi thứ đang chạy", "Tudo funcionando", "Todo funciona"],
   homeErrorsUnavailable: ["Recent errors unavailable", "최근 오류를 확인할 수 없어요", "Letzte Fehler nicht verfügbar", "Erreurs récentes indisponibles", "无法获取最近的错误", "無法取得最近的錯誤", "Последние ошибки недоступны", "最近のエラーを取得できません", "Son hatalar kullanılamıyor", "Không thể tải lỗi gần đây", "Erros recentes indisponíveis", "Errores recientes no disponibles"],

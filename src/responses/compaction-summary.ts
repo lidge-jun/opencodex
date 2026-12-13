@@ -2,6 +2,20 @@ import type { AdapterEvent } from "../types";
 import { releaseTranslatedEvent, type TranslatorBudget } from "../lib/translator-budget";
 import { isTruncatedStopReason } from "./truncated-stop-reason";
 
+type SummaryFailure = { type: "upstream_error"; code: "compaction_invalid_summary"; message: string };
+const summaryFailures = new WeakMap<object, SummaryFailure>();
+
+/** Only the summary guard can originate this verdict. Provider error fields are never evidence. */
+export function bufferedCompactionFailure(response: Response): SummaryFailure | undefined {
+  return summaryFailures.get(response);
+}
+
+export function bindBufferedCompactionFailure(response: Response, event: AdapterEvent | undefined): Response {
+  const failure = event && summaryFailures.get(event);
+  if (failure) summaryFailures.set(response, failure);
+  return response;
+}
+
 /** Keep only visible prose and terminal events in a routed summary. */
 export async function* guardCompactionSummary(
   events: AsyncIterable<AdapterEvent>,
@@ -27,14 +41,16 @@ export async function* guardCompactionSummary(
         && ((policy === "anthropic" && attemptedTool) || !hasText
           || (event.stopReason !== undefined && event.stopReason !== "end_turn" && event.stopReason !== "stop_sequence"))) {
         releaseTranslatedEvent(event, budget);
-        yield {
-          type: "error", status: 502, errorType: "upstream_error",
-          code: "compaction_invalid_summary", retryable: false,
+        const failure: SummaryFailure = {
+          type: "upstream_error", code: "compaction_invalid_summary",
           message: policy === "anthropic"
             ? "Compaction requires a non-empty text summary without tool calls and a normal completion."
             : "Compaction requires a non-empty text summary and a normal completion.",
-          usage: event.usage,
         };
+        const error = { type: "error", status: 502, errorType: failure.type, code: failure.code,
+          message: failure.message, retryable: false, usage: event.usage } as const;
+        summaryFailures.set(error, failure);
+        yield error;
       } else {
         yield event;
       }

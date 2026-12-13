@@ -76,7 +76,7 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/pnpm-read-policy.mjs","withPnpmCommandCwd","run(cwd)",1,"callback reauthorizes package immediately before spawn in bin/ocx.mjs or runOwnedPnpm"],
   ["src/update/pnpm-read-policy.mjs","withPnpmCommandCwd","writeFileSync(join(cwd, files[",2,"exclusive private read-policy files in own temporary command cwd"],
   ["src/update/pnpm-read-policy.mjs","withPnpmCommandCwd","ownedArtifactUnlink(join(cwd, name))",1,"remove only this command's private read-policy files"],
-  ["src/update/proxy-liveness-probe.mjs","probeProxyLiveness","probeSpawnSync( process.execPath,",1,"read-only bounded process/registration/registry probe"],
+  ["src/update/proxy-liveness-probe.mjs","probeProxyEndpoint","probeSpawnSync( process.execPath,",1,"read-only bounded process/registration/registry probe"],
   ["src/update/registry-integrity.mjs","checkRegistryPackageIntegrity","run([\"view\",",1,"read-only bounded process/registration/registry probe"],
   ["src/update/service-home-probe.mjs","probeUpdateServiceHome","run(bin, [...prefix, ...UPDATE_HOME_PROBE_ARGS],",1,"read-only bounded process/registration/registry probe"],
   ["src/update/service-home-probe.mjs","probeUpdatePackageOnlyLauncher","run(node, [launcher, \"__update-package-only-probe\"],",1,"read-only bounded process/registration/registry probe"],

@@ -8,10 +8,19 @@ import {
   type AttemptDeliveryTarget,
 } from "../../src/usage/attempt-delivery";
 import { normalizeUsageEntryForTest, type PersistedUsageEntry } from "../../src/usage/log";
+import { CLIENT_EXECUTED_CALL_TYPE_SET } from "../../src/responses/client-tool-items";
 
 const COUNTERS = Object.keys(createAttemptDeliverySummary());
 
 describe("attempt delivery summary", () => {
+  test("every client-executed call is a side effect", () => {
+    for (const type of CLIENT_EXECUTED_CALL_TYPE_SET) {
+      const target: AttemptDeliveryTarget = {};
+      const recorder = bindAttemptDeliveryRecorder({}, () => target);
+      recorder.noteBufferedDelivery({ output: [{ type, call_id: "call-1" }] });
+      expect(target.deliverySummary!.sideEffectEvents).toBe(1);
+    }
+  });
   test("the recorder credits the attempt that is live when the event arrives", () => {
     let active: AttemptDeliveryTarget | undefined = {};
     const first = active;
@@ -61,6 +70,20 @@ describe("attempt delivery summary", () => {
     }));
     expect(target.deliverySummary!.sideEffectEvents).toBe(1);
     expect(target.deliverySummary!.relayedEvents).toBe(3);
+  });
+
+  test("client shell, computer, patch and tool-search calls are side effects once", () => {
+    for (const type of ["local_shell_call", "shell_call", "computer_call", "apply_patch_call", "tool_search_call"]) {
+      const target: AttemptDeliveryTarget = {};
+      const recorder = bindAttemptDeliveryRecorder({}, () => target);
+      recorder.noteRelayedEvent(classifyRelayedResponseEvent("response.output_item.added", {
+        item: { type, call_id: "call-1" },
+      }));
+      recorder.noteRelayedEvent(classifyRelayedResponseEvent("response.output_item.done", {
+        item: { type, call_id: "call-1" },
+      }));
+      expect(target.deliverySummary!.sideEffectEvents).toBe(1);
+    }
   });
 
   test("framing and control frames are relayed events but not semantic or terminal ones", () => {
@@ -169,5 +192,16 @@ describe("attempt delivery summary", () => {
     const streamed = classifyRelayedResponseEvent("response.reasoning_summary_text.delta", { delta: text });
     expect(streamed.semanticBytes).toBe(17);
     expect(target.deliverySummary!.semanticBytes).toBe(streamed.semanticBytes!);
+  });
+
+  test("a buffered body counts client shell, computer, patch and tool-search calls", () => {
+    for (const type of ["local_shell_call", "shell_call", "computer_call", "apply_patch_call", "tool_search_call"]) {
+      const target: AttemptDeliveryTarget = {};
+      const recorder = bindAttemptDeliveryRecorder({}, () => target);
+      recorder.noteAdapterEvent();
+      recorder.noteBufferedDelivery({ output: [{ type, call_id: "call-1" }] });
+      expect(target.deliverySummary!.sideEffectEvents).toBe(1);
+      expect(JSON.stringify(target.deliverySummary)).not.toContain("call-1");
+    }
   });
 });

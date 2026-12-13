@@ -1,6 +1,16 @@
-import { useEffect, useState } from "react";
+import { usageSessionSnapshot } from "../api";
+import { homeSessionCurrent } from "../home-session-cache";
+import { useEffect, useMemo, useState } from "react";
 import { isConnectedRuntime } from "../api-targets";
-import { useKeyedClientResource } from "../client-resource";
+import { setClientResourceData, useKeyedClientResource } from "../client-resource";
+import {
+  clearTelemetryProfileRankCache,
+  clearTelemetryProfileStatusCache,
+  readTelemetryProfileRankCache,
+  readTelemetryProfileStatusCache,
+  writeTelemetryProfileRankCache,
+  writeTelemetryProfileStatusCache,
+} from "../home-session-cache";
 import { getActiveLocale, useT } from "../i18n/shared";
 import { Button } from "@/components/ui-v2/button";
 import { IconSpinner } from "../icons";
@@ -18,6 +28,7 @@ import {
   profileLeaderboardUrl,
   type ProfileAvatar,
   type ProfileRank,
+  type ProfileStatus,
 } from "../telemetry-profile-api";
 
 /*
@@ -51,12 +62,61 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
   const t = useT();
   const compact = new Intl.NumberFormat(getActiveLocale(), { notation: "compact", maximumFractionDigits: 1 });
   const number = new Intl.NumberFormat(getActiveLocale());
-  const status = useKeyedClientResource(`telemetry-profile:${apiBase}`, [apiBase],
-    signal => fetchProfileStatus(apiBase, signal), { pollMs: 60_000 });
+  const connectedRuntime = isConnectedRuntime();
+  const cachedStatus = useMemo(
+    () => (connectedRuntime ? null : readTelemetryProfileStatusCache(apiBase)),
+    [apiBase, connectedRuntime],
+  );
+  const statusKey = `telemetry-profile:${apiBase}`;
+  const [confirmedForBase, setConfirmedForBase] = useState<{ apiBase: string; handle: string } | null>(null);
+  const status = useKeyedClientResource(statusKey, [apiBase],
+    async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
+      try {
+        const next = await fetchProfileStatus(apiBase, signal);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) {
+          writeTelemetryProfileStatusCache(apiBase, next);
+          const nextHandle = next.profile && !next.profile.pendingDelete && !next.profile.revoked
+            ? next.profile.handle
+            : "";
+          setConfirmedForBase({ apiBase, handle: nextHandle });
+        }
+        return next;
+      } catch (error) {
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration) && error instanceof ProfileRequestError && error.status === 403) {
+          clearTelemetryProfileStatusCache(apiBase);
+          setConfirmedForBase({ apiBase, handle: "" });
+        }
+        throw error;
+      }
+    },
+    { pollMs: 60_000, enabled: !connectedRuntime, ...(cachedStatus ? { initialData: cachedStatus } : {}) });
   const profile = status.data?.profile ?? null;
   const rankHandle = profile && !profile.pendingDelete && !profile.revoked ? profile.handle : "";
-  const rank = useKeyedClientResource<ProfileRank | null>(`telemetry-profile-rank:${apiBase}:${rankHandle}`, [apiBase, rankHandle],
-    signal => rankHandle ? fetchProfileRank(apiBase, signal) : Promise.resolve(null), { pollMs: 300_000 });
+  const confirmedRankHandle = confirmedForBase?.apiBase === apiBase && confirmedForBase.handle === rankHandle
+    ? rankHandle
+    : "";
+  const cachedRank = useMemo(
+    () => (rankHandle ? readTelemetryProfileRankCache(apiBase, rankHandle) : null),
+    [apiBase, rankHandle],
+  );
+  const rankKey = `telemetry-profile-rank:${apiBase}:${rankHandle}`;
+  const rank = useKeyedClientResource<ProfileRank | null>(rankKey, [apiBase, rankHandle],
+    async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
+      if (!confirmedRankHandle) return null;
+      try {
+        const next = await fetchProfileRank(apiBase, signal);
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) writeTelemetryProfileRankCache(apiBase, confirmedRankHandle, next);
+        return next;
+      } catch (error) {
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearTelemetryProfileRankCache(apiBase, confirmedRankHandle);
+        throw error;
+      }
+    },
+    { pollMs: 300_000, enabled: Boolean(confirmedRankHandle), ...(cachedRank ? { initialData: cachedRank } : {}) });
+  const displayRank = confirmedRankHandle ? rank.data : cachedRank;
+  const rankError = confirmedRankHandle ? rank.error : undefined;
   const refreshStatus = status.refresh;
 
   // Turning anonymous telemetry on or off elsewhere changes whether this card shows or pauses.
@@ -77,7 +137,8 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [deletionPending, setDeletionPending] = useState(false);
 
-  if (isConnectedRuntime() || !status.data) return null;
+  const refused = status.error instanceof ProfileRequestError && status.error.status === 403;
+  if (connectedRuntime || refused || !status.data) return null;
   const s = status.data;
   if (!profile && !s.unreadable && !s.telemetryEffective) return null;
 
@@ -87,10 +148,29 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
 
   const submit = async () => {
     if (!canConnect || !avatar) return;
+    const sessionGeneration = usageSessionSnapshot().generation;
     setBusy(true);
     setFailure(null);
     try {
       await connectProfile(apiBase, { handle: normalizedHandle, displayName: displayName.trim(), avatar });
+      if (!homeSessionCurrent(sessionGeneration)) return;
+      setClientResourceData<ProfileStatus>(statusKey, {
+        connected: true,
+        unreadable: false,
+        profile: {
+          handle: normalizedHandle,
+          displayName: displayName.trim(),
+          avatar,
+          connectedAt: "",
+          lastSentDay: null,
+          pendingDelete: false,
+          revoked: false,
+        },
+        telemetryEffective: s.telemetryEffective,
+        nextDay: s.nextDay,
+      });
+      clearTelemetryProfileStatusCache(apiBase);
+      setConfirmedForBase({ apiBase, handle: normalizedHandle });
       setFormOpen(false);
       status.refresh();
     } catch (error) {
@@ -101,10 +181,32 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
   };
 
   const disconnect = async () => {
+    const sessionGeneration = usageSessionSnapshot().generation;
     setBusy(true);
     setFailure(null);
     try {
       const outcome = await disconnectProfile(apiBase);
+      if (!homeSessionCurrent(sessionGeneration)) return;
+      if (outcome === "deletion_pending" && profile) {
+        setClientResourceData<ProfileStatus>(statusKey, {
+          ...s,
+          profile: { ...profile, pendingDelete: true },
+        });
+      } else {
+        setClientResourceData<ProfileStatus>(statusKey, {
+          connected: false,
+          unreadable: false,
+          profile: null,
+          telemetryEffective: s.telemetryEffective,
+          nextDay: s.nextDay,
+        });
+      }
+      clearTelemetryProfileStatusCache(apiBase);
+      setConfirmedForBase({ apiBase, handle: "" });
+      if (rankHandle) {
+        setClientResourceData<ProfileRank | null>(rankKey, null);
+        clearTelemetryProfileRankCache(apiBase, rankHandle);
+      }
       // Show what the server answered, even if the refresh below cannot reach it.
       setDeletionPending(outcome === "deletion_pending");
       setConfirmingDisconnect(false);
@@ -199,13 +301,13 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
           ) : (
             <>
               {!s.telemetryEffective && <p className="m-0 text-[13px] text-fg-muted">{t("telemetryProfile.paused")}</p>}
-              {rank.error ? (
+              {rankError ? (
                 <p className="m-0 text-[13px] text-fg-muted">{t("telemetryProfile.rankUnavailable")}</p>
-              ) : rank.data ? (
+              ) : displayRank ? (
                 <>
                   <div className="grid grid-cols-3 gap-2">
                     {PERIODS.map(period => {
-                      const entry = rank.data!.periods[period];
+                      const entry = displayRank.periods[period];
                       return (
                         <div key={period} className="flex min-w-0 flex-col gap-0.5 rounded-control bg-surface-2 px-3 py-2">
                           <span className="text-xs font-medium text-fg-subtle">{t(`telemetryProfile.${period}`)}</span>
@@ -220,12 +322,12 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
                       );
                     })}
                   </div>
-                  {PERIODS.every(period => rank.data!.periods[period].rank === null) && (
+                  {PERIODS.every(period => displayRank.periods[period].rank === null) && (
                     <p className="m-0 text-[13px] text-fg-muted">{t("telemetryProfile.firstRank")}</p>
                   )}
-                  {rank.data.families.length > 0 && (
+                  {displayRank.families.length > 0 && (
                     <p className="m-0 text-[13px] text-fg-muted">
-                      {t("telemetryProfile.topModels")}: {rank.data.families.slice(0, 3).map(row => row.family).join(", ")}
+                      {t("telemetryProfile.topModels")}: {displayRank.families.slice(0, 3).map(row => row.family).join(", ")}
                     </p>
                   )}
                 </>

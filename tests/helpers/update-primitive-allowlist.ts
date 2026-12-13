@@ -196,7 +196,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "only this function's exact returned child / ordinary signal relay"
   ],
   [
-    "src/update/proxy-liveness-probe.mjs:probeProxyLiveness:probeSpawnSync( process.execPath, [\"-e\", script, host, String(port), String(timeoutMs)], { encoding: \"utf8\", timeout: timeoutMs + 1500, windowsHide: true }, )",
+    "src/update/proxy-liveness-probe.mjs:probeProxyEndpoint:probeSpawnSync( process.execPath, [\"-e\", script, host, String(port), String(timeoutMs)], { encoding: \"utf8\", timeout: timeoutMs + 1500, windowsHide: true }, )",
     "bounded probe or ordinary launcher; no update control"
   ],
   [

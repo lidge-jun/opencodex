@@ -31,7 +31,7 @@ const OPENAI_API_RESPONSES_URL = `${OPENAI_API_BASE_URL}/responses`;
  * `baseUrl: "https://api.openai.com"` with `responsesPath: "/other"` official even though that
  * request never reaches the official Responses endpoint.
  */
-function resolvedResponsesEndpoint(provider: OcxProviderConfig): string | undefined {
+function resolvedResponsesEndpoint(provider: Pick<OcxProviderConfig, "baseUrl" | "responsesPath">): string | undefined {
   try {
     const raw = provider.responsesPath === undefined
       ? openaiResponsesUrl(provider.baseUrl)
@@ -42,7 +42,7 @@ function resolvedResponsesEndpoint(provider: OcxProviderConfig): string | undefi
   }
 }
 
-function isOfficialOpenAiResponsesDestination(provider: OcxProviderConfig): boolean {
+export function isOfficialOpenAiResponsesDestination(provider: Pick<OcxProviderConfig, "baseUrl" | "responsesPath">): boolean {
   // Exact normalized URL keeps lookalike/suffix hosts out of this set: `api.openai.com.evil.test`
   // resolves to its own origin, never to the official one.
   return resolvedResponsesEndpoint(provider) === OPENAI_API_RESPONSES_URL;

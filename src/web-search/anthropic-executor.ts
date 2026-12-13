@@ -1,3 +1,4 @@
+import { runOutsideTurnReplay } from "../lib/turn-replay-gate";
 import { resolveAnthropicHelperSnapshot, fetchAnthropicHelper, anthropicHelperMessagesUrl } from "../sidecar/anthropic-binding";
 import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
 import type { OAuthAccessSnapshot } from "../oauth";
@@ -246,7 +247,7 @@ export async function parseAnthropicSidecarSSE(res: Response): Promise<SidecarOu
  * headers, stable session id) so the request is first-party-shaped. Never throws — returns `{error}`
  * so the caller injects a graceful tool result.
  */
-export async function runAnthropicWebSearch(
+async function runAnthropicWebSearchInHelperScope(
   query: string,
   providerName: string,
   provider: OcxProviderConfig,
@@ -360,4 +361,9 @@ export async function runAnthropicWebSearch(
     sidecarExit();
     linkedSignal.cleanup();
   }
+}
+
+/** A search sidecar is a separate request: its refusals never seal the caller's turn (src/lib/turn-replay-gate.ts). */
+export function runAnthropicWebSearch(...args: Parameters<typeof runAnthropicWebSearchInHelperScope>): ReturnType<typeof runAnthropicWebSearchInHelperScope> {
+  return runOutsideTurnReplay(() => runAnthropicWebSearchInHelperScope(...args));
 }

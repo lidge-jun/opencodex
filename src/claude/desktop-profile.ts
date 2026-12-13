@@ -153,6 +153,30 @@ export function legacyDesktopProfileWireAlias(alias: string): string {
     : alias;
 }
 
+/**
+ * Look up the configured route that owns a Desktop profile alias (current wire id, legacy wire id,
+ * or persisted date slot). Read-only check used to distinguish a configured profile alias missing
+ * from an incomplete in-memory registry from an unknown or retired alias.
+ */
+export function desktopProfileRouteForAlias(
+  profile: DesktopProfile | undefined,
+  alias: string,
+): string | null {
+  if (!profile?.assignments) return null;
+  const base = alias.endsWith("--fast") ? alias.slice(0, -"--fast".length) : alias;
+  for (const [route, assignment] of Object.entries(profile.assignments)) {
+    if (!assignment || typeof assignment.alias !== "string") continue;
+    if (
+      assignment.alias === base
+      || desktopProfileWireAlias(assignment.alias) === base
+      || legacyDesktopProfileWireAlias(assignment.alias) === base
+    ) {
+      return route;
+    }
+  }
+  return null;
+}
+
 export function parseDesktopProfile(value: unknown): DesktopProfile {
   if (!isPlainObject(value)) throw new DesktopProfileError("must be an object");
   // `appliedFingerprint`/`appliedAt` are written back by the apply route once a profile

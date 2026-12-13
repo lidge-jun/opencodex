@@ -1,0 +1,6 @@
+{
+  "claude-intercept-headless-remote.test.ts": "claude-integration",
+  "claude-intercept-linked-child.test.ts": "claude-integration",
+  "claude-remote-tunnel.test.ts": "claude-integration",
+  "cli-doctor-claude-first-party.test.ts": "cli"
+}

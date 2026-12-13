@@ -53,7 +53,31 @@ window, including retained lower soft budgets. Native capacity remains defined b
 [native passthrough contract](catalog.md#native-passthrough). Covered by
 `tests/codex-integration/catalog-native-max-context.test.ts`.
 
+Restoring [Persistent on native Astra](catalog-effort-clamp.md) preserves these context limits
+and leaves custom provider reasoning settings untouched.
+
 The first-party DeepSeek catalog retains `deepseek-v4-pro`: its retirement plan was withdrawn, and the official models endpoint still advertises it. `src/codex/catalog/parsing.ts` does not exclude that first-party row; third-party exclusions remain provider-specific. `src/providers/registry/entries-core.ts` restores its text-only capability, context window, reasoning controls and inbound-scoped Responses route while retaining Flash as the default. Evidence: [official service continuation notice](https://api-docs.deepseek.com/updates/), checked 2026-10-23.
+
+## OpenCode Go discovery
+
+OpenCode Go’s models response uses nested input modalities and a singular `limit`
+object. `src/codex/catalog/model-hints.ts` reduces supported raster image MIME
+types in the nested input list to Codex’s `image` enum. It does not infer a
+capability from output formats or override already recognized input evidence.
+The exact `opencode-go` provider reads `limit.context` and `limit.output`
+only after already recognized model fields. The normal config projection
+continues to honor lower limits. Covered by
+`tests/codex-integration/catalog-opencode-go-model-input.test.ts`.
+
+OpenCode Go also retains `opencode-go/deepseek-v4-pro`: `src/codex/catalog/parsing.ts`
+does not exclude it while unverified third-party V4 Pro gateway slugs remain in
+`ROUTED_MODEL_COMPATIBILITY_EXCLUSIONS`. `src/providers/registry/entries-core.ts`
+carries its published 1,000,000-token window, text-only modality (`noVisionModels`),
+`high`/`max` effort ladder (clamping `low`/`medium`/`xhigh` to `high`), reasoning
+summaries, `reasoning_content` replay, and `json_schema` downgrade (`opencode-zen`
+stays untouched). Evidence: [OpenCode Go docs](https://opencode.ai/docs/console/go.md)
+and live `GET https://opencode.ai/inference/go/v1/models`, checked 2026-12-14.
+Covered by `tests/providers/opencode-go-deepseek-v4-pro.test.ts`.
 
 ## Published context ladders
 

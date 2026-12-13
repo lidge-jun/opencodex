@@ -8,7 +8,8 @@ Requests outside those conditions use the Chat bridge. Advisor and sidecar capab
 use the bridge for their inherited-policy checks. The Google Antigravity Accounts tab edits the
 existing rollout flag through the protocol settings PATCH.
 
-The native leg checks the captured admission model scope against the resolved destination.
+The native leg checks the captured admission model scope against the resolved destination and
+checks `deniedModels` against the final Antigravity wire model before dispatch.
 On admission it copies the router's decision into the shared request log.
 `src/server/gemini-native-catalog.ts` extends the configured Gemini catalog with visible Gemini
 models from the existing Antigravity discovery cache and the shared model visibility filter.

@@ -1,6 +1,14 @@
 import SwiftUI
 import Charts
 
+/// Layout of the usage chart's time axis. Labels hang below the plot's zero baseline:
+/// a centered anchor puts them on that baseline, where zero-value series and ticks cross them.
+public enum NativeTrayChartAxis {
+    public static let xLabelAnchor: UnitPoint = .top
+    public static let xLabelVerticalSpacing: CGFloat = 6
+    public static let xTickLength: CGFloat = 4
+}
+
 struct NativeTrayProviderView: View {
     let provider: NativeTrayProvider
     var pendingSwitch: String? = nil
@@ -82,8 +90,9 @@ struct NativeTrayChartView: View {
                 .chartXAxis {
                     AxisMarks(values: .automatic(desiredCount: 3)) { axis in
                         AxisGridLine()
-                        AxisTick()
-                        AxisValueLabel(anchor: .center) {
+                        AxisTick(length: NativeTrayChartAxis.xTickLength)
+                        AxisValueLabel(anchor: NativeTrayChartAxis.xLabelAnchor,
+                                       verticalSpacing: NativeTrayChartAxis.xLabelVerticalSpacing) {
                             if let date = axis.as(Date.self) {
                                 Text(date, format: .dateTime.hour().minute())
                             }

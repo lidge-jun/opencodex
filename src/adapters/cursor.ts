@@ -50,6 +50,7 @@ import {
   shouldSurfaceCursorOverflowFirst,
 } from "./cursor/thread-continuity";
 import { CURSOR_RETRY_ATTEMPTS, runCursorTurnWithRetry } from "./cursor/transport-retry";
+import { cursorHeldRunTransportFactory } from "./cursor/held-run";
 import { cursorRequestHasShellAlias, cursorRequestUsesCodeMode } from "./cursor/tool-definitions";
 import {
   CURSOR_OUTPUT_GUARD_MAX_HOLD_BYTES,
@@ -177,6 +178,9 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
       let requestSizeContext: CursorSizeContext | undefined;
       try {
         const makeTransport = deps.createTransport ?? createLiveCursorTransport;
+        const heldRunToken = (): string | undefined => {
+          try { return resolveCursorToken(provider, incoming.headers); } catch { return undefined; }
+        };
         let physicalSends = 0;
         const kv = deps.kv ?? createCursorKvStore({}, incoming.translatorBudget);
         const rekeyContextUsage = deps.rekeyContextUsage ?? rekeyCursorContextUsage;
@@ -399,7 +403,7 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
             (!echoSniffer || echoSniffer.settled)
             && (!routingCommentarySniffer || routingCommentarySniffer.settled);
           await runCursorTurnWithRetry(
-            makeTransport,
+            cursorHeldRunTransportFactory(makeTransport, activeRequest, provider, heldRunToken()),
             {
               provider,
               headers: incoming.headers,

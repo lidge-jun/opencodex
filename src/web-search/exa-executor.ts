@@ -1,3 +1,4 @@
+import { runOutsideTurnReplay } from "../lib/turn-replay-gate";
 /**
  * Execute ONE web search via the Exa Search API (#2188 L9) — the non-LLM lane.
  *
@@ -24,7 +25,7 @@ function isRec(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
-export async function runExaWebSearch(
+async function runExaWebSearchInHelperScope(
   query: string,
   apiKey: string,
   settings: SidecarSettings,
@@ -116,4 +117,9 @@ export function mapExaSearchResponse(payload: unknown): SidecarOutcome {
   }
   if (lines.length === 0) return { text: "", sources: [], error: "exa sidecar returned no results" };
   return { text: `Search results:\n${lines.join("\n")}`, sources };
+}
+
+/** A search sidecar is a separate request: its refusals never seal the caller's turn (src/lib/turn-replay-gate.ts). */
+export function runExaWebSearch(...args: Parameters<typeof runExaWebSearchInHelperScope>): ReturnType<typeof runExaWebSearchInHelperScope> {
+  return runOutsideTurnReplay(() => runExaWebSearchInHelperScope(...args));
 }

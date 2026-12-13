@@ -16,7 +16,7 @@ import { clientFacingModelLabel } from "../../lib/error-destination";
  * No `./` sibling import on purpose: `core-options.ts` names this module's types, so an edge back
  * into the owner graph would close a cycle.
  */
-import type { OcxConfig } from "../../types";
+import type { OcxComboSpeedTier, OcxConfig } from "../../types";
 import type { RouteResult } from "../../router";
 import type { AdmissionModelScope } from "../admission-model-scope";
 import type { AdmissionLease } from "../../lib/admission";
@@ -37,6 +37,7 @@ import { captureRouteStaticPolicy, routeConcreteModel } from "../../router";
 import { comboDefaultEffort, concreteComboRequestBody, getCombo, type JevDecision } from "../../combos";
 import { comboAdvertisesEffortUnion } from "../../combos/capability-policy";
 import { comboStripsReasoningControls, stripUnsupportedReasoningControls } from "../../combos/request";
+import { comboBlocksSpeedTier } from "../../combos/speed";
 import { clampComboCallerEffort } from "../../combos/request-capability";
 import { supportedLadderFor } from "../effort-policy";
 import { applyDroidReasoningDefault } from "../droid-reasoning-default";
@@ -99,6 +100,7 @@ export interface NativeComboChildRun {
   attemptHandle: InferenceAttempt;
   sendBudget: RequestExecutionBudget;
   comboDispatchPermit?: SingleUseDispatchPermit;
+  comboSpeedTiers?: readonly OcxComboSpeedTier[];
   turnAdmissionLease?: AdmissionLease;
   onFirstOutput: () => void;
   /** Reports to the combo's child callbacks; it never writes the parent's final row itself. */
@@ -127,6 +129,7 @@ export interface NativeComboChildPlan {
   route: RouteResult;
   body: Rec;
   sendBudget: RequestExecutionBudget;
+  comboSpeedTiers?: readonly OcxComboSpeedTier[];
 }
 
 export interface ComboProtocolLanes {
@@ -145,6 +148,7 @@ export interface ComboProtocolLanes {
     targetSendBudget: TransientSendBudget | undefined,
     initialDecision: Pick<JevDecision, "effort"> | undefined,
     decisionOwnsEffort: boolean,
+    comboSpeedTiers?: readonly OcxComboSpeedTier[],
   ): NativeComboChildPlan | undefined;
 }
 
@@ -290,7 +294,7 @@ export function createComboProtocolLanes(input: {
         400, unrepresentableMessage(features), "invalid_request_error", "unsupported_feature",
       ), inbound);
     },
-    nativeChild: (target, targetRoute, targetSendBudget, initialDecision, decisionOwnsEffort) => {
+    nativeChild: (target, targetRoute, targetSendBudget, initialDecision, decisionOwnsEffort, comboSpeedTiers) => {
       // Without the request's execution budget a native child could not share its sends, so it
       // keeps the bridge rather than opening a tracker of its own.
       if (!isRequestExecutionBudget(targetSendBudget)) return undefined;
@@ -298,7 +302,12 @@ export function createComboProtocolLanes(input: {
       if (!nativeEligible(target, route)) return undefined;
       const body = envelope.freshBody();
       body.model = selector(target);
-      if (inbound === "messages") return initialDecision ? undefined : { route, body, sendBudget: targetSendBudget };
+      if (inbound === "messages") {
+        if (initialDecision) return undefined;
+        const callerTier = typeof body.service_tier === "string" ? body.service_tier : undefined;
+        if (comboBlocksSpeedTier(comboSpeedTiers, undefined, callerTier)) delete body.service_tier;
+        return { route, body, sendBudget: targetSendBudget };
+      }
       applyDroidReasoningDefault(body, droidDefaultEffort, {
         provider: targetRoute.provider,
         modelId: targetRoute.modelId,
@@ -321,7 +330,7 @@ export function createComboProtocolLanes(input: {
         if (initialDecision.effort === null) delete body.reasoning_effort;
         else body.reasoning_effort = initialDecision.effort;
       } else applyComboEffort(body, config, comboId, target, targetRoute);
-      return { route, body, sendBudget: targetSendBudget };
+      return { route, body, sendBudget: targetSendBudget, comboSpeedTiers };
     },
   };
 }
@@ -447,6 +456,7 @@ export async function dispatchNativeComboChild(input: {
     attemptHandle,
     sendBudget: plan.sendBudget,
     comboDispatchPermit: input.comboDispatchPermit,
+    comboSpeedTiers: plan.comboSpeedTiers,
     ...(input.turnAdmissionLease ? { turnAdmissionLease: input.turnAdmissionLease } : {}),
     onFirstOutput: () => {
       outputSeen = true;

@@ -264,7 +264,7 @@ database 並移除目前的 WAL、SHM 與 journal sidecar，再發布先前的 s
 
 ## 3. API 金鑰目錄
 
-opencodex 內建 114 個 preset：92 個 key-based、18 個 OAuth、3 個 local，以及 1 個預設 ChatGPT-forward
+opencodex 內建 115 個 preset：93 個 key-based、18 個 OAuth、3 個 local，以及 1 個預設 ChatGPT-forward
 preset。儀表板的 **Add provider** picker 會開啟 key provider 的 dashboard、驗證金鑰並儲存；驗證方式
 依 provider 而異。主要條目如下。
 
@@ -538,7 +538,7 @@ GPT-5.6 Sol/Terra/Luna 會預置在 provider fallback list 中，因此即使即
 
 | Codex 路由 | 預置 model id | Codex 可見 context |
 | --- | --- | --- |
-| Codex 登入（Pool 或 Direct） | `gpt-5.6-*` | 922,000 |
+| Codex 登入（Pool 或 Direct） | `gpt-5.6-*` | 272,000 / 872,000 |
 | OpenAI (API key) | `openai-apikey/gpt-5.6-*` 加 `*-pro` | 922,000（922,000 max input） |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`、`openrouter/openai/gpt-5.6-terra`、`openrouter/openai/gpt-5.6-luna` | 922,000 |
 | Codex | `gpt-6.1-terra` | 500,000 / 872,000 |

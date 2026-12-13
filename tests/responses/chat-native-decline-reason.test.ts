@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { isNativeChatRouteEligible, nativeChatDeclineReason } from "../../src/server/chat-native";
 import type { RouteResult } from "../../src/router";
+import type { OcxConfig } from "../../src/types";
 
 function route(overrides: Partial<RouteResult> & { adapter?: string; authMode?: string } = {}): RouteResult {
   const { adapter = "openai-chat", authMode, ...rest } = overrides;
@@ -19,6 +20,14 @@ function route(overrides: Partial<RouteResult> & { adapter?: string; authMode?: 
   } as unknown as RouteResult;
 }
 
+function advisorConfig(fallbackModel?: string): OcxConfig {
+  return {
+    port: 10100, defaultProvider: "custom",
+    providers: { custom: { adapter: "openai-chat", baseUrl: "https://worker.invalid/v1", authMode: "key", apiKey: "fixture", models: ["foo", "bar"] } },
+    advisor: { enabled: true, model: "custom/foo", fallbackModel, policy: "manual", contextSharingConsent: "v1" },
+  } as OcxConfig;
+}
+
 describe("native Chat decline reasons", () => {
   test("Advisor self-route requires the resolved provider as well as the model", () => {
     const cfg = { defaultProvider: "expert", providers: {
@@ -28,6 +37,22 @@ describe("native Chat decline reasons", () => {
     expect(nativeChatDeclineReason(route(), {}, cfg)).toBe("responses-only-feature");
     expect(nativeChatDeclineReason(route({ providerName: "expert" }), {}, cfg)).toBeUndefined();
     expect(nativeChatDeclineReason(route(), {}, cfg, { advisorInternal: true })).toBeUndefined();
+  });
+  test.each([
+    { label: "different fallback", fallbackModel: "custom/bar", reason: "responses-only-feature" },
+    { label: "no fallback", fallbackModel: undefined, reason: undefined },
+    { label: "fallback is also the worker", fallbackModel: "custom/foo", reason: undefined },
+  ])("a same-model Advisor selects the Chat lane using its $label", ({ fallbackModel, reason }) => {
+    const cfg = advisorConfig(fallbackModel);
+    const worker = route({ providerName: "custom", modelId: "foo", provider: cfg.providers.custom! });
+    expect(nativeChatDeclineReason(worker, { messages: [] }, cfg)).toBe(reason);
+    expect(isNativeChatRouteEligible(worker, { messages: [] }, cfg)).toBe(reason === undefined);
+  });
+  test("an internal Advisor hop remains native with a different same-worker fallback configured", () => {
+    const cfg = advisorConfig("custom/bar");
+    const expert = route({ providerName: "custom", modelId: "bar", provider: cfg.providers.custom! });
+    expect(nativeChatDeclineReason(expert, { messages: [] }, cfg)).toBe("responses-only-feature");
+    expect(nativeChatDeclineReason(expert, { messages: [] }, cfg, { advisorInternal: true })).toBeUndefined();
   });
   test("an eligible route has no reason", () => {
     expect(nativeChatDeclineReason(route(), { messages: [] })).toBeUndefined();

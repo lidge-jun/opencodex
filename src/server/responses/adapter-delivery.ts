@@ -27,10 +27,10 @@ import { noteKiroServedSuccess } from "../../providers/kiro-usage";
 import { persistKiroAccountState } from "../../providers/kiro-account-state-disk";
 import { readDisplaySafeErrorText, normalizeUpstreamErrorText } from "./core-errors";
 import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
-import { isNonReplayableResponse } from "../../lib/upstream-retry";
+import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, hasExplicitClientReplayVeto, isAutomaticReplayBlocked, isReplayRefusalCode, withheldReplayStatus, isNonReplayableResponse, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent } from "../../lib/upstream-retry";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { currentTurnToolBridgeMaps, guardEmptyToolCatalogEvents, guardEmptyToolCatalogStream } from "../../lib/empty-tool-catalog";
-import { guardCompactionSummary } from "../../responses/compaction-summary";
+import { bindBufferedCompactionFailure, guardCompactionSummary } from "../../responses/compaction-summary";
 import { settleAnthropicPerMessageEffort } from "../../adapters/anthropic/per-message-effort";
 import { adapterResponseSpendObserver } from "./request-spend";
 
@@ -60,7 +60,7 @@ export async function deliverAdapterResponse(
   >,
   completionPolicy: Pick<ResponsesCompletionPolicy, "emptyCompletionGuardEnabled">,
   adapterExchange: Pick<AdapterExchange, "upstreamResponse" | "upstream" | "cleanupUpstreamAbort" | "localUpstream" | "thinkingSignatureRecovery" | "refetchThinkingSignature">,
-  continuationState: Pick<AdapterContinuations, "terminalGuardEnabled" | "fetchTerminalGuardContinuation" | "fetchGuardedEmptyCompletionRetry" | "isContinuationBodyStall">,
+  continuationState: Pick<AdapterContinuations, "terminalGuardEnabled" | "observeContinuationResponse" | "fetchTerminalGuardContinuation" | "fetchGuardedEmptyCompletionRetry" | "isContinuationBodyStall">,
 ): Promise<Response> {
   const { logCtx, options, config } = requestContext;
   const {
@@ -72,6 +72,7 @@ export async function deliverAdapterResponse(
     responseStateOptions,
   } = requestState;
   const { upstreamResponse, upstream, cleanupUpstreamAbort, localUpstream, thinkingSignatureRecovery, refetchThinkingSignature } = adapterExchange;
+  const replayAllowed = !isAutomaticReplayBlocked(upstreamResponse);
   const {
     terminalGuardEnabled,
     fetchTerminalGuardContinuation,
@@ -79,7 +80,7 @@ export async function deliverAdapterResponse(
     isContinuationBodyStall,
   } = continuationState;
   const preserveEmptyCompletionRetryError = (event: AdapterEvent) =>
-    (event.type === "error" && event.code === UNDECLARED_TOOL_CALL_ERROR_CODE) || isContinuationBodyStall(event);
+    (event.type === "error" && (event.retryable === false || event.code === UNDECLARED_TOOL_CALL_ERROR_CODE)) || isContinuationBodyStall(event);
   const { emptyCompletionGuardEnabled } = completionPolicy;
   const {
     cancelResponseCompletion,
@@ -99,6 +100,7 @@ export async function deliverAdapterResponse(
     thinkingSignatureRecovery.wrap(events, async function* () {
       const result = await refetchThinkingSignature();
       let response = "failed" in result ? result.failed : result;
+      continuationState.observeContinuationResponse(response);
       // A replacement can be an HTTP/auth/budget refusal; never feed its JSON body to an SSE parser.
       if (!response.ok) {
         // A local refusal closes the upstream signal before returning its generated JSON.
@@ -107,11 +109,17 @@ export async function deliverAdapterResponse(
         const nonReplayable = isNonReplayableResponse(response);
         if (nonReplayable) response = await sanitizeNonReplayableUpstreamError(response, errorSignal);
         const body = await readDisplaySafeErrorText(response, errorSignal, "Upstream recovery failed");
+        const verdict = replayRefusalBodyVerdict(body);
+        const refusalCode = verdict.refusalCode ?? observedReplayRefusalCode(response);
+        if (refusalCode) {
+          yield replayRefusalEvent(refusalCode, verdict.explicitVeto || hasExplicitClientReplayVeto(response));
+          return;
+        }
         const error = normalizeUpstreamErrorText(body, "Upstream recovery failed");
         if (isProxyError(response)) rememberProxyErrorMessage(logCtx, error.message ?? error.safeText, { status: response.status, type: error.type ?? "upstream_error", code: error.code, presentation: proxyErrorPresentation(response) });
         yield { type: "error", status: response.status, message: error.message ?? error.safeText,
           errorType: error.type ?? "upstream_error", ...(error.code ? { code: error.code } : {}),
-          ...(nonReplayable ? { retryable: false } : {}) };
+          ...(verdict.explicitVeto || isAutomaticReplayBlocked(response) ? { retryable: false } : {}) };
         return;
       }
       try {
@@ -127,14 +135,18 @@ export async function deliverAdapterResponse(
         for await (const event of retryEvents) {
           observeRetrySpend?.(event);
           options.onCompactionRecoveryAdapterEvent?.(event);
-          yield event;
+          if (event.type === "error" && isReplayRefusalCode(event.code) && hasExplicitClientReplayVeto(response)) {
+            yield { ...event, ...replayRefusalEvent(event.code, true) };
+          } else {
+            yield event;
+          }
         }
       } catch (error) {
         if (!(error instanceof ResponseBodyInactivityError)) throw error;
         yield { type: "error", message: error.message,
           status: 504, errorType: "upstream_error", code: "upstream_stall_timeout" };
       }
-    }, () => transportState.activeAdapter.name, !isNonReplayableResponse(upstreamResponse), upstreamResponse);
+    }, () => transportState.activeAdapter.name, !isAutomaticReplayBlocked(upstreamResponse), upstreamResponse);
 
   const clientToolCatalog = requestState.clientToolCatalogRestriction && route.provider.authMode !== "forward"
     ? requestState.clientToolCatalogRestriction : undefined;
@@ -193,7 +205,7 @@ export async function deliverAdapterResponse(
       }
     })();
     const recoveredEvents = recoverThinkingSignature(initialEventStream);
-    const eventStream = terminalGuardEnabled
+    const eventStream = terminalGuardEnabled && replayAllowed
       ? guardTerminalEventStream({
           parsed,
           firstEvents: recoveredEvents,
@@ -208,7 +220,7 @@ export async function deliverAdapterResponse(
     // expert model, and re-dispatches the worker. Sits inside the empty-completion guard so an
     // advisor-only turn never reads as an empty completion, and outside the bridge so the
     // synthetic call never reaches the client.
-    const advisorStream = parsed._advisorGuard
+    const advisorStream = replayAllowed && parsed._advisorGuard
       ? parsed._advisorGuard({
           parsed,
           translatorBudget,
@@ -225,6 +237,8 @@ export async function deliverAdapterResponse(
           firstEvents: advisorStream,
           continuation: () => fetchGuardedEmptyCompletionRetry(onHiddenUsage),
           preserveRetryError: preserveEmptyCompletionRetryError,
+          replayAllowed,
+          clientReplayVeto: hasExplicitClientReplayVeto(upstreamResponse),
         })
       : advisorStream;
     // Vertex summary validation discards all tool events before they can reach client delivery.
@@ -353,7 +367,7 @@ export async function deliverAdapterResponse(
         recoveredEvents.push(event);
       }
       let guardedEvents: AdapterEvent[];
-      if (terminalGuardEnabled) {
+      if (terminalGuardEnabled && replayAllowed) {
         guardedEvents = [];
         for await (const event of guardTerminalEventStream({
           parsed,
@@ -367,7 +381,7 @@ export async function deliverAdapterResponse(
         guardedEvents = recoveredEvents;
       }
       // Optional advisor guard — same semantics as the streaming branch above.
-      if (parsed._advisorGuard) {
+      if (replayAllowed && parsed._advisorGuard) {
         const advisorEvents: AdapterEvent[] = [];
         for await (const event of parsed._advisorGuard({
           parsed,
@@ -383,6 +397,8 @@ export async function deliverAdapterResponse(
           firstEvents: (async function* () { yield* guardedEvents; })(),
           continuation: () => fetchGuardedEmptyCompletionRetry(onHiddenUsage),
           preserveRetryError: preserveEmptyCompletionRetryError,
+          replayAllowed,
+          clientReplayVeto: hasExplicitClientReplayVeto(upstreamResponse),
         })) events.push(event);
       } else {
         events = guardedEvents;
@@ -448,7 +464,13 @@ export async function deliverAdapterResponse(
     notifyResponseComplete(json);
     const lastError = events.findLast(event => event.type === "error");
     const status = json.status === "failed" && lastError && isContinuationBodyStall(lastError) ? 504 : 200;
-    return new Response(JSON.stringify(json), { status, headers: { "Content-Type": "application/json" } });
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (json.status === "failed" && lastError) {
+      if (isReplayRefusalCode(lastError.code)) applyReplayRefusalClientHeaders(headers, lastError.code, lastError.retryable === false);
+      else if (withheldReplayStatus(lastError.message, lastError.retryable) !== undefined) applyTerminalRefusalClientHeaders(headers);
+    }
+    const response = new Response(JSON.stringify(json), { status, headers });
+    return bindBufferedCompactionFailure(response, lastError);
   }
 
   return formatErrorResponse(400, "invalid_request_error", "Non-streaming not supported by this adapter");

@@ -361,6 +361,26 @@ describe("GET /api/usage", () => {
     }
   });
 
+  test("the all-apps, all-devices dashboard query reuses the unfiltered aggregate", async () => {
+    writeFixture(Date.now());
+    const filteredSpy = spyOn(usageAggregateCacheModule, "getFilteredUsageAggregate");
+    const server = startServer(0);
+    try {
+      const legacy = await (await fetch(new URL("/api/usage?range=30d", server.url))).json();
+      const dashboard = await (await fetch(new URL("/api/usage?range=30d&surface=all&client=all&device=all", server.url))).json();
+      expect(filteredSpy).not.toHaveBeenCalled();
+      expect(legacy).not.toHaveProperty("sourceFilter");
+      expect(legacy).not.toHaveProperty("legacyUnclassifiedRequests");
+      expect(dashboard.sourceFilter).toEqual({ client: "all", device: { kind: "all" } });
+      expect(dashboard.legacyUnclassifiedRequests).toBe(2);
+      expect(dashboard.summary).toEqual(legacy.summary);
+      expect(dashboard.apps).toEqual(legacy.apps);
+    } finally {
+      filteredSpy.mockRestore();
+      await server.stop(true);
+    }
+  });
+
   test("returns documented shape with summary, days, models, providers, and accounts", async () => {
     writeFixture(Date.now());
     const server = startServer(0);
@@ -677,15 +697,12 @@ describe("GET /api/usage", () => {
       const snapshot = await originalScan(options);
       if (!bumped) {
         bumped = true;
-        refreshUserCostOverlays({
-          providers: {
-            blsc: {
-              modelCosts: {
-                "deepseek-v4-flash": { input: 0.5, output: 2, cacheRead: 0.1, cacheWrite: 0.25 },
-              },
-            },
-          },
-        } as unknown as OcxConfig);
+        // A disk refresh during the retry must see the same prices as the scan.
+        const updated = baseConfig();
+        updated.providers.openai!.modelCosts = {
+          "gpt-5.5": { input: 0.5, output: 2, cacheRead: 0.1, cacheWrite: 0.25 },
+        };
+        saveConfig(updated);
       }
       return snapshot;
     });

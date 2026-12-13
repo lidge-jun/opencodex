@@ -127,7 +127,7 @@ test.each(["environment", "file", "missing", "unauthorized", "redirect", "ingres
     const err = spyOn(console, "error").mockImplementation(() => {});
     try {
       const refused = ["missing", "unauthorized", "redirect"].includes(mode);
-      expect(await cmdOpencode([])).toBe(refused ? 1 : 0);
+      expect(await cmdOpencode([], { serviceStatus: async () => ({ kind: "stopped" }) })).toBe(refused ? 1 : 0);
       expect(request).toHaveBeenCalledTimes(mode === "missing" ? 0 : 1);
       expect(spawn).toHaveBeenCalledTimes(refused ? 0 : 1);
       if (!refused) {

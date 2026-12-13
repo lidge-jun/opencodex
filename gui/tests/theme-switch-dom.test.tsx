@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { ThemeSwitch, type ThemeMode } from "../src/components/theme-switch";
 import { en } from "../src/i18n/en";
 import { ko } from "../src/i18n/ko";
+import { loadLocaleCatalog } from "../src/i18n/loader";
 import { LanguageProvider } from "../src/i18n/provider";
 import { getActiveLocale, setActiveLocale, type Locale } from "../src/i18n/shared";
 
@@ -45,7 +46,8 @@ afterEach(() => {
 });
 
 for (const [locale, dict] of [["en", en], ["ko", ko]] as const) {
-  test(`the theme button names the current and next mode in ${locale}, with a decorative icon`, () => {
+  test(`the theme button names the current and next mode in ${locale}, with a decorative icon`, async () => {
+    await loadLocaleCatalog(locale);
     const { host } = mount("system", () => {}, locale);
     // Design system v2: one button in the sidebar foot's orb row; a click steps to the next mode.
     const buttons = Array.from(host.querySelectorAll("button"));

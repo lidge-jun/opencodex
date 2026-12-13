@@ -59,8 +59,9 @@ export const DECLARABLE_HOSTED_TOOL_TYPES: ReadonlySet<string> = new Set([
  * operator happened to write and ignored for the one the client happened to send, which
  * reproduces the original rejection while the config claims to have prevented it.
  */
+export const HOSTED_WEB_SEARCH_TYPES: ReadonlySet<string> = new Set(["web_search", "web_search_preview"]);
 const HOSTED_TOOL_ALIAS_GROUPS: ReadonlyArray<ReadonlySet<string>> = [
-  new Set(["web_search", "web_search_preview"]),
+  HOSTED_WEB_SEARCH_TYPES,
   new Set(["image_generation", "image_gen"]),
   new Set(["computer_use_preview", "computer_use"]),
 ];

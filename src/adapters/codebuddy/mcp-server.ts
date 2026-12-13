@@ -110,9 +110,11 @@ function assertBoundedSchema(schema: Record<string, unknown>): void {
   }
 }
 
-async function loadTools(path: string): Promise<ToolDefinition[]> {
-  const bytes = await readCatalogBounded(path);
-  const parsed: unknown = JSON.parse(bytes.toString("utf8"));
+export function parseToolCatalog(text: string): ToolDefinition[] {
+  if (utf8Bytes(text) > CODEBUDDY_TOOL_LIMITS.maxCatalogBytes) {
+    throw new Error("tool catalog is too large");
+  }
+  const parsed: unknown = JSON.parse(text);
   if (!Array.isArray(parsed)) throw new Error("tool catalog must be an array");
   if (parsed.length > CODEBUDDY_TOOL_LIMITS.maxTools) {
     throw new Error("tool catalog contains too many definitions");
@@ -147,6 +149,10 @@ async function loadTools(path: string): Promise<ToolDefinition[]> {
     }
     return definition;
   });
+}
+
+async function loadTools(path: string): Promise<ToolDefinition[]> {
+  return parseToolCatalog((await readCatalogBounded(path)).toString("utf8"));
 }
 
 export async function runCodeBuddyMcpServer(catalogPath: string): Promise<void> {

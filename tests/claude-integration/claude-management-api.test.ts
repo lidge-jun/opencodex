@@ -1029,7 +1029,7 @@ test("Claude sidecar overrides round-trip, partially update, clear, and reject u
 test("PUT immediately restores generated agents after re-enable and roster changes", async () => {
   const server = startServer(0);
   const agentsDir = join(process.env.CLAUDE_CONFIG_DIR!, "agents");
-  const defaultAgents = ["ocx-gpt-6-2-astra.md", "ocx-gpt-6-2-sol.md", "ocx-gpt-6-luna.md"];
+  const defaultAgents = ["ocx-gpt-6-2-sol.md", "ocx-gpt-6-3-astra.md", "ocx-gpt-6-luna.md"];
   try {
     const enable = await fetch(new URL("/api/claude-code", server.url), {
       method: "PUT",
@@ -1695,7 +1695,7 @@ test("Claude Desktop PUT allows deleting an unavailable route, but rejects modif
 
     // Adding a newly unavailable assignment is rejected with 400.
     const addEdit = structuredClone(deleteResult.profile);
-    addEdit.assignments["missing/new-model"] = { family: "fable", alias: "claude-opus-4-8-20260102" };
+    addEdit.assignments["missing/new-model"] = { family: "fable", alias: "claude-opus-4-8-20260203" };
     addEdit.defaults.fable = "missing/new-model";
     const putAdd = await fetch(new URL("/api/claude-desktop", server.url), {
       method: "PUT",

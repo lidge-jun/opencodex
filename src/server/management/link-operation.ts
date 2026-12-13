@@ -11,7 +11,7 @@ import { assertRoomForNewOperation, findOperation, hasEffect, isOperationId, mar
   type EnrollEffect, type LinkOperation, type OperationsJournal, type OperationState, type RevokeEffect } from "../../link/operations-journal";
 import { readLinkRetirement, type LinkRetirement } from "../../link/retirement";
 import { residualRecovery } from "../../link/residual-recovery";
-import { newLinkId } from "../../link/store";
+import { newLinkId, type LinkRecord } from "../../link/store";
 import type { ManagementContext } from "./context";
 import { compensateNewLink, fail, readStoreFor, revokeKeyIdempotent, type LinkRouteState } from "./link-route-state";
 import type { RouteRequest } from "./link-route-request";
@@ -433,6 +433,27 @@ export interface EnrollJournal {
 export const NO_ENROLL_JOURNAL: EnrollJournal = {
   intent() {}, done() {}, port() {}, finish: async response => response,
 };
+
+/** A plain apply has no intent journal. Save only the observed outcome for a full Child that may still be linked. */
+export function recordFullChildResidual(ctx: ManagementContext, link: LinkRecord, digest: string, error: { code: string; status: number }, state: "unknown" | "residual"): string | null {
+  try {
+    const now = nowOf(ctx), finishedAt = new Date(now).toISOString();
+    return updateJournalPinned(journalPathFor(ctx), now, journal => {
+      assertRoomForNewOperation(journal, now);
+      const operationId = randomUUID();
+      if (findOperation(journal, operationId)) throw new Error("Operation id already recorded");
+      journal.operations.push({
+        operationId, kind: "enroll", alias: link.alias, digest, createdAt: link.createdAt, updatedAt: finishedAt, finishedAt,
+        state, childResidual: true, effects: [], error,
+        reserved: { linkId: link.id, apiKeyId: link.apiKeyId, tunnelPort: link.tunnelPort },
+      });
+      return operationId;
+    });
+  } catch {
+    // Compensation already ran. The live error and its exact Child recovery must survive a failed receipt write.
+    return null;
+  }
+}
 
 /** Write the open entry with its reserved identities; any write failure throws before an effect runs. */
 export function openEnrollJournal(ctx: ManagementContext, request: OperationRequest, alias: string, route: { explicitRoute?: ExplicitRoute; exclusive?: true }): EnrollJournal {

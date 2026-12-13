@@ -1,3 +1,5 @@
+import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
+import { markProxyError } from "../../lib/client-error-body";
 import { releaseCodexAuthContextProbeLease, type CodexAuthContext } from "../../codex/auth-context";
 import { formatErrorResponse } from "../../bridge";
 import { redactSecretString } from "../../lib/redact";
@@ -11,8 +13,16 @@ import { UnsupportedInputModalityError } from "../../adapters/input-media-guard"
 import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
 import { HostedAdvisorSpendRefusal } from "./policy-request-scope";
 
+/** Preserve the typed full-history request rather than marking it a provider failure. */
+export function continuationReplayRequiredResponse(error: unknown): Response | undefined {
+  if (!(error instanceof ContinuationReplayRequiredError)) return undefined;
+  return markProxyError(formatErrorResponse(400, "previous_response_not_found", error.message));
+}
+
 /** Input-lowering errors are 400; late credential/identity failures retain their own contract. */
 export function passthroughBuildErrorResponse(error: unknown, accountSelector?: string): Response | undefined {
+  const replayRefusal = continuationReplayRequiredResponse(error);
+  if (replayRefusal) return replayRefusal;
   const refusal = mapCodexAuthContextErrorToResponse(error, { now: Date.now(), accountSelector });
   if (refusal) return refusal;
   if (error instanceof NamespaceToolCollisionError

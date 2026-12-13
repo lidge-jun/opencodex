@@ -29,7 +29,8 @@ import {
   targetKey,
 } from "../../combos";
 import type { NormalizedComboConfig } from "../../combos/types";
-import { comboAdvertisesEffortUnion, unionEfforts, unionStrings } from "../../combos/capability-policy";
+import { comboHasSpeedPolicy } from "../../combos/speed";
+import { comboAdvertisesEffortUnion, comboAdvertisesMaxContextWindow, unionEfforts, unionStrings } from "../../combos/capability-policy";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
 import { redactSecretString } from "../../lib/redact";
 import upstreamModelsSnapshot from "../data/upstream-models.json";
@@ -127,6 +128,28 @@ function comboInputModalities(combo: NormalizedComboConfig, members: readonly Ca
     : intersectStrings(lists);
 }
 
+function comboSpeedCapabilities(
+  combo: NormalizedComboConfig,
+  members: readonly CatalogModel[],
+  decisionOwnsEffort: boolean,
+): Pick<CatalogModel, "supportsServiceTier" | "supportsUltraFastTier"> {
+  if (decisionOwnsEffort) return { supportsServiceTier: false };
+  if (comboHasSpeedPolicy(combo.targets)) {
+    const supportsServiceTier = combo.targets.some((target, index) =>
+      target.speedTiers?.includes("fast") && members[index]?.supportsServiceTier === true);
+    const supportsUltraFastTier = combo.targets.some((target, index) =>
+      target.speedTiers?.includes("ultrafast") && members[index]?.supportsUltraFastTier === true);
+    return { supportsServiceTier, ...(supportsUltraFastTier ? { supportsUltraFastTier: true } : {}) };
+  }
+  if (members.every(member => member.supportsServiceTier === true)) {
+    return {
+      supportsServiceTier: true,
+      ...(members.every(member => member.supportsUltraFastTier === true) ? { supportsUltraFastTier: true } : {}),
+    };
+  }
+  return members.some(member => member.supportsServiceTier === false) ? { supportsServiceTier: false } : {};
+}
+
 export function deriveComboCatalogModel(
   id: string,
   combo: NormalizedComboConfig,
@@ -160,8 +183,11 @@ export function deriveComboCatalogModel(
     : comboAdvertisesEffortUnion(combo.capabilityPolicy, combo.reasoningEffortMode)
       ? unionEfforts(advertisedLadders)
       : intersectStrings(advertisedLadders);
-  // Publish a window safe across all targets. Request admission can still use larger members.
-  const contextWindow = Math.min(...members.map(member => member.contextWindow!));
+  const useMaxContextWindow = comboAdvertisesMaxContextWindow(combo.capabilityPolicy, combo.contextWindowPolicy);
+  // Default publishes a window safe across all targets; opt-in union max advertises the largest member.
+  const contextWindow = useMaxContextWindow
+    ? Math.max(...members.map(member => member.contextWindow!))
+    : Math.min(...members.map(member => member.contextWindow!));
   const limitingMembers = members.filter(member => member.contextWindow === contextWindow);
   const hasLimitingContextCapMetadata = limitingMembers.some(
     member => typeof member.contextCapped === "boolean",
@@ -170,24 +196,38 @@ export function deriveComboCatalogModel(
   // itself reduced by a provider cap. An uncapped member at the same window means the
   // combo would have the same window even without the cap.
   const contextCapped = limitingMembers.every(member => member.contextCapped === true);
-  const maxInputTokens = Math.min(
-    contextWindow,
-    ...members.map(member => member.maxInputTokens ?? member.contextWindow!),
-  );
+  const maxInputTokens = useMaxContextWindow
+    ? Math.min(
+      contextWindow,
+      Math.max(...limitingMembers.map(member => member.maxInputTokens ?? member.contextWindow!)),
+    )
+    : Math.min(
+      contextWindow,
+      ...members.map(member => member.maxInputTokens ?? member.contextWindow!),
+    );
   const knownMaxOutputTokens = members
     .map(member => member.maxOutputTokens)
     .filter((value): value is number => typeof value === "number" && value > 0);
   const maxOutputTokens = knownMaxOutputTokens.length === members.length
     ? Math.min(...knownMaxOutputTokens)
     : undefined;
-  const autoCompactTokenLimit = Math.min(
-    maxInputTokens,
-    ...members.map(member => clampAutoCompactTokenLimit(
-      member.contextWindow!,
-      member.maxInputTokens,
-      member.autoCompactTokenLimit,
-    )),
-  );
+  const autoCompactTokenLimit = useMaxContextWindow
+    ? Math.min(
+      maxInputTokens,
+      Math.max(...limitingMembers.map(member => clampAutoCompactTokenLimit(
+        member.contextWindow!,
+        member.maxInputTokens,
+        member.autoCompactTokenLimit,
+      ))),
+    )
+    : Math.min(
+      maxInputTokens,
+      ...members.map(member => clampAutoCompactTokenLimit(
+        member.contextWindow!,
+        member.maxInputTokens,
+        member.autoCompactTokenLimit,
+      )),
+    );
   const defaultReasoningEffort = effectiveComboDefault(
     combo.defaultEffort,
     reasoningEfforts,
@@ -212,11 +252,7 @@ export function deriveComboCatalogModel(
     ...(members.every(member => member.parallelToolCalls === true)
       ? { parallelToolCalls: true }
       : {}),
-    ...(members.every(member => member.supportsServiceTier === true)
-      ? { supportsServiceTier: true }
-      : members.some(member => member.supportsServiceTier === false)
-        ? { supportsServiceTier: false }
-        : {}),
+    ...comboSpeedCapabilities(combo, members, decisionOwnsEffort),
     ...(members.some(member => member.supportsReasoningSummaries === false) ? { supportsReasoningSummaries: false } : {}),
     // A combo is only as capable as its least capable member. One member that cannot honour
     // text.verbosity is enough to make the control a no-op for the whole combo, so the

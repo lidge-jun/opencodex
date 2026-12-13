@@ -110,6 +110,10 @@ starring would be useful, say so and let the user decide.
 The same boundary covers the session-gated `/api/codex-prompt` writes: read them with
 `ocx inspect codex-prompt`, and leave the writes to the dashboard.
 
+It also covers paid OpenAI Batch jobs, which spend the user's API credit. Prepare
+`ocx batch submit ... --dry-run` and read status or results, but leave the paid submit
+to the user's own terminal; the CLI refuses agent-driven submissions.
+
 ## Secret-bearing commands
 
 **Do not create an access key or start an access-key rotation from an agent session.**

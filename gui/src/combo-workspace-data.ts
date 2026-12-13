@@ -6,6 +6,7 @@
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../../src/codex/catalog/native-models";
 import { PROVIDER_QUOTA_MAX_AGE_MS } from "../../src/providers/quota-types";
 import { normalizeJevSessionPin, type JevSessionPinConfig } from "../../src/combos/jev-session-pin-config";
+import { isComboSpeedTiers, type OcxComboSpeedTier } from "../../src/types/combo-speed-tier";
 import type { TKey } from "./i18n/shared";
 import {
   CANONICAL_JEV_DECISION_PROVIDER,
@@ -112,6 +113,7 @@ export interface ComboTarget {
   weight?: number;
   /** Exact efforts JEV may choose; omitted means every currently advertised effort. */
   reasoningEfforts?: ComboEffort[];
+  speedTiers?: OcxComboSpeedTier[];
   /** Optional operator note that supplements the built-in JEV profile. */
   modelProfile?: string;
   /** UI-only stable key for React lists; never sent to the API. */
@@ -135,9 +137,22 @@ export function newComboTarget(partial: Partial<ComboTarget> = {}): ComboTarget 
     ...(partial.reasoningEfforts !== undefined
       ? { reasoningEfforts: [...partial.reasoningEfforts] }
       : {}),
+    ...(partial.speedTiers !== undefined ? { speedTiers: [...partial.speedTiers] } : {}),
     ...(partial.modelProfile !== undefined ? { modelProfile: partial.modelProfile } : {}),
     clientKey: partial.clientKey ?? `ct-${++comboTargetKeySeq}`,
   };
+}
+
+export function withTargetSpeedRules(targets: readonly ComboTarget[], enabled: boolean): ComboTarget[] {
+  return targets.map(({ speedTiers, ...target }) =>
+    enabled ? { ...target, speedTiers: speedTiers ?? [] } : target);
+}
+
+export function retargetComboTarget(target: ComboTarget, selector: Pick<ComboTarget, "provider" | "model">): ComboTarget {
+  if (target.provider === selector.provider && target.model === selector.model) return target;
+  const { reasoningEfforts: _reasoningEfforts, speedTiers, modelProfile: _modelProfile, ...rest } = target;
+  // Speed permission belongs to the old destination. An explicit rule stays in standard-only mode.
+  return { ...rest, ...selector, ...(speedTiers !== undefined ? { speedTiers: [] } : {}) };
 }
 
 
@@ -298,12 +313,14 @@ export function parseComboList(payload: unknown): ComboItem[] {
       if (!provider || !model) continue;
       const weight = normalizeWeight(tr.weight);
       const reasoningEfforts = normalizeTargetReasoningEfforts(tr.reasoningEfforts);
+      const speedTiers = isComboSpeedTiers(tr.speedTiers) ? tr.speedTiers : undefined;
       targets.push(newComboTarget({
         provider,
         model,
         ...(tr.metered === true ? { metered: true } : {}),
         ...(weight !== undefined ? { weight } : {}),
         ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
+        ...(speedTiers !== undefined ? { speedTiers } : {}),
         ...(typeof tr.modelProfile === "string" ? { modelProfile: tr.modelProfile } : {}),
       }));
     }
@@ -491,6 +508,13 @@ function targetReasoningEffortsEqual(a: ComboTarget, b: ComboTarget): boolean {
     && a.reasoningEfforts.every((effort, index) => effort === b.reasoningEfforts![index]);
 }
 
+function targetSpeedTiersEqual(a: ComboTarget, b: ComboTarget): boolean {
+  if (a.speedTiers === undefined || b.speedTiers === undefined) return a.speedTiers === b.speedTiers;
+  if (a.speedTiers.length !== b.speedTiers.length) return false;
+  const savedTiers = new Set(b.speedTiers);
+  return a.speedTiers.every(tier => savedTiers.has(tier));
+}
+
 export function draftEquals(a: ComboItem, b: ComboItem): boolean {
   if (
     a.id !== b.id
@@ -523,6 +547,7 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
       && Boolean(t.metered) === Boolean(o.metered)
       && (t.weight ?? 1) === (o.weight ?? 1)
       && targetReasoningEffortsEqual(t, o)
+      && targetSpeedTiersEqual(t, o)
       && (t.modelProfile ?? "") === (o.modelProfile ?? "");
   });
 }
@@ -593,6 +618,7 @@ export function toPutBody(
         ...(target.reasoningEfforts !== undefined
           ? { reasoningEfforts: [...target.reasoningEfforts] }
           : {}),
+        ...(target.speedTiers !== undefined ? { speedTiers: [...target.speedTiers] } : {}),
         ...(target.modelProfile?.trim()
           ? { modelProfile: target.modelProfile.trim() }
           : {}),

@@ -6,6 +6,8 @@ import { readRecentUsageEntries } from "../../src/usage/log";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { clearKeyCooldowns } from "../../src/providers/key-failover";
+import { openRouterFreeEndpointUnavailable } from "../../src/server/responses/adapter-failure-message";
+import { clearModelCache, setCached } from "../../src/codex/model-cache";
 import type { OcxConfig } from "../../src/types";
 const sentinel = "zq7Vb2LmN4pX9tR1sK8wD3fH6jY0cA5e";
 const errors = [
@@ -78,6 +80,50 @@ test("native buffered reader retains a primitive original diagnostic internally"
 });
 
 const verificationNotice = "Your account can't receive replies from Claude right now. You can find the next step in the Anthropic Verification Portal:";
+
+test.each([
+  [404, "No endpoints found for baidu/sernie:free", 529, "overloaded_error"],
+  [404, "Model not found", 404, "not_found_error"],
+  [429, "Rate limit exceeded", 429, "rate_limit_error"],
+  [503, "Service unavailable", 529, "overloaded_error"],
+] as const)("OpenRouter Messages upstream %i %s", async (status, message, expectedStatus, expectedType) => {
+  const release = acquireOwnedSpendHome();
+  clearKeyCooldowns();
+  let calls = 0;
+  const config = { port: 0, defaultProvider: "openrouter", providers: { openrouter: {
+    adapter: "openai-chat", baseUrl: "https://openrouter.ai/api/v1", authMode: "key", apiKey: "fixture",
+    models: ["baidu/sernie:free"], transientRetry: { maxAttempts: 1 },
+    fetch: async () => { calls++; return Response.json({ error: { message } }, { status }); },
+  } } } as unknown as OcxConfig;
+  saveConfig(config);
+  try {
+    const context: any = { model: "", provider: "" };
+    const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        model: "openrouter/baidu/sernie:free", stream: false, max_tokens: 16,
+        messages: [{ role: "user", content: "fixture" }],
+      }),
+    }), config, context);
+    const result = await response.json();
+    expect(calls).toBe(1);
+    expect(response.status).toBe(expectedStatus);
+    expect(result.error.type).toBe(expectedType);
+  } finally { release(); clearKeyCooldowns(); }
+});
+
+test("OpenRouter endpoint classification requires the configured free model and canonical destination", () => {
+  const text = JSON.stringify({ error: { message: "No endpoints found for vendor/model:free" } });
+  const route = { providerName: "openrouter", modelId: "vendor/model:free", provider: { baseUrl: "https://openrouter.ai/api/v1", models: ["vendor/model:free"] } };
+  expect(openRouterFreeEndpointUnavailable(404, text, "anthropic", route)).toBe(true);
+  expect(openRouterFreeEndpointUnavailable(404, text, "openai", route)).toBe(false);
+  expect(openRouterFreeEndpointUnavailable(404, text, "anthropic", { ...route, provider: { ...route.provider, models: [] } })).toBe(false);
+  expect(openRouterFreeEndpointUnavailable(404, text, "anthropic", { ...route, provider: { ...route.provider, baseUrl: "https://example.com/v1" } })).toBe(false);
+  expect(openRouterFreeEndpointUnavailable(404, text, "anthropic", { ...route, modelId: "vendor/model" })).toBe(false);
+  setCached("openrouter", [{ id: route.modelId, provider: "openrouter" }]);
+  try {
+    expect(openRouterFreeEndpointUnavailable(404, text, "anthropic", { ...route, provider: { ...route.provider, models: [] } })).toBe(true);
+  } finally { clearModelCache(); }
+});
 const verificationPortal = "https://portal.anthropic.com/verify";
 
 test.each([true, false])("Claude streaming=%s receives an actionable account verification 403", async (stream) => {

@@ -9,6 +9,7 @@ import {
   refreshDshAccountToken,
   resolveDshCredentialsPath,
   DSH_PROFILE_MAX_BYTES,
+  DshProfileUnavailableError,
 } from "../../src/oauth/dsh";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -369,6 +370,125 @@ describe("DSH Account Login Flow", () => {
 
     const ctrl = { signal: new AbortController().signal };
     await expect(loginDshAccount(ctrl)).rejects.toThrow("invalid or expired (ACCOUNT_TOKEN_INVALID)");
+  });
+});
+
+// A CDN in front of the profile endpoint can answer with an empty success status instead of a
+// profile (#9372). That is not a rejected grant, so it must not tell the user to sign in again.
+describe("DSH profile endpoint answers without a profile", () => {
+  const originalFetch = globalThis.fetch;
+  const emptyEdgeResponse = (status: number) => new Response(status === 204 ? null : "", {
+    status,
+    headers: { "content-type": "text/html; charset=UTF-8", "content-length": "0", server: "CloudFront", "x-cache": "Error from cloudfront" },
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  test.each([202, 204, 200])("an empty HTTP %d profile response is reported as unavailable, not invalid", async status => {
+    globalThis.fetch = async () => emptyEdgeResponse(status);
+    expect(await validateDshAccountToken("synthetic-dsh-token"))
+      .toEqual({ valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status, emptyBody: true });
+  });
+
+  test("a non-200 success status is unavailable and its profile body is never trusted", async () => {
+    globalThis.fetch = async () => Response.json(
+      { code: 0, data: { biz_code: 0, biz_data: { id: "user-202" } } },
+      { status: 202 },
+    );
+    expect(await validateDshAccountToken("synthetic-dsh-token"))
+      .toEqual({ valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status: 202, emptyBody: false });
+  });
+
+  test("an empty rejection keeps its own classification", async () => {
+    globalThis.fetch = async () => emptyEdgeResponse(401);
+    expect(await validateDshAccountToken("synthetic-dsh-token")).toEqual({ valid: false, error: "ACCOUNT_TOKEN_INVALID" });
+    globalThis.fetch = async () => emptyEdgeResponse(500);
+    expect(await validateDshAccountToken("synthetic-dsh-token")).toEqual({ valid: false, error: "Platform returned HTTP 500" });
+  });
+
+  test("a non-200 success stays unavailable when its body cannot be read or decoded", async () => {
+    const malformed = new Uint8Array([0x7b, 0xff, 0x7d]);
+    const failing = () => new ReadableStream<Uint8Array>({ pull(controller) { controller.error(new Error("stream reset")); } });
+    const oversized = () => new Response("{}", { status: 202, headers: { "content-length": String(DSH_PROFILE_MAX_BYTES + 1) } });
+    for (const respond of [
+      () => new Response(malformed, { status: 202 }),
+      () => new Response(failing(), { status: 202 }),
+      oversized,
+    ]) {
+      globalThis.fetch = async () => respond();
+      expect(await validateDshAccountToken("synthetic-dsh-token"))
+        .toEqual({ valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status: 202, emptyBody: false });
+    }
+  });
+
+  test("emptiness is decided from raw bytes, so a BOM-only body is not empty", async () => {
+    for (const status of [200, 202]) {
+      globalThis.fetch = async () => new Response(new Uint8Array([0xef, 0xbb, 0xbf]), { status });
+      const result = await validateDshAccountToken("synthetic-dsh-token");
+      expect(result).toEqual(status === 200
+        ? { valid: false, error: "PROFILE_VALIDATION_FAILED" }
+        : { valid: false, error: "PROFILE_ENDPOINT_UNAVAILABLE", status: 202, emptyBody: false });
+    }
+  });
+
+  test("a caller cancellation during a 202 body read still rejects with the caller's reason", async () => {
+    globalThis.fetch = async () => new Response(new ReadableStream<Uint8Array>({ start() { /* open, no data */ } }), { status: 202 });
+    const controller = new AbortController();
+    const reason = new DOMException("operator cancelled", "AbortError");
+    const pending = validateDshAccountToken("synthetic-dsh-token", controller.signal);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+  });
+
+  test("loginDshAccount reports an unverified account without calling the grant invalid", async () => {
+    const dir = join(tmp, "login-202");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, ".credentials.yaml"), `records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      token: synthetic_grant_token_202
+`);
+    process.env.DSH_HOME = dir;
+    globalThis.fetch = async () => emptyEdgeResponse(202);
+
+    const error = await loginDshAccount({ signal: new AbortController().signal }).then(
+      () => { throw new Error("login unexpectedly succeeded"); },
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(DshProfileUnavailableError);
+    const unavailable = error as DshProfileUnavailableError;
+    expect(unavailable.status).toBe(202);
+    expect(unavailable.emptyBody).toBe(true);
+    expect(unavailable.message).toContain("HTTP 202 with an empty body");
+    expect(unavailable.message).toContain("was not rejected");
+    expect(unavailable.message).not.toMatch(/invalid|expired|re-login/i);
+    expect(unavailable.message).not.toContain("synthetic_grant_token_202");
+    expect(unavailable.message).not.toMatch(/cloudfront|text\/html/i);
+  });
+
+  test("every login surface rebuilds the fixed wording from the status alone", async () => {
+    const { publicOAuthAuthenticationErrorMessage } = await import("../../src/oauth/index");
+    const { oauthLoginFailureDiagnostic } = await import("../../src/oauth/login-cli-errors");
+    const { classifyLoginCodeError } = await import("../../src/oauth/login-flow-state");
+    const error = new DshProfileUnavailableError(202, true);
+    const original = error.message;
+    error.message = "Server: CloudFront text/html synthetic-dsh-token Error from cloudfront";
+    expect(publicOAuthAuthenticationErrorMessage(error)).toBe(original);
+    expect(oauthLoginFailureDiagnostic(error)).toBe("HTTP 202");
+    expect(classifyLoginCodeError(error)).toBe("provider_unreachable");
+
+    const withBody = new DshProfileUnavailableError(202, false);
+    expect(publicOAuthAuthenticationErrorMessage(withBody)).toContain("(HTTP 202)");
+    expect(publicOAuthAuthenticationErrorMessage(withBody)).not.toContain("empty body");
+
+    // A status outside the HTTP range never reaches the text or the diagnostic.
+    const bogus = new DshProfileUnavailableError(Number.NaN, true);
+    expect(publicOAuthAuthenticationErrorMessage(bogus)).toBe("OAuth authentication failed. Check the OpenCodex account status and retry.");
+    expect(oauthLoginFailureDiagnostic(bogus)).toBe("oauth_authentication_failed");
   });
 });
 

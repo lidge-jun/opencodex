@@ -1,11 +1,7 @@
+import { sourceText, splitSourceLines, type SourceLine } from "../codex/toml-source-lines";
 import { parseSegment } from "./merge";
 import { fingerprint } from "./ownership";
 import { quoteTomlKey, renderToml } from "./serialize";
-
-interface LineToken {
-  readonly text: string;
-  eol: string;
-}
 
 /**
  * Write owned TOML tables into the user's file without re-rendering the rest of it (#9152).
@@ -15,10 +11,8 @@ interface LineToken {
  * each owned table is cut out by its `[header]` and the replacements go where the first one was,
  * or at the end. Containers the semantic removal pruned lose their header line too.
  *
- * The result must parse to `expected`, the document the whole-file writer would have produced.
- * A layout this cannot patch (an owned table written inline or with dotted keys, a header inside a
- * multi-line string, or a user comment inside an owned table) fails that check and returns null,
- * so the caller refuses instead of guessing.
+ * A comment in a range that would be removed prevents the edit. The result must also parse to
+ * `expected`, which rules out edits to unsupported layouts such as inline or dotted owned tables.
  */
 export function patchTomlTablesSource(
   before: string,
@@ -30,8 +24,8 @@ export function patchTomlTablesSource(
   if ([...remove, ...upsert.map(item => item.path)].some(path => !path.every(isPlainKey))) return null;
   if (upsert.some(item => !isPlainRecord(item.value))) return null;
   const eol = before.includes("\r\n") ? "\r\n" : "\n";
-  const lines = splitLines(before);
-  const headers = lines.map(line => tableHeaderPath(line.text));
+  const lines = splitSourceLines(before);
+  const headers = lines.map(line => line.structural ? tableHeaderPath(line.text) : null);
   const owned = new Set([...remove, ...upsert.map(item => item.path)].map(pathKey));
   const prunedHeaders = prunedContainers(before, expected);
   const drop = new Set<number>();
@@ -47,11 +41,11 @@ export function patchTomlTablesSource(
     } else if (prunedHeaders.has(key)) {
       // A comment the user put on the header line keeps the table, now empty, rather than going
       // with it.
-      if (hasTomlComment(lines[index]!.text)) retained.push(header);
+      if (lines[index]!.hasComment) retained.push(header);
       else dropRange(lines, headers, index, false, drop);
     }
   }
-  const kept: LineToken[] = [];
+  const kept: SourceLine[] = [];
   let insertKept: number | undefined;
   let droppedFirstSeparator = false;
   lines.forEach((line, index) => {
@@ -59,7 +53,7 @@ export function patchTomlTablesSource(
       insertKept = kept.length;
       droppedFirstSeparator = index > 0 && drop.has(index - 1) && lines[index - 1]!.text.trim() === "";
     }
-    if (!drop.has(index)) kept.push({ text: line.text, eol: line.eol });
+    if (!drop.has(index)) kept.push(line);
   });
   const blocks = upsert.map(item => renderTable(item.path, item.value as Record<string, unknown>, eol));
   let text: string;
@@ -72,16 +66,16 @@ export function patchTomlTablesSource(
       const last = kept[kept.length - 1]!;
       const originalEol = last.eol;
       last.eol = "";
-      if (fingerprint(joinLines(kept)) !== options.restoreAbsentTrailingNewlineFingerprint) {
+      if (fingerprint(sourceText(kept)) !== options.restoreAbsentTrailingNewlineFingerprint) {
         last.eol = originalEol;
       }
     }
-    text = joinLines(kept);
+    text = sourceText(kept);
   } else if (insertKept !== undefined) {
     const head = kept.slice(0, insertKept);
     const tail = kept.slice(insertKept);
-    const headText = joinLines(head);
-    const tailText = joinLines(tail);
+    const headText = sourceText(head);
+    const tailText = sourceText(tail);
     let lead = "";
     if (head.length > 0) {
       if (head[head.length - 1]!.eol === "") lead = eol;
@@ -89,7 +83,7 @@ export function patchTomlTablesSource(
     }
     text = `${headText}${lead}${blocks.join(eol)}${tailText}`;
   } else {
-    const body = joinLines(kept);
+    const body = sourceText(kept);
     const separator = body.length === 0
       ? ""
       : kept[kept.length - 1]!.eol === "" ? `${eol}${eol}` : eol;
@@ -104,51 +98,6 @@ export function patchTomlTablesSource(
   } catch {
     return null;
   }
-}
-
-function splitLines(input: string): LineToken[] {
-  if (input.length === 0) return [];
-  const tokens: LineToken[] = [];
-  let start = 0;
-  for (let i = 0; i < input.length; i += 1) {
-    const ch = input[i];
-    if (ch === "\r" && input[i + 1] === "\n") {
-      tokens.push({ text: input.slice(start, i), eol: "\r\n" });
-      i += 1;
-      start = i + 1;
-    } else if (ch === "\n") {
-      tokens.push({ text: input.slice(start, i), eol: "\n" });
-      start = i + 1;
-    }
-  }
-  if (start < input.length) {
-    tokens.push({ text: input.slice(start), eol: "" });
-  }
-  return tokens;
-}
-
-function joinLines(lines: readonly LineToken[]): string {
-  return lines.map(line => line.text + line.eol).join("");
-}
-
-/** True when a TOML line carries a `#` comment outside single- or double-quoted strings. */
-function hasTomlComment(line: string): boolean {
-  let inDouble = false;
-  let inSingle = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i]!;
-    if (inDouble) {
-      if (ch === "\\") { i += 1; continue; }
-      if (ch === "\"") inDouble = false;
-    } else if (inSingle) {
-      if (ch === "'") inSingle = false;
-    } else {
-      if (ch === "\"") inDouble = true;
-      else if (ch === "'") inSingle = true;
-      else if (ch === "#") return true;
-    }
-  }
-  return false;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -193,7 +142,7 @@ function tableHeaderPath(line: string): string[] | "array" | null {
  * comment that dropping the range would silently lose.
  */
 function dropRange(
-  lines: readonly LineToken[],
+  lines: readonly SourceLine[],
   headers: readonly (string[] | "array" | null)[],
   start: number,
   body: boolean,
@@ -204,7 +153,7 @@ function dropRange(
     while (end < lines.length && headers[end] === null) end += 1;
     while (end > start + 1 && /^\s*(#.*)?$/.test(lines[end - 1]!.text)) end -= 1;
     for (let index = start; index < end; index += 1) {
-      if (hasTomlComment(lines[index]!.text)) return false;
+      if (lines[index]!.hasComment) return false;
     }
   }
   for (let index = start; index < end; index += 1) drop.add(index);

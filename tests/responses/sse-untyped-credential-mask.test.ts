@@ -135,8 +135,8 @@ const hooks: EagerRelayHooks = {
 };
 
 /**
- * Client output as production composes it: the tee path rewrites each block before the terminal
- * boundary, the eager path feeds the boundary raw frames; both receive the outbound mask.
+ * Client output as production composes it: both relays rewrite each block before the terminal
+ * boundary, and both receive the outbound mask.
  */
 async function deliver(mode: "tee" | "eager", headers: Record<string, string>, payloads: readonly unknown[], oneChunk = false): Promise<string> {
   const maskCredential = createSynthesizedCopyMask(headers);
@@ -149,7 +149,6 @@ async function deliver(mode: "tee" | "eager", headers: Record<string, string>, p
   const exact = createOutboundCredentialMask(headers);
   const rewrite = createTerminalErrorRedactionBlockRewrite(headers, exact);
   const redactForwardedEvidence = createForwardedEvidenceRedaction(headers, exact);
-  // Production eager delivery applies the client rewrite to what its boundary emits.
   if (mode === "eager") return drain(relaySseEagerBounded(sourceStream(chunks(raw)), new AbortController(), { ...hooks, rewriteBlocks: rewrite }, { maskCredential, redactForwardedEvidence }));
   return drain(relaySseWithFailedTail(sourceStream(chunks(raw.map(block => rewrite(block).join("\n")))), new AbortController(), undefined, { maskCredential, redactForwardedEvidence }));
 }
@@ -496,6 +495,15 @@ describe("untyped error envelopes never carry a value this request sent", () => 
     const mask = createSynthesizedCopyMask({ "x-custom": "rate_limit_exceeded" });
     expect([mask("rate_limit_exceeded"), mask("rate_limit_error"), mask("echo rate_limit_exceeded")]).toEqual(["rate_limit_exceeded", "rate_limit_error", "[REDACTED]"]);
   });
+
+  test.each(["upstream_response_refused", "upstream_reset_replay_refused"])(
+    "synthesized copy keeps the exact public replay refusal code %s",
+    (code) => {
+      const mask = createSynthesizedCopyMask({ "x-custom": code });
+      expect(mask(code)).toBe(code);
+      expect(mask(`echo ${code}`)).toBe("[REDACTED]");
+    },
+  );
 
   test.each(["tee", "eager"] as const)("%s classifies a refusal whose wording overlaps a sent value from the provider's own frame", async mode => {
     const headers = { "x-tenant": "safety systems" };

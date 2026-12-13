@@ -93,6 +93,31 @@ function applyModelCostRowReplacement(config: OcxConfig): void {
   provider.modelCosts = costs;
 }
 
+type PriceMultiplierReplacement = { provider: string; multiplier: number | null };
+const priceMultiplierReplacements = new WeakMap<OcxConfig, PriceMultiplierReplacement>();
+
+/** Explicit multiplier PUT owns the field, even when it equals the baseline or is already absent. */
+export function withPriceMultiplierReplacement(
+  config: OcxConfig, provider: string, multiplier: number | null, save: () => void,
+): void {
+  const previous = priceMultiplierReplacements.get(config);
+  priceMultiplierReplacements.set(config, { provider, multiplier });
+  try { save(); }
+  finally {
+    if (previous) priceMultiplierReplacements.set(config, previous);
+    else priceMultiplierReplacements.delete(config);
+  }
+}
+
+function applyPriceMultiplierReplacement(config: OcxConfig): void {
+  const replacement = priceMultiplierReplacements.get(config);
+  if (!replacement) return;
+  if (!Object.hasOwn(config.providers, replacement.provider)) throw new Error("pricing provider was removed before persistence");
+  const provider = config.providers[replacement.provider]!;
+  if (replacement.multiplier === null) delete provider.priceMultiplier;
+  else provider.priceMultiplier = replacement.multiplier;
+}
+
 /**
  * Adopt a committed discovery decision and its merge baseline as one synchronous step.
  * Visibility writers assign and save synchronously; any future writer yielding between
@@ -128,6 +153,16 @@ export function adoptPersistedAdvisor(config: OcxConfig, persisted: OcxConfig["a
   if (baseline) baseline.advisor = structuredClone(persisted);
   clearConfigTopLevelDeletionIntent(config, ["advisor"]);
   if (baseline) clearConfigTopLevelDeletionIntent(baseline, ["advisor"]);
+}
+
+/** Rebase only the field read for a conditional recovery write under the config lock. */
+export function adoptPersistedCompactionRecovery(config: OcxConfig, persisted: OcxConfig["compactionRecovery"]): void {
+  const baseline = liveConfigBaseline.get(config);
+  for (const target of baseline ? [config, baseline] : [config]) {
+    // Keep a known absent key rebaseable when a cooperating writer adds it back.
+    target.compactionRecovery = structuredClone(persisted);
+    clearConfigTopLevelDeletionIntent(target, ["compactionRecovery"]);
+  }
 }
 
 /**
@@ -620,6 +655,8 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
               : []),
             // An absent Reserve value reads as off, so a disk-only value is never left behind.
             ...RESERVE_CAPABILITY_KEYS,
+            // The CLI can enable recovery while the server still has no recovery section.
+            "compactionRecovery",
           ]);
           for (const key of Object.keys(persistedDiagnostics.config as unknown as Record<string, unknown>)) {
             if (!rebaseableKeys.has(key)) skipped.add(key);
@@ -642,6 +679,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
     // Recursive three-way merging preserves sibling rows; explicit PUT/reset
     // replaces only its model after merging, including absent policy fields.
     applyModelCostRowReplacement(config);
+    applyPriceMultiplierReplacement(config);
     if (claudeCodeBaseline.has(config)) {
       if (onDisk !== undefined) {
         const baseline = claudeCodeBaseline.get(config);

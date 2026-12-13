@@ -21,8 +21,9 @@ import { mergeCatalogEntriesFromObservedState, type ObservedCatalogMergeInput } 
 import { applyNativeUltraFastTier, NATIVE_ULTRAFAST_SERVICE_TIER } from "../../src/codex/catalog/native-ultrafast";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { handleResponses } from "../../src/server/responses/core";
-import type { OcxConfig } from "../../src/types";
+import type { OcxComboSpeedTier, OcxConfig } from "../../src/types";
 import { CODEX_ACCOUNT_BOUND_CATALOG_KIND } from "../../src/codex/catalog/account-models";
+import { clearComboTargetCooldowns } from "../../src/combos";
 
 const ULTRAFAST = { id: "ultrafast", name: "Ultrafast", description: "Lower latency, increased usage; requires an eligible plan" };
 const ULTRAFAST_MODELS = ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"];
@@ -165,7 +166,7 @@ describe("native Ultrafast catalog projection", () => {
 });
 
 for (const writer of ["retained-sync", "convergence"] as const) {
-  test(writer + " writes native Ultrafast into the catalog and models cache, and removes it when disabled", () => {
+  test(writer + " writes native and Combo Ultrafast to the catalog and cache, and removes it when disabled", () => {
     const root = mkdtempSync(join(tmpdir(), "ocx-native-ultrafast-"));
     const codexHome = join(root, "codex");
     const ocxHome = join(root, "ocx");
@@ -175,6 +176,19 @@ for (const writer of ["retained-sync", "convergence"] as const) {
       providers: { openai: {
         adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", liveModels: false,
       } },
+      combos: {
+        native: {
+          alias: "gpt-5.6-sol", nativeAlias: true, displayName: "Native Combo",
+          targets: [
+            { provider: "openai", model: "gpt-6.2-sol", speedTiers: ["fast", "ultrafast"] },
+            { provider: "openai", model: "gpt-6-sol" },
+          ],
+        },
+        regular: {
+          alias: "fast-only",
+          targets: [{ provider: "openai", model: "gpt-6.2-sol" }, { provider: "openai", model: "gpt-6-sol" }],
+        },
+      },
     };
     writeFileSync(join(ocxHome, "config.json"), JSON.stringify(config));
     writeFileSync(join(codexHome, "config.toml"), 'model_catalog_json = "opencodex-catalog.json"\n');
@@ -184,13 +198,13 @@ for (const writer of ["retained-sync", "convergence"] as const) {
     const script = `
       const { readFileSync } = require("node:fs");
       const { join } = require("node:path");
-      const { saveConfig } = require("./src/config");
-      const config = JSON.parse(readFileSync(join(process.env.OPENCODEX_HOME, "config.json"), "utf8"));
+      const { loadConfig, saveConfig } = require("./src/config");
       const { syncCatalogModels, invalidateCodexModelsCache } = require("./src/codex/catalog");
       const { captureCatalogAdmissionSnapshot } = require("./src/codex/catalog-admission");
       const { gatherCodexCatalogCandidate, commitCodexCatalogCandidate } = require("./src/codex/convergence");
       const passes = [];
       for (const enabled of [true, true, false]) {
+        const config = loadConfig();
         config.ultraFastTier = enabled;
         saveConfig(config);
         if (${writer === "retained-sync"}) {
@@ -205,8 +219,8 @@ for (const writer of ["retained-sync", "convergence"] as const) {
         }
         passes.push(["opencodex-catalog.json", "models_cache.json"].map(file =>
           JSON.parse(readFileSync(join(process.env.CODEX_HOME, file), "utf8")).models
-            .filter(row => ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-sol", "gpt-6-luna"].includes(row.slug))
-            .map(row => ({ slug: row.slug, tiers: row.service_tiers, speeds: row.additional_speed_tiers }))));
+            .filter(row => ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "fast-only"].includes(row.slug))
+            .map(row => ({ slug: row.slug, owner: row.owned_by, tiers: row.service_tiers, speeds: row.additional_speed_tiers }))));
       }
       console.log("NATIVE_ULTRAFAST=" + JSON.stringify(passes));
     `;
@@ -218,10 +232,10 @@ for (const writer of ["retained-sync", "convergence"] as const) {
       expect({ status: result.status, stderr: result.stderr }).toMatchObject({ status: 0 });
       const marker = "NATIVE_ULTRAFAST=";
       const passes = JSON.parse(result.stdout.split("\n").find(line => line.startsWith(marker))!.slice(marker.length)) as
-        Array<Array<Array<{ slug: string; tiers: Array<{ id: string }>; speeds: string[] }>>>;
+        Array<Array<Array<{ slug: string; owner?: string; tiers: Array<{ id: string }>; speeds: string[] }>>>;
       for (const [index, pass] of passes.entries()) for (const rows of pass) {
         const bySlug = new Map(rows.map(entry => [entry.slug, entry]));
-        expect([...bySlug.keys()].sort()).toEqual(["gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"]);
+        expect([...bySlug.keys()].sort()).toEqual(["fast-only", "gpt-5.6-sol", "gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"]);
         for (const slug of ULTRAFAST_MODELS) {
           const entry = bySlug.get(slug)!;
           expect(entry.tiers).toEqual(index < 2
@@ -233,6 +247,14 @@ for (const writer of ["retained-sync", "convergence"] as const) {
           expect(bySlug.get(slug)!.tiers.map(tier => tier.id)).toEqual(["priority"]);
           expect(bySlug.get(slug)!.speeds).toEqual(["fast"]);
         }
+        const nativeCombo = bySlug.get("gpt-5.6-sol")!;
+        expect(nativeCombo.owner).toBe("combo");
+        expect(nativeCombo.tiers.map(tier => tier.id)).toEqual(index < 2 ? ["priority", "ultrafast"] : ["priority"]);
+        expect(nativeCombo.speeds).toEqual(index < 2 ? ["fast", "ultrafast"] : ["fast"]);
+        const regularCombo = bySlug.get("fast-only")!;
+        expect(regularCombo.owner).toBe("combo");
+        expect(regularCombo.tiers.map(tier => tier.id)).toEqual(["priority"]);
+        expect(regularCombo.speeds).toEqual(["fast"]);
       }
     } finally { rmSync(root, { recursive: true, force: true }); }
   }, SPAWN_BUDGET_MS);
@@ -252,10 +274,12 @@ describe("an Ultrafast request on the native route", () => {
     process.env.OPENCODEX_HOME = home;
     process.env.CODEX_HOME = home;
     releaseSpendHome = acquireOwnedSpendHome();
+    clearComboTargetCooldowns();
   });
   afterEach(() => {
     releaseSpendHome?.();
     releaseSpendHome = undefined;
+    clearComboTargetCooldowns();
     globalThis.fetch = originalFetch;
     removeTreeWithRetry(home);
     for (const [key, value] of [["OPENCODEX_HOME", previousHomes.ocx], ["CODEX_HOME", previousHomes.codex]] as const) {
@@ -264,7 +288,17 @@ describe("an Ultrafast request on the native route", () => {
     }
   });
 
-  async function outboundTier(fastMode: boolean | undefined, callerTier: string | undefined): Promise<unknown> {
+  async function outboundTier(
+    fastMode: boolean | undefined,
+    callerTier: string | undefined,
+    model = "gpt-6.1-sol",
+    permissions?: {
+      subscription: OcxComboSpeedTier[];
+      backup?: OcxComboSpeedTier[];
+      redirectSubscription?: boolean;
+      unclassifiedBackup?: boolean;
+    },
+  ): Promise<unknown> {
     const token = `header.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1_000) + 86_400 })).toString("base64url")}.signature`;
     writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: token, account_id: "ultrafast-main" } }));
     const sent: Record<string, unknown>[] = [];
@@ -273,21 +307,38 @@ describe("an Ultrafast request on the native route", () => {
       output: [], usage: { input_tokens: 10, output_tokens: 2 },
     };
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
-      sent.push(JSON.parse(String(init?.body)));
-      return new Response(JSON.stringify(upstream), { headers: { "content-type": "application/json" } });
+      const wire = JSON.parse(String(init?.body));
+      sent.push(wire);
+      if (permissions && wire.model === "gpt-6.1-sol") {
+        return Response.json({ error: { type: "usage_limit_reached", message: "Subscription usage limit reached", resets_in_seconds: 120 } }, { status: 429 });
+      }
+      return Response.json({ ...upstream, model: wire.model });
     }) as typeof fetch;
     const config: OcxConfig = {
-      port: 0, defaultProvider: "openai", ...(fastMode === undefined ? {} : { fastMode }),
+      port: 0, defaultProvider: "openai", ultraFastTier: true, ...(fastMode === undefined ? {} : { fastMode }),
       providers: { openai: {
         adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", codexAccountMode: "direct",
       } },
+      combos: { fast: { alias: "work/fast", targets: [{ provider: "openai", model: "gpt-6.1-sol" }] } },
     };
+    if (permissions) {
+      config.providers.backup = {
+        adapter: "openai-responses", baseUrl: "https://backup.invalid/v1", authMode: "key", apiKey: "fixture-api-key",
+        supportsServiceTier: permissions.unclassifiedBackup ? undefined : true,
+        fastWire: { kind: "service-tier", canonicalToWire: { priority: "priority", ultrafast: "ultrafast" }, foreignCallerTiers: "verbatim" },
+      };
+      config.combos!.fast!.targets = [
+        { provider: "openai", model: "gpt-6.1-sol", speedTiers: permissions.subscription },
+        { provider: "backup", model: "api-model", ...(permissions.backup ? { speedTiers: permissions.backup } : {}) },
+      ];
+      if (permissions.redirectSubscription) config.blockedModelRedirects = { "openai/gpt-6.1-sol": "backup/api-model" };
+    }
     const log: RequestLogContext = { model: "", provider: "" };
     const response = await handleResponses(new Request("http://localhost/v1/responses", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: "Bearer ultrafast-admission" },
       body: JSON.stringify({
-        model: "gpt-6.1-sol", input: "ping", stream: false,
+        model, input: "ping", stream: false,
         ...(callerTier === undefined ? {} : { service_tier: callerTier }),
       }),
     }), config, log, {
@@ -299,14 +350,60 @@ describe("an Ultrafast request on the native route", () => {
         },
       },
     });
-    await response.text();
-    expect(response.status).toBe(200);
+    const responseBody = await response.text();
+    expect(response.status, responseBody).toBe(200);
+    if (permissions) return sent.map(wire => ({ model: wire.model, tier: wire.service_tier }));
     expect(sent).toHaveLength(1);
+    expect(sent[0]?.model).toBe("gpt-6.1-sol");
     return sent[0]?.service_tier;
   }
 
   test("fastMode absent passes ultrafast through unchanged", async () => {
     expect(await outboundTier(undefined, "ultrafast")).toBe("ultrafast");
+  });
+
+  test.each(["priority", "ultrafast"])("passes caller %s to the concrete native Combo target", async tier => {
+    expect(await outboundTier(undefined, tier, "work/fast")).toBe(tier);
+  });
+
+  test.each([
+    { name: "Fast", caller: "priority", global: undefined, backup: [], first: "priority" },
+    { name: "Ultrafast", caller: "ultrafast", global: undefined, backup: undefined, first: "ultrafast" },
+    { name: "Forced Fast", caller: undefined, global: true, backup: [], first: "priority" },
+  ])("$name on the subscription becomes standard speed on API fallback", async ({ caller, global, backup, first }) => {
+    const sends = await outboundTier(global, caller, "work/fast", { subscription: ["fast", "ultrafast"], backup });
+    expect(sends).toEqual([{ model: "gpt-6.1-sol", tier: first }, { model: "api-model", tier: undefined }]);
+  });
+
+  test("an Ultrafast-only API target cannot inherit Fast on fallback", async () => {
+    const sends = await outboundTier(undefined, "priority", "work/fast", { subscription: ["fast"], backup: ["ultrafast"] });
+    expect(sends).toEqual([{ model: "gpt-6.1-sol", tier: "priority" }, { model: "api-model", tier: undefined }]);
+  });
+
+  test("forced Fast uses the effective tier's permission when the caller asks for Ultrafast", async () => {
+    const sends = await outboundTier(true, "ultrafast", "work/fast", {
+      subscription: ["fast"], backup: ["ultrafast"],
+    });
+    expect(sends).toEqual([{ model: "gpt-6.1-sol", tier: "priority" }, { model: "api-model", tier: undefined }]);
+  });
+
+  test("preserves Ultrafast when only the API target allows it", async () => {
+    const sends = await outboundTier(undefined, "ultrafast", "work/fast", { subscription: ["fast"], backup: ["ultrafast"] });
+    expect(sends).toEqual([{ model: "gpt-6.1-sol", tier: undefined }, { model: "api-model", tier: "ultrafast" }]);
+  });
+
+  test("a permitted but unclassified API target sends Standard", async () => {
+    const sends = await outboundTier(undefined, "ultrafast", "work/fast", {
+      subscription: ["ultrafast"], backup: ["ultrafast"], unclassifiedBackup: true,
+    });
+    expect(sends).toEqual([{ model: "gpt-6.1-sol", tier: "ultrafast" }, { model: "api-model", tier: undefined }]);
+  });
+
+  test("a cross-provider redirect cannot carry the subscription target's speed permission", async () => {
+    const sends = await outboundTier(undefined, "ultrafast", "work/fast", {
+      subscription: ["ultrafast"], backup: [], redirectSubscription: true,
+    });
+    expect(sends).toEqual([{ model: "api-model", tier: undefined }]);
   });
 
   test("fastMode true forces priority, replacing the caller's tier", async () => {

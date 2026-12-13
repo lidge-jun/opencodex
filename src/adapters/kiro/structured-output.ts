@@ -1,4 +1,5 @@
 import type { AdapterEvent, OcxParsedRequest, OcxUsage } from "../../types";
+import { markProxyError } from "../../lib/client-error-body";
 import { KIRO_STRUCTURED_OUTPUT_TOOL_NAME } from "../kiro-constants";
 import { kiroRejectedSchemaKeys, sanitizeKiroSchema } from "../kiro-tools";
 import { readKiroJson } from "./structured-output-json";
@@ -357,13 +358,13 @@ export function kiroStructuredStopFailure(normalizedStopReason: string): string 
  * lets a caller tell this apart from a transport failure.
  */
 export function kiroStructuredOutputFailure(message: string, usage: OcxUsage): AdapterEvent {
-  return {
-    type: "error",
+  return markProxyError({
+    type: "error" as const,
     message,
     status: 502,
     errorType: "upstream_error",
     code: "invalid_kiro_structured_output",
     retryable: false,
     usage,
-  };
+  }, "upstream_failed");
 }

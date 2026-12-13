@@ -1,3 +1,4 @@
+import { USAGE_APP_ACCEPT } from "../usage/app-breakdown";
 import { MAX_REMOTE_CATALOG_BYTES } from "../server/catalog-download";
 import { MAX_HUB_STATE_BYTES, parseHubStateBody, type HubStateDTO } from "../remote/hub-state";
 import { MAX_HUB_USAGE_BYTES, parseHubUsage, type HubUsageReport } from "../remote/hub-usage";
@@ -532,7 +533,7 @@ export async function fetchHubUsage(
   const response = await fetchBounded(options.fetchImpl ?? fetch, `${origin}/v1/usage?${query}`, {
     method: "GET",
     cache: "no-store",
-    headers: new Headers({ Accept: "application/json", "x-opencodex-api-key": admissionToken }),
+    headers: new Headers({ Accept: USAGE_APP_ACCEPT, "x-opencodex-api-key": admissionToken }),
   }, options.timeoutMs);
   if (!response.ok) {
     try { await response.body?.cancel(); } catch { /* best effort */ }

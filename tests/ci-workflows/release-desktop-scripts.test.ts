@@ -836,10 +836,15 @@ describe("release asset verification", () => {
       const desktopTargets = releaseMatrixTargets(
         readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8"),
       ).desktopTargets;
+      // The ocx-child builds, read from the package-ocx-child matrix itself rather than from the verifier's table.
+      const childAssets = [...readFileSync(repoPath(".github", "workflows", "release-ocx-child.yml"), "utf8")
+        .matchAll(/^ {12}asset: (ocx-child-\S+)$/gm)].map(match => match[1]!);
+      expect(childAssets.length).toBe(5);
       const produced = [
         ...standaloneTargets.map(target => standaloneArchiveName(VERSION, target)),
         ...desktopTargets.flatMap(target =>
           bundlesByTarget[target]!.map(bundle => `OpenCodex-${VERSION}-${bundle.name}`)),
+        ...childAssets,
       ];
       const updaterSuffixes = new Set(Object.values(platformFiles));
       const signed = new Set(
@@ -865,6 +870,10 @@ describe("release asset verification", () => {
 
       const receiptPath = join(root, "verification", "receipt.json");
       const manifestPath = join(dir, "latest.json");
+      // The manifest package-npm packs: one line per ocx-child build, the digest of the bytes in the bundle.
+      const childManifest = join(root, "ocx-child-SHA256SUMS");
+      const childLine = (name: string, bytes: Buffer) => `${createHash("sha256").update(bytes).digest("hex")}  ${name}\n`;
+      writeFileSync(childManifest, childAssets.map(name => childLine(name, readFileSync(join(dir, name)))).join(""));
       const receipt = verifyReleaseAssets({
         version: VERSION,
         dir,
@@ -874,12 +883,14 @@ describe("release asset verification", () => {
         manifestOut: manifestPath,
         receiptOut: receiptPath,
         requireSignatures: true,
+        ocxChildManifest: childManifest,
       });
 
       expect(receipt.expectedFiles).toBe(expected.length);
       expect(receipt.checksumsVerified)
         .toBe(produced.length);
       expect(receipt.signaturesVerified).toBe(signed.size);
+      expect(receipt.ocxChildManifestVerified).toBe(5);
       // Same rule as the signed set: the platform list is the updater table's keys,
       // not a copy of them.
       expect(receipt.manifestPlatforms).toEqual(Object.keys(platformFiles).sort());
@@ -890,6 +901,18 @@ describe("release asset verification", () => {
       };
       expect(manifest.platforms["linux-x86_64"]!.url)
         .toBe(`https://github.com/lidge-jun/opencodex/releases/download/v${VERSION}/OpenCodex-${VERSION}-linux-x86_64.AppImage`);
+
+      // A packed manifest that names other bytes, or misses a build, never verifies.
+      const verifyWith = (text: string) => {
+        writeFileSync(childManifest, text);
+        return () => verifyReleaseAssets({ version: VERSION, dir, repo: "lidge-jun/opencodex",
+          sha: "0123456789abcdef0123456789abcdef01234567", repoRoot: root, manifestOut: manifestPath,
+          requireSignatures: true, ocxChildManifest: childManifest });
+      };
+      const honest = childAssets.map(name => childLine(name, readFileSync(join(dir, name))));
+      expect(verifyWith(honest.slice(1).join("") + childLine(childAssets[0]!, Buffer.from("tampered")))).toThrow(/does not match/);
+      expect(verifyWith(honest.slice(1).join(""))).toThrow(/lists/);
+      expect(verifyWith("")).toThrow(/lists nothing/);
 
       // Anything beyond the expected set is refused rather than published.
       writeFileSync(join(dir, "stray.txt"), "stray");

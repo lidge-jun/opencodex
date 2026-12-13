@@ -219,4 +219,23 @@ describe("runtime provider modality authority", () => {
     expect(candidateCapabilityEvidence(cfg, "aistupidlevel", "pinned", routed).image).toBe(image);
     expect(requiresVisionPreprocessing(cfg, routed, "pinned", "aistupidlevel")).toBe(!image);
   });
+
+  test("antigravity-acp inherits native text and image input modalities without forcing the vision sidecar", () => {
+    const saved: OcxProviderConfig = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp" };
+    const cfg: OcxConfig = { port: 10100, defaultProvider: "antigravity-acp", providers: { "antigravity-acp": saved } };
+    const routed = routedProviderConfig("antigravity-acp", saved);
+    expect(registryInputModalitiesForDestination("antigravity-acp", saved)).toEqual(["text", "image"]);
+    expect(routed.inputModalities).toEqual(["text", "image"]);
+    expect(isVisionSidecarConsumer(cfg, "antigravity-acp", "gemini-4-neon")).toBe(false);
+    expect(requiresVisionPreprocessing(cfg, routed, "gemini-4-neon", "antigravity-acp")).toBe(false);
+    expect(candidateCapabilityEvidence(cfg, "antigravity-acp", "gemini-4-neon", routed).image).toBe(true);
+    expect(saved.inputModalities).toBeUndefined();
+
+    // An explicit operator text-only override still takes precedence over the registry default.
+    const textOnly = { ...saved, inputModalities: ["text"] };
+    const textOnlyCfg: OcxConfig = { port: 10100, defaultProvider: "antigravity-acp", providers: { "antigravity-acp": textOnly } };
+    const routedTextOnly = routedProviderConfig("antigravity-acp", textOnly);
+    expect(isVisionSidecarConsumer(textOnlyCfg, "antigravity-acp", "gemini-4-neon")).toBe(true);
+    expect(requiresVisionPreprocessing(textOnlyCfg, routedTextOnly, "gemini-4-neon", "antigravity-acp")).toBe(true);
+  });
 });

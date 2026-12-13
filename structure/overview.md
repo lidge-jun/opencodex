@@ -190,7 +190,7 @@ still cover the rule, which is a judgement only review makes.
   A proxy replay refusal is one such fact: the deferred HTTP logger in `src/server/relay.ts` and
   the client WebSocket handler in `src/server/index/websocket-handler.ts` read the in-process
   `isReplayRefusalResponse` marker and pass a synthetic `transport-ambiguous` cause
-  hint, so its 429 keeps the `upstream_reset_replay_refused` code but is never attributed as a
+  hint, so an `upstream_reset_replay_refused` response is never attributed as a
   provider rate limit. Combo failure rebuilds carry the marker and stamp the adopted child
   attempt before finalization; refusal-like provider text alone cannot establish it.
   Enforced by `tests/lib/failure-attribution.test.ts`.

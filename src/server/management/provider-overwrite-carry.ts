@@ -1,4 +1,4 @@
-import { nonBlankStringArrayConfigError, normalizeNonBlankStringArray } from "../../config/provider-validation";
+import { changedModelCapabilityProbeAxes, modelCapabilityProbesConfigError, nonBlankStringArrayConfigError, normalizeNonBlankStringArray, pruneModelCapabilityProbes } from "../../config/provider-validation";
 import {
   retryOn429PolicyConfigError,
   retryOnResetPolicyConfigError,
@@ -7,6 +7,7 @@ import {
 import { providerTimeoutOverrideConfigError } from "../../config/schema/leaf-validators";
 import type { OcxProviderConfig } from "../../types";
 import { providerModelDiscoveryConfigError } from "../../providers/model-discovery-config";
+import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
 
 const TIMEOUT_OVERRIDE_FIELDS = ["connectTimeoutMs", "stallTimeoutSec"] as const;
 
@@ -103,6 +104,17 @@ type ProviderDisplayCarryField = typeof PROVIDER_DISPLAY_CARRY_FIELDS[number];
 export const PROVIDER_DISCOVERY_CARRY_FIELDS = ["modelDiscovery"] as const satisfies readonly (keyof OcxProviderConfig)[];
 type ProviderDiscoveryCarryField = typeof PROVIDER_DISCOVERY_CARRY_FIELDS[number];
 
+/**
+ * OpenRouter provider routing. The dashboard form cannot send it (the routing panel saves it through
+ * PATCH), and it names inference providers of one upstream, so it follows the compatibility
+ * settings' destination rule: kept on a same-destination overwrite that omits it, dropped when the
+ * provider moves, where the validator would refuse it anyway (canonical OpenRouter over
+ * `openai-chat` only). A separate group because the compatibility cases probe a generic relay.
+ */
+export const PROVIDER_ROUTING_CARRY_FIELDS = ["openRouterRouting", "modelOpenRouterRouting"] as const satisfies
+  readonly (keyof OcxProviderConfig)[];
+type ProviderRoutingCarryField = typeof PROVIDER_ROUTING_CARRY_FIELDS[number];
+
 /** The only `reasoningWireFormat` value the adapters understand. */
 export const PROVIDER_REASONING_WIRE_FORMATS: readonly NonNullable<OcxProviderConfig["reasoningWireFormat"]>[] = [
   "gateway-object",
@@ -113,14 +125,20 @@ export const PROVIDER_REASONING_WIRE_FORMATS: readonly NonNullable<OcxProviderCo
  * omitted this" and "the registry supplied it" look the same.
  */
 export interface ProviderOverwriteSample {
-  readonly submitted: ReadonlySet<ProviderCompatCarryField | ProviderDisplayCarryField | ProviderDiscoveryCarryField>;
+  readonly submitted: ReadonlySet<
+    ProviderCompatCarryField | ProviderDisplayCarryField | ProviderDiscoveryCarryField | ProviderRoutingCarryField
+  >;
   readonly namesAuthMode: boolean;
 }
 
 export function sampleProviderOverwrite(provider: object): ProviderOverwriteSample {
   return {
-    submitted: new Set([...PROVIDER_COMPAT_CARRY_FIELDS, ...PROVIDER_DISPLAY_CARRY_FIELDS, ...PROVIDER_DISCOVERY_CARRY_FIELDS]
-      .filter(field => Object.hasOwn(provider, field))),
+    submitted: new Set([
+      ...PROVIDER_COMPAT_CARRY_FIELDS,
+      ...PROVIDER_DISPLAY_CARRY_FIELDS,
+      ...PROVIDER_DISCOVERY_CARRY_FIELDS,
+      ...PROVIDER_ROUTING_CARRY_FIELDS,
+    ].filter(field => Object.hasOwn(provider, field))),
     namesAuthMode: Object.hasOwn(provider, "authMode"),
   };
 }
@@ -174,7 +192,7 @@ export function carryProviderCompatFields(
     if (stored !== undefined) target[field] = stored !== null && typeof stored === "object" ? structuredClone(stored) : stored;
   }
   if (!providerOverwriteKeepsDestination(candidate, live, sample)) return;
-  for (const field of [...PROVIDER_COMPAT_CARRY_FIELDS, ...PROVIDER_DISCOVERY_CARRY_FIELDS]) {
+  for (const field of [...PROVIDER_COMPAT_CARRY_FIELDS, ...PROVIDER_DISCOVERY_CARRY_FIELDS, ...PROVIDER_ROUTING_CARRY_FIELDS]) {
     if (sample.submitted.has(field)) continue;
     const stored = live[field];
     if (stored === undefined) continue;
@@ -186,6 +204,21 @@ export function carryProviderCompatFields(
         ? structuredClone(stored)
         : stored;
   }
+}
+
+/**
+ * The batch editor merges onto the persisted row, so stored probe provenance rides along. Hold it
+ * to the same rule as PATCH and same-name POST: a new destination drops every flag, and a flag
+ * whose declaration the edit changed is dropped while the others stay.
+ */
+export function dropStaleEditorProbeProvenance(merged: OcxProviderConfig, persisted: OcxProviderConfig | undefined): void {
+  const probes = persisted?.modelCapabilityProbes;
+  if (!merged.modelCapabilityProbes || !persisted || !probes) return;
+  if (!providerOverwriteKeepsDestination(merged, persisted, { submitted: new Set(), namesAuthMode: true })) {
+    delete merged.modelCapabilityProbes;
+    return;
+  }
+  pruneModelCapabilityProbes(merged, changedModelCapabilityProbeAxes(probes, persisted, merged));
 }
 
 const REASONING_LIST_FIELDS = ["preserveReasoningContentModels", "requiresReasoningPlaceholderModels"] as const;
@@ -213,6 +246,8 @@ export function providerCompatFieldConfigError(provider: Record<string, unknown>
   const promoteAdditionalTools = provider.promoteAdditionalTools;
   if (promoteAdditionalTools !== undefined && typeof promoteAdditionalTools !== "boolean") return "promoteAdditionalTools must be a boolean";
   if (provider.forwardAdvisorTool !== undefined && typeof provider.forwardAdvisorTool !== "boolean") return "forwardAdvisorTool must be a boolean";
+  const probesError = modelCapabilityProbesConfigError(provider.modelCapabilityProbes);
+  if (probesError) return probesError;
   const wire = provider.reasoningWireFormat;
   if (wire !== undefined && !PROVIDER_REASONING_WIRE_FORMATS.includes(wire as never)) {
     return `reasoningWireFormat must be one of: ${PROVIDER_REASONING_WIRE_FORMATS.join(", ")}`;
@@ -229,8 +264,17 @@ export function providerCompatFieldConfigError(provider: Record<string, unknown>
 export function applyProviderCompatPatchFields(
   rawBody: Record<string, unknown>,
   next: OcxProviderConfig,
+  name: string,
 ): { touched: boolean } | { error: string } {
   let touched = false;
+  if (Object.hasOwn(rawBody, "codexDaybreakModel")) {
+    const value = rawBody.codexDaybreakModel;
+    if (name !== "openai") return { error: "codexDaybreakModel requires the canonical openai provider" };
+    if (value === null) delete next.codexDaybreakModel;
+    else if (isConcreteCodexDaybreakModelId(value)) next.codexDaybreakModel = value;
+    else return { error: "codexDaybreakModel must be a concrete GPT model ID or null" };
+    touched = true;
+  }
   for (const field of REASONING_LIST_FIELDS) {
     if (!Object.hasOwn(rawBody, field)) continue;
     const value = rawBody[field];

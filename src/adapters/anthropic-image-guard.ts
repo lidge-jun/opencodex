@@ -44,6 +44,32 @@ export const MAX_IMAGE_FILE_BYTES = MAX_IMAGE_BASE64_LENGTH;
  */
 export const TOTAL_IMAGE_BASE64_BUDGET = 20 * 1024 * 1024;
 
+/**
+ * Opt-in prompt-cache stability (`anthropicStableImageHistory`, #7307). Anthropic caches a
+ * request prefix byte for byte, and the default 100-image cap below drops exactly enough
+ * of the oldest images to fit. Once a history holds more than 100 images, every appended
+ * image therefore turns the next-oldest image into text, changing an early block and
+ * rewriting the whole cache after it on every turn. With stable history the number of
+ * dropped images is rounded up to a whole block, so the dropped set only grows when the
+ * history crosses a block boundary. The cost is up to BLOCK - 1 extra older images
+ * omitted. The byte-budget backstop (Rule 4) is not rounded: after normalization every
+ * image can reach the small terminal tier, so it rarely fires, and rounding it would drop
+ * whole blocks of large images. Byte pressure is handled by the normalizer's demotion
+ * target instead (anthropic-image-normalize.ts, STABLE_IMAGE_DEMOTION_RATIO).
+ */
+export const STABLE_IMAGE_EVICTION_BLOCK = 20;
+
+export interface AnthropicImageLimitOptions {
+  /** Round oldest-first drops up to STABLE_IMAGE_EVICTION_BLOCK images (provider opt-in). */
+  stableHistory?: boolean;
+}
+
+function evictionCount(needed: number, available: number, options: AnthropicImageLimitOptions): number {
+  if (needed <= 0) return 0;
+  if (!options.stableHistory) return needed;
+  return Math.min(available, Math.ceil(needed / STABLE_IMAGE_EVICTION_BLOCK) * STABLE_IMAGE_EVICTION_BLOCK);
+}
+
 const OMITTED_TEXT = "[image omitted: Anthropic request exceeded the 20-image limit for large images; older screenshots were dropped]";
 const OVERSIZED_TEXT = "[image omitted: exceeds Anthropic's 8000px per-side limit]";
 const PER_IMAGE_TOO_LARGE_TEXT = "[image omitted: exceeds Anthropic's 5MB per-image limit]";
@@ -193,8 +219,10 @@ function textify(ref: ImageBlockRef, text: string): void {
  * images until <=20 so the 8000px allowance applies; always cap at 100 images;
  * textify images over the 5MB per-image cap; and drop oldest base64 images until
  * the total base64 payload fits the request-size budget.
+ * With `stableHistory`, the 100-image cap drops whole blocks of the oldest images (see
+ * STABLE_IMAGE_EVICTION_BLOCK) so appending one image does not move the cut.
  */
-export function enforceAnthropicImageLimits(messages: unknown[]): void {
+export function enforceAnthropicImageLimits(messages: unknown[], options: AnthropicImageLimitOptions = {}): void {
   const refs = collectImageRefs(messages);
   if (refs.length === 0) return;
 
@@ -238,10 +266,12 @@ export function enforceAnthropicImageLimits(messages: unknown[]): void {
 
   // Rule 3: hard cap of 100 images per request regardless of size.
   if (live.size > MAX_IMAGES_PER_REQUEST) {
+    let remaining = evictionCount(live.size - MAX_IMAGES_PER_REQUEST, live.size, options);
     for (const i of [...live]) {
-      if (live.size <= MAX_IMAGES_PER_REQUEST) break;
+      if (remaining <= 0) break;
       textify(refs[i], OMITTED_TEXT);
       live.delete(i);
+      remaining--;
     }
   }
 

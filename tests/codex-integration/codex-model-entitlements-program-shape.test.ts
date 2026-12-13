@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { bindStoredCodexPoolRoutingForTests, registerCodexPoolRowForTests } from "../helpers/codex-pool-routing";
 import {
   MAIN_CODEX_ACCOUNT_ID,
@@ -16,15 +19,25 @@ const TEST_CLIENT_VERSION = "0.146.0";
 const SOL = "gpt-5.6-sol";
 
 function credential(accountId: string): CodexModelEntitlementCredentialSnapshot {
+  const chatgptAccountId = `chatgpt-${accountId}`;
+  const main = accountId === MAIN_CODEX_ACCOUNT_ID;
   return {
-    accountId: registerCodexPoolRowForTests(accountId),
+    accountId: main ? accountId : registerCodexPoolRowForTests(accountId),
     accessToken: `token-${accountId}`,
-    chatgptAccountId: `chatgpt-${accountId}`,
-    credentialIdentity: `test:${accountId}`,
+    chatgptAccountId,
+    credentialIdentity: main ? `main:${chatgptAccountId}` : `test:${accountId}`,
   };
 }
 
-beforeEach(() => { resetCodexModelEntitlementCacheForTests(); bindStoredCodexPoolRoutingForTests(); });
+let home: IsolatedCodexHome;
+beforeEach(() => {
+  resetCodexModelEntitlementCacheForTests();
+  bindStoredCodexPoolRoutingForTests();
+  home = installIsolatedCodexHome("ocx-roster-programs-");
+  const main = credential(MAIN_CODEX_ACCOUNT_ID);
+  writeFileSync(join(home.path, "auth.json"), JSON.stringify({ tokens: { access_token: main.accessToken, account_id: main.chatgptAccountId } }));
+});
+afterEach(() => home.restore());
 
 describe("Codex roster access program metadata", () => {
   test("a routed row never inherits native access programs from its template", () => {

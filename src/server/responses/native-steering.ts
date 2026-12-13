@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { CODEX_WS_ID_MAX_BYTES, CodexWsCorrelation } from "./codex-ws-correlation";
 import { codexWsCreateFrameExceedsLimit } from "./codex-ws-wire";
 import { checkOutboundBodySize } from "./outbound-body-guard";
+import { steeringOutputType } from "../../responses/client-tool-items";
 
 export const MAX_NATIVE_STEERS = 32;
 export const MAX_NATIVE_STEERING_RESPONSES = 128;
@@ -71,12 +72,7 @@ function outputRequirement(item: unknown): Frame | undefined {
     if (!validId(item.id)) throw new Error("Native steering approval identity is invalid");
     return { type: "mcp_approval_response", approval_request_id: item.id };
   }
-  const types: Record<string, string> = {
-    function_call: "function_call_output", custom_tool_call: "custom_tool_call_output",
-    local_shell_call: "local_shell_call_output", shell_call: "shell_call_output",
-    computer_call: "computer_call_output", apply_patch_call: "apply_patch_call_output",
-  };
-  const type = Object.hasOwn(types, item.type) ? types[item.type] : undefined;
+  const type = steeringOutputType(item.type);
   if (!type) return;
   if (!validId(item.call_id)) throw new Error("Native steering tool-call identity is invalid");
   return { type, call_id: item.call_id };
@@ -86,8 +82,12 @@ function outputRequirement(item: unknown): Frame | undefined {
 function matchesRequirement(item: Frame, stub: Frame): boolean {
   // The wire may label a required result with its tool name, but the ordinary
   // function/custom output schema identifies the result by call_id, not name.
+  // A local_shell_call advertises local_shell_call_output. codex-rs answers it with
+  // function_call_output, and that is the same saved result.
   return Object.entries(stub).every(([key, value]) =>
-    key === "name" && item[key] === undefined || stable(item[key]) === stable(value));
+    (key === "name" && item[key] === undefined)
+    || (key === "type" && value === "local_shell_call_output" && item.type === "function_call_output")
+    || stable(item[key]) === stable(value));
 }
 
 /**

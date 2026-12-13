@@ -18,7 +18,7 @@ import {
   type DesktopDisconnectReceipt, type DesktopRemoteOwner, type DesktopStoreResult,
 } from "../claude/desktop-remote-store";
 import {
-  withClientDisconnectAttempt, withClientLifecycle, withClientLifecycleSync,
+  withClientConnectAttempt, withClientDisconnectAttempt, withClientLifecycle, withClientLifecycleSync,
   type ClientLifecycleHeld, type ClientLifecycleLockDeps,
 } from "./lifecycle-lock";
 import { invalidateCodexModelsCache, invalidateCodexModelsCacheWithPermit } from "../codex/catalog/sync";
@@ -639,8 +639,10 @@ export async function connectClient(
   options: ConnectOptions,
   deps: ClientConnectDeps = {},
 ): Promise<OcxClientConnectionConfig> {
-  if ((options.transport ?? "hub") !== "link") return connectClientUnlocked(options, deps);
-  return withLinkApply(() => connectClientUnlocked(options, deps), deps.linkApplyLockPath);
+  // A spans the whole attempt so orphan recovery can tell a live pending marker from a dead one.
+  return withClientConnectAttempt(() => (options.transport ?? "hub") !== "link"
+    ? connectClientUnlocked(options, deps)
+    : withLinkApply(() => connectClientUnlocked(options, deps), deps.linkApplyLockPath), deps.lifecycleLockDeps);
 }
 
 async function connectClientUnlocked(

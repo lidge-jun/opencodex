@@ -2,6 +2,7 @@ import { AnthropicTokenError } from "./anthropic";
 import { OAuthProviderNamespaceCollisionError, OAuthProviderPublicationError, publicOAuthAuthenticationErrorMessage } from "./index";
 import { XaiRedirectRefusedError, XaiTokenRequestError } from "./xai";
 import { AnthropicInstanceCollisionError, AnthropicInstanceConfigReadError } from "./store-anthropic-instance";
+import { DshProfileUnavailableError } from "./dsh";
 
 // Standard RFC 6749 / RFC 6750 / RFC 8628 error codes. A provider's `error` field is printed only
 // when it is one of these, so a body that echoes request parameters there still prints nothing.
@@ -22,6 +23,11 @@ export function oauthLoginFailureDiagnostic(error: unknown): string {
   // not delivered anywhere it was allowed to go. Reporting it as `network_error` would invite a
   // retry that can only be refused again.
   if (error instanceof XaiRedirectRefusedError) return "oauth_authentication_failed";
+  // An answer without a profile is reported by its status alone (#9372); never headers or body.
+  if (error instanceof DshProfileUnavailableError) {
+    const status = error.status;
+    return Number.isInteger(status) && status >= 100 && status <= 599 ? `HTTP ${status}` : "oauth_authentication_failed";
+  }
   const status = error instanceof AnthropicTokenError ? error.httpStatus
     : error instanceof XaiTokenRequestError ? error.status : undefined;
   const oauthError = error instanceof AnthropicTokenError || error instanceof XaiTokenRequestError

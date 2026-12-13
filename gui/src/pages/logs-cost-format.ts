@@ -10,6 +10,9 @@ export type CostEstimateReason =
   | "cache_detail_missing"
   | "expected_price_overlay"
   | "provider_cost_overlay"
+  | "online_price_catalog"
+  | "relay_price_multiplier"
+  | "subscription_api_equivalent"
   | "priority_lower_bound"
   | "service_tier_transmitted";
 
@@ -41,7 +44,8 @@ export function effectivePriorityLowerBound(estimate: BillingBasis & { priorityL
  * credits-only total keeps none of them.
  */
 const TOKEN_PRICE_REASONS: ReadonlySet<CostEstimateReason> = new Set([
-  "cache_detail_missing", "expected_price_overlay", "provider_cost_overlay", "priority_lower_bound", "service_tier_transmitted",
+  "cache_detail_missing", "expected_price_overlay", "provider_cost_overlay", "priority_lower_bound",
+  "online_price_catalog", "relay_price_multiplier", "subscription_api_equivalent", "service_tier_transmitted",
 ]);
 
 export function estimateReasonsForBilling(

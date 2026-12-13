@@ -38,11 +38,13 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
-import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
+import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
+import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_GPT63_ASTRA_MODEL, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
-import { loadBundledCodexCatalog } from "./bundled";
+import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
 import {
+  compareCodexVersions,
   formatClampLogLines,
   formatRuntimeLogLine,
   displayCodexRuntimePath,
@@ -138,7 +140,7 @@ export function catalogEntryEfforts(entry: RawEntry): string[] {
 
 export const ROUTED_REASONING_LEVELS = [...CODEX_REASONING_LEVELS];
 
-export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel): void {
+export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel, exactCombo = false): void {
   if (!model) return;
   applyClientReasoningCapabilities(entry, model);
   if (model.agyThoughtLevels) {
@@ -197,6 +199,7 @@ export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel)
   if (typeof model.supportsReasoningSummaries === "boolean") {
     entry.supports_reasoning_summaries = model.supportsReasoningSummaries;
   }
+  if (exactCombo) clearComboServiceTiers(entry);
   if (model.supportsServiceTier === true) {
     const eligibleRoutedFlex = model.supportsFlexTier === true
       && model.provider !== COMBO_NAMESPACE && model.nativeAlias !== true;
@@ -207,13 +210,17 @@ export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel)
     entry.service_tiers = [{
       id: "priority",
       name: "Fast",
-      description: model.fastTierDescription ?? nativeFast?.description ?? "1.5x speed, increased usage",
+      description: exactCombo ? "Increased speed and usage" : model.fastTierDescription ?? nativeFast?.description ?? "1.5x speed, increased usage",
     }, ...(eligibleRoutedFlex ? [{
       id: "flex",
       name: "Flex",
       description: "Capacity-dependent processing; availability and latency may vary",
     }] : [])];
     entry.additional_speed_tiers = eligibleRoutedFlex ? ["fast", "flex"] : ["fast"];
+  }
+  if (exactCombo && model.supportsUltraFastTier === true) {
+    entry.default_service_tier = null;
+    applyConfiguredUltraFast(entry, undefined, true, false);
   }
   stampCapabilityProvenance(entry, model);
 }
@@ -412,9 +419,10 @@ export function ensureUltraReasoningLevel(entry: RawEntry): void {
   entry.supported_reasoning_levels = levels;
 }
 
-/** Derive the installed Codex effort vocabulary from caller-observed bundled catalog bytes. */
+/** Derive the installed Codex effort vocabulary from the observed bundle and its runtime. */
 export function supportedCodexReasoningEffortsFromObservedCatalog(
   catalog: ReadonlyRawCatalog | null,
+  version: string | null = null,
 ): ReadonlySet<string> | null {
   if (!catalog) return null;
   const efforts = new Set<string>();
@@ -427,13 +435,15 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
     }
     if (typeof model.default_reasoning_level === "string") efforts.add(model.default_reasoning_level);
   }
-  return efforts.size > 0 ? efforts : null;
+  if (!efforts.size) return null;
+  // Codex 0.177 supports persistent_turn_budget before its bundle lists GPT-6.3 Astra.
+  if (compareCodexVersions(version, "0.177.0") >= 0) efforts.add("persistent");
+  return efforts;
 }
 
 export function codexSupportedReasoningEfforts(deps: BundledCatalogDeps = {}): ReadonlySet<string> | null {
-  return supportedCodexReasoningEffortsFromObservedCatalog(
-    deps.observedCatalog !== undefined ? deps.observedCatalog : loadBundledCodexCatalog(deps),
-  );
+  const { observedCatalog, observedVersion } = deps.observedCatalog !== undefined ? deps : loadBundledCatalogObservation(deps);
+  return supportedCodexReasoningEffortsFromObservedCatalog(observedCatalog ?? null, observedVersion);
 }
 
 export function clampedDefaultEffort(original: string, surviving: readonly string[]): string {
@@ -466,6 +476,20 @@ export function clampEntryToCodexSupportedEfforts(
     // `catalogEffortCompatibility` below.
     const kept = levels.filter(level => typeof level?.effort === "string"
       && (supported.has(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
+    // A previous sync can leave Astra's budget intact but remove Persistent from the saved row.
+    // Repair only the exact truncated list, preserving operator edits and the current default.
+    if (entry.slug === NATIVE_GPT63_ASTRA_MODEL && supported.has("persistent")
+      && !entry.opencodex_catalog_kind && entry.owned_by !== COMBO_NAMESPACE) {
+      const pin = UPSTREAM_NATIVE_ENTRIES.get(entry.slug);
+      const pinned = pin?.supported_reasoning_levels;
+      const budget = (pin?.model_messages as RawEntry | undefined)?.persistent_turn_budget;
+      if (Array.isArray(pinned) && budget
+        && Bun.deepEquals((entry.model_messages as RawEntry | undefined)?.persistent_turn_budget, budget)
+        && Bun.deepEquals(levels, pinned.filter(level => level.effort !== "persistent"))) {
+        const persistent = pinned.find(level => level.effort === "persistent");
+        if (persistent) kept.push({ ...persistent });
+      }
+    }
     if (requiresExactReserveEfforts(entry) || entry.opencodex_acp_thought_levels === true) {
       entry.supported_reasoning_levels = kept;
       if (kept.length === 0) {
@@ -629,7 +653,7 @@ export function clampCatalogModelsToCodexSupport(models: RawEntry[], deps: Bundl
   if (deps.observedCatalog !== undefined && !deps.commandCandidates) {
     const snapshot = getCodexRuntimeSnapshot();
     runtimePath = snapshot.runtime.command;
-    runtimeVersion = snapshot.runtime.version;
+    runtimeVersion = deps.observedVersion !== undefined ? deps.observedVersion : snapshot.runtime.version;
   } else if (!deps.commandCandidates) {
     try {
       const resolved = resolveAndPersistCodexRuntime({

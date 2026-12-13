@@ -19,6 +19,7 @@ import {
 import { createServer, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { loopbackFamilyAvailability } from "../lib/loopback-family";
+import { isWslRuntime, wslIgnoredPortsState, wslNetworkingMode, type WslIgnoredPortsState } from "../lib/wsl-runtime";
 import {
   LOCAL_ATTESTATION_CHALLENGE_HEADER,
   LOCAL_ATTESTATION_PROOF_HEADER,
@@ -127,10 +128,19 @@ export interface LivenessIo {
   deadlineAt?: number;
   nowFn?: () => number;
   signal?: AbortSignal;
-  /** Enable the Windows-only loopback bind proof for startup ownership discovery. */
+  /**
+   * Enable the loopback bind proof for startup ownership discovery. It runs on Windows and in WSL with
+   * mirrored networking ({@link loopbackBindProofApplies}); elsewhere loopback stays refusal-only.
+   */
   windowsLoopbackBindProof?: boolean;
-  /** Test seam for the Windows bind policy. */
+  /** Test seam for the bind policy's platform. */
   platform?: NodeJS.Platform;
+  /** Test seam: whether this Linux process runs inside WSL. */
+  wslRuntimeFn?: () => boolean;
+  /** Test seam for the WSL networking mode lookup, bounded by the remaining budget. */
+  wslNetworkingModeFn?: (budgetMs: number) => Promise<string | undefined>;
+  /** Test seam for the `.wslconfig` `ignoredPorts` check, bounded by the remaining budget (see `wslIgnoredPortsState`). */
+  wslIgnoredPortsFn?: (port: number, budgetMs: number) => Promise<WslIgnoredPortsState>;
   /**
    * Also accept a proxy whose `/healthz` is fenced by the package-tree guard (#5496).
    *
@@ -464,8 +474,9 @@ export function isLocalInterfaceAddress(address: string): boolean {
  * proves "dead"; a reset, non-200, unreadable body, or unproved timeout leaves the question open.
  * Two narrow connect-phase bind proofs can also turn an otherwise-unknown probe "dead": (#8318) a
  * connect-phase timeout on a specific non-loopback local-interface IP literal after an exclusive
- * bind succeeds (`provenFreeByBind`), and (#9340) on Windows with `windowsLoopbackBindProof`
- * enabled, a loopback connect-phase timeout or connect-phase `EACCES` after exclusive binds
+ * bind succeeds (`provenFreeByBind`), and (#9340, #9416) on Windows or in WSL with mirrored
+ * networking, with `windowsLoopbackBindProof` enabled, a loopback connect-phase timeout or
+ * connect-phase `EACCES` after exclusive binds
  * succeed on both the literal loopback address and the matching wildcard address
  * (`proveWindowsLoopbackVacant`). Loopback endpoints are checked on both IPv4 and IPv6 because a
  * listener may bind only one family. Runs in-process because a compiled standalone binary cannot
@@ -473,7 +484,8 @@ export function isLocalInterfaceAddress(address: string): boolean {
  */
 export async function probeEndpointLiveness(
   endpoint: { port: number; hostname?: string },
-  io: Pick<LivenessIo, "fetchFn" | "timeoutMs" | "bindProofFn" | "windowsLoopbackBindProof" | "platform" | "signal" | "nowFn" | "deadlineAt"> & {
+  io: Pick<LivenessIo, "fetchFn" | "timeoutMs" | "bindProofFn" | "windowsLoopbackBindProof" | "platform" | "wslRuntimeFn"
+    | "wslNetworkingModeFn" | "wslIgnoredPortsFn" | "signal" | "nowFn" | "deadlineAt"> & {
     /** Test seam for {@link isLocalInterfaceAddress}. */
     localAddressFn?: (address: string) => boolean;
   } = {},
@@ -505,8 +517,8 @@ export async function probeEndpointLiveness(
  * exclusive bind that succeeds (and is released at once) proves absence; EADDRINUSE or any other
  * bind error keeps the verdict unknown. Loopback and wildcard binds are excluded from this
  * single-address proof because a wildcard listener can share the port with a specific bind on some
- * platforms (Windows loopback instead requires proveWindowsLoopbackVacant's literal-plus-wildcard
- * exclusive bind check; non-Windows loopback and wildcard binds keep the refusal-only rule).
+ * platforms (Windows and mirrored-WSL loopback instead require proveWindowsLoopbackVacant's
+ * literal-plus-wildcard exclusive bind check; other loopback and wildcard binds keep the refusal-only rule).
  */
 async function provenFreeByBind(
   probeHost: string,
@@ -619,17 +631,42 @@ export async function observeStartupEndpoint(port: number, opts: { hostname: str
   return { identity, verdict: bindProof ? "dead" as const : verdict, bindProof };
 }
 
-/** Undefined means the endpoint is outside the Windows loopback proof policy. */
+/**
+ * Where a bind can prove a loopback port vacant: Windows, and WSL with mirrored networking (#9416).
+ * Mirrored WSL shares one port space with Windows, so a Windows listener also fails the Linux bind;
+ * the only documented exception is a port listed in `[experimental] ignoredPorts`, so the proof
+ * also needs `.wslconfig` to be readable and clear of this port. NAT WSL has a separate port space a
+ * Windows proxy can hide behind, so it stays refusal-only, as do other Linux hosts, macOS, and a WSL
+ * whose mode or `ignoredPorts` cannot be read.
+ */
+async function loopbackBindProofApplies(
+  io: Pick<LivenessIo, "platform" | "wslRuntimeFn" | "wslNetworkingModeFn" | "wslIgnoredPortsFn">,
+  port: number,
+  remainingMs: () => number,
+): Promise<boolean> {
+  const platform = io.platform ?? process.platform;
+  if (platform === "win32") return true;
+  if (platform !== "linux" || !(io.wslRuntimeFn ?? (() => isWslRuntime({ platform })))()) return false;
+  try {
+    if (await (io.wslNetworkingModeFn ?? wslNetworkingMode)(remainingMs()) !== "mirrored") return false;
+    return await (io.wslIgnoredPortsFn ?? wslIgnoredPortsState)(port, remainingMs()) === "clear";
+  } catch {
+    return false;
+  }
+}
+
+/** Undefined means the endpoint is outside the loopback proof policy ({@link loopbackBindProofApplies}). */
 async function proveWindowsLoopbackVacant(hostname: string, port: number, io: LivenessIo): Promise<boolean | undefined> {
-  if (!io.windowsLoopbackBindProof || (io.platform ?? process.platform) !== "win32") return undefined;
+  if (!io.windowsLoopbackBindProof) return undefined;
   const address = hostname.replace(/^\[(.*)\]$/, "$1");
   const family = isIP(address);
   if (!family || recoveryLoopbackFamily(address) !== family) return undefined;
   const now = io.nowFn ?? Date.now;
   const deadline = Math.min(io.deadlineAt ?? Infinity, now() + BIND_PROOF_TIMEOUT_MS);
+  if (!await loopbackBindProofApplies(io, port, () => deadline - now())) return undefined;
   const bind = io.bindProofFn ?? canBindAddress;
-  // Winsock can allow a specific exclusive bind beside an earlier nonexclusive wildcard
-  // listener under the same user. Require the exact bind and rule out that wildcard too.
+  // Winsock can allow a specific exclusive bind beside an earlier nonexclusive wildcard listener
+  // under the same user, and a BSD-style stack can too. Require the exact bind and rule out that wildcard.
   for (const host of [address, family === 4 ? "0.0.0.0" : "::"]) {
     const remaining = deadline - now();
     if (remaining <= 0 || io.signal?.aborted) return false;

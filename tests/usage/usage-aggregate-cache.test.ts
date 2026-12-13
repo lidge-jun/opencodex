@@ -161,12 +161,14 @@ describe("retained usage aggregate cache", () => {
       return original(options);
     });
     const source = (client: "all" | "codex" | "claude_code" | "grok" | "aside") => ({ client, device: { kind: "all" as const } });
+    writeFileSync(join(testDir, "usage.jsonl"), line("facet"));
     try {
       const flights = [getUsageSourceFacets(source("all"), []), getUsageSourceFacets(source("all"), []),
         getUsageSourceFacets(source("codex"), []), getUsageSourceFacets(source("claude_code"), []),
         getUsageSourceFacets(source("grok"), [])];
       await expect(getUsageSourceFacets(source("aside"), [])).rejects.toBeInstanceOf(SourceFacetsBusyError);
-      expect(scans).toBe(4);
+      // Distinct facet flights still count against the bound, but they share one index ingest.
+      expect(scans).toBe(1);
       release();
       await Promise.all(flights);
     } finally {

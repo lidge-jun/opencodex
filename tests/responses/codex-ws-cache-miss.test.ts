@@ -1,4 +1,7 @@
+import { createTurnReplayState, runInTurnReplayScope } from '../../src/lib/turn-replay-gate';
+import { TurnReplaySealedError } from '../../src/server/responses/send-admission';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { REPLAY_REFUSAL_MESSAGE, setReplayRefusalRetryable, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from '../../src/lib/upstream-retry';
 import { codexWsUpstreamFetch } from '../../src/server/responses/ws-upstream';
 import { codexWsPool } from '../../src/server/responses/codex-ws-pool';
 import { providerFetch } from '../../src/server/responses/fetch-helpers';
@@ -212,3 +215,59 @@ test('an oversized retained full create recovers over HTTP with its original com
   expect(sends).toBe(1); expect(Socket.all[0]!.frames).toHaveLength(2);
   expect(Socket.all[0]!.readyState).toBe(3);
 });
+
+for (const retryable of [false, true]) test.each(['none', 'body', 'header', 'metadata header'])(
+  `WS cache-miss reset refusal honors %s veto (retryable=${retryable})`, async veto => {
+    setReplayRefusalRetryable(retryable);
+    try {
+      await seed();
+      respond = socket => {
+        if (veto === 'metadata header') socket.emit({ type: 'codex.response.metadata', headers: { 'x-should-retry': false } });
+        socket.emit({ ...missing, status: 400, code: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+          ...(veto === 'body' ? { retryable: false } : {}),
+          ...(veto === 'header' ? { headers: { 'X-Should-Retry': 'false' } } : {}) });
+      };
+      let sends = 0;
+      const response = await run(follow, 'principal:alice', {}, () => sends++);
+      const allowRetry = retryable && veto === 'none';
+      expect({ sends, status: response.status, retry: response.headers.get('x-should-retry') })
+        .toEqual({ sends: 1, status: allowRetry ? 502 : 429, retry: String(allowRetry) });
+      expect((await response.json()).error.code).toBe(UPSTREAM_RESET_REPLAY_REFUSED_CODE);
+    } finally { setReplayRefusalRetryable(false); }
+  },
+);
+
+test.each([{ error: { ...missing.error, cause: { code: 'upstream_response_refused' } } },
+  { error: { ...missing.error, cause: { retryable: false } } },
+  { incomplete_details: { retryable: false } }])(
+  'a cache miss with a nested replay veto stops after one charged send (%j)', async carrier => {
+    await seed();
+    respond = (socket, frame) => frame.previous_response_id
+      ? socket.emit({ ...missing, status: 400, ...carrier }) : socket.complete();
+    let sends = 0;
+    const response = await run(follow, 'principal:alice', {}, () => sends++);
+    const body = await response.text();
+    expect({ sends, status: response.status, veto: response.headers.get('x-should-retry') })
+      .toEqual({ sends: 1, status: 429, veto: 'false' });
+    expect(JSON.parse(body).error).toMatchObject({ code: 'upstream_response_refused', message: REPLAY_REFUSAL_MESSAGE });
+    expect(response.headers.get('retry-after')).toBeNull();
+    expect(body).not.toContain('expired');
+  },
+);
+
+test('an in-frame veto seals the turn, and a later send of that turn never leaves', async () => {
+  await seed();
+  respond = (socket, frame) => frame.previous_response_id
+    ? socket.emit({ ...missing, status: 400, incomplete_details: { retryable: false } }) : socket.complete();
+  const state = createTurnReplayState();
+  await runInTurnReplayScope(state, async () => {
+    let sends = 0;
+    await (await run(follow, 'principal:alice', {}, () => sends++)).text();
+    expect(state.seal).toBe('body-veto');
+    const frames = () => Socket.all.reduce((count, socket) => count + socket.frames.length, 0);
+    const before = frames();
+    await expect(run(follow, 'principal:alice', {}, () => sends++)).rejects.toBeInstanceOf(TurnReplaySealedError);
+    expect({ sends, frames: frames() }).toEqual({ sends: 1, frames: before });
+  });
+});
+

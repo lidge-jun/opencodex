@@ -4,6 +4,7 @@ import { decodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../../responses/r
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import { configuredReasoningEfforts, mapReasoningEffort, modelRecordValue } from "../../reasoning-effort";
 import { isPlainObject } from "./internal";
+import { isModelToolCallType } from "../../responses/client-tool-items";
 
 /** Drop only replayed Responses reasoning items; all other continuation input stays untouched. */
 export function dropResponsesReasoningInputItems(body: unknown): unknown {
@@ -206,9 +207,7 @@ function isAssistantTurnItem(item: unknown): boolean {
 }
 
 function isClientToolCallItem(item: unknown): boolean {
-  return isPlainObject(item)
-    && (item.type === "function_call" || item.type === "custom_tool_call" || item.type === "local_shell_call"
-      || item.type === "shell_call" || item.type === "computer_call" || item.type === "apply_patch_call");
+  return isPlainObject(item) && typeof item.type === "string" && isModelToolCallType(item.type);
 }
 
 /**

@@ -136,6 +136,48 @@ Redirected routes record `blocked-model-redirect`; omitting the setting leaves r
 }
 ```
 
+### Denied models
+
+`deniedModels` is an optional top-level array of model selectors this proxy refuses to route, unset
+by default. It is the permission boundary that `disabledModels` is not: `disabledModels` decides
+which rows a client's picker and catalog show, and a client that already knows an id — a Codex
+profile pin, an agent config, a wrapper script, a hand-written request — keeps routing after the row
+disappears from the list. A denied model instead fails closed.
+
+The check runs after alias, combo, policy and `blockedModelRedirects` resolution, at the point a
+route becomes concrete, so every path that produces a route is covered: an explicit
+`provider/model` selector, the one-slash slug a catalog row prints, a provider alias, a combo child,
+a policy candidate, a sub-agent fallback and a compact or helper call. A refusal is a `403` with
+wire type `model_denied` and the requested selector echoed back; it is deliberately not a `404`,
+which would invite a client to retry another spelling of the same denied destination.
+
+A denied model is never rewritten into a permitted one. Configure `blockedModelRedirects` when a
+substitution is what you want: it is evaluated first, so a redirect target that is itself denied
+still fails closed.
+
+Inside a Combo, a denied member is treated like a disabled provider: it is skipped during selection
+and an eligible sibling still serves the turn. The `403` above is reserved for a ladder with no
+permitted destination left, so a combo whose every member is denied answers `model_denied` rather
+than `combo_unavailable` — an availability refusal would read as a transient outage and invite a
+retry at the destination the policy refused.
+
+Entries are matched against the resolved destination, in either routed spelling:
+
+- `provider/model` — the raw provider-qualified selector.
+- `provider/encoded-model` — the Codex-facing one-slash slug, so a value copied out of a catalog or
+  picker matches the same destination.
+- a bare id — a native, slash-free model id, denied on any provider. A bare entry never matches the
+  model half of a routed destination, so `gemini-3.8-flash` does not silently deny
+  `vertex/google/gemini-3.8-flash`.
+
+Malformed lists are ignored with a warning on load and rejected on configuration writes.
+
+```json
+{
+  "deniedModels": ["command-code/google/gemini-3.8-flash", "claude-haiku-5-5"]
+}
+```
+
 ## Exact Codex account selectors
 
 `codexAccountNamespaces` maps a public selector such as `side` to one stored Codex account. A

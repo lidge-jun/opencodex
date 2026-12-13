@@ -15,25 +15,39 @@ import "./app-titlebar.css";
 
 /**
  * `brand` is the wordmark the strip shows before the toggle, so the collapse control sits
- * beside the name it hides. It is hidden while collapsed (only the toggle floats then).
+ * beside the name it hides. When collapsed, `showToggleWhenCollapsed` controls whether the
+ * top strip keeps the expand button (macOS beside traffic lights) or yields to the rail foot.
  */
-export function SidebarTopStrip({ collapsed, onToggle, brand }: { collapsed: boolean; onToggle: () => void; brand?: ReactNode }) {
+export function SidebarTopStrip({
+  collapsed,
+  onToggle,
+  brand,
+  showToggleWhenCollapsed = true,
+}: {
+  collapsed: boolean;
+  onToggle: () => void;
+  brand?: ReactNode;
+  showToggleWhenCollapsed?: boolean;
+}) {
   const t = useT();
   const label = collapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar");
+  const showToggle = !collapsed || showToggleWhenCollapsed;
   return (
     <div className="sidebar-top" {...windowChromeHandlers()}>
       {brand}
-      <button
-        type="button"
-        className="sidebar-collapse"
-        onClick={onToggle}
-        aria-expanded={!collapsed}
-        aria-controls="app-sidebar"
-        aria-label={label}
-        title={label}
-      >
-        <IconPanelLeft />
-      </button>
+      {showToggle && (
+        <button
+          type="button"
+          className="sidebar-collapse"
+          onClick={onToggle}
+          aria-expanded={!collapsed}
+          aria-controls="app-sidebar"
+          aria-label={label}
+          title={label}
+        >
+          <IconPanelLeft />
+        </button>
+      )}
     </div>
   );
 }

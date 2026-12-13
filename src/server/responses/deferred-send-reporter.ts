@@ -6,6 +6,7 @@ import type { ErrorDestinationLabel } from "../../lib/error-destination";
 export function deferPhysicalSendReporter(physical: PhysicalSendReporter) {
   let dispatched = 0;
   let reported = 0;
+  let freshRetrySpend = false;
   const report: PhysicalSendReporter = () => {
     const count = dispatched - reported;
     if (count <= 0) return;
@@ -13,13 +14,18 @@ export function deferPhysicalSendReporter(physical: PhysicalSendReporter) {
     reported += count;
   };
   // The retry helper owns attempts, while the physical callback owns spend admission.
-  report.beforeSend = () => true;
+  report.beforeSend = fresh => {
+    freshRetrySpend = fresh === true;
+    return true;
+  };
+  report.remaining = physical.remaining;
   report.execute = physical.execute;
   report.close = () => { report(0); physical.close?.(); };
   return {
     report,
     beforeDispatch(): boolean {
-      if (physical.beforeSend && !physical.beforeSend()) return false;
+      if (physical.beforeSend && !physical.beforeSend(freshRetrySpend)) return false;
+      freshRetrySpend = false;
       dispatched++;
       return true;
     },

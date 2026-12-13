@@ -225,6 +225,36 @@ describe("service-owned client runtime", () => {
     expect(await settleRuntime(input, r.deps)).toMatchObject({ kind: "stale", reason: "restart-refused" });
     expect([r.services(), r.drains()]).toEqual([0, 0]);
   });
+
+  // Review r1: the owner fallbacks act on this home's runtime by name, so the refusing process must still serve.
+  test("a runtime replaced while its restart was refused is never restarted or drained by name", async () => {
+    const service = runtime([live(7, "2.100.0", { role: "client" }), live(9, "2.100.0")], { restart: "client-service" });
+    expect(await settleRuntime(input, service.deps)).toMatchObject({ kind: "stale", reason: "runtime-changed" });
+    expect([service.services(), service.drains()]).toEqual([0, 0]);
+    const desktop = runtime([live(7, "2.100.0", { role: "client" }), null], { restart: "client-desktop" });
+    expect(await settleRuntime(input, desktop.deps)).toMatchObject({ kind: "stale", reason: "runtime-changed" });
+    expect([desktop.services(), desktop.drains()]).toEqual([0, 0]);
+  });
+
+  test("a bound runtime that no longer revalidates, or whose app changed, is not drained", async () => {
+    const posixExe = "/Applications/OpenCodex.app/Contents/MacOS/ocx";
+    const app = "/Applications/OpenCodex.app/Contents/MacOS/opencodex-desktop";
+    const bound = { pid: 7, port: 10100, imageMatches: true, image: posixExe, supervisor: app, identity: "t" };
+    const posixInput = { ...input, installedExe: posixExe, pathStyle: "posix" as const, preverified: bound, requirePreverified: true };
+    const checks = [true, false];
+    const lost = runtime([live(7, "2.100.0", { role: "client" })], { restart: "client-desktop", supervisor: app });
+    lost.deps.revalidate = () => checks.shift() ?? false;
+    expect(await settleRuntime(posixInput, lost.deps)).toMatchObject({ kind: "stale", reason: "runtime-changed" });
+    expect(lost.drains()).toBe(0);
+    const moved = runtime([live(7, "2.100.0", { role: "client" })], { restart: "client-desktop", supervisor: "/Applications/Other.app/Contents/MacOS/opencodex-desktop" });
+    moved.deps.revalidate = () => true;
+    expect(await settleRuntime(posixInput, moved.deps)).toMatchObject({ kind: "stale", reason: "restart-refused" });
+    expect(moved.drains()).toBe(0);
+    const same = runtime([live(7, "2.100.0", { role: "client" }), live(7, "2.100.0"), live(12, "2.100.3")], { restart: "client-desktop", supervisor: app });
+    same.deps.revalidate = () => true;
+    expect(await settleRuntime(posixInput, same.deps)).toMatchObject({ kind: "serving-target", replaced: true, live: { pid: 12 } });
+    expect(same.drains()).toBe(1);
+  });
 });
 
 test("a refused service restart reports the service's own reason, not its log path", () => {

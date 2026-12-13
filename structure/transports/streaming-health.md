@@ -392,7 +392,7 @@ ends. Automatic successors are relayed without an extra create. A pending event 
 its `required_input` stubs; exactly one explicit same-parent/lane continuation may provide
 the saved results. Results may arrive before the pending event: completed output items and
 terminal output advertise the permitted call/approval IDs. Stub `name` is optional on a
-returned function output; a different supplied name is still refused. New user messages may
+returned function output; a different supplied name is still refused. A `local_shell_call` accepts `function_call_output` or `local_shell_call_output` for the same call id. New user messages may
 accompany results, but privileged messages, unrelated IDs and duplicate results cannot. This
 implementation pins routing, models and tools; validated generation overrides follow the
 [continuation-setting contract](#steering-settings-public-api-and-diagnostic-probe). A failed steer does not

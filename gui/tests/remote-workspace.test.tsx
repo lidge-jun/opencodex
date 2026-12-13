@@ -33,7 +33,11 @@ test("Remote Workspace route gates unavailable deep links and mounts when availa
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: async () => jsonResponse({ available: true, devices: [], runtimes: {}, sessions: [] }) });
   await act(async () => {
     root?.render(<LanguageProvider><RemoteWorkspaceRoute available apiBase="" hubOrigin="https://hub.example.test" onOpenRemoteLink={() => { navigated = true; }} /></LanguageProvider>);
+    await import("../src/pages/RemoteWorkspace");
     await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => {
     await Promise.resolve();
   });
   expect(host.querySelector(".remote-workspace-page")).not.toBeNull();

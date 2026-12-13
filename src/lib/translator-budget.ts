@@ -68,6 +68,8 @@ export interface TranslatorBudget {
   releaseRetained(bytes: number, scope: { kind: TranslatorBufferKind; callId?: string }): void;
   observeAcceptedRequestCopy(bytes: number): () => void;
   observeExternallyCapped(kind: ExternallyCappedKind, bytes: number): () => void;
+  /** Bytes a new hard reservation can acquire; observation-only copies do not spend this limit. */
+  availableTurnBytes(): number;
   snapshot(): TranslatorBudgetSnapshot;
   dispose(): void;
 }
@@ -306,6 +308,10 @@ class Budget implements TranslatorBudget {
 
   observeExternallyCapped(_kind: ExternallyCappedKind, bytes: number): () => void {
     return this.observe(bytes);
+  }
+
+  availableTurnBytes(): number {
+    return this.maxTurnBytes - this.hardChargedBytes;
   }
 
   snapshot(): TranslatorBudgetSnapshot {
