@@ -505,7 +505,7 @@ prune at startup ([Durable Codex Pool Affinity](../providers/codex-pool-affinity
 The ledger records the ownership it was built under and
 proves that exact identity on every accounting read and change, so a handle kept across a release
 and a reacquire of the same directory is refused rather than resuming over writes another owner
-may have made. File-backed journal and salt writers are owner-bound at construction, and a
+may have made. File-backed journal and salt writers in `src/lib/spend-reservation-journal.ts` are owner-bound at construction, and a
 directory entry that is a link -- including one whose target does not exist -- is refused instead
 of followed. The owner database `spend-ledger-owner.sqlite` and its SQLite sidecars pass the same
 `src/lib/private-sqlite-path.ts` check before the file is created and before SQLite opens it: a link, any
