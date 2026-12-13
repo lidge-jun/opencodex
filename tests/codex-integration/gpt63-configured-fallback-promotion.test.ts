@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { buildCatalogEntries, upstreamNativeEntry } from "../../src/codex/catalog";
 import { mergeCatalogEntriesFromObservedState } from "../../src/codex/catalog/build-entries";
+import { catalogEntryEfforts, clampCatalogModelsToObservedCodexSupport } from "../../src/codex/catalog/effort";
+import { CODEX_NATIVE_ALIAS_CATALOG_KIND } from "../../src/codex/catalog/kinds";
+import { COMBO_NAMESPACE } from "../../src/combos";
 import { configuredNativeOpenAiDisplayName, setConfiguredNativeOpenAiModels } from "../../src/codex/catalog/native-models";
 import type { RawEntry } from "../../src/codex/catalog/parsing";
 
@@ -30,6 +33,39 @@ function historicalConfiguredRow(slug: string): RawEntry {
     display_name: configuredNativeOpenAiDisplayName(slug),
   };
 }
+
+test("a newer runtime restores Persistent on a retained native Astra row after an earlier clamp", () => {
+  const original = upstreamNativeEntry("gpt-6.3-astra")!;
+  const supported = new Set(catalogEntryEfforts(original));
+  const prior = { ...original, default_reasoning_level: "high", description: "Local description" };
+  const older = new Set([...supported].filter(effort => effort !== "persistent"));
+  expect(clampCatalogModelsToObservedCodexSupport([prior], older).removedEfforts).toEqual(["persistent"]);
+
+  const retained = mergeRetained(prior);
+  clampCatalogModelsToObservedCodexSupport([retained], supported);
+  clampCatalogModelsToObservedCodexSupport([retained], supported);
+  expect(retained.supported_reasoning_levels).toEqual(original.supported_reasoning_levels);
+  expect(retained.default_reasoning_level).toBe("high");
+  expect(retained.description).toBe(prior.description);
+  expect(retained.model_messages).toEqual(original.model_messages);
+});
+
+test("Persistent recovery leaves routed, budgetless and customized rows alone", () => {
+  const astra = upstreamNativeEntry("gpt-6.3-astra")!;
+  const supported = new Set(catalogEntryEfforts(astra));
+  clampCatalogModelsToObservedCodexSupport([astra], new Set([...supported].filter(e => e !== "persistent")));
+  const rows = [
+    { ...astra, slug: "openai/gpt-6.3-astra" },
+    { ...astra, opencodex_catalog_kind: CODEX_NATIVE_ALIAS_CATALOG_KIND },
+    { ...astra, owned_by: COMBO_NAMESPACE },
+    { ...astra, model_messages: {} },
+    { ...astra, model_messages: { persistent_turn_budget: { budget_seconds: 60 } } },
+    { ...astra, supported_reasoning_levels: [{ effort: "medium", description: "Custom" }] },
+  ];
+  const before = structuredClone(rows);
+  clampCatalogModelsToObservedCodexSupport(rows, supported);
+  expect(rows).toEqual(before);
+});
 
 describe("gpt-6.3-astra historical configured fallback", () => {
   const slug = "gpt-6.3-astra";
