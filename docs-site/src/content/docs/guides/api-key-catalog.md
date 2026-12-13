@@ -338,6 +338,12 @@ Codex model discovery on OpenCode Go reads the advertised input formats and
 token limits. A model such as `minimax-m4` that lists raster image inputs can be
 selected for native image input without a vision sidecar. A lower configured
 context limit still applies.
+Live discovery also exposes `opencode-go/deepseek-v4-pro` on the Chat Completions wire
+with its published 1,000,000-token context window, native text-only input (covered by
+the vision sidecar when enabled), `high`/`max` reasoning effort ladder (`low`, `medium`,
+and `xhigh` requests map to `high`), reasoning summaries, `reasoning_content` replay on
+tool-call continuations, and `json_schema` downgraded to `json_object`. Other unverified
+third-party gateway `deepseek-v4-pro` routes remain excluded from the routed catalog.
 
 Go selects protocols by exact model ID: GPT 6 Luna, GPT 5.6 Luna, Grok 4.6/4.7 and
 Muse Spark Contributor use Responses; Claude Haiku 5.5, MiniMax M2.7/M3 and

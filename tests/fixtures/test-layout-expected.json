@@ -1290,7 +1290,7 @@
   "responses-repeated-tool-outputs.test.ts": "responses",
   "openai-responses-summary-none.test.ts": "responses", "responses-forward-output-cap.test.ts": "responses",
   "opencode-cli.test.ts": "providers",
-  "opencode-go-deepseek.test.ts": "providers", "opencode-go-grok46-responses.test.ts": "providers",
+  "opencode-go-deepseek.test.ts": "providers", "opencode-go-deepseek-v4-pro.test.ts": "providers", "opencode-go-grok46-responses.test.ts": "providers",
   "opencode-go-gemini-wire.test.ts": "providers",
   "opencode-go-model-protocols.test.ts": "providers",
   "registry-transport-alias.test.ts": "providers",

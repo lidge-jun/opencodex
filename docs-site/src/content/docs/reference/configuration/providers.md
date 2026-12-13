@@ -1815,14 +1815,7 @@ configuration alone.
 
 ## OpenCode Go reasoning efforts
 
-Go catalog rows preserve their configured reasoning efforts exactly, including during
-catalog sync. OpenCodex does not append synthetic `max` or `ultra` choices to these rows.
-Use `modelReasoningEfforts` and `modelDefaultReasoningEfforts` for each model's accepted
-upstream values. Key these per-provider maps by upstream model ID, not the routed
-`opencode-go/<model-id>` catalog slug. For example, a configured `["high", "max"]` list
-remains exactly those two choices; a configured `["high", "xhigh"]` list does not gain `max`.
-See the [OpenCode Go model list](https://opencode.ai/docs/go/#models) for the current roster.
-A configured subset can exclude the lower tiers. Other providers retain their existing behavior.
+Go catalog rows preserve their configured reasoning efforts exactly, including during catalog sync. OpenCodex does not append synthetic `max` or `ultra` choices to these rows. Use `modelReasoningEfforts` and `modelDefaultReasoningEfforts` for each model's accepted upstream values. Key these per-provider maps by upstream model ID, not the routed `opencode-go/<model-id>` catalog slug. For example, a configured `["high", "max"]` list remains exactly those two choices; a configured `["high", "xhigh"]` list does not gain `max`. See the [OpenCode Go model list](https://opencode.ai/docs/go/#models) for the current roster. A configured subset can exclude the lower tiers. Other providers retain their existing behavior. For `deepseek-v4-pro` on `opencode-go`, OpenCodex advertises Go's `["high", "max"]` ladder and maps `low`, `medium`, and `xhigh` requests to `high` (`max` stays `max`); the model is natively text-only (`["text"]`) and relies on the vision sidecar for image attachments when the sidecar is enabled.
 
 For a native-first picker, include native ids in `modelPickerOrder` followed by the
 routed ids. This orders the complete picker while preserving OpenCodex's separate natural-priority
