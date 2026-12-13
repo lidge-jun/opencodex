@@ -32,6 +32,12 @@ the stored main credential when an OpenCodex admission bearer is substituted). A
 Pool routing excludes unentitled accounts. If no roster can be confirmed, the gated row fails closed
 instead of spending a prompt on an upstream 400.
 
+After you replace a Pool account's login or the stored Direct-mode login, the bare model picker
+ignores a cached account-gated model listing if it can confirm that the stored login changed.
+If the current login cannot be read, the existing cached listing may remain until it expires.
+Seeing a model in the picker is not proof that your current login can use it; request-time
+access checks are unchanged.
+
 If a request says OpenCodex could not confirm access, check the model list for the account
 selected for that request. A missing or inconclusive list leaves access unknown. An omission
 is evidence of denial only for an account whose confirmed list was obtained with a client
