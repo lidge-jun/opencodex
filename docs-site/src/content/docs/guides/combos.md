@@ -192,6 +192,10 @@ native routing and catalog identity on the next sync.
 
 ## Fast and Ultrafast in Codex
 
+With [Auto speed](/guides/codex-app-models/#auto-speed) enabled, a Combo that offers a speed
+choice also offers Auto. The selected target and account stay the same. Auto respects the
+target’s speed permissions and uses Standard when subscription history is unavailable.
+
 In the current dashboard, open **Models → Combos**, turn on **Set speeds per target**, and check
 **Fast** or **Ultrafast** on each target where you want to allow those speeds. Leave both unchecked
 for Standard. For example, you can allow Ultrafast on your subscription target and use Standard

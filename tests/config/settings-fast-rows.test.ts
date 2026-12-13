@@ -62,6 +62,35 @@ afterEach(() => {
   }
 });
 
+describe("/api/settings autoSpeed", () => {
+  test("opt-in, refresh, strict validation, durable defaults and rollback", async () => {
+    const config = baseConfig();
+    saveConfig(config);
+    expect(await (await settingsRequest(config))!.json()).toMatchObject({
+      autoSpeed: { enabled: false, defaultSpeed: "inherit", quotaReservePercent: 5 },
+    });
+    let refreshes = 0;
+    const deps = { createManagementConvergeCodex: catalogConvergenceFactory(() => { refreshes++; }) };
+    const autoSpeed = { enabled: true, defaultSpeed: "auto", quotaReservePercent: 9 };
+    const put = await settingsRequest(config, { autoSpeed }, deps);
+    expect(await put!.json()).toMatchObject({ ok: true, autoSpeed });
+    expect(refreshes).toBe(1);
+    expect(loadConfig().autoSpeed).toEqual(autoSpeed);
+    for (const invalid of [null, true, {}, { enabled: "true" }, { ...autoSpeed, quotaReservePercent: 100 },
+      { ...autoSpeed, defaultSpeed: "fast" }, { ...autoSpeed, allowPaid: true }]) {
+      expect((await settingsRequest(config, { autoSpeed: invalid }, deps))!.status).toBe(400);
+    }
+    expect(refreshes).toBe(1);
+    await expect(settingsRequest(config, { autoSpeed: { enabled: false } }, {
+      ...deps, saveConfigPreservingClaudeCode: () => { throw new Error("write failed"); },
+    })).rejects.toThrow("write failed");
+    expect(config.autoSpeed).toEqual(autoSpeed);
+    await settingsRequest(config, { autoSpeed: { enabled: false } }, deps);
+    expect(loadConfig().autoSpeed).toEqual({ ...autoSpeed, enabled: false });
+    expect(refreshes).toBe(2);
+  });
+});
+
 describe("/api/settings fastRows", () => {
   test("an unconfigured install reports fastRows enabled by default", async () => {
     const res = await settingsRequest(baseConfig());

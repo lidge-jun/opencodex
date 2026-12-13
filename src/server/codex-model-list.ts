@@ -1,4 +1,5 @@
 import { websocketsEnabled } from "../config";
+import { applyAutoSpeed } from "../codex/catalog/auto-speed";
 import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omission";
 import type { OcxConfig } from "../types";
 import { buildCatalogEntries } from "../codex/catalog/build-entries";
@@ -50,5 +51,6 @@ export function buildCodexModelList({
     nativeSource, resolveRoutedCatalogDefaults(config), resolveMultiAgentModeByModel(config),
   );
   if (roster) applyNativeRosterCapabilities(entries, roster.snapshot, roster.accountTargets, limits);
+  applyAutoSpeed(entries, config);
   return { models: omitDisabledNativeCatalogEntries(applyNativeVisibility(entries, disabledModels, accountSelectors.length > 0, new Set(accountNativeSlugs)), config) };
 }

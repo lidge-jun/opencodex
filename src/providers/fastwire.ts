@@ -352,6 +352,9 @@ export function createAdapterTierMetadata(
   const loggedWireValue = wireValue === null ? null : sanitizeLogMetadataString(wireValue);
   const outcome: AttemptTierOutcome = {
     wireKind,
+    ...(context.jevQuotaPacing ? { jevQuotaPacing: wireValue === null && context.jevQuotaPacing.sentTier !== "standard"
+      ? { ...context.jevQuotaPacing, sentTier: "standard", reason: "accelerated_tier_not_serialized" }
+      : context.jevQuotaPacing } : {}),
     ...(context.responseTierAuthoritative !== undefined
       ? { responseTierAuthoritative: context.responseTierAuthoritative }
       : {}),

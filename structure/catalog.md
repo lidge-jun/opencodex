@@ -282,6 +282,7 @@ On terminal failure, the CLI directs the operator to check startup output, fix t
 Older proxies without `/readyz` fail closed as unreachable. `/healthz` remains the separate liveness contract.
 
 ## Entry shape
+After capability filtering, convergence, retained sync and the live model list call `applyAutoSpeed` in `src/codex/catalog/auto-speed.ts`. Its marker records added tiers and the previous default so disabling Auto restores retained entries without removing an existing Auto choice.
 
 Client exports consume effective model metadata without rewriting custom-model editor overrides. `src/server/management/model-row-export-metadata.ts` resolves inheritance from the gathered catalog and registry-enriched configuration; the [export contract](clients/integrations.md#owned-catalog-convergence) separates declared defaults from picker preferences and preserves cleared effort ladders.
 

@@ -1,3 +1,4 @@
+import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { isCodexDaybreakAlias, prepareCodexDaybreakWire } from "./codex-daybreak-wire";
 import { reconcileMainCodexAccountRuntimeState } from "../../codex/account-lifecycle";
 import { acpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
@@ -1801,6 +1802,7 @@ export async function prepareResponsesRequest(
     );
     if (!finalAuth.ok) return finalAuth.response;
     admissionState.authCtx = finalAuth.authCtx;
+    applyJevQuotaPacing(parsed, route, finalAuth.authCtx, Date.now(), config, finalAuth.headers);
     selectedForwardHeaders = withClaudeNativeSession(finalAuth.headers, route.provider, options.claudeNativeSessionId);
     callerAuthHeaders = withClaudeNativeSession(finalAuth.callerAuthHeaders, route.provider, options.claudeNativeSessionId);
     substituteMainCredential = finalAuth.substituteMainCredential;

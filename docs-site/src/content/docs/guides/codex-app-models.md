@@ -321,6 +321,30 @@ Catalog visibility is not entitlement: advertising `max`/`ultra` does not guaran
 account or provider accepts the tier, and for older native models whose real ladder stops at
 `xhigh` the wire clamp above still maps the selection down at request time.
 
+## Auto speed
+
+Open **Models → Model settings → Auto speed** to add **Auto** to rows that already offer
+Fast or Ultrafast. Refresh the client's model list after changing the setting. **Use Auto by default**
+sets the catalog default for clients that honor it. A saved client choice can take precedence.
+Select **Auto** in the speed picker to request it explicitly. Standard (including an omitted
+`service_tier`), Fast and Ultrafast keep their ordinary meaning.
+
+For each Auto request the proxy picks the route and account as usual. It then selects the fastest
+permitted tier whose projected consumption stays within every observed quota window until reset.
+The default reserve is 5%, so the forecast must stay at or below 95% used. A reserve is a planning
+target. A change in demand or use by other clients can still exhaust a window.
+
+The proxy shares local quota history across models using the same Codex subscription account.
+It records quota readings from existing collectors and responses, including manual traffic.
+A new history needs three readings in the current period spanning at least 30 minutes for a
+five-hour window or six hours for a weekly or monthly window. Stale or incomplete evidence,
+API-key routes and providers without comparable subscription windows use Standard under Auto.
+Ultrafast also needs an enabled tier and a current grant for the serving credential.
+Request details show the selected speed, the tier sent and the reason. When a forecast is available,
+they also show the current percentage and projected use at reset for each permitted speed. A projection
+above 100% means demand would exhaust the window before reset. The upstream tier echo is separate.
+Turning Auto speed off removes the added choices on the next catalog refresh.
+
 ## Fast tier rules
 
 Codex stores fast mode as:

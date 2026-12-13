@@ -13,6 +13,9 @@
  */
 export function speedLabel(log: {
   requestedSpeedLabel?: string;
+  tierOutcome?: { jevQuotaPacing?: { requestedTier: string | null; sentTier: string } };
 }): string | undefined {
+  const pacing = log.tierOutcome?.jevQuotaPacing;
+  if (pacing?.requestedTier === "auto") return `${pacing.requestedTier} → ${pacing.sentTier}`;
   return log.requestedSpeedLabel || undefined;
 }

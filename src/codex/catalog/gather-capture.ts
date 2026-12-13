@@ -600,6 +600,7 @@ export function gatherFlightKey(config: OcxConfig): string {
     disabledModels: [...(config.disabledModels ?? [])].sort(),
     combos: config.combos ?? {},
     ultraFastTier: config.ultraFastTier === true,
+    autoSpeed: config.autoSpeed,
     defaultModelAliases: config.defaultModelAliases === true,
     codexAccountNamespaces: config.codexAccountNamespaces ?? {},
     blockedModelRedirects: config.blockedModelRedirects ?? {},

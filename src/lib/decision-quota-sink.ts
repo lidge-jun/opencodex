@@ -17,7 +17,12 @@ import type { AuthStore } from "../oauth/store";
 import type { CodexAccountCredentialRecord } from "../types";
 
 export type DecisionPoolRead = readonly { id: string; usable: boolean; windows?: readonly DecisionQuotaWindow[] }[];
-export interface MainDecisionRow { generation: number; usable: boolean }
+export interface MainDecisionRow {
+  generation: number;
+  usable: boolean;
+  /** One-way digest naming the observed main account; stable across credential refresh. Pacing history is bound to it. */
+  lineage?: string;
+}
 /** Opaque, process-local producer receipt; only the active snapshot can validate it. */
 export interface AntigravityQuotaReceipt { readonly kind: "antigravity" }
 export interface AntigravityQuotaObservation { name: string; provider: OcxProviderConfig; receipt: AntigravityQuotaReceipt; windows: readonly DecisionQuotaWindow[] }

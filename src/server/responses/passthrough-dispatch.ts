@@ -1,3 +1,4 @@
+import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
 import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { clientFacingModelText } from "../../lib/error-destination";
@@ -1342,6 +1343,7 @@ export async function preparePassthroughExchange(
         forwardHeaders: requestState.selectedForwardHeaders,
       });
       try {
+        applyJevQuotaPacing(parsed, route, admissionState.authCtx, Date.now(), config, requestState.selectedForwardHeaders);
         request = await replayAdapter.buildRequest(parsed, {
           headers: requestState.selectedForwardHeaders,
           providerName: route.providerName,

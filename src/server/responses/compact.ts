@@ -850,6 +850,9 @@ async function handleResponsesCompactInTurn(
       return formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message);
     }
     const { reasoning: _reasoning, ...compactBodyRaw } = raw as typeof raw & { reasoning?: unknown };
+    // Native compaction bypasses the Responses tier settler. Keep it at Standard for Auto.
+    if (config.autoSpeed?.enabled && typeof compactBodyRaw.service_tier === "string"
+        && compactBodyRaw.service_tier.trim().toLowerCase() === "auto") delete compactBodyRaw.service_tier;
     const requireCompactPlaintextReasoning = !isOpenAiOperatedResponsesDestination(compactProvider)
       && requiresPlaintextReasoningReplay(compactProvider);
     // The regular /v1/responses path applies sanitizeReasoningInputContent via the adapter's

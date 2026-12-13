@@ -3,6 +3,7 @@ import { dashboardTrustedProxySchema } from "../dashboard-trusted-proxy";
 import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
 import { validRemainingQuotaAccountIds } from "../../codex/account-use-remaining";
 import * as z from "zod/v4";
+import { autoSpeedSchema } from "./auto-speed";
 import { isToolLoadingModelSelectors } from "../../claude/inbound-tool-loading";
 import { accountPauseStateSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
@@ -284,6 +285,7 @@ export const configSchema = z.object({
   // Ultra Fast is opt-in for the same reason and degrades the same way: a malformed hand
   // edit turns the tier off rather than rejecting the config that carries it.
   ultraFastTier: z.boolean().optional().catch(false),
+  autoSpeed: autoSpeedSchema.optional().catch(undefined),
   // An absent allowlist leaves the eligible pool unrestricted. An invalid one disables it.
   ultraFastAccountIds: ultraFastAccountIdsSchema.catch(() => []),
   // Default-on policy (#5694): absence and malformed hand edits both mean "on", and only an

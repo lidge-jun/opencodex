@@ -1,3 +1,4 @@
+import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { codexAccountEgressRoute } from "../../codex/account-egress";
 import { conversationStateAccountId, releaseRequestOwnedMainOnOutcome, isKeyedRequestOwnedMain } from "../../codex/request-owned-affinity";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
@@ -780,7 +781,7 @@ export async function retryCodexPoolOnAlternateAccount(
         config,
         "pool",
         {
-          serviceTier: parsed.options.serviceTier,
+          serviceTier: parsed.options.jevQuotaPacing ? undefined : parsed.options.serviceTier,
           excludeAccountId: firstAuthCtx.accountId,
           signal: options.abortSignal,
           admission: options.admission,
@@ -959,6 +960,8 @@ export async function retryCodexPoolOnAlternateAccount(
   let request;
   try {
     bindCodexDaybreakWire(retryAdapter, retryProvider, route.modelId, retryAuthCtx, options.admission?.source === "bearer", logCtx);
+    // A moved account has its own quota history: choose the tier again before rebuilding.
+    applyJevQuotaPacing(parsed, { provider: retryProvider, modelId: route.modelId }, retryAuthCtx, Date.now(), config, retryHeaders);
     request = await retryAdapter.buildRequest(parsed, {
       headers: retryHeaders,
       providerName: route.providerName,

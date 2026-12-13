@@ -428,7 +428,7 @@ The shared Responses path follows the [bounded multipart recovery contract](suba
 Data keys authorize only the data matrix and authenticated catalog. Admin credentials authorize ordinary management and key rotation but cannot mint, exchange, or refresh a `gui-session`. Pairing grants are digest-only, origin-bound, one-use, capped at 128 live grants, burned after five grant failures, and source-limited after ten failures in ten minutes with at most 1,024 source buckets. `POST /api/session/logout` invalidates only the current origin/CSRF-authorized browser session; for a remembered device, a successful logout additionally forgets that device record and every session derived from it.
 
 ### Model picker ordering settings
-
+`AutoSpeedSetting.tsx` in the shared model settings panel reads and updates the Auto choice, default and reserve via `/api/settings`. `logs-speed-label.ts` shows the requested Auto choice and the speed sent. Request details display sanitized per-window projections alongside the planning limit, the selected tier and the upstream echo.
 `GET /api/subagent-models` retains `chosen`, `available`, and `catalogState`, and adds routed-only
 `pickerAvailable`, saved `pickerOrder`, and nullable `pickerOrderMode`. `available` still includes
 saved disabled/missing roster choices; it is not the eligible-picker set. Bare aliases are excluded

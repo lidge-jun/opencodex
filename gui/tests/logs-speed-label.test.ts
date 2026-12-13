@@ -9,6 +9,10 @@ function entry(fields: {
   return fields;
 }
 
+test("explicit Auto reports the tier actually sent instead of the echo", () => {
+  expect(speedLabel({ tierOutcome: { jevQuotaPacing: { requestedTier: "auto", sentTier: "standard" } } })).toBe("auto → standard");
+});
+
 test("a request that asked for Fast is labelled Fast", () => {
   expect(speedLabel(entry({ requestedSpeedLabel: "fast" }))).toBe("fast");
 });

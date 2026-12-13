@@ -118,6 +118,8 @@ array/object answers, and duplicate-probability refusal) without live vendor net
 
 ## Loaded advisory quota
 
+Auto speed also activates the quota sink independently of JEV. `src/combos/jev-quota-pacing-history.ts` keeps bounded samples per account lineage and reset window. `src/combos/jev-quota-pacing.ts` forecasts permitted tiers from those samples without probing a provider. Disabling Auto stops history collection even if advisory signals stay on.
+
 `decisionQuotaSignals: true` is the per-Combo opt-in across TypeSafe, System One and model
 backends. `src/combos/jev-quota-config.ts` merges partial `decisionQuotaTiers` over limited 70 /
 nearlyExhausted 90; optional moderate is explicit, finite 0–100 values strictly ascend. The
