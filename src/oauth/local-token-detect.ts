@@ -32,8 +32,8 @@ export function detectGrokCliToken(): OAuthCredentials | null {
       refresh: refreshToken,
       access: accessToken,
       expires: expiresAt,
-      accountId: entry.user_id as string | undefined,
-      email: entry.email as string | undefined,
+      accountId: normalizedGrokIdentityField(entry.user_id),
+      email: normalizedGrokIdentityField(entry.email),
       source: "local-cli",
     };
   } catch {

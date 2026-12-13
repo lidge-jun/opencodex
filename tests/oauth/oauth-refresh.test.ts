@@ -540,6 +540,24 @@ describe("oauth refresh hardening", () => {
     }
   });
 
+  test("adopting a Grok CLI file with a padded user_id persists the normalized id without duplicating accounts", async () => {
+    await saveCredential("xai", {
+      access: "xai-ours", refresh: "rt-ours", expires: Date.now() - 1, accountId: "user-1", source: "local-cli",
+    });
+    seedGrokAuth({
+      key: "xai-disk", refresh_token: "rt-disk", expires_at: new Date(Date.now() + 3600_000).toISOString(), user_id: "  user-1  ",
+    });
+
+    await expect(getValidAccessToken("xai")).resolves.toBe("xai-disk");
+    expect(getCredential("xai")?.accountId).toBe("user-1");
+
+    await saveCredential("xai", {
+      access: "xai-clean", refresh: "rt-clean", expires: Date.now() + 7200_000, accountId: "user-1", source: "local-cli",
+    });
+    expect(getAccountSet("xai")?.accounts).toHaveLength(1);
+    expect(getCredential("xai")?.accountId).toBe("user-1");
+  });
+
   test("concurrent xAI local-cli refreshes share reconciliation and one detach exchange", async () => {
     await saveCredential("xai", {
       access: "xai-old", refresh: "rt-old", expires: Date.now() - 1, accountId: "user-1", source: "local-cli",

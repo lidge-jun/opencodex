@@ -259,4 +259,35 @@ describe("Grok CLI disk adoption", () => {
       credential({ email: "  " }), credential({ email: "  " }), true,
     )).toBe(true);
   });
+
+  test("detectGrokCliToken normalizes padded, blank, and non-string identity fields", () => {
+    const dir = join(tmp, "grok-padded-id");
+    mkdirSync(join(dir, ".grok"), { recursive: true });
+    process.env.HOME = dir;
+    writeFileSync(join(dir, ".grok", "auth.json"), JSON.stringify({
+      "https://auth.x.ai::cli": {
+        key: "xai-access",
+        refresh_token: "xai-refresh",
+        expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        user_id: "  user-1  ",
+        email: "  user@example.test  ",
+      },
+    }));
+    const padded = detectGrokCliToken();
+    expect(padded?.accountId).toBe("user-1");
+    expect(padded?.email).toBe("user@example.test");
+
+    writeFileSync(join(dir, ".grok", "auth.json"), JSON.stringify({
+      "https://auth.x.ai::cli": {
+        key: "xai-access",
+        refresh_token: "xai-refresh",
+        expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        user_id: 12345,
+        email: "   ",
+      },
+    }));
+    const malformed = detectGrokCliToken();
+    expect(malformed?.accountId).toBeUndefined();
+    expect(malformed?.email).toBeUndefined();
+  });
 });
