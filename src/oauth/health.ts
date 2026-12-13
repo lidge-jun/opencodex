@@ -2,7 +2,7 @@ import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
 import type { MainAccountHardLockStatus } from "../codex/main-account-hard-lock";
 import type { MainAccountExternalUsageWarning } from "../codex/main-account-external-usage";
 import { getCodexAccountHealthSnapshot, type CodexCooldownSource } from "../codex/routing";
-import { anthropicRoutingFor } from "./anthropic-routing";
+import { readAnthropicAccountHealth } from "./anthropic-health-read";
 import { isAccountNeedsReauth } from "../codex/account-runtime-state";
 import { getCodexAccountCredential, listCodexAccountIds, readCodexAccountRecord } from "../codex/account-store";
 import { MAIN_CODEX_ACCOUNT_ID } from "../codex/main-account";
@@ -214,7 +214,7 @@ export function projectStoredOAuthAccountHealth(
   opts: { observeOnly?: boolean } = {},
 ): OAuthAccountHealth {
   const anthropicSnap = isAnthropicInstanceId(provider)
-    ? anthropicRoutingFor(provider).getAnthropicAccountHealthSnapshot(account.id, now)
+    ? readAnthropicAccountHealth(provider, account.id, now)
     : null;
   const needsReauth = accountNeedsReauthForStatus(provider, account, now);
   return projectOAuthAccountHealth({

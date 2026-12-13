@@ -416,9 +416,8 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
  * is gone. The alias map covers the paths that must keep working — refresh
  * policy resolution below, and the login-cli dispatch that warns and reroutes.
  */
-export const DEPRECATED_OAUTH_PROVIDER_ALIASES: Record<string, string> = {
-  "devin-cli": "devin",
-};
+import { DEPRECATED_OAUTH_PROVIDER_ALIASES } from "./deprecated-provider-aliases";
+export { DEPRECATED_OAUTH_PROVIDER_ALIASES } from "./deprecated-provider-aliases";
 
 export function isOAuthProvider(name: string): boolean {
   return name in OAUTH_PROVIDERS;
