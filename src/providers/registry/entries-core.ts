@@ -1029,7 +1029,6 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       "kimi-k3": KIMI_CODING_K3_REASONING_EFFORT_MAP,
       ...Object.fromEntries(OPENCODE_GO_THINKING_TOGGLE_MODELS.map(id => [id, THINKING_TOGGLE_MAP])),
       ...Object.fromEntries(DEEPSEEK_GATEWAY_THINKING_MODELS.map(id => [id, deepseekReasoningMapFor(id)])),
-      "deepseek-v4-pro": { low: "high", medium: "high", high: "high", xhigh: "high", max: "max" },
     },
     modelSupportsReasoningSummaries: {
       "glm-5.3": true,

@@ -6,6 +6,7 @@ import { deriveEntry } from "../../src/codex/catalog/sync";
 import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
+import { configuredReasoningEfforts } from "../../src/reasoning-effort";
 import { routeModel } from "../../src/router";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { OPENCODE_GO_BASE_URL } from "../../src/types/opencode-go";
@@ -130,6 +131,7 @@ describe("opencode-go/deepseek-v4-pro catalog exposure and compatibility (#9588)
     expect(goEntry?.modelInputModalities?.[V4_PRO]).toEqual(["text"]);
     expect(goEntry?.noVisionModels).toContain(V4_PRO);
     expect(goEntry?.modelReasoningEfforts?.[V4_PRO]).toEqual(["high", "max"]);
+    expect(goEntry?.modelReasoningEffortMap?.[V4_PRO]).toBeUndefined();
     expect(goEntry?.modelSupportsReasoningSummaries?.[V4_PRO]).toBe(true);
     expect(goEntry?.preserveReasoningContentModels).toContain(V4_PRO);
     expect(goEntry?.noJsonSchemaModels).toContain(V4_PRO);
@@ -196,5 +198,15 @@ describe("opencode-go/deepseek-v4-pro catalog exposure and compatibility (#9588)
       expect(body.messages[1].reasoning_content).toBe("Check files before answering.");
       expect(body.response_format).toEqual({ type: "json_object" });
     }
+  });
+
+  test("preserves an explicit operator reasoning ladder without injecting max from a wire map", () => {
+    const provider: OcxProviderConfig = {
+      adapter: "openai-chat",
+      baseUrl: OPENCODE_GO_BASE_URL,
+      modelReasoningEfforts: { [V4_PRO]: ["high", "xhigh"] },
+    };
+    enrichProviderFromRegistry(GO, provider);
+    expect(configuredReasoningEfforts(provider, V4_PRO)).toEqual(["high", "xhigh"]);
   });
 });
