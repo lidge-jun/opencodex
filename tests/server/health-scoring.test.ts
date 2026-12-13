@@ -350,6 +350,23 @@ describe("health-aware scoring (RI-06)", () => {
     expect(evidence?.cooldownUntilMs).toBeUndefined();
   });
 
+  test("one account in both cooldown and soft-avoid does not hide a usable sibling", async () => {
+    const { clearCodexUpstreamHealth, recordCodexUpstreamOutcome } = await import("../../src/codex/routing");
+    clearCodexUpstreamHealth();
+    const now = Date.now();
+    const cfg = config({
+      codexAccounts: [
+        { id: "pool-a", email: "pool-a@example.test", isMain: false },
+        { id: "pool-b", email: "pool-b@example.test", isMain: false },
+      ],
+    });
+    recordCodexUpstreamOutcome(cfg, "pool-a", 429, { retryAfter: "3600", now });
+    recordCodexUpstreamOutcome(cfg, "pool-a", 503, { now: now + 1 });
+    recordCodexUpstreamOutcome(cfg, "pool-a", 503, { now: now + 2 });
+    recordCodexUpstreamOutcome(cfg, "pool-a", 503, { now: now + 3 });
+    expect(codexPoolHealthEvidence(cfg, now + 4)).toBeUndefined();
+  });
+
   test("unknown health under allow blends neutrally instead of outranking measured health", () => {
     const cfg = config({
       routingProfiles: {

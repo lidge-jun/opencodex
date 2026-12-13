@@ -178,17 +178,20 @@ export function codexPoolHealthEvidence(
   if (live.length === 0) return undefined;
   const cooldowns: number[] = [];
   const softAvoids: number[] = [];
+  let unavailable = 0;
   for (const accountId of live) {
     const until = getCodexAccountCooldownUntil(accountId, now);
-    if (until !== null) cooldowns.push(until);
     const softUntil = getCodexAccountSoftAvoidUntil(accountId, now);
-    if (softUntil !== null && softUntil > now) softAvoids.push(softUntil);
+    const cooled = until !== null;
+    const soft = softUntil !== null && softUntil > now;
+    if (cooled) cooldowns.push(until);
+    if (soft) softAvoids.push(softUntil);
+    if (cooled || soft) unavailable += 1;
   }
   if (cooldowns.length === live.length) return { cooldownUntilMs: Math.max(...cooldowns) };
-  // Every account is unavailable, but not uniformly hard-cooled (e.g. some in
-  // cooldown, some soft-avoided): degrade to soft-avoid with the latest expiry
-  // so scoring still penalizes the pool.
-  if (cooldowns.length + softAvoids.length >= live.length && softAvoids.length > 0) {
+  // Every account is unavailable, but not uniformly hard-cooled. An account in both
+  // states counts once, so one dual-state account cannot hide a usable sibling.
+  if (unavailable === live.length && softAvoids.length > 0) {
     return { softAvoidUntilMs: Math.max(...softAvoids, ...cooldowns) };
   }
   return undefined;
