@@ -334,14 +334,18 @@ async function readCallerMainUsage(
       && writerGeneration === captureConfigGeneration() && isQuotaDispatchCurrent(sequence);
     if (!stillCurrent()) return false;
     // An omitted plan must not skip the Team lookup, and this path cannot open the login file
-    // to discover one. An explicit plan in the response stays as reported.
-    const plan = nonEmptyPlan(data.plan_type)
+    // to discover one. An explicit plan in the response stays as reported. The fallback is only
+    // for that lookup: copying a cached free or go label into the parsed response drops the
+    // weekly window the response itself reported.
+    const responsePlan = nonEmptyPlan(data.plan_type);
+    const lookupPlan = responsePlan
       ?? nonEmptyPlan(extractChatgptPlanType(undefined, caller.bearer))
       ?? nonEmptyPlan(observedMainAccountPlan());
-    const usage = await withWorkspaceCreditBalance(plan ? { ...data, plan_type: plan } : data, {
+    const enriched = await withWorkspaceCreditBalance(lookupPlan ? { ...data, plan_type: lookupPlan } : data, {
       accessToken: caller.bearer, chatgptAccountId: caller.accountId,
     }, codexAccountFetch(null), signal);
     if (!stillCurrent()) return false;
+    const usage: WhamUsageResponse = responsePlan ? enriched : { ...data, credits: enriched.credits };
     observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(usage), dispatch.writer, writerGeneration);
     const quota = parseUsageQuota(usage);
     if (!quota) return false;

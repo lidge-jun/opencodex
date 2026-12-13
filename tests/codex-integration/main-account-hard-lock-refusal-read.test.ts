@@ -292,6 +292,25 @@ test("a caller-owned main bearer refusal gets the same fresh read", async () => 
   expect(physicalReads).not.toHaveBeenCalled();
   physicalReads.mockRestore();
 });
+
+test("a cached free plan does not drop the weekly window when WHAM omits its plan", async () => {
+  const callerToken = bearer(accountId, "caller");
+  observeMainQuotaCredential(callerToken, accountId);
+  setMainAccountPlan("free");
+  block();
+  globalThis.fetch = Object.assign(async () => Response.json({
+    account_id: accountId,
+    rate_limit: {
+      primary_window: { used_percent: 20, limit_window_seconds: 18_000, reset_at: Math.floor(clock / 1000) + 3_600 },
+      secondary_window: { used_percent: 100, limit_window_seconds: 604_800, reset_at: Math.floor(clock / 1000) + 86_400 },
+    },
+  }), { preconnect: previousFetch.preconnect });
+  age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
+  expect(await refreshMainHardLockBeforeRefusal(config(), undefined, undefined, { bearer: callerToken, accountId })).toBe(false);
+  expect(getAccountQuota(MAIN)?.weeklyPercent).toBe(100);
+  expect(getAccountQuota(MAIN)?.shortPercent).toBe(20);
+  expect(getMainAccountHardLockStatus(config()).state).toBe("blocked");
+});
 test("a caller-owned refusal read is not stopped by the stored main's pause or quarantine", async () => {
   const calls = wham(() => usage(0), undefined, false);
   const callerToken = bearer(accountId, "caller");
