@@ -579,6 +579,20 @@ Ollama 目前在文档中说明结构化输出在 Ollama Cloud 上不受支持�
 opencodex 会以明确的错误拒绝结构化输出请求（`text.format`），而不是悄悄返回不受约束的自由
 文本；本地 / 自定义 `ollama-native` 端点保留 Ollama 原生的 `format` 行为。
 
+**Qwen Cloud Token Plan 额度。** 套餐的 API 密钥无法读取剩余额度，Qwen Cloud 只向已登录账号返回。
+在面板中打开 `qwen-cloud` 提供商的 **API 密钥** 页，使用 **Token Plan 额度** 区域：
+
+1. **安装 CLI** 将官方 [`qwencloud` CLI](https://github.com/QwenCloud/qwencloud-cli)（版本与依赖固定，不运行安装脚本）
+   下载到 OpenCodex 主目录。它使用 OpenCodex 自带的 Bun 运行，无需 Node，Docker 中同样适用。
+2. **登录 Qwen Cloud** 会显示一个链接，在该页面批准访问后，面板自动更新。
+3. 提供商上随即显示当前的周或月窗口。**退出登录** 会删除 CLI 的登录信息。
+
+如果代理的 `PATH` 中已有该 CLI，则优先使用；也可用 `OPENCODEX_QWENCLOUD_BIN` 指定绝对路径。
+额度通过 `qwencloud subscription tokenplan status` 读取，OpenCodex 不会把提供商密钥交给它，也不读取其保存的登录信息。
+
+数字属于登录的账号，OpenCodex 无法与 API 密钥核对，请使用拥有该密钥的账号登录。额度仅作展示，不影响路由。
+在 Docker 中请将 OpenCodex 主目录放在卷上，以便重建后保留安装与登录。
+
 ## 4. 本地提供商
 
 让 opencodex 指向本地的 OpenAI 兼容服务器——通常使用空密钥：

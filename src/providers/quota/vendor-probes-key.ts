@@ -14,7 +14,7 @@ import {
   type ProviderQuotaReport,
 } from "./report-cache";
 import { getTokenForAccountQuotaProbe } from "./account-cache";
-import { fetchQwenTokenPlanQuota, qwenTokenPlanQuotaBinary } from "./qwen-token-plan";
+import { fetchQwenTokenPlanQuota, qwenTokenPlanQuotaCli } from "./qwen-token-plan";
 import type { AccountQuotaMode, ProviderQuota, ProviderQuotaCreditsUsd } from "../quota-types";
 import { markDisplayOnlyQuota } from "../quota-types";
 import type { OcxProviderConfig } from "../../types";
@@ -1629,7 +1629,7 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
  * stored key and would credit one signed-in account's usage to every key.
  */
 export function providerQuotaReader(name: string, provider: OcxProviderConfig): KeyQuotaReader | null {
-  const qwenCli = qwenTokenPlanQuotaBinary(provider);
+  const qwenCli = qwenTokenPlanQuotaCli(provider);
   if (qwenCli) return id => fetchQwenTokenPlanQuota(id, qwenCli);
   return keyQuotaReaderForProvider(name, provider);
 }

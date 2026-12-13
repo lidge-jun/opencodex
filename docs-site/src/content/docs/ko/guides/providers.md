@@ -543,6 +543,21 @@ Ollama는 현재 구조화 출력이 Ollama Cloud에서 지원되지 않는다�
 대신 명확한 오류로 거부합니다. 로컬 / 커스텀 `ollama-native` 엔드포인트는 Ollama의 네이티브
 `format` 동작을 유지합니다.
 
+**Qwen Cloud Token Plan 할당량.** 플랜의 API 키로는 남은 할당량을 읽을 수 없고, Qwen Cloud는 로그인한 계정에만
+알려줍니다. 대시보드에서 `qwen-cloud` 프로바이더의 **API 키** 탭을 열고 **Token Plan 할당량** 패널을 사용하세요.
+
+1. **CLI 설치**는 공식 [`qwencloud` CLI](https://github.com/QwenCloud/qwencloud-cli)(버전과 의존성 고정, 설치 스크립트 없음)를
+   OpenCodex 홈에 내려받습니다. OpenCodex의 Bun으로 실행되므로 Docker를 포함해 Node가 필요 없습니다.
+2. **Qwen Cloud 로그인**을 누르면 링크가 표시됩니다. 접근을 승인하면 패널이 자동으로 갱신됩니다.
+3. 현재 주간 또는 월간 구간이 프로바이더에 표시됩니다. **로그아웃**은 CLI의 로그인 정보를 삭제합니다.
+
+프록시의 `PATH`에 CLI가 있으면 그것을 사용하며, `OPENCODEX_QWENCLOUD_BIN`으로 절대 경로를 지정할 수 있습니다.
+할당량은 `qwencloud subscription tokenplan status`로 읽으며, 프로바이더 키를 전달하지 않고 저장된 로그인 정보를
+읽지 않습니다.
+
+수치는 로그인한 계정의 것이고 API 키와 대조할 수 없으므로 키를 소유한 계정으로 로그인하세요. 표시 전용이며
+라우팅에 영향을 주지 않습니다. Docker에서는 OpenCodex 홈을 볼륨에 두세요.
+
 ## 4. 로컬 프로바이더
 
 opencodex를 로컬 OpenAI 호환 서버로 향하게 하세요 — 보통은 빈 키와 함께 사용합니다:

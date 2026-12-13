@@ -1771,6 +1771,7 @@
   "zcode-client.test.ts": "providers",
   "zhipu-bigmodel-provider.test.ts": "providers",
   "zhipu-bigmodel-responses-quota.test.ts": "providers",
+  "provider-qwen-cli-account.test.ts": "providers",
   "provider-qwen-token-plan-quota.test.ts": "providers",
   "zz-ci-api-usage-isolation.test.ts": "ci-workflows",
   "zz-ci-storage-policy-isolation.test.ts": "ci-workflows",

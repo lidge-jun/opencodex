@@ -701,6 +701,25 @@ Pour `ollama-cloud` canonique, opencodex refuse donc les requêtes à sortie str
 les points de terminaison locaux et personnalisés `ollama-native` conservent le comportement
 natif `format` d'Ollama.
 
+**Quota du Qwen Cloud Token Plan.** La clé API de l'offre ne permet pas de lire le quota restant : Qwen Cloud
+ne le renvoie qu'à un compte connecté. Dans le tableau de bord, ouvrez le fournisseur `qwen-cloud`, onglet
+**Clés API**, puis le panneau **Quota du Token Plan** :
+
+1. **Installer la CLI** télécharge la [CLI `qwencloud`](https://github.com/QwenCloud/qwencloud-cli) officielle
+   (version et dépendances figées, sans scripts d'installation) dans le dossier OpenCodex. Elle s'exécute avec le
+   Bun d'OpenCodex : Node n'est pas nécessaire, y compris sous Docker.
+2. **Se connecter à Qwen Cloud** affiche un lien. Autorisez l'accès ; le panneau se met à jour seul.
+3. La fenêtre hebdomadaire ou mensuelle en cours apparaît sur le fournisseur. **Se déconnecter** supprime la
+   connexion de la CLI.
+
+Une CLI présente dans le `PATH` du proxy est utilisée en priorité, et `OPENCODEX_QWENCLOUD_BIN` peut désigner un
+binaire précis (chemin absolu). Le quota est lu avec `qwencloud subscription tokenplan status` ; la clé du
+fournisseur n'est pas transmise et la connexion enregistrée n'est pas lue.
+
+Les chiffres sont ceux du compte connecté, sans comparaison possible avec la clé API : utilisez le compte
+propriétaire de la clé. Ils sont purement informatifs et n'influencent pas le routage. Sous Docker, placez le
+dossier OpenCodex sur un volume.
+
 ## 4. Fournisseurs locaux
 
 Faites pointer opencodex vers un serveur local compatible OpenAI, généralement avec une clé vide :

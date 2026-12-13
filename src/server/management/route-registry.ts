@@ -402,6 +402,9 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "PUT", path: "/api/providers/keys/alias", module: "server/management/oauth-account-routes", mutates: true },
   { method: "PUT", path: "/api/providers/keys/pause", module: "server/management/oauth-account-routes", mutates: true },
   // server/management/provider-routes
+  // server/management/qwen-cli-routes
+  { method: "GET", path: "/api/qwen-cloud/cli", module: "server/management/qwen-cli-routes", mutates: false, mechanism: "path-constant", exempt: { reason: "deferred-verb", why: "Installing the CLI and approving its sign-in link are dashboard setup; a terminal user runs the official `qwencloud auth login` directly, so no ocx verb wraps it.", owner: "qwen token plan quota", ownerDoc: "structure/providers-and-adapters.md" } },
+  { method: "POST", path: "/api/qwen-cloud/cli", module: "server/management/qwen-cli-routes", mutates: true, mechanism: "path-constant", exempt: { reason: "deferred-verb", why: "Installing the CLI and approving its sign-in link are dashboard setup; a terminal user runs the official `qwencloud auth login` directly, so no ocx verb wraps it.", owner: "qwen token plan quota", ownerDoc: "structure/providers-and-adapters.md" } },
   { method: "GET", path: "/api/antigravity-acp/accounts", module: "server/management/agy-account-routes", mutates: false },
   { method: "POST", path: "/api/antigravity-acp/accounts", module: "server/management/agy-account-routes", mutates: true },
   { method: "DELETE", path: "/api/providers", module: "server/management/provider-routes", mutates: true },

@@ -983,25 +983,26 @@ already-consumed utilization: rolling maps to the 5-hour bar, while weekly and m
 their matching bars. OpenCodex does not reconstruct dollar caps from local usage logs, and a
 provider using a non-canonical `baseUrl` is never sent the key for this probe.
 
-**Qwen Cloud Token Plan quota.** The plan's `sk-sp-` API key cannot read remaining quota. OpenCodex
-reads it through the official [QwenCloud CLI](https://github.com/QwenCloud/qwencloud-cli) (Node.js 20 or
-newer), when the CLI is installed on the same machine as the proxy and signed in:
+**Qwen Cloud Token Plan quota.** The plan's API key cannot read the remaining quota; Qwen Cloud
+returns it only to a signed-in account. Open the `qwen-cloud` provider in the dashboard, go to
+**API Keys**, and use the **Token Plan quota** panel:
 
-```bash
-npm install -g @qwencloud/qwencloud-cli
-qwencloud auth login
-```
+1. **Install CLI** downloads the official [`qwencloud` CLI](https://github.com/QwenCloud/qwencloud-cli)
+   (a pinned version with a pinned dependency tree, no install scripts) into the OpenCodex home. It
+   runs under the Bun that OpenCodex already uses, so Node is not needed, including in Docker.
+2. **Sign in to Qwen Cloud** shows a link. Approve access there; the panel updates by itself.
+3. The current weekly or monthly window then appears on the provider. **Sign out** removes the CLI's
+   sign-in.
 
-The `qwen-cloud` card then shows the used percentage and reset time of the personal plan's current
-weekly or monthly window, whichever the service reports. Only the Token Plan base URL qualifies. OpenCodex looks for `qwencloud` on the `PATH` of the
-proxy process; set `OPENCODEX_QWENCLOUD_BIN` to an absolute path when a service manager starts it with a
-shorter one. It runs only `qwencloud subscription tokenplan status`, never reads the CLI's stored
-sign-in, and does not pass it your provider keys.
+A CLI already on the proxy's `PATH` is used instead of the dashboard install, and
+`OPENCODEX_QWENCLOUD_BIN` can point at a specific binary (an absolute path). OpenCodex reads the
+quota with `qwencloud subscription tokenplan status` and does not send it your provider key or read
+its stored sign-in.
 
-The figures belong to the account the CLI is signed in to. Sign in with the account that owns the
-API key: OpenCodex cannot check that the two match, so the reading is display-only and does not
-affect routing. Team Edition is not read. In Docker, the published image contains neither Node.js nor
-the CLI, so add both in a derived image and keep `~/.qwencloud` on a volume.
+The figures belong to the account you sign in with, which OpenCodex cannot match against your API
+key, so sign in with the account that owns the key. They are shown on the provider only and never
+affect routing. In Docker, keep the OpenCodex home on a volume so the install and sign-in survive a
+rebuild.
 
 **Z.AI GLM Coding Plan quota.** The `zai`, `glm`, `glm-cn`, and `zhipu-bigmodel-coding`
 presets read `GET /api/monitor/usage/quota/limit` and do not follow redirects. The probe

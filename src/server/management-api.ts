@@ -264,6 +264,13 @@ async function handleAgyAccountRoutesOnDemand(ctx: ManagementContext): Promise<R
   return handleAgyAccountRoutes(ctx);
 }
 
+/** Lazy: dashboard install and sign-in of the official qwencloud CLI. */
+async function handleQwenCliRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/qwen-cloud/cli", false)) return null;
+  const { handleQwenCliRoutes } = await import("./management/qwen-cli-routes");
+  return handleQwenCliRoutes(ctx);
+}
+
 /** Lazy: the Connections projections read Codex and Claude state no other request needs. */
 async function handleConnectionStatusRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/connections", false)) return null;
@@ -422,6 +429,7 @@ export async function handleManagementAPI(
     ??     (await handleRoutingAnalyticsRoutes(ctx))
     ??     (await handleRoutingProfileRoutesOnDemand(ctx))
     ??     (await handleAgyAccountRoutesOnDemand(ctx))
+    ??     (await handleQwenCliRoutesOnDemand(ctx))
     ??     (await handleProviderRoutes(ctx))
     ??     (await handleModelRoutes(ctx))
     ??     (await handleIntegrationRoutes(ctx))

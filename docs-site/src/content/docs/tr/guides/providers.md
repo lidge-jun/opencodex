@@ -755,6 +755,21 @@ Ollama şu anda yapılandırılmış çıktıyı Ollama Cloud'da desteklemediği
 sessizce döndürmek yerine net bir hatayla reddeder; yerel ve özel `ollama-native` uç noktaları
 Ollama'nın yerel `format` davranışını korur.
 
+**Qwen Cloud Token Plan kotası.** Planın API anahtarı kalan kotayı okuyamaz; Qwen Cloud bunu yalnızca oturum
+açmış bir hesaba verir. Panoda `qwen-cloud` sağlayıcısının **API Anahtarları** sekmesini açıp **Token Plan kotası**
+bölümünü kullanın:
+
+1. **CLI'yi kur**, resmi [`qwencloud` CLI](https://github.com/QwenCloud/qwencloud-cli) paketini (sürüm ve bağımlılıklar
+   sabit, kurulum betiği yok) OpenCodex klasörüne indirir. OpenCodex'in Bun'u ile çalışır; Docker dahil Node gerekmez.
+2. **Qwen Cloud'da oturum aç** bir bağlantı gösterir. Erişimi onaylayın; bölüm kendiliğinden güncellenir.
+3. Geçerli haftalık veya aylık pencere sağlayıcıda görünür. **Oturumu kapat**, CLI oturumunu siler.
+
+Proxy'nin `PATH` değişkeninde CLI varsa o kullanılır; `OPENCODEX_QWENCLOUD_BIN` ile mutlak yol belirtilebilir. Kota
+`qwencloud subscription tokenplan status` ile okunur; sağlayıcı anahtarı verilmez ve saklanan oturum okunmaz.
+
+Rakamlar oturum açılan hesaba aittir ve API anahtarıyla eşleştirilemez; anahtarın sahibi olan hesabı kullanın.
+Yalnızca görüntülenir, yönlendirmeyi etkilemez. Docker'da OpenCodex klasörünü bir birimde tutun.
+
 ## 4. Yerel sağlayıcılar
 
 opencodex'i yerel bir OpenAI uyumlu sunucuya yönlendirin — genellikle boş bir

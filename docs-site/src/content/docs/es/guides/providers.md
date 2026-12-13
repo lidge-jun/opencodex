@@ -500,6 +500,24 @@ y Anthropic Messages, según el modelo. Un proveedor guardado con la URL base an
 `https://runapi.co/v1` conserva ese punto final; cambia su URL base a `https://runapi.host/v1` para
 seguir el preajuste.
 
+**Cuota de Qwen Cloud Token Plan.** La clave de API del plan no puede consultar la cuota restante: Qwen Cloud
+solo la devuelve a una cuenta con sesión iniciada. En el panel, abre el proveedor `qwen-cloud`, pestaña
+**Claves API**, y usa **Cuota de Token Plan**:
+
+1. **Instalar CLI** descarga la [CLI oficial `qwencloud`](https://github.com/QwenCloud/qwencloud-cli) (versión y
+   dependencias fijadas, sin scripts de instalación) en la carpeta de OpenCodex. Se ejecuta con el Bun de
+   OpenCodex, así que no hace falta Node, tampoco en Docker.
+2. **Iniciar sesión en Qwen Cloud** muestra un enlace. Autoriza el acceso; el panel se actualiza solo.
+3. La ventana semanal o mensual actual aparece en el proveedor. **Cerrar sesión** elimina la sesión de la CLI.
+
+Si hay una CLI en el `PATH` del proxy se usa esa, y `OPENCODEX_QWENCLOUD_BIN` permite indicar un binario (ruta
+absoluta). La cuota se lee con `qwencloud subscription tokenplan status`; no se le entrega la clave del proveedor
+ni se lee su sesión guardada.
+
+Las cifras son de la cuenta con sesión iniciada y no se pueden cotejar con la clave de API, así que usa la cuenta
+propietaria de la clave. Solo se muestran y no afectan al enrutamiento. En Docker, coloca la carpeta de OpenCodex
+en un volumen.
+
 ## 4. Proveedores locales
 
 Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una clave en blanco:

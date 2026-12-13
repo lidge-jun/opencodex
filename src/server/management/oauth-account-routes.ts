@@ -57,7 +57,7 @@ import { deriveProviderPresets } from "../../providers/derive";
 import { providerCodexAccountMode } from "../../providers/registry";
 import { routedSlug, slugEquals } from "../../providers/slug-codec";
 import { clearAccountQuotaCache, clearProviderQuotaCache, clearProviderQuotaCacheFor, fetchProviderAccountQuotas, fetchProviderApiKeyQuotas, fetchProviderQuotaReports, providerOAuthAccountQuotaMode, providerApiKeyQuotaMode, readPassiveProviderAccountQuotas } from "../../providers/quota";
-import { qwenTokenPlanQuotaBinary } from "../../providers/quota/qwen-token-plan";
+import { isQwenTokenPlanProvider } from "../../providers/quota/qwen-token-plan";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { clearThreadAccountMap } from "../../codex/routing";
 import {
@@ -1252,7 +1252,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       // #8397: say why a balance is unknown; a destination without a reader has no balance source.
       // A CLI-account reading belongs to the provider, not to a key: the rows claim no quota state,
       // so the dashboard shows the provider report instead of "no balance source".
-      if (provider && qwenTokenPlanQuotaBinary(provider)) return { ...listed, keys: listed.keys.map(key => ({ ...key, quotaMode: undefined })) };
+      if (provider && isQwenTokenPlanProvider(provider)) return { ...listed, keys: listed.keys.map(key => ({ ...key, quotaMode: undefined })) };
       return { ...listed, keys: listed.keys.map(key => ({ ...key, quotaMode,
         ...(quotaMode === "unsupported" ? { quotaUnknownReason: "no_balance_source" as const } : {}) })) };
     };

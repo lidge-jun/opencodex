@@ -20,6 +20,8 @@ import ProviderModels from "./ProviderModels";
 import type { ProviderModelVisibility } from "../../provider-workspace/use-provider-model-visibility";
 import ProviderUsage from "./ProviderUsage";
 import AgyAccounts from "./AgyAccounts";
+import QwenCliSetup from "./QwenCliSetup";
+import { usesQwenCli } from "../../provider-workspace/qwen-cli";
 import ProviderAuthPanel from "./ProviderAuthPanel";
 import type { CodexAccountPoolController } from "../../hooks/useCodexAccountPool";
 import ProviderSettings from "./ProviderSettings";
@@ -504,6 +506,10 @@ export default function ProviderDetails({
             onCodexActiveNeedsReauthChange={onCodexActiveNeedsReauthChange}
             codexController={codexController}
           />
+        )}
+        {tab === "accounts" && usesQwenCli(item) && (
+          <QwenCliSetup key={JSON.stringify(["qwen-cli", targetKey, apiBase])} apiBase={apiBase} targetKey={targetKey}
+            {...(onRefreshQuota ? { onRefreshQuota } : {})} />
         )}
         {tab === "settings" && (
           <ProviderSettings

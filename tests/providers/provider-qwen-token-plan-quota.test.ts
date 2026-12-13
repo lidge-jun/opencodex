@@ -8,12 +8,10 @@ import { clearProviderQuotaCache, fetchProviderApiKeyQuotas, fetchProviderQuotaR
 import {
   fetchQwenTokenPlanQuota,
   parseQwenTokenPlanStatus,
-  QWENCLOUD_BIN_ENV,
-  qwenTokenPlanQuotaBinary,
-  resolveQwenCloudBinary,
-  scopedQwenCliEnv,
+  qwenTokenPlanQuotaCli,
   shareQwenCliRuns,
 } from "../../src/providers/quota/qwen-token-plan";
+import { QWENCLOUD_BIN_ENV, resolveQwenCli, scopedQwenCliEnv, type QwenCli } from "../../src/providers/quota/qwen-cli";
 import { AUTHORITATIVE_EMPTY_QUOTA, TERMINAL_QUOTA_FAILURE } from "../../src/providers/quota/report-cache";
 import { isDisplayOnlyQuota } from "../../src/providers/quota-types";
 import { startServer } from "../../src/server";
@@ -36,6 +34,8 @@ const activeStatus = statusDocument({
     { tier: "standard", windowType: "monthly", usedPct: 12, remainingPct: 88, resetAt: MONTHLY_RESET },
   ],
 });
+
+const cli: QwenCli = { argv: ["qwencloud"], source: "path" };
 
 function provider(overrides: Partial<OcxProviderConfig> = {}): OcxProviderConfig {
   return {
@@ -103,22 +103,22 @@ describe("Qwen Token Plan probe outcomes", () => {
   const reply = (exitCode: number, stdout: string) => () => Promise.resolve({ exitCode, stdout });
 
   test("publishes a display-only report, tolerating a notice before the JSON", async () => {
-    const result = await fetchQwenTokenPlanQuota("qwen-cloud", "qwencloud", reply(0, `update available\n${JSON.stringify(activeStatus)}`));
+    const result = await fetchQwenTokenPlanQuota("qwen-cloud", cli, reply(0, `update available\n${JSON.stringify(activeStatus)}`));
     expect(result).toMatchObject({ provider: "qwen-cloud", source: "qwen-cloud:cli-token-plan" });
     if (!result || typeof result === "symbol") throw new Error("expected a report");
     expect(isDisplayOnlyQuota(result.quota)).toBe(true);
   });
 
   test("a signed-out CLI and an unsubscribed account retire the previous reading", async () => {
-    expect(await fetchQwenTokenPlanQuota("qwen-cloud", "qwencloud", reply(2, ""))).toBe(TERMINAL_QUOTA_FAILURE);
+    expect(await fetchQwenTokenPlanQuota("qwen-cloud", cli, reply(2, ""))).toBe(TERMINAL_QUOTA_FAILURE);
     const none = JSON.stringify(statusDocument({ status: "not_subscribed" }));
-    expect(await fetchQwenTokenPlanQuota("qwen-cloud", "qwencloud", reply(0, none))).toBe(AUTHORITATIVE_EMPTY_QUOTA);
+    expect(await fetchQwenTokenPlanQuota("qwen-cloud", cli, reply(0, none))).toBe(AUTHORITATIVE_EMPTY_QUOTA);
   });
 
   test("a failed run or unreadable output says nothing", async () => {
-    expect(await fetchQwenTokenPlanQuota("qwen-cloud", "qwencloud", reply(3, JSON.stringify(activeStatus)))).toBeNull();
-    expect(await fetchQwenTokenPlanQuota("qwen-cloud", "qwencloud", reply(0, "not json"))).toBeNull();
-    expect(await fetchQwenTokenPlanQuota("qwen-cloud", "qwencloud", () => Promise.resolve(null))).toBeNull();
+    expect(await fetchQwenTokenPlanQuota("qwen-cloud", cli, reply(3, JSON.stringify(activeStatus)))).toBeNull();
+    expect(await fetchQwenTokenPlanQuota("qwen-cloud", cli, reply(0, "not json"))).toBeNull();
+    expect(await fetchQwenTokenPlanQuota("qwen-cloud", cli, () => Promise.resolve(null))).toBeNull();
   });
 });
 
@@ -126,30 +126,35 @@ describe("Qwen Token Plan concurrent refreshes", () => {
   test("share one CLI run and start a new one after it finishes", async () => {
     let runs = 0;
     const run = shareQwenCliRuns(async () => { runs += 1; await Bun.sleep(5); return { exitCode: 0, stdout: "" }; });
-    await Promise.all([run("qwencloud"), run("qwencloud")]);
+    await Promise.all([run(cli), run(cli)]);
     expect(runs).toBe(1);
-    await run("qwencloud");
+    await run(cli);
     expect(runs).toBe(2);
   });
 });
 
 describe("Qwen Token Plan eligibility", () => {
-  test("takes an absolute override, else PATH", () => {
-    expect(resolveQwenCloudBinary({ [QWENCLOUD_BIN_ENV]: "/opt/qwencloud" }, () => null, () => true)).toBe("/opt/qwencloud");
-    expect(resolveQwenCloudBinary({ [QWENCLOUD_BIN_ENV]: "/opt/qwencloud" }, () => "/usr/bin/qwencloud", () => false)).toBeUndefined();
-    expect(resolveQwenCloudBinary({ [QWENCLOUD_BIN_ENV]: "relative/qwencloud" }, () => "/usr/bin/qwencloud")).toBeUndefined();
-    expect(resolveQwenCloudBinary({}, () => "/usr/bin/qwencloud")).toBe("/usr/bin/qwencloud");
-    expect(resolveQwenCloudBinary({}, () => null)).toBeUndefined();
+  test("takes an absolute override, else PATH, else the dashboard install", () => {
+    const absent = join(home, "absent-entry.js");
+    const present = join(home, "entry.js");
+    writeFileSync(present, "");
+    const overridden = { [QWENCLOUD_BIN_ENV]: "/opt/qwencloud" };
+    expect(resolveQwenCli(overridden, () => null, () => true, absent)).toEqual({ argv: ["/opt/qwencloud"], source: "override" });
+    expect(resolveQwenCli(overridden, () => "/usr/bin/qwencloud", () => false, present)).toBeUndefined();
+    expect(resolveQwenCli({ [QWENCLOUD_BIN_ENV]: "relative/qwencloud" }, () => "/usr/bin/qwencloud")).toBeUndefined();
+    expect(resolveQwenCli({}, () => "/usr/bin/qwencloud", undefined, present)).toEqual({ argv: ["/usr/bin/qwencloud"], source: "path" });
+    expect(resolveQwenCli({}, () => null, undefined, present)).toEqual({ argv: [process.execPath, present], source: "managed" });
+    expect(resolveQwenCli({}, () => null, undefined, absent)).toBeUndefined();
   });
 
   test("applies only to the Token Plan destination of a key provider", () => {
     process.env[QWENCLOUD_BIN_ENV] = "/bin/sh";
-    expect(qwenTokenPlanQuotaBinary(provider())).toBeDefined();
-    expect(qwenTokenPlanQuotaBinary(provider({ baseUrl: `${QWEN_CLOUD_TOKEN_PLAN_BASE_URL}/` }))).toBeDefined();
-    expect(qwenTokenPlanQuotaBinary(provider({ baseUrl: QWEN_CLOUD_PAYG_BASE_URL }))).toBeUndefined();
-    expect(qwenTokenPlanQuotaBinary(provider({ baseUrl: "https://token-plan.maas.qwencloudapi.com.evil.test/compatible-mode/v1" }))).toBeUndefined();
-    expect(qwenTokenPlanQuotaBinary(provider({ authMode: "oauth" }))).toBeUndefined();
-    expect(qwenTokenPlanQuotaBinary(provider({ disabled: true }))).toBeUndefined();
+    expect(qwenTokenPlanQuotaCli(provider())).toBeDefined();
+    expect(qwenTokenPlanQuotaCli(provider({ baseUrl: `${QWEN_CLOUD_TOKEN_PLAN_BASE_URL}/` }))).toBeDefined();
+    expect(qwenTokenPlanQuotaCli(provider({ baseUrl: QWEN_CLOUD_PAYG_BASE_URL }))).toBeUndefined();
+    expect(qwenTokenPlanQuotaCli(provider({ baseUrl: "https://token-plan.maas.qwencloudapi.com.evil.test/compatible-mode/v1" }))).toBeUndefined();
+    expect(qwenTokenPlanQuotaCli(provider({ authMode: "oauth" }))).toBeUndefined();
+    expect(qwenTokenPlanQuotaCli(provider({ disabled: true }))).toBeUndefined();
   });
 
   test("hands the CLI no provider key or admin token", () => {
@@ -161,7 +166,10 @@ describe("Qwen Token Plan eligibility", () => {
       OPENCODEX_HOME: "/home/a/.opencodex",
     });
     expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/a" });
-    expect(scopedQwenCliEnv({ PATH: "/usr/bin" }, "/opt/node/bin/qwencloud").PATH?.split(delimiter)).toEqual(["/opt/node/bin", "/usr/bin"]);
+    const onPath: QwenCli = { argv: ["/opt/node/bin/qwencloud"], source: "path" };
+    expect(scopedQwenCliEnv({ PATH: "/usr/bin" }, onPath).PATH?.split(delimiter)).toEqual(["/opt/node/bin", "/usr/bin"]);
+    const managed = scopedQwenCliEnv({ PATH: "/usr/bin" }, { argv: [process.execPath, "entry.js"], source: "managed" });
+    expect(managed).toMatchObject({ PATH: "/usr/bin", BUN_BE_BUN: "1", QWENCLOUD_CONFIG_DIR: join(home, "tools", "qwencloud", "auth") });
   });
 });
 
@@ -191,8 +199,8 @@ describe.skipIf(process.platform === "win32")("Qwen Token Plan through the manag
     expect(await fetchProviderApiKeyQuotas(config(), "qwen-cloud", true)).toEqual([]);
   });
 
-  test("key rows claim no quota state, so the dashboard falls back to the provider report", async () => {
-    installStubCli();
+  test.each([true, false])("key rows claim no quota state (CLI installed: %p)", async installed => {
+    if (installed) installStubCli();
     saveConfig(config());
     const server = startServer(0);
     try {

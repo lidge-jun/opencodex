@@ -563,6 +563,8 @@ describe("headless GUI parity CLI", () => {
       // for. Listed here so the parity sweep stays exhaustive rather than silently
       // skipping the endpoint.
       ["/api/github/star", "(none — GUI-only)"],
+      // Dashboard setup of the official Qwen Cloud CLI; a terminal user runs `qwencloud auth login`.
+      ["/api/qwen-cloud/cli", "(none — GUI-only)"],
       ["/api/antigravity-acp/accounts", "ocx account agy"],
       ["/api/oauth/accounts/probe", "ocx account probe"],
       ["/api/oauth", "ocx account"],

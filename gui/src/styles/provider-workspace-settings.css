@@ -3,6 +3,8 @@
 /* ── ProviderAuthPanel ─────────────────────────────────────── */
 
 .pwi-auth-section { display: flex; flex-direction: column; gap: 12px; }
+.pwi-qwen-cli { margin-top: 24px; }
+.pwi-qwen-cli p { margin: 0; }
 /* Title left, operator refresh right. Wraps rather than truncating: the refresh
    result is a full sentence in several locales. */
 .pwi-auth-head {
