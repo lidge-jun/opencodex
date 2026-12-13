@@ -6,10 +6,12 @@ import {
   detectClaudeCodeTokenAsync,
   detectGrokCliToken,
   hasClaudeCredentialContinuity,
+  mayAdoptGrokDiskCredential,
   parseClaudeOauthPayload,
   readClaudeCredentialsFile,
   shouldAdoptGrokGeneration,
 } from "../../src/oauth/local-token-detect";
+import type { OAuthCredentials } from "../../src/oauth/types";
 import { claudeKeychainReader } from "../../src/oauth/claude-keychain-read";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -202,5 +204,59 @@ describe("Claude token detection reads the Keychain through the shared reader (#
 
   test("there is no synchronous Claude Code token detector", async () => {
     expect(Object.keys(await import("../../src/oauth/local-token-detect"))).not.toContain("detectClaudeCodeToken");
+  });
+});
+
+describe("Grok CLI disk adoption", () => {
+  const credential = (extra: Partial<OAuthCredentials> = {}): OAuthCredentials => ({
+    access: "stored-access", refresh: "stored-refresh", expires: 1, ...extra,
+  });
+
+  test("matching account id or email adopts, including a case-insensitive email", () => {
+    expect(mayAdoptGrokDiskCredential(
+      credential({ accountId: "user-1" }), credential({ accountId: "user-1", email: "other@example.test" }), false,
+    )).toBe(true);
+    expect(mayAdoptGrokDiskCredential(
+      credential({ email: "A@example.test" }), credential({ email: "a@example.test" }), false,
+    )).toBe(true);
+  });
+
+  test("a named row does not adopt a file that names someone else or names nobody", () => {
+    expect(mayAdoptGrokDiskCredential(
+      credential({ accountId: "user-1" }), credential({ email: "other@example.test" }), true,
+    )).toBe(false);
+    expect(mayAdoptGrokDiskCredential(
+      credential({ email: "alice@example.test" }), credential({ accountId: "user-2" }), true,
+    )).toBe(false);
+    expect(mayAdoptGrokDiskCredential(
+      credential({ accountId: "user-1" }), credential(), true,
+    )).toBe(false);
+    expect(mayAdoptGrokDiskCredential(
+      credential(), credential({ email: "other@example.test" }), true,
+    )).toBe(false);
+    expect(mayAdoptGrokDiskCredential(
+      credential(), credential({ accountId: "user-2" }), true,
+    )).toBe(false);
+    expect(mayAdoptGrokDiskCredential(
+      credential({ accountId: "user-1", email: "same@example.test" }),
+      credential({ accountId: "user-2", email: "same@example.test" }),
+      true,
+    )).toBe(false);
+    expect(mayAdoptGrokDiskCredential(
+      credential({ accountId: "user-1" }),
+      credential({ accountId: 123 as unknown as string }),
+      true,
+    )).toBe(false);
+  });
+
+  test("only an active row adopts when neither credential names a user (including whitespace-only fields)", () => {
+    expect(mayAdoptGrokDiskCredential(credential(), credential(), true)).toBe(true);
+    expect(mayAdoptGrokDiskCredential(credential(), credential(), false)).toBe(false);
+    expect(mayAdoptGrokDiskCredential(
+      credential({ accountId: "   " }), credential({ accountId: "   " }), false,
+    )).toBe(false);
+    expect(mayAdoptGrokDiskCredential(
+      credential({ email: "  " }), credential({ email: "  " }), true,
+    )).toBe(true);
   });
 });
