@@ -264,16 +264,30 @@ observations can still reach the limit.
   sent alone; `codexMainAccountHardLockResume` undoes it) adds an unlock held in process memory by the leaf module
   `src/codex/main-account-hard-lock-override.ts` (route: `src/server/management/main-hard-lock-unlock-route.ts`). It
   is bound to the observed main identity and the window's reset instance; an unknown reset is first learned with
-  one fresh read, else the unlock is bounded by the window's minimum length (5h, 7 days, 28 days) and pins the
+  one fresh read (and when `creditCodexAccountIds` includes `__main__` without a fresh spendable balance, unlock
+  also triggers that same paced read), else the unlock is bounded by the window's minimum length (5h, 7 days, 28 days) and pins the
   first reset observed for its own window. It ends at that reset, when the main identity changes, when a different
   reset is observed for its window (attributed by declared window duration from every main WHAM, header and
   Business group spend-limit observation, under the writer fence, independent of usage values), or when OpenCodex
   restarts. A reading without a reset suspends it. Nothing is persisted, so an ended unlock cannot come back.
+- Main credit-spending refresh across unlock and 100% refusal: when `creditCodexAccountIds` includes `__main__`,
+  `resolveCodexAuthContext` applies the same shared-flight, 60 s per-identity paced WHAM read to
+  `CodexMainAccountCreditsOffError` (for example after unlocking or disabling the 98% lock when live headers reach
+  100% without a fresh credit balance) and to `CodexMainAccountHardLockError` even when usage headers are `< 60 s`
+  old, whenever credit evidence is missing, expired past `CODEX_CREDITS_FRESHNESS_MS`, incomplete, or
+  `creditObservationUnavailable`; fresh (`<= 5 min`) explicit negative verdicts and explicit non-unavailable
+  retractions keep refusing without re-reading. Enabling `creditsAfterLimit` on `__main__` via
+  `PUT /api/codex-auth/accounts/credits` clears stale non-credit hard-lock recovery backoff and kicks one tracked
+  passive refresh when main is already at or above its limit without fresh spendable credits. Background recovery in
+  `src/codex/auth-api/pool-mode-gate.ts` also renews credits at three minutes while a 98%-99% window relies on
+  `unlockedBy: "credits"`, does not wait behind the first-hold delay when credit discovery is needed, and does not
+  let an older non-credit hard-lock backoff delay newly opted-in credit discovery.
 - Invalid hand-edited lock settings (non-boolean flag, thresholds outside 80-100 or reversed) are reported in load
   diagnostics and as `mainAccountHardLock.configIssues` in `GET /api/settings` instead of silently reverting.
 
 Coverage: `tests/codex-integration/main-account-hard-lock-release.test.ts`, `main-account-hard-lock-override.test.ts`,
-`main-account-hard-lock-release-recovery.test.ts`, `main-account-hard-lock-fallback-fresh-read.test.ts` and
+`main-account-hard-lock-release-recovery.test.ts`, `main-account-hard-lock-fallback-fresh-read.test.ts`,
+`main-account-unlock-credits.test.ts` and
 `tests/config/main-account-hard-lock-config-issues.test.ts`.
 ## Hard-lock refusal presentation
 
