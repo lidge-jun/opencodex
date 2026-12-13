@@ -1600,6 +1600,8 @@ export async function prepareAdapterExchange(
           break;
         }
         const failedResponse = upstreamResponse;
+        const refusedLabel = logCtx.accountLogLabel;
+        const refusedAccountId = transportState.genericFailoverAccountId;
         try {
           // The FULL snapshot, not just the bearer: Antigravity pairs an account-matched
           // projectId with its token and Kiro carries routing metadata, so a token-only swap
@@ -1609,7 +1611,6 @@ export async function prepareAdapterExchange(
             hop.permit?.release();
             break;
           }
-          transportState.genericFailovers += 1;
           invalidateSameTargetRequest();
           transportState.activeAdapter = resolveSelectionAdapter(
             resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy),
@@ -1644,8 +1645,13 @@ export async function prepareAdapterExchange(
             // A no-op if the boundary was reached; a refund if the rebuild died before it.
             hop.permit?.release();
             if (result.failed !== failedResponse) return result.failed;
+            // The snapshot already named the rotated account. This 429 was still the refused account's.
+            if (refusedLabel === undefined) delete logCtx.accountLogLabel;
+            else logCtx.accountLogLabel = refusedLabel;
+            transportState.genericFailoverAccountId = refusedAccountId;
             break;
           }
+          transportState.genericFailovers += 1;
           try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
           upstreamResponse = result;
           // The hop's permit is already settled by the dispatch boundary above; continuing

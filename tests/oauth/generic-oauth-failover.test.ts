@@ -488,9 +488,10 @@ describe("sidecar on429 wiring", () => {
     const arm = coreSource.slice(armStart, armEnd);
     const preserved = arm.indexOf("const failedResponse = upstreamResponse");
     const applied = arm.indexOf("applyFailoverSnapshot(snapshot)");
-    const counted = arm.indexOf("transportState.genericFailovers += 1", applied);
     const rebound = arm.indexOf("bindRouteReasoningReplayScope({", applied);
     const replayed = arm.indexOf('rebuildAndRefetch("oauth-account-429"', rebound);
+    const restored = arm.indexOf("logCtx.accountLogLabel = refusedLabel", replayed);
+    const counted = arm.indexOf("transportState.genericFailovers += 1", replayed);
     const cancelled = arm.indexOf("failedResponse.body?.cancel", replayed);
 
     expect(armStart).toBeGreaterThan(kiroArm);
@@ -498,9 +499,10 @@ describe("sidecar on429 wiring", () => {
     expect(preserved).toBeGreaterThan(-1);
     expect(applied).toBeGreaterThan(-1);
     expect(applied).toBeGreaterThan(preserved);
-    expect(counted).toBeGreaterThan(applied);
     expect(rebound).toBeGreaterThan(applied);
     expect(replayed).toBeGreaterThan(rebound);
+    expect(restored).toBeGreaterThan(replayed);
+    expect(counted).toBeGreaterThan(restored);
     expect(arm.slice(replayed, replayed + 240)).toContain("failedResponse");
     expect(cancelled).toBeGreaterThan(replayed);
     expect(arm.indexOf("body?.cancel")).toBeGreaterThan(replayed);
