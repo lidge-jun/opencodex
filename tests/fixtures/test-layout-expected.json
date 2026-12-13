@@ -934,6 +934,7 @@
   "desktop-3p.test.ts": "clients", "desktop-app-restart.test.ts": "clients",
   "desktop-cli-contracts.test.ts": "clients", "desktop-exit-ownership.test.ts": "clients",
   "desktop-cli-command-surface.test.ts": "clients",
+  "desktop-hidden-webview-suspend.test.ts": "clients",
   "desktop-host-visibility.test.ts": "clients", "desktop-install-identity.test.ts": "clients",
   "desktop-profile.test.ts": "clients", "desktop-proxy-direct-transport.test.ts": "clients",
   "desktop-remote-store.test.ts": "clients", "desktop-runtime-identity.test.ts": "clients",
