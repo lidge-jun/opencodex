@@ -1,4 +1,6 @@
 import { publishCredentialSync } from "../local-credentials/generation";
+import { beginJwtPlanAttempt, jwtPlanAttemptAlreadyMade, storedMainAccountPlan, storeJwtMainAccountPlan } from "./main-account-plan";
+export { setMainAccountPlan } from "./main-account-plan";
 import { captureMainAccountIdentityGeneration, getMainQuotaCredentialGeneration, isMainAccountIdentityGenerationLive, isMainQuotaWriterLive, matchesMainQuotaCredential, observeMainDecisionCredentialUsable, type MainQuotaWriter } from "./main-account-cache";
 import { observeMainCodexAccountIdentity } from "./account-lifecycle";
 import { classifyChatgptRefreshFailure, noteChatgptRefreshFailure } from "./chatgpt-refresh-failure";
@@ -55,14 +57,6 @@ import {
 } from "./native-main-refresh-mode";
 
 export { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
-
-/**
- * Main account plan (e.g. "plus", "go", "free", "team"), populated from the WHAM usage
- * fetch. Used by the rotation usage-score so go/free main accounts score on monthly
- * percent, matching pool-account behavior.
- */
-let mainAccountPlan: string | null = null;
-let jwtPlanAttempted = false;
 const MAIN_TOKEN_REFRESH_SKEW_MS = 60_000;
 let beforeMainAuthJsonRenameForTests: (() => void) | null = null;
 let codexOwnedMainCredential: { home: string; expiresAt: number } | null = null;
@@ -865,26 +859,27 @@ export function forceRefreshMainAccountToken(
   return resolveMainAccountToken(dependencies, rejectedAccessToken);
 }
 
-export function setMainAccountPlan(plan: string | null): void {
-  mainAccountPlan = plan;
-  if (plan === null) jwtPlanAttempted = false;
-}
-
-/** Plan already published in this process. Never reads the login file. */
-export function observedMainAccountPlan(): string | undefined {
-  return mainAccountPlan || undefined;
-}
-
+/**
+ * Main account plan (e.g. "plus", "go", "free", "team"), populated from the WHAM usage
+ * fetch. Used by the rotation usage-score so go/free main accounts score on monthly
+ * percent, matching pool-account behavior.
+ */
 export function getMainAccountPlan(): string | undefined {
-  if (mainAccountPlan) return mainAccountPlan;
-  if (jwtPlanAttempted) return undefined;
-  jwtPlanAttempted = true;
+  const stored = storedMainAccountPlan();
+  if (stored) return stored;
+  if (jwtPlanAttemptAlreadyMade()) return undefined;
+  beginJwtPlanAttempt();
   const tokens = readCodexTokens();
   const jwtPlan = tokens
     ? extractChatgptPlanType(tokens.id_token, tokens.access_token)
     : undefined;
-  if (jwtPlan) mainAccountPlan = jwtPlan;
+  if (jwtPlan) storeJwtMainAccountPlan(jwtPlan);
   return jwtPlan;
+}
+
+/** Plan already published in this process. Never reads the login file. */
+export function observedMainAccountPlan(): string | undefined {
+  return storedMainAccountPlan() || undefined;
 }
 
 /** Read-only main account token from ~/.codex/auth.json, or null when not logged in. */
