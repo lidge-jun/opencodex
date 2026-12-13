@@ -127,9 +127,10 @@ to a routed model: the pre-turn compaction on the previous model after a mid-thr
 records, per caller (admitted principal, or the loopback lineage scope of an unidentified local caller)
 and per own thread, the selection of the last turn with affirmative user or spawned-child provenance
 (turn metadata `request_kind: "turn"` with `thread_source: "user"`, or a `collab_spawn` child; per-frame
-metadata on WebSocket). A concrete selector routed off canonical OpenAI records `routed`; a bare native
-selection records `native`; combo and policy selections, helper turns, side requests and combo children
-record nothing. The record is process-local, bounded (2048 threads, 6 hours) and never persisted; a
+metadata on WebSocket). A concrete routed selector of at most 512 UTF-8 bytes retains its model name.
+Native and unproven selections retain only their kind, sequence and timestamp. A newer unproven
+selection supersedes the previous route. Helper turns and side requests leave the record alone.
+The record is process-local, bounded (2048 threads, 6 hours) and never persisted; a
 request whose metadata is malformed, disagrees between copies or names another thread than its headers
 is not captured.
 
@@ -229,7 +230,7 @@ A caller-owned main request (caller-owned Direct, or a request-scoped main beare
 physical credential: it reads with its own bearer and publishes only while that bearer still HMAC-matches the
 observed main credential and its `MainQuotaDispatch` proof is still live, which also fences credential commits
 that advance the mutation epoch before the observed credential changes, and it takes a quota dispatch sequence so a response
-older than a published dispatch never overwrites it. An explicit stored-account selection is proxy-owned whatever bearer
+older than a published dispatch never overwrites it. Publishing an older sequence does not move that fence backwards. A Team response that reports credits without an amount uses the same workspace-balance fill as the main probe, then rechecks those fences before publishing. If that response omits its plan, the fill uses the plan on this bearer or the plan already published in this process, and does not read the login file. That fallback plan is not copied into the object quota parsing reads. An explicit plan in the response is left unchanged. An explicit stored-account selection is proxy-owned whatever bearer
 arrived. Coverage:
 `tests/codex-integration/main-account-hard-lock-refusal-read.test.ts` and the startup restore cases in
 `tests/codex-integration/main-account-hard-lock-auth.test.ts`.

@@ -2,22 +2,17 @@
 
 Native steering follows [the shared WebSocket contract](../transports/streaming-health.md#experimental-native-mid-turn-steering); this surface's defaults remain unchanged.
 
-The configuration-only [plaintext V2 contract](../subagents.md#plaintext-v2-agent-messages)
-is scoped to canonical ChatGPT Responses forwarding; other source-area behavior described here is unchanged. Cursor's localized native-shell names follow the [routing-commentary guard contract](cursor.md#cursor-native-exec).
+The configuration-only [plaintext V2 contract](../subagents.md#plaintext-v2-agent-messages) is scoped to canonical ChatGPT Responses forwarding; other source-area behavior described here is unchanged. Cursor's localized native-shell names follow the [routing-commentary guard contract](cursor.md#cursor-native-exec).
 
-Native Codex Spark-specific request exceptions are absent. General Lite and namespace repair
-remain shared [Responses compatibility](../transports/responses.md#responses-httpsse), including
-other providers whose models happen to share a name fragment.
+Native Codex Spark-specific request exceptions are absent. General Lite and namespace repair remain shared [Responses compatibility](../transports/responses.md#responses-httpsse), including other providers whose models happen to share a name fragment.
+
+## Qwen sFNX Code Mode continuation
+
+For `qwen3.8-flash-sfnx-arena` in Code Mode, `src/adapters/openai-chat/qwen-code-mode.ts` adds a polling reminder to the latest outgoing `exec` result. A new user turn disqualifies earlier calls even when their results arrive late. A pending receipt or a trailing Desktop status supplies the session ID. The adapter joins text-only developer parts and skips the reminder if the latest status lacks a single running ID, conflicts with the receipt or the command has finished. Assistant XML stays text. See `tests/adapters/exec-tool-result-normalize.test.ts`.
 
 ## Chronological in-conversation instructions
 
-`src/adapters/openai-chat/messages.ts` keeps text-only timeline developer messages in their
-original slots unless the [LM Studio instruction policy](lm-studio-chat.md) applies. A later reminder does not rewrite the
-leading system prompt or move ahead of earlier turns; pending tool results still precede
-deferred reminders. This behavior previously covered only OpenCode Go and
-`deepseek-v4.1-flash`. The base system prompt, vision conversion, native OpenAI developer
-roles, and Claude trailing-notice option are unchanged; cache hits are not guaranteed.
-Tests: `tests/adapters/openai/openai-chat-system-order.test.ts` and `tests/adapters/openai/openai-chat-developer-position.test.ts`.
+`src/adapters/openai-chat/messages.ts` keeps text-only timeline developer messages in their original slots unless the [LM Studio instruction policy](lm-studio-chat.md) applies. A later reminder does not rewrite the leading system prompt or move ahead of earlier turns; pending tool results still precede deferred reminders. This behavior previously covered only OpenCode Go and `deepseek-v4.1-flash`. The base system prompt, vision conversion, native OpenAI developer roles, and Claude trailing-notice option are unchanged; cache hits are not guaranteed. Tests: `tests/adapters/openai/openai-chat-system-order.test.ts` and `tests/adapters/openai/openai-chat-developer-position.test.ts`.
 
 The role that slot carries is a separate decision, and the setting that makes it is tri-state.
 `foldDeveloperRoleToSystem` unset sends `system`, `true` sends `system`, and `false` sends
@@ -417,7 +412,7 @@ permit; tool-argument schemas do not rely on those scalar instances. Non-object 
 compositions, such as string constraints, remain untyped. An over-budget reference keeps the
 bare-`$ref` fallback.
 Unresolvable or cyclic references do the same, and unrelated OpenAI-compatible providers
-retain the caller's schema unchanged.
+retain the caller's schema unchanged. Schema-map keywords (`properties`, `patternProperties`, `$defs`, `definitions`, `dependentSchemas`, `dependencies`) keep caller-chosen member names verbatim and normalize each member as a schema, while `dependentRequired` passes through as data so keyword-named keys never trigger data-keyword copying or phantom object typing.
 
 > Decision record: [ADR-0064](../decisions/ADR-0064-chat-structured-output-compatibility.md)
 > Decision record: [ADR-0355](../decisions/ADR-0355-chat-structured-output-compatibility.md)

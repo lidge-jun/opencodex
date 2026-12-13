@@ -82,3 +82,14 @@
   :where(select) option:hover, :where(select) option:focus-visible { background: var(--ocx-accent-soft); outline: none; }
   :where(select) option:checked { background: var(--ocx-accent-soft); font-weight: 600; }
 }
+
+/* ---- hidden host / tab animation suspension ---------------------------------
+   Sits in the base layer so `!important` outranks animations declared in legacy,
+   bridge, components, utilities, and unlayered sheets. Prevents hidden desktop
+   tray and dashboard WebViews from requesting compositor frames (#9596). */
+html[data-host-hidden] *,
+html[data-host-hidden] *::before,
+html[data-host-hidden] *::after {
+  animation: none !important;
+  transition: none !important;
+}
