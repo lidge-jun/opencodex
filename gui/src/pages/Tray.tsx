@@ -14,6 +14,22 @@ declare global { interface Window { __OPENCODEX_TRAY_VISIBLE__?: boolean } }
 /** A switch that has not answered by then is reported as failed rather than left spinning. */
 const SWITCH_TIMEOUT_MS = 20_000;
 
+/** Controllable interval handle that stops completely while the tray popup is hidden (#9596). */
+function createSuspendableInterval(callback: () => void, intervalMs: number) {
+  let handle: ReturnType<typeof setInterval> | null = null;
+  return {
+    start() {
+      if (handle === null) handle = setInterval(callback, intervalMs);
+    },
+    stop() {
+      if (handle !== null) {
+        clearInterval(handle);
+        handle = null;
+      }
+    },
+  };
+}
+
 export interface TrayProps {
   /** Where tray requests go; the default runs App's discovery and hub-session bootstrap. */
   resolveApiBase?: (signal: AbortSignal) => Promise<string>;
@@ -169,25 +185,16 @@ export default function Tray({ resolveApiBase = resolveTrayApiBase }: TrayProps 
         if (!disposed && current.signal.aborted && visible()) void load();
       }
     };
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const stopTimer = () => {
-      if (timer !== null) {
-        clearInterval(timer);
-        timer = null;
-      }
-    };
-    const startTimer = () => {
-      if (timer === null) timer = setInterval(() => void load(), 60_000);
-    };
+    const poll = createSuspendableInterval(() => void load(), 60_000);
     const syncVisibility = () => {
       const isVisible = visible();
       document.documentElement.toggleAttribute('data-host-hidden', !isVisible);
       if (!isVisible) {
-        stopTimer();
+        poll.stop();
         controller?.abort();
         setRefreshing(false);
       } else {
-        startTimer();
+        poll.start();
         void load();
       }
     };
@@ -204,7 +211,9 @@ export default function Tray({ resolveApiBase = resolveTrayApiBase }: TrayProps 
     window.addEventListener('focus', focus);
     window.addEventListener('opencodex:tray-visibility', nativeVisibility);
     return () => {
-      disposed = true; controller?.abort(); stopTimer();
+      disposed = true;
+      controller?.abort();
+      poll.stop();
       document.removeEventListener('visibilitychange', syncVisibility);
       window.removeEventListener('blur', blur); window.removeEventListener('focus', focus);
       window.removeEventListener('opencodex:tray-visibility', nativeVisibility);
