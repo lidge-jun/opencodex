@@ -111,6 +111,13 @@ it does not prevent another worker from consulting the primary model.
   as a retry after the edit. The initial and failed-repair stages have separate dedup claims.
   Only clients with a stable conversation identity receive automatic adaptive consultations.
 
+### Advisor with Code Mode
+
+Call the Advisor tool directly, not through Code Mode's `exec`. After two attempts
+to look up Advisor inside Code Mode, the proxy stops repeating the routing reminder
+until the next user message. This does not withdraw the Advisor tool or change the
+consultation budget.
+
 ### Adaptive budget and evidence
 
 ```sh

@@ -69,6 +69,16 @@ only after already recognized model fields. The normal config projection
 continues to honor lower limits. Covered by
 `tests/codex-integration/catalog-opencode-go-model-input.test.ts`.
 
+OpenCode Go also retains `opencode-go/deepseek-v4-pro`: `src/codex/catalog/parsing.ts`
+does not exclude it while unverified third-party V4 Pro gateway slugs remain in
+`ROUTED_MODEL_COMPATIBILITY_EXCLUSIONS`. `src/providers/registry/entries-core.ts`
+carries its published 1,000,000-token window, text-only modality (`noVisionModels`),
+`high`/`max` effort ladder (clamping `low`/`medium`/`xhigh` to `high`), reasoning
+summaries, `reasoning_content` replay, and `json_schema` downgrade (`opencode-zen`
+stays untouched). Evidence: [OpenCode Go docs](https://opencode.ai/docs/console/go.md)
+and live `GET https://opencode.ai/inference/go/v1/models`, checked 2026-12-14.
+Covered by `tests/providers/opencode-go-deepseek-v4-pro.test.ts`.
+
 ## Published context ladders
 
 A lane may publish a selectable window ladder instead of one number. The Grok CLI subscription

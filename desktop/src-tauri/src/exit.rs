@@ -686,7 +686,13 @@ async fn confirm(proxy: &ProxyClient, child_pid: u32, watch: &sidecar::SidecarWa
 }
 
 fn hide_windows(app: &AppHandle) {
+    // Route the tray popup through `popup::hide` so its own visibility bridge and WebView2
+    // controller suspension run instead of bypassing `popup::set_visibility` (#9596).
+    crate::popup::hide(app);
     for window in app.webview_windows().values() {
+        if window.label() == "usage-popup" {
+            continue;
+        }
         window::hide(window);
     }
 }

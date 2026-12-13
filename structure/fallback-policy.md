@@ -244,3 +244,14 @@ counts a sticky success and clears any matching reprobe cooldown only on success
 ## Concurrent request limit 403/429 classification
 
 `src/routing/concurrent-limit.ts` (`isConcurrentRequestLimit`) distinguishes transient in-flight concurrency caps returned as HTTP 403 or 429 (such as Kimi Code's 403 `access_terminated_error` "concurrent request limit") from authorization refusals and quota/billing exhaustion. URLs are stripped before matching, and billing/credit words, explicit reset dates, and longer plan windows (daily/weekly/monthly/billing-cycle) stay non-transient whenever present within the bounded inspected refusal text (the 4 KiB prefix on key-pool rotation). `fallbackTriggerForStatus` in `src/routing/fallback-policy.ts` classifies matching 403 bodies as `rate_limited` (wired through `src/server/responses/policy-fallback.ts` and `src/server/responses/core-combo.ts`), and `src/providers/key-failover.ts` uses the short transient `CONCURRENT_LIMIT_COOLDOWN_MS` (5 s) without marking keys quota-spent across `adapter-dispatch.ts`, `passthrough-key-rotation.ts`, `chat-native.ts`, and `messages-native.ts`. Coverage: `tests/routing/concurrent-limit-classification.test.ts`, `tests/server/concurrent-limit-dispatch.test.ts`.
+
+## Codex pool health aggregation
+
+`codexPoolHealthEvidence` in `src/routing/health.ts` projects live Codex pool account state for an
+`openai` routing-policy candidate when `getEffectiveActiveCodexAccountId` returns no effective
+active account (including any runtime active cursor; when an effective active account is present,
+its cooldown or soft-avoid state is returned directly). When aggregating across live accounts, the
+pool is hard-cooled only when every live account is in cooldown, and degrades to `softAvoidUntilMs`
+only when every distinct live account is unavailable (in cooldown or soft-avoided) with at least one
+soft-avoided account; an account holding both a live cooldown and a live soft-avoid counts once so
+healthy peers keep the pool unpenalized. Coverage: `tests/server/health-scoring.test.ts`.
