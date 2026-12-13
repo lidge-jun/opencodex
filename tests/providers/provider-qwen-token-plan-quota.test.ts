@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { saveConfig } from "../../src/config";
 import { QWEN_CLOUD_PAYG_BASE_URL, QWEN_CLOUD_TOKEN_PLAN_BASE_URL } from "../../src/providers/base-url-choices";
 import { clearProviderQuotaCache, fetchProviderApiKeyQuotas, fetchProviderQuotaReports } from "../../src/providers/quota";
@@ -11,7 +11,7 @@ import {
   qwenTokenPlanQuotaCli,
   shareQwenCliRuns,
 } from "../../src/providers/quota/qwen-token-plan";
-import { QWENCLOUD_BIN_ENV, resolveQwenCli, scopedQwenCliEnv, type QwenCli } from "../../src/providers/quota/qwen-cli";
+import { advanceQwenAccountEpoch, QWENCLOUD_BIN_ENV, resolveQwenCli, scopedQwenCliEnv, type QwenCli } from "../../src/providers/quota/qwen-cli";
 import { AUTHORITATIVE_EMPTY_QUOTA, TERMINAL_QUOTA_FAILURE } from "../../src/providers/quota/report-cache";
 import { isDisplayOnlyQuota } from "../../src/providers/quota-types";
 import { startServer } from "../../src/server";
@@ -131,6 +131,22 @@ describe("Qwen Token Plan concurrent refreshes", () => {
     await run(cli);
     expect(runs).toBe(2);
   });
+
+  test("drops a run that finishes after the CLI account changes", async () => {
+    const gate = Promise.withResolvers<void>();
+    const run = shareQwenCliRuns(async () => {
+      await gate.promise;
+      return { exitCode: 0, stdout: "{\"ok\":true}" };
+    });
+    const first = run(cli);
+    advanceQwenAccountEpoch();
+    gate.resolve();
+    expect(await first).toBeNull();
+    let runs = 0;
+    const next = shareQwenCliRuns(async () => { runs += 1; return { exitCode: 0, stdout: "" }; });
+    expect(await next(cli)).toEqual({ exitCode: 0, stdout: "" });
+    expect(runs).toBe(1);
+  });
 });
 
 describe("Qwen Token Plan eligibility", () => {
@@ -148,7 +164,7 @@ describe("Qwen Token Plan eligibility", () => {
   });
 
   test("applies only to the Token Plan destination of a key provider", () => {
-    process.env[QWENCLOUD_BIN_ENV] = "/bin/sh";
+    process.env[QWENCLOUD_BIN_ENV] = process.execPath;
     expect(qwenTokenPlanQuotaCli(provider())).toBeDefined();
     expect(qwenTokenPlanQuotaCli(provider({ baseUrl: `${QWEN_CLOUD_TOKEN_PLAN_BASE_URL}/` }))).toBeDefined();
     expect(qwenTokenPlanQuotaCli(provider({ baseUrl: QWEN_CLOUD_PAYG_BASE_URL }))).toBeUndefined();
@@ -168,6 +184,8 @@ describe("Qwen Token Plan eligibility", () => {
     expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/a" });
     const onPath: QwenCli = { argv: ["/opt/node/bin/qwencloud"], source: "path" };
     expect(scopedQwenCliEnv({ PATH: "/usr/bin" }, onPath).PATH?.split(delimiter)).toEqual(["/opt/node/bin", "/usr/bin"]);
+    expect(scopedQwenCliEnv({ PATH: "/usr/bin", QWENCLOUD_CONFIG_DIR: "qwen-auth" }, onPath, "/srv/ocx").QWENCLOUD_CONFIG_DIR)
+      .toBe(resolve("/srv/ocx", "qwen-auth"));
     const managed = scopedQwenCliEnv({ PATH: "/usr/bin" }, { argv: [process.execPath, "entry.js"], source: "managed" });
     expect(managed).toMatchObject({ PATH: "/usr/bin", BUN_BE_BUN: "1", QWENCLOUD_CONFIG_DIR: join(home, "tools", "qwencloud", "auth") });
   });

@@ -224,7 +224,9 @@ function useAccountSelectionEvents(
   return useCallback(() => recoverRef.current(), []);
 }
 
-export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase: string; targetKey?: string; targetLabel?: string }) {
+export default function Providers({ apiBase, targetKey, targetLabel, readOnly = false }: {
+  apiBase: string; targetKey?: string; targetLabel?: string; readOnly?: boolean;
+}) {
   const t = useT();
   const draftTargetKey = targetKey ?? apiBase;
   const draftTargetLabel = targetLabel ?? providerDraftTargetLabel(draftTargetKey);
@@ -698,6 +700,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
           return (
           <ProviderDetails
             key={item.name}
+            readOnly={readOnly}
             item={item}
             preset={matchingWorkspacePreset(item, presetResource.data ?? [])}
             usageTotals={data.usageTotals}

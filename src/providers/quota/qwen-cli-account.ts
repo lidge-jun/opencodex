@@ -7,13 +7,15 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { registerOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
+import { didRunOptionalShutdownHooks, registerOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 import lock from "./qwen-cli-lock.json";
 import {
   killQwenCli,
   managedQwenCliEntry,
   managedQwenCliRoot,
   parseQwenCliJson,
+  advanceQwenAccountEpoch,
+  invalidQwenCliOverride,
   resolveQwenCli,
   runQwenCli,
   scopedQwenCliEnv,
@@ -27,7 +29,7 @@ const COMMAND_TIMEOUT_MS = 20_000;
 const DEFAULT_LOGIN_SECONDS = 300;
 const INSTALL_ENV_NAMES = ["BUN_CONFIG_REGISTRY", "NPM_CONFIG_REGISTRY", "npm_config_registry", "BUN_INSTALL_CACHE_DIR"];
 
-export type QwenCliError = "install_failed" | "login_start_failed" | "login_failed" | "logout_failed";
+export type QwenCliError = "install_failed" | "override_invalid" | "login_start_failed" | "login_failed" | "logout_failed";
 
 export type QwenCliStatus = {
   installed: boolean;
@@ -117,6 +119,10 @@ async function install(run: QwenCliInstaller): Promise<void> {
  * when a CLI already resolves, so a working copy is never replaced under a running sign-in.
  */
 export function installQwenCli(run: QwenCliInstaller = bunInstall): Promise<void> {
+  if (invalidQwenCliOverride()) {
+    lastError = "override_invalid";
+    return Promise.resolve();
+  }
   if (installing) return installing;
   if (resolveQwenCli()) return Promise.resolve();
   lastError = undefined;
@@ -176,7 +182,9 @@ function awaitApproval(cli: QwenCli, url: string, seconds: number): void {
   // Read and dropped, so a chatty poll can neither block the CLI on a full pipe nor pile up here.
   void (async () => { for await (const _ of child.stdout) { /* discard */ } })().catch(() => undefined);
   void child.exited.then(code => {
-    if (!cancelled && code !== 0) lastError = "login_failed";
+    if (cancelled) return;
+    if (code === 0) advanceQwenAccountEpoch();
+    else lastError = "login_failed";
   }).finally(() => {
     clearTimeout(timer);
     dispose();
@@ -185,6 +193,10 @@ function awaitApproval(cli: QwenCli, url: string, seconds: number): void {
 }
 
 async function startLogin(requested: number): Promise<void> {
+  // Register before `--init-only`. A hook added after init returns is not applied to a sweep
+  // that already ran, and that sweep would otherwise still launch `--complete`.
+  stopOnShutdown();
+  if (didRunOptionalShutdownHooks() || requested !== generation) return;
   const cli = resolveQwenCli();
   if (!cli) { lastError = "login_start_failed"; return; }
   const result = await runQwenCli(cli, ["auth", "login", "--init-only", "--format", "json"], COMMAND_TIMEOUT_MS)
@@ -193,7 +205,7 @@ async function startLogin(requested: number): Promise<void> {
   const events = Array.isArray(body?.events) ? body.events as Array<Record<string, unknown> | null> : [];
   const code = events.find(event => event?.event === "device_code");
   const url = qwenVerificationUrl(code?.verification_url);
-  if (requested !== generation) return;
+  if (requested !== generation || didRunOptionalShutdownHooks()) return;
   if (url) {
     const seconds = typeof code?.expires_in === "number" && code.expires_in > 0 ? Math.ceil(code.expires_in) : DEFAULT_LOGIN_SECONDS;
     awaitApproval(cli, url, Math.min(seconds, 900));
@@ -227,4 +239,5 @@ export async function logoutQwenCli(): Promise<void> {
   if (!cli) return;
   const result = await runQwenCli(cli, ["auth", "logout", "--format", "json"], COMMAND_TIMEOUT_MS).catch(() => null);
   if (result?.exitCode !== 0) lastError = "logout_failed";
+  else advanceQwenAccountEpoch();
 }

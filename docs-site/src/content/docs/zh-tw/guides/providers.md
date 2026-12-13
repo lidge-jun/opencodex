@@ -611,11 +611,9 @@ opencodex 會以明確的錯誤拒絕結構化輸出請求（`text.format`），
 2. **登入 Qwen Cloud** 會顯示連結，在該頁面核准存取後，面板會自動更新。
 3. 供應商上隨即顯示目前的週或月區間。**登出** 會移除 CLI 的登入資訊。
 
-若代理的 `PATH` 中已有此 CLI 則優先使用；也可用 `OPENCODEX_QWENCLOUD_BIN` 指定絕對路徑。
-額度以 `qwencloud subscription tokenplan status` 讀取，OpenCodex 不會把供應商金鑰交給它，也不讀取其儲存的登入資訊。
+若代理的 `PATH` 中已有此 CLI，則使用它而不是儀表板安裝的複本。若設定了 `OPENCODEX_QWENCLOUD_BIN`，則它優先於兩者，且必須是可執行檔的絕對路徑。路徑缺失或無法執行時，不會改走 `PATH` 或儀表板安裝；請更正或取消該設定。額度以 `qwencloud subscription tokenplan status` 讀取，OpenCodex 不會把供應商金鑰交給它，也不讀取其儲存的登入資訊。
 
-數字屬於登入的帳戶，OpenCodex 無法與 API 金鑰核對，請使用擁有該金鑰的帳戶登入。額度僅供顯示，不影響路由。
-在 Docker 中請將 OpenCodex 主目錄放在磁碟區上，以便重建後保留安裝與登入。
+數字屬於登入的帳戶，OpenCodex 無法與 API 金鑰核對，請使用擁有該金鑰的帳戶登入。額度僅供顯示，不影響路由。在 Docker 中，儀表板安裝把 CLI 與登入資訊放在 OpenCodex 主目錄，請將該目錄放在磁碟區上。來自 `PATH` 或 `OPENCODEX_QWENCLOUD_BIN` 的 CLI 把登入資訊放在自己的憑證目錄。`QWENCLOUD_KEYRING=no` 時，CLI 1.9.0 使用 `$HOME/.qwencloud`，OpenCodex 的磁碟區並不包含它。也要持久化該目錄，否則重建容器會失去登入。
 
 ## 4. 本機供應商
 

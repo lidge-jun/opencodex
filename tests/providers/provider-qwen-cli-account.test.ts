@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { saveConfig } from "../../src/config";
+import { resetOptionalShutdownHooksForTests, runOptionalShutdownHooks } from "../../src/lib/optional-shutdown-hooks";
 import { managedQwenCliEntry, QWENCLOUD_BIN_ENV } from "../../src/providers/quota/qwen-cli";
 import {
   cancelQwenCliLogin,
@@ -33,6 +34,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cancelQwenCliLogin();
+  resetOptionalShutdownHooksForTests();
   if (previousBin === undefined) delete process.env[QWENCLOUD_BIN_ENV];
   else process.env[QWENCLOUD_BIN_ENV] = previousBin;
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -86,18 +88,24 @@ describe("Qwen CLI verification link", () => {
 
 describe("Qwen CLI managed install", () => {
   test("installs from the pinned lockfile and only then counts as installed", async () => {
+    const savedPath = process.env.PATH;
+    process.env.PATH = home;
     delete process.env[QWENCLOUD_BIN_ENV];
-    await installQwenCli(async cwd => {
-      expect(readFileSync(join(cwd, "bun.lock"), "utf8")).toBe(lock.lockfile);
-      expect(JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).dependencies)
-        .toEqual({ "@qwencloud/qwencloud-cli": lock.version });
-      const entry = managedQwenCliEntry(cwd);
-      mkdirSync(dirname(entry), { recursive: true });
-      writeFileSync(entry, "console.log(JSON.stringify({ authenticated: false }))");
-      return true;
-    });
-    expect(existsSync(managedQwenCliEntry())).toBe(true);
-    expect(await getQwenCliStatus()).not.toHaveProperty("error");
+    try {
+      await installQwenCli(async cwd => {
+        expect(readFileSync(join(cwd, "bun.lock"), "utf8")).toBe(lock.lockfile);
+        expect(JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).dependencies)
+          .toEqual({ "@qwencloud/qwencloud-cli": lock.version });
+        const entry = managedQwenCliEntry(cwd);
+        mkdirSync(dirname(entry), { recursive: true });
+        writeFileSync(entry, "console.log(JSON.stringify({ authenticated: false }))");
+        return true;
+      });
+      expect(existsSync(managedQwenCliEntry())).toBe(true);
+      expect(await getQwenCliStatus()).not.toHaveProperty("error");
+    } finally {
+      process.env.PATH = savedPath;
+    }
   });
 
   test.skipIf(process.platform === "win32")("never replaces a CLI that already resolves", async () => {
@@ -108,10 +116,25 @@ describe("Qwen CLI managed install", () => {
   });
 
   test("a failed download leaves nothing behind", async () => {
+    const savedPath = process.env.PATH;
+    process.env.PATH = home;
     delete process.env[QWENCLOUD_BIN_ENV];
-    await installQwenCli(async () => false);
+    try {
+      await installQwenCli(async () => false);
+      expect(existsSync(managedQwenCliEntry())).toBe(false);
+      expect((await getQwenCliStatus()).error).toBe("install_failed");
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  });
+
+  test("an unusable override is reported and not replaced by a download", async () => {
+    process.env[QWENCLOUD_BIN_ENV] = join(home, "missing");
+    let ran = false;
+    await installQwenCli(async () => { ran = true; return true; });
+    expect(ran).toBe(false);
+    expect((await getQwenCliStatus()).error).toBe("override_invalid");
     expect(existsSync(managedQwenCliEntry())).toBe(false);
-    expect((await getQwenCliStatus()).error).toBe("install_failed");
   });
 });
 
@@ -136,6 +159,26 @@ describe.skipIf(process.platform === "win32")("Qwen CLI sign-in", () => {
     await Bun.sleep(50);
     expect(await getQwenCliStatus()).not.toHaveProperty("pending");
     expect(await getQwenCliStatus()).not.toHaveProperty("error");
+  });
+
+  test("a shutdown during the first sign-in does not start approval", async () => {
+    const bin = join(home, "qwencloud");
+    writeFileSync(bin, `#!/bin/sh
+case "$1 $2 $3" in
+  "auth login --init-only")
+    : > '${home}/started'
+    while [ ! -f '${home}/go' ]; do sleep 0.05; done
+    echo '{"events":[{"event":"device_code","verification_url":"${LINK}","expires_in":300}]}' ;;
+  *) exit 1 ;;
+esac
+`);
+    chmodSync(bin, 0o755);
+    const pending = loginQwenCli();
+    await until(async () => existsSync(join(home, "started")));
+    await runOptionalShutdownHooks();
+    writeFileSync(join(home, "go"), "");
+    await pending;
+    expect(await getQwenCliStatus()).not.toHaveProperty("pending");
   });
 
   test("a sign-out while the link is still being fetched wins", async () => {

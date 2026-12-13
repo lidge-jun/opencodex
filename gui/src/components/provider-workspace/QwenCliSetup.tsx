@@ -12,10 +12,31 @@ type CliStatus = {
   starting: boolean;
   signedIn: boolean | null;
   pending?: { url: string; expiresAt: number };
-  error?: "install_failed" | "login_start_failed" | "login_failed" | "logout_failed";
+  error?: "install_failed" | "override_invalid" | "login_start_failed" | "login_failed" | "logout_failed";
 };
 
-export default function QwenCliSetup({ apiBase, targetKey, onRefreshQuota }: {
+function QwenCliChildNote() {
+  const t = useT();
+  return (
+    <section className="pwi-section pwi-auth-section pwi-qwen-cli" aria-label={t("qwenCli.title")}>
+      <h3 className="pwi-section-title">{t("qwenCli.title")}</h3>
+      <p>{t("qwenCli.child")}</p>
+    </section>
+  );
+}
+
+export default function QwenCliSetup({ apiBase, targetKey, onRefreshQuota, readOnly = false }: {
+  apiBase: string;
+  targetKey?: string;
+  onRefreshQuota?: () => Promise<boolean>;
+  /** Remote Link child: the relay cannot install or sign in, so say so instead of calling the route. */
+  readOnly?: boolean;
+}) {
+  if (readOnly) return <QwenCliChildNote />;
+  return <QwenCliSetupPanel apiBase={apiBase} targetKey={targetKey} onRefreshQuota={onRefreshQuota} />;
+}
+
+function QwenCliSetupPanel({ apiBase, targetKey, onRefreshQuota }: {
   apiBase: string;
   targetKey?: string;
   onRefreshQuota?: () => Promise<boolean>;
@@ -41,9 +62,15 @@ export default function QwenCliSetup({ apiBase, targetKey, onRefreshQuota }: {
   const previous = useRef<boolean | null>(null);
   useEffect(() => {
     if (signedIn === null) return;
-    if (previous.current !== null && previous.current !== signedIn) void onRefreshQuota?.();
+    const prior = previous.current;
     previous.current = signedIn;
+    // Remounting on the Accounts tab loses the false→true edge. A first signed-in reading still
+    // needs a quota refresh, including when approval finished on another tab.
+    if (prior === null ? signedIn === true : prior !== signedIn) void onRefreshQuota?.();
   }, [signedIn, onRefreshQuota]);
+  useEffect(() => {
+    if (lastAttemptOk) setRequestFailed(false);
+  }, [data, lastAttemptOk]);
 
   async function act(action: "install" | "login" | "cancel" | "logout") {
     if (busy || !isApiTargetCaptureCurrent(capture)) return;
@@ -67,7 +94,7 @@ export default function QwenCliSetup({ apiBase, targetKey, onRefreshQuota }: {
     <section className="pwi-section pwi-auth-section pwi-qwen-cli" aria-label={t("qwenCli.title")}>
       <div className="pwi-auth-head">
         <h3 className="pwi-section-title">{t("qwenCli.title")}</h3>
-        <button type="button" className="btn btn-ghost" onClick={() => refresh()}>{t("startup.refresh")}</button>
+        <button type="button" className="btn btn-ghost" onClick={() => { void refresh(); }}>{t("startup.refresh")}</button>
       </div>
       <p className="pwi-auth-wait-copy">{t("qwenCli.hint")}</p>
       {loading ? <p role="status">{t("common.loading")}</p>

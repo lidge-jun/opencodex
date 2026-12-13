@@ -712,13 +712,18 @@ ne le renvoie qu'à un compte connecté. Dans le tableau de bord, ouvrez le four
 3. La fenêtre hebdomadaire ou mensuelle en cours apparaît sur le fournisseur. **Se déconnecter** supprime la
    connexion de la CLI.
 
-Une CLI présente dans le `PATH` du proxy est utilisée en priorité, et `OPENCODEX_QWENCLOUD_BIN` peut désigner un
-binaire précis (chemin absolu). Le quota est lu avec `qwencloud subscription tokenplan status` ; la clé du
-fournisseur n'est pas transmise et la connexion enregistrée n'est pas lue.
+Une CLI présente dans le `PATH` du proxy remplace l'installation du tableau de bord. `OPENCODEX_QWENCLOUD_BIN`,
+s'il est défini, passe avant les deux : ce doit être un chemin absolu vers un binaire exécutable. Une valeur
+absente ou non exécutable ne retombe ni sur le `PATH` ni sur l'installation du tableau de bord ; corrigez-la ou
+retirez-la. Le quota est lu avec `qwencloud subscription tokenplan status` ; la clé du fournisseur n'est pas
+transmise et la connexion enregistrée n'est pas lue.
 
 Les chiffres sont ceux du compte connecté, sans comparaison possible avec la clé API : utilisez le compte
-propriétaire de la clé. Ils sont purement informatifs et n'influencent pas le routage. Sous Docker, placez le
-dossier OpenCodex sur un volume.
+propriétaire de la clé. Ils sont purement informatifs et n'influencent pas le routage. Sous Docker, l'installation
+du tableau de bord garde la CLI et la connexion dans le dossier OpenCodex : placez-le sur un volume. Une CLI prise
+dans le `PATH` ou via `OPENCODEX_QWENCLOUD_BIN` range sa connexion dans son propre répertoire. Avec
+`QWENCLOUD_KEYRING=no`, la CLI 1.9.0 utilise `$HOME/.qwencloud`, hors de ce volume. Persistez aussi ce répertoire,
+sinon recréer le conteneur perd la connexion.
 
 ## 4. Fournisseurs locaux
 

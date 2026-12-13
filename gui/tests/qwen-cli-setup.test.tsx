@@ -43,22 +43,38 @@ afterEach(async () => {
 type Status = Record<string, unknown>;
 
 /** Renders the panel against a server that moves to `after[action]` when an action is posted. */
-async function mount(initial: Status, after: Record<string, Status> = {}) {
+async function mount(initial: Status, after: Record<string, Status> = {}, options: {
+  readOnly?: boolean;
+  onRefreshQuota?: () => Promise<boolean>;
+  /** GET bodies after the first. A rejected POST leaves the previous body in place. */
+  poll?: Status[];
+  failPost?: boolean;
+} = {}) {
   const posted: string[] = [];
+  const polls = [...(options.poll ?? [])];
   let status = initial;
+  let served = false;
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "POST") {
       const { action } = JSON.parse(String(init.body)) as { action: string };
       posted.push(action);
+      if (options.failPost) return new Response("no", { status: 500 });
       status = after[action] ?? status;
-    }
+    } else if (served && polls.length > 0) status = polls.shift()!;
+    served = true;
     return new Response(JSON.stringify(status), { headers: { "content-type": "application/json" } });
   }) as typeof fetch;
   const { createRoot } = await import("react-dom/client");
+  if (root) {
+    const current = root;
+    await act(async () => { current.unmount(); });
+    root = null;
+  }
   mounts += 1;
   await act(async () => {
     root = createRoot(container);
-    root.render(<LanguageProvider><QwenCliSetup apiBase={`http://proxy-${mounts}.test`} /></LanguageProvider>);
+    root.render(<LanguageProvider><QwenCliSetup apiBase={`http://proxy-${mounts}.test`} readOnly={options.readOnly === true}
+      {...(options.onRefreshQuota ? { onRefreshQuota: options.onRefreshQuota } : {})} /></LanguageProvider>);
   });
   await act(async () => { await Bun.sleep(10); });
   return posted;
@@ -100,6 +116,45 @@ test("a signed-in CLI offers sign-out and failures are shown", async () => {
   await click("Sign out");
   expect(container.querySelector("[role=alert]")?.textContent).toBe("Sign-out failed.");
   expect(posted).toEqual(["logout"]);
+});
+
+test("polls from installing to signed out without another click", async () => {
+  await mount(absent, { install: { ...absent, installing: true } }, { poll: [{ ...absent, installing: true }, signedOut] });
+  await click("Install CLI");
+  expect(container.textContent).toContain("Installing");
+  const deadline = Date.now() + 4_000;
+  while (!container.textContent?.includes("Sign in to Qwen Cloud")) {
+    if (Date.now() > deadline) throw new Error("install poll did not finish");
+    await act(async () => { await Bun.sleep(50); });
+  }
+  expect(button("Sign in to Qwen Cloud")).toBeDefined();
+});
+
+test("a lost login response is cleared once refresh reads the link", async () => {
+  await mount(signedOut, {}, { failPost: true, poll: [{ ...signedOut, pending: { url, expiresAt: Date.now() + 300_000 } }] });
+  await click("Sign in to Qwen Cloud");
+  expect(container.textContent).toContain("Network error");
+  await click("Refresh");
+  await act(async () => { await Bun.sleep(10); });
+  expect(container.textContent).not.toContain("Network error");
+  expect(container.querySelector(`a[href="${url}"]`)).not.toBeNull();
+});
+
+test("refreshes quota when a remount is already signed in and when sign-in completes", async () => {
+  let refreshes = 0;
+  const onRefreshQuota = async () => { refreshes += 1; return true; };
+  await mount({ ...signedOut, signedIn: true }, {}, { onRefreshQuota });
+  expect(refreshes).toBe(1);
+  await mount(signedOut, { login: { ...signedOut, signedIn: true } }, { onRefreshQuota });
+  expect(refreshes).toBe(1);
+  await click("Sign in to Qwen Cloud");
+  expect(refreshes).toBe(2);
+});
+
+test("a Remote Link child explains that setup belongs on the Home", async () => {
+  await mount(absent, {}, { readOnly: true });
+  expect(container.textContent).toContain("Remote Link child");
+  expect(container.querySelector("button")).toBeNull();
 });
 
 test("appears only for the Token Plan destination of a key provider", () => {

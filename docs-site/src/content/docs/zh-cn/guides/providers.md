@@ -587,11 +587,9 @@ opencodex 会以明确的错误拒绝结构化输出请求（`text.format`），
 2. **登录 Qwen Cloud** 会显示一个链接，在该页面批准访问后，面板自动更新。
 3. 提供商上随即显示当前的周或月窗口。**退出登录** 会删除 CLI 的登录信息。
 
-如果代理的 `PATH` 中已有该 CLI，则优先使用；也可用 `OPENCODEX_QWENCLOUD_BIN` 指定绝对路径。
-额度通过 `qwencloud subscription tokenplan status` 读取，OpenCodex 不会把提供商密钥交给它，也不读取其保存的登录信息。
+如果代理的 `PATH` 中已有该 CLI，则使用它而不是仪表盘安装的副本。若设置了 `OPENCODEX_QWENCLOUD_BIN`，则它优先于两者，且必须是可执行文件的绝对路径。路径缺失或不可执行时，不会回退到 `PATH` 或仪表盘安装；请改正或取消该设置。额度通过 `qwencloud subscription tokenplan status` 读取，OpenCodex 不会把提供商密钥交给它，也不读取其保存的登录信息。
 
-数字属于登录的账号，OpenCodex 无法与 API 密钥核对，请使用拥有该密钥的账号登录。额度仅作展示，不影响路由。
-在 Docker 中请将 OpenCodex 主目录放在卷上，以便重建后保留安装与登录。
+数字属于登录的账号，OpenCodex 无法与 API 密钥核对，请使用拥有该密钥的账号登录。额度仅作展示，不影响路由。在 Docker 中，仪表盘安装把 CLI 和登录信息放在 OpenCodex 主目录，请将该目录放在卷上。来自 `PATH` 或 `OPENCODEX_QWENCLOUD_BIN` 的 CLI 把登录信息放在自己的凭据目录。`QWENCLOUD_KEYRING=no` 时，CLI 1.9.0 使用 `$HOME/.qwencloud`，OpenCodex 的卷并不包含它。也要持久化该目录，否则重建容器会丢掉登录。
 
 ## 4. 本地提供商
 

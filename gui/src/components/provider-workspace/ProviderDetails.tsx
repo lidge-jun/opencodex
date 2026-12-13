@@ -83,6 +83,7 @@ export default function ProviderDetails({
   onSetDisabled,
   onSetDefault,
   onRefreshQuota,
+  readOnly = false,
 }: {
   item: WorkspaceItem;
   preset?: CatalogPreset;
@@ -141,6 +142,8 @@ export default function ProviderDetails({
   onSetDefault?: (name: string) => void;
   /** Force a fresh quota read for this provider; resolves with whether it succeeded. */
   onRefreshQuota?: () => Promise<boolean>;
+  /** Remote Link child: CLI setup has to run on the Home. */
+  readOnly?: boolean;
 }) {
   const t = useT();
   // A shared-login row (Kimi (Responses)) signs in through its owner: its busy state is the owner's.
@@ -509,7 +512,7 @@ export default function ProviderDetails({
         )}
         {tab === "accounts" && usesQwenCli(item) && (
           <QwenCliSetup key={JSON.stringify(["qwen-cli", targetKey, apiBase])} apiBase={apiBase} targetKey={targetKey}
-            {...(onRefreshQuota ? { onRefreshQuota } : {})} />
+            readOnly={readOnly} {...(onRefreshQuota ? { onRefreshQuota } : {})} />
         )}
         {tab === "settings" && (
           <ProviderSettings

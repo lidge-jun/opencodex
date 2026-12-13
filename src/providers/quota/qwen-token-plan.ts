@@ -21,7 +21,7 @@ import {
   TERMINAL_QUOTA_FAILURE,
   type ProviderQuotaProbeResult,
 } from "./report-cache";
-import { parseQwenCliJson, resolveQwenCli, runQwenCli, type QwenCli, type QwenCliResult } from "./qwen-cli";
+import { parseQwenCliJson, qwenAccountEpoch, resolveQwenCli, runQwenCli, type QwenCli, type QwenCliResult } from "./qwen-cli";
 
 const STATUS_ARGS = ["subscription", "tokenplan", "status", "--edition", "individual", "--format", "json"];
 /**
@@ -40,10 +40,14 @@ const running = new Map<string, ReturnType<QwenStatusRunner>>();
 /** Forced refreshes skip the report cache, so concurrent ones share the run already in progress. */
 export function shareQwenCliRuns(run: QwenStatusRunner): QwenStatusRunner {
   return cli => {
-    const key = cli.argv.join("\0");
+    const epoch = qwenAccountEpoch();
+    const key = `${epoch}\0${cli.argv.join("\0")}`;
     const pending = running.get(key);
     if (pending) return pending;
-    const next = run(cli).finally(() => running.delete(key));
+    let next!: Promise<QwenCliResult | null>;
+    next = run(cli).then(result => qwenAccountEpoch() === epoch ? result : null).finally(() => {
+      if (running.get(key) === next) running.delete(key);
+    });
     running.set(key, next);
     return next;
   };

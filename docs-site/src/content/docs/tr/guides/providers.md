@@ -764,11 +764,9 @@ bölümünü kullanın:
 2. **Qwen Cloud'da oturum aç** bir bağlantı gösterir. Erişimi onaylayın; bölüm kendiliğinden güncellenir.
 3. Geçerli haftalık veya aylık pencere sağlayıcıda görünür. **Oturumu kapat**, CLI oturumunu siler.
 
-Proxy'nin `PATH` değişkeninde CLI varsa o kullanılır; `OPENCODEX_QWENCLOUD_BIN` ile mutlak yol belirtilebilir. Kota
-`qwencloud subscription tokenplan status` ile okunur; sağlayıcı anahtarı verilmez ve saklanan oturum okunmaz.
+Proxy'nin `PATH` değişkeninde CLI varsa pano kurulumu yerine o kullanılır. `OPENCODEX_QWENCLOUD_BIN` ayarlıysa ikisinden de önce gelir ve çalıştırılabilir bir programın mutlak yolu olmalıdır. Eksik veya çalışmayan bir değer `PATH`'e veya pano kurulumuna düşmez; düzeltin veya kaldırın. Kota `qwencloud subscription tokenplan status` ile okunur; sağlayıcı anahtarı verilmez ve saklanan oturum okunmaz.
 
-Rakamlar oturum açılan hesaba aittir ve API anahtarıyla eşleştirilemez; anahtarın sahibi olan hesabı kullanın.
-Yalnızca görüntülenir, yönlendirmeyi etkilemez. Docker'da OpenCodex klasörünü bir birimde tutun.
+Rakamlar oturum açılan hesaba aittir ve API anahtarıyla eşleştirilemez; anahtarın sahibi olan hesabı kullanın. Yalnızca görüntülenir, yönlendirmeyi etkilemez. Docker'da pano kurulumu CLI'yi ve oturumu OpenCodex klasöründe tutar; bu klasörü bir birime koyun. `PATH` veya `OPENCODEX_QWENCLOUD_BIN` ile seçilen CLI oturumu kendi kimlik dizininde saklar. `QWENCLOUD_KEYRING=no` iken CLI 1.9.0 `$HOME/.qwencloud` kullanır ve OpenCodex birimi bunu kapsamaz. O dizini de kalıcı yapın; yoksa kapsayıcıyı yeniden oluşturmak oturumu siler.
 
 ## 4. Yerel sağlayıcılar
 

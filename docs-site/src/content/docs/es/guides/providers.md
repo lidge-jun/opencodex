@@ -510,13 +510,16 @@ solo la devuelve a una cuenta con sesión iniciada. En el panel, abre el proveed
 2. **Iniciar sesión en Qwen Cloud** muestra un enlace. Autoriza el acceso; el panel se actualiza solo.
 3. La ventana semanal o mensual actual aparece en el proveedor. **Cerrar sesión** elimina la sesión de la CLI.
 
-Si hay una CLI en el `PATH` del proxy se usa esa, y `OPENCODEX_QWENCLOUD_BIN` permite indicar un binario (ruta
-absoluta). La cuota se lee con `qwencloud subscription tokenplan status`; no se le entrega la clave del proveedor
-ni se lee su sesión guardada.
+Si hay una CLI en el `PATH` del proxy se usa esa. `OPENCODEX_QWENCLOUD_BIN`, si está definido, tiene prioridad:
+debe ser una ruta absoluta a un binario ejecutable. Un valor ausente o no ejecutable no cae a `PATH` ni a la
+instalación del panel; corrígelo o quítalo. La cuota se lee con `qwencloud subscription tokenplan status`; no se
+le entrega la clave del proveedor ni se lee su sesión guardada.
 
 Las cifras son de la cuenta con sesión iniciada y no se pueden cotejar con la clave de API, así que usa la cuenta
-propietaria de la clave. Solo se muestran y no afectan al enrutamiento. En Docker, coloca la carpeta de OpenCodex
-en un volumen.
+propietaria de la clave. Solo se muestran y no afectan al enrutamiento. En Docker, la instalación del panel guarda
+la CLI y la sesión bajo la carpeta de OpenCodex: ponla en un volumen. Una CLI tomada de `PATH` o de
+`OPENCODEX_QWENCLOUD_BIN` guarda la sesión en su propio directorio. Con `QWENCLOUD_KEYRING=no`, la CLI 1.9.0 usa
+`$HOME/.qwencloud`, fuera de ese volumen. Persiste también ese directorio; si no, recrear el contenedor pierde la sesión.
 
 ## 4. Proveedores locales
 

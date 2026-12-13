@@ -994,15 +994,20 @@ returns it only to a signed-in account. Open the `qwen-cloud` provider in the da
 3. The current weekly or monthly window then appears on the provider. **Sign out** removes the CLI's
    sign-in.
 
-A CLI already on the proxy's `PATH` is used instead of the dashboard install, and
-`OPENCODEX_QWENCLOUD_BIN` can point at a specific binary (an absolute path). OpenCodex reads the
-quota with `qwencloud subscription tokenplan status` and does not send it your provider key or read
+A CLI already on the proxy's `PATH` is used instead of the dashboard install.
+`OPENCODEX_QWENCLOUD_BIN`, when set, is used first. It must be an absolute path to a runnable
+binary. A missing or non-runnable value does not fall through to `PATH` or to the dashboard
+install; correct or unset it. OpenCodex reads the quota with
+`qwencloud subscription tokenplan status` and does not send it your provider key or read
 its stored sign-in.
 
 The figures belong to the account you sign in with, which OpenCodex cannot match against your API
 key, so sign in with the account that owns the key. They are shown on the provider only and never
-affect routing. In Docker, keep the OpenCodex home on a volume so the install and sign-in survive a
-rebuild.
+affect routing. In Docker, a dashboard install keeps the CLI and its sign-in under the OpenCodex
+home, so put that directory on a volume. A CLI taken from `PATH` or from `OPENCODEX_QWENCLOUD_BIN`
+stores its sign-in in its own credential directory. With `QWENCLOUD_KEYRING=no`, CLI 1.9.0 uses
+`$HOME/.qwencloud`, which the OpenCodex volume does not cover. Persist that directory too, or
+recreating the container drops the sign-in.
 
 **Z.AI GLM Coding Plan quota.** The `zai`, `glm`, `glm-cn`, and `zhipu-bigmodel-coding`
 presets read `GET /api/monitor/usage/quota/limit` and do not follow redirects. The probe

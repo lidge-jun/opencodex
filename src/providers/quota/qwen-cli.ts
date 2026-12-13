@@ -7,7 +7,7 @@
  */
 import { accessSync, constants, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { killWindowsProcessTreeAsync } from "../../adapters/coding-agent/process-tree";
 import { getConfigDir } from "../../config/paths";
 
@@ -36,6 +36,26 @@ export type QwenCli = {
 
 export type QwenCliResult = { exitCode: number; stdout: string };
 export type QwenCliRunner = (cli: QwenCli, args: readonly string[], timeoutMs: number) => Promise<QwenCliResult | null>;
+
+let accountEpoch = 0;
+
+/** Changes when the CLI account signs in or out, so a status run cannot outlive that account. */
+export function qwenAccountEpoch(): number {
+  return accountEpoch;
+}
+
+export function advanceQwenAccountEpoch(): void {
+  accountEpoch += 1;
+}
+
+/** A set override that is not an absolute runnable path. It must not fall through to another CLI. */
+export function invalidQwenCliOverride(
+  env: NodeJS.ProcessEnv = process.env,
+  runnable: (path: string) => boolean = isRunnable,
+): boolean {
+  const override = env[QWENCLOUD_BIN_ENV]?.trim();
+  return Boolean(override) && !(override !== undefined && isAbsolute(override) && runnable(override));
+}
 
 /** Directory the dashboard install owns. `cli/` holds the package, `auth/` its sign-in. */
 export function managedQwenCliRoot(): string {
@@ -69,17 +89,24 @@ export function resolveQwenCli(
   return existsSync(managedEntry) ? { argv: [process.execPath, managedEntry], source: "managed" } : undefined;
 }
 
-export function scopedQwenCliEnv(env: NodeJS.ProcessEnv = process.env, cli?: QwenCli): Record<string, string> {
+export function scopedQwenCliEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  cli?: QwenCli,
+  cwd = process.cwd(),
+): Record<string, string> {
   const scoped: Record<string, string> = {};
   for (const name of CLI_ENV_NAMES) {
     const value = env[name];
     if (value !== undefined) scoped[name] = value;
   }
+  // The CLI resolves a relative config dir against its cwd. Each spawn uses a fresh temp cwd, so
+  // an inherited relative path would split one sign-in across directories.
+  const inherited = env.QWENCLOUD_CONFIG_DIR?.trim();
+  if (inherited) scoped.QWENCLOUD_CONFIG_DIR = isAbsolute(inherited) ? inherited : resolve(cwd, inherited);
+  else if (cli?.source === "managed") scoped.QWENCLOUD_CONFIG_DIR = join(managedQwenCliRoot(), "auth");
   if (cli?.source === "managed") {
     // A compiled OpenCodex binary runs a script as Bun only with this set.
     scoped.BUN_BE_BUN = "1";
-    // Kept with the install so it survives a container rebuild along with the OpenCodex home.
-    scoped.QWENCLOUD_CONFIG_DIR ??= join(managedQwenCliRoot(), "auth");
   } else if (cli) {
     // The npm shim is `#!/usr/bin/env node`, and a service manager's PATH often lacks the directory
     // that holds both (nvm, volta, Homebrew).
