@@ -111,6 +111,7 @@ import { resolveWireProtocolOverride } from "./adapter-resolve";
 import {
   anthropicUsageToOcx,
   estimateClaudeRequestTokens,
+  normalizeNativeCacheControlScope,
   resolvePassthroughBodyGuard,
   sanitizePassthroughToolCallIds,
   tapAnthropicSseForLog,
@@ -468,12 +469,14 @@ function messageAsSse(message: Rec): string {
 
 /** Reject a body the Messages API cannot carry before anything is sent. */
 async function prepareNativeBody(body: Rec, signal: AbortSignal): Promise<void> {
-  if (!Array.isArray(body.messages)) return;
-  // The adapter normally owns these; this lane bypasses it, so it runs the same steps as the
-  // caller-forward passthrough: tier-normalize and guard images, then repair tool-call ids.
-  await normalizeAnthropicImages(body.messages, { abortSignal: signal });
-  enforceAnthropicImageLimits(body.messages);
-  sanitizePassthroughToolCallIds(body.messages);
+  if (Array.isArray(body.messages)) {
+    // The adapter normally owns these; this lane bypasses it, so it runs the same steps as the
+    // caller-forward passthrough: tier-normalize and guard images, then repair tool-call ids.
+    await normalizeAnthropicImages(body.messages, { abortSignal: signal });
+    enforceAnthropicImageLimits(body.messages);
+    sanitizePassthroughToolCallIds(body.messages);
+  }
+  normalizeNativeCacheControlScope(body);
 }
 
 /**
