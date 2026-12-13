@@ -5,7 +5,7 @@ import { CODEX_CONFIG_PATH, readRootTomlString } from "../codex/paths";
 import { httpStatusFromTerminalError as httpStatusFromClassifiedTerminalError, upstreamErrorMessageFromPayload } from "../lib/errors";
 import type { OcxUsage } from "../types";
 import { incompleteReasonDetail } from "./request-log-failure-detail";
-import { captureUpstreamTerminalDiagnostics, guardedRowCopy } from "./request-log-terminal-status";
+import { captureUpstreamTerminalDiagnostics, guardedRowCopy, type UpstreamErrorPayload } from "./request-log-terminal-status";
 import type { RequestLogContext } from "./request-log";
 
 export function usageFromResponsesPayload(usage: unknown): OcxUsage | undefined {
