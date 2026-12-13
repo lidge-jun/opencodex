@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -165,6 +165,31 @@ describe("API key rotation", () => {
       expect(isDataPlaneAdmissionSecret(oldKey, loadConfig())).toBe(false);
       expect(isDataPlaneAdmissionSecret(newKey, loadConfig())).toBe(true);
       expect((loadConfig().apiKeys ?? [])[0]?.id).toBe(id);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("a failed commit save restores the previous key and pending rotation", async () => {
+    saveConfig(baseConfig());
+    const server = startServer(0);
+    const configModule = await import("../../src/config");
+    try {
+      const created = await keysRequest(server, "POST", { name: "client" });
+      const oldKey = created.json.key as string;
+      const id = created.json.id as string;
+      const started = await managementRequest(server, "/api/keys/rotate", "POST", { id });
+      expect(started.status).toBe(201);
+      const rotationId = started.json.rotationId as string;
+      const spy = spyOn(configModule, "saveConfigPreservingClaudeCode").mockImplementation(() => {
+        throw new Error("disk full");
+      });
+      const committed = await managementRequest(server, "/api/keys/rotate/commit", "POST", { id, rotationId });
+      spy.mockRestore();
+      expect(committed.status).toBe(500);
+      expect(isDataPlaneAdmissionSecret(oldKey, loadConfig())).toBe(true);
+      expect((await managementRequest(server, "/api/keys/rotate/commit", "POST", { id, rotationId })).status).toBe(200);
+      expect(isDataPlaneAdmissionSecret(oldKey, loadConfig())).toBe(false);
     } finally {
       await server.stop(true);
     }

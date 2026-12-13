@@ -1461,7 +1461,12 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if ("error" in result) {
       return jsonResponse({ error: result.error === "not-found" ? "key not found" : "rotation already pending" }, result.error === "not-found" ? 404 : 409, req, config);
     }
-    saveConfigPreservingClaudeCode(config);
+    try {
+      saveConfigPreservingClaudeCode(config);
+    } catch {
+      abortApiKeyRotation(config, result.id, result.rotationId);
+      return jsonResponse({ error: "Could not save settings" }, 500, req, config);
+    }
     reconcileLiveStateStores();
     return jsonResponse(result, 201, req, config);
   }
@@ -1472,12 +1477,30 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       || typeof body.rotationId !== "string" || !body.rotationId) {
       return jsonResponse({ error: "invalid body" }, 400, req, config);
     }
+    const rotating = config.apiKeys?.find(key => key.id === body.id);
+    const previousKey = rotating?.key;
+    const previousPending = rotating?.pendingRotation ? { ...rotating.pendingRotation } : undefined;
     const result = commitApiKeyRotation(config, body.id, body.rotationId);
     if ("error" in result) {
-      if (result.error === "expired") saveConfigPreservingClaudeCode(config);
+      if (result.error === "expired") {
+        try {
+          saveConfigPreservingClaudeCode(config);
+        } catch {
+          if (rotating && previousPending) rotating.pendingRotation = previousPending;
+          return jsonResponse({ error: "Could not save settings" }, 500, req, config);
+        }
+      }
       return jsonResponse({ error: result.error === "not-found" ? "key rotation not found" : `rotation ${result.error}` }, result.error === "not-found" ? 404 : 409, req, config);
     }
-    saveConfigPreservingClaudeCode(config);
+    try {
+      saveConfigPreservingClaudeCode(config);
+    } catch {
+      if (rotating && previousKey !== undefined) {
+        rotating.key = previousKey;
+        rotating.pendingRotation = previousPending;
+      }
+      return jsonResponse({ error: "Could not save settings" }, 500, req, config);
+    }
     reconcileLiveStateStores();
     return jsonResponse({ ok: true }, 200, req, config);
   }
