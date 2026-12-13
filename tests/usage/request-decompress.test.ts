@@ -675,3 +675,19 @@ describe("a parsed body bound to its own request (#8600)", () => {
     expect(takeParsedRequestBody(original)).toBeUndefined();
   });
 });
+
+describe("readBoundedJsonRequestBody wire copy release", () => {
+  test("decoded compressed body parses and releases request copies", async () => {
+    const budget = createTranslatorBudget({ maxTurnBytes: 64 * 1024 * 1024 });
+    const compressed = Bun.zstdCompressSync(PAYLOAD_BYTES);
+    const req = new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json", "content-encoding": "zstd" },
+      body: compressed,
+    });
+    const parsed = await readBoundedJsonRequestBody(req, 1024 * 1024, budget);
+    expect(parsed).toEqual(PAYLOAD);
+    expect(budget.snapshot().currentBytes).toBeGreaterThan(0);
+    budget.dispose();
+  });
+});

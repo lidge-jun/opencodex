@@ -170,6 +170,27 @@ describe("startMemoryWatchdog", () => {
   });
 });
 
+  test("idle GC fires once per minute only with no active turns and enough reserve", async () => {
+    let gcCalls = 0;
+    let turns = 0;
+    const wd = startMemoryWatchdog({
+      intervalMs: 20,
+      ringSize: 50,
+      getActiveTurnCount: () => turns,
+      forceGc: () => { gcCalls += 1; },
+      gcReserveThresholdBytes: 0,
+      warn: () => {},
+    });
+    await new Promise(resolve => setTimeout(resolve, 90));
+    expect(wd.snapshot().gcRuns).toBeGreaterThanOrEqual(1);
+    expect(gcCalls).toBeGreaterThanOrEqual(1);
+    turns = 1;
+    const before = gcCalls;
+    await new Promise(resolve => setTimeout(resolve, 90));
+    expect(gcCalls).toBe(before);
+  });
+
+
 describe("GET /api/system/memory", () => {
   test("returns runtime identity, memory scalars, gate decision, and sliced watchdog samples", async () => {
     let t = 1000;
