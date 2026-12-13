@@ -78,15 +78,15 @@ only. It copies no request content and adds no bytes to the upstream wire; see t
 [Google provider contract](../providers/google.md#google-tool-schema-loss-reporting).
 
 `src/server/request-decompress.ts` observes the UTF-8 sizes of decoded text and reserialized JSON
-without allocating encoded byte arrays solely to count them. Parsed-body accounting still uses
-the byte length of `JSON.stringify(parsed)`: numeric normalization can make it larger than the input
-text. `src/server/json-serialized-bytes.ts` computes that length with an iterative walk, so a valid
-body nested deeper than the call stack is measured instead of throwing during accounting. These
-observations retain the existing ownership and release lifecycle and do not consume the translator's
-hard byte cap. Per-body limits, parsing, compression, and reader error envelopes are unchanged.
-`tests/usage/request-decompress.test.ts` covers exact accounting across codecs and Unicode/numeric
-normalization, UTF-8 counting without encoded copies, release after malformed or optional empty input,
-and serialized-length parity with `JSON.stringify` including nesting it cannot walk.
+without allocating encoded byte arrays solely to count them, and drops the boxed wire `Uint8Array`
+reference as soon as decompression produces a distinct decoded buffer (and clears decoded bytes
+after text decoding) so wire, decoded, and parsed copies do not stay live together. Parsed-body
+accounting still uses the byte length of `JSON.stringify(parsed)`: numeric normalization can make it
+larger than the input text. `src/server/json-serialized-bytes.ts` computes that length with an
+iterative walk, so a valid body nested deeper than the call stack is measured instead of throwing
+during accounting. Wire and decoded sizes are captured before release, so request-body facts,
+translator-budget observations, inbound reservations, limits, and error envelopes are unchanged.
+`tests/usage/request-decompress.test.ts` covers wire-copy release, exact accounting across codecs and Unicode/numeric normalization, UTF-8 counting without encoded copies, release after malformed or optional empty input, and serialized-length parity with `JSON.stringify` including nesting it cannot walk.
 
 An encoded request body's decoded size is bounded by its ratio as well as by the inbound limit (#3023): `decodeRequestBody` passes zlib a `maxOutputLength` of max(8 MiB, 200 x its wire bytes), never above the inbound limit (`compressedBodyDecodeLimit`), so inflation stops there and memory and time are bounded by it. A 2,067-byte zstd frame inflates to 64 MiB, so before this bound one tiny request could allocate up to the whole inbound limit. A body past the ratio bound fails with `CompressionRatioExceededError`, a `DecompressedBodyTooLargeError` (413 on every route that maps one) whose message names the compression-bomb guard and does not advise raising `maxInboundBodyBytes`. A body that decodes to 8 MiB or less is never refused for its ratio. The bound applies to every encoded body, a local Codex's own zstd included. Decoding is synchronous, so one decode runs at a time, but decoded bodies stay alive while their requests run; so an encoded body on a JSON data route joins the shared inbound budget (`withRaisedInboundBodyAdmission` in `src/server/inbound-body-admission.ts`) at every inbound limit, not only a raised one. It reserves what it may decode to (`compressedBodyDecodeLimit` of its declared wire bytes, or the whole limit without a declaration) before a byte is read, the reader shrinks that to the measured size, and the reservation ends when the response settles; a body that does not fit waits in the budget's queue or is refused with 503 `server_busy`, unread. Identity bodies at the default limit stay ungated, as before. `tests/server/inbound-encoded-body-budget.test.ts` covers the reservation, the shrink, the release and a refusal while identity bodies pass. Three frame shapes are pinned to what the runtime's zstd does: a truncated frame decodes to its complete blocks only (no error; the data plane then answers 400 because the JSON does not parse), concatenated frames decode in full with the ratio bound counting their total, and a frame header asking for a window above 128 MiB (zstd's default `windowLogMax` of 27) is refused before any output (400), while one at 128 MiB is accepted; since decoding is synchronous, at most one such window buffer exists at a time. `tests/usage/request-decompress-ratio.test.ts` covers zstd and gzip bombs, the floor, an ordinary body above it, the unchanged absolute limit, the data-plane 413, and the three frame shapes.
 
