@@ -46,10 +46,12 @@ export default function Tray({ resolveApiBase = resolveTrayApiBase }: TrayProps 
   useEffect(() => {
     mounted.current = true;
     document.documentElement.classList.add('tray-document');
+    document.documentElement.toggleAttribute('data-host-hidden', document.hidden || window.__OPENCODEX_TRAY_VISIBLE__ === false);
     return () => {
       mounted.current = false;
       switchController.current?.abort();
       document.documentElement.classList.remove('tray-document');
+      document.documentElement.removeAttribute('data-host-hidden');
     };
   }, []);
   useEffect(() => {
@@ -156,31 +158,54 @@ export default function Tray({ resolveApiBase = resolveTrayApiBase }: TrayProps 
         await Promise.allSettled([quotas, metrics]);
       } finally {
         busy = false;
-        if (active()) {
+        if (!disposed) {
+          // Clear refreshing even when aborted on hide so .tray-spin cannot stay stuck (#9596).
           setRefreshing(false);
+        }
+        if (active()) {
           if (hadSuccess) setUpdatedAt(Date.now());
           if (awaitingRefresh.current) { awaitingRefresh.current = false; setSwitching(null); }
         }
         if (!disposed && current.signal.aborted && visible()) void load();
       }
     };
-    const changed = () => { if (!visible()) { controller?.abort(); } else void load(); };
-    const blur = () => { focused = false; changed(); };
-    const focus = () => { focused = true; changed(); };
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stopTimer = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const startTimer = () => {
+      if (timer === null) timer = setInterval(() => void load(), 60_000);
+    };
+    const syncVisibility = () => {
+      const isVisible = visible();
+      document.documentElement.toggleAttribute('data-host-hidden', !isVisible);
+      if (!isVisible) {
+        stopTimer();
+        controller?.abort();
+        setRefreshing(false);
+      } else {
+        startTimer();
+        void load();
+      }
+    };
+    const blur = () => { focused = false; syncVisibility(); };
+    const focus = () => { focused = true; syncVisibility(); };
     const nativeVisibility = (event: Event) => {
       const value = (event as CustomEvent<unknown>).detail;
       if (typeof value === 'boolean') window.__OPENCODEX_TRAY_VISIBLE__ = value;
-      changed();
+      syncVisibility();
     };
-    void load();
-    const timer = setInterval(() => void load(), 60_000);
-    document.addEventListener('visibilitychange', changed);
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
     window.addEventListener('blur', blur);
     window.addEventListener('focus', focus);
     window.addEventListener('opencodex:tray-visibility', nativeVisibility);
     return () => {
-      disposed = true; controller?.abort(); clearInterval(timer);
-      document.removeEventListener('visibilitychange', changed);
+      disposed = true; controller?.abort(); stopTimer();
+      document.removeEventListener('visibilitychange', syncVisibility);
       window.removeEventListener('blur', blur); window.removeEventListener('focus', focus);
       window.removeEventListener('opencodex:tray-visibility', nativeVisibility);
     };
@@ -202,7 +227,7 @@ export default function Tray({ resolveApiBase = resolveTrayApiBase }: TrayProps 
     </section>}
     {settings && <TrayTotalsCard usage={usage} settings={settings} locale={locale} t={t} />}
     {usageError && <TrayAlert onRetry={retry} t={t}>{t('usage.loadError')}</TrayAlert>}
-    {settings?.showChart && <TrayCard className="tray-chart"><UsageCompanionChart timeline={timeline} chartStyle={settings.chartStyle} hours={settings.chartHours} loading={!timeline && !chartError} error={chartError ? t('usage.companion.timelineUnavailable') : null} onRetry={retry} locale={locale} t={t} /></TrayCard>}
+    {settings?.showChart && <TrayCard className="tray-chart"><UsageCompanionChart timeline={timeline} chartStyle={settings.chartStyle} hours={settings.chartHours} loading={refreshing && !timeline && !chartError} error={chartError ? t('usage.companion.timelineUnavailable') : null} onRetry={retry} locale={locale} t={t} /></TrayCard>}
     {settings?.showModels && !!usage[0]?.models.length && <TrayModelsCard usage={usage[0]} locale={locale} t={t} />}
     <TrayFooter updated={updated} t={t} />
   </main>;
