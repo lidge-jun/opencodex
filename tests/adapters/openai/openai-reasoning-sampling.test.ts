@@ -138,6 +138,30 @@ describe("GPT-6 / OpenAI reasoning sampling parameter stripping (magpie 57fd9d5)
       }
     }
 
+    // Mapping requested "high" to "__omit__" omits reasoning_effort on the wire and preserves
+    // sampling on a none-capable model (gpt-5.1), while unmapped "high" still strips sampling.
+    const omitMappedOpenAI: OcxProviderConfig = {
+      ...openaiProvider,
+      reasoningEffortMap: { high: "__omit__" },
+    };
+    const omittedReq = await createOpenAIChatAdapter(omitMappedOpenAI).buildRequest(
+      makeParsed("gpt-5.1", { temperature: 0.4, topP: 0.85, reasoning: "high" }),
+      omitMappedOpenAI,
+    );
+    const omittedBody = JSON.parse(omittedReq.body!) as Record<string, unknown>;
+    expect(omittedBody.reasoning_effort).toBeUndefined();
+    expect(omittedBody.temperature).toBe(0.4);
+    expect(omittedBody.top_p).toBe(0.85);
+
+    const unmappedReq = await createOpenAIChatAdapter(openaiProvider).buildRequest(
+      makeParsed("gpt-5.1", { temperature: 0.4, topP: 0.85, reasoning: "high" }),
+      openaiProvider,
+    );
+    const unmappedBody = JSON.parse(unmappedReq.body!) as Record<string, unknown>;
+    expect(unmappedBody.reasoning_effort).toBe("high");
+    expect(unmappedBody.temperature).toBeUndefined();
+    expect(unmappedBody.top_p).toBeUndefined();
+
     // Non-reasoning model (gpt-4.1), chat variant (gpt-5-chat-latest), and relay (OpenRouter) keep sampling
     for (const [provider, modelId] of [
       [openaiProvider, "gpt-4.1"],

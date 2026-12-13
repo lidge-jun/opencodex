@@ -106,5 +106,33 @@ describe("Antigravity Claude missing tool call ID synthesis (CLIProxyAPI 0037714
     expect(ensureAntigravityClaudeToolCallIds("claude-sonnet-4-6", reversePartial)).toBe(true);
     expect((reversePartial[0]!.parts[0] as { functionCall: { id?: string } }).functionCall.id).toBe("toolu_keep");
     expect((reversePartial[1]!.parts[0] as { functionResponse: { id?: string } }).functionResponse.id).toBe("toolu_keep");
+
+    // Combined named ID-less response + nameless explicit-ID response must reserve the named call
+    // first so reverse positional pairing pairs the explicit ID with the unreserved sibling call.
+    const combinedPartial = [
+      {
+        role: "model",
+        parts: [
+          { functionCall: { name: "A", args: {} } },
+          { functionCall: { name: "B", args: {} } },
+        ],
+      },
+      {
+        role: "user",
+        parts: [
+          { functionResponse: { name: "A", response: { result: "from_a" } } },
+          { functionResponse: { id: "X", response: { result: "from_b" } } },
+        ],
+      },
+    ];
+    expect(ensureAntigravityClaudeToolCallIds("claude-sonnet-4-6", combinedPartial)).toBe(true);
+    const callA = (combinedPartial[0]!.parts[0] as { functionCall: { id?: string } }).functionCall.id;
+    const callB = (combinedPartial[0]!.parts[1] as { functionCall: { id?: string } }).functionCall.id;
+    const respA = (combinedPartial[1]!.parts[0] as { functionResponse: { id?: string } }).functionResponse.id;
+    const respB = (combinedPartial[1]!.parts[1] as { functionResponse: { id?: string } }).functionResponse.id;
+    expect(callA).toBe("call_1");
+    expect(respA).toBe("call_1");
+    expect(callB).toBe("X");
+    expect(respB).toBe("X");
   });
 });

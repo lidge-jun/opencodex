@@ -195,7 +195,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
             };
           }
         }
-        stripOpenAIReasoningSampling(body, provider, parsed.modelId, reasoningDisabled ? undefined : (body.reasoning_effort ?? requestedEffort));
+        stripOpenAIReasoningSampling(body, provider, parsed.modelId, body.reasoning_effort);
         if (parsed.options.presencePenalty !== undefined && !modelInList(provider.noPenaltyModels, parsed.modelId)) {
           body.presence_penalty = parsed.options.presencePenalty;
         }

@@ -43,7 +43,7 @@ export const VOLCENGINE_OPENAPI_HOST = "open.volcengineapi.com";
 const VOLCENGINE_API_VERSION = "2024-01-01";
 const VOLCENGINE_SERVICE = "ark";
 const VOLCENGINE_CONTENT_TYPE = "application/json; charset=utf-8";
-const VOLCENGINE_SIGNED_HEADERS = "host;x-date;x-content-sha256;content-type";
+const VOLCENGINE_SIGNED_HEADERS = "content-type;host;x-content-sha256;x-date";
 
 function sha256Hex(data: string | Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
@@ -81,7 +81,7 @@ function formatVolcengineDate(now: Date): { xDate: string; shortDate: string } {
  * Volcengine OpenAPI V4 HMAC-SHA256 signing.
  *
  * Differs from AWS SigV4 in two required details:
- * 1. Canonical/SignedHeaders use fixed order `host;x-date;x-content-sha256;content-type`.
+ * 1. Canonical/SignedHeaders are ASCII-sorted (`content-type;host;x-content-sha256;x-date`).
  * 2. Algorithm is `HMAC-SHA256`, scope ends with `request`, and `kDate = HMAC(SK, shortDate)`
  *    with no `AWS4` prefix.
  */
@@ -96,10 +96,10 @@ export function signVolcengineOpenApiRequest(params: {
   const { xDate, shortDate } = formatVolcengineDate(params.now ?? new Date());
   const xContentSha256 = sha256Hex(params.body ?? "");
   const canonicalHeaders =
-    `host:${VOLCENGINE_OPENAPI_HOST}\n`
-    + `x-date:${xDate}\n`
+    `content-type:${VOLCENGINE_CONTENT_TYPE}\n`
+    + `host:${VOLCENGINE_OPENAPI_HOST}\n`
     + `x-content-sha256:${xContentSha256}\n`
-    + `content-type:${VOLCENGINE_CONTENT_TYPE}\n`;
+    + `x-date:${xDate}\n`;
   const canonicalRequest = [
     "POST",
     "/",

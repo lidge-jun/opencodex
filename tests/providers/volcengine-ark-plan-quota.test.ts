@@ -75,7 +75,7 @@ describe("Volcengine Ark custom plan model catalog (magpie a59b145)", () => {
 });
 
 describe("Volcengine Ark AFP & Coding Plan backend quota probe (issue #9534 + cc-switch fbfddb8)", () => {
-  test("signVolcengineOpenApiRequest builds deterministic V4 HMAC-SHA256 headers with Volcengine fixed header order", () => {
+  test("signVolcengineOpenApiRequest builds deterministic V4 HMAC-SHA256 headers with ASCII-sorted signed headers", () => {
     const query = volcengineCanonicalQuery("GetAFPUsage", "cn-beijing");
     expect(query).toBe("Action=GetAFPUsage&Region=cn-beijing&Version=2024-01-01");
     const signed = signVolcengineOpenApiRequest({
@@ -89,7 +89,7 @@ describe("Volcengine Ark AFP & Coding Plan backend quota probe (issue #9534 + cc
     expect(signed.xDate).toBe("20261213T102030Z");
     expect(signed.xContentSha256).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     expect(signed.authorization).toBe(
-      "HMAC-SHA256 Credential=AKLT_DEMO/20261213/cn-beijing/ark/request, SignedHeaders=host;x-date;x-content-sha256;content-type, Signature=fff7ffe4ac55e5e0b0566791dd8a7be756a8b6dcca1640c5b47b15b84abaf97a",
+      "HMAC-SHA256 Credential=AKLT_DEMO/20261213/cn-beijing/ark/request, SignedHeaders=content-type;host;x-content-sha256;x-date, Signature=525aeb34562c1dcab23cd2688ab790cd8a3ca9cde8be93dacda39cc803a7b3f0",
     );
     // Unreadable non-numeric Used must NOT silently become 0%
     expect(parseVolcengineAfpQuota({ Result: { AFPFiveHour: { Quota: 50, Used: "N/A" } } })).toBeUndefined();
@@ -127,7 +127,7 @@ describe("Volcengine Ark AFP & Coding Plan backend quota probe (issue #9534 + cc
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe("https://open.volcengineapi.com/?Action=GetAFPUsage&Region=cn-beijing&Version=2024-01-01");
     expect(calls[0]!.headers.get("authorization")).toContain("HMAC-SHA256 Credential=AKLT_TEST_ID/");
-    expect(calls[0]!.headers.get("authorization")).toContain("SignedHeaders=host;x-date;x-content-sha256;content-type");
+    expect(calls[0]!.headers.get("authorization")).toContain("SignedHeaders=content-type;host;x-content-sha256;x-date");
     expect(calls[0]!.headers.get("authorization")).not.toContain("inference-bearer-must-not-be-sent");
     expect(report && typeof report === "object" && "quota" in report).toBe(true);
     if (report && typeof report === "object" && "quota" in report) {

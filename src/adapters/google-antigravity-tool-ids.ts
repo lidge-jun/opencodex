@@ -135,17 +135,42 @@ export function ensureAntigravityClaudeToolCallIds(modelName: string, contents: 
       }
     }
 
-    // Pass 0b: reverse partial-ID pairing — reuse an unmatched explicit response ID on a matching
-    // ID-less functionCall (by tool name first, then positionally) before synthesizing fresh IDs.
+    // Pass 0b: named reverse partial-ID pairing — reuse an unmatched explicit response ID on a
+    // matching ID-less functionCall by tool name before any positional pairing.
+    for (let ri = 0; ri < exchange.responses.length; ri++) {
+      const resp = exchange.responses[ri]!;
+      if (!resp.hasId || !resp.name || claimedResponseIndices.has(ri)) continue;
+      const ci = exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && !call.hasId && call.name === resp.name);
+      if (ci >= 0) {
+        const call = exchange.calls[ci]!;
+        call.id = resp.id;
+        call.target.id = resp.id;
+        call.hasId = true;
+        claimedCallIndices.add(ci);
+        claimedResponseIndices.add(ri);
+        modified = true;
+      }
+    }
+
+    // Pass 0c: reserve unclaimed calls that match an ID-less named response so positional reverse
+    // pairing below cannot steal a call owned by a later named response.
+    const reservedForNamedResponses = new Set<number>();
+    for (let ri = 0; ri < exchange.responses.length; ri++) {
+      const resp = exchange.responses[ri]!;
+      if (resp.hasId || !resp.name || claimedResponseIndices.has(ri)) continue;
+      const ci = exchange.calls.findIndex(
+        (call, i) => !claimedCallIndices.has(i) && !reservedForNamedResponses.has(i) && call.name === resp.name,
+      );
+      if (ci >= 0) reservedForNamedResponses.add(ci);
+    }
+
+    // Pass 0d: positional reverse partial-ID pairing for remaining unmatched explicit response IDs.
     for (let ri = 0; ri < exchange.responses.length; ri++) {
       const resp = exchange.responses[ri]!;
       if (!resp.hasId || claimedResponseIndices.has(ri)) continue;
-      let ci = resp.name
-        ? exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && !call.hasId && call.name === resp.name)
-        : -1;
-      if (ci < 0) {
-        ci = exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && !call.hasId);
-      }
+      const ci = exchange.calls.findIndex(
+        (call, i) => !claimedCallIndices.has(i) && !reservedForNamedResponses.has(i) && !call.hasId,
+      );
       if (ci >= 0) {
         const call = exchange.calls[ci]!;
         call.id = resp.id;

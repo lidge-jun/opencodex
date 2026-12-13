@@ -1,4 +1,5 @@
 import { carryReplayRefusal, isAutomaticReplayBlocked, isNonReplayableResponse } from "../../lib/upstream-retry";
+import { wasAccountAutoPaused } from "../../lib/account-auto-pause-response";
 import { carryProxyError } from "../../lib/client-error-body";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { hasKeyPoolFailover, readQuotaResetAt, rotateProviderTransportOn429, rotateProviderTransportOnConcurrentLimit } from "../../providers/key-failover";
@@ -51,7 +52,7 @@ export async function rotatePassthroughKeyOn429<T>(options: {
   const { config, route, parsed, adapterName, refetch } = options;
   let { response } = options;
   const status = response.status;
-  if ((status !== 429 && status !== 403) || isAutomaticReplayBlocked(response) || !hasKeyPoolFailover(route.provider)
+  if ((status !== 429 && (status !== 403 || wasAccountAutoPaused(response))) || isAutomaticReplayBlocked(response) || !hasKeyPoolFailover(route.provider)
     || route.provider._apiKeyAttempt?.distributed || options.budgetSpent()) return;
   if (status === 403 && !options.onResponseReplaced) return;
   let errorBody = "";

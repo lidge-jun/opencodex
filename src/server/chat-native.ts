@@ -702,7 +702,7 @@ export async function runNativeChatAttempt(
     }
     // Same reason as above, plus a second one: rotating here would write a cooldown against
     // a key that rate-limited nothing, and that false signal outlives the request.
-    while ((response.status === 429 || response.status === 403 || (response.status === 401 && activeProvider._apiKeyAttempt?.distributed))
+    while ((response.status === 429 || (response.status === 403 && !wasAccountAutoPaused(response)) || (response.status === 401 && activeProvider._apiKeyAttempt?.distributed))
       && responseOwnsDistributedKey && !isAutomaticReplayBlocked(response) && hasKeyPoolFailover(activeProvider)) {
       const failureStatus = response.status;
       let errorBody = "";
