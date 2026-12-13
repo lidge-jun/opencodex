@@ -1300,14 +1300,19 @@ async function resolveCodexToken(
         !(forced !== undefined && refreshed.credential.accessToken === forced.rejectedAccessToken) &&
         recordGrantFingerprint(current) === refreshGrantFingerprint
       ) {
-        if (!saveCodexAccountCredentialIfGeneration(id, current.generation, refreshed.credential)) {
+        if (!currentCred.chatgptAccountId || currentCred.chatgptAccountId !== refreshed.credential.chatgptAccountId) {
+          return resolveCodexToken(id, forced, callerSignal);
+        }
+        const adopted = { ...refreshed.credential, chatgptAccountId: currentCred.chatgptAccountId };
+        if (!saveCodexAccountCredentialIfGeneration(id, current.generation, adopted)) {
           throw new CodexCredentialGenerationConflictError();
         }
         const generation = current.generation + 1;
-        await notePlanFromRefreshedAccessToken(id, refreshed.credential.accessToken, generation);
+        dispatchRefreshGenerationHandoffs(id, current.generation, generation);
+        await notePlanFromRefreshedAccessToken(id, adopted.accessToken, generation);
         return {
-          accessToken: refreshed.credential.accessToken,
-          chatgptAccountId: refreshed.credential.chatgptAccountId,
+          accessToken: adopted.accessToken,
+          chatgptAccountId: adopted.chatgptAccountId,
           generation,
           // This joiner performed its own CAS onto its own record, so the resulting
           // generation is its own lineage even though another caller drove the fetch.

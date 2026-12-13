@@ -170,6 +170,54 @@ describe("codex-account-store CRUD", () => {
     expect(store.getCodexAccountCredential("alias")).toEqual(credential);
   });
 
+  test("a joined refresh keeps a different workspace id and hands off that record's generation", async () => {
+    const store = await import("../../src/codex/account-store");
+    const now = Date.now();
+    const sharedRefresh = "shared-refresh-token";
+    store.saveCodexAccountCredential("owner", {
+      accessToken: "owner-old", refreshToken: sharedRefresh, expiresAt: now - 1_000, chatgptAccountId: "acct-owner",
+    });
+    store.saveCodexAccountCredential("other", {
+      accessToken: "other-old", refreshToken: sharedRefresh, expiresAt: now - 1_000, chatgptAccountId: "acct-other",
+    });
+    const seen: string[] = [];
+    const unregister = store.registerCodexRefreshGenerationHandoff(accountId => { seen.push(accountId); });
+    const originalFetch = globalThis.fetch;
+    let markEntered: () => void = () => {};
+    const firstEntered = new Promise<void>(resolve => { markEntered = resolve; });
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls === 1) {
+        markEntered();
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
+      return new Response(JSON.stringify({
+        access_token: calls === 1 ? "owner-new" : "other-new",
+        refresh_token: "rotated-" + String(calls),
+        expires_in: 3600,
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    try {
+      const ownerPromise = store.getValidCodexToken("owner");
+      await firstEntered;
+      const other = await store.getValidCodexToken("other");
+      const owner = await ownerPromise;
+      expect(owner.chatgptAccountId).toBe("acct-owner");
+      expect(other.chatgptAccountId).toBe("acct-other");
+      expect(store.getCodexAccountCredential("other")).toMatchObject({
+        chatgptAccountId: "acct-other",
+        accessToken: "other-new",
+      });
+      expect(store.getCodexAccountCredential("owner")?.chatgptAccountId).toBe("acct-owner");
+      expect(seen).toContain("owner");
+      expect(seen).toContain("other");
+    } finally {
+      unregister();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   test("save and load credential round-trip", async () => {
     const { saveCodexAccountCredential, getCodexAccountCredential } = await import("../../src/codex/account-store");
     const cred = { accessToken: "tk_a", refreshToken: "rf_a", expiresAt: Date.now() + 3600_000, chatgptAccountId: "acc_a" };
