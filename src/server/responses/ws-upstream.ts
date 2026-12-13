@@ -264,6 +264,7 @@ export async function codexWsUpstreamFetch(
         : codexWsPool.acquire(identity, dial.url, dial.headers, dial.proxy)
       : null;
     if (reuseAcrossTurns && signal?.aborted) {
+      pooled?.dispose();
       return Promise.reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
     }
     session = pooled ?? new CodexWsSession(dial.url, dial.headers, false, undefined, dial.proxy);
