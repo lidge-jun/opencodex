@@ -34,7 +34,7 @@ instead of spending a prompt on an upstream 400.
 
 When the catalog is rebuilt after a Pool account's login or the stored Direct-mode login changes,
 opencodex ignores a cached account-gated listing if it can confirm the stored login differs.
-Run `ocx sync` to rebuild the catalog. It does not restart Codex by default. If a running picker still shows the old row after syncing, restart the affected Codex app or client.
+Run `ocx sync` to rebuild the catalog. It does not restart Codex by default. If a running picker still shows the old row after syncing, restart the affected Codex app or client. Restarting can interrupt active turns.
 If the current login cannot be read, the cached listing may still be included until it expires.
 Seeing a model in the picker is not proof that your current login can use it; request-time
 access checks are unchanged.
