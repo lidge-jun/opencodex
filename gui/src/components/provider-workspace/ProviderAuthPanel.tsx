@@ -903,11 +903,12 @@ export default function ProviderAuthPanel({
                       <IconTrash style={{ width: 13, height: 13 }} aria-hidden="true" />
                     </button>
                     </div>
-                    <div className="pwi-auth-acct-quota">
+                    {/* No mode: the reading belongs to the provider, so a key row has nothing to say. */}
+                    {entry.quotaMode !== undefined && <div className="pwi-auth-acct-quota">
                       <ProviderAccountQuota quotaMode={entry.quotaMode} quota={entry.quota}
                         quotaUnavailable={entry.quotaUnavailable} quotaPending={entry.quotaPending} quotaFailure={entry.quotaFailure}
                         quotaReadAt={entry.quotaReadAt} />
-                    </div>
+                    </div>}
                   </li>
                 );})}
               </ul>

@@ -69,7 +69,7 @@ import {
   fetchPassiveProviderQuota,
   fetchXaiQuota,
 } from "./quota/vendor-probes-oauth";
-import { fetchCommandCodeQuota, fetchKimiQuota, keyQuotaReaderForProvider } from "./quota/vendor-probes-key";
+import { fetchCommandCodeQuota, fetchKimiQuota, keyQuotaReaderForProvider, providerQuotaReader } from "./quota/vendor-probes-key";
 import { antigravityQuotaDiagnosticIdentity, fetchAntigravityQuota, probeAntigravityUsageQuota } from "./quota/antigravity";
 import { persistKiroAccountState } from "./kiro-account-state-disk";
 import { kiroProbeCurrent, kiroProbeIdentity } from "./quota/kiro-account-probe";
@@ -135,7 +135,7 @@ async function maybeFetchProviderQuota(
     if (provider.authMode === "oauth" && hasPassiveAccountQuota(name)) {
       return (await fetchMuseKeyQuota(name)) ?? await fetchPassiveProviderQuota(name);
     }
-    const reader = keyQuotaReaderForProvider(name, provider);
+    const reader = providerQuotaReader(name, provider);
     // Keep destination/auth fields bound to the same request as the reader's captured
     // bearer, even if the live provider object changes while the quota probe awaits.
     return reader ? await reader(name, { ...provider }) : null;
@@ -205,8 +205,8 @@ function notifyProviderQuotaSnapshot(
   if (reports.length === 0) return;
   // Resolved here, synchronously, while the identity is still the one that produced these
   // reports.
-  // Claude CLI rows are display-only: one reset key would span every account that signs in.
-  const current = captureObservationAuthority(config, reports), observations = reports.filter(report => config.providers[report.provider]?.adapter !== "claude-cli").map(report => ({
+  // Claude and Qwen CLI rows are display-only: one reset key would span every account that signs in.
+  const current = captureObservationAuthority(config, reports), observations = reports.filter(report => config.providers[report.provider]?.adapter !== "claude-cli" && report.source !== "qwen-cloud:cli-token-plan").map(report => ({
     report,
     scope: report.provider,
     accountKey: providerObservationAccountKey(report.provider, config, report),

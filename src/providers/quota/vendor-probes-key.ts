@@ -14,6 +14,7 @@ import {
   type ProviderQuotaReport,
 } from "./report-cache";
 import { getTokenForAccountQuotaProbe } from "./account-cache";
+import { fetchQwenTokenPlanQuota, qwenTokenPlanQuotaBinary } from "./qwen-token-plan";
 import type { AccountQuotaMode, ProviderQuota, ProviderQuotaCreditsUsd } from "../quota-types";
 import { markDisplayOnlyQuota } from "../quota-types";
 import type { OcxProviderConfig } from "../../types";
@@ -1620,6 +1621,17 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   // canonical-URL guard alone decides eligibility and keeps the key off lookalike hosts.
   if (isCanonicalAbliterationBaseUrl(provider.baseUrl)) return fetchAbliterationQuota;
   return null;
+}
+
+/**
+ * The provider-level reader: a CLI-account reading where one applies, else the API-key reader.
+ * The CLI reading is deliberately absent from `keyQuotaReaderForProvider`, which reads once per
+ * stored key and would credit one signed-in account's usage to every key.
+ */
+export function providerQuotaReader(name: string, provider: OcxProviderConfig): KeyQuotaReader | null {
+  const qwenCli = qwenTokenPlanQuotaBinary(provider);
+  if (qwenCli) return id => fetchQwenTokenPlanQuota(id, qwenCli);
+  return keyQuotaReaderForProvider(name, provider);
 }
 
 export function providerApiKeyQuotaMode(name: string, provider: OcxProviderConfig): AccountQuotaMode {

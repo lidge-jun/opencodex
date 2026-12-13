@@ -4,6 +4,7 @@
   "m365-copilot-security.test.ts": "providers",
   "m365-copilot-executor.test.ts": "providers",
   "opendesign-go-provider.test.ts": "providers",
+  "provider-qwen-token-plan-quota.test.ts": "providers",
   "cursor-auto-tool-result-replay.test.ts": "providers/cursor",
   "cursor-wire-extensions.test.ts": "providers/cursor",
   "cursor-error-details.test.ts": "providers/cursor",
