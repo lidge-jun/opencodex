@@ -7,13 +7,17 @@ import { workflowSendCeilingRefusalResponse, workflowRefusalResponse } from "../
 import { NativeContinuationRefusalError } from "./native-continuation-refusal";
 import type { RequestSpendTracker } from "./request-spend";
 import type { ResponsesSendBudget } from "./request-send-budget";
+import { applyNativeContinuationEffort } from "./configuration-update-effort";
 
 /** Every native-capable leg admits the reconstructed successor as a new physical send. */
 export function createNativeContinuationDispatch(
   budget: Pick<ResponsesSendBudget, "continuationSendReporter" | "workflowRootId">,
   logCtx: RequestLogContext,
-): (frame: { body: Record<string, unknown>; text: string }) => void {
-  return frame => claimNativeContinuationSend(budget.continuationSendReporter(frame), logCtx, budget.workflowRootId);
+): (frame: { body: Record<string, unknown>; text: string; explicitReasoningOverride?: boolean }) => void {
+  return frame => {
+    claimNativeContinuationSend(budget.continuationSendReporter(frame), logCtx, budget.workflowRootId);
+    applyNativeContinuationEffort(logCtx, frame);
+  };
 }
 
 /** Claim one successor's physical start; never borrow an initial or recovery receipt. */

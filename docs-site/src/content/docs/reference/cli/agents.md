@@ -540,6 +540,7 @@ mismatch and asks you to retry instead of printing a comparison.
 
 ```bash
 ocx logs history --provider xai --status 200 --limit 50 --json
+ocx logs history --conversation 'codex://threads/<thread-id>' --json
 ocx logs history --cursor '<nextCursor>' --json
 ocx logs get <request-id> --json
 ```
@@ -553,6 +554,10 @@ more pages exist, `nextCursor=…` is printed on stderr so a caller can resume
 without mixing the token into the row stream. Empty matches succeed. `get`
 returns one canonical row by request ID; `ocx logs explain` remains the
 route-decision view for that same ID.
+
+Use the same conversation ID, stored digest, or copied Codex chat link as in the
+recent Logs filter. Requests attributed to the parent conversation can include
+subagent work. To narrow the page further, add a model or time filter.
 
 ### Filter a bounded log snapshot
 

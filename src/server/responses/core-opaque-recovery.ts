@@ -260,6 +260,21 @@ export function isLiteLlmWrappedCiphertextRejection(payload: unknown): boolean {
 }
 
 
+/**
+ * Official OpenAI / ChatGPT code-less verification rejections for foreign opaque items (`rs_…`
+ * or `cmp_…`). Matches only the two exact verification failure reasons, keeping unrelated
+ * verification errors (for example expired signatures) closed.
+ */
+function isEncryptedContentVerificationRejectionMessage(message: unknown): boolean {
+  if (typeof message !== "string" || !message.startsWith("The encrypted content ")) return false;
+  return message.endsWith(
+    " could not be verified. Reason: Encrypted content could not be decrypted or parsed.",
+  ) || message.endsWith(
+    " could not be verified. Reason: Encrypted content item_id did not match the target item id.",
+  );
+}
+
+
 export function isSelfIdentifiedOpaqueBlobRejection(bodyText: string): boolean {
   if (isEncryptedFunctionOutputRejection(bodyText)) return true;
   try {
@@ -288,11 +303,7 @@ export function isSelfIdentifiedOpaqueBlobRejection(bodyText: string): boolean {
         if (error.code === "invalid_encrypted_content") return true;
         if (
           (error.code === null || error.code === undefined)
-          && typeof error.message === "string"
-          && error.message.startsWith("The encrypted content ")
-          && error.message.endsWith(
-            " could not be verified. Reason: Encrypted content could not be decrypted or parsed.",
-          )
+          && isEncryptedContentVerificationRejectionMessage(error.message)
         ) return true;
         // #4469: the caller-mismatch wording arrives without a dedicated code, so the
         // message itself is the identity. It is not gated on code being null — the upstream
@@ -308,8 +319,7 @@ export function isSelfIdentifiedOpaqueBlobRejection(bodyText: string): boolean {
     if ((record.error === undefined || record.error === null)
       && (record.type === "error" || record.type === "invalid_request_error")
       && (record.code === "invalid_encrypted_content" || ((record.code === null || record.code === undefined)
-        && typeof record.message === "string" && record.message.startsWith("The encrypted content ")
-        && record.message.endsWith(" could not be verified. Reason: Encrypted content could not be decrypted or parsed.")))) return true;
+        && isEncryptedContentVerificationRejectionMessage(record.message)))) return true;
 
     // The caller-mismatch identity also arrives as a flat typed error.
     if (

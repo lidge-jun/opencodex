@@ -19,6 +19,8 @@ import * as authCollision from "../../src/codex/auth-collision";
 import { captureMainQuotaWriter, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
 import { clearAccountQuota, getAccountQuota, parseUsageQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { hasSpendableCodexCredits } from "../../src/codex/quota-types";
+import { resetMainHardLockRefusalReadForTests } from "../../src/codex/auth-api/main-hard-lock-refusal-read";
+import { resetQuotaQueryBackoffForTests } from "../../src/codex/quota-query-backoff";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, pickLowestUsageCodexAccount } from "../../src/codex/routing";
 import { getEligiblePoolAccounts } from "../../src/codex/routing/selection";
 import { setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
@@ -87,6 +89,8 @@ beforeEach(() => {
   process.env.CODEX_HOME = home;
   setIcaclsRunnerForTests(() => ({ success: true, exitCode: 0, timedOut: false, stdout: "" }));
   resetMainCodexAccountIdentityTrackingForTests();
+  resetMainHardLockRefusalReadForTests();
+  resetQuotaQueryBackoffForTests();
   clearAccountQuota();
   clearThreadAccountMap();
   clearCodexUpstreamHealth();
@@ -107,6 +111,8 @@ afterEach(() => {
   clearAccountNeedsReauth(MAIN);
   clearAccountNeedsReauth(POOL);
   resetMainCodexAccountIdentityTrackingForTests();
+  resetMainHardLockRefusalReadForTests();
+  resetQuotaQueryBackoffForTests();
   mainAccount.setMainAccountPlan(null);
   setIcaclsRunnerForTests(null);
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -170,8 +176,14 @@ test("main credit consent without a fresh balance cannot release a full window",
   setAccountQuotaFromParsed(MAIN, { credits: {
     hasCredits: true, balance: 42.5, observedAt: Date.now() - 300_001,
   } }, undefined, writer);
-  await expect(resolveCodexAuthContext(new Headers(), cfg, "pool"))
-    .rejects.toBeInstanceOf(CodexMainAccountCreditsOffError);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => new Response("unavailable", { status: 503 }), { preconnect: previousFetch.preconnect });
+  try {
+    await expect(resolveCodexAuthContext(new Headers(), cfg, "pool"))
+      .rejects.toBeInstanceOf(CodexMainAccountCreditsOffError);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });
 
 test("by default a full main login is refused as a cooldown that names its reset", async () => {

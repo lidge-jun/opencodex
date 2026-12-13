@@ -55,7 +55,6 @@ import { parseKiroIamOptions } from "../../oauth/kiro-iam-identity-center";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
 import { accountDisplayLabel, emailMaskingEnabled, maskedAccountLabel } from "../../lib/privacy";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
-import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { enrichProviderFromCatalog, listKeyLoginProviders } from "../../oauth/key-providers";
 import { deriveProviderPresets } from "../../providers/derive";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -102,6 +101,7 @@ import {
   removeExpiredApiKeyRotations,
   startApiKeyRotation,
 } from "./api-key-rotation";
+import { commitProviderPatch } from "./provider-patch-transaction";
 
 import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchAllModels } from "./shared";
 import type { MetricUnavailableReason, TokPerSecondResult, CostEstimateReason, CostResult, MetricSource } from "./shared";
@@ -1464,11 +1464,20 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (!body || Object.keys(body).length !== 1 || typeof body.id !== "string" || !body.id) {
       return jsonResponse({ error: "invalid body" }, 400, req, config);
     }
-    const result = startApiKeyRotation(config, body.id);
-    if ("error" in result) {
-      return jsonResponse({ error: result.error === "not-found" ? "key not found" : "rotation already pending" }, result.error === "not-found" ? 404 : 409, req, config);
+    const keyId = body.id;
+    let result: ReturnType<typeof startApiKeyRotation> | undefined;
+    try {
+      commitProviderPatch(config, () => {
+        result = startApiKeyRotation(config, keyId);
+      }, next => {
+        if (result && !("error" in result)) saveConfigPreservingClaudeCode(next);
+      });
+    } catch {
+      return jsonResponse({ error: "Could not save settings" }, 500, req, config);
     }
-    saveConfigPreservingClaudeCode(config);
+    if (!result || "error" in result) {
+      return jsonResponse({ error: result?.error === "not-found" ? "key not found" : "rotation already pending" }, result?.error === "not-found" ? 404 : 409, req, config);
+    }
     reconcileLiveStateStores();
     return jsonResponse(result, 201, req, config);
   }
@@ -1479,12 +1488,23 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       || typeof body.rotationId !== "string" || !body.rotationId) {
       return jsonResponse({ error: "invalid body" }, 400, req, config);
     }
-    const result = commitApiKeyRotation(config, body.id, body.rotationId);
-    if ("error" in result) {
-      if (result.error === "expired") saveConfigPreservingClaudeCode(config);
-      return jsonResponse({ error: result.error === "not-found" ? "key rotation not found" : `rotation ${result.error}` }, result.error === "not-found" ? 404 : 409, req, config);
+    const keyId = body.id;
+    const rotationId = body.rotationId;
+    let result: ReturnType<typeof commitApiKeyRotation> | undefined;
+    try {
+      commitProviderPatch(config, () => {
+        result = commitApiKeyRotation(config, keyId, rotationId);
+      }, next => {
+        if (result && (!("error" in result) || result.error === "expired")) {
+          saveConfigPreservingClaudeCode(next);
+        }
+      });
+    } catch {
+      return jsonResponse({ error: "Could not save settings" }, 500, req, config);
     }
-    saveConfigPreservingClaudeCode(config);
+    if (!result || "error" in result) {
+      return jsonResponse({ error: result?.error === "not-found" ? "key rotation not found" : `rotation ${result?.error}` }, result?.error === "not-found" ? 404 : 409, req, config);
+    }
     reconcileLiveStateStores();
     return jsonResponse({ ok: true }, 200, req, config);
   }
@@ -1495,10 +1515,21 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       || typeof body.rotationId !== "string" || !body.rotationId) {
       return jsonResponse({ error: "invalid body" }, 400, req, config);
     }
-    if (!abortApiKeyRotation(config, body.id, body.rotationId)) {
+    const keyId = body.id;
+    const rotationId = body.rotationId;
+    let aborted = false;
+    try {
+      commitProviderPatch(config, () => {
+        aborted = abortApiKeyRotation(config, keyId, rotationId);
+      }, next => {
+        if (aborted) saveConfigPreservingClaudeCode(next);
+      });
+    } catch {
+      return jsonResponse({ error: "Could not save settings" }, 500, req, config);
+    }
+    if (!aborted) {
       return jsonResponse({ error: "key rotation not found or mismatched" }, 409, req, config);
     }
-    saveConfigPreservingClaudeCode(config);
     reconcileLiveStateStores();
     return jsonResponse({ ok: true }, 200, req, config);
   }
@@ -1541,16 +1572,15 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (!renaming && applied.applied.length === 0) {
       return jsonResponse({ error: "name or a policy field required" }, 400, req, config);
     }
-    // Publish the validated replacement only after every field is accepted.
-    const previousKeys = config.apiKeys!;
-    config.apiKeys = previousKeys.map(key => key === existing ? entry : key);
+    // Publish the validated replacement only after every field is accepted. A save refused before
+    // publication rolls it back, as key rotation does, so an enabled key or a lifted budget never
+    // stays live while disk still records the old policy.
     try {
-      saveConfigPreservingClaudeCode(config);
-    } catch (error) {
-      // A save refused before publication (a held mutation lock, a failed write) must not leave
-      // an enabled key or a lifted budget live while disk still records the old policy.
-      if (!(error instanceof ConfigWritePublishedError)) config.apiKeys = previousKeys;
-      throw error;
+      commitProviderPatch(config, () => {
+        config.apiKeys = config.apiKeys!.map(key => key === existing ? entry : key);
+      }, next => saveConfigPreservingClaudeCode(next));
+    } catch {
+      return jsonResponse({ error: "Could not save settings" }, 500, req, config);
     }
     reconcileLiveStateStores();
     // Never echo key material from a rename.
