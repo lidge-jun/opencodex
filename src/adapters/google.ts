@@ -27,7 +27,7 @@ import { fetchAntigravityWithRetry, fetchVertexWithRetry, GOOGLE_HOSTED_ITERATIO
 import { safeAntigravityHttpErrorMessage, safeVertexHttpErrorMessage } from "./google-errors";
 import { readDisplaySafeErrorPayloadText } from "./upstream-http-error";
 import { googleModeLabel, googlePromptBlockedEvent, googleStopReason, isGoogleTruncatedTurn, vertexTruncationErrorEvent } from "./google-truncation";
-import { antigravitySessionAnchor, antigravityUserAgentForWireModel, antigravitySessionId, isLikelyRealThoughtSignature, sanitizeAntigravityClaudeSignatures } from "./google-antigravity-wire";
+import { antigravitySessionAnchor, antigravityUserAgentForWireModel, antigravitySessionId, ensureAntigravityClaudeToolCallIds, isLikelyRealThoughtSignature, sanitizeAntigravityClaudeSignatures } from "./google-antigravity-wire";
 import { summarizeGoogleWireShape } from "./google-wire-shape";
 import { usageFromGemini } from "./google-usage";
 import { compileGoogleWireBody } from "./google-wire-compiler";
@@ -1189,6 +1189,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
             applyAntigravityReplay(wireModelId, sessionId, contents);
           } else {
             sanitizeAntigravityClaudeSignatures(contents);
+            ensureAntigravityClaudeToolCallIds(wireModelId, contents);
           }
           // After replay, not instead of it: a real signature always wins, and the sentinel only
           // fills a first functionCall that replay could not sign. Outside the cache branch too,

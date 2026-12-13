@@ -67,7 +67,7 @@ visibility = "list"
 
 | 路由 | 选择器 id 与目录元数据 |
 | --- | --- |
-| Codex 登录（账户限定的选择器行未启用） | 显示 `gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna` 等裸原生 id，并按 `codexAccountMode` 使用 Pool 或 Direct。GPT-5.6 行使用 922,000-token 目录窗口。 `gpt-6.1-terra`：默认上下文 500,000 / 长上下文 872,000。 |
+| Codex 登录（账户限定的选择器行未启用） | 显示 `gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna` 等裸原生 id，并按 `codexAccountMode` 使用 Pool 或 Direct。GPT-5.6 行使用默认 272,000 / 长上下文 872,000-token 目录窗口。 `gpt-6.1-terra`：默认上下文 500,000 / 长上下文 872,000。 |
 | Codex 登录（账户限定的选择器行已启用且存在有效 selector） | 为每个有效 selector 与受支持原生模型的组合显示 `<selector>/<native-openai-model>` 行。每行只使用映射账户，裸原生行会从选择器中隐藏。原生 metadata 与 context window 会保留。 |
 | OpenAI（API key） | 命名空间模型包括 `gpt-5.5`、`gpt-5.6`、Sol/Terra/Luna、`*-pro` 虚拟 id 和 Daybreak 别名（上下文 1,050,000；最大输入 922,000）。`openai-apikey/gpt-6.1-terra` 的上下文为 1,050,000，最大输出为 128,000。 |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`、`openrouter/openai/gpt-5.6-terra`、`openrouter/openai/gpt-5.6-luna`（922,000） |

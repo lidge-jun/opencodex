@@ -444,6 +444,25 @@ On the pay-as-you-go Ark route, Kimi K3.1 Pro (`kimi-k3-1-pro`, including dated 
 replays tool-only assistant turns with an empty string. Its endpoint rejects the legacy
 empty-text array with HTTP 400; other Ark models keep their existing continuation format.
 
+**Volcengine Ark plan quota probes (opt-in).** Custom Ark Coding Plan (`/api/coding*`) and Agent
+Plan (`/api/plan*`) provider URLs inherit their respective curated plan catalogs automatically.
+Quota probing for those plan routes queries Volcengine's OpenAPI control plane
+(`https://open.volcengineapi.com`, signed with Volcengine V4 HMAC-SHA256) and therefore requires a
+Volcengine IAM AccessKey/SecretKey pair in the proxy environment — your Ark inference API key is
+separate and is never sent to the control plane:
+
+- Primary credential pair: `VOLCENGINE_ACCESS_KEY_ID` and `VOLCENGINE_SECRET_ACCESS_KEY`
+- Fallback credential pair: `ARK_ACCESS_KEY_ID` and `ARK_SECRET_ACCESS_KEY`
+
+The primary pair is evaluated as a unit: if either `VOLCENGINE_*` variable is non-empty, opencodex
+uses that pair exclusively and will not mix it with `ARK_*` variables; only when both
+`VOLCENGINE_*` variables are unset or blank does it read the `ARK_*` pair. When no complete
+AccessKey/SecretKey pair is configured, quota reports unavailable rather than falling back to the
+inference key. Endpoint selection stays strictly scoped to the configured base URL (`/api/plan*`
+queries `GetAFPUsage`, `/api/coding*` queries `GetCodingPlanUsage`, with no cross-plan fallback).
+Reported usage is display-only at the Volcengine account scope and does not drive inference key
+selection.
+
 > **Volcengine Plan usage restriction:** Volcengine documents Coding Plan and Agent Plan quota as
 > valid only inside supported AI coding tools, and warns that using a plan key for general API
 > calls may suspend the subscription or ban the account. Routing Codex or Claude Code through
@@ -1161,7 +1180,7 @@ visible even while live catalogs lag:
 
 | Codex route | Seeded model ids | Codex-visible context |
 | --- | --- | --- |
-| Codex login (Pool or Direct) | `gpt-5.6-*` | 922,000 |
+| Codex login (Pool or Direct) | `gpt-5.6-*` | 272,000 / 872,000 |
 | OpenAI (API key) | `openai-apikey/gpt-5.6-*` plus `*-pro` | 922,000 (922,000 max input) |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` | 922,000 |
 | Codex | `gpt-6.1-terra` | 500,000 / 872,000 |
@@ -1223,7 +1242,7 @@ For named selections, Copilot fronts a mixed-wire catalog: the following models 
 `gpt-5.4-mini`, `gpt-5.5`, `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `grok-4.5`, `grok-4.6`, `mai-code-1.1-flash`, `mai-code-1-flash-picker`) reject
 `/chat/completions` for agent traffic, so opencodex routes those models over the
 Responses API by built-in default while every other Copilot model stays on chat
-completions. `gpt-6-sol`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra` also default to Responses as a preemptive built-in default; no rejection was observed for them and the Copilot listing of the GPT-6.2 models is unverified. The precedence is: hard wire pin → your explicit
+completions. `gpt-6-sol`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.3-astra` also default to Responses as a preemptive built-in default; no rejection was observed for them and the Copilot listing of the GPT-6.2/6.3 models is unverified. The precedence is: hard wire pin → your explicit
 [`modelAdapters`](/reference/configuration/providers/) entry → registry default →
 provider-wide adapter. To opt a model without a built-in default (for example
 `gpt-5.4-nano`) into Responses, set `"modelAdapters": { "gpt-5.4-nano": "openai-responses" }`.

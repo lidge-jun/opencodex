@@ -64,11 +64,13 @@ import { authorizeResendForRecovery } from "../lib/request-resend-gate";
 import { ambiguousResendAllowanceFor, selfContainedChatBody } from "./responses/reset-replay";
 import {
   hasKeyPoolFailover,
+  readQuotaResetAt,
   selectProactiveApiKeyTransport,
   rateLimitRetryDelayMs,
   rateLimitRetryPolicyFor,
   rotateProviderTransportOn429,
   rotateProviderTransportOn401,
+  rotateProviderTransportOnConcurrentLimit,
   transientRetryPolicyFor,
 } from "../providers/key-failover";
 import { fastPolicyForModel } from "../providers/service-tier";
@@ -661,8 +663,9 @@ export async function runNativeChatAttempt(
     const retryPolicy = rateLimitRetryPolicyFor(activeProvider);
     let retries = 0;
     let autoPauseMoves = 0;
+    const triedKeyPoolKeys = new Set<string>();
     for (;;) {
-      const priorResponse = response;
+      let priorResponse = response;
       for (; wasAccountAutoPaused(response) && !isAutomaticReplayBlocked(response) && config.providers[route.providerName]?.apiKey && autoPauseMoves < 3 && transientSendAvailable(); autoPauseMoves++) {
         const fresh = resolveCurrentProviderApiKeyTransport(config, route.providerName, { ...activeProvider, _apiKeyAttempt: undefined });
         const next = fresh && (selectProactiveApiKeyTransport(config, route.providerName, fresh) ?? fresh);
@@ -700,18 +703,37 @@ export async function runNativeChatAttempt(
     }
     // Same reason as above, plus a second one: rotating here would write a cooldown against
     // a key that rate-limited nothing, and that false signal outlives the request.
-    while ((response.status === 429 || (response.status === 401 && activeProvider._apiKeyAttempt?.distributed))
+    while ((response.status === 429 || (response.status === 403 && !wasAccountAutoPaused(response)) || (response.status === 401 && activeProvider._apiKeyAttempt?.distributed))
       && responseOwnsDistributedKey && !isAutomaticReplayBlocked(response) && hasKeyPoolFailover(activeProvider)) {
       const failureStatus = response.status;
-      const rotate = failureStatus === 401 ? rotateProviderTransportOn401 : rotateProviderTransportOn429;
-      const rotated = rotate(config, route.providerName, activeProvider, {
+      if (activeProvider.apiKey) triedKeyPoolKeys.add(activeProvider.apiKey);
+      let errorBody = "";
+      let quotaResetAt: number | undefined;
+      if (failureStatus !== 401) {
+        const peeked = await readQuotaResetAt(response, { signal: upstream.signal });
+        carryReplayRefusal(response, peeked.response);
+        if (response === priorResponse) priorResponse = peeked.response;
+        response = peeked.response;
+        errorBody = peeked.text;
+        quotaResetAt = peeked.at;
+      }
+      const keyOpts = {
         retryAfter: response.headers.get("retry-after"),
         now: Date.now(),
         attemptedKey: activeProvider.apiKey,
         attemptedSelection: activeProvider._apiKeyAttempt,
         promptCacheKey: typeof execution.chatBody.prompt_cache_key === "string" ? execution.chatBody.prompt_cache_key : undefined,
-      });
-      if (!rotated) break;
+      };
+      const rotated = failureStatus === 401
+        ? rotateProviderTransportOn401(config, route.providerName, activeProvider, keyOpts)
+        : failureStatus === 403
+          ? rotateProviderTransportOnConcurrentLimit(config, route.providerName, activeProvider, 403, errorBody, keyOpts)
+          : rotateProviderTransportOn429(config, route.providerName, activeProvider, {
+            ...keyOpts,
+            quotaResetAt,
+            errorBody,
+          });
+      if (!rotated || (rotated.apiKey && triedKeyPoolKeys.has(rotated.apiKey))) break;
       // Rotation also records the failed key's cooldown and persists the next healthy key.
       // Keep that bookkeeping when this request has spent its final send, but preserve the
       // terminal 429 body and do not dispatch with the replacement credential.

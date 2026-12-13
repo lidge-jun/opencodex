@@ -41,5 +41,6 @@
   "provider-quota-probe-isolation.test.ts": "providers",
   "api-key-cooldown-store.test.ts": "providers",
   "registry-default-in-seed.test.ts": "providers",
-  "vendor-catalog-refresh.test.ts": "providers"
+  "vendor-catalog-refresh.test.ts": "providers",
+  "volcengine-ark-plan-quota.test.ts": "providers"
 }
