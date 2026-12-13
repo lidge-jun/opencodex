@@ -484,18 +484,163 @@ describe("sidecar on429 wiring", () => {
     const refusalStart = coreSource.indexOf("// Generic OAuth account failover (#2568)");
     const kiroArm = coreSource.indexOf('if (route.providerName === "kiro")', refusalStart);
     const armStart = coreSource.indexOf("} else {", kiroArm);
-    const armEnd = coreSource.indexOf('rebuildAndRefetch("oauth-account-429"', armStart);
+    const armEnd = coreSource.indexOf("// Antigravity verify-account quarantine", armStart);
     const arm = coreSource.slice(armStart, armEnd);
+    const preserved = arm.indexOf("const failedResponse = upstreamResponse");
     const applied = arm.indexOf("applyFailoverSnapshot(snapshot)");
     const rebound = arm.indexOf("bindRouteReasoningReplayScope({", applied);
+    const replayed = arm.indexOf('rebuildAndRefetch("oauth-account-429"', rebound);
+    const restored = arm.indexOf("restoreRefusedIdentity()", replayed);
+    const counted = arm.indexOf("transportState.genericFailovers += 1", replayed);
+    const cancelled = arm.indexOf("failedResponse.body?.cancel", replayed);
 
     expect(armStart).toBeGreaterThan(kiroArm);
     expect(armEnd).toBeGreaterThan(armStart);
+    expect(preserved).toBeGreaterThan(-1);
     expect(applied).toBeGreaterThan(-1);
+    expect(applied).toBeGreaterThan(preserved);
     expect(rebound).toBeGreaterThan(applied);
+    expect(replayed).toBeGreaterThan(rebound);
+    expect(restored).toBeGreaterThan(replayed);
+    expect(counted).toBeGreaterThan(restored);
+    expect(arm.slice(replayed, replayed + 240)).toContain("failedResponse");
+    expect(cancelled).toBeGreaterThan(replayed);
+    expect(arm.indexOf("body?.cancel")).toBeGreaterThan(replayed);
     expect(arm.slice(rebound)).toContain(
       "oauthCredentialSnapshot: transportState.replayOAuthCredentialSnapshot",
     );
+  });
+
+  test("generic OAuth 429 keeps readable body and refused-account attribution when replacement rebuild fails, and cancels body once replacement succeeds", async () => {
+    const { handleResponses } = await import("../../src/server/responses");
+    const { oauthAccountLogLabel } = await import("../../src/codex/account-label");
+    const { clearComboSelectionState, clearComboTargetCooldowns } = await import("../../src/combos");
+    const { clearGenericAccountQuotaVerdictsForTests } = await import("../../src/server/responses/core-combo-failure");
+    const { clearResponseStateForTests, flushResponseState } = await import("../../src/responses/state");
+    const { clearZedCaches } = await import("../../src/providers/zed");
+    const { acquireOwnedSpendHome } = await import("../helpers/owned-spend-home");
+    const origFetch = globalThis.fetch;
+    const releaseSpendHome = acquireOwnedSpendHome();
+    clearZedCaches();
+    clearComboSelectionState();
+    clearComboTargetCooldowns();
+    clearGenericAccountQuotaVerdictsForTests();
+    clearResponseStateForTests();
+    const make429 = () => Response.json(
+      { error: { message: "quota exceeded" } },
+      { status: 429, headers: { "retry-after": "3600" } },
+    );
+    const zedCfg = (withCombo: boolean): OcxConfig => ({
+      port: 0,
+      defaultProvider: "zed",
+      oauthAccountFailover: { enabled: true },
+      providers: {
+        zed: { adapter: "zed", baseUrl: "https://cloud.zed.dev", authMode: "oauth", models: ["gpt-4o"] },
+        fallback: { adapter: "openai-chat", baseUrl: "https://fallback.test/v1", authMode: "key", apiKey: "sk-fallback", models: ["m2"] },
+      },
+      ...(withCombo ? {
+        combos: {
+          quotaOnly: {
+            strategy: "failover",
+            fallbackOn: ["quota"],
+            targets: [{ provider: "zed", model: "gpt-4o" }, { provider: "fallback", model: "m2" }],
+          },
+        },
+      } : {}),
+    } as unknown as OcxConfig);
+    try {
+      // 1) Replacement rebuild fails (account B lacks Zed userId): keep A's readable 429 and A's label.
+      const idA = "zed-account-a";
+      const idB = "zed-account-b";
+      await replaceProviderAccountSet("zed", {
+        activeAccountId: idA,
+        accounts: [
+          { id: idA, credential: { access: "zed-tok-a", refresh: "r-a", expires: Date.now() + 3_600_000, accountId: "user-a" } as never },
+          { id: idB, credential: { access: "zed-tok-b", refresh: "r-b", expires: Date.now() + 3_600_000 } as never },
+        ],
+      });
+      const zedMock = (onCompletion: (auth: string) => Response): typeof fetch => (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        const auth = new Headers(init?.headers).get("authorization") ?? "";
+        if (url.endsWith("/client/users/me")) return Response.json({ default_organization_id: "org-1" });
+        if (url.endsWith("/client/llm_tokens")) return Response.json({ token: auth.includes("user-a") ? "llm-a" : "llm-b" });
+        if (url.endsWith("/models")) return Response.json({ models: [{ provider: "open_ai", name: "gpt-4o" }] });
+        if (url.startsWith("https://fallback.test/")) {
+          return Response.json({ id: "cmpl-fb", object: "chat.completion", created: 1, model: "m2", choices: [{ index: 0, message: { role: "assistant", content: "fallback-ok" }, finish_reason: "stop" }] });
+        }
+        return onCompletion(auth);
+      }) as typeof fetch;
+      globalThis.fetch = zedMock(() => make429());
+      const logCtx: { model: string; provider: string; accountLogLabel?: string } = { model: "", provider: "" };
+      const failedRes = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "zed/gpt-4o", input: "hi", stream: false }),
+      }), zedCfg(false), logCtx);
+      expect(failedRes.status).toBe(429);
+      const failedBody = await failedRes.text();
+      expect(failedBody).toContain("quota exceeded");
+      expect(logCtx.accountLogLabel).toBe(oauthAccountLogLabel(idA, "zed"));
+      expect(logCtx.accountLogLabel).not.toBe(oauthAccountLogLabel(idB, "zed"));
+
+      // Quota-only combo sees the preserved 429 and falls through to fallback without cooling B.
+      clearGenericFailoverHealth();
+      clearGenericAccountQuotaVerdictsForTests();
+      await setActiveAccount("zed", idA);
+      const comboRes = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "combo/quotaOnly", input: "hi", stream: false }),
+      }), zedCfg(true), { model: "", provider: "" });
+      expect(comboRes.status).toBe(200);
+      expect(await comboRes.text()).toContain("fallback-ok");
+      expect(eligibleFailoverAccounts("zed")).toContain(idB);
+
+      // 2) Control: replacement rebuild succeeds -> original 429 body is cancelled after replacement send and label moves to B.
+      clearGenericFailoverHealth();
+      await replaceProviderAccountSet("zed", {
+        activeAccountId: idA,
+        accounts: [
+          { id: idA, credential: { access: "zed-tok-a", refresh: "r-a", expires: Date.now() + 3_600_000, accountId: "user-a" } as never },
+          { id: idB, credential: { access: "zed-tok-b", refresh: "r-b", expires: Date.now() + 3_600_000, accountId: "user-b" } as never },
+        ],
+      });
+      let completionCalls = 0;
+      const cancelAtCalls: number[] = [];
+      const origStreamCancel = ReadableStream.prototype.cancel;
+      ReadableStream.prototype.cancel = function (...args) {
+        cancelAtCalls.push(completionCalls);
+        return origStreamCancel.apply(this, args);
+      };
+      try {
+        globalThis.fetch = zedMock(auth => {
+          completionCalls += 1;
+          if (auth.includes("llm-a")) return make429();
+          const sse = `data: ${JSON.stringify({ type: "response.completed", response: { id: "resp-ok", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "zed-b-ok" }] }] } })}\n\n`;
+          return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+        });
+        const okLog: { model: string; provider: string; accountLogLabel?: string } = { model: "", provider: "" };
+        const okRes = await handleResponses(new Request("http://localhost/v1/responses", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "zed/gpt-4o", input: "hi", stream: false }),
+        }), zedCfg(false), okLog);
+        expect(okRes.status).toBe(200);
+        await okRes.text();
+        expect(completionCalls).toBe(2);
+        expect(cancelAtCalls).toContain(2);
+        expect(cancelAtCalls).not.toContain(1);
+        expect(okLog.accountLogLabel).toBe(oauthAccountLogLabel(idB, "zed"));
+      } finally {
+        ReadableStream.prototype.cancel = origStreamCancel;
+      }
+    } finally {
+      globalThis.fetch = origFetch;
+      await flushResponseState();
+      releaseSpendHome();
+      clearComboSelectionState();
+      clearComboTargetCooldowns();
+      clearGenericAccountQuotaVerdictsForTests();
+      clearResponseStateForTests();
+      clearZedCaches();
+    }
   });
 
   test("a failover rebind discards the previous account's continuation scope", () => {
