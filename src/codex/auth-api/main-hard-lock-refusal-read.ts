@@ -6,13 +6,17 @@ import { isCodexAccountPaused } from "../account-pause";
 import { isAccountNeedsReauth } from "../account-runtime-state";
 import { getMainAccountHardLockStatus } from "../main-account-hard-lock";
 import type { MainHardLockRefusalDetails } from "../main-account-hard-lock-message";
-import { getValidMainAccountToken, mainAccountTokenIsCurrent, mainAccountTokenQuotaWriter } from "../main-account";
+import { getValidMainAccountToken, mainAccountTokenIsCurrent, mainAccountTokenQuotaWriter, observedMainAccountPlan } from "../main-account";
+import { extractChatgptPlanType } from "../plan";
+import { nonEmptyPlan } from "./runtime-config";
 import {
   captureMainAccountIdentityGeneration, captureMainQuotaDispatch, getMainQuotaCredentialGeneration, getObservedMainQuotaIdentityKey,
   isMainAccountIdentityGenerationLive, isMainQuotaDispatchLive, matchesMainQuotaCredential, observeMainQuotaCredential,
 } from "../main-account-cache";
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { isNativeMainTrafficBlocked } from "../native-profile-startup";
+import { codexAccountFetch } from "../account-egress-runtime";
+import { withWorkspaceCreditBalance } from "../workspace-credit-balance";
 import {
   getMainPolicyQuota, getMainPolicyUsageObservedAt, getMainPolicyWindowObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence,
   parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
@@ -312,9 +316,10 @@ async function readCallerMainUsage(
   // Ordered like the main probe: a response publishes only if no later dispatch already published.
   const sequence = nextQuotaDispatchSequence();
   const key = `main:${writerGeneration}:${dispatch.credentialGeneration}`;
+  const signal = AbortSignal.timeout(WHAM_REQUEST_TIMEOUT_MS);
   const admission = await fetchCodexUsage(key, {
     headers: { Authorization: `Bearer ${caller.bearer}`, "ChatGPT-Account-Id": caller.accountId },
-    signal: AbortSignal.timeout(WHAM_REQUEST_TIMEOUT_MS),
+    signal,
   }, undefined, { pacingKey: key });
   // A joined read belongs to another owner, which publishes its own evidence.
   if (!admission || admission.kind === "joined") return false;
@@ -324,14 +329,31 @@ async function readCallerMainUsage(
     const data = await admission.response.json() as WhamUsageResponse;
     if (data === null || typeof data !== "object" || Array.isArray(data)) return false;
     // The main login may have changed while the read was in flight; never publish across it.
-    if (!isMainQuotaDispatchLive(dispatch) || !matchesMainQuotaCredential(caller.bearer, caller.accountId)
-      || writerGeneration !== captureConfigGeneration() || !isQuotaDispatchCurrent(sequence)) return false;
-    observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(data), dispatch.writer, writerGeneration);
-    const quota = parseUsageQuota(data);
+    const stillCurrent = () => isMainQuotaDispatchLive(dispatch)
+      && matchesMainQuotaCredential(caller.bearer, caller.accountId)
+      && writerGeneration === captureConfigGeneration() && isQuotaDispatchCurrent(sequence);
+    if (!stillCurrent()) return false;
+    // An omitted plan must not skip the Team lookup, and this path cannot open the login file
+    // to discover one. An explicit plan in the response stays as reported. The fallback is only
+    // for that lookup: copying a cached free or go label into the parsed response drops the
+    // weekly window the response itself reported.
+    const responsePlan = nonEmptyPlan(data.plan_type);
+    const lookupPlan = responsePlan
+      ?? nonEmptyPlan(extractChatgptPlanType(undefined, caller.bearer))
+      ?? nonEmptyPlan(observedMainAccountPlan());
+    const enriched = await withWorkspaceCreditBalance(lookupPlan ? { ...data, plan_type: lookupPlan } : data, {
+      accessToken: caller.bearer, chatgptAccountId: caller.accountId,
+    }, codexAccountFetch(null), signal);
+    if (!stillCurrent()) return false;
+    const usage: WhamUsageResponse = enriched.credits !== data.credits
+      ? { ...data, credits: enriched.credits }
+      : data;
+    observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(usage), dispatch.writer, writerGeneration);
+    const quota = parseUsageQuota(usage);
     if (!quota) return false;
-    const policyQuota = parseMainPolicyUsageQuota(data);
+    const policyQuota = parseMainPolicyUsageQuota(usage);
     setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, quota, writerGeneration, dispatch.writer, policyQuota,
-      undefined, false, false, isValidWhamHistoryObservation(data) ? quota : null);
+      undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null);
     publishQuotaDispatch(sequence);
     usable = true;
     return hasMainUsageObservation(policyQuota);
