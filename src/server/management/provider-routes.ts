@@ -42,6 +42,7 @@ import {
 } from "../../oauth";
 import { commitProviderPatch } from "./provider-patch-transaction";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
+import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { applyProviderPinFields } from "./provider-pin-fields";
 import { releaseRemovedProviderCredentials } from "./provider-credential-release";
 import { captureModelsOAuthTarget, mayResolveModelsOAuth, modelsOAuthTargetMatches } from "../../oauth/model-discovery-auth";
@@ -1341,9 +1342,6 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     const latest = config.providers[name];
     const latestPinError = applyProviderPinFields(prov, body.provider, latest);
     if (latestPinError) return jsonResponse({ error: latestPinError }, 400);
-    const pinsOwned = Object.hasOwn(body.provider, "pinnedReasoningEffort")
-      || Object.hasOwn(body.provider, "modelPinnedReasoningEfforts")
-      || latest?.pinnedReasoningEffort !== undefined || latest?.modelPinnedReasoningEfforts !== undefined;
     // Stage new-registration discovery state in a draft until validation passes.
     const registrationDraft = !latest ? {
       ...config,
@@ -1352,7 +1350,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     initializeProviderModelSelection(name, prov, latest, registrationDraft ?? config);
     const candidate = stripRegistryOnlyStaticHeaders(name, prov);
     const previous = Object.getOwnPropertyDescriptor(config.providers, name);
-    const rollback = pinsOwned ? captureConfigTopLevelRollback(config, ["defaultProvider", "modelDiscovery", "disabledModels"]) : undefined;
+    const rollback = captureConfigTopLevelRollback(config, ["defaultProvider", "modelDiscovery", "disabledModels"]);
     let validationError: string | undefined, removedCredentials: string[] = [];
     withConfigMutationLockSync(() => {
       validationError = anthropicInstancePublicationError(name, candidate, config.providers[name]);
@@ -1377,7 +1375,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
         if (body.setDefault === true) config.defaultProvider = name;
         (deps.saveConfigPreservingClaudeCode ?? save)(config);
       } catch (error) {
-        if (rollback) {
+        if (!(error instanceof ConfigWritePublishedError)) {
           if (previous) Object.defineProperty(config.providers, name, previous);
           else delete config.providers[name];
           rollback();

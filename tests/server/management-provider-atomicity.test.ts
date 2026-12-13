@@ -415,3 +415,51 @@ describe("provider PATCH durable atomicity", () => {
     expect(persisted?.providers.relay.modelContextTiers).toEqual(expected);
   });
 });
+
+
+describe("provider POST durable atomicity", () => {
+  const relayBody = {
+    name: "relay",
+    provider: {
+      adapter: "openai-chat",
+      baseUrl: "https://changed.example/v1",
+      models: ["relay-model"],
+    },
+  };
+
+  test("a failed save restores the previous provider when the row has no reasoning pin", async () => {
+    const config = fixture();
+    const before = structuredClone(config.providers.relay);
+    const h = harness(config, () => { throw failure; });
+    await expect(h.post(relayBody)).rejects.toBe(failure);
+    expect(config.providers.relay).toEqual(before);
+    expect(config.defaultProvider).toBe("fallback");
+    expect(h.events).toEqual(["save"]);
+    expect(routeModel(config, "relay/relay-model").provider.baseUrl).toBe("https://relay.example/v1");
+  });
+
+  test("a failed save of a new provider removes the unpublished row", async () => {
+    const config = fixture();
+    const h = harness(config, () => { throw failure; });
+    await expect(h.post({
+      name: "extra",
+      setDefault: true,
+      provider: { adapter: "openai-chat", baseUrl: "https://extra.example/v1", models: ["extra-model"] },
+    })).rejects.toBe(failure);
+    expect(config.providers.extra).toBeUndefined();
+    expect(config.defaultProvider).toBe("fallback");
+  });
+
+  test("publication keeps the new provider when later bookkeeping throws", async () => {
+    const config = fixture();
+    saveConfig(config);
+    armClaudeCodeBaseline(config);
+    const h = harness(config, saveConfigPreservingClaudeCode);
+    spyOn(derivedRegistries, "refreshConfigDerivedRegistries").mockImplementation(() => { throw failure; });
+    await expect(h.post(relayBody)).rejects.toMatchObject({ name: "ConfigWritePublishedError", cause: failure });
+    const disk = JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as OcxConfig;
+    expect(config.providers.relay.baseUrl).toBe("https://changed.example/v1");
+    expect(config.providers.relay).toEqual(disk.providers.relay);
+    expect(routeModel(config, "relay/relay-model").provider.baseUrl).toBe("https://changed.example/v1");
+  });
+});
