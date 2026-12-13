@@ -326,6 +326,30 @@ describe("Responses V2 pre-turn compaction HTTP 429 fallback (#9543)", () => {
         ),
         expectedRetryAfter: "120",
       },
+      {
+        label: "nested response.error insufficient_quota envelope",
+        make: () => new Response(
+          JSON.stringify({ response: { error: { type: "insufficient_quota", code: "insufficient_quota", message: "quota" } } }),
+          { status: 429, headers: { "content-type": "application/json", "retry-after": "120" } },
+        ),
+        expectedRetryAfter: "120",
+      },
+      {
+        label: "nested last_error credit_balance_exhausted envelope",
+        make: () => new Response(
+          JSON.stringify({ last_error: { type: "billing_error", code: "credit_balance_exhausted", message: "No credits" } }),
+          { status: 429, headers: { "content-type": "application/json", "retry-after": "120" } },
+        ),
+        expectedRetryAfter: "120",
+      },
+      {
+        label: "nested response.error generic rate_limit_exceeded stays eligible",
+        make: () => new Response(
+          JSON.stringify({ response: { error: { type: "rate_limit_error", code: "rate_limit_exceeded", message: "Busy" } } }),
+          { status: 429, headers: { "content-type": "application/json", "retry-after": "120" } },
+        ),
+        expectedRetryAfter: null,
+      },
     ];
 
     for (const item of cases) {
@@ -663,6 +687,46 @@ describe("Responses V2 pre-turn compaction HTTP 429 fallback (#9543)", () => {
     );
     expect(decoratedLogRes.status).toBe(429);
     expect(decoratedLogRes.headers.get("retry-after")).toBe("13828");
+  });
+
+  test("native-passthrough preserves Retry-After on nested response.error insufficient_quota while omitting it for generic rate_limit_exceeded", async () => {
+    const meta = turnMetadata();
+    const nativeConfig = baseConfig({
+      providers: {
+        "openai-apikey": {
+          adapter: "openai-responses",
+          authMode: "key",
+          apiKey: "fixture-openai-key",
+          supportsNativeCompactionTrigger: true,
+        },
+      },
+    });
+
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ response: { error: { type: "insufficient_quota", code: "insufficient_quota", message: "quota" } } }),
+      { status: 429, headers: { "content-type": "application/json", "retry-after": "120" } },
+    )) as typeof fetch;
+
+    const quotaRes = await handleResponses(
+      makeRequest(compactionBody("openai-apikey/gpt-6.2-sol"), { "x-codex-turn-metadata": meta }),
+      nativeConfig,
+      { model: "", provider: "" },
+    );
+    expect(quotaRes.status).toBe(429);
+    expect(quotaRes.headers.get("retry-after")).toBe("120");
+
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ response: { error: { type: "rate_limit_error", code: "rate_limit_exceeded", message: "busy" } } }),
+      { status: 429, headers: { "content-type": "application/json", "retry-after": "120" } },
+    )) as typeof fetch;
+
+    const rateLimitRes = await handleResponses(
+      makeRequest(compactionBody("openai-apikey/gpt-6.2-sol"), { "x-codex-turn-metadata": meta }),
+      nativeConfig,
+      { model: "", provider: "" },
+    );
+    expect(rateLimitRes.status).toBe(429);
+    expect(rateLimitRes.headers.get("retry-after")).toBeNull();
   });
 });
 

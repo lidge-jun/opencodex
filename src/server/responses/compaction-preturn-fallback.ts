@@ -256,11 +256,19 @@ async function isRetryablePreTurn429Body(response: Response, signal: AbortSignal
     }
     const root = record(parsed);
     if (!root) return true;
-    if (root.retryable === false) return false;
-    const error = record(root.error);
-    if (error?.retryable === false) return false;
-    if (isNonFallback429Token(error?.code, error?.type) || isNonFallback429Token(root.code, root.type)) {
-      return false;
+    const responseEnvelope = record(root.response);
+    const carriers = [
+      root,
+      record(root.error),
+      record(root.last_error),
+      responseEnvelope,
+      record(responseEnvelope?.error),
+      record(responseEnvelope?.last_error),
+    ];
+    for (const carrier of carriers) {
+      if (!carrier) continue;
+      if (carrier.retryable === false) return false;
+      if (isNonFallback429Token(carrier.code, carrier.type)) return false;
     }
     return true;
   } catch {
