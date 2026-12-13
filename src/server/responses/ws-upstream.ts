@@ -171,7 +171,7 @@ export async function codexWsUpstreamFetch(
   onPhysicalDispatch?: (body: BodyInit | null | undefined) => void,
   /** Opt-in pre-output refusal hold (#6969); see codexWsExchange. */
   preOutputRefusalHold?: CodexWsPreOutputRefusalHold,
-  onContinuationDispatch?: (frame: { body: Record<string, unknown>; text: string }) => void,
+  onContinuationDispatch?: (frame: { body: Record<string, unknown>; text: string; explicitReasoningOverride?: boolean }) => void,
   explicitProxy?: string,
   /** Trusted admitted caller (codexWsCallerKey); scopes pooled sockets and incremental prefixes. */
   caller?: string,

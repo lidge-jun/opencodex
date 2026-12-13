@@ -15,6 +15,8 @@ export const RESPONSES_CORE_MODULES = [
   "native-response-control.ts",
   "native-continuation-refusal.ts",
   "native-continuation-send.ts",
+  // Reached from passthrough dispatch, request transport, and native continuations: configuration_update effort logging (#9578).
+  "configuration-update-effort.ts",
   "native-tool-results.ts",
   "native-response-output.ts",
   "native-response-json.ts",
