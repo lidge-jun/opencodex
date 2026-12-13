@@ -69,6 +69,9 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   shipped catalog row, so roster absence is the only evidence available for either. Astra Minor
   borrows `gpt-6-astra` capability metadata for catalog rows only; it has no wire normalization, so
   a request goes upstream as `gpt-6-astra-minor`.
+  `cachedAvailableAccountGatedNativeModels` ignores a cached grant when the stored credential
+  identity differs. An unreadable credential leaves that grant in place, because the read cannot
+  separate a deleted account from a transient miss. Coverage: `tests/codex-integration/codex-entitlement-identity-read-fence.test.ts`.
 
 - The flagship roster that lists unconditionally is `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`,
   `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra` (Sol and Luna added 2026-09-23 from a
