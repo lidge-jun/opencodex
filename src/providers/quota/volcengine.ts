@@ -170,7 +170,9 @@ export function parseVolcengineAfpQuota(payload: unknown, now = Date.now()): Pro
     if (!win) return undefined;
     const limit = toFiniteNumber(win.Quota);
     if (limit === undefined || limit <= 0) return undefined;
-    const used = Math.max(0, toFiniteNumber(win.Used) ?? 0);
+    const rawUsed = win.Used === undefined ? 0 : toFiniteNumber(win.Used);
+    if (rawUsed === undefined || rawUsed < 0) return undefined;
+    const used = rawUsed;
     const percent = normalizePercent((used / limit) * 100);
     if (percent === undefined) return undefined;
     const resetAt = normalizeResetAt(win.ResetTime ?? win.ResetTimestamp);

@@ -545,7 +545,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
               if (idDelta && !call.id) call.id = idDelta;
               if (typeof rawName === "string" && rawName && !call.name) call.name = rawName;
               if (typeof rawArguments === "string") call.sawArgumentsString = true;
-              if (!call.providerMetadata) { const meta = chatToolCallGoogleMetadata(rawToolCall, provider.baseUrl); if (meta) call.providerMetadata = meta; }
+              if (!call.providerMetadata) { const meta = chatToolCallGoogleMetadata(rawToolCall, provider.baseUrl); if (meta) { budget.chargeRetained(budgetEncoder.encode(meta.google.thoughtSignature).byteLength, { kind: "tool_args", callId: call.key }); call.providerMetadata = meta; } }
               // Tool-call deltas are BUFFERED until a terminal signal, so this adapter can
               // consume upstream frames for a long time while yielding nothing. The Responses
               // bridge reads adapter activity, not socket activity, so a model that streams a

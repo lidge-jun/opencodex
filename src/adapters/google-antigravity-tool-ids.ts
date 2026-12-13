@@ -122,7 +122,42 @@ export function ensureAntigravityClaudeToolCallIds(modelName: string, contents: 
 
   let modified = false;
   for (const exchange of exchanges) {
-    // Pass 1: assign synthetic IDs to any functionCall missing an ID.
+    // Pass 0: reserve existing exact call<->response ID matches first.
+    const claimedCallIndices = new Set<number>();
+    const claimedResponseIndices = new Set<number>();
+    for (let ri = 0; ri < exchange.responses.length; ri++) {
+      const resp = exchange.responses[ri]!;
+      if (!resp.hasId) continue;
+      const ci = exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && call.hasId && call.id === resp.id);
+      if (ci >= 0) {
+        claimedCallIndices.add(ci);
+        claimedResponseIndices.add(ri);
+      }
+    }
+
+    // Pass 0b: reverse partial-ID pairing — reuse an unmatched explicit response ID on a matching
+    // ID-less functionCall (by tool name first, then positionally) before synthesizing fresh IDs.
+    for (let ri = 0; ri < exchange.responses.length; ri++) {
+      const resp = exchange.responses[ri]!;
+      if (!resp.hasId || claimedResponseIndices.has(ri)) continue;
+      let ci = resp.name
+        ? exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && !call.hasId && call.name === resp.name)
+        : -1;
+      if (ci < 0) {
+        ci = exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && !call.hasId);
+      }
+      if (ci >= 0) {
+        const call = exchange.calls[ci]!;
+        call.id = resp.id;
+        call.target.id = resp.id;
+        call.hasId = true;
+        claimedCallIndices.add(ci);
+        claimedResponseIndices.add(ri);
+        modified = true;
+      }
+    }
+
+    // Pass 1: assign synthetic IDs to any remaining functionCall missing an ID.
     for (const call of exchange.calls) {
       if (!call.hasId) {
         call.id = nextSyntheticId();
@@ -130,14 +165,6 @@ export function ensureAntigravityClaudeToolCallIds(modelName: string, contents: 
         call.hasId = true;
         modified = true;
       }
-    }
-
-    // Track calls already claimed by responses that arrived with explicit IDs.
-    const claimedCallIndices = new Set<number>();
-    for (const resp of exchange.responses) {
-      if (!resp.hasId) continue;
-      const idx = exchange.calls.findIndex((call, i) => !claimedCallIndices.has(i) && call.id === resp.id);
-      if (idx >= 0) claimedCallIndices.add(idx);
     }
 
     // Pass 2: match missing-ID responses by tool name first (FIFO).

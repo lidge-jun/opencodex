@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import { keyQuotaReaderForProvider } from "../../src/providers/quota/vendor-probes-key";
 import { TERMINAL_QUOTA_FAILURE } from "../../src/providers/quota/report-cache";
-import { signVolcengineOpenApiRequest, volcengineCanonicalQuery } from "../../src/providers/quota/volcengine";
+import { parseVolcengineAfpQuota, signVolcengineOpenApiRequest, volcengineCanonicalQuery } from "../../src/providers/quota/volcengine";
 import { VOLCENGINE_AGENT_PLAN_MODELS, VOLCENGINE_CODING_PLAN_MODELS } from "../../src/providers/registry/model-seeds";
 import type { OcxProviderConfig } from "../../src/types";
 
@@ -88,9 +88,12 @@ describe("Volcengine Ark AFP & Coding Plan backend quota probe (issue #9534 + cc
     });
     expect(signed.xDate).toBe("20261213T102030Z");
     expect(signed.xContentSha256).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-    expect(signed.authorization).toMatch(
-      /^HMAC-SHA256 Credential=AKLT_DEMO\/20261213\/cn-beijing\/ark\/request, SignedHeaders=host;x-date;x-content-sha256;content-type, Signature=[0-9a-f]{64}$/,
+    expect(signed.authorization).toBe(
+      "HMAC-SHA256 Credential=AKLT_DEMO/20261213/cn-beijing/ark/request, SignedHeaders=host;x-date;x-content-sha256;content-type, Signature=fff7ffe4ac55e5e0b0566791dd8a7be756a8b6dcca1640c5b47b15b84abaf97a",
     );
+    // Unreadable non-numeric Used must NOT silently become 0%
+    expect(parseVolcengineAfpQuota({ Result: { AFPFiveHour: { Quota: 50, Used: "N/A" } } })).toBeUndefined();
+    expect(parseVolcengineAfpQuota({ Result: { AFPFiveHour: { Quota: 50, Used: -5 } } })).toBeUndefined();
   });
 
   test("selects GetAFPUsage for /api/plan and GetCodingPlanUsage for /api/coding with no cross-plan fallback", async () => {

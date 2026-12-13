@@ -38,13 +38,16 @@ describe("openai-chat Gemini thought_signature multi-turn preservation (CLIProxy
       "data: [DONE]\n\n",
     ].join("");
     const res = new Response(sse, { headers: { "content-type": "text/event-stream" } });
+    const budget = createTranslatorBudget();
     const events: AdapterEvent[] = [];
-    for await (const ev of adapter.parseStream(res, createTranslatorBudget())) {
+    for await (const ev of adapter.parseStream(res, budget)) {
       events.push(ev);
     }
     const start = events.find(e => e.type === "tool_call_start");
     expect(start).toBeDefined();
     expect(start?.type === "tool_call_start" && start.providerMetadata?.google?.thoughtSignature).toBe(REAL_SIG);
+    expect(budget.snapshot().highWaterBytes).toBeGreaterThanOrEqual(Buffer.byteLength(REAL_SIG));
+    expect(budget.snapshot().currentBytes).toBe(0);
   });
 
   test("extracts extra_content.google.thought_signature on buffered tool calls for Google OpenAI-compat hosts", async () => {

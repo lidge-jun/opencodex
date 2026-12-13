@@ -97,5 +97,14 @@ describe("Antigravity Claude missing tool call ID synthesis (CLIProxyAPI 0037714
     ];
     expect(ensureAntigravityClaudeToolCallIds("claude-sonnet-4-6", verbatim)).toBe(true);
     expect((verbatim[1]!.parts[0] as { functionResponse: { id?: string } }).functionResponse.id).toBe(" toolu_padded ");
+
+    // Reverse partial-ID pairing: response has an explicit ID while call omits it -> reuse response ID
+    const reversePartial = [
+      { role: "model", parts: [{ functionCall: { name: "f", args: {} } }] },
+      { role: "user", parts: [{ functionResponse: { id: "toolu_keep", name: "f", response: { result: "ok" } } }] },
+    ];
+    expect(ensureAntigravityClaudeToolCallIds("claude-sonnet-4-6", reversePartial)).toBe(true);
+    expect((reversePartial[0]!.parts[0] as { functionCall: { id?: string } }).functionCall.id).toBe("toolu_keep");
+    expect((reversePartial[1]!.parts[0] as { functionResponse: { id?: string } }).functionResponse.id).toBe("toolu_keep");
   });
 });
