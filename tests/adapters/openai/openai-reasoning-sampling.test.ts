@@ -103,14 +103,39 @@ describe("GPT-6 / OpenAI reasoning sampling parameter stripping (magpie 57fd9d5)
     expect(noneBody.top_p).toBe(0.9);
 
     // Omitted effort on a none-capable model (including dated snapshot) keeps temperature/top_p
-    for (const modelId of ["gpt-6.1-terra", "gpt-6.1-terra-2026-10-27"]) {
-      const defaultTerra = await createOpenAIChatAdapter(openaiProvider).buildRequest(
-        makeParsed(modelId, { temperature: 0.3, topP: 0.8 }),
-        openaiProvider,
-      );
-      const terraBody = JSON.parse(defaultTerra.body!) as Record<string, unknown>;
-      expect(terraBody.temperature).toBe(0.3);
-      expect(terraBody.top_p).toBe(0.8);
+    // both with no configured ladder and with a restricted Codex-visible ladder (low/medium/high).
+    const restrictedLadderOpenAI: OcxProviderConfig = {
+      ...openaiProvider,
+      reasoningEfforts: ["low", "medium", "high"],
+    };
+    for (const provider of [openaiProvider, restrictedLadderOpenAI]) {
+      for (const modelId of ["gpt-6.1-terra", "gpt-6.1-terra-2026-10-27"]) {
+        const defaultTerra = await createOpenAIChatAdapter(provider).buildRequest(
+          makeParsed(modelId, { temperature: 0.3, topP: 0.8 }),
+          provider,
+        );
+        const terraBody = JSON.parse(defaultTerra.body!) as Record<string, unknown>;
+        expect(terraBody.temperature).toBe(0.3);
+        expect(terraBody.top_p).toBe(0.8);
+
+        const passthroughTerra = buildOpenAIChatPassthroughRequest(
+          provider,
+          { model: modelId, messages: [{ role: "user", content: "hi" }], temperature: 0.3, top_p: 0.8 },
+          modelId,
+          false,
+        );
+        const passthroughBody = JSON.parse(passthroughTerra.body!) as Record<string, unknown>;
+        expect(passthroughBody.temperature).toBe(0.3);
+        expect(passthroughBody.top_p).toBe(0.8);
+
+        const highTerra = await createOpenAIChatAdapter(provider).buildRequest(
+          makeParsed(modelId, { temperature: 0.3, topP: 0.8, reasoning: "high" }),
+          provider,
+        );
+        const highBody = JSON.parse(highTerra.body!) as Record<string, unknown>;
+        expect(highBody.temperature).toBeUndefined();
+        expect(highBody.top_p).toBeUndefined();
+      }
     }
 
     // Non-reasoning model (gpt-4.1), chat variant (gpt-5-chat-latest), and relay (OpenRouter) keep sampling

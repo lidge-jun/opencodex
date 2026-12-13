@@ -13,7 +13,6 @@
  * Copilot); third-party relays, OpenRouter, and other vendors are left untouched.
  */
 
-import { modelRecordValue } from "../../reasoning-effort";
 import type { OcxProviderConfig } from "../../types";
 
 const OPENAI_REASONING_MODEL_RE = /^(?:o[1-9]\d*(?:-|$)|gpt-(?:[5-9]|[1-9]\d+)(?:[.-]|$))/i;
@@ -65,15 +64,12 @@ export function appliesOpenAIReasoningSamplingRules(
     || host.endsWith(".cognitiveservices.azure.com");
 }
 
-/** Whether `modelId` supports `reasoning_effort: "none"` (so omitted effort may keep sampling). */
-export function openAIReasoningModelSupportsNoneEffort(
-  provider: Pick<OcxProviderConfig, "modelReasoningEfforts" | "reasoningEfforts">,
-  modelId: string,
-): boolean {
-  const configured = modelRecordValue(provider.modelReasoningEfforts, modelId) ?? provider.reasoningEfforts;
-  if (configured !== undefined) {
-    return configured.some(level => level.toLowerCase() === "none");
-  }
+/**
+ * Whether `modelId` accepts sampling parameters when `reasoning_effort` is omitted upstream.
+ * Determined from model identity rather than configured Codex-visible `reasoningEfforts` ladders,
+ * since an advertised picker subset does not activate upstream reasoning when the field is omitted.
+ */
+export function openAIReasoningModelSupportsNoneEffort(modelId: string): boolean {
   const base = modelId.trim().toLowerCase().replace(/-\d{4}-\d{2}-\d{2}$/, "");
   return DEFAULT_NONE_CAPABLE_MODELS.has(base);
 }
@@ -84,7 +80,7 @@ export function openAIReasoningModelSupportsNoneEffort(
  */
 export function stripOpenAIReasoningSampling(
   body: Record<string, unknown>,
-  provider: Pick<OcxProviderConfig, "adapter" | "baseUrl" | "modelReasoningEfforts" | "reasoningEfforts">,
+  provider: Pick<OcxProviderConfig, "adapter" | "baseUrl">,
   modelId: string,
   effort: unknown,
 ): boolean {
@@ -92,7 +88,7 @@ export function stripOpenAIReasoningSampling(
   if (!appliesOpenAIReasoningSamplingRules(provider) || !isOpenAIReasoningModel(modelId)) return false;
   const cls = samplingEffortClass(effort);
   if (cls === "none") return false;
-  if (cls === "default" && openAIReasoningModelSupportsNoneEffort(provider, modelId)) return false;
+  if (cls === "default" && openAIReasoningModelSupportsNoneEffort(modelId)) return false;
   let changed = false;
   if (body.temperature !== undefined) { delete body.temperature; changed = true; }
   if (body.top_p !== undefined) { delete body.top_p; changed = true; }

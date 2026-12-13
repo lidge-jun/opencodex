@@ -53,7 +53,7 @@ import {
   hasKeyPoolFailover,
   rotateProviderTransportOn401,
   rateLimitRetryDelayMs,
-  rotateProviderTransportOn429,
+  rotateProviderTransportOn429, rotateProviderTransportOnConcurrentLimit,
 } from "../../providers/key-failover";
 import {
   fetchWithTransientRetry,
@@ -1300,30 +1300,22 @@ export async function prepareAdapterExchange(
       // Multi-key 429 failover: rotate to the next pool key (cooldown-aware) and retry the
       // SAME request once per remaining key. OAuth/forward providers and single-key pools
       // return null immediately, so this stays a no-op for them (src/providers/key-failover.ts).
-      while (upstreamResponse.status === 429 && !isAutomaticReplayBlocked(upstreamResponse) && hasKeyPoolFailover(route.provider)) {
+      while ((upstreamResponse.status === 429 || upstreamResponse.status === 403) && !isAutomaticReplayBlocked(upstreamResponse) && hasKeyPoolFailover(route.provider)) {
         // A quota exhaustion is dated in the BODY, not in `Retry-After` — OpenRouter
         // sends no header for it (#4024). Read a bounded prefix before the socket is
         // released below; a failed or slow read just leaves the header path in charge.
         // Peeks a bounded prefix and hands back a Response still carrying the whole
         // body, so the cancel below still releases the socket.
-        // The same prefix tells a spent quota from a rate limit, for a quota-only Combo leaving the pool.
+        // The same prefix tells a spent quota or concurrency cap from a rate limit, for a quota-only Combo leaving the pool.
         const peeked = await readQuotaRefusal(upstreamResponse, options.abortSignal).catch(() => undefined);
-        if (!peeked) { cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse(); }
-        if (options.abortSignal?.aborted) {
-          cleanupUpstreamAbort();
-          upstream.abort();
-          return clientCancelledResponse();
-        }
+        if (!peeked || options.abortSignal?.aborted) { cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse(); }
         upstreamResponse = peeked.response;
-        const quotaResetAt = peeked.at;
-        const rotated = rotateProviderTransportOn429(config, route.providerName, route.provider, {
-          retryAfter: upstreamResponse.headers.get("retry-after"),
-          now: Date.now(),
-          attemptedKey: route.provider.apiKey,
-          promptCacheKey: parsed.options.promptCacheKey,
-          quotaResetAt,
-          quotaExhausted: peeked.quotaExhausted,
-        });
+        const keyOpts = { retryAfter: upstreamResponse.headers.get("retry-after"), now: Date.now(), attemptedKey: route.provider.apiKey, promptCacheKey: parsed.options.promptCacheKey };
+        const rotated = upstreamResponse.status === 403
+          ? rotateProviderTransportOnConcurrentLimit(config, route.providerName, route.provider, 403, peeked.text, keyOpts)
+          : rotateProviderTransportOn429(config, route.providerName, route.provider, {
+            ...keyOpts, quotaResetAt: peeked.at, quotaExhausted: peeked.quotaExhausted, errorBody: peeked.text,
+          });
         if (!rotated) break;
         if (billingRecoveryActive && (options.abortSignal?.aborted || upstream.signal.aborted)) {
           cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse();

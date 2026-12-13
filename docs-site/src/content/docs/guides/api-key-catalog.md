@@ -444,6 +444,25 @@ On the pay-as-you-go Ark route, Kimi K3.1 Pro (`kimi-k3-1-pro`, including dated 
 replays tool-only assistant turns with an empty string. Its endpoint rejects the legacy
 empty-text array with HTTP 400; other Ark models keep their existing continuation format.
 
+**Volcengine Ark plan quota probes (opt-in).** Custom Ark Coding Plan (`/api/coding*`) and Agent
+Plan (`/api/plan*`) provider URLs inherit their respective curated plan catalogs automatically.
+Quota probing for those plan routes queries Volcengine's OpenAPI control plane
+(`https://open.volcengineapi.com`, signed with Volcengine V4 HMAC-SHA256) and therefore requires a
+Volcengine IAM AccessKey/SecretKey pair in the proxy environment — your Ark inference API key is
+separate and is never sent to the control plane:
+
+- Primary credential pair: `VOLCENGINE_ACCESS_KEY_ID` and `VOLCENGINE_SECRET_ACCESS_KEY`
+- Fallback credential pair: `ARK_ACCESS_KEY_ID` and `ARK_SECRET_ACCESS_KEY`
+
+The primary pair is evaluated as a unit: if either `VOLCENGINE_*` variable is non-empty, opencodex
+uses that pair exclusively and will not mix it with `ARK_*` variables; only when both
+`VOLCENGINE_*` variables are unset or blank does it read the `ARK_*` pair. When no complete
+AccessKey/SecretKey pair is configured, quota reports unavailable rather than falling back to the
+inference key. Endpoint selection stays strictly scoped to the configured base URL (`/api/plan*`
+queries `GetAFPUsage`, `/api/coding*` queries `GetCodingPlanUsage`, with no cross-plan fallback).
+Reported usage is display-only at the Volcengine account scope and does not drive inference key
+selection.
+
 > **Volcengine Plan usage restriction:** Volcengine documents Coding Plan and Agent Plan quota as
 > valid only inside supported AI coding tools, and warns that using a plan key for general API
 > calls may suspend the subscription or ban the account. Routing Codex or Claude Code through
