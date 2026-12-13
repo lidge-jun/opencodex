@@ -10,7 +10,7 @@ opencodex は Codex アプリにパッチを適用しません。Codex CLI/TUI �
 リリースは renderer 側で追加の remote allowlist を適用し、routed row を picker から除外する
 ことがあります。明示的な `nativeAlias: true` combo が、この上流不具合向けの互換モードです。
 
-Pool アカウントまたは保存済みの Direct ログインを変更した後、カタログの再生成時に保存済みログインが変わったことを確認できれば、opencodex は旧ログインのアカウント限定モデルのキャッシュを使用しません。再生成までは古い項目が表示されることがあります。更新するには `ocx sync` を実行します。現在のログインを読み取れない場合、キャッシュは有効期限まで使われることがあります。選択肢への表示はアクセス権を保証せず、リクエスト時の確認も変わりません。
+Pool アカウントまたは保存済みの Direct ログインを変更した後、カタログの再生成時に保存済みログインが変わったことを確認できれば、opencodex は旧ログインのアカウント限定モデルのキャッシュを使用しません。カタログを再生成するには `ocx sync` を実行します。既定では Codex は再起動されません。同期後も実行中の選択画面に古い項目が残る場合は、該当する Codex アプリまたはクライアントを再起動してください。現在のログインを読み取れない場合、キャッシュは有効期限まで使われることがあります。選択肢への表示はアクセス権を保証せず、リクエスト時の確認も変わりません。
 
 OpenAI エントリには、ネイティブ Codex ログインと、名前空間付きの `openai-apikey/<model>` API キーという 2 つの資格情報ルートがあります。`codexAccountMode` だけを Pool と Direct の間で変更しても、ピッカー ID は変わりません。ただし、`codexAccountPickerEnabled` によって account-qualified picker 行が有効で、`codexAccountNamespaces` に対象アカウントが存在する selector がある場合、opencodex は対応するアカウントごとに `<selector>/<native-openai-model>` 行を追加し、ピッカーでは bare native 行を非表示にします。Selector 名はユーザーが決める公開ラベルであり、組み込みのアカウント role の意味はありません。`selector` 付きの行を選択すると、対応付けられたアカウントだけが使用され、アクティブな Pool アカウントは変更されません。対象を利用できない場合、別のアカウントへ切り替えずにリクエストが失敗します。詳しくは [Codex アカウントの明示的な selector](/reference/configuration/routing/#exact-codex-account-selectors) を参照してください。
 
