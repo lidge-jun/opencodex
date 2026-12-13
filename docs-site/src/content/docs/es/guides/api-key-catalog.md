@@ -186,6 +186,13 @@ Los tres modelos públicos MiMo V2.6 admiten razonamiento y un interruptor para 
 
 En la ruta Ark de pago por uso, Kimi K3.1 Pro (`kimi-k3-1-pro`, incluidas las versiones con fecha) reproduce los turnos del asistente que solo contienen herramientas con una cadena vacía. Su endpoint rechaza el antiguo array de texto vacío con HTTP 400; los demás modelos de Ark conservan su formato de continuación.
 
+**Sondas de cuota de planes Volcengine Ark (opcional).** Las URL personalizadas de Ark Coding Plan (`/api/coding*`) y Agent Plan (`/api/plan*`) heredan automáticamente sus catálogos de plan seleccionados. Las sondas de cuota de esas rutas consultan el plano de control OpenAPI de Volcengine (`https://open.volcengineapi.com`, firmado con Volcengine V4 HMAC-SHA256) y, por tanto, requieren un par IAM AccessKey/SecretKey de Volcengine en el entorno del proxy — la clave API de inferencia de Ark es independiente y nunca se envía al plano de control:
+
+- Par principal de credenciales: `VOLCENGINE_ACCESS_KEY_ID` y `VOLCENGINE_SECRET_ACCESS_KEY`
+- Par de respaldo de credenciales: `ARK_ACCESS_KEY_ID` y `ARK_SECRET_ACCESS_KEY`
+
+El par principal se evalúa como una unidad: si cualquiera de las variables `VOLCENGINE_*` tiene valor no vacío, opencodex usa ese par en exclusiva y no lo mezcla con las variables `ARK_*`; solo cuando ambas variables `VOLCENGINE_*` están ausentes o en blanco lee el par `ARK_*`. Cuando no hay un par AccessKey/SecretKey completo configurado, la cuota se informa como no disponible en lugar de recurrir a la clave de inferencia. La selección del endpoint queda estrictamente acotada a la URL base configurada (`/api/plan*` consulta `GetAFPUsage`, `/api/coding*` consulta `GetCodingPlanUsage`, sin respaldo entre planes). El uso informado es solo de visualización a nivel de cuenta Volcengine y no dirige la selección de claves de inferencia.
+
 > **Restricción de uso del plan Volcengine:** Volcengine documenta la cuota de Plan de codificación y Plan de agente como válida solo dentro de las herramientas de codificación de IA compatibles, y advierte que el uso de una clave de plan para las llamadas generales API puede suspender la suscripción o prohibir la cuenta. La ruta Codex o Claude Code a opencodex es el uso documentado; señalar otra automatización en una clave de plan no lo es. La ruta `volcengine` de pago por uso no conlleva tal restricción.
 
 **Detección de Chutes.** El preajuste `chutes` usa la pasarela LLM compartida fija de Chutes, compatible con OpenAI. Lee el catálogo público `/v1/models`, conserva solo las filas cuyos `supported_features` anuncian

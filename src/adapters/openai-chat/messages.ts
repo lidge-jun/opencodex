@@ -1,3 +1,4 @@
+import { googleThoughtSignatureExtraContent } from "./google-thought-signature";
 import { isMistralChatTarget, isNativeOpenAIChatTarget, stripBracketedModelSuffix } from "./wire";
 import { reasoningDetailSegmentForWire } from "./response-events";
 import { translatedChatDeveloperWireRole } from "./developer-role";
@@ -367,6 +368,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
             id,
             type: "function",
             function: { name: namespacedToolName(tc.namespace, tc.name), arguments: JSON.stringify(tc.arguments) },
+            ...googleThoughtSignatureExtraContent(tc, provider, replayCacheScope),
           }));
           if (!chatMsg.content) chatMsg.content = emptyAssistantContent(provider, parsed.modelId);
         }

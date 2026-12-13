@@ -42,6 +42,12 @@ const responseProvenance = new Set<WeakMap<Response, unknown>>();
 export function registerProviderResponseProvenance(markers: WeakMap<Response, unknown>): void {
   responseProvenance.add(markers);
 }
+export function carryProviderResponseProvenance(source: Response, target: Response): Response {
+  for (const markers of responseProvenance) {
+    if (markers.has(source)) markers.set(target, markers.get(source));
+  }
+  return target;
+}
 
 export type RequestPacingQueueOverloadReason = "queue_full" | "queue_expired" | "keys_exhausted";
 
@@ -656,9 +662,7 @@ export function trackProviderRequestSlotBody(
   // identity markers; the rewrap must not make a non-replayable response look replayable.
   const carryMarkers = (source: Response, target: Response): Response => {
     if (isNonReplayableResponse(source)) markResponseNonReplayable(target);
-    for (const markers of responseProvenance) {
-      if (markers.has(source)) markers.set(target, markers.get(source));
-    }
+    carryProviderResponseProvenance(source, target);
     return carryReplayRefusal(source, target);
   };
   registerPacedRetryResponse(wrapped, async (signal, readBody = readPacedRetryErrorBytes) => {
