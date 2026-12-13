@@ -1,6 +1,6 @@
 import { formatClientRetryAfter } from "../lib/client-retry-after";
 import { requestOwnedAffinityKey, honestAffinityDecision, callerOwnedFallbackAffinityDecision, captureRequestOwnedAffinityBindings, type RequestOwnedBindingSnapshot } from "./request-owned-affinity";
-import { requestOwnedMainPinState, mainCreditsHoldResetAt, callerMatchesObservedMain, callerOwnedUltraFastEligibility } from "./request-owned-main-pin";
+import { requestOwnedMainPinState, mainCreditsHoldResetAt, callerMatchesObservedMain, callerOwnedUltraFastEligibility, callerCodexWorkspaceAccountId } from "./request-owned-main-pin";
 export { requestOwnedMainPinState, callerCodexWorkspaceAccountId } from "./request-owned-main-pin";
 import type { OcxRuntimeProviderConfig } from "./auth-context-provider";
 export type { OcxRuntimeProviderConfig } from "./auth-context-provider";
@@ -949,6 +949,9 @@ export interface ResolveCodexAuthContextOptions {
   /** Live policy owner when the routing config is a caller-specific replay snapshot. */
   codexAuthPolicy?: CodexAuthPolicyConfig;
   excludeAccountId?: string;
+  /** Request-local visited accounts, applied before candidate ranking and auth. */
+  excludeAccountIds?: ReadonlySet<string>;
+  excludeWorkspaceIds?: ReadonlySet<string>;
   /** Resolve exactly this account without consulting or mutating Pool selection. */
   accountId?: string;
   /** Final native model selected for this request, used to select its quota group. */
@@ -1401,7 +1404,15 @@ async function resolveCodexAuthContextUnannotated(
     );
     const observedDeniedModelAccountIds = cachedDeniedCodexAccountIdsForModel(options.modelId, undefined, { excludeAccountIds, observedOnly: true });
     eligibility.deniedModelAccountIds = deniedModelAccountIds;
+    let excludedForModelRefusal = false;
+    const callerWorkspace = requestScopedMainCredential ? callerCodexWorkspaceAccountId(headers) : undefined;
+    const callerWorkspaceAlreadyAttempted = callerWorkspace !== undefined
+      && options.excludeWorkspaceIds?.has(callerWorkspace) === true;
     const selectionOptions = {
+      excludeAccountIds: callerWorkspaceAlreadyAttempted
+        ? new Set([...(options.excludeAccountIds ?? []), MAIN_CODEX_ACCOUNT_ID]) : options.excludeAccountIds,
+      excludeWorkspaceIds: options.excludeWorkspaceIds,
+      onCandidateExcluded: () => { excludedForModelRefusal = true; },
       // A fixed selector (exact account, Reserve) is outside the pool-only policy (#7410).
       explicitAccountSelector: fixedAccountId !== undefined,
       // Temporary switch drain keeps the candidate until the atomic claim rejects
@@ -1500,10 +1511,18 @@ async function resolveCodexAuthContextUnannotated(
         && !poolOnlyApplies
         && !(callerMatchesObservedMain(headers) && policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID))
         && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
+        && !options.excludeAccountIds?.has(MAIN_CODEX_ACCOUNT_ID)
+        && !callerWorkspaceAlreadyAttempted
       ) {
-        const context = await resolveKeyedCallerMain("unusable");
-        console.info("[codex] Pool used caller-owned main credential: no selectable stored account.");
-        return context;
+        try {
+          const context = await resolveKeyedCallerMain("unusable");
+          console.info("[codex] Pool used caller-owned main credential: no selectable stored account.");
+          return context;
+        } catch (error) {
+          if (!(excludedForModelRefusal && error instanceof CodexMainAccountHardLockError)) throw error;
+          // Main cannot serve, and the eligible pool rejected the model. Keep the existing
+          // model refusal instead of reporting Main's lock on behalf of the pool.
+        }
       }
       if (fixedAccountId !== undefined) {
         if (modelEligibleAccountIds && !modelEligibleAccountIds.has(fixedAccountId)) {
@@ -1518,6 +1537,9 @@ async function resolveCodexAuthContextUnannotated(
         throw new CodexPoolAuthenticationError("Selected Codex account is unavailable", {
           quarantinedMain: mainReason === "needs_reauth",
         });
+      }
+      if (excludedForModelRefusal) {
+        throw new CodexModelAvailabilityError("unsupported", REPEATED_MODEL_REFUSAL_MESSAGE);
       }
       // Recovery or a turn drain deliberately makes physical main unobservable.
       // If no healthy pool route is available, report the temporary fence rather
@@ -1551,6 +1573,7 @@ async function resolveCodexAuthContextUnannotated(
       });
     }
     accountId = selected;
+    if (options.excludeAccountIds?.has(accountId)) throw new CodexPoolAuthenticationError();
     if (repeatsObservedModelRefusal(fixedAccountId, config.activeCodexAccountPinned, accountId, deniedModelAccountIds, observedDeniedModelAccountIds)) throw new CodexModelAvailabilityError("unsupported", REPEATED_MODEL_REFUSAL_MESSAGE);
     if (accountId === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy);
     if (accountId === MAIN_CODEX_ACCOUNT_ID && nativeMainTrafficBlocked) {

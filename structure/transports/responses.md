@@ -1,6 +1,6 @@
 # Responses Transport
 
-Optional upload reduction follows [its contract](upload-reduction.md). Canonical HTTP and WebSocket sends share the [account installation identity contract](../providers/codex-installation-identity.md). The adapter serializes the isolated metadata before WS preparation; Direct and native main retain caller values.
+Optional upload reduction follows [its contract](upload-reduction.md). Canonical HTTP and WebSocket sends share the [account installation identity contract](../providers/codex-installation-identity.md). The adapter serializes the isolated metadata before WS preparation; Direct and native main retain caller values. Automatic Pool rotation after a proven pre-output refusal admits up to four eligible accounts within 30 seconds and within shared send and spend ceilings.
 WorkBuddy AI carries account-bound identity through initial dispatch and renewal under the [WorkBuddy contract](../providers/workbuddy.md).
 The shared WebSocket contracts define support and defaults for [native result continuations and function-result injection](streaming-health.md#experimental-native-function-result-injection) and [native mid-turn steering](streaming-health.md#experimental-native-mid-turn-steering).
 

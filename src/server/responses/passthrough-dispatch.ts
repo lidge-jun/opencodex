@@ -33,6 +33,7 @@ import { resolveConnectTimeoutMs } from "../../stall-timeout";
 import { codexSafetyBufferingFilterOptions, createTerminalStatusTracker } from "../relay";
 import { imageGenToolCallAliases } from "../responses-image-gen-repair";
 import { rememberResponseState, isBodyNonPersistable } from "../../responses/state";
+import { codexQuotaRotationScope } from "../../codex/quota-rejection";
 import {
   currentTurnWireToolCatalogBody,
   hasExplicitEmptyToolCatalog,
@@ -114,6 +115,9 @@ import {
   shouldRetryCodexPoolAccountQuota,
   shouldRetryCodexPoolAccountTransient,
   retryCodexPoolOnAlternateAccount,
+  CODEX_POOL_TRAVERSAL_MAX_ACCOUNTS,
+  CODEX_POOL_TRAVERSAL_ADMISSION_MS,
+  shouldRetryCodexPoolAccountModel400,
   PoolPreOutputRefusals,
   subscriptionPreOutputRefusalHold,
   codexPoolAccountEgressRoute,
@@ -996,6 +1000,11 @@ export async function preparePassthroughExchange(
       : sendAccounting();
     // #6969: Subscription sends hold empty lifecycle frames so a pre-output refusal reaches the ladder below.
     const preOutputRefusals = new PoolPreOutputRefusals();
+    const poolTraversal = {
+      visited: new Set<string>(),
+      workspaces: new Set<string>(),
+      deadline: Date.now() + CODEX_POOL_TRAVERSAL_ADMISSION_MS,
+    };
     const preOutputRefusalHold = () => subscriptionPreOutputRefusalHold(admissionState.authCtx, route.provider, connectMs, options.comboAttempt);
     const onContinuationDispatch = createNativeContinuationDispatch(sendBudgetState, logCtx);
     try {
@@ -1620,7 +1629,7 @@ export async function preparePassthroughExchange(
     };
     recordDistributedResponseFailure(lastDistributedResponse ?? upstreamResponse, config, route.providerName, options.abortSignal);
     captureAffinityResponse(upstreamResponse);
-    if (!isReplayRefusalResponse(upstreamResponse) && usesCodexForwardPoolAuth(admissionState.authCtx, route.provider)) {
+    while (!isReplayRefusalResponse(upstreamResponse) && usesCodexForwardPoolAuth(admissionState.authCtx, route.provider)) {
       let poolRetryOutcome: number | undefined;
       const model400Denial = await observePassthroughCodexModelDenial(upstreamResponse,
         admissionState.authCtx, route.modelId, parsed.modelId, options.abortSignal);
@@ -1642,11 +1651,16 @@ export async function preparePassthroughExchange(
         poolRetryOutcome = upstreamResponse.status;
       }
 
-      if (poolRetryOutcome !== undefined && !isAutomaticReplayBlocked(upstreamResponse)) {
+      const quotaRotationScope = poolRetryOutcome !== undefined
+        ? await codexQuotaRotationScope(upstreamResponse, options.abortSignal) : undefined;
+      if (poolRetryOutcome !== undefined && quotaRotationScope !== "non_account" && !isAutomaticReplayBlocked(upstreamResponse)) {
         // A stored Pool replay precludes an account move. The gated-model ladder may continue
         // on the same confirmed account.
         const storedReplaySpent = codex401ReplayKind === "stored" && !wasAccountAutoPaused(upstreamResponse);
+        const previousPoolAccountId = admissionState.authCtx.accountId;
+        const traversableRefusal = model400Denial !== undefined || quotaRotationScope === "account";
         const retry = await retryCodexPoolOnAlternateAccount({
+          traversal: { ...poolTraversal, accountRejected: traversableRefusal },
           callerAuthHeaders,
           config,
           route,
@@ -1692,8 +1706,14 @@ export async function preparePassthroughExchange(
           requestState.selectedForwardHeaders = retry.selectedForwardHeaders;
           // Keep subagent quota-failure health keyed to the account that actually served.
           requestState.subagentFallbackAccountId = retry.authCtx.accountId;
+          if (traversableRefusal && retry.authCtx.accountId !== previousPoolAccountId
+            && poolTraversal.visited.size < CODEX_POOL_TRAVERSAL_MAX_ACCOUNTS && Date.now() < poolTraversal.deadline
+            && !isAutomaticReplayBlocked(upstreamResponse)
+            && (await shouldRetryCodexPoolAccountModel400(upstreamResponse, route.modelId, options.abortSignal, parsed.modelId)
+              || (await codexQuotaRotationScope(upstreamResponse, options.abortSignal)) === "account")) continue;
         }
       }
+      break;
     }
     // #6969: a projection nothing above recovered goes on as the original stream, before any reader.
     upstreamResponse = preOutputRefusals.restore(upstreamResponse);
