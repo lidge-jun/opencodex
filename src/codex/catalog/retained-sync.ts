@@ -59,7 +59,7 @@ import {
   upstreamNativeEntry,
 } from "./metadata";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
-import { bundledCatalogCacheState, bundledCodexCatalogSnapshot, loadBundledCodexCatalogAsync } from "./bundled";
+import { bundledCatalogCacheState, bundledCatalogObservationSnapshot, bundledCodexCatalogSnapshot, loadBundledCodexCatalogAsync } from "./bundled";
 import { isMultiAgentV2Enabled } from "../features";
 import { clampCatalogModelsToCodexSupport } from "./effort";
 import { suppressedSyntheticMaxCatalogSlugs } from "./model-hints";
@@ -561,7 +561,7 @@ function writeRetainedCatalogSync({
     },
   });
   applyNativeRosterMetadata(catalog.models, modelEntitlements, accountTargets, openaiContextCap, catalogModelsForMerge);
-  clampCatalogModelsToCodexSupport(catalog.models, { observedCatalog: bundledCodexCatalogSnapshot() });
+  clampCatalogModelsToCodexSupport(catalog.models, bundledCatalogObservationSnapshot());
   finalizeAutoReviewModelOverride(catalog.models, catalogModelsForMerge, config);
   advanceNativeInheritanceTemplate(catalog, catalog.models, shouldUpgradeToUpstreamEntry);
   // Last mutation before serialization; see `enforceCatalogSlugUniqueness` for why the ordering
