@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { buildCatalogEntries, normalizeRoutedCatalogEntry } from "../../src/codex/catalog";
+import { buildCatalogEntries, gatherRoutedModels, normalizeRoutedCatalogEntry } from "../../src/codex/catalog";
 import { applyProviderConfigHints } from "../../src/codex/catalog/model-hints";
 import { deriveEntry } from "../../src/codex/catalog/derive-entry";
+import { clearModelCache } from "../../src/codex/model-cache";
 import type { OcxProviderConfig } from "../../src/types";
+import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 
 describe("routed catalog search advertising", () => {
   test("cursor entries enable deferred discovery without advertising hosted web search", () => {
@@ -156,6 +158,169 @@ describe("routed catalog search advertising", () => {
       const reactivated = applyProviderConfigHints("bedrock", restrictedProvider, cachedForNative);
       expect(reactivated.webSearchToolType).toBe("text");
       expect(catalogRow("bedrock", reactivated)?.web_search_tool_type).toBe("text");
+    }
+  });
+
+  test("custom-only rows resolve Responses search policy through catalog gathering", async () => {
+    const providerName = "bedrock-search-custom-only";
+    const modelId = "global.amazon.ergo-1.0";
+    const originalFetch = globalThis.fetch;
+    clearModelCache(providerName);
+    globalThis.fetch = (() => { throw new Error("static custom-only fixture must not fetch"); }) as typeof fetch;
+    try {
+      const config = withStubbedProviderFetch({
+        port: 10100,
+        defaultProvider: providerName,
+        modelCacheTtlMs: 0,
+        providers: {
+          [providerName]: {
+            adapter: "openai-responses",
+            baseUrl: "https://bedrock.example/v1",
+            authMode: "key",
+            apiKey: "non-billable-fixture",
+            liveModels: false,
+            models: ["unrelated-model"],
+            modelCapabilities: { [modelId]: { responsesWebSearchContentTypes: false } },
+          },
+        },
+        customModels: [{
+          id: "custom-ergo",
+          provider: providerName,
+          modelId,
+          displayName: "Custom Amazon Ergo",
+          contextWindow: 96_000,
+          inputModalities: ["text"],
+          reasoningEfforts: ["low", "max"],
+          defaultReasoningEffort: "max",
+          addedAt: "2026-12-13T00:00:00.000Z",
+        }],
+      });
+      const models = await gatherRoutedModels(config);
+      const custom = models.find(model => model.provider === providerName && model.id === modelId);
+      const catalog = buildCatalogEntries(null, [], models) as Array<Record<string, unknown>>;
+      expect(catalog.find(entry => entry.slug === `${providerName}/${modelId}`)).toMatchObject({
+        web_search_tool_type: "text",
+        input_modalities: ["text"],
+      });
+      expect(custom).toMatchObject({
+        webSearchToolType: "text",
+        displayName: "Custom Amazon Ergo",
+        contextWindow: 96_000,
+        inputModalities: ["text"],
+        reasoningEfforts: ["low", "max"],
+        defaultReasoningEffort: "max",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearModelCache(providerName);
+    }
+  });
+
+  test("provider-derived search type survives a custom replacement and its explicit overrides", async () => {
+    const providerName = "bedrock-search-replacement";
+    const modelId = "global.amazon.ergo-1.0";
+    const originalFetch = globalThis.fetch;
+    let fetchCount = 0;
+    clearModelCache(providerName);
+    globalThis.fetch = (async () => {
+      fetchCount += 1;
+      return Response.json({
+        data: [{ id: modelId, owned_by: "fixture", context_length: 131_072, input_modalities: ["text", "image"] }],
+      });
+    }) as typeof fetch;
+    try {
+      const config = withStubbedProviderFetch({
+        port: 10100,
+        defaultProvider: providerName,
+        modelCacheTtlMs: 0,
+        providers: {
+          [providerName]: {
+            adapter: "openai-responses",
+            baseUrl: "https://bedrock.example/v1",
+            authMode: "key",
+            apiKey: "non-billable-fixture",
+            liveModels: true,
+            models: [modelId],
+            modelCapabilities: { [modelId]: { responsesWebSearchContentTypes: false } },
+          },
+        },
+        customModels: [{
+          id: "custom-ergo-replacement",
+          provider: providerName,
+          modelId,
+          displayName: "Custom Amazon Ergo",
+          contextWindow: 96_000,
+          inputModalities: ["text"],
+          reasoningEfforts: ["low", "max"],
+          defaultReasoningEffort: "max",
+          addedAt: "2026-12-13T00:00:00.000Z",
+        }],
+      });
+      const models = await gatherRoutedModels(config);
+      const custom = models.find(model => model.provider === providerName && model.id === modelId);
+      expect(fetchCount).toBeGreaterThan(0);
+      const catalog = buildCatalogEntries(null, [], models) as Array<Record<string, unknown>>;
+      expect(catalog.find(entry => entry.slug === `${providerName}/${modelId}`)).toMatchObject({
+        web_search_tool_type: "text",
+        input_modalities: ["text"],
+      });
+      expect(custom).toMatchObject({
+        webSearchToolType: "text",
+        displayName: "Custom Amazon Ergo",
+        contextWindow: 96_000,
+        inputModalities: ["text"],
+        reasoningEfforts: ["low", "max"],
+        defaultReasoningEffort: "max",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearModelCache(providerName);
+    }
+  });
+
+  test("custom-only chat sidecar rows keep image advertisement without Responses search metadata", async () => {
+    const providerName = "fixture-chat-sidecar";
+    const modelId = "sidecar-text-model";
+    const originalFetch = globalThis.fetch;
+    clearModelCache(providerName);
+    globalThis.fetch = (() => { throw new Error("static sidecar fixture must not fetch"); }) as typeof fetch;
+    try {
+      const config = withStubbedProviderFetch({
+        port: 10100,
+        defaultProvider: providerName,
+        modelCacheTtlMs: 0,
+        providers: {
+          [providerName]: {
+            adapter: "openai-chat",
+            baseUrl: "https://sidecar.example/v1",
+            authMode: "key",
+            apiKey: "non-billable-fixture",
+            liveModels: false,
+            models: ["unrelated-model"],
+            modelInputModalities: { [modelId]: ["text"] },
+            modelCapabilities: { [modelId]: { responsesWebSearchContentTypes: false } },
+          },
+        },
+        customModels: [{
+          id: "custom-sidecar",
+          provider: providerName,
+          modelId,
+          inputModalities: ["text"],
+          addedAt: "2026-12-13T00:00:00.000Z",
+        }],
+      });
+      const models = await gatherRoutedModels(config);
+      const custom = models.find(model => model.provider === providerName && model.id === modelId);
+      expect(custom?.webSearchToolType).toBeUndefined();
+      expect(custom?.inputModalities).toEqual(["text", "image"]);
+      const catalog = buildCatalogEntries(null, [], models) as Array<Record<string, unknown>>;
+      expect(catalog.find(entry => entry.slug === `${providerName}/${modelId}`)).toMatchObject({
+        web_search_tool_type: "text_and_image",
+        input_modalities: ["text", "image"],
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearModelCache(providerName);
     }
   });
 });

@@ -33,12 +33,15 @@ class accompany every inferred value. These are bundled estimates, not live gate
 `src/codex/catalog/routed-gather.ts` preserves it through custom-row gap filling and cache projection; explicit
 custom windows clear it. Re-hinting recomputes inferred windows and cap annotations rather than
 promoting the old estimate to an observation. Custom-only rows fill only missing context fields,
-leaving explicit modalities and reasoning unchanged. `src/codex/catalog/effort.ts` writes the
-estimate under `inferred_context_window` / `context_window_inference` in capability provenance,
-not `context_window`, so routing requirements still see unknown capacity. Existing asserted
-modality/tool evidence remains usable. Shared client catalogs, Claude context markers and exports
-consume the estimated window; operators must configure a lower window or Context cap when a relay
-serves less. Tests: `tests/codex-integration/vendor-context.test.ts`.
+leaving explicit modalities and reasoning unchanged. Custom replacements also carry the provider-derived
+`webSearchToolType`; when no discovery row exists, the gather resolves that field from the current
+provider policy and projects only the search hint. Context, modalities, reasoning and Vision-sidecar
+input keep their existing projection paths. `src/codex/catalog/effort.ts` writes the estimate under
+`inferred_context_window` / `context_window_inference` in capability provenance, not `context_window`,
+so routing requirements still see unknown capacity. Existing asserted modality/tool evidence remains
+usable. Shared client catalogs, Claude context markers and exports consume the estimated window;
+operators must configure a lower window or Context cap when a relay serves less. Tests:
+`tests/codex-integration/vendor-context.test.ts`.
 
 ## Native maximum windows
 

@@ -761,18 +761,34 @@ async function gatherRoutedModelsUncached(
           cm.reasoningEfforts, cm.defaultReasoningEffort),
       } : {}),
     } : base;
+    const customProviderHints = effectiveProvider
+      && (replaced?.webSearchToolType === undefined
+        || (merged.contextWindow === undefined && canInferVendorContext(cm.provider, effectiveProvider)))
+      ? applyProviderConfigHints(
+        cm.provider,
+        effectiveProvider,
+        { provider: cm.provider, id: cm.modelId },
+        providerContextCap(config, cm.provider),
+        metadataModelIdCaseFoldByProvider.get(cm.provider),
+        undefined,
+        metadataConfigDirByProvider.get(cm.provider),
+        false,
+      )
+      : undefined;
+    const customWebSearchToolType = replaced?.webSearchToolType ?? customProviderHints?.webSearchToolType;
+    const mergedWithSearchType = customWebSearchToolType !== undefined
+      ? { ...merged, webSearchToolType: customWebSearchToolType }
+      : merged;
     // A custom-only model may never appear in /models or the provider's configured roster.
     // Fill only its absent context; a full hint overlay would overwrite custom capabilities.
     const customContextHints = merged.contextWindow === undefined && effectiveProvider && canInferVendorContext(cm.provider, effectiveProvider)
-      ? applyProviderConfigHints(cm.provider, effectiveProvider, { provider: cm.provider, id: cm.modelId },
-        providerContextCap(config, cm.provider), metadataModelIdCaseFoldByProvider.get(cm.provider),
-        undefined, metadataConfigDirByProvider.get(cm.provider), false)
+      ? customProviderHints
       : undefined;
     const contextResolved: CatalogModel = customContextHints?.contextWindow !== undefined
-      ? { ...merged, contextWindow: customContextHints.contextWindow,
+      ? { ...mergedWithSearchType, contextWindow: customContextHints.contextWindow,
         ...(customContextHints.contextWindowInference ? { contextWindowInference: customContextHints.contextWindowInference } : {}),
         ...(customContextHints.contextCap !== undefined ? { contextCap: customContextHints.contextCap, contextCapped: customContextHints.contextCapped } : {}) }
-      : merged;
+      : mergedWithSearchType;
     // Catalog-advertised efforts are bounded whenever the model id is a pinned native
     // slug. Desktop validates that id, so a gateway such as YYLJ/gpt-6-astra still cannot
     // advertise none/minimal. Full native identity stays behind the alias predicate.

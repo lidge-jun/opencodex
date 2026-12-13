@@ -192,6 +192,7 @@ El preajuste de DeepSeek incluye `deepseek-flash` (el predeterminado), `deepseek
 ```
 
 Estos dos ajustes comparan el identificador del modelo respetando exactamente las mayúsculas y minúsculas. Use `PATCH /api/providers?name=<provider>` para cambiar cualquiera de los booleanos; asigne `null` a uno para borrar solo esa anulación. Un valor `false` elimina únicamente el campo correspondiente de la solicitud Responses final. Las demás opciones de búsqueda y los elementos de razonamiento cifrados se conservan. El catálogo declara la búsqueda alojada como `text` para el modelo nativo de Responses con esta restricción; las rutas del sidecar conservan `text_and_image`, y `supports_search_tool` sigue habilitado para descubrir herramientas de forma diferida.
+En las filas personalizadas del catálogo, la entrada exacta del modelo también determina `web_search_tool_type` de Codex, tanto si la fila aparece sola como si reemplaza un modelo descubierto del proveedor.
 
 Las configuraciones antiguas con una lista de esfuerzos explícitamente vacía y sin declaraciones de capacidades siguen publicando `capabilities.supports_reasoning: false` en `/v1/models`. Un `supportsReasoning: true` o `supportsThinkingToggle: true` explícito todavía anuncia pensamiento aunque la lista esté vacía.
 
