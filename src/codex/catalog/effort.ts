@@ -39,7 +39,7 @@ import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./par
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
 import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
-import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
+import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_GPT63_ASTRA_MODEL, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCodexCatalog } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
@@ -472,6 +472,20 @@ export function clampEntryToCodexSupportedEfforts(
     // `catalogEffortCompatibility` below.
     const kept = levels.filter(level => typeof level?.effort === "string"
       && (supported.has(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
+    // A previous sync can leave Astra's budget intact but remove Persistent from the saved row.
+    // Repair only the exact truncated list, preserving operator edits and the current default.
+    if (entry.slug === NATIVE_GPT63_ASTRA_MODEL && supported.has("persistent")
+      && !entry.opencodex_catalog_kind && entry.owned_by !== COMBO_NAMESPACE) {
+      const pin = UPSTREAM_NATIVE_ENTRIES.get(entry.slug);
+      const pinned = pin?.supported_reasoning_levels;
+      const budget = (pin?.model_messages as RawEntry | undefined)?.persistent_turn_budget;
+      if (Array.isArray(pinned) && budget
+        && Bun.deepEquals((entry.model_messages as RawEntry | undefined)?.persistent_turn_budget, budget)
+        && Bun.deepEquals(levels, pinned.filter(level => level.effort !== "persistent"))) {
+        const persistent = pinned.find(level => level.effort === "persistent");
+        if (persistent) kept.push({ ...persistent });
+      }
+    }
     if (requiresExactReserveEfforts(entry) || entry.opencodex_acp_thought_levels === true) {
       entry.supported_reasoning_levels = kept;
       if (kept.length === 0) {

@@ -84,6 +84,11 @@ It reports a clamp when its runtime identity, removed efforts or affected models
 syncs preserve the diagnostic timestamp and do not repeat that notice. This compatibility
 projection does not require running `ocx doctor`. If a clamp clears and later returns, it is reported again.
 
+If an earlier sync removed Persistent from GPT-6.3 Astra, select a Codex runtime that supports
+it and run `ocx sync` again. OpenCodex restores the option when the native model still has its
+original time budget and the other reasoning levels are unchanged. Restart Codex Desktop if
+it still shows the old list. Your default reasoning level stays the same.
+
 OpenCodex serializes its Codex configuration writes. On Windows, a file temporarily held open
 by another process gets a short, bounded retry. If access stays busy, retry the operation shortly;
 OpenCodex preserves the existing lock evidence and does not use that access failure to take over

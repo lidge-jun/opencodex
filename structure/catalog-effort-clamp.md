@@ -3,6 +3,12 @@
 `src/codex/catalog/effort.ts` projects each catalog onto the selected Codex runtime's supported
 efforts. This projection runs on each sync; its diagnostic is an observation, not a heartbeat.
 
+Both catalog writers restore Persistent on a retained native GPT-6.3 Astra row when the selected
+runtime supports it and the saved budget and reasoning levels match the shipped row with only
+Persistent removed. The repair leaves the default effort and other metadata intact.
+`tests/codex-integration/gpt63-configured-fallback-promotion.test.ts` covers recovery after a
+runtime upgrade, repeated projection, and the exclusion of routed and customized rows.
+
 `persistEffortClamp` in `src/codex/runtime.ts` compares the existing diagnostic's runtime path and
 version and the order-independent sets of removed efforts and affected models before writing.
 An unchanged observation preserves file bytes and its timestamp and returns false; a new nonempty
