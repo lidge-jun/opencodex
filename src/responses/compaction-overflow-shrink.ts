@@ -12,14 +12,19 @@
  *    calls, so a call never loses its output and signed reasoning never loses the tool use it
  *    precedes (Anthropic replay rejects a `tool_use` whose thinking block is gone).
  *
+ * Reasoning items never count toward the budget and never leave on their own. Whether a route
+ * sends one depends on local retention, the parser and each adapter's replay policy, so a
+ * reasoning item leaves only with the round it belongs to. A changed input therefore always
+ * removes or shortens content the provider receives.
+ *
  * User, developer and system messages, earlier compaction items, the compaction trigger, Codex
  * external task input (a call-less `function_call_output` seed, see `task-input.ts`) and any item
  * type this module does not recognize are never removed or rewritten. The budget comes from the
  * provider's own overflow report when its wording carries both numbers, otherwise from a fixed
- * ratio. Items the caller marks as local-only (reasoning the retried request never sends upstream)
- * are neither counted nor removed, and the caller may give the upstream size of an item whose
- * serialized form differs from what the provider receives. Pure: no I/O, no configuration reads;
- * the caller decides eligibility.
+ * ratio. Items the caller marks as local-only (reasoning held by local retention) are neither
+ * counted nor removed, and the caller may give the upstream size of an item whose serialized form
+ * differs from what the provider receives. Pure: no I/O, no configuration reads; the caller
+ * decides eligibility.
  */
 import { externalTaskInputOutput } from "./task-input";
 
@@ -29,6 +34,8 @@ const TOOL_OUTPUT_TYPES: ReadonlySet<string> = new Set(["function_call_output", 
 const TOOL_CALL_TYPES: ReadonlySet<string> = new Set(["function_call", "custom_tool_call", "tool_search_call"]);
 /** Items that may leave whole once trimming is not enough. */
 const DROPPABLE_TYPES: ReadonlySet<string> = new Set([...TOOL_OUTPUT_TYPES, ...TOOL_CALL_TYPES, "reasoning", "web_search_call"]);
+/** Items the parser reads without starting or ending a turn, so they never split a model round. */
+const NON_TURN_TYPES: ReadonlySet<string> = new Set(["additional_tools", "configuration_update", "compaction_trigger"]);
 
 /** A trimmed output always keeps at least this many characters of its own text. */
 export const MIN_TOOL_OUTPUT_CHARS = 2_000;
@@ -57,9 +64,9 @@ export interface CompactionOverflowShrink {
 
 export interface CompactionOverflowShrinkOptions {
   /**
-   * Items the retried dispatch keeps out of the upstream request, such as reasoning held by local
-   * reasoning retention or opaque reasoning a translating adapter drops. They stay in place, do not
-   * count toward the size and never join a round.
+   * Items the retried dispatch keeps out of the upstream request and must keep in the input, such
+   * as reasoning held by local reasoning retention. They stay in place, do not count toward the
+   * size and never join a round.
    */
   readonly localOnly?: (item: unknown) => boolean;
   /**
@@ -71,6 +78,7 @@ export interface CompactionOverflowShrinkOptions {
 
 type Item = Record<string, unknown>;
 const isRecord = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value);
+const isReasoning = (value: unknown): boolean => isRecord(value) && value.type === "reasoning";
 const toInt = (text: string | undefined): number => (text ? Number.parseInt(text.replace(/[,_\s]/g, ""), 10) : Number.NaN);
 
 /**
@@ -210,8 +218,9 @@ function chooseOutputCap(lengths: number[], markers: number[], fixedChars: numbe
  * Group droppable items into model rounds, oldest first. A model item (reasoning, assistant text,
  * a tool call) joins the open round until that round has received a tool output; the next model
  * item then starts a new response. A tool output joins the round of the call it answers, wherever
- * that call is. Protected items close the open round. An output whose call is not in this history
- * forms its own round. Linear in the history length.
+ * that call is. Protected items close the open round, while tool catalogs, configuration updates
+ * and the trigger do not, matching the parser's turn boundaries. An output whose call is not in
+ * this history forms its own round. Linear in the history length.
  */
 function droppableRounds(items: readonly unknown[], localOnly: (item: unknown) => boolean): number[][] {
   const rounds: number[][] = [];
@@ -222,6 +231,7 @@ function droppableRounds(items: readonly unknown[], localOnly: (item: unknown) =
   items.forEach((item, index) => {
     // The upstream request never sees a local-only item, so it neither joins nor splits a round.
     if (localOnly(item)) return;
+    if (isRecord(item) && NON_TURN_TYPES.has(String(item.type))) return;
     if (!isRecord(item) || !isDroppable(item)) {
       open = null;
       return;
@@ -260,7 +270,7 @@ export function shrinkCompactionInputForOverflow(
 ): CompactionOverflowShrink {
   const safeRatio = Number.isFinite(ratio) ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio)) : DEFAULT_SHRINK_RATIO;
   const localOnly = options.localOnly ?? (() => false);
-  const sizeOf = (item: unknown) => localOnly(item) ? 0 : options.sentChars?.(item) ?? itemChars(item);
+  const sizeOf = (item: unknown) => localOnly(item) || isReasoning(item) ? 0 : options.sentChars?.(item) ?? itemChars(item);
   const totalChars = (list: readonly unknown[]) => list.reduce<number>((sum, item) => sum + sizeOf(item), 0);
   const items = [...input];
   const beforeChars = totalChars(items);
@@ -291,6 +301,8 @@ export function shrinkCompactionInputForOverflow(
   const removed = new Set<number>();
   for (const round of droppableRounds(items, localOnly)) {
     if (current <= targetChars) break;
+    // Removing only reasoning may leave the upstream request unchanged on this route.
+    if (round.every(member => isReasoning(items[member]))) continue;
     for (const member of round) {
       removed.add(member);
       current -= sizeOf(items[member]);

@@ -1158,9 +1158,10 @@ describe("same-route compaction overflow shrink", () => {
     expect(data?.summary).toContain("OpenCodeX note");
   });
 
-  test("opaque reasoning a translating adapter never sends is not a shrink, so the emergency model runs", async () => {
-    // parseRequest drops native encrypted-only reasoning before a translated request is built, so
-    // removing it would spend the one retry on the same upstream input and skip the emergency model.
+  test("a reasoning-only round is never a shrink, so the emergency model runs", async () => {
+    // Whether a route sends reasoning depends on retention, the parser and the adapter. Here the
+    // translated route never sends this native ciphertext, so removing it alone would spend the one
+    // retry on the same upstream input and skip the emergency model.
     const payload = { ...body(), input: [
       { type: "message", role: "user", content: "Remember marker ALPHA-729." },
       { type: "reasoning", id: "rs_native", summary: [], encrypted_content: "gAAAAB" + "0123456789abcdef".repeat(12_500) },
@@ -1173,32 +1174,25 @@ describe("same-route compaction overflow shrink", () => {
     expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
   });
 
-  test("the shrink skips only what the route keeps out of the upstream request", () => {
+  test("retention keeps reasoning in place only on a routed v2 attempt that withholds it", () => {
     const config = settings();
     const native = { type: "reasoning", summary: [], encrypted_content: "gAAAAB-native" };
     const readable = { type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] };
-    const localOnly = (kind: "compaction-v1" | "compaction-v2", adapter: string, dropResponsesReasoningItems?: boolean) =>
-      compactionShrinkSizing(config, kind, { adapter, dropResponsesReasoningItems }, [native, readable]).localOnly!;
-    expect(localOnly("compaction-v2", "devin")(native)).toBe(true);
-    expect(localOnly("compaction-v2", "devin")(readable)).toBe(false);
-    expect(localOnly("compaction-v1", "anthropic")(native)).toBe(true);
-    // Passthrough Responses adapters forward the raw input, native ciphertext included.
-    expect(localOnly("compaction-v2", "openai-responses")(native)).toBe(false);
-    expect(localOnly("compaction-v1", "azure")(native)).toBe(false);
-    // Unless the provider drops every reasoning item before sending.
-    expect(localOnly("compaction-v2", "openai-responses", true)(native)).toBe(true);
-    expect(localOnly("compaction-v1", "openai-responses", true)(readable)).toBe(true);
-    expect(localOnly("compaction-v2", "devin", true)(readable)).toBe(false);
+    const localOnly = (kind: "compaction-v1" | "compaction-v2", input: unknown[] = [native, readable]) =>
+      compactionShrinkSizing(config, kind, input).localOnly!;
+    expect(localOnly("compaction-v2")(readable)).toBe(false);
+    expect(localOnly("compaction-v2")(native)).toBe(false);
     config.reasoningRetention = { enabled: true };
-    expect(localOnly("compaction-v2", "openai-responses")(readable)).toBe(true);
-    expect(localOnly("compaction-v2", "openai-responses")(native)).toBe(true);
-    expect(localOnly("compaction-v1", "openai-responses")(readable)).toBe(false);
-    expect(localOnly("compaction-v1", "anthropic")(readable)).toBe(false);
+    expect(localOnly("compaction-v2")(readable)).toBe(true);
+    expect(localOnly("compaction-v2")(native)).toBe(true);
+    expect(localOnly("compaction-v1")(readable)).toBe(false);
+    // Without readable reasoning, retention leaves the body unchanged.
+    expect(localOnly("compaction-v2", [native])(native)).toBe(false);
   });
 
-  test("with retention on but no readable reasoning, a redacted reasoning block is counted and removable", () => {
+  test("with retention on but no readable reasoning, a redacted reasoning block leaves with its round", () => {
     // prepareCompactionRetention leaves the body unchanged when no reasoning is readable, so a
-    // redacted-only block still reaches the provider and counts like any other model item.
+    // redacted-only block is not held locally and leaves with the assistant turn it opened.
     const config = settings();
     config.reasoningRetention = { enabled: true };
     const redacted = { type: "reasoning", summary: [], encrypted_content: encodeReasoningEnvelope({ red: ["REDACTED-" + "r".repeat(60_000)] }) };
@@ -1209,14 +1203,14 @@ describe("same-route compaction overflow shrink", () => {
       { type: "message", role: "user", content: "Latest goal." },
       { type: "compaction_trigger" },
     ];
-    const sizing = compactionShrinkSizing(config, "compaction-v2", { adapter: "anthropic" }, input);
+    const sizing = compactionShrinkSizing(config, "compaction-v2", input);
     expect(sizing.localOnly!(redacted)).toBe(false);
     const result = shrinkCompactionInputForOverflow(input, 0.5, sizing);
     expect(JSON.stringify(result.input)).not.toContain("REDACTED-");
     expect(result.droppedItems).toBe(2);
     // Readable reasoning anywhere in the history makes retention withhold every reasoning item.
     const withReadable = [{ type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] }, ...input];
-    expect(compactionShrinkSizing(config, "compaction-v2", { adapter: "anthropic" }, withReadable).localOnly!(redacted)).toBe(true);
+    expect(compactionShrinkSizing(config, "compaction-v2", withReadable).localOnly!(redacted)).toBe(true);
   });
 
   test("an earlier retained envelope counts at the size the provider receives and stays unchanged", () => {
@@ -1232,7 +1226,7 @@ describe("same-route compaction overflow shrink", () => {
       { type: "message", role: "user", content: "Latest goal." },
       { type: "compaction_trigger" },
     ];
-    const run = (input: unknown[]) => shrinkCompactionInputForOverflow(input, 0.5, compactionShrinkSizing(config, "compaction-v2", { adapter: "devin" }, input));
+    const run = (input: unknown[]) => shrinkCompactionInputForOverflow(input, 0.5, compactionShrinkSizing(config, "compaction-v2", input));
     const fromEnvelope = run([envelope, ...tail]);
     const fromExpanded = run([...(expandRetainedCompactionInput([envelope]) as unknown[]), ...tail]);
     for (const result of [fromEnvelope, fromExpanded]) {

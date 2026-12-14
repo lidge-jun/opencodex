@@ -189,22 +189,3 @@ export function decodeReasoningEnvelope(encryptedContent: string, budget?: Trans
     if (!budget) activeBudget.dispose();
   }
 }
-
-/**
- * A reasoning item `parseRequest` turns into no thinking part, such as native provider ciphertext
- * or an ocxr1 envelope with nothing the parser replays. An adapter that builds its request from
- * parsed messages never sends it. Passthrough Responses adapters forward it raw.
- */
-export function isOpaqueReasoningItem(item: unknown): boolean {
-  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
-  const reasoning = item as { type?: unknown; summary?: unknown; content?: unknown; encrypted_content?: unknown };
-  if (reasoning.type !== "reasoning") return false;
-  // Mirror the parser: joined part text, overridden by envelope text when the envelope has any.
-  const joined = (parts: unknown) => Array.isArray(parts)
-    ? parts.map(part => part && typeof part === "object" ? (part as { text?: unknown }).text : undefined).join("")
-    : "";
-  const envelope = typeof reasoning.encrypted_content === "string" ? decodeReasoningEnvelope(reasoning.encrypted_content) : null;
-  const text = envelope?.txt ?? (joined(reasoning.summary) || joined(reasoning.content));
-  // A signature, redacted data or Kiro state can still be replayed without text.
-  return !(text.length > 0 || envelope?.sig || envelope?.red?.length || envelope?.krc);
-}

@@ -169,7 +169,7 @@ describe("same-route compaction input shrink", () => {
   test("keeps one model response together and leaves the next response for later", () => {
     const round = (id: string) => [
       { type: "reasoning", summary: [], encrypted_content: "sig-" + id + randomish(6_000) },
-      assistant("note " + id), fnCall(id), fnOutput(id, "ok " + id),
+      assistant("note " + id + " " + randomish(6_000)), fnCall(id), fnOutput(id, "ok " + id),
     ];
     const input = [user("goal"), ...round("a"), ...round("b"), user("latest"), { type: "compaction_trigger" }];
     const result = shrinkCompactionInputForOverflow(input, 0.6);
@@ -205,6 +205,39 @@ describe("same-route compaction input shrink", () => {
     const result = shrinkCompactionInputForOverflow(input, 0.3, { localOnly: isLocallyRetainedReasoningItem });
     expect(result.changed).toBe(false);
     expect(result.input).toEqual(input);
+  });
+
+  test("reasoning never counts toward the budget, so a reasoning-heavy round keeps its trimmed tool pair", () => {
+    const reasoning = { type: "reasoning", summary: [{ type: "summary_text", text: "THINKING " + randomish(100_000) }] };
+    const input = [user("goal"), reasoning, fnCall("r1"), fnOutput("r1", "LOG " + randomish(40_000)), user("latest"), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.5);
+    const kept = JSON.stringify(result.input);
+    expect(result.droppedItems).toBe(0);
+    expect(result.trimmedOutputs).toBe(1);
+    expect(kept).toContain("THINKING ");
+    expect(kept).toContain("characters omitted by OpenCodeX");
+    expect(result.beforeChars).toBe(size(input.filter(item => item !== reasoning)));
+  });
+
+  test("a reasoning-only round never leaves, so nothing changes", () => {
+    const reasoning = { type: "reasoning", summary: [], encrypted_content: "native-" + randomish(40_000) };
+    const input = [user("goal"), reasoning, user("latest"), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.3);
+    expect(result.changed).toBe(false);
+    expect(result.input).toEqual(input);
+  });
+
+  test("a tool catalog between signed reasoning and its call does not split the round", () => {
+    // parseRequest skips additional_tools without ending the turn, so the thinking block still
+    // belongs to the tool use that follows it.
+    const signed = { type: "reasoning", summary: [], encrypted_content: "sig-" + randomish(2_000) };
+    const catalog = { type: "additional_tools", role: "developer", tools: [{ type: "function", name: "exec_command", parameters: {} }] };
+    const input = [user("goal"), signed, catalog, fnCall("t1"), fnOutput("t1", "out " + randomish(3_000)), user("latest"), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.3);
+    const kept = result.input as Array<{ type?: string }>;
+    expect(kept.some(item => item.type === "reasoning")).toBe(kept.some(item => item.type === "function_call"));
+    expect(kept.some(item => item.type === "additional_tools")).toBe(true);
+    expect(result.droppedItems).toBe(3);
   });
 });
 
