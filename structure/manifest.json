@@ -1155,7 +1155,8 @@
       "scope": "Canonical Mistral request-field projection, native effort clamping and typed-content normalization.",
       "documents": [
         "src/adapters/openai-chat/destination-policy.ts",
-        "src/adapters/openai-chat/native-content.ts"
+        "src/adapters/openai-chat/native-content.ts",
+        "src/providers/registry/entries-gateways.ts"
       ]
     },
     {
