@@ -20,7 +20,9 @@ class but auxiliary and prewarm), the ambiguous-resend grant, key rotation, the 
 rewrite and both loops. The physical send boundary (`sendWithConnectionPolicy`, the WebSocket
 send and captured WebSocket admission) asks again and refuses with the fixed no-retry refusal.
 Local refusals answered before any dispatch, and helper requests that are not the turn (search,
-image and vision sidecars, the advisor, JEV decision calls), never seal it. The managed native
+image and vision sidecars, the advisor, JEV decision calls), never seal it. The image loop also
+checks the seal after it reads each iteration and before it fulfills an image or video call: a sealed
+turn cannot carry the result back to the model, so it ends there without paying for generation. The managed native
 Messages relay keeps its exact upstream read pacing and records only the header verdict at receipt.
 `tests/routing/combo-turn-replay-gate.test.ts` drives vetoed and allowed failovers through
 `handleResponses`; `tests/lib/turn-replay-gate.test.ts` covers the state, tap and send boundary.
@@ -29,9 +31,13 @@ Messages relay keeps its exact upstream read pacing and records only the header 
 
 `src/lib/upstream-retry.ts` defines two codes that stop automatic resends by the proxy. The historical
 `upstream_reset_replay_refused` also covers a dispatched POST whose response-header deadline
-caused fetch to fail. `src/client/link-relay.ts` uses `upstream_response_refused` when a limit
-or caller abort rejects a resolved Home response. Both describe an exchange the upstream
-may already have processed. The [error-detail contract](error-detail.md#client-error-bodies-chat)
+caused fetch to fail. When `fetchWithHeaderTimeout` sends through a physical-send receipt executor,
+a deadline that fires before the receipt (a Codex WebSocket upgrade still pending, a dispatch
+override still preparing) is an ordinary timeout and does not seal the turn, since nothing left.
+For a WebSocket-eligible dispatch that reselects a provider, the direct HTTP send reports the same
+one-shot physical receipt as the WebSocket frame and its fallback before the deadline is classified.
+`src/client/link-relay.ts` uses `upstream_response_refused` when a limit or caller abort rejects
+a resolved Home response. Both describe an exchange the upstream may already have processed. The [error-detail contract](error-detail.md#client-error-bodies-chat)
 defines the surrounding client envelope.
 
 When a refusal is delivered as an HTTP error, both codes default to 429 with `x-should-retry: false`. With `replayRefusalRetryable`

@@ -141,6 +141,8 @@ export interface HandleResponsesOptions {
   policyFallbackCandidate?: { provider: string; model: string };
   /** Internal routed-compaction recovery: one logical request, one emergency target. */
   compactionRecoveryAttempted?: boolean;
+  /** Provider admitted by the recovery parent for its single child. */
+  compactionRecoveryTargetProvider?: string;
   compactionRecoveryPermit?: SingleUseDispatchPermit;
   compactionRecoveryKind?: "compaction-v1" | "compaction-v2";
   onCompactionRecoveryRoute?: (route: RouteResult) => void;

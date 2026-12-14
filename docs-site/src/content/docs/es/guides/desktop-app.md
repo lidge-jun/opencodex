@@ -222,24 +222,34 @@ un proxy compartido con un Home de Remote Link (el runtime cliente de un Child).
 
 ### El servicio en segundo plano usa el runtime de la aplicación en Windows
 
-Cuando la aplicación de escritorio está instalada, `ocx service install`, `ocx service repair`,
-`ocx service restart` y la actualización del servicio tras `ocx update` hacen que un servicio del
-Programador de tareas ejecute el propio `ocx.exe` de la aplicación en lugar del runtime del paquete de
-npm, de modo que actualizar la aplicación también actualiza el servicio. La aplicación detiene ese
-servicio antes de instalar una actualización y lo vuelve a iniciar cuando se abre de nuevo.
+`ocx service install`, `ocx service repair`, `ocx service restart` y la actualización del
+servicio tras `ocx update` pueden seleccionar una instalación compatible de Desktop para el
+Programador de tareas. La aplicación detiene el servicio antes de instalar una actualización
+y lo vuelve a iniciar cuando se abre de nuevo.
 
-La aplicación solo se usa cuando su carpeta y ambos ejecutables solo pueden modificarlos tú y el sistema
-(la instalación predeterminada en `Program Files` lo cumple; una carpeta en una unidad de datos en la
-que cualquier usuario puede escribir, no) y solo cuando la aplicación instalada lo admite. En caso
-contrario, el servicio conserva el runtime del paquete y el comando indica el motivo. El servicio
-también recuerda el runtime del paquete: si el `ocx.exe` de la aplicación falta o está incompleto durante
-más de unos dos minutos, por ejemplo tras desinstalar la aplicación, o se cierra repetidamente justo
-después de iniciarse, el servicio ejecuta el runtime del paquete hasta que vuelva a haber un `ocx.exe`
-que funcione. Define
-`OCX_NO_DESKTOP_HANDOFF=1`, o elige un runtime con `OPENCODEX_BUN_PATH`, para conservar el runtime del
-paquete. Un servicio nativo (WinSW) y el shim de inicio automático de Codex conservan el runtime del
-paquete.
+Para un usuario estándar que ejecuta el comando sin elevación, la búsqueda consulta
+primero el registro del equipo y después el del usuario. La ruta de Desktop debe superar
+las comprobaciones de propiedad y permisos de escritura, que admiten al usuario actual y a
+las cuentas del sistema. Si esta vía selecciona Desktop con un runtime de respaldo, el
+servicio usa el runtime del paquete cuando el `ocx.exe` de la aplicación no está disponible
+durante unos dos minutos o se cierra repetidamente al iniciarse.
 
+Con un administrador elevado, un administrador con un token filtrado o un token cuyos
+privilegios no se pueden verificar, la búsqueda solo considera una instalación de Desktop
+para todo el equipo. Sus directorios y ejecutables deben superar las comprobaciones de
+propiedad y escritura del equipo, incluidos los permisos de creación en la raíz de la
+unidad. El servicio ejecuta el Desktop seleccionado de esta forma sin un runtime de
+respaldo. Si ese Desktop no supera la comprobación previa, el comando informa del error.
+
+Si ninguna instalación de Desktop cumple los requisitos, el servicio usa la instalación
+desde la que ejecutaste el comando. Incluso con una configuración habitual de la unidad
+del sistema, el servicio puede conservar el runtime del paquete si la raíz permite a los
+usuarios estándar crear entradas. Para seleccionar Desktop explícitamente, ejecuta el
+comando de servicio directamente con el `ocx.exe` de la instalación de Desktop.
+
+Define `OCX_NO_DESKTOP_HANDOFF=1` para omitir la búsqueda de Desktop o
+`OPENCODEX_BUN_PATH` para elegir un runtime explícitamente. Un servicio nativo WinSW
+y el shim de inicio automático de Codex conservan su selección habitual de runtime.
 
 En macOS, `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop` hace lo mismo intercambiando el paquete de la aplicación; en Linux, `/usr/bin/ocx update --desktop` instala el paquete Debian como root o mediante `sudo` no interactivo y reinicia el proxy (systemd reinicia un servicio en segundo plano gestionado con la nueva versión). Si sale con 3 y `recovery-required`, una actualización anterior de macOS se interrumpió de un modo que no pudo terminar ni deshacer por sí misma: el mensaje nombra la carpeta oculta `.ocx-desktop-update-*` junto a la aplicación, que contiene el otro paquete. La salida 77 significa que la cuenta no puede instalar (sin escritura en la aplicación en macOS, o sin root ni `sudo -n` en Linux).
 

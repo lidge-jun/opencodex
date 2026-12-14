@@ -38,6 +38,7 @@ import { ProxyControls } from "./components/ui-v2/proxy-controls";
 import { BrandMark } from "./components/ui-v2/brand-mark";
 import { MainTopStrip, SidebarTopStrip } from "./components/app-titlebar";
 import { watchMacTitlebarMetrics, windowChromeHandlers } from "./lib/window-chrome";
+import { installHostVisibilityAttribute } from "./host-visibility";
 
 type Theme = ThemeMode;
 
@@ -277,6 +278,7 @@ export default function App() {
   useEffect(() => {
     if (desktopMac && appRef.current) return watchMacTitlebarMetrics(appRef.current);
   }, [desktopMac]);
+  useEffect(() => installHostVisibilityAttribute(), []);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   // Menu search and row shortcuts live in SidebarNav; App only says how to show the rail
   // (expand the collapsed rail, open the phone drawer) and how to navigate.

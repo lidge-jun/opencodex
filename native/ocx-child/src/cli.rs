@@ -1165,17 +1165,39 @@ fn cmd_restart() -> u8 {
             0
         }
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!("{}", e.message);
             1
         }
     }
 }
 
-/// Start (or roll over) the relay; the caller holds the lifecycle lock. `exe` names the binary to
-/// spawn (replant: the managed plant), else the current executable. Returns the PID and port.
-pub(crate) fn restart_locked(paths: &ChildPaths, exe: Option<&Path>) -> Result<(u32, u16), String> {
+pub(crate) struct RestartError {
+    pub message: String,
+    pub spawned_pid: Option<u32>,
+}
+
+impl From<String> for RestartError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            spawned_pid: None,
+        }
+    }
+}
+
+/// Restart the relay with the current executable, or start it from the managed plant for replant.
+/// The caller holds the lifecycle lock. Replant already stopped the old relay under its activity
+/// policy. Returns the new PID and port.
+pub(crate) fn restart_locked(
+    paths: &ChildPaths,
+    exe: Option<&Path>,
+) -> Result<(u32, u16), RestartError> {
     if !matches!(rollback_pending(paths), Ok(false)) {
-        return Err("restart refused: incomplete attach requires detach recovery".to_owned());
+        return Err(
+            "restart refused: incomplete attach requires detach recovery"
+                .to_owned()
+                .into(),
+        );
     }
     let codex_guard = CodexHomeGuard::acquire(paths, true, false, ClaimPolicy::Continue)
         .map_err(|e| format!("restart refused: {}", e.message()))?;
@@ -1183,22 +1205,39 @@ pub(crate) fn restart_locked(paths: &ChildPaths, exe: Option<&Path>) -> Result<(
     let mut state = match read_child_state(&paths.state_file) {
         StateReadOutcome::Valid(st) if st.pending_operation.is_none() => *st,
         StateReadOutcome::Absent => {
-            return Err("restart refused: ocx-child is detached (no active link)".to_owned());
+            return Err("restart refused: ocx-child is detached (no active link)"
+                .to_owned()
+                .into());
         }
         _ => {
-            return Err("restart refused: child state is invalid or pending teardown".to_owned());
+            return Err(
+                "restart refused: child state is invalid or pending teardown"
+                    .to_owned()
+                    .into(),
+            );
         }
     };
     if !matches!(validate_existing_journal_paths(&paths), Ok(true)) {
         return Err(
             "restart refused: child recovery journal is missing or belongs to another home"
-                .to_owned(),
+                .to_owned()
+                .into(),
         );
     }
     let floor_ms = state.applied_settings.as_ref().map(|a| a.applied_at_ms);
-    let (pid, started_ms) =
-        crate::daemon::start_or_rollover_daemon_from(&paths, &mut state, floor_ms, exe)
-            .and_then(|pending| pending.commit())?;
+    let (pid, started_ms) = match exe {
+        Some(exe) => {
+            let pending =
+                crate::daemon::start_daemon_from(&paths, &mut state, floor_ms, Some(exe))?;
+            let spawned_pid = pending.pid();
+            pending.commit_replant().map_err(|message| RestartError {
+                message,
+                spawned_pid: Some(spawned_pid),
+            })?
+        }
+        None => crate::daemon::start_or_rollover_daemon(&paths, &mut state, floor_ms)
+            .and_then(|pending| pending.commit())?,
+    };
     if let Ok(raw_token) = read_verified_link_key(&paths.key_file, &state.token_fingerprint) {
         let creds = RelayCredentials {
             api_key_id: state.api_key_id.clone(),

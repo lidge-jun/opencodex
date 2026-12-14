@@ -525,6 +525,8 @@ When long tool loops or repeated errors push an older runtime notice beyond `ADV
 only validated runtime-marked copies are stripped and re-anchored at the tail (`urgentRepair` wording
 after `>= 2` errors or long loops) without touching application-owned `## Advisor` developer messages
 or splitting `tool_call`/`tool_result` pairs.
+When the callable catalog contains code-mode `exec`, that notice says to call the advisor tool directly (`tools.<name>` inside `exec` is not a consultation). After two such calls since the latest user message, re-anchoring stops until the next user turn so urgent wording cannot sustain a loop.
+The bounded source scan never executes JavaScript; it skips literals and member paths (`obj.tools`), caps template interpolation depth and regex steps, and counts only recognized Code Mode `tools` lookups.
 `src/advisor/state.ts` keeps in-flight preflight ledger claims alive for the full duration of an
 active consultation (`isAlive` liveness predicate settled in `finally`) while retaining
 `ADVISOR_INFLIGHT_TTL_MS` for untracked/abandoned claims.
@@ -559,10 +561,8 @@ API, CLI (`ocx advisor consult`), and stdio MCP (`src/advisor/mcp-server.ts`, `o
 annotated `readOnlyHint: false, openWorldHint: true`)
 to stay below the 255s HTTP listener idle timeout; `nextCallArguments` (`{ consultationId, afterElapsedMs }`)
 accepts any nonnegative integer cursor alongside `notifications/progress` heartbeats.
-The stdio server supports both the legacy initialization handshake and MCP `2026-07-28` discovery.
-A host can share a compatible connection across chats with the same launch identity. Each call keeps
-its own cancellation signal, progress token, and budget label. Closing the stdio transport cancels
-and drains pending calls on stdin EOF or a stdout write failure. Discarding a discovery probe keeps the connection open.
+Hosts can share one stdio connection across chats with the same launch identity. It supports legacy initialization and MCP `2026-07-28` discovery. Discarding a discovery probe keeps the connection open.
+Each call retains its cancellation signal, progress token and budget label. Stdin EOF or a stdout write failure cancels and drains pending calls.
 The MCP bridge maps model-provided `taskId`/`sessionId` values to the budget-only `budgetId` field;
 those values never enter transcript discovery, while explicit `context` remains available. Operator-facing CLI/API callers retain explicit transcript selection.
 The MCP client bounds the local HTTP request and body read to `waitMs` plus one second, combines caller cancellation, and advises polling the same ID after a transport deadline.

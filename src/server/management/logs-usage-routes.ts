@@ -235,12 +235,22 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     if (denied) return denied;
     if (ctx.config.runtimeRole === "client") return jsonResponse({ error: "device inventory unavailable on a child" }, 403);
     try {
-      const aliases = new Map<string, string | null>();
+      // One entry per configured key: exactly the IDs the facets route can select, bounded like
+      // them, so the picker can list them before (or without) counts. `configured` tells the
+      // picker this server sends that roster; older servers listed only link keys. Remote Link
+      // records only supply labels, so a link whose key was removed adds nothing. A key without a
+      // link (a hub's direct clients) is labelled by the name the operator gave it in the API tab,
+      // with `linked: false` so the picker does not call it a Remote Link. An ambiguous link alias
+      // or an unnamed key stays unlabelled.
+      const links = new Map<string, string | null>();
       for (const link of readStoreFor(ctx).links) {
-        aliases.set(link.apiKeyId, aliases.has(link.apiKeyId) ? null : link.alias);
+        links.set(link.apiKeyId, links.has(link.apiKeyId) ? null : link.alias);
       }
-      const devices = [...aliases].sort(([left], [right]) => left.localeCompare(right))
-        .map(([apiKeyId, alias]) => ({ apiKeyId, alias }));
+      const devices = configuredUsageKeyIds(config).map(id => {
+        if (links.has(id)) return { apiKeyId: id, alias: links.get(id)!, linked: true, configured: true };
+        const name = config.apiKeys?.find(key => key.id === id)?.name.trim() ?? "";
+        return { apiKeyId: id, alias: name && name.length <= 255 ? name : null, linked: false, configured: true };
+      });
       return Response.json({ devices }, { headers: { "cache-control": "no-store" } });
     } catch {
       return jsonResponse({ error: "link_store_unavailable" }, 503);

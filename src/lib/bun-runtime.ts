@@ -42,6 +42,10 @@ export const BUN_RUNTIME_PATH_ENV = "OCX_BUN_RUNTIME_PATH";
 
 export type BunRuntimeSource = "override" | "bundled" | "process" | "standalone";
 
+/** A checked Desktop executable may be admitted without a package fallback.
+ * Carry its exact path across in-process copies; serialized service state cannot supply this key. */
+export const machineDesktopRuntimePath = Symbol("machineDesktopRuntimePath");
+
 /** The only provenance values any surface may accept off the wire or out of the env. */
 export const BUN_RUNTIME_SOURCES: readonly BunRuntimeSource[] = ["override", "bundled", "process", "standalone"];
 
@@ -55,6 +59,7 @@ export type DurableBunRuntime = {
    * frozen beside it, which admission and the service wrapper fall back to.
    */
   desktop?: { dir: string; version: string };
+  readonly [machineDesktopRuntimePath]?: string;
   /** `cli` names the package entry when the selecting CLI is not that package (a compiled ocx). */
   fallback?: DurableBunRuntime & { cli?: string };
 };

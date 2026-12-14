@@ -392,11 +392,11 @@ pub fn run() {
                     .zoom_hotkeys_enabled(true)
                     .on_navigation(window::navigation_allowed(app.handle().clone()))
                     .on_new_window(window::open_new_windows_in_default_browser())
-                    // A hidden window still loads pages: wry builds this one with WebView2
-                    // IsVisible=false, and the bootstrap page navigates to the dashboard URL
-                    // afterwards, so the eval that a later show or hide would rely on has nowhere
-                    // to land during a reload. Re-sending the current state here is what keeps the
-                    // GUI's answer correct across navigation.
+                    // A hidden window still loads pages: `visible(false)` hides only the outer OS
+                    // window, and the bootstrap page navigates to the dashboard URL afterwards, so
+                    // the eval that a later show or hide would rely on has nowhere to land during
+                    // a reload. Re-sending the current state here keeps the GUI's answer accurate
+                    // across navigation.
                     .on_page_load(|window, payload| {
                         if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                             window::report_visibility(
@@ -427,6 +427,9 @@ pub fn run() {
             if startup::LaunchOrigin::detect() == startup::LaunchOrigin::User {
                 window::show(&window);
             } else {
+                // `WebviewWindowBuilder::visible(false)` leaves WebView2's controller visible on
+                // Windows; suspend it immediately on a hidden login launch (#9596).
+                window::set_webview_visible(&window, false);
                 window::refresh_tray_policy(app.handle());
             }
 

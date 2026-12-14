@@ -20,7 +20,7 @@ import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
 
-const now = Date.UTC(2026, 8, 5);
+const now = Date.now();
 const FALLBACK = { model: "deepseek/deepseek-chat", reasoningEffort: "low" };
 const originalFetch = globalThis.fetch;
 let home: string;
@@ -208,7 +208,7 @@ describe("applyMainHardLockFallbackOverride", async () => {
 
   test("each blocking window governs on its own", async () => {
     const cfg = config({ codexMainAccountHardLockFallback: FALLBACK } as Partial<OcxConfig>);
-    observe({ shortPercent: 90 });
+    observe({ shortPercent: 98 });
     expect(await applyMainHardLockFallbackOverride({ model: "gpt-5.3" }, cfg)).not.toBeNull();
     observe({ shortPercent: 0 });
     expect(await applyMainHardLockFallbackOverride({ model: "gpt-5.3" }, cfg)).toBeNull();
@@ -287,7 +287,7 @@ describe("applyMainHardLockFallbackOverride", async () => {
     // Direct fails closed without the caller ownership proof supplied by request preparation.
     expect(await applyMainHardLockFallbackOverride(directBody, directCfg, now)).toBeNull();
     expect(directBody.model).toBe("gpt-5.3");
-    expect(await applyMainHardLockFallbackOverride(directBody, directCfg, now, async () => () => true))
+    expect(await applyMainHardLockFallbackOverride(directBody, directCfg, now, async () => ({ owns: () => true })))
       .toEqual({ sourceModel: "gpt-5.3", targetModel: "deepseek/deepseek-chat" });
   });
 

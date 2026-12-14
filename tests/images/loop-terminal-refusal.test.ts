@@ -1,4 +1,4 @@
-import { afterEach, expect, jest, test } from "bun:test";
+import { afterEach, expect, jest, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,8 @@ import type { AdapterEvent, OcxParsedRequest, OcxUsage } from "../../src/types";
 import type { ImageBridgePlan } from "../../src/images/types";
 import { runWithImageBridge } from "../../src/images/loop";
 import { markResponseNonReplayable } from "../../src/lib/upstream-retry";
+import * as turnReplayGate from "../../src/lib/turn-replay-gate";
+import { observeTurnReplayReceipt } from "../../src/lib/turn-replay-receipt";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -99,6 +101,53 @@ test.each(cases)("a refused image_gen iteration stops and meters usage: %j", asy
   if (terminalRefusalAsFailed) expect(text).toContain('"code":"invalid_prompt"');
   else expect(text).toContain(`"reason":"${reason}"`);
   expect(text).not.toContain("event: response.completed");
+});
+
+for (const sealed of [false, true]) test(`a sealed iteration pays for no media call (sealed ${sealed})`, async () => {
+  home = mkdtempSync(join(tmpdir(), "ocx-image-sealed-"));
+  process.env.OPENCODEX_HOME = home;
+  let mediaFetches = 0, routedRequests = 0;
+  globalThis.fetch = (async () => { mediaFetches++; return new Response("rejected", { status: 400 }); }) as typeof fetch;
+  const state = turnReplayGate.createTurnReplayState();
+  const adapter: ProviderAdapter = {
+    name: "mock-sealed",
+    buildRequest: async () => ({ url: "https://routed.test/v1", method: "POST", headers: {}, body: "{}" }),
+    fetchResponse: async (_request, ctx) => {
+      routedRequests++;
+      ctx?.onPhysicalSend?.({ ordinal: routedRequests });
+      // A no-retry directive on the first answer seals the turn when that answer arrives.
+      return observeTurnReplayReceipt(new Response("ok", { status: 200,
+        headers: sealed && routedRequests === 1 ? { "x-should-retry": "false" } : {} }), state);
+    },
+    async *parseStream() {
+      if (routedRequests > 1) {
+        yield { type: "text_delta", text: "done" } satisfies AdapterEvent;
+        yield { type: "done", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } } satisfies AdapterEvent;
+        return;
+      }
+      yield { type: "tool_call_start", id: "call_1", name: "image_gen" } satisfies AdapterEvent;
+      yield { type: "tool_call_delta", arguments: '{"prompt":"a cat"}' } satisfies AdapterEvent;
+      yield { type: "tool_call_end" } satisfies AdapterEvent;
+      yield { type: "done", usage: { inputTokens: 10, outputTokens: 3, totalTokens: 13 } } satisfies AdapterEvent;
+    },
+    async parseResponse() { throw new Error("parseResponse must be unreachable"); },
+  };
+  // Under bun test (1.4.4) a case that runs the image bridge inside the turn's AsyncLocalStorage
+  // scope never finishes, so the loop is handed the turn state directly.
+  const scoped = spyOn(turnReplayGate, "currentTurnReplayState").mockReturnValue(state);
+  try {
+    const response = await runWithImageBridge({
+      parsed: { modelId: "test-model", context: { messages: [], tools: [] }, stream: true, options: {} } as OcxParsedRequest,
+      adapter,
+      plan: { provider: {} as never, auth: { baseUrl: "https://api.x.ai", token: "test-token" },
+        model: "grok-imagine-image-quality", toolNames: new Set(["image_gen"]) } as ImageBridgePlan,
+      incomingMeta: { headers: new Headers(), translatorBudget: createTestTranslatorBudget() },
+    });
+    const text = await response.text();
+    expect({ routedRequests, mediaFetches }).toEqual(sealed ? { routedRequests: 1, mediaFetches: 0 } : { routedRequests: 2, mediaFetches: 1 });
+    if (sealed) expect(text).toContain('"code":"upstream_reset_replay_refused"},"retryable":false');
+    else expect(text).toContain("event: response.completed");
+  } finally { scoped.mockRestore(); }
 });
 
 test.each([false, true])("image bridge does not resend a terminal 429 (local marker %s)", async marked => {

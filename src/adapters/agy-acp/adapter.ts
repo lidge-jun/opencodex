@@ -44,7 +44,8 @@ import { selectedLaunch } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
 import { AcpInvalidArgumentGate } from "./error-envelope";
 import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuotaBannerGate } from "./quota-banner";
-import { stageClientTools } from "./client-tools";
+import { AgyToolCatalogError, stageClientTools } from "./client-tools";
+import { createAcpImageWorkBudget, fitAcpImages, type AcpImageWorkBudget } from "./images";
 import { agyAcpPolicyRefusal } from "./policy";
 
 /** Identity only: the transport is stdio. Never fetched. */
@@ -106,6 +107,7 @@ export interface AgyAcpDeps {
   resolveBinary?: () => string | undefined;
   probeVersion?: (binary: string, signal?: AbortSignal) => Promise<AgyVersionProbe>;
   createWorkspace?: () => Promise<TurnWorkspace>;
+  fitImages?: typeof fitAcpImages;
   clientVersion?: string;
   turnTimeoutMs?: number;
   reap?: (child: AgyAcpChild) => Promise<void>;
@@ -448,6 +450,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
   }
   const probeVersion = deps.probeVersion ?? ((binary, signal) =>
     probeAgyVersion(binary, target => runVersion(target, makeWorkspace, spawnChild, cleanup, signal)));
+  const fitImages = deps.fitImages ?? fitAcpImages;
   const turnTimeoutMs = deps.turnTimeoutMs ?? TURN_TIMEOUT_MS;
 
   return {
@@ -521,10 +524,25 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           // A resumed workspace already holds the previous turn's catalog (written with flag "wx").
           const toolDir = kept && parsed.context.tools?.length ? await mkdtemp(join(workspace.tmp, "turn-")) : workspace.tmp;
           tools = await stageClientTools(parsed, toolDir);
-        } catch {
+        } catch (error) {
           if (kept?.live) await kept.live.release();
           await cleanup(workspace);
-          emit(invalidRequest("agy_acp_tool_catalog", "The client tool catalog could not be prepared."));
+          emit(invalidRequest("agy_acp_tool_catalog", error instanceof AgyToolCatalogError ? error.message : "The client tool catalog could not be prepared."));
+          return;
+        }
+        // Fit retained images to the ACP caps for the prompt only; session keys keep using the raw request.
+        const imageWorkBudget = createAcpImageWorkBudget();
+        let prompt: OcxParsedRequest | undefined;
+        let promptDelta: OcxParsedRequest | undefined;
+        try {
+          if (kept) promptDelta = await fitImages(kept.delta, incoming.abortSignal, { workBudget: imageWorkBudget });
+          else prompt = await fitImages(parsed, incoming.abortSignal, { workBudget: imageWorkBudget });
+        } catch (error) {
+          if (kept?.live) await kept.live.release();
+          await cleanup(workspace);
+          if (!incoming.abortSignal?.aborted) {
+            emit(invalidRequest("unsupported_input_modality", error instanceof UnsupportedAcpMedia ? error.message : "The inline images could not be prepared for the ACP prompt."));
+          }
           return;
         }
         const executable = readAgyExecutable(binary);
@@ -551,7 +569,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           }
           version = refreshed;
         }
-        await driveTurn({ version: version.version, binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, incoming, emit, requested, thoughtWanted, resumeFrom: kept, toolsKey });
+        const resumeFrom = kept && promptDelta ? { ...kept, delta: promptDelta } : kept;
+        await driveTurn({ version: version.version, binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, prompt, imageWorkBudget, incoming, emit, requested, thoughtWanted, resumeFrom, toolsKey });
       } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) throw error;
         emit({ type: "error", status: 502, errorType: "upstream_error", code: "agy_acp_protocol", message: error.message });
@@ -561,7 +580,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
 
   async function driveTurn(turn: {
     version: string; tools: Awaited<ReturnType<typeof stageClientTools>>; binary: string; executableIdentity: string;
-    workspace: TurnWorkspace; parsed: OcxParsedRequest; incoming: IncomingMeta;
+    workspace: TurnWorkspace; parsed: OcxParsedRequest; prompt?: OcxParsedRequest; imageWorkBudget: AcpImageWorkBudget; incoming: IncomingMeta;
     emit: (event: AdapterEvent) => void; requested: string; thoughtWanted: readonly string[] | undefined;
     resumeFrom?: ResumeFrom; toolsKey: string;
   }): Promise<void> {
@@ -597,6 +616,22 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       resumeFrom = undefined;
       await previous?.release();
     }
+    if (!resumeFrom && !turn.prompt) {
+      try {
+        turn.prompt = await fitImages(parsed, incoming.abortSignal, { workBudget: turn.imageWorkBudget });
+      } catch (error) {
+        await cleanup(workspace);
+        if (!incoming.abortSignal?.aborted) {
+          emit(invalidRequest("unsupported_input_modality", error instanceof UnsupportedAcpMedia ? error.message : "The inline images could not be prepared for the ACP prompt."));
+        }
+        return;
+      }
+      if (incoming.abortSignal?.aborted || readAgyExecutable(turn.binary)?.identity !== turn.executableIdentity) {
+        await cleanup(workspace);
+        if (!incoming.abortSignal?.aborted) emit(failure("agy_acp_unavailable", "the Antigravity CLI changed during startup"));
+        return;
+      }
+    }
     const live = resumeFrom?.live;
     let child: AgyAcpChild;
     try {
@@ -616,6 +651,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     let nextId = live?.nextId ?? 1;
     let detachTurn = (): void => {};
     let settled = false;
+    const replayAbort = new AbortController();
     let spawnFailed = false;
     const stderrState: StderrState = live?.stderrState ?? { onFailure: () => {}, failed: false };
     let sessionId: string | undefined;
@@ -698,6 +734,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     function finish(terminal: AdapterEvent | undefined, aborted = false, refusal?: { error: unknown }): void {
       if (settled) return;
       settled = true;
+      replayAbort.abort();
       cancelWaitCleanup();
       clearTimeout(turnTimer);
       incoming.abortSignal?.removeEventListener("abort", onAbort);
@@ -980,7 +1017,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         // A resumed session already holds the system text, tool instruction and history: send only what is new.
         const logBudget = (stats: AcpPromptStats) => debugProviderDiagnostic("agy-acp", "prompt-budget", { ...stats });
         const prompt = resumeFrom ? acpPromptBlocks(resumeFrom.delta, false, undefined, logBudget)
-          : acpPromptBlocks(parsed, !systemOnSession, systemOnSession ? undefined : tools.instruction, logBudget);
+          : acpPromptBlocks(turn.prompt!, !systemOnSession, systemOnSession ? undefined : tools.instruction, logBudget);
         if (!allowsImage && prompt.some(block => block.type === "image")) {
           return finish(invalidRequest("unsupported_input_modality", "This ACP session did not advertise image input."));
         }
@@ -1019,10 +1056,31 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       }
     }
 
+    let replayPreparing = false;
+    function startFullReplay(): void {
+      if (settled || replayPreparing) return;
+      resumeFrom = undefined;
+      replayPreparing = true;
+      void (async () => {
+        if (!turn.prompt) {
+          turn.prompt = await fitImages(parsed, replayAbort.signal, { workBudget: turn.imageWorkBudget });
+        }
+        replayPreparing = false;
+        if (settled) return;
+        if (incoming.abortSignal?.aborted) return onAbort();
+        startNewSession();
+      })().catch(error => {
+        replayPreparing = false;
+        if (settled) return;
+        if (incoming.abortSignal?.aborted) return onAbort();
+        finish(invalidRequest("unsupported_input_modality", error instanceof UnsupportedAcpMedia ? error.message : "The inline images could not be prepared for the ACP prompt."));
+      });
+    }
+
     function onReply(kind: Pending, result: unknown, error: { code?: unknown; signInRequired?: boolean } | undefined): void {
       if (error) {
         // A session agy no longer knows falls back to the full replay in a new session.
-        if (kind === "session/resume" && error.code !== ACP_AUTH_REQUIRED && !error.signInRequired) { resumeFrom = undefined; return startNewSession(); }
+        if (kind === "session/resume" && error.code !== ACP_AUTH_REQUIRED && !error.signInRequired) return startFullReplay();
         if ((error.code === ACP_AUTH_REQUIRED || error.signInRequired)) return fail("agy_login_required");
         const code = typeof error.code === "number" && Number.isSafeInteger(error.code) ? error.code : undefined;
         return fail("agy_acp_protocol", `${kind} failed${code !== undefined ? `, code ${code}` : ""}`);
@@ -1043,8 +1101,9 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         startNewSession = () => request("session/new", id => sessionNewFrame(id, workspace.dir, systemOnSession ? system : undefined, tools.servers, systemMode, turn.version));
         if (resumeFrom && supportsResume) {
           request("session/resume", id => sessionResumeFrame(id, resumeFrom!.sessionId, workspace.dir, tools.servers, turn.version));
+        } else if (resumeFrom) {
+          startFullReplay();
         } else {
-          resumeFrom = undefined;
           startNewSession();
         }
         return;
@@ -1056,7 +1115,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         if (!resolvedSessionId) return fail("agy_acp_protocol", `${kind}: no session`);
         const initialState = parseConfigOptions(r.configOptions);
         if (!initialState) {
-          if (kind === "session/resume" && !live) { resumeFrom = undefined; return startNewSession(); }
+          if (kind === "session/resume" && !live) return startFullReplay();
           return fail("agy_acp_unsupported_selection");
         }
         sessionId = resolvedSessionId;

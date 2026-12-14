@@ -148,7 +148,13 @@ dedicated-provider history도 포함됩니다. 상태를 백업하고 이 전체
 status와 `ocx doctor`는 현재 CLI와 실행 중인 프록시의 버전을 비교합니다. CLI가 더 새로우면
 원하는 최신 설치로 프록시를 재시작하십시오. 백그라운드 서비스라면 `ocx service restart`를
 실행합니다. macOS에서는 버전 불일치가 서비스 정의를 바이트 단위로 그대로 두기 때문에 `ocx service repair`는 아무것도
-reload하지 않고 예전 프로세스가 계속 서비스합니다. 프록시가 더 새로우면 CLI를 업그레이드하거나
+reload하지 않고 예전 프로세스가 계속 서비스합니다. 작업 스케줄러로 실행되며 Remote Link로 연결된 Windows Child에서는
+`ocx service restart`가 거부되므로, `ocx status`(`ocx doctor`는 아님)가 대신 동작하는 순서를 안내합니다. Home이 추가한
+링크라면 Home에서 `ocx link revoke --link-id <id>`(Home에 링크가 더 이상 없으면 Child에서 `ocx disconnect --expect-link <id>`),
+그다음 `ocx service restart`, 그리고 링크를 다시 추가합니다. Child가 시작한 링크라면 Child에서 `ocx disconnect`, 그다음
+`ocx service restart`, 그리고 다시 연결합니다. Child의 링크 기록을 읽을 수 없고 어느 기록도 그 링크를 가리키지 않으면 누가
+시작했는지 알 수 없고 `--expect-link`도 거부되므로, 연결 해제 단계를 안내하지 않고 먼저 Child에서 `ocx connect status --json`,
+Home에서 `ocx link status`로 링크를 확인하라고 안내합니다. Desktop 설치에서는 기존 Desktop 안내가 제시하는 해결 방법이 대신 유지됩니다. 프록시가 더 새로우면 CLI를 업그레이드하거나
 `PATH`가 원하는 설치를 가리키도록 수정하십시오. 이 진단은 서비스를 복구하거나 요청 허용
 여부를 바꾸지 않습니다.
 
