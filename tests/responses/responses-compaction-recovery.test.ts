@@ -1174,6 +1174,21 @@ describe("same-route compaction overflow shrink", () => {
     expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
   });
 
+  test.each([false, true])("an empty assistant turn is never a shrink, so the emergency model runs (empty assistant=%s)", async withEmpty => {
+    // The parser builds no text from an empty assistant message and Devin omits that turn, so
+    // removing it would send the same upstream history again.
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729. " + "Keep every constraint. ".repeat(4_000) },
+      ...(withEmpty ? [{ type: "message", role: "assistant", content: [] }] : []),
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+  });
+
   test("retention keeps reasoning in place only on a routed v2 attempt that withholds it", () => {
     const config = settings();
     const native = { type: "reasoning", summary: [], encrypted_content: "gAAAAB-native" };
