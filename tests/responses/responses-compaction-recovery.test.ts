@@ -1177,14 +1177,18 @@ describe("same-route compaction overflow shrink", () => {
     const config = settings();
     const native = { type: "reasoning", summary: [], encrypted_content: "gAAAAB-native" };
     const readable = { type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] };
-    const localOnly = (kind: "compaction-v1" | "compaction-v2", adapter: string) =>
-      compactionShrinkSizing(config, kind, adapter, [native, readable]).localOnly!;
+    const localOnly = (kind: "compaction-v1" | "compaction-v2", adapter: string, dropResponsesReasoningItems?: boolean) =>
+      compactionShrinkSizing(config, kind, { adapter, dropResponsesReasoningItems }, [native, readable]).localOnly!;
     expect(localOnly("compaction-v2", "devin")(native)).toBe(true);
     expect(localOnly("compaction-v2", "devin")(readable)).toBe(false);
     expect(localOnly("compaction-v1", "anthropic")(native)).toBe(true);
     // Passthrough Responses adapters forward the raw input, native ciphertext included.
     expect(localOnly("compaction-v2", "openai-responses")(native)).toBe(false);
     expect(localOnly("compaction-v1", "azure")(native)).toBe(false);
+    // Unless the provider drops every reasoning item before sending.
+    expect(localOnly("compaction-v2", "openai-responses", true)(native)).toBe(true);
+    expect(localOnly("compaction-v1", "openai-responses", true)(readable)).toBe(true);
+    expect(localOnly("compaction-v2", "devin", true)(readable)).toBe(false);
     config.reasoningRetention = { enabled: true };
     expect(localOnly("compaction-v2", "openai-responses")(readable)).toBe(true);
     expect(localOnly("compaction-v2", "openai-responses")(native)).toBe(true);
@@ -1205,14 +1209,14 @@ describe("same-route compaction overflow shrink", () => {
       { type: "message", role: "user", content: "Latest goal." },
       { type: "compaction_trigger" },
     ];
-    const sizing = compactionShrinkSizing(config, "compaction-v2", "anthropic", input);
+    const sizing = compactionShrinkSizing(config, "compaction-v2", { adapter: "anthropic" }, input);
     expect(sizing.localOnly!(redacted)).toBe(false);
     const result = shrinkCompactionInputForOverflow(input, 0.5, sizing);
     expect(JSON.stringify(result.input)).not.toContain("REDACTED-");
     expect(result.droppedItems).toBe(2);
     // Readable reasoning anywhere in the history makes retention withhold every reasoning item.
     const withReadable = [{ type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] }, ...input];
-    expect(compactionShrinkSizing(config, "compaction-v2", "anthropic", withReadable).localOnly!(redacted)).toBe(true);
+    expect(compactionShrinkSizing(config, "compaction-v2", { adapter: "anthropic" }, withReadable).localOnly!(redacted)).toBe(true);
   });
 
   test("an earlier retained envelope counts at the size the provider receives and stays unchanged", () => {
@@ -1228,7 +1232,7 @@ describe("same-route compaction overflow shrink", () => {
       { type: "message", role: "user", content: "Latest goal." },
       { type: "compaction_trigger" },
     ];
-    const run = (input: unknown[]) => shrinkCompactionInputForOverflow(input, 0.5, compactionShrinkSizing(config, "compaction-v2", "devin", input));
+    const run = (input: unknown[]) => shrinkCompactionInputForOverflow(input, 0.5, compactionShrinkSizing(config, "compaction-v2", { adapter: "devin" }, input));
     const fromEnvelope = run([envelope, ...tail]);
     const fromExpanded = run([...(expandRetainedCompactionInput([envelope]) as unknown[]), ...tail]);
     for (const result of [fromEnvelope, fromExpanded]) {

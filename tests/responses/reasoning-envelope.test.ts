@@ -911,14 +911,19 @@ describe("opaque reasoning items", () => {
   test("flags exactly the reasoning that parseRequest turns into no thinking part", () => {
     const native = { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "gAAAAB" + "x".repeat(64) };
     const bare = { type: "reasoning", summary: [] };
+    const emptyEnvelope = { type: "reasoning", summary: [], encrypted_content: encodeReasoningEnvelope({ txt: "" }) };
+    // Envelope text overrides the summary in the parser, so empty envelope text hides it.
+    const shadowedSummary = { type: "reasoning", summary: [{ type: "summary_text", text: "plan" }], encrypted_content: encodeReasoningEnvelope({ txt: "" }) };
     const readable = { type: "reasoning", summary: [{ type: "summary_text", text: "plan" }], encrypted_content: "gAAAAB" + "x".repeat(64) };
     const fromContent = { type: "reasoning", summary: [], content: [{ type: "reasoning_text", text: "plan" }] };
     const enveloped = { type: "reasoning", summary: [], encrypted_content: encodeReasoningEnvelope({ sig: "sig-1" }) };
-    for (const item of [native, bare]) {
+    const envelopeText = { type: "reasoning", summary: [], encrypted_content: encodeReasoningEnvelope({ txt: "visible plan" }) };
+    const redacted = { type: "reasoning", summary: [], encrypted_content: encodeReasoningEnvelope({ red: ["opaque-redacted"] }) };
+    for (const item of [native, bare, emptyEnvelope, shadowedSummary]) {
       expect(isOpaqueReasoningItem(item)).toBe(true);
       expect(thinkingParts(item)).toHaveLength(0);
     }
-    for (const item of [readable, fromContent, enveloped]) {
+    for (const item of [readable, fromContent, enveloped, envelopeText, redacted]) {
       expect(isOpaqueReasoningItem(item)).toBe(false);
       expect(thinkingParts(item).length).toBeGreaterThan(0);
     }

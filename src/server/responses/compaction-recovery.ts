@@ -1,6 +1,6 @@
 import { clientFacingModelText } from "../../lib/error-destination";
 import { isProxyError, ownedChatErrorPayload } from "../../lib/client-error-body";
-import type { AdapterEvent, OcxConfig } from "../../types";
+import type { AdapterEvent, OcxConfig, OcxProviderConfig } from "../../types";
 import { effectiveAdapterContract } from "../../adapters/registry";
 import { carryResponseToolOwnership } from "./response-tool-ownership";
 import { routeConcreteModel, type RouteResult } from "../../router";
@@ -119,21 +119,26 @@ function resolvesToCombo(config: OcxConfig, selector: string): boolean {
  * neither counted nor removed. Local reasoning retention withholds every reasoning item and
  * retained frame on a routed v2 attempt, but only when some reasoning is readable
  * (`prepareCompactionRetention` keeps the body unchanged otherwise), and routed v1 removed them
- * before its snapshot (compact.ts). An adapter that builds from parsed messages never sends opaque
- * reasoning either, because `parseRequest` drops it, while passthrough Responses adapters forward
- * it raw. An earlier retained compaction envelope reaches the provider as its summary plus its
- * reasoning frames, so it counts at that size, without the frames retention withholds.
+ * before its snapshot (compact.ts). An adapter that builds from parsed messages never sends
+ * reasoning `parseRequest` turns into nothing. A passthrough Responses adapter forwards the raw
+ * input unless the provider drops every reasoning item (`dropResponsesReasoningItems`). An earlier
+ * retained compaction envelope reaches the provider as its summary plus its reasoning frames, so
+ * it counts at that size, without the frames retention withholds.
  */
 export function compactionShrinkSizing(
-  config: OcxConfig, kind: "compaction-v1" | "compaction-v2", adapter: string, input: readonly unknown[],
+  config: OcxConfig, kind: "compaction-v1" | "compaction-v2",
+  provider: Pick<OcxProviderConfig, "adapter" | "dropResponsesReasoningItems">, input: readonly unknown[],
 ): CompactionOverflowShrinkOptions {
   let withheld = false;
   if (config.reasoningRetention?.enabled === true && kind !== "compaction-v1") {
     try { withheld = collectReasoningTexts(expandRetainedCompactionInput(input)).length > 0; } catch { /* The first attempt refused a malformed envelope. */ }
   }
-  let translated = false;
-  try { translated = effectiveAdapterContract(adapter).wire !== "openai-responses"; } catch { /* Unknown adapter: count everything. */ }
-  const localOnly = (item: unknown) => (withheld && isLocallyRetainedReasoningItem(item)) || (translated && isOpaqueReasoningItem(item));
+  let passthrough = true;
+  try { passthrough = effectiveAdapterContract(provider.adapter).wire === "openai-responses"; } catch { /* Unknown adapter: count everything. */ }
+  const dropsAllReasoning = passthrough && provider.dropResponsesReasoningItems === true;
+  const localOnly = (item: unknown) => (withheld && isLocallyRetainedReasoningItem(item))
+    || (dropsAllReasoning && !!item && typeof item === "object" && (item as { type?: unknown }).type === "reasoning")
+    || (!passthrough && isOpaqueReasoningItem(item));
   const sentChars = (item: unknown): number | undefined => {
     if (!isRetainedCompactionEnvelopeItem(item)) return undefined;
     try {
@@ -321,7 +326,7 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
       && Array.isArray(snapshot.input)) {
       const reported = failure.upstreamMessage ?? adapterError?.message ?? failure.classificationText;
       const candidate = shrinkCompactionInputForOverflow(snapshot.input, compactionOverflowShrinkRatio(reported),
-        compactionShrinkSizing(config, kind, sourceRoute.provider.adapter, snapshot.input));
+        compactionShrinkSizing(config, kind, sourceRoute.provider, snapshot.input));
       if (candidate.changed) shrink = candidate;
     }
     if (!budget || !isRequestExecutionBudget(budget)) return keep(response);
