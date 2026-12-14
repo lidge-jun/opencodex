@@ -47,7 +47,9 @@ the request's attempted keys across a subsequent 401 or 429. The rejected siblin
 normal cooldown, and any further hop stays within the existing replay and send limits. A static
 pool stops when the persisted provider or selection can no longer be confirmed. If a queued key
 enters cooldown, both lanes keep the attempted-key exclusions and reacquire pacing for an
-eligible sibling. A changed selection revision or exhausted pool stops dispatch. For a terminal scope denial,
+eligible sibling. If no sibling remains before a replacement send, the bounded prior refusal
+supplies the final status, error details and retry advice. Cancellation, selection changes and
+failures after physical dispatch retain their own outcomes. For a terminal scope denial,
 `mistralKeyScopeRefusalResponse` returns HTTP 403 with secret-free scope guidance and stamps
 `causeHint: "policy-refusal"` rather than `credential-rejected`.
 `tests/providers/mistral-key-scope-refusal.test.ts` covers parsing, host guards, auto-pause exclusion,

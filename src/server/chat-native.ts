@@ -1,4 +1,5 @@
 import { sealCredentialRefusal } from "./credential-recovery-attempt";
+import { retainAdapterFailureResponse } from "./responses/image-context-recovery";
 import { recordUpstreamProviderErrorDetail } from "./request-log-failure-detail";
 import { normalizeNativeChatContent } from "../adapters/openai-chat/native-content";
 import { attachComboFailureEvidence, ownedChatErrorPayload, type ClientErrorContract } from "../lib/client-error-body";
@@ -65,6 +66,7 @@ import { ambiguousResendAllowanceFor, selfContainedChatBody } from "./responses/
 import {
   hasKeyPoolFailover,
   readQuotaResetAt,
+  QueuedMistralKeysExhaustedError,
   reselectQueuedMistralKey,
   selectProactiveApiKeyTransport,
   rateLimitRetryDelayMs,
@@ -519,6 +521,7 @@ export async function runNativeChatAttempt(
   };
 
   let responseOwnsDistributedKey = true;
+  let wireSends = 0;
   const triedKeyPoolKeys = new Set<string>();
   const send = async (
     request: AdapterRequest,
@@ -622,6 +625,7 @@ export async function runNativeChatAttempt(
                   applyUpstreamRecoveryInit({
                     ...init, method: request.method, headers, body: request.body,
                     ...physicalSendObserverInit(observeAutoPause, request.url, () => {
+                      wireSends++;
                       noteProviderAttemptSend(logCtx, route.providerName, activeProvider, logCtx.usageLogInputTokens, transportRecovery ?? recovery);
                     }),
                   }, transportRecovery),
@@ -749,15 +753,29 @@ export async function runNativeChatAttempt(
       // terminal 429 body and do not dispatch with the replacement credential.
       if (!transientSendAvailable()) break;
       const recovery = failureStatus === 401 ? "key-401" : "key-429";
+      const refusedProvider = activeProvider, refusedAdapter = activeAdapter;
+      const refusal = rotated._apiKeyAttempt?.requestLocal
+        ? (await retainAdapterFailureResponse(response, upstream.signal)).response : undefined;
       sealCredentialRefusal(logCtx, failureStatus, recovery);
-      try { void response.body?.cancel().catch(() => {}); } catch { /* already closed */ }
+      if (!refusal) try { void response.body?.cancel().catch(() => {}); } catch { /* already closed */ }
       activeProvider = rotated;
       stampApiKeyAccountLabel(logCtx, route.providerName, activeProvider);
       activeAdapter = createOpenAIChatAdapter(activeProvider);
       releaseRetainedRequest();
       activeRequest = buildActiveRequest();
       retainRequest(activeRequest);
-      response = await send(activeRequest, recovery);
+      const before = wireSends;
+      try { response = await send(activeRequest, recovery); }
+      catch (error) {
+        const cause = error instanceof UpstreamRetryEvidenceError ? error.cause : error;
+        if (!refusal || !(cause instanceof QueuedMistralKeysExhaustedError) || wireSends !== before
+          || req.signal.aborted || upstream.signal.aborted || outputDelivered) throw error;
+        activeProvider = refusedProvider;
+        activeAdapter = refusedAdapter;
+        stampApiKeyAccountLabel(logCtx, route.providerName, activeProvider);
+        response = refusal;
+        break;
+      }
     }
       if (response !== priorResponse && wasAccountAutoPaused(response)) continue;
       break;

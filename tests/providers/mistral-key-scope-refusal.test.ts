@@ -3,6 +3,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig } from "../../src/config";
+import { apiKeyAccountLogLabel } from "../../src/codex/account-label";
+import type { RequestLogContext } from "../../src/server/request-log";
 import {
   clearKeyCooldowns,
   forgetApiKeyRotationCursor,
@@ -497,14 +499,17 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
       expect(getKeyCooldownUntil("mistral", "std-c")).toBeNull();
     });
 
-    test.each(["cool", "distributed", "exhaust", "reselect", "cancel"] as const)(
-      `${lane}: queued scope hop after 403 and 401 respects exclusions on %s`, async mode => {
+    test.each(["cool", "distributed", "exhaust", "exhaust403", "exhaust429", "reselect", "cancel", "network"] as const)(
+      `${lane}: queued scope hop respects exclusions on %s`, async mode => {
       releaseSpendHome = acquireOwnedSpendHome();
-      const pool = ["scoped", "rejected", "queued", "last"].slice(0, mode === "exhaust" ? 3 : 4)
+      const exhausted = mode.startsWith("exhaust");
+      const status = mode === "exhaust403" ? 403 : mode === "exhaust429" ? 429 : 401;
+      const pool = ["scoped", "rejected", "queued", "last"].slice(0, exhausted ? 3 : 4)
         .map(id => ({ id, key: `synthetic-${lane}-${mode}-${id}` }));
       const [a, b, c, d] = pool;
       const provider: OcxProviderConfig = {
         ...MISTRAL_PROVIDER, apiKey: a!.key, apiKeyPool: pool, apiKeySelectionRevision: "initial", cacheAffinity: "off",
+        retryOn429: { enabled: false },
         requestPacing: { enabled: true, keys: { maxConcurrentRequests: 1 },
           ...(mode === "distributed" ? { keySelection: "round-robin" as const } : {}) },
       };
@@ -516,7 +521,12 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
         const id = pool.find(entry => auth === `Bearer ${entry.key}`)?.id;
         seen.push(id ?? "unknown");
         if (seen.length === 1) return new Response(VIBE_SCOPE_JSON, { status: 403 });
-        if (seen.length === 2) return Response.json({ message: "Unauthorized" }, { status: 401 });
+        if (seen.length === 2) {
+          if (status === 403) return new Response(VIBE_SCOPE_JSON.replace(".vibe", ".second"), { status });
+          if (status === 429) return Response.json({ message: "Rate limit exceeded" }, { status, headers: { "retry-after": "7" } });
+          return Response.json({ message: "Unauthorized" }, { status });
+        }
+        if (mode === "network") throw new Error("synthetic dispatch failure");
         return chatOk();
       }) as typeof fetch;
       const lease = await waitForProviderRequestSlot("mistral", { ...provider, apiKey: c!.key });
@@ -526,7 +536,8 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
         body: JSON.stringify({ model: "mistral/zai-glm-5-4", stream: false,
           ...(lane === "chat" ? { messages: [{ role: "user", content: "hi" }] } : { input: "hi" }) }),
       });
-      const pending = (lane === "chat" ? handleChatCompletions : handleResponses)(request, config, {} as never);
+      const log = {} as RequestLogContext;
+      const pending = (lane === "chat" ? handleChatCompletions : handleResponses)(request, config, log);
       const pacing = () => providerRequestPacingStatus("mistral", provider);
       try {
         const deadline = Date.now() + 5000;
@@ -540,9 +551,19 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
         } else setKeyCooldown("mistral", c!.id, Date.now() + 60_000);
         lease.release();
         const response = await pending;
-        const replaced = mode === "cool" || mode === "distributed";
+        const replaced = mode === "cool" || mode === "distributed" || mode === "network";
         expect(seen).toEqual(replaced ? [a!.id, b!.id, d!.id] : [a!.id, b!.id]);
-        expect(response.ok).toBe(replaced);
+        expect(response.status).toBe(exhausted ? status : mode === "cancel" ? 499 : mode === "reselect" || mode === "network" ? 502 : 200);
+        if (exhausted) {
+          const body = await response.json() as { error: { message: string; type: string } };
+          expect(body.error.message).toBeTruthy();
+          if (status === 401 && lane === "chat") expect(body.error.type).toBe("authentication_error");
+          if (status === 401 && lane === "responses") expect(body.error.message).toContain("Unauthorized");
+          if (status === 403) expect(body.error.message).toContain("APIKeyScope.second");
+          if (status === 429) expect(response.headers.get("retry-after")).toBe("7");
+          expect(log.accountLogLabel).toBe(apiKeyAccountLogLabel("mistral", { entryId: b!.id, reference: b!.key }));
+          expect(log.attempts?.map(attempt => attempt.sendCount)).toEqual([1, 1]);
+        }
         expect(pacing().keys?.find(row => row.id === "last")?.starts ?? 0).toBe(replaced ? 1 : 0);
         expect(pacing().inFlight).toBe(0);
         expect(loadConfig().providers.mistral!.apiKey).toBe(mode === "reselect" ? d!.key : a!.key);

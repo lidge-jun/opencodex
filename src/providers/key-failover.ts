@@ -1103,6 +1103,7 @@ function selectNextRequestLocalKeyTransport(
     excludedKeys?: ReadonlySet<string>;
     requireCanonicalMistral?: boolean;
     allowCoolingAttempt?: boolean;
+    queued?: boolean;
   },
 ): OcxProviderTransport | null {
   const configured = config.providers[providerName];
@@ -1144,8 +1145,12 @@ function selectNextRequestLocalKeyTransport(
       || rotated.apiKey === attemptedKey || options.excludedKeys?.has(rotated.apiKey)) continue;
     return rotated;
   }
+  if (options.queued) throw new QueuedMistralKeysExhaustedError("No eligible Mistral key remains after pacing");
   return null;
 }
+
+/** Only an owned, cooling selection can reach exhaustion. A stale selection returns null above. */
+export class QueuedMistralKeysExhaustedError extends Error {}
 
 /** A queued scope hop may lose its key to another request's cooldown. Recheck its
  * revision and destination, keeping the same exclusions without recording a send. */
@@ -1160,7 +1165,7 @@ export function reselectQueuedMistralKey(
   if (!attempt?.requestLocal || !attempt.entryId || !isKeyInCooldown(providerName, attempt.entryId)
     || turnReplayRefusal() !== undefined) return null;
   return selectNextRequestLocalKeyTransport(config, providerName, routedProvider, {
-    excludedKeys, promptCacheKey, requireCanonicalMistral: true, allowCoolingAttempt: true,
+    excludedKeys, promptCacheKey, requireCanonicalMistral: true, allowCoolingAttempt: true, queued: true,
   });
 }
 
