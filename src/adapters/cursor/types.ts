@@ -3,7 +3,7 @@ import type { OcxMessage, OcxRequestOptions, OcxTool } from "../../types";
 import type { CursorRoutingLevel } from "./discovery";
 import type { CursorCheckpointInvalidationReason } from "./checkpoint-store";
 import type { ResolvedCursorImage } from "./images";
-import type { CursorClientToolTraceIngress } from "./client-tool-trace";
+import type { ActiveCursorClientToolTraceTurn, CursorClientToolTraceIngress } from "./client-tool-trace";
 
 export interface CursorRequestedModelParameter {
   id: string;
@@ -84,6 +84,8 @@ export interface CursorRunRequest {
   checkpointSuffixStart?: number;
   /** Internal ingress snapshot for single-turn metadata trace; never serialized on the wire. */
   _clientToolTraceIngress?: CursorClientToolTraceIngress;
+  /** Internal handle carrying the active trace turn across retries; never serialized on the wire. */
+  _clientToolTraceTurn?: ActiveCursorClientToolTraceTurn;
 }
 
 export interface CursorRequestMessage {

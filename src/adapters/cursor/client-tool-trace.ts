@@ -12,28 +12,39 @@ import { dottedToolName, namespacedToolName, type OcxMessage, type OcxRequestOpt
 import {
   clientSemanticToolNameFromCursorWire,
   CODEX_UNIFIED_EXEC_TOOL,
+  cursorToolAllowedByChoice,
+  cursorToolWireName,
   isCursorCodeModeExecTool,
   normalizeCursorWireName,
 } from "./tool-naming";
 
-export type CursorClientToolDeclaredStage = "direct" | "exec_only" | "absent";
+export type CursorClientToolDeclaredStage = "direct" | "exec_only" | "absent" | "unobserved";
 export type CursorClientToolWireStage = "direct" | "exec_only" | "absent" | "unobserved";
 export type CursorClientToolReturnStage = "tool" | "text" | "tool_and_text" | "upstream_error" | "unobserved";
 export type CursorClientToolRelayStage = "tool" | "text" | "adapter_error" | "none";
 export type CursorNestedToolAvailability = "known" | "unknown_without_host_evidence" | "not_applicable";
 export type CursorClientToolTraceReason =
   | "ok"
+  | "other_tool_called"
   | "tool_choice_none"
   | "filtered_from_wire"
   | "exec_only_nested_unknown"
   | "assistant_text_without_structured_tool"
   | "unadvertised_tool_rejected"
   | "adapter_tool_error"
+  | "local_prepare_error"
   | "upstream_error"
   | "not_declared"
   | "unobserved";
 
 export interface CursorDeclaredToolMeta {
+  name: string;
+  namespace?: string;
+  freeform?: boolean;
+}
+
+export interface CursorWireToolMeta {
+  wireName: string;
   name: string;
   namespace?: string;
   freeform?: boolean;
@@ -72,11 +83,13 @@ export interface CursorClientToolTraceView {
 export interface CursorClientToolTraceEvaluateInput {
   targetTool?: string;
   ingress?: CursorClientToolTraceIngress;
-  wireToolNames?: readonly string[];
+  wireTools?: readonly CursorWireToolMeta[];
   structuredTool: boolean;
   assistantText: boolean;
   upstreamError: boolean;
+  localError?: boolean;
   relayedTool: boolean;
+  anyRelayedTool?: boolean;
   relayedText: boolean;
   adapterErrorReason?: "unadvertised_tool_rejected" | "adapter_tool_error";
   stepOrdinal?: number;
@@ -86,15 +99,20 @@ export interface CursorClientToolTraceEvaluateInput {
 }
 
 export interface ActiveCursorClientToolTraceTurn {
-  finalize: (outcome: {
-    wireToolNames?: readonly string[];
-    structuredTool: boolean;
-    assistantText: boolean;
-    upstreamError: boolean;
-    relayedTool: boolean;
-    relayedText: boolean;
-    adapterErrorReason?: "unadvertised_tool_rejected" | "adapter_tool_error";
-  }) => CursorClientToolTraceEntry | undefined;
+  beginAttempt: () => void;
+  markAdapterOwned: () => void;
+  isAdapterOwned: () => boolean;
+  updateConversationId: (conversationId: string) => void;
+  markUpstreamOpened: () => void;
+  noteWireTools: (wireTools: readonly CursorWireToolMeta[] | undefined) => void;
+  noteStructuredTool: (toolName?: string) => void;
+  noteIncomingAssistantText: () => void;
+  noteTransportText: () => void;
+  noteRelayedText: () => void;
+  noteRelayedTool: (toolName: string, callId?: string, viaTransport?: boolean) => void;
+  noteAdapterError: (reason: "unadvertised_tool_rejected" | "adapter_tool_error") => void;
+  noteThrownError: () => void;
+  finalize: () => CursorClientToolTraceEntry | undefined;
 }
 
 const TARGET_TOOL_PATTERN = /^[A-Za-z0-9_.:/-]{1,128}$/;
@@ -103,32 +121,39 @@ const ARMED_TTL_MS = 5 * 60_000;
 const correlationSalt = randomBytes(16).toString("hex");
 
 interface TraceState {
+  epoch: number;
   armed: boolean;
   armedAt: number;
   targetTool?: string;
   boundConversationTag?: string;
+  pendingToolCallTags: Set<string>;
   nextStepOrdinal: number;
   inFlight: boolean;
 }
 
+let currentEpoch = 0;
 let state: TraceState = {
+  epoch: 0,
   armed: false,
   armedAt: 0,
+  pendingToolCallTags: new Set(),
   nextStepOrdinal: 0,
   inFlight: false,
 };
 let nextSeq = 0;
 let entries: CursorClientToolTraceEntry[] = [];
 
-function correlationTag(conversationId: string): string {
-  return createHmac("sha256", correlationSalt).update(conversationId).digest("hex").slice(0, 12);
+function correlationTag(value: string): string {
+  return createHmac("sha256", correlationSalt).update(value).digest("hex").slice(0, 12);
 }
 
 function expireIfStale(now = Date.now()): void {
   if (state.armed && now - state.armedAt > ARMED_TTL_MS) {
     state = {
+      epoch: ++currentEpoch,
       armed: false,
       armedAt: 0,
+      pendingToolCallTags: new Set(),
       nextStepOrdinal: 0,
       inFlight: false,
     };
@@ -156,9 +181,11 @@ export function armCursorClientToolTrace(options?: { targetTool?: string }): Cur
   }
   entries = [];
   state = {
+    epoch: ++currentEpoch,
     armed: true,
     armedAt: Date.now(),
     ...(targetTool ? { targetTool } : {}),
+    pendingToolCallTags: new Set(),
     nextStepOrdinal: 0,
     inFlight: false,
   };
@@ -168,8 +195,10 @@ export function armCursorClientToolTrace(options?: { targetTool?: string }): Cur
 /** Disarm and flush retained entries (same clean-on-off privacy contract as inbound debug). */
 export function disarmCursorClientToolTrace(): CursorClientToolTraceView {
   state = {
+    epoch: ++currentEpoch,
     armed: false,
     armedAt: 0,
+    pendingToolCallTags: new Set(),
     nextStepOrdinal: 0,
     inFlight: false,
   };
@@ -208,43 +237,59 @@ export function snapshotCursorClientToolIngress(
   };
 }
 
-function isFreeformExecMeta(tool: CursorDeclaredToolMeta): boolean {
+function isFreeformExecMeta(tool: Pick<CursorDeclaredToolMeta, "name" | "namespace" | "freeform">): boolean {
   return isCursorCodeModeExecTool(tool) || (tool.freeform === true && tool.name === "functions.exec");
 }
 
-function matchesTargetToolName(tool: CursorDeclaredToolMeta, targetTool: string): boolean {
+function matchesTargetToolIdentity(
+  tool: Pick<CursorDeclaredToolMeta, "name" | "namespace"> & { wireName?: string },
+  targetTool: string,
+): boolean {
   const qualified = namespacedToolName(tool.namespace, tool.name);
   const dotted = dottedToolName(tool.namespace, tool.name);
   const fnQualified = tool.namespace ? undefined : `functions.${tool.name}`;
-  return tool.name === targetTool
+  if (
+    tool.name === targetTool
     || qualified === targetTool
     || dotted === targetTool
-    || fnQualified === targetTool;
-}
-
-function isWireExecName(wireName: string): boolean {
-  const semantic = clientSemanticToolNameFromCursorWire(normalizeCursorWireName(wireName));
-  return semantic === CODEX_UNIFIED_EXEC_TOOL || semantic === "functions.exec";
-}
-
-function matchesWireTarget(wireName: string, targetTool: string): boolean {
-  const normalized = normalizeCursorWireName(wireName);
+    || fnQualified === targetTool
+  ) {
+    return true;
+  }
+  if (!tool.wireName) return false;
+  const normalized = normalizeCursorWireName(tool.wireName);
   const semantic = clientSemanticToolNameFromCursorWire(normalized);
-  return wireName === targetTool
-    || normalized === targetTool
-    || semantic === targetTool
-    || semantic.endsWith(`__${targetTool}`)
-    || semantic.endsWith(`.${targetTool}`);
+  return tool.wireName === targetTool || normalized === targetTool || semantic === targetTool;
+}
+
+function matchesObservedToolString(observedName: string, targetTool: string): boolean {
+  const normalized = normalizeCursorWireName(observedName);
+  const semantic = clientSemanticToolNameFromCursorWire(normalized);
+  const targetNormalized = normalizeCursorWireName(targetTool);
+  const targetSemantic = clientSemanticToolNameFromCursorWire(targetNormalized);
+  if (
+    observedName === targetTool
+    || normalized === targetNormalized
+    || semantic === targetSemantic
+    || semantic.endsWith(`__${targetSemantic}`)
+    || semantic.endsWith(`.${targetSemantic}`)
+  ) {
+    return true;
+  }
+  // Compare dotted target against flattened `<namespace>__<name>`.
+  const dottedCandidate = targetSemantic.replace(/\./g, "__");
+  return semantic === dottedCandidate;
 }
 
 export function classifyDeclaredStage(
   ingress: CursorClientToolTraceIngress | undefined,
   targetTool?: string,
 ): CursorClientToolDeclaredStage {
-  const tools = ingress?.declaredTools ?? [];
+  if (ingress === undefined) return "unobserved";
+  const tools = ingress.declaredTools;
   if (tools.length === 0) return "absent";
   if (targetTool) {
-    if (tools.some(tool => matchesTargetToolName(tool, targetTool))) return "direct";
+    if (tools.some(tool => matchesTargetToolIdentity(tool, targetTool))) return "direct";
     if (tools.some(isFreeformExecMeta)) return "exec_only";
     return "absent";
   }
@@ -254,18 +299,18 @@ export function classifyDeclaredStage(
 }
 
 export function classifyWireStage(
-  wireToolNames: readonly string[] | undefined,
+  wireTools: readonly CursorWireToolMeta[] | undefined,
   targetTool?: string,
 ): CursorClientToolWireStage {
-  if (wireToolNames === undefined) return "unobserved";
-  if (wireToolNames.length === 0) return "absent";
+  if (wireTools === undefined) return "unobserved";
+  if (wireTools.length === 0) return "absent";
   if (targetTool) {
-    if (wireToolNames.some(name => matchesWireTarget(name, targetTool))) return "direct";
-    if (wireToolNames.some(isWireExecName)) return "exec_only";
+    if (wireTools.some(tool => matchesTargetToolIdentity(tool, targetTool))) return "direct";
+    if (wireTools.some(isFreeformExecMeta)) return "exec_only";
     return "absent";
   }
-  if (wireToolNames.some(name => !isWireExecName(name))) return "direct";
-  if (wireToolNames.some(isWireExecName)) return "exec_only";
+  if (wireTools.some(tool => !isFreeformExecMeta(tool))) return "direct";
+  if (wireTools.some(isFreeformExecMeta)) return "exec_only";
   return "absent";
 }
 
@@ -273,7 +318,7 @@ export function evaluateCursorClientToolTraceStep(
   input: CursorClientToolTraceEvaluateInput,
 ): CursorClientToolTraceEntry {
   const declared = classifyDeclaredStage(input.ingress, input.targetTool);
-  const cursorWire = classifyWireStage(input.wireToolNames, input.targetTool);
+  const cursorWire = classifyWireStage(input.wireTools, input.targetTool);
   const hasTargetTool = input.targetTool !== undefined;
 
   let cursorReturn: CursorClientToolReturnStage = "unobserved";
@@ -283,7 +328,7 @@ export function evaluateCursorClientToolTraceStep(
   else if (input.upstreamError) cursorReturn = "upstream_error";
 
   let relay: CursorClientToolRelayStage = "none";
-  if (input.adapterErrorReason) relay = "adapter_error";
+  if (input.adapterErrorReason || input.localError) relay = "adapter_error";
   else if (input.relayedTool) relay = "tool";
   else if (input.relayedText) relay = "text";
 
@@ -297,6 +342,8 @@ export function evaluateCursorClientToolTraceStep(
   let reasonCode: CursorClientToolTraceReason;
   if (input.adapterErrorReason) {
     reasonCode = input.adapterErrorReason;
+  } else if (input.localError) {
+    reasonCode = "local_prepare_error";
   } else if (input.upstreamError) {
     reasonCode = "upstream_error";
   } else if (cursorWire === "exec_only" || (cursorWire === "unobserved" && declared === "exec_only")) {
@@ -305,12 +352,16 @@ export function evaluateCursorClientToolTraceStep(
     reasonCode = "not_declared";
   } else if (input.ingress?.toolChoiceNone && cursorWire === "absent") {
     reasonCode = "tool_choice_none";
-  } else if (cursorWire === "absent") {
+  } else if (declared !== "unobserved" && cursorWire === "absent") {
     reasonCode = "filtered_from_wire";
   } else if (relay === "tool") {
     reasonCode = "ok";
+  } else if (hasTargetTool && !input.relayedTool && input.anyRelayedTool) {
+    reasonCode = "other_tool_called";
   } else if (cursorReturn === "text" || (input.assistantText && !input.structuredTool)) {
     reasonCode = "assistant_text_without_structured_tool";
+  } else if (declared === "unobserved" && cursorWire === "unobserved" && cursorReturn === "unobserved") {
+    reasonCode = "unobserved";
   } else if (cursorWire === "unobserved" && cursorReturn === "unobserved") {
     reasonCode = "unobserved";
   } else {
@@ -337,6 +388,17 @@ export function evaluateCursorClientToolTraceStep(
   };
 }
 
+function trailingToolResultCallIds(messages: readonly OcxMessage[] | undefined): string[] {
+  if (!messages?.length) return [];
+  const ids: string[] = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.role !== "toolResult") break;
+    if (msg.toolCallId) ids.push(msg.toolCallId);
+  }
+  return ids;
+}
+
 function recordTraceEntry(entry: CursorClientToolTraceEntry): void {
   entries.push(entry);
   if (entries.length > MAX_TRACE_ENTRIES) {
@@ -346,67 +408,186 @@ function recordTraceEntry(entry: CursorClientToolTraceEntry): void {
 
 /**
  * Claim the currently armed single-turn trace if this Cursor request belongs to it.
+ * - Idempotent when `request._clientToolTraceTurn` is already attached for the active epoch.
  * - Initial armed turn (no bound conversation yet): binds this conversation HMAC tag and step 1.
- * - Correlated continuation: only claims when trailing message is a `toolResult` on the SAME
- *   conversation HMAC tag after a previous step yielded a client tool call (`relay === "tool"`).
- * - Unrelated concurrent/subsequent conversations never hijack a bound turn, and any terminal or
- *   non-tool step automatically disarms the trace.
+ * - Correlated continuation: only claims when trailing contiguous messages are `toolResult` rows
+ *   on the SAME conversation HMAC tag whose `toolCallId` matches a call relayed by the traced turn.
+ * - Unrelated user turns on the same conversation disarm the prior capture immediately; unrelated
+ *   concurrent conversations never hijack a bound turn.
  */
 export function claimCursorClientToolTraceTurn(request: {
   conversationId: string;
   rawMessages?: readonly OcxMessage[];
   _clientToolTraceIngress?: CursorClientToolTraceIngress;
+  _clientToolTraceTurn?: ActiveCursorClientToolTraceTurn;
 }): ActiveCursorClientToolTraceTurn | undefined {
+  if (request._clientToolTraceTurn) return request._clientToolTraceTurn;
   expireIfStale();
   if (!state.armed || state.inFlight) return undefined;
 
   const convTag = correlationTag(request.conversationId);
-  const isToolContinuation = request.rawMessages?.at(-1)?.role === "toolResult";
+  const trailingIds = trailingToolResultCallIds(request.rawMessages);
 
   if (state.boundConversationTag === undefined) {
     state.boundConversationTag = convTag;
     state.nextStepOrdinal = 1;
-  } else if (state.boundConversationTag !== convTag || !isToolContinuation) {
+  } else if (state.boundConversationTag !== convTag) {
     return undefined;
   } else {
+    const matchesPendingCall = trailingIds.some(id => state.pendingToolCallTags.has(correlationTag(id)));
+    if (!matchesPendingCall) {
+      // Same conversation started a fresh turn or submitted an unrelated tool result: disarm cleanly.
+      state = {
+        epoch: ++currentEpoch,
+        armed: false,
+        armedAt: 0,
+        pendingToolCallTags: new Set(),
+        nextStepOrdinal: 0,
+        inFlight: false,
+      };
+      return undefined;
+    }
     state.nextStepOrdinal += 1;
   }
 
   state.inFlight = true;
+  const ownerEpoch = state.epoch;
   const stepOrdinal = state.nextStepOrdinal;
   const capturedTargetTool = state.targetTool;
   const capturedIngress = request._clientToolTraceIngress;
+  let adapterOwned = false;
   let finalized = false;
 
-  return {
-    finalize(outcome) {
+  // Attempt-level accumulators (reset cleanly on retry via beginAttempt).
+  let upstreamOpened = false;
+  let wireTools: readonly CursorWireToolMeta[] | undefined;
+  let matchedStructuredTool = false;
+  let assistantText = false;
+  let upstreamError = false;
+  let localError = false;
+  let matchedRelayedTool = false;
+  let anyRelayedTool = false;
+  let transportText = false;
+  let adapterRelayedText = false;
+  let adapterErrorReason: "unadvertised_tool_rejected" | "adapter_tool_error" | undefined;
+  const attemptToolCallTags = new Set<string>();
+
+  const isOwnerValid = (): boolean => !finalized && state.epoch === ownerEpoch;
+  const matchesTool = (toolName?: string): boolean => {
+    if (!capturedTargetTool) return true;
+    return toolName !== undefined && matchesObservedToolString(toolName, capturedTargetTool);
+  };
+
+  const handle: ActiveCursorClientToolTraceTurn = {
+    beginAttempt() {
+      if (!isOwnerValid()) return;
+      upstreamOpened = false;
+      wireTools = undefined;
+      matchedStructuredTool = false;
+      assistantText = false;
+      upstreamError = false;
+      localError = false;
+      matchedRelayedTool = false;
+      anyRelayedTool = false;
+      transportText = false;
+      adapterRelayedText = false;
+      adapterErrorReason = undefined;
+      attemptToolCallTags.clear();
+    },
+    markAdapterOwned() {
+      if (isOwnerValid()) adapterOwned = true;
+    },
+    isAdapterOwned() {
+      return adapterOwned;
+    },
+    updateConversationId(conversationId: string) {
+      if (!isOwnerValid()) return;
+      state.boundConversationTag = correlationTag(conversationId);
+    },
+    markUpstreamOpened() {
+      if (isOwnerValid()) upstreamOpened = true;
+    },
+    noteWireTools(tools) {
+      if (isOwnerValid()) wireTools = tools;
+    },
+    noteStructuredTool(toolName?: string) {
+      if (!isOwnerValid()) return;
+      if (matchesTool(toolName)) matchedStructuredTool = true;
+    },
+    noteIncomingAssistantText() {
+      if (isOwnerValid()) assistantText = true;
+    },
+    noteTransportText() {
+      if (!isOwnerValid()) return;
+      assistantText = true;
+      transportText = true;
+    },
+    noteRelayedText() {
+      if (!isOwnerValid()) return;
+      assistantText = true;
+      adapterRelayedText = true;
+    },
+    noteRelayedTool(toolName: string, callId?: string, viaTransport = false) {
+      if (!isOwnerValid()) return;
+      if (viaTransport && adapterOwned) {
+        // Wait for adapter delivery after guards; structured presence is recorded separately via noteStructuredTool().
+        return;
+      }
+      anyRelayedTool = true;
+      if (callId) attemptToolCallTags.add(correlationTag(callId));
+      if (matchesTool(toolName)) {
+        if (!viaTransport) matchedStructuredTool = true;
+        matchedRelayedTool = true;
+      }
+    },
+    noteAdapterError(reason) {
+      if (!isOwnerValid()) return;
+      adapterErrorReason ??= reason;
+    },
+    noteThrownError() {
+      if (!isOwnerValid()) return;
+      if (upstreamOpened) upstreamError = true;
+      else localError = true;
+    },
+    finalize() {
       if (finalized) return undefined;
       finalized = true;
-      state.inFlight = false;
+      // Epoch guard (#5): ignore late completion after disarm/reset or replacement capture.
+      if (state.epoch !== ownerEpoch) return undefined;
 
-      const continuesTurn = outcome.relayedTool && !outcome.upstreamError && !outcome.adapterErrorReason;
+      state.inFlight = false;
+      const continuesTurn = anyRelayedTool && !upstreamError && !localError && !adapterErrorReason;
       const autoDisarmed = !continuesTurn;
+
       if (autoDisarmed) {
         state = {
+          epoch: ++currentEpoch,
           armed: false,
           armedAt: 0,
+          pendingToolCallTags: new Set(),
           nextStepOrdinal: 0,
           inFlight: false,
         };
       } else {
         state.armedAt = Date.now();
+        for (const tag of attemptToolCallTags) {
+          state.pendingToolCallTags.add(tag);
+        }
       }
 
+      const relayedText = adapterOwned ? adapterRelayedText : transportText;
       const entry = evaluateCursorClientToolTraceStep({
         targetTool: capturedTargetTool,
         ingress: capturedIngress,
-        wireToolNames: outcome.wireToolNames,
-        structuredTool: outcome.structuredTool,
-        assistantText: outcome.assistantText,
-        upstreamError: outcome.upstreamError,
-        relayedTool: outcome.relayedTool,
-        relayedText: outcome.relayedText,
-        adapterErrorReason: outcome.adapterErrorReason,
+        wireTools,
+        structuredTool: matchedStructuredTool,
+        assistantText,
+        upstreamError,
+        localError,
+        relayedTool: matchedRelayedTool,
+        anyRelayedTool,
+        relayedText,
+        adapterErrorReason,
         stepOrdinal,
         autoDisarmed,
         seq: ++nextSeq,
@@ -416,4 +597,27 @@ export function claimCursorClientToolTraceTurn(request: {
       return entry;
     },
   };
+
+  return handle;
+}
+
+/**
+ * Project the filtered visible Cursor tools into wire trace metadata when the single-turn
+ * client-tool trace is armed or attached to an active turn.
+ */
+export function collectCursorWireToolsForTrace(
+  visibleTools: readonly OcxTool[] | undefined,
+  toolChoice: OcxRequestOptions["toolChoice"] | undefined,
+  hasTurnTrace: boolean,
+): readonly CursorWireToolMeta[] | undefined {
+  if (!hasTurnTrace && !isCursorClientToolTraceArmed()) return undefined;
+  const catalog = visibleTools ?? [];
+  return catalog
+    .filter(tool => cursorToolAllowedByChoice(tool, toolChoice, catalog))
+    .map(tool => ({
+      wireName: cursorToolWireName(tool, catalog),
+      name: tool.name,
+      ...(tool.namespace !== undefined ? { namespace: tool.namespace } : {}),
+      ...(tool.freeform !== undefined ? { freeform: tool.freeform } : {}),
+    }));
 }

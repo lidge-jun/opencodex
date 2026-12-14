@@ -34,7 +34,11 @@ import {
   type CursorCheckpointSnapshot,
 } from "./checkpoint-store";
 import { extractCursorImageUrls } from "./images";
-import { isCursorClientToolTraceArmed, snapshotCursorClientToolIngress } from "./client-tool-trace";
+import {
+  claimCursorClientToolTraceTurn,
+  isCursorClientToolTraceArmed,
+  snapshotCursorClientToolIngress,
+} from "./client-tool-trace";
 
 /** Probe-verified Cursor Connect boundaries, with byte headroom for the enclosing field. */
 export const CURSOR_TOOL_COUNT_LIMIT = 330;
@@ -552,10 +556,13 @@ export function createCursorRequest(
       : {}),
     ...(toolChoice ? { toolChoice } : {}),
     ...(parsed.options.parallelToolCalls !== undefined ? { parallelToolCalls: parsed.options.parallelToolCalls } : {}),
-    ...(isCursorClientToolTraceArmed()
-      ? { _clientToolTraceIngress: snapshotCursorClientToolIngress(catalog, originalChoice) }
-      : {}),
   };
+  if (isCursorClientToolTraceArmed()) {
+    const ingress = snapshotCursorClientToolIngress(catalog, originalChoice);
+    request._clientToolTraceIngress = ingress;
+    const claimed = claimCursorClientToolTraceTurn(request);
+    if (claimed) request._clientToolTraceTurn = claimed;
+  }
   const resolved = resolveCursorCheckpoint(parsed, request, options);
   if ("reason" in resolved) {
     request.continuationMode = "full-replay";

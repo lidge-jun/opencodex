@@ -25,7 +25,7 @@ import { CursorRootEnvelopeLimitError } from "./cursor-errors";
 import { buildSelectedContext, CURSOR_VISION_IMAGE_HISTORY_MARKER } from "./images";
 import { estimateTokens } from "../../lib/token-estimate";
 import { parseDataUrl } from "../image";
-import { isCursorClientToolTraceArmed } from "./client-tool-trace";
+import { collectCursorWireToolsForTrace, type CursorWireToolMeta } from "./client-tool-trace";
 import {
   AgentClientMessageSchema,
   AgentConversationTurnStructureSchema,
@@ -1552,8 +1552,8 @@ export interface PreparedCursorRunRequest {
   blobRequestScope: CursorBlobRequestScopeToken;
   /** Only present when the caller asked for it; see prepareCursorRunRequest(). */
   estimatedInputTokens?: number;
-  /** Metadata-only wire tool names captured while client-tool trace is armed. */
-  wireToolNames?: readonly string[];
+  /** Metadata-only wire tool registrations captured while client-tool trace is armed. */
+  wireTools?: readonly CursorWireToolMeta[];
 }
 
 /**
@@ -1939,11 +1939,13 @@ function buildPreparedCursorRunRequest(
     message: { case: "runRequest", value: runRequest },
   });
   const bytes = toBinary(AgentClientMessageSchema, message);
-  const wireToolNames = isCursorClientToolTraceArmed()
-    ? mcpToolDefs.map(def => def.toolName || def.name)
-    : undefined;
+  const wireTools = collectCursorWireToolsForTrace(
+    visibleTools,
+    request.toolChoice,
+    request._clientToolTraceTurn !== undefined,
+  );
   if (!options?.estimateInputTokens) {
-    return { bytes, blobRequestScope: requestScope, ...(wireToolNames ? { wireToolNames } : {}) };
+    return { bytes, blobRequestScope: requestScope, ...(wireTools ? { wireTools } : {}) };
   }
 
   // Same instances that produced `bytes`, so the estimate cannot count history or
@@ -1972,7 +1974,7 @@ function buildPreparedCursorRunRequest(
     bytes,
     blobRequestScope: requestScope,
     estimatedInputTokens: estimateTokens(modelVisibleParts.join("\n"), request.modelId),
-    ...(wireToolNames ? { wireToolNames } : {}),
+    ...(wireTools ? { wireTools } : {}),
   };
 }
 

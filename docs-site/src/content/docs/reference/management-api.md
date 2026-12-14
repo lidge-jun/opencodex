@@ -360,7 +360,7 @@ timing method unknown)** and a visible explanation of the timing method when a r
 | Method and path | Purpose | Notable errors |
 | --- | --- | --- |
 | `GET /api/logs` | Query filtered in-memory request logs | — |
-| `GET, PUT /api/debug` | Read debug flags; set, clear, or reset capture categories | 400 invalid or empty update |
+| `GET, PUT /api/debug` | Read debug flags and single-turn trace view; toggle/reset captures (`debug`, `usage`, `injection`, `claude`, `cursorClientToolTrace`) | 400 invalid, disallowed `targetTool`, or empty update |
 | `GET /api/debug/logs` | Read bounded provider/debug log entries | — |
 | `GET /api/debug/usage-logs` | Read bounded usage-debug entries | — |
 | `GET /api/debug/injection-logs` | Read bounded guidance-injection debug entries | — |
@@ -380,6 +380,15 @@ timing method unknown)** and a visible explanation of the timing method when a r
 | `GET, PUT /api/storage/cleanup-policy` | Read or update scheduled cleanup policy and job state | 400 invalid policy |
 | `POST /api/storage/cleanup-policy/run` | Start a manual cleanup-policy run | 409 `already_running`; 500 `cleanup_failed` |
 | `GET /api/storage/cleanup-policy/test-stream` | Test-only policy stream hook | 404 `not_found` when unavailable |
+
+`PUT /api/debug` accepts `cursorClientToolTrace` as a boolean (`true` to arm, `false` to disarm
+and clear entries) or an object `{ "arm": true, "targetTool": "..." }` (where `targetTool`
+accepts `1..128` `[A-Za-z0-9_.:/-]` characters), as well as `{ "reset": "cursorClientToolTrace" }`
+(or `reset: true`). Once armed, the trace captures only stage classifications (`declared`,
+`cursorWire`, `cursorReturn`, `relay`, `nestedToolAvailability`, `reasonCode`, `autoDisarmed`) for
+one bound Cursor turn and its matching `toolResult` continuations, automatically disarming once a
+step does not relay a client tool call. `GET /api/debug` returns `cursorClientToolTrace` independently
+of provider debug, and entries are never copied to `/api/debug/logs`.
 
 Timeline model identifiers split at the first slash, so nested native ids such as
 `github-models/openai/gpt-4.1` are supported. Provider exclusions apply before excess series are

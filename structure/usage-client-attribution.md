@@ -287,3 +287,7 @@ Remote Link rows may carry an optional `link` object (transport, continuation, h
 Opted-in native Gemini delivery uses `src/server/gemini-native-log.ts` for client and admission attribution,
 status and latency. It does not inspect source payloads or report token usage; see
 [Native Gemini Inbound](data-planes/gemini-native.md).
+
+`src/server/management/logs-usage-routes.ts` also surfaces the opt-in Cursor client-tool metadata
+trace (`cursorClientToolTrace`) through `GET/PUT /api/debug`; see
+[Cursor Provider](providers/cursor.md#single-turn-client-tool-metadata-trace-8866).

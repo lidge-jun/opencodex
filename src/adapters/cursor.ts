@@ -68,6 +68,7 @@ import {
   type CursorTransportFactory,
 } from "./cursor/transport";
 import { cursorLiveRosterScope } from "./cursor/catalog";
+import type { ActiveCursorClientToolTraceTurn } from "./cursor/client-tool-trace";
 import { cursorUsesPlainToolWording } from "./cursor/tool-wording";
 
 export const CURSOR_API_URL = "https://api2.cursor.sh";
@@ -176,6 +177,7 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
       // Captured after createCursorRequest so the catch block can apply the bare-RE
       // size prior (devlog 260) even though `request` is scoped inside the try.
       let requestSizeContext: CursorSizeContext | undefined;
+      let traceTurn: ActiveCursorClientToolTraceTurn | undefined;
       try {
         const makeTransport = deps.createTransport ?? createLiveCursorTransport;
         const heldRunToken = (): string | undefined => {
@@ -215,6 +217,8 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
           ...createCursorRequest(_parsed, { liveRosterScope }),
           _cursorIdentityScope: _parsed._cursorIdentityScope?.trim() || "local",
         };
+        traceTurn = request._clientToolTraceTurn;
+        traceTurn?.markAdapterOwned();
         requestSizeContext = cursorRequestSizeContext(request);
         // The builder may derive a stable provider id from the client thread when Responses state
         // is unavailable. Rekey only existing state; there is nothing to migrate on a fresh turn,
@@ -344,11 +348,19 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
           // Exactly-once observation: every client-bound text delta passes through here
           // exactly once — held deltas only on release, ordinary deltas at emit time.
           const emitTextObserved = (event: AdapterEvent): void => {
+            if (event.type === "tool_call_start") {
+              traceTurn?.noteRelayedTool(event.name, event.id);
+              emit(event);
+              return;
+            }
             if (event.type !== "text_delta") { emit(event); return; }
             midstreamObserver?.feed(event.text);
             const text = midstreamFilter?.feed(event.text) ?? event.text;
             if (midstreamFilter?.matched) sawMidstreamEnvelopeEcho = true;
-            if (text) emit({ ...event, text });
+            if (text) {
+              traceTurn?.noteRelayedText();
+              emit({ ...event, text });
+            }
           };
           const releaseGuardHeld = () => {
             for (const held of guardHeld) {
@@ -532,7 +544,9 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
           const next = {
             ...createCursorRequest(_parsed, { forceFreshConversation: true, liveRosterScope }),
             _cursorIdentityScope: _parsed._cursorIdentityScope?.trim() || "local",
+            ...(traceTurn ? { _clientToolTraceTurn: traceTurn } : {}),
           };
+          traceTurn?.updateConversationId(next.conversationId);
           rekeyContextUsage(failedConversationId, next.conversationId);
           _parsed._cursorConversationId = next.conversationId;
           // Persist recovery for store:false clients that send any stable Cursor thread owner, so
@@ -724,6 +738,7 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
           }
         }
       } catch (err) {
+        if (!isCursorBenignCancelError(err)) traceTurn?.noteThrownError();
         if (isCursorBenignCancelError(err)) return;
         const partialUsage = (err as { partialUsage?: import("../types").OcxUsage }).partialUsage;
         emit({
@@ -742,6 +757,8 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
             : {}),
           ...(partialUsage ? { usage: partialUsage } : {}),
         });
+      } finally {
+        traceTurn?.finalize();
       }
     },
   };
