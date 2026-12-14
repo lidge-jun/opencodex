@@ -378,3 +378,262 @@ test("corrective replay preserves the wire role while widening clipped arguments
   expect(root.content[0]!.text).toContain(JSON.stringify(args));
   expect(root.content[0]!.text).not.toContain("arguments truncated");
 });
+
+import { parseRequest } from "../../../src/responses/parser";
+import { createCursorRequest } from "../../../src/adapters/cursor/request-builder";
+import { prepareCursorRunRequest } from "../../../src/adapters/cursor/protobuf-request";
+import {
+  mapCursorProtobufServerMessage,
+} from "../../../src/adapters/cursor/protobuf-events";
+import {
+  parseConnectEndStreamError,
+} from "../../../src/adapters/cursor/live-transport";
+import {
+  AgentServerMessageSchema,
+  InteractionUpdateSchema,
+} from "../../../src/adapters/cursor/gen/agent_pb";
+import {
+  armCursorClientToolTrace,
+  claimCursorClientToolTraceTurn,
+  disarmCursorClientToolTrace,
+  getCursorClientToolTraceView,
+  resetCursorClientToolTraceForTests,
+} from "../../../src/adapters/cursor/client-tool-trace";
+
+describe("Cursor single-request client-tool metadata trace (#8866)", () => {
+  function runSyntheticPipeline(opts: {
+    targetTool?: string;
+    body: Record<string, unknown>;
+    wireStep: "mcpArgs_direct" | "mcpArgs_rejected" | "text_echo" | "connect_error";
+  }) {
+    resetCursorClientToolTraceForTests();
+    armCursorClientToolTrace(opts.targetTool ? { targetTool: opts.targetTool } : undefined);
+    const parsed = parseRequest(opts.body as never);
+    const request = createCursorRequest(parsed);
+    const turn = claimCursorClientToolTraceTurn(request);
+    expect(turn).toBeDefined();
+    const prepared = prepareCursorRunRequest(request);
+    const runMsg = fromBinary(AgentClientMessageSchema, prepared.bytes);
+    const wireNames = runMsg.message.case === "runRequest"
+      ? (runMsg.message.value.mcpTools?.mcpTools ?? []).map(t => t.toolName || t.name)
+      : [];
+    expect(prepared.wireToolNames).toEqual(wireNames);
+
+    const state = createCursorProtobufEventState({ clientToolNames: wireNames });
+    let structuredTool = false;
+    let assistantText = false;
+    let upstreamError = false;
+    let relayedTool = false;
+    let relayedText = false;
+    let adapterErrorReason: "unadvertised_tool_rejected" | "adapter_tool_error" | undefined;
+
+    if (opts.wireStep === "mcpArgs_direct" || opts.wireStep === "mcpArgs_rejected") {
+      structuredTool = true;
+      const plan = planMcpArgsHandling(
+        execMcpArgs({
+          toolName: "mcp__codex_app__send_message_to_thread",
+          toolCallId: "call_handoff",
+          args: { prompt: new TextEncoder().encode(JSON.stringify("Synthetic handoff prompt text")) },
+        }),
+        state,
+      );
+      const errEvent = plan.events.find((e): e is Extract<typeof e, { type: "error" }> => e.type === "error");
+      if (errEvent) {
+        adapterErrorReason = errEvent.message.includes("unknown Responses tool")
+          ? "unadvertised_tool_rejected"
+          : "adapter_tool_error";
+      } else if (plan.events.some(e => e.type === "tool_call_end")) {
+        relayedTool = true;
+      }
+    } else if (opts.wireStep === "text_echo") {
+      const frame = create(AgentServerMessageSchema, {
+        message: {
+          case: "interactionUpdate",
+          value: create(InteractionUpdateSchema, {
+            message: {
+              case: "textDelta",
+              value: { text: 'CallDynamicTool({"toolName":"send_message_to_thread"})\n[Tool Result] synthetic' },
+            },
+          }),
+        },
+      });
+      const mapped = mapCursorProtobufServerMessage(frame, state);
+      if (mapped.some(e => e.type === "text")) {
+        assistantText = true;
+        relayedText = true;
+      }
+    } else if (opts.wireStep === "connect_error") {
+      const err = parseConnectEndStreamError(
+        new TextEncoder().encode(JSON.stringify({ error: { code: "unavailable", message: "synthetic" } })),
+      );
+      expect(err).toBeTruthy();
+      upstreamError = true;
+    }
+
+    const entry = turn!.finalize({
+      wireToolNames: prepared.wireToolNames,
+      structuredTool,
+      assistantText,
+      upstreamError,
+      relayedTool,
+      relayedText,
+      adapterErrorReason,
+    });
+    return { entry, view: getCursorClientToolTraceView() };
+  }
+
+  const namespaceTools = [
+    {
+      type: "namespace",
+      name: "mcp__codex_app",
+      description: "Codex app handoff tools",
+      tools: [
+        {
+          type: "function",
+          name: "send_message_to_thread",
+          description: "Send message to thread",
+          parameters: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"] },
+        },
+      ],
+    },
+  ];
+
+  test("covers all 5 synthetic declaration/wire/return/relay stage outcomes from #8866", () => {
+    const baseBody = {
+      model: "cursor/gemini-4-argon",
+      input: "SECRET_SYNTHETIC_PROMPT_MUST_NOT_LEAK",
+      tools: namespaceTools,
+    };
+
+    const okRes = runSyntheticPipeline({ targetTool: "send_message_to_thread", body: baseBody, wireStep: "mcpArgs_direct" });
+    expect(okRes.entry).toMatchObject({
+      declared: "direct",
+      cursorWire: "direct",
+      cursorReturn: "tool",
+      relay: "tool",
+      nestedToolAvailability: "known",
+      reasonCode: "ok",
+      autoDisarmed: false,
+    });
+    expect(okRes.view.armed).toBe(true);
+
+    const noneRes = runSyntheticPipeline({
+      targetTool: "send_message_to_thread",
+      body: { ...baseBody, tool_choice: "none" },
+      wireStep: "mcpArgs_rejected",
+    });
+    expect(noneRes.entry).toMatchObject({
+      declared: "direct",
+      cursorWire: "absent",
+      cursorReturn: "tool",
+      relay: "adapter_error",
+      reasonCode: "unadvertised_tool_rejected",
+      autoDisarmed: true,
+    });
+    expect(noneRes.view.armed).toBe(false);
+
+    const textRes = runSyntheticPipeline({ targetTool: "send_message_to_thread", body: baseBody, wireStep: "text_echo" });
+    expect(textRes.entry).toMatchObject({
+      declared: "direct",
+      cursorWire: "direct",
+      cursorReturn: "text",
+      relay: "text",
+      reasonCode: "assistant_text_without_structured_tool",
+      autoDisarmed: true,
+    });
+
+    const errRes = runSyntheticPipeline({ targetTool: "send_message_to_thread", body: baseBody, wireStep: "connect_error" });
+    expect(errRes.entry).toMatchObject({
+      declared: "direct",
+      cursorWire: "direct",
+      cursorReturn: "upstream_error",
+      relay: "none",
+      reasonCode: "upstream_error",
+      autoDisarmed: true,
+    });
+
+    const execOnlyRes = runSyntheticPipeline({
+      targetTool: "send_message_to_thread",
+      body: {
+        model: "cursor/gemini-4-argon",
+        input: "Use exec",
+        tools: [{ type: "custom", name: "exec", description: "Freeform JS exec" }],
+      },
+      wireStep: "text_echo",
+    });
+    expect(execOnlyRes.entry).toMatchObject({
+      declared: "exec_only",
+      cursorWire: "exec_only",
+      nestedToolAvailability: "unknown_without_host_evidence",
+      reasonCode: "exec_only_nested_unknown",
+      autoDisarmed: true,
+    });
+    const serialized = JSON.stringify(getCursorClientToolTraceView());
+    expect(serialized).not.toContain("SECRET_SYNTHETIC_PROMPT_MUST_NOT_LEAK");
+    expect(serialized).not.toContain("send_message_to_thread");
+    expect(serialized).not.toContain("Synthetic handoff prompt text");
+    disarmCursorClientToolTrace();
+  });
+
+  test("follows only correlated toolResult continuations then auto-disarms cleanly", () => {
+    resetCursorClientToolTraceForTests();
+    armCursorClientToolTrace({ targetTool: "send_message_to_thread" });
+
+    const step1Parsed = parseRequest({ model: "cursor/gemini-4-argon", input: "Turn 1", tools: namespaceTools } as never);
+    const step1Req = createCursorRequest(step1Parsed);
+    const step1Turn = claimCursorClientToolTraceTurn(step1Req)!;
+    expect(step1Turn).toBeDefined();
+
+    // Unrelated conversation must not steal the active trace while waiting on client tool execution.
+    const unrelatedTurn = claimCursorClientToolTraceTurn({
+      conversationId: "different-conv",
+      rawMessages: [{ role: "user", content: "hi", timestamp: 1 }],
+    });
+    expect(unrelatedTurn).toBeUndefined();
+
+    const step1Entry = step1Turn.finalize({
+      wireToolNames: prepareCursorRunRequest(step1Req).wireToolNames,
+      structuredTool: true,
+      assistantText: false,
+      upstreamError: false,
+      relayedTool: true,
+      relayedText: false,
+    });
+    expect(step1Entry?.stepOrdinal).toBe(1);
+    expect(step1Entry?.autoDisarmed).toBe(false);
+    expect(getCursorClientToolTraceView().armed).toBe(true);
+
+    // Continuation on the SAME conversation carries trailing toolResult -> claimed as step 2.
+    const step2Req = {
+      ...step1Req,
+      rawMessages: [
+        { role: "user" as const, content: "Turn 1", timestamp: 1 },
+        {
+          role: "assistant" as const,
+          model: "cursor/gemini-4-argon",
+          timestamp: 2,
+          content: [{ type: "toolCall" as const, id: "call_1", name: "send_message_to_thread", namespace: "mcp__codex_app", arguments: {} }],
+        },
+        { role: "toolResult" as const, toolCallId: "call_1", toolName: "send_message_to_thread", toolNamespace: "mcp__codex_app", content: "ok", isError: false, timestamp: 3 },
+      ],
+    };
+    const step2Turn = claimCursorClientToolTraceTurn(step2Req)!;
+    expect(step2Turn).toBeDefined();
+    const step2Entry = step2Turn.finalize({
+      wireToolNames: prepareCursorRunRequest(step2Req).wireToolNames,
+      structuredTool: true,
+      assistantText: true,
+      upstreamError: false,
+      relayedTool: false,
+      relayedText: true,
+    });
+    expect(step2Entry?.stepOrdinal).toBe(2);
+    expect(step2Entry?.cursorReturn).toBe("tool_and_text");
+    expect(step2Entry?.autoDisarmed).toBe(true);
+    expect(getCursorClientToolTraceView().armed).toBe(false);
+
+    // Subsequent turn cannot claim once auto-disarmed.
+    expect(claimCursorClientToolTraceTurn(step1Req)).toBeUndefined();
+    resetCursorClientToolTraceForTests();
+  });
+});

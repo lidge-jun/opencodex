@@ -543,3 +543,16 @@ answer every pending call id with text: it gets a fresh event state and pipeline
 and one `mcpResult` per exec echoing both exec ids. A stream gone before the first result is
 `HeldCursorRunGoneError`, which the retry wrapper replays; every other case closes the held run and
 replays history. Coverage: `tests/providers/cursor/cursor-held-run.test.ts`.
+
+## Single-turn client-tool metadata trace (#8866)
+
+`src/adapters/cursor/client-tool-trace.ts` provides an opt-in, local-only single-turn metadata trace
+exposed through `GET/PUT /api/debug` (`cursorClientToolTrace`). When armed (optionally naming one
+target tool), `src/adapters/cursor/request-builder.ts` and `src/adapters/cursor/protobuf-request.ts`
+attach ingress declaration and wire registration metadata, and `src/adapters/cursor/live-transport.ts`
+records per-step stage classifications (`declared`, `cursorWire`, `cursorReturn`, `relay`,
+`nestedToolAvailability`, closed `reasonCode`, and multi-frame flags) across the bound turn and only
+its correlated `toolResult` continuations, automatically disarming once a step does not yield a
+relayed client tool call. No prompts, arguments, schemas, raw frames, headers, credentials, or
+session/account identifiers are stored or exported. Coverage lives in
+`tests/providers/cursor/cursor-tool-continuation.test.ts` and `tests/server/api-debug.test.ts`.

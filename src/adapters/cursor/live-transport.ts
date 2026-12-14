@@ -51,6 +51,7 @@ import {
   type InteractionResponse,
 } from "./gen/agent_pb";
 import { debugProviderDiagnostic } from "../../lib/debug";
+import { claimCursorClientToolTraceTurn, type ActiveCursorClientToolTraceTurn } from "./client-tool-trace";
 import { classifyCursorError, CursorUnexpectedCancelError, isCursorAbortError, isCursorBenignCancelError } from "./cursor-errors";
 import { decodeInteractionUpdateExtension, hasCursorTtftBreakdown } from "./wire-extensions";
 import { mcpArgsFromToolCall } from "./protobuf-events";
@@ -493,8 +494,16 @@ export class LiveCursorTransport implements CursorTransport {
   turnStartedAt = 0;
   framesReceived = 0;
   sawAssistantText = false;
- firstFrameAt?: number;
+  firstFrameAt?: number;
   firstFrameLogged = false;
+  private traceSession?: ActiveCursorClientToolTraceTurn;
+  private traceWireToolNames?: readonly string[];
+  private traceSawStructuredTool = false;
+  private traceSawAssistantText = false;
+  private traceSawUpstreamError = false;
+  private traceRelayedTool = false;
+  private traceRelayedText = false;
+  private traceAdapterErrorReason?: "unadvertised_tool_rejected" | "adapter_tool_error";
   /** Stable session identifier sent as x-session-id; mirrors IDE session semantics. */
   readonly sessionId: string;
   /** Per-transport owner for native-exec / background shells. Must not share conversationId. */
@@ -640,45 +649,61 @@ export class LiveCursorTransport implements CursorTransport {
     };
     const resume = this.heldResume;
     this.heldResume = undefined;
-    state = resume
-      ? resumeHeldCursorRun(this, request, signal, resume, { push, fail: onTurnFail, finish: onTurnFinish, parkComplete })
-      : await this.startTurn(request, signal, push, onTurnFail, onTurnFinish, parkComplete);
+    this.traceSession = claimCursorClientToolTraceTurn(request);
+    this.traceWireToolNames = undefined;
+    this.traceSawStructuredTool = false;
+    this.traceSawAssistantText = false;
+    this.traceSawUpstreamError = false;
+    this.traceRelayedTool = false;
+    this.traceRelayedText = false;
+    this.traceAdapterErrorReason = undefined;
+    try {
+      state = resume
+        ? resumeHeldCursorRun(this, request, signal, resume, { push, fail: onTurnFail, finish: onTurnFinish, parkComplete })
+        : await this.startTurn(request, signal, push, onTurnFail, onTurnFinish, parkComplete);
 
-    while (!done || queue.length > 0) {
-      while (queue.length > 0) {
-        const queued = queue.shift();
-        if (queued) {
-          this.releaseTransportBytes(queued.bytes);
-          yield queued.message;
+      while (!done || queue.length > 0) {
+        while (queue.length > 0) {
+          const queued = queue.shift();
+          if (queued) {
+            this.releaseTransportBytes(queued.bytes);
+            yield queued.message;
+          }
         }
+        if (failure) {
+          if (this.expectedClose && isCursorBenignCancelError(failure)) return;
+          if (this.emittedTerminal && isCursorAbortError(failure)) return;
+          throw attachPartialUsage(classifyTurnFailure(failure), state);
+        }
+        if (done) break;
+        await new Promise<void>(resolve => {
+          notify = resolve;
+        });
       }
       if (failure) {
-        // A CANCEL is benign only on the client-tool suspend path (expectedClose); an
-        // unexpected server-side NGHTTP2_CANCEL must surface as a real transport error.
         if (this.expectedClose && isCursorBenignCancelError(failure)) return;
-        // A teardown error arriving AFTER the turn's terminal frame describes the connection,
-        // not the turn: the answer is committed and every queued message has been yielded.
-        //
-        // Narrow on purpose. A benign cancel after a terminal is already swallowed one layer
-        // up (`cursor.ts:183`), so widening this to every post-terminal error would change
-        // what the adapter sees for genuine faults. What it does cover is the abort case
-        // from #1527: `signal.abort` fires `failAndClear(new Error("Cursor request was
-        // aborted"))`, which is NOT benign (`cursor-errors.ts:74`), so an ordinary completed
-        // turn that is then torn down still surfaced as `turn-failed` with
-        // `expectedClose:false`. Only `cancelCursorRun()` sets `expectedClose`, so a normal
-        // completion never qualified for the branch above.
         if (this.emittedTerminal && isCursorAbortError(failure)) return;
         throw attachPartialUsage(classifyTurnFailure(failure), state);
       }
-      if (done) break;
-      await new Promise<void>(resolve => {
-        notify = resolve;
-      });
-    }
-    if (failure) {
-      if (this.expectedClose && isCursorBenignCancelError(failure)) return;
-      if (this.emittedTerminal && isCursorAbortError(failure)) return;
-      throw attachPartialUsage(classifyTurnFailure(failure), state);
+    } catch (err) {
+      this.traceSawUpstreamError = true;
+      throw err;
+    } finally {
+      if (this.traceSession) {
+        const entry = this.traceSession.finalize({
+          wireToolNames: this.traceWireToolNames,
+          structuredTool: this.traceSawStructuredTool,
+          assistantText: this.traceSawAssistantText,
+          upstreamError: this.traceSawUpstreamError,
+          relayedTool: this.traceRelayedTool,
+          relayedText: this.traceRelayedText,
+          adapterErrorReason: this.traceAdapterErrorReason,
+        });
+        if (entry) {
+          debugProviderDiagnostic("cursor", "client-tool-trace", entry as unknown as Record<string, unknown>);
+        }
+        this.traceSession = undefined;
+      }
     }
   }
 
@@ -1122,6 +1147,7 @@ export class LiveCursorTransport implements CursorTransport {
     const prepared = prepareCursorRunRequest(activeRequest, {
       estimateInputTokens: turn.contextUsage.carryForwardTokens === undefined,
     });
+    if (this.traceSession) this.traceWireToolNames = prepared.wireToolNames;
     this.blobRequestScope = prepared.blobRequestScope;
     try {
       const state = turn.buildState(prepared.estimatedInputTokens);
@@ -1252,6 +1278,16 @@ export class LiveCursorTransport implements CursorTransport {
         const plan = planMcpArgsHandling(execMsg, state);
         if (plan.handledByResponsesBridge) {
           this.noteClientToolActivity();
+          this.traceSawStructuredTool = true;
+          const errEvent = plan.events.find((event): event is Extract<CursorServerMessage, { type: "error" }> => event.type === "error");
+          if (errEvent) {
+            this.traceAdapterErrorReason =
+              errEvent.message.includes("unknown Responses tool") || errEvent.message.includes("without a tool name")
+                ? "unadvertised_tool_rejected"
+                : "adapter_tool_error";
+          } else if (plan.events.some(event => event.type === "tool_call_start" || event.type === "tool_call_end")) {
+            this.traceRelayedTool = true;
+          }
           for (const event of plan.events) push(event);
           if (this.heldRunKey && !plan.cancelCursorRun) this.heldPending.push(heldCursorExecFrom(execMsg));
           if (plan.cancelCursorRun) this.cancelCursorRun();
@@ -1281,6 +1317,8 @@ export class LiveCursorTransport implements CursorTransport {
       if (!state.terminated) {
         if (plan.planText) {
           this.sawAssistantText = true;
+          this.traceSawAssistantText = true;
+          this.traceRelayedText = true;
           push({ type: "text", text: plan.planText });
         }
         push({ type: "heartbeat" });
@@ -1301,7 +1339,11 @@ export class LiveCursorTransport implements CursorTransport {
     const awaitedNativeArgsBeforeMapping = update?.case === "toolCallCompleted"
       && state.openToolCalls.get(update.value.callId)?.awaitingNativeArgs === true;
     const mapped = mapCursorProtobufServerMessage(message, state);
-    if (mapped.some(event => event.type === "text")) this.sawAssistantText = true;
+    if (mapped.some(event => event.type === "text")) {
+      this.sawAssistantText = true;
+      this.traceSawAssistantText = true;
+      this.traceRelayedText = true;
+    }
     const beganAwaitingNativeClientToolArgs = update?.case === "toolCallCompleted"
       && !awaitedNativeArgsBeforeMapping
       && state.openToolCalls.get(update.value.callId)?.awaitingNativeArgs === true;
@@ -1311,7 +1353,20 @@ export class LiveCursorTransport implements CursorTransport {
       // A completion can also commit and drain a late call without a following mcpArgs frame; in
       // that case re-arm finalization here so the Responses bridge does not wait forever.
       const clientToolFrame = completesOpenClientTool || isClientToolFrame(message);
-      if (clientToolFrame) this.noteClientToolActivity();
+      if (clientToolFrame) {
+        this.noteClientToolActivity();
+        this.traceSawStructuredTool = true;
+      }
+      if (mapped.some(event => event.type === "tool_call_start" || event.type === "tool_call_end")) {
+        this.traceRelayedTool = true;
+      }
+      const mappedErr = mapped.find((event): event is Extract<CursorServerMessage, { type: "error" }> => event.type === "error");
+      if (mappedErr && clientToolFrame) {
+        this.traceAdapterErrorReason =
+          mappedErr.message.includes("unknown Responses tool") || mappedErr.message.includes("without a tool name")
+            ? "unadvertised_tool_rejected"
+            : "adapter_tool_error";
+      }
       for (const event of mapped) push(event);
       if (
         clientToolFrame
@@ -1328,7 +1383,10 @@ export class LiveCursorTransport implements CursorTransport {
     // Emit a liveness heartbeat for these progress frames so the watchdog sees the upstream is alive.
     // Never after a terminal (done/truncation): a stray post-terminal frame must stay fully inert.
     if (!state.terminated && (isCursorProgressFrame(message) || beganAwaitingNativeClientToolArgs)) {
-      if (isClientToolFrame(message) || beganAwaitingNativeClientToolArgs) this.noteClientToolActivity();
+      if (isClientToolFrame(message) || beganAwaitingNativeClientToolArgs) {
+        this.noteClientToolActivity();
+        this.traceSawStructuredTool = true;
+      }
       push({ type: "heartbeat" });
     }
   }
