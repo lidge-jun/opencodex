@@ -29,6 +29,9 @@ even without `x-should-retry: false`. Native Messages and native Responses apply
 before same-key 429 recovery, including when Messages uses the reset-only helper. These paths
 retain the original response for quota observation.
 
+A JEV decision from any supported decision service, including OpenAI Decisions, chooses among
+request-eligible candidates; it does not grant permission to bypass this fallback policy.
+
 ## Configuration and precedence
 
 `fallback` in config.json (`src/types/fallback.ts`, read schema `src/config/schema/fallback-policy.ts`):
