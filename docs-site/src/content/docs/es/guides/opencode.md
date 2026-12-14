@@ -99,7 +99,13 @@ Solo para ese inicio, opencodex añade los dos bloques generados, `provider.open
 | Configuración en línea (`OPENCODE_CONFIG_CONTENT`) | Recibe los bloques generados `provider.opencodex` y `providers.opencodex`, combinados con la configuración en línea heredada |
 | Rutas relativas `{file:…}` | Se resuelven respecto del archivo de configuración que las definió |
 
-Si la configuración global o del proyecto ya define `provider.opencodex` o `providers.opencodex`, el lanzador muestra una nota informativa: la capa de `ocx opencode` tiene prioridad durante ese inicio.
+Si la configuración global o del proyecto ya define `provider.opencodex` o `providers.opencodex`, el lanzador muestra, junto con la línea de conexión, una nota informativa: la capa de `ocx opencode` tiene prioridad durante ese inicio.
+
+<a id="when-an-opencode-background-service-is-running"></a>
+
+### Cuando hay un servicio de opencode en segundo plano
+
+Un cliente de opencode v2 suele conectarse a un servicio en segundo plano que ya está en ejecución. Ese servicio leyó su configuración al iniciarse, así que nunca ve la capa en línea. Antes de iniciar, `ocx opencode` consulta `opencode service status`. Si hay un servicio en ejecución y abres una sesión interactiva, `run`, `mini`, `debug config` o `debug agents`, el lanzador añade `--standalone` (un servidor privado que sí lee la capa en línea) y lo indica en una línea. Si ya indicaste `--standalone`, el inicio no cambia. Con cualquier otro comando, o con `--server`, el lanzador mantiene tus argumentos y, solo mientras haya un servicio en ejecución, muestra un aviso en lugar de la línea de conexión, porque ese servicio no cargará el proveedor. Usa `ocx export --client opencode` para un bloque que el servicio sí lea. Si la consulta falla o agota el tiempo (opencode v1 no tiene servicio), el inicio no cambia.
 
 <a id="putting-the-block-into-your-own-config"></a>
 

@@ -44,6 +44,21 @@ function holderKind(holder) {
     ? holder.holderKind : "unknown";
 }
 
+/**
+ * Whether a path-based stat (lstat/stat) and an fstat of an open descriptor name the same file.
+ * On Windows, Node builds that bundle libuv 1.49 or 1.50 report `dev` 0 from path-based stats
+ * while fstat reports the volume serial for the same file (libuv fixed this in 1.51.0). A zero
+ * device on the path side is therefore not a mismatch; the file id must still match, and a zero
+ * device on the descriptor side still is one. Where both stats come from the same record, as on
+ * POSIX, the two devices are equal and the exception never applies.
+ */
+export function pathStatMatchesDescriptor(pathStat, descriptorStat) {
+  if (pathStat.ino !== descriptorStat.ino) return false;
+  if (pathStat.dev === descriptorStat.dev) return true;
+  const zero = value => value === 0 || value === 0n;
+  return zero(pathStat.dev) && !zero(descriptorStat.dev);
+}
+
 /** Non-blocking and never joins the separate service-ownership lease. */
 export function tryAcquireUpdateSyncMutex(home, kind, deps = {}) {
   assertNotRealHomeUnderTest(home);
@@ -159,7 +174,7 @@ export function inspectUpdateMarker(home, { now = Date.now, platform = process.p
     if (!before.isFile() || before.size > 4096) return "unknown";
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) return "unknown";
+    if (!opened.isFile() || !pathStatMatchesDescriptor(before, opened) || opened.size !== before.size) return "unknown";
     const buffer = Buffer.alloc(4097);
     const count = readSync(fd, buffer, 0, buffer.length, 0);
     if (count > 4096 || count !== opened.size) return "unknown";

@@ -1,7 +1,10 @@
+import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, isReplayRefusalCode, replayRefusedStatus, REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE, withheldReplayDiagnostic, terminalReplayVetoStatus } from "../lib/upstream-retry";
 import { boundedServiceTier } from "../lib/response-service-tier";
 import { isLikelyRealAnthropicThinkingSignature } from "../responses/reasoning-envelope";
-import { ownedChatErrorPayload, CLIENT_ERROR_CONTRACTS, hasProxyErrorMessage, hasProxyIncomplete, type ClientErrorContract } from "../lib/client-error-body";
-import { legacyFailureVerdict, legacyStreamErrorStatus as streamErrorStatus, type FailureVerdictSink } from "./failure-verdict";
+import { ownedChatErrorPayload, CLIENT_ERROR_CONTRACTS, hasProxyErrorMessage, hasProxyIncomplete, proxyMessagePresentation, type ClientErrorContract } from "../lib/client-error-body";
+import { isDefiniteContextOverflow } from "../lib/context-overflow-verdict";
+import { isThroughputLimitText } from "../claude/outbound";
+import { legacyFailureVerdict, legacyStreamErrorStatus as streamErrorStatus, type ChatReplayVeto, type FailureVerdictSink } from "./failure-verdict";
 /**
  * Chat Completions outbound: internal /v1/responses output -> OpenAI Chat Completions shapes.
  *
@@ -166,6 +169,7 @@ export function appendedUtf8Bytes(previous: string, previousBytes: number, fragm
 export interface ChatCompletionsStreamFailure {
   contract?: ClientErrorContract;
   proxyAuthored?: boolean;
+  replayVeto?: ChatReplayVeto;
   code?: string | null;
   type?: string;
   status?: number;
@@ -221,30 +225,72 @@ function legacyChatCompletionsStreamErrorPayload(
   };
 }
 
-export function chatCompletionsStreamErrorPayload(message: string, details?: ChatCompletionsStreamFailure) {
+export function chatCompletionsStreamErrorPayload(message: string, details?: ChatCompletionsStreamFailure, streamed = true) {
+  const refusalCode = isReplayRefusalCode(details?.code) ? details.code : undefined;
+  if (refusalCode || details?.replayVeto === true) {
+    const status = refusalCode ? replayRefusedStatus(refusalCode, !!details?.replayVeto) : details?.status ?? REPLAY_REFUSED_STATUS;
+    const verdict = { status, type: status === 429 && !refusalCode ? "rate_limit_error" : "upstream_error",
+      code: refusalCode ?? (status === 429 ? "rate_limit_exceeded" : null),
+      message: refusalCode ? REPLAY_REFUSAL_MESSAGE : withheldReplayDiagnostic(status) };
+    const payload = chatCompletionsErrorBody(status, verdict.message, verdict.type, verdict.code);
+    if (streamed) payload.retryable = !!refusalCode && status !== REPLAY_REFUSED_STATUS;
+    return { bounded: true, verdict, payload };
+  }
   const legacy = legacyChatCompletionsStreamErrorPayload(message, details);
   const verdict = legacyFailureVerdict(legacy.payload);
+  if (details?.replayVeto === "preserve_error" && details.status !== undefined) verdict.status = details.status;
   const error = legacy.payload.error as { message: string; type: string; code: string | null };
-  return { bounded: legacy.bounded, verdict, payload: details?.proxyAuthored ? legacy.payload : ownedChatErrorPayload({
+  const payload: Rec = details?.proxyAuthored ? legacy.payload : ownedChatErrorPayload({
     status: verdict.status, type: error.type, code: error.code, contract: details?.contract,
     evidence: { status: verdict.status, type: error.type, code: error.code ?? undefined, message },
-  }) };
+  });
+  if (streamed && details?.replayVeto === "preserve_error") payload.retryable = false;
+  return { bounded: legacy.bounded, verdict, payload };
 }
 
-export function ownedChatErrorResponse(status: number, message: string, type?: string, code?: string | null, contract?: ClientErrorContract, proxyAuthored = false): Response {
+export function ownedChatErrorResponse(status: number, message: string, type?: string, code?: string | null, contract?: ClientErrorContract, proxyAuthored = false, replayVeto: ChatReplayVeto = false): Response {
+  if (isReplayRefusalCode(code) || replayVeto === true) {
+    const { verdict, payload } = chatCompletionsStreamErrorPayload(message, { code, status, replayVeto }, false);
+    const response = Response.json(payload, { status: verdict.status });
+    applyReplayRefusalClientHeaders(response.headers, isReplayRefusalCode(code) ? code : undefined, !!replayVeto);
+    return response;
+  }
   const legacyBody = chatCompletionsErrorBody(status, message, type, code);
   const legacy = legacyBody.error as { type: string; code: string | null };
   const finalStatus = legacy.code === CYBER_POLICY_ERROR_CODE ? 400 : status;
-  return new Response(JSON.stringify(proxyAuthored ? legacyBody : ownedChatErrorPayload({ status: finalStatus, type: legacy.type, code: legacy.code, contract,
+  const response = new Response(JSON.stringify(proxyAuthored ? legacyBody : ownedChatErrorPayload({ status: finalStatus, type: legacy.type, code: legacy.code, contract,
     evidence: { status: finalStatus, type, code: code ?? undefined, message } })),
     { status: finalStatus, headers: { "Content-Type": "application/json" } });
+  if (replayVeto === "preserve_error") applyTerminalRefusalClientHeaders(response.headers);
+  return response;
 }
 
 /** How a Responses `response.failed` error object becomes a streamed Chat failure. */
-export function chatCompletionsFailedResponse(error: Rec): { message: string; details: ChatCompletionsStreamFailure } {
+export function chatCompletionsFailedResponse(error: Rec, retryable?: unknown, sourceStatus?: number, proxyErrorContext?: object): { message: string; details: ChatCompletionsStreamFailure } {
   const message = typeof error.message === "string" ? error.message : "upstream request failed";
   const code = typeof error.code === "string" ? error.code : null;
   const type = typeof error.type === "string" ? error.type : undefined;
+  if (isReplayRefusalCode(code)) {
+    return { message, details: { code, replayVeto: retryable === false || error.retryable === false } };
+  }
+  const explicitVeto = (retryable === false || error.retryable === false) && !isTerminalRefusalCode(code) && code !== "translation_buffer_limit";
+  if (explicitVeto) {
+    const reportedStatus = typeof error.status === "number" ? error.status : sourceStatus;
+    if ((reportedStatus === undefined || reportedStatus === 403)
+      && proxyMessagePresentation(proxyErrorContext, message, { type, code }) === "scope") {
+      return { message, details: { code, type, status: 403, replayVeto: "preserve_error" } };
+    }
+    const overflowStatus = reportedStatus && reportedStatus >= 400 ? reportedStatus : 400;
+    if ((code === "context_length_exceeded" || !code || code === "server_error" || code === "upstream_server_error")
+      && !isThroughputLimitText(message) && isDefiniteContextOverflow(overflowStatus, message)) {
+      return { message: CLIENT_ERROR_CONTRACTS.context_overflow, details: { code: "context_length_exceeded",
+        type: "invalid_request_error", status: 400, contract: "context_overflow", replayVeto: "preserve_error" } };
+    }
+  }
+  const status = terminalReplayVetoStatus(message, explicitVeto, error.status ?? sourceStatus);
+  if (status !== undefined) {
+    return { message, details: { code, status, replayVeto: true } };
+  }
   return {
     message,
     details: {
@@ -662,7 +708,7 @@ export function responsesSseToChatCompletionsSse(
           // still fills the budget. They contain no provider text or IDs.
           if (bounded) controller.enqueue(frame);
           else enqueueLiveFrame(frame);
-          if (opts.failureVerdictSink) { opts.failureVerdictSink.verdict = verdict; opts.failureVerdictSink.contract = details?.contract; opts.failureVerdictSink.proxyAuthored = details?.proxyAuthored; }
+          if (opts.failureVerdictSink) { opts.failureVerdictSink.verdict = verdict; opts.failureVerdictSink.contract = details?.contract; opts.failureVerdictSink.proxyAuthored = details?.proxyAuthored; opts.failureVerdictSink.replayVeto = details?.replayVeto; }
           emittedFrames++;
         } catch {
           /* controller may already be closed */
@@ -829,7 +875,7 @@ export function responsesSseToChatCompletionsSse(
           }
           case "response.failed": {
             const response = isRec(data.response) ? data.response : {};
-            const failure = chatCompletionsFailedResponse(isRec(response.error) ? response.error : {});
+            const failure = chatCompletionsFailedResponse(isRec(response.error) ? response.error : {}, response.retryable, undefined, opts.proxyErrorContext);
             fail(failure.message, { ...failure.details, proxyAuthored: hasProxyErrorMessage(opts.proxyErrorContext, failure.message, failure.details) },
               response.usage);
             break;

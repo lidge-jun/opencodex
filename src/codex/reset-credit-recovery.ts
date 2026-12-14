@@ -41,6 +41,16 @@ export function isCodexResetCreditOperationId(value: unknown): value is string {
   return typeof value === "string" && CODEX_RESET_CREDIT_OPERATION_ID_PATTERN.test(value);
 }
 
+/**
+ * Upstream reset-credit `id`, which upstream defines as opaque. The bound only keeps an empty,
+ * whitespace-bearing or unbounded value from being displayed, persisted or forwarded as `credit_id`.
+ */
+export const CODEX_RESET_CREDIT_ID_PATTERN = /^[\x21-\x7e]{1,256}$/;
+
+export function isCodexResetCreditId(value: unknown): value is string {
+  return typeof value === "string" && CODEX_RESET_CREDIT_ID_PATTERN.test(value);
+}
+
 export type CodexResetCreditRecoveryAuthorization = Readonly<{
   enabled: boolean;
   /**

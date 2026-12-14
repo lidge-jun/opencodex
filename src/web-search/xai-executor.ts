@@ -1,3 +1,4 @@
+import { runOutsideTurnReplay } from "../lib/turn-replay-gate";
 /**
  * Execute ONE web search via a Grok sidecar through the STORED xai OAuth credential (#2188 L7).
  *
@@ -61,7 +62,7 @@ function isRec(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
-export async function runXaiWebSearch(
+async function runXaiWebSearchInHelperScope(
   query: string,
   providerName: string,
   provider: OcxProviderConfig,
@@ -226,4 +227,9 @@ export async function parseXaiResponsesSSE(response: Response): Promise<SidecarO
   const outcome: SidecarOutcome = { text: finalText, sources: [...sourceUrls.values()] };
   if (error && finalText.length === 0) outcome.error = error;
   return outcome;
+}
+
+/** A search sidecar is a separate request: its refusals never seal the caller's turn (src/lib/turn-replay-gate.ts). */
+export function runXaiWebSearch(...args: Parameters<typeof runXaiWebSearchInHelperScope>): ReturnType<typeof runXaiWebSearchInHelperScope> {
+  return runOutsideTurnReplay(() => runXaiWebSearchInHelperScope(...args));
 }

@@ -240,24 +240,28 @@ function latestPull(memory: CatalogPull | null, cached: ChildObservation | null)
 /**
  * Home rows only. Skew compares installed ?? running with homeVersion; ocx-child and unparsable versions are "unknown".
  * An entry observe never wrote (source "inspect" with route "none", the default a carried-only write creates) reads as
- * not observed. Missing activity reads busy, never idle.
+ * not observed. Missing activity reads busy, never idle. A link recorded as ephemeral is an ocx-child whatever the cache
+ * holds (its version is the protocol constant, D10), and a plan route that compares the Child with the Home's version
+ * reads recheck-required once it was planned against another Home version (homeBoundRoute).
  */
 export function attachLinkChildOps(dto: LinkStatusDto, sources: LinkChildOpsSources): LinkStatusDto {
   if (dto.role !== "home") return dto;
   for (const link of dto.links) {
     const cached = sources.observation(link.id);
     const observed = cached && !(cached.source === "inspect" && cached.updateRoute === "none") ? cached : null;
+    const ephemeral = link.childKind === "ephemeral";
     const runningVersion = parseStrictSemver(sources.peerVersion(link.id)) ? sources.peerVersion(link.id) : null;
-    const installedVersion = observed?.installedVersion ?? null;
-    const installKind = observed?.installKind ?? null;
-    const ocxChild = installKind === "ocx-child" || link.childKind === "ephemeral";
+    const installedVersion = ephemeral ? null : observed?.installedVersion ?? null;
+    const installKind = ephemeral ? "ocx-child" : observed?.installKind ?? null;
+    const ocxChild = installKind === "ocx-child";
     const pull = latestPull(sources.catalogPull(link.id), cached);
     const snapshot = sources.activity(link.id);
     const held = sources.holds?.(link.id) ?? null;
     link.child = {
       homeVersion: sources.homeVersion, runningVersion, installedVersion, installKind,
       versionSkew: ocxChild ? "unknown" : versionSkew(installedVersion ?? runningVersion, sources.homeVersion),
-      update: observed ? { route: observed.updateRoute, reason: observed.updateReason, observedAt: observed.observedAt } : { route: null, reason: null, observedAt: null },
+      update: ephemeral ? { route: "replant", reason: "ocx-child", observedAt: observed?.observedAt ?? null }
+        : observed ? { ...homeBoundRoute(observed, sources.homeVersion), observedAt: observed.observedAt } : { route: null, reason: null, observedAt: null },
       catalog: { state: catalogVerdict(pull?.etag ?? null, cached?.catalogSyncedEtag ?? null, sources.revision), pulledAt: pull?.at ?? null,
         homeChangedAt: sources.revision?.changedAt ?? null },
       codex: null,
@@ -269,6 +273,23 @@ export function attachLinkChildOps(dto: LinkStatusDto, sources: LinkChildOpsSour
     };
   }
   return dto;
+}
+
+/** Routes whose verdict compares the Child with the Home's version: the target, up-to-date, downgrade, apply. */
+const HOME_BOUND_ROUTES: ReadonlySet<string> = new Set(["orchestrated", "desktop-request", "none"]);
+
+/**
+ * A plan made against another Home version (or before observations recorded one) no longer says whether this Home can
+ * update the Child: an older Home saw a newer Child as a downgrade, and an up-to-date Child may now be behind. Such a
+ * route reads as owner-action recheck-required until a check, an update or a sync's refresh plans it again. Owner
+ * actions that no Home version decides (installer, Desktop ownership, legacy) keep their reason.
+ */
+export function homeBoundRoute(observed: Pick<ChildObservation, "source" | "updateRoute" | "updateReason" | "homeVersion">, homeVersion: string):
+  { route: ChildObservation["updateRoute"]; reason: string | null } {
+  if (observed.source === "plan" && observed.homeVersion !== homeVersion && HOME_BOUND_ROUTES.has(observed.updateRoute)) {
+    return { route: "owner-action", reason: "recheck-required" };
+  }
+  return { route: observed.updateRoute, reason: observed.updateReason };
 }
 
 export interface ClientLinkIdentity { direction: "hub-initiated" | "client-initiated"; alias?: string }

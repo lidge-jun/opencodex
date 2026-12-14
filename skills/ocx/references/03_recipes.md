@@ -1,5 +1,7 @@
 # Recipes
 
+OpenAI Batch spends the user's API credit and stays off unless `openaiBatch.enabled` is true. For an explicit request, prepare `ocx batch submit --model MODEL --prompt "instruction" --file first.txt --file second.txt --dry-run` and show the preview. Never submit a paid job yourself: the CLI refuses agent-driven submissions. Give the user the same command without `--dry-run` to run in their own terminal. With the batch ID they report, read `ocx batch status BATCH_ID --json` or `ocx batch results BATCH_ID --json`; `ocx batch list --json` recovers recent IDs in the same API project. Never resubmit a job to check it.
+
 For a short task/target/read-back map, start with [Choose a workflow](../SKILL.md#choose-a-workflow).
 
 Choose a task first with offline root, family and leaf help, then read its generated

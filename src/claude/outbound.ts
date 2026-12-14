@@ -1,7 +1,7 @@
 import type { UpstreamConditionEvidence } from "../lib/upstream-condition";
 import { ownedAnthropicErrorPayload, messagesOverflowPresentation } from "../lib/messages-error-body";
 import { proxyMessagePresentation, markProxyError, hasProxyErrorMessage, hasProxyIncomplete } from "../lib/client-error-body";
-import { admitMessagesFailure, collectMessagesFailure, type MessagesFailureVerdictSink } from "./failure-verdict";
+import { admitMessagesFailure, collectMessagesFailure, messagesTerminalErrorPayload, messagesTerminalReplay, type MessagesTerminalReplay, type MessagesFailureVerdictSink } from "./failure-verdict";
 import { anthropicProgressEnvelope, isAnthropicProgressMirror } from "../responses/anthropic-progress";
 import { ADVISOR_SERVER_TOOL_NAME, isAdvisorCallInput, isAdvisorResultContent } from "../adapters/anthropic/advisor-tool";
 /**
@@ -606,7 +606,7 @@ export function responsesSseToAnthropicSse(
       // (devlog/_plan/260716_claudecode_hardening/020). On win32 mid-stream socket
       // resets reach the reader catch (no failed-tail relay) and stay api_error —
       // same as today, deliberate residual.
-      const fail = (status: number, message: string, upstreamDerived = false, code?: string, local = false, contract?: "stream_incomplete" | "transport_failed", evidence?: UpstreamConditionEvidence) => {
+      const fail = (status: number, message: string, upstreamDerived = false, code?: string, local = false, contract?: "stream_incomplete" | "transport_failed", evidence?: UpstreamConditionEvidence, replay?: MessagesTerminalReplay) => {
         // finish/fail sets terminated before closeOpenBlock. A closure-time
         // allocation failure must still emit one error, without retrying closure.
         if (terminated && (code !== "translation_buffer_limit" || terminalDelivered)) return;
@@ -614,12 +614,12 @@ export function responsesSseToAnthropicSse(
         const type = code === "translation_buffer_limit" ? "request_too_large"
           : upstreamDerived && isTransientUpstreamStatus(status) ? "overloaded_error" : anthropicErrorType(status);
         const legacy = anthropicErrorBody(status, message, type, code);
-        const payload = ownedAnthropicErrorPayload({ status, type, code, evidence: evidence ?? { status, message },
+        const payload = messagesTerminalErrorPayload({ status, type, code, evidence: evidence ?? { status, message },
           overflow: messagesOverflowPresentation((legacy.error as Rec).message),
           condition: code === "context_length_exceeded" && isThroughputLimitText(message) ? "rate_limited" : undefined, contract,
           ...(local ? { localError: markProxyError({ message }, proxyMessagePresentation(opts.proxyErrorContext, message, { type: evidence?.type, code: evidence?.code ?? code })) } : {}),
-        });
-        const admitted = () => admitMessagesFailure(opts.failureVerdictSink, payload, legacy);
+        }, replay);
+        const admitted = () => admitMessagesFailure(opts.failureVerdictSink, payload, legacy, replay?.refusalCode, replay?.vetoStatus);
         if (code === "translation_buffer_limit") {
           releaseThinkingBuffer(open);
           if (open?.callId) translatorBudget.closeCall(open.callId);
@@ -920,13 +920,13 @@ export function responsesSseToAnthropicSse(
             // The undeclared-tool refusal is deterministic and proxy-owned, not an upstream
             // condition: keep its api_error type and code instead of a retryable overload.
             const deterministic = code === UNDECLARED_TOOL_CALL_ERROR_CODE;
+            const fields = { type: typeof error.type === "string" ? error.type : undefined, code };
+            const replay = messagesTerminalReplay(error, message, response.retryable === false || error.retryable === false,
+              status, proxyMessagePresentation(opts.proxyErrorContext, message, fields) !== undefined);
             fail(
-              status,
-              message,
-              !deterministic,
+              replay.status, message, !deterministic && !replay.withhold,
               deterministic ? code : isContextOverflowError(error, message) ? "context_length_exceeded" : undefined,
-              hasProxyErrorMessage(opts.proxyErrorContext, message, { type: typeof error.type === "string" ? error.type : undefined, code }),
-              undefined, { status, message, type: typeof error.type === "string" ? error.type : undefined, code },
+              hasProxyErrorMessage(opts.proxyErrorContext, message, fields), undefined, { status, message, ...fields }, replay,
             );
             break;
           }

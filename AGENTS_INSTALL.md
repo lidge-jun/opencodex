@@ -172,10 +172,20 @@ agent-driven callers regardless:
   — the `403 agent_consent_required` refusal.
 - [`src/oauth/antigravity-risk.ts`](./src/oauth/antigravity-risk.ts) — the
   Antigravity acknowledgement, refused for agent-driven CLI runs.
+- [`src/cli/openai-batch.ts`](./src/cli/openai-batch.ts) — paid Batch submission,
+  refused for agent-driven CLI runs.
 
 Regression coverage: `tests/server/startup-prompt.test.ts`,
 `tests/cli/agent-driven.test.ts`, `tests/server/sidebar-routes.test.ts`,
-`tests/oauth/oauth-antigravity-risk.test.ts`.
+`tests/oauth/oauth-antigravity-risk.test.ts`, `tests/cli/cli-openai-batch-jobs.test.ts`.
+
+### Paid OpenAI Batch submission
+
+`ocx batch submit` without `--dry-run` spends the user's OpenAI API credit. It is
+off unless the user sets `openaiBatch.enabled`, and it refuses agent-driven runs
+before reading configuration. Prepare the `--dry-run` preview and read status or
+results, but leave the paid submit to the user's own terminal. Do not unset the
+agent markers or call the Batch API directly to work around this boundary.
 
 ### Pending Codex account validation
 

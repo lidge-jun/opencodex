@@ -1410,8 +1410,8 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     const capOn = contextCaps[provider] !== undefined;
     // Show the value the next enable will actually use, including a remembered selection.
     const capDisplayValue = contextCaps[provider] ?? contextCapValues[provider] ?? contextCapValue;
-    // The native group offers only the three windows GPT-5.6 actually has contracts for
-    // (272k live, 372k legacy, 1.05M measured); routed providers keep the generic ladder.
+    // The native group offers the three ChatGPT native windows (272k default, 500k Sol/Terra,
+    // 872k max); routed providers keep the generic ladder.
     // The set has to follow the list, or a saved value outside it loses its option.
     const capOptions = group.nativeProviderGroup ? NATIVE_CAP_OPTIONS : CAP_OPTIONS;
     const capOptionSet = group.nativeProviderGroup ? NATIVE_CAP_OPTION_SET : CAP_OPTION_SET;

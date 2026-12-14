@@ -176,7 +176,7 @@ Los detalles de una solicitud priorizan una causa reconocida de fallo del provee
 
 **Motivo del proveedor** muestra una condición clasificada, como límite de tasa, cuota o créditos agotados, exceso de contexto, ubicación no admitida, verificación de cuenta requerida o modelo no disponible. **Detalle del fallo** muestra texto redactado por el proxy, como un timeout de inactividad o un límite de bytes; las filas nuevas no guardan el mensaje de error original del proveedor. Los archivos `usage.jsonl` antiguos aún pueden contenerlo, pero el dashboard lo descarta al leerlos.
 
-Cuando el proxy rechaza repetir una solicitud, conserva HTTP 429 y el código `upstream_reset_replay_refused`. Sin embargo, la causa del fallo de la solicitud y del intento es `transport-ambiguous`, con permiso de reenvío `refused-ambiguous`: el proveedor puede haber procesado ya el turno. Un 429 auténtico del proveedor sigue clasificado como `rate-limit`, con permiso de reenvío `permitted`.
+Para `upstream_reset_replay_refused`, tanto el HTTP 429 predeterminado como el HTTP 502 opcional conservan la causa del fallo de la solicitud y del intento `transport-ambiguous`, con permiso de reenvío `refused-ambiguous`: el proveedor puede haber procesado ya el turno. Un 429 auténtico del proveedor sigue clasificado como `rate-limit`, con permiso de reenvío `permitted`.
 
 Si Codex cambia de cuenta después de un HTTP 402, los detalles de recuperación del intento muestran **Cuota de cuenta agotada (402)**. También se contabiliza como una recuperación de cuota en las métricas exportadas.
 

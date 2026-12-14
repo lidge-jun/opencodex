@@ -16,7 +16,7 @@ import { CODEX_CONFIG_PATH, activeCodexConfigPath } from "../codex/paths";
 import { diagnoseCodexShim } from "../codex/shim";
 import { displayCodexRuntimePath, effortClampAppliesToRuntime, liveRemovedEfforts, loadLastEffortClamp, resolveCodexRuntime } from "../codex/runtime";
 import { packageVersion } from "./help";
-import { computeVersionSkew, type VersionSkew } from "./version-skew";
+import { computeVersionSkew, schedulerRestartRefusedLink, withLinkChildSkewAdvice, type LinkOwner, type VersionSkew } from "./version-skew";
 import { redactSecretString, redactUserPath } from "../lib/redact";
 import { collectOrcaCodexHomeDiagnostic, type OrcaCodexHomeDiagnostic } from "../codex/home";
 import { grokFenceEndpointDrift, readGrokStatus } from "../grok/status";
@@ -38,9 +38,10 @@ import { LOCAL_MANAGEMENT_READ_PATHS } from "../lib/local-management-capability"
 import { fetchBoundLocalManagementRead } from "../server/local-management-read-client";
 import { collectAppliedCodexSettingsStatus, type CliAppliedCodexSettingsStatus } from "./status-codex-settings";
 import { installDetectionStatus, type InstallDetectionStatus } from "./status-install";
-import { windowsDesktopInstall, withDesktopSkewAdvice } from "../desktop-update/install";
+import { liveDesktopSkew } from "./desktop-runtime-skew";
 import { collectLocalCredentials, type LocalCredentialSnapshot } from "../local-credentials/inventory";
 import { collectLinkConnectionGeneration } from "./status-link";
+import { readChildLinkMarker, readClientLinkState } from "../client/link-state";
 
 /**
  * The state of the data-plane admission secret the SERVICE will use. State only -- never the value.
@@ -950,9 +951,12 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
   const pid = resolveStatusPid(live, pidFile);
   // No extra request: findLiveProxy's identity probe already parsed and validated the
   // healthz body, so the version came back with the liveness result.
-  // #8246: on a Windows Desktop installation a newer CLI means the MSI installed an update that the
-  // running runtime has not picked up; the warning says so with the command that finishes it.
-  const versionSkew = withDesktopSkewAdvice(computeVersionSkew(packageVersion(), live?.version), windowsDesktopInstall(), live?.source);
+  // #8246/#8938: on a Desktop installation the warning names the command that brings the running
+  // runtime to this app's version; the same text the Desktop shows when it refuses to attach.
+  // The same supervision evidence resolve uses, probed only when a Desktop bundle faces a skew.
+  const desktopSkew = liveDesktopSkew(computeVersionSkew(packageVersion(), live?.version), live?.source, {
+    supervision: live?.pid != null ? () => inspectDesktopSupervision({ targetPid: live.pid! }) : undefined,
+  });
   // OCX-6: what this machine applied and, on a Child, when its runtime started. Additive and
   // always present (null when unknown), so `schemaVersion` stays 1.
   const appliedCodexSettings = await collectAppliedCodexSettingsStatus(config, live);
@@ -984,6 +988,11 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
   const bunRuntime = durableBunRuntime();
   const liveStartup = live ? await fetchLiveStartupHealth(live) : null;
   const service = diagnoseService();
+  // #9359: a linked Child's scheduler restart refuses, so its advice must not send it there. A Desktop
+  // remedy is kept as it is, since the Desktop shell repeats that warning verbatim.
+  const versionSkew = withLinkChildSkewAdvice(desktopSkew, schedulerRestartRefusedLink({
+    serviceBackend: service.backend, connection: readClientConnectionState(), linkOwner: childLinkOwner,
+  }));
   // A service can be registered and still not serve: the manager reports the job
   // either way. When the identity-probed live proxy provides an attested startup verdict,
   // prefer it over a shell-local service-manager probe that lacks the service environment.
@@ -1177,4 +1186,26 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
       ...appliedCodexSettings,
     },
   };
+}
+
+/**
+ * Who started the link, by the records `ocx disconnect --expect-link` checks before refusing
+ * (src/client/connect.ts). Either record naming the link is enough for "child", even when the other
+ * cannot be read. "home" needs both records read and neither naming it; otherwise the answer is
+ * "unknown", because that guard refuses with invalid_state while either record is unreadable.
+ */
+export function childLinkOwner(
+  linkId: string,
+  reads: { marker?: typeof readChildLinkMarker; sidecar?: typeof readClientLinkState } = {},
+): LinkOwner {
+  let unreadable = false;
+  try {
+    const marker = (reads.marker ?? readChildLinkMarker)();
+    if (marker.kind === "link" && marker.linkId === linkId) return "child";
+    if (marker.kind === "unreadable") unreadable = true;
+  } catch { unreadable = true; }
+  try {
+    if ((reads.sidecar ?? readClientLinkState)()?.linkId === linkId) return "child";
+  } catch { unreadable = true; }
+  return unreadable ? "unknown" : "home";
 }

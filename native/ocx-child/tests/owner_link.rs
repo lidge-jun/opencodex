@@ -43,7 +43,7 @@ impl Homes {
         fs::create_dir_all(&ocx).unwrap();
         fs::create_dir_all(&codex).unwrap();
         fs::write(codex.join("config.toml"), ORIGINAL_CONFIG).unwrap();
-        let port = ocx_child::daemon::pick_ephemeral_link_port().unwrap();
+        let port = common::unique_link_port();
         Self {
             scratch,
             ocx,

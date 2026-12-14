@@ -3,7 +3,7 @@
  * contract; this line is what a person or an orchestrator log shows when apply does not succeed.
  */
 const REASONS = {
-  "desktop-app-owned": "OpenCodex Desktop owns this installation; update it from the Desktop app.",
+  "desktop-app-owned": "OpenCodex Desktop owns this installation; update it from the Desktop app, or headlessly with ocx update --desktop (ocx update --desktop --check --json reports whether this host can).",
   "source-checkout": "this is a source checkout; update it with git pull and bun install.",
   "mise-managed": "mise owns this installation; update it with mise.",
   "installer-unknown": "no supported package manager could be identified as the owner of this installation; update it the way it was installed.",

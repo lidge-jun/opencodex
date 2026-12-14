@@ -248,7 +248,7 @@ export const CAPABILITIES: readonly Capability[] = [
       { name: "--allow-downgrade", value: "boolean", summary: "With --version, permit a version older than the installed one (not below 2.97.0)." },
       { name: "--expect-plan", value: "string", summary: "Require the apply plan to match this planToken." },
       { name: "--not-after", value: "string", summary: "Refuse mutation after this Unix millisecond deadline." },
-      { name: "--desktop", value: "boolean", summary: "Update a Windows Desktop installation headlessly (signature-verified MSI)." },
+      { name: "--desktop", value: "boolean", summary: "Update a Desktop installation headlessly (Windows MSI, macOS app, Linux deb; signature- and SHA-256-verified)." },
       { name: "--check", value: "boolean", summary: "With --desktop, report the published and serving versions without installing." },
     ],
     mutates: true,

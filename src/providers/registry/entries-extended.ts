@@ -1,3 +1,4 @@
+import { NANOGPT_REGISTRY_ENTRY } from "./nanogpt-discovery";
 import {
   QWEN_CLOUD_BASE_URL_CHOICES,
   QWEN_CLOUD_TOKEN_PLAN_BASE_URL,
@@ -793,7 +794,7 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     preserveResponsesReasoningContent: true,
     note: "Domestic BigModel Coding Plan Responses endpoint; static model roster",
   },
-  { id: "nanogpt", label: "NanoGPT", baseUrl: "https://nano-gpt.com/api/v1", adapter: "openai-chat", authKind: "key", dashboardUrl: "https://nano-gpt.com/api" },
+  NANOGPT_REGISTRY_ENTRY,
   { id: "synthetic", label: "Synthetic", baseUrl: "https://api.synthetic.new/openai/v1", adapter: "openai-chat", authKind: "key", dashboardUrl: "https://synthetic.new" },
   // SiliconFlow publishes an OpenAI-compatible chat endpoint and a dynamic model catalog. Do not
   // freeze reasoning controls here: enable_thinking/thinking_budget support and limits vary by
@@ -911,7 +912,7 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     authKind: "key",
     // Ark's plan route does not document `service_tier`; fail closed like DeepSeek.
     supportsServiceTier: false,
-    preserveCustomDestination: true,
+    preserveCustomDestination: true, destinationAliases: [{ baseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3", adapter: "openai-chat" }],
     dashboardUrl: "https://console.volcengine.com/ark/region:ark+cn-beijing/overview",
     // Was `deepseek-v4-pro` until DeepSeek retired it; the plan roster's other DeepSeek
     // entry takes over so a fresh install still lands on a working default.
@@ -1142,15 +1143,14 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
       "mistral-large-4-0": { mistralMaxImages: 100 },
       "zai-glm-5-3-flash": { mistralMaxImages: 256 },
     },
-    // Effort rungs Mistral accepts per model (#8254); without them exports offer the whole
-    // low..ultra ladder and Mistral refuses medium/xhigh with 400 and ultra with 422. GLM 5.3,
-    // GLM 5.3 Flash and Large 4 follow docs.mistral.ai/capabilities/reasoning. DeepSeek V4.1
-    // Flash 1017 has no documented values: its rungs are the reporter's measured HTTP 200 set
-    // (2026-11), every one inside Mistral's OpenAPI ReasoningEffort enum; medium and ultra were
-    // measured refusals. An operator modelReasoningEfforts entry still replaces any row here.
+    // Effort rungs Mistral accepts per model (#8254); without them exports offer low..ultra and
+    // Mistral refuses medium/xhigh (400) and ultra (422). GLM 5.3/5.3 Flash/5.4 and Large 4
+    // follow docs.mistral.ai/capabilities/reasoning; DeepSeek V4.1 Flash 1017 is the measured
+    // HTTP 200 set (2026-11). An operator modelReasoningEfforts entry replaces any row here.
     modelReasoningEfforts: {
       "zai-glm-5-3": ["low", "high", "max"],
       "zai-glm-5-3-flash": ["low", "high", "max"],
+      "zai-glm-5-4": ["low", "high", "max"],
       "mistral-large-4": ["low", "medium", "high"],
       "mistral-large-4-0": ["low", "medium", "high"],
       "deepseek-v4-1-flash-1017": ["low", "high", "xhigh", "max"],
@@ -1379,11 +1379,11 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     preserveCustomDestination: true,
     defaultModel: "gpt-5.6-terra",
     // 261027 preemptive: GPT-6.1 Terra (OpenAI API limits; TokenLab listing unverified).
-    // 261118 preemptive: GPT-6.2 Sol and Astra, same basis.
-    models: ["gpt-5.6-terra", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"],
-    modelContextWindows: { "gpt-5.6-terra": 1_050_000, "gpt-6.1-terra": 1_050_000, "gpt-6.2-sol": 1_050_000, "gpt-6.2-astra": 1_050_000 },
-    modelMaxOutputTokens: { "gpt-5.6-terra": 128_000, "gpt-6.1-terra": 128_000, "gpt-6.2-sol": 128_000, "gpt-6.2-astra": 128_000 },
-    modelInputModalities: { "gpt-5.6-terra": ["text", "image"], "gpt-6.1-terra": ["text", "image"], "gpt-6.2-sol": ["text", "image"], "gpt-6.2-astra": ["text", "image"] },
+    // 261118 preemptive: GPT-6.2 Sol and Astra, same basis; 261212 preemptive: GPT-6.3 Astra.
+    models: ["gpt-5.6-terra", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"],
+    modelContextWindows: { "gpt-5.6-terra": 1_050_000, "gpt-6.1-terra": 1_050_000, "gpt-6.2-sol": 1_050_000, "gpt-6.2-astra": 1_050_000, "gpt-6.3-astra": 1_050_000 },
+    modelMaxOutputTokens: { "gpt-5.6-terra": 128_000, "gpt-6.1-terra": 128_000, "gpt-6.2-sol": 128_000, "gpt-6.2-astra": 128_000, "gpt-6.3-astra": 128_000 },
+    modelInputModalities: { "gpt-5.6-terra": ["text", "image"], "gpt-6.1-terra": ["text", "image"], "gpt-6.2-sol": ["text", "image"], "gpt-6.2-astra": ["text", "image"], "gpt-6.3-astra": ["text", "image"] },
     // Per-model wires from `tokenlab.accepted_request_formats` (GET /v1/models/{id}, 2026-09-30).
     // The provider stays on Chat, the released and end-to-end verified path, and every model
     // accepts it. Models that also declare Responses use it for Codex (Responses inbound) only,
@@ -1392,8 +1392,8 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     // gemini-3.8-flash declares Chat + Gemini native and stays on Chat. No delivery-policy
     // header is sent: the API key's own policy stays authoritative.
     modelWireDefaults: Object.fromEntries([
-      // 261027 preemptive: GPT-6.1 Terra (mirrors TokenLab's GPT-6.1 Sol wire); 261118: GPT-6.2 likewise.
-      "gpt-6-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna", "grok-4.7",
+      // 261027 preemptive: GPT-6.1 Terra (mirrors TokenLab's GPT-6.1 Sol wire); 261118: GPT-6.2, 261212: GPT-6.3 Astra likewise.
+      "gpt-6-astra", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna", "grok-4.7",
       "deepseek-v4.1-flash", "deepseek-v4-pro", "kimi-k3", "glm-5.3",
     ].map(id => [id, { wire: "openai-responses", inbound: ["responses"] }])),
     modelDiscovery: {
@@ -1425,9 +1425,9 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     preserveCustomDestination: true,
     defaultModel: "glm-5.3-flash",
     // 261027 preemptive: GPT-6.1 Terra (mirrors Modelflare's GPT-6.1 Sol seed; provider listing unverified).
-    // 261118 preemptive: GPT-6.2 Sol and Astra, same basis.
-    models: ["glm-5.3-flash", "claude-sonnet-5-5", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "deepseek-v4-flash"],
-    note: "OpenAI-compatible relay for Claude, GPT, GLM and DeepSeek chat models. The original four seeded models were verified with chat, streaming and tool calls; GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.2 Astra are preemptive seeds pending provider verification. deepseek-v4.1-flash is listed upstream but currently answers 503 and is left out. An ordinary key only reaches its own routing group's models; a Smart key reaches the verified seeded models. Image and video models are not served through this Chat preset. Upstream latency varies widely (a few seconds to about 30 s) with occasional transient 503s.",
+    // 261118 preemptive: GPT-6.2 Sol and Astra, same basis; 261212 preemptive: GPT-6.3 Astra.
+    models: ["glm-5.3-flash", "claude-sonnet-5-5", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "deepseek-v4-flash"],
+    note: "OpenAI-compatible relay for Claude, GPT, GLM and DeepSeek chat models. The original four seeded models were verified with chat, streaming and tool calls; GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.3 Astra are preemptive seeds pending provider verification. deepseek-v4.1-flash is listed upstream but currently answers 503 and is left out. An ordinary key only reaches its own routing group's models; a Smart key reaches the verified seeded models. Image and video models are not served through this Chat preset. Upstream latency varies widely (a few seconds to about 30 s) with occasional transient 503s.",
   },
   {
     // AI Stupid Level Smart Router, operated by S.C. Studio Platforms S.R.L. Contract checked
@@ -1727,7 +1727,7 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     // gpt-5-mini/5.4/5.4-mini/5.5 10-19, gpt-5.6-terra 11-16; gpt-4o and gpt-4.1-mini are not on
     // the supported list). The default is GPT-5.3-Codex, which GitHub names its long-term support
     // model and the fallback when no other model is available. Wire defaults below are untouched.
-    models: ["gpt-5.3-codex", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"],
+    models: ["gpt-5.3-codex", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"],
     defaultModel: "gpt-5.3-codex",
     // Copilot fronts a mixed-wire catalog: these models reject /chat/completions for
     // real Codex-agent traffic (function tools + reasoning), so every inbound wire
@@ -1754,6 +1754,8 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
       // 261118 preemptive: GPT-6.2 Sol and Astra ride Responses like GPT-6.1 Sol (Copilot listing unverified).
       "gpt-6.2-sol": "openai-responses",
       "gpt-6.2-astra": "openai-responses",
+      // 261212 preemptive: GPT-6.3 Astra rides Responses like GPT-6.1 Sol (Copilot listing unverified).
+      "gpt-6.3-astra": "openai-responses",
       "grok-4.5": "openai-responses",
       "grok-4.6": "openai-responses",
       "mai-code-1.1-flash": "openai-responses",
@@ -1991,6 +1993,6 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     // ACP prompts carry inline image blocks when the session advertises promptCapabilities.image.
     inputModalities: ["text", "image"],
     reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
-    note: "Drives the official Antigravity CLI (`agy acp`, 1.5.3 or newer) as a local child process over the Agent Client Protocol. The CLI owns its Google sign-in (`agy acp --login`); OpenCodex never reads or stores it, so no key or account belongs on this row. Google permits this only for interactive, user-directed use: OpenCodex refuses subagent, spawned-thread and Codex memory turns, combo members and decision calls, subagent-fallback routing and requests classified as remote from the observed connection. An undeclared loopback relay that forwards no recognized forwarding headers can appear local. On the public listener, declare a reverse proxy in dashboardTrustedProxy or keep this port out of the relay. OpenCodex serves Gemini and Claude models only. Use a Gemini API key or Vertex AI for programmatic or shared workloads. Each turn runs in an empty private workspace with `--sandbox` and refuses every CLI permission request; host client tools are relayed through the capture-only MCP helper, inline image attachments require ACP image capability, and allow rules in your own agy settings still apply.",
+    note: "Drives the official Antigravity CLI (`agy acp`, 1.5.3 or newer) as a local child process over the Agent Client Protocol. The CLI owns its Google sign-in (`agy acp --login`); OpenCodex never reads or stores it, so no key or account belongs on this row. Google permits the unmodified CLI through supported interfaces, including ACP clients and calls to the CLI as a tool or subagent. This OpenCodex preset limits use to local, interactive, user-directed turns and refuses subagent, spawned-thread and Codex memory turns, combo members and decision calls, subagent-fallback routing and requests classified as remote from the observed connection. An undeclared loopback relay that forwards no recognized forwarding headers can appear local. On the public listener, declare a reverse proxy in dashboardTrustedProxy or keep this port out of the relay. OpenCodex serves Gemini and Claude models only. Use a Gemini API key or Gemini Enterprise Agent Platform for programmatic or shared workloads. Each turn runs in an empty private workspace with `--sandbox` and refuses every CLI permission request; host client tools are relayed through the capture-only MCP helper, inline image attachments require ACP image capability, and allow rules in your own agy settings still apply.",
   },
 ];

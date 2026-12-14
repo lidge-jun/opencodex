@@ -43,6 +43,8 @@ export interface ProviderApiKeySelection {
   cacheAffinity?: boolean;
   /** Opaque process-local credential and destination generation for an affinity pick. */
   cacheAffinityGeneration?: string;
+  /** Request-local fallback pick (e.g. Mistral model-scope refusal); does not replace the saved active key. */
+  requestLocal?: boolean;
 }
 
 export interface VercelGatewayRouting {
@@ -260,6 +262,8 @@ export interface AttemptTierOutcome {
   responseServiceTier?: string;
   /** The Fast wire was serialized for the official Anthropic Messages endpoint. */
   firstPartyAnthropicFast?: true;
+  /** Exact wire model when the official key-auth Responses endpoint received Flex. */
+  firstPartyOpenAiFlexModel?: string;
   /** False retains the raw echo as evidence only, including during cost estimation. */
   responseTierAuthoritative?: boolean;
 }

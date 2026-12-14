@@ -1,5 +1,5 @@
 import { codexWsIncrementalHasRetainedState, codexWsIncrementalUploadEnabled, prepareIncrementalFrame } from "./codex-ws-incremental";
-import { assertSendAdmission } from "./send-admission";
+import { assertSendAdmission, assertTurnReplayAdmission } from "./send-admission";
 import type { PhysicalHeaderGuard } from "./fetch-helpers";
 import { OPENAI_API_RESPONSES_URL } from "./native-response-control";
 import { isInjectionRequest } from "./native-injection-protocol";
@@ -171,7 +171,7 @@ export async function codexWsUpstreamFetch(
   onPhysicalDispatch?: (body: BodyInit | null | undefined) => void,
   /** Opt-in pre-output refusal hold (#6969); see codexWsExchange. */
   preOutputRefusalHold?: CodexWsPreOutputRefusalHold,
-  onContinuationDispatch?: (frame: { body: Record<string, unknown>; text: string }) => void,
+  onContinuationDispatch?: (frame: { body: Record<string, unknown>; text: string; explicitReasoningOverride?: boolean }) => void,
   explicitProxy?: string,
   /** Trusted admitted caller (codexWsCallerKey); scopes pooled sockets and incremental prefixes. */
   caller?: string,
@@ -231,6 +231,7 @@ export async function codexWsUpstreamFetch(
   // A local refusal is not a failed upgrade and must never enter the SSE fallback path.
   try {
     assertSendAdmission();
+    assertTurnReplayAdmission();
     beforeDispatch?.(new Headers(headers));
   } catch (error) {
     return Promise.reject(error);
@@ -263,6 +264,7 @@ export async function codexWsUpstreamFetch(
         : codexWsPool.acquire(identity, dial.url, dial.headers, dial.proxy)
       : null;
     if (reuseAcrossTurns && signal?.aborted) {
+      pooled?.dispose();
       return Promise.reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
     }
     session = pooled ?? new CodexWsSession(dial.url, dial.headers, false, undefined, dial.proxy);

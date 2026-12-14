@@ -343,11 +343,14 @@ ocx usage compare --range 7d --provider xai
 
 ```bash
 ocx logs history --provider xai --status 200 --limit 50 --json
+ocx logs history --conversation 'codex://threads/<thread-id>' --json
 ocx logs history --cursor '<nextCursor>' --json
 ocx logs get <request-id> --json
 ```
 
 `ocx observe logs history` y `ocx observe logs get` son las formas familiares equivalentes. Estos leen el índice de historial de solicitudes derivado, no el reciente anillo `ocx logs`. `--limit` es 1-100 (por defecto 50). `--from` y `--to` aceptan milisegundos de época o fechas ISO completas con una zona horaria y son inclusivos. `--json` devuelve `{entries,hasMore,nextCursor,index}`. `--jsonl` emite filas solamente; cuando existen más páginas, `nextCursor=…` se imprime en stderr para que un llamante pueda reanudar sin mezclar el token en el flujo de filas. Los partidos vacíos tienen éxito. `get` devuelve una fila canónica por ID de solicitud; `ocx logs explain` sigue siendo la vista de decisión de ruta para ese mismo ID.
+
+El filtro acepta el identificador de la conversación, su hash almacenado o un enlace de chat de Codex. Una conversación principal puede incluir solicitudes de sus subagentes. Añade un filtro de modelo o de tiempo para acotar los resultados.
 
 <a id="filter-a-bounded-log-snapshot"></a>
 

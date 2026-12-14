@@ -697,15 +697,12 @@ describe("GET /api/usage", () => {
       const snapshot = await originalScan(options);
       if (!bumped) {
         bumped = true;
-        refreshUserCostOverlays({
-          providers: {
-            blsc: {
-              modelCosts: {
-                "deepseek-v4-flash": { input: 0.5, output: 2, cacheRead: 0.1, cacheWrite: 0.25 },
-              },
-            },
-          },
-        } as unknown as OcxConfig);
+        // A disk refresh during the retry must see the same prices as the scan.
+        const updated = baseConfig();
+        updated.providers.openai!.modelCosts = {
+          "gpt-5.5": { input: 0.5, output: 2, cacheRead: 0.1, cacheWrite: 0.25 },
+        };
+        saveConfig(updated);
       }
       return snapshot;
     });

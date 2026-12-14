@@ -19,8 +19,26 @@ import { directLocalHttpFetch } from "../server/direct-local-http";
 import { configuredApiAuthToken, isApiAuthRequired } from "../server/auth-cors";
 import { defaultProbeRunner, defaultRawProbeRunner, inspectServiceManagerInstallation, type ProbeDeps } from "../service-manager-probe";
 import { endpointsToProve, everyEndpointProvenDownAsync } from "../cli/uninstall-plan";
-import { withClientLifecycle, type ClientLifecycleLockDeps } from "./lifecycle-lock";
+import { tryHoldClientConnectAttempt, tryHoldExistingClientLockFile, withClientLifecycle, type ClientLifecycleLockDeps } from "./lifecycle-lock";
+import { linkApplyLockPath } from "./link-home";
 import { pendingClientConnectMayOwnToken, readClientConnectionState } from "./state";
+
+const PENDING_CONNECT_MARKER = "client-connect-pending";
+/**
+ * A connect from a version before lock A never takes it, so a free A alone cannot prove such a
+ * connect dead. Its enrollment is bounded far below this age; a marker the interrupted attempt
+ * left days ago (#9425) passes, one a running pre-upgrade connect just wrote does not.
+ * Age is read from the descriptor this recovery opens and moves, so a marker replaced afterwards
+ * fails the identity and hash recheck before the move. A link connect of any version holds the
+ * link apply lock for its whole run, so recovery also probes that lock and a suspended legacy
+ * link connect is excluded outright. Only a hub-transport connect from a version before A,
+ * suspended for over an hour, is not excluded: its next stage fails its token fingerprint check
+ * under L with client_token_changed, but its rollback can revert Codex routing a newer connect
+ * wrote until that client reconnects. Recovery requires the user's explicit --yes, and the
+ * guide tells them to confirm no connect or enrollment is running first.
+ */
+export const STALE_PENDING_CONNECT_MS = 60 * 60 * 1000;
+const PENDING_CONNECT_REFUSAL = "orphan recovery refused: client connect is pending; if no ocx connect or link enrollment is running on this machine, retry once the client-connect-pending marker is over an hour old";
 
 export interface OrphanTokenRecoveryDeps {
   lifecycleLockDeps?: ClientLifecycleLockDeps;
@@ -32,9 +50,15 @@ export interface OrphanTokenRecoveryDeps {
   /** Exercise Windows handle ordering on other platforms; never set by the CLI. */
   windowsMoveForTest?: boolean;
   onWindowsHandlesClosed?: (fds: readonly number[]) => void;
+  /** Test seam for the link apply lock path; production uses linkApplyLockPath(). */
+  linkApplyLockPath?: string;
 }
 
-function assertDisconnected(): void {
+/**
+ * staleMarker: whether a pending-connect marker may be archived. Only true while this recovery
+ * holds the connect-attempt lock A and, on the recheck, only for the marker the first pass opened.
+ */
+function assertDisconnected(staleMarker: boolean): void {
   if (readClientConnectionState().kind !== "disconnected") throw new Error("orphan recovery refused: client state is not disconnected");
   const diagnostics = readConfigDiagnostics();
   if (diagnostics.source === "fallback") throw new Error("orphan recovery refused: admission configuration is unverified; repair the configuration before retrying");
@@ -49,7 +73,7 @@ function assertDisconnected(): void {
     [entry.key, entry.pendingRotation?.key].some(value => value && serviceApiTokenFingerprint(value.trim()) === token.fingerprint))) {
     throw new Error("orphan recovery refused: the token matches a configured admission secret; inspect the API keys before retrying");
   }
-  if (pendingClientConnectMayOwnToken()) throw new Error("orphan recovery refused: client connect is pending");
+  if (pendingClientConnectMayOwnToken() && !staleMarker) throw new Error(PENDING_CONNECT_REFUSAL);
   const receipt = readDesktopDisconnectReceipt();
   if (receipt.kind === "unsafe" || (receipt.kind === "valid" && receipt.value.phase !== "complete")) {
     throw new Error("orphan recovery refused: disconnect is pending or unsafe");
@@ -163,7 +187,7 @@ function openSource(path: string, name: string): OpenSource | null {
   } catch (error) { closeSync(fd); throw error; }
 }
 
-function readSources(): Sources {
+function readSources(includeStaleMarker: boolean): Sources {
   const home = getConfigDir();
   assertNotRealHomeUnderTest(home);
   const dirStat = lstatSync(home);
@@ -172,9 +196,13 @@ function readSources(): Sources {
   }
   const entries: Sources["entries"] = [];
   try {
-    for (const name of ["service-api-token", "service-api-token.prev"]) {
+    // A pending marker left by a dead connect attempt moves with the tokens it may name (#9425).
+    for (const name of ["service-api-token", "service-api-token.prev", ...(includeStaleMarker ? [PENDING_CONNECT_MARKER] : [])]) {
       const path = join(home, name);
-      entries.push({ path, name, source: openSource(path, name) });
+      const source = openSource(path, name);
+      entries.push({ path, name, source });
+      if (name === PENDING_CONNECT_MARKER && source?.fd != null
+        && fstatSync(source.fd).mtimeMs > Date.now() - STALE_PENDING_CONNECT_MS) throw new Error(PENDING_CONNECT_REFUSAL);
     }
     if (!entries.some(entry => entry.source)) throw new Error("orphan recovery refused: no token files found");
     return { home, dev: dirStat.dev, ino: dirStat.ino, entries };
@@ -296,19 +324,29 @@ function moveToPrivateBackup(sources: Sources, deps: OrphanTokenRecoveryDeps): {
 /** Preserve explicitly selected orphan candidates without asserting they belong to a link. */
 export async function recoverOrphanedTokens(deps: OrphanTokenRecoveryDeps = {}): Promise<{ backupDir: string; files: string[] }> {
   const lease = (deps.acquireLease ?? (() => acquireOwnershipMutationLease(serviceStatePaths())))();
+  // Probed before L, the same order a connect takes them, and never waited on. While held, no
+  // connect attempt runs or can start, so a pending marker belongs to an attempt that died.
+  let connectIdle: { release(): void } | null = null;
+  let linkIdle: { release(): void } | "absent" | null = null;
   try {
+    connectIdle = tryHoldClientConnectAttempt(deps.lifecycleLockDeps);
+    // Probed after A, as a connect takes them (A, then the link apply lock), and never waited on.
+    if (connectIdle) linkIdle = tryHoldExistingClientLockFile(deps.linkApplyLockPath ?? linkApplyLockPath());
+    const markerMayBeStale = connectIdle !== null && linkIdle !== null;
     return await withClientLifecycle(async () => {
       const prepared = withConfigMutationLockSync(() => {
-        assertDisconnected();
-        return { witness: configWitness(), runtime: JSON.stringify(readRuntimePort()), pid: readAlivePid(), sources: readSources() };
+        assertDisconnected(markerMayBeStale);
+        return { witness: configWitness(), runtime: JSON.stringify(readRuntimePort()), pid: readAlivePid(), sources: readSources(markerMayBeStale) };
       });
+      const markerSeen = prepared.sources.entries.some(entry => entry.name === PENDING_CONNECT_MARKER && entry.source);
       try {
         assertNoServiceAdmission(deps.inspectServiceManager ?? inspectOrphanServiceAdmission);
         if (!await (deps.runtimeSafe ?? runtimeIsSafe)()) throw new Error("orphan recovery refused: client runtime is live or runtime state is unverified");
         return await withConfigDirHardeningSettled(getConfigDir(), () => {
           assertNoServiceAdmission(deps.inspectServiceManager ?? inspectOrphanServiceAdmission);
           return withConfigMutationLockSync(() => {
-            assertDisconnected();
+            // A marker that was not there before the liveness check was not proven stale.
+            assertDisconnected(markerSeen);
             if (JSON.stringify(configWitness()) !== JSON.stringify(prepared.witness)) throw new Error("orphan recovery refused: config changed during liveness check");
             if (JSON.stringify(readRuntimePort()) !== prepared.runtime || readAlivePid() !== prepared.pid) throw new Error("orphan recovery refused: runtime changed during liveness check");
             return moveToPrivateBackup(prepared.sources, deps);
@@ -318,5 +356,11 @@ export async function recoverOrphanedTokens(deps: OrphanTokenRecoveryDeps = {}):
         for (const entry of prepared.sources.entries) if (entry.source?.fd != null) closeSync(entry.source.fd);
       }
     }, deps.lifecycleLockDeps);
-  } finally { lease.release(); }
+  } finally {
+    try { if (linkIdle && linkIdle !== "absent") linkIdle.release(); }
+    finally {
+      try { connectIdle?.release(); }
+      finally { lease.release(); }
+    }
+  }
 }

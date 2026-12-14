@@ -13,7 +13,7 @@ test("every non-zero orchestrated apply exit has one stderr line naming its code
   expect(orchestratedUpdateStderrLine(0, { applied: true } as never)).toBeNull();
   expect(orchestratedUpdateStderrLine(64, { error: "usage" })).toBeNull();
   expect(orchestratedUpdateStderrLine(10, { error: "desktop-app-owned" }))
-    .toBe("opencodex: update refused (desktop-app-owned): OpenCodex Desktop owns this installation; update it from the Desktop app. Nothing was changed.");
+    .toBe("opencodex: update refused (desktop-app-owned): OpenCodex Desktop owns this installation; update it from the Desktop app, or headlessly with ocx update --desktop (ocx update --desktop --check --json reports whether this host can). Nothing was changed.");
   expect(orchestratedUpdateStderrLine(10, { error: "target-unresolved" })).toContain("not published");
   expect(orchestratedUpdateStderrLine(11, { error: "update-failed" }))
     .toBe("opencodex: update failed (update-failed): The previous version is verified active.");

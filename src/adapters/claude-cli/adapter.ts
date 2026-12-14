@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { AdapterRequest, ProviderAdapter } from "../base";
 import { mapReasoningEffort } from "../../reasoning-effort";
+import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
 import { buildSystemPrompt } from "../coding-agent/protocol";
 import { baseScopedEnv, runCodingAgentTurn, type CodingAgentDeps, type CodingAgentFailure, type CodingAgentToolBridgeInput } from "../coding-agent/turn";
 import { isBatchDispatcher, whichFromPath, type WhichFn } from "../coding-agent/profile";
@@ -159,7 +160,7 @@ export function buildArgs(
     "--setting-sources", "",
     "--model", parsed.modelId,
   ];
-  const effortModelId = parsed.modelId.replace(/\[[^\]]*\]$/, "");
+  const effortModelId = modelIdWithoutBracketSuffix(parsed.modelId);
   const effortTarget = provider.modelReasoningEfforts && Object.prototype.hasOwnProperty.call(provider.modelReasoningEfforts, parsed.modelId)
     ? parsed.modelId
     : effortModelId || parsed.modelId;

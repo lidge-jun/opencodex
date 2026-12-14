@@ -1,6 +1,7 @@
 import type { OcxProviderConfig } from "../types";
 import { captureWireAdapterHardPinPrefixes, captureWireAdapterHardPins } from "../types";
 import { isCanonicalOpenAiForwardProvider } from "./openai-tiers";
+import { isOfficialOpenAiResponsesDestination } from "./openai-tiers-destination";
 import {
   getProviderRegistryEntry,
   providerMatchesRegistryTransport,
@@ -32,6 +33,7 @@ type ServiceTierCapabilityProvider = Pick<
   | "modelSupportsServiceTier"
   | "modelAdapters"
   | "baseUrl"
+  | "responsesPath"
   | "authMode"
   | "googleMode"
   | "apiKeyTransport"
@@ -98,6 +100,8 @@ function buildFastPolicyAuthority(
       ?? registry?.supportsServiceTier;
   const authority: FastPolicyAuthority = Object.freeze({
     providerAdapter: provider.adapter,
+    ...(authTransport === "authorization_bearer"
+      && isOfficialOpenAiResponsesDestination(provider) ? { officialOpenAiFlex: true as const } : {}),
     providerAuthMode: provider.authMode ?? registry?.authKind ?? "key",
     fastWireDeclaration: cloneFastWire(
       provider.fastWire !== undefined ? provider.fastWire : fastRegistry?.fastWire,

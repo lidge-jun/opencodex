@@ -163,6 +163,10 @@ existing request-wide send allowance. Explicit `retryOn429` settings, including
 keys by default; `promptCacheKey: false` disables forwarding. Cache affinity improves the
 chance of reuse, but does not guarantee a cache hit or remove token-throughput limits.
 
+A no-retry directive or recognized replay-refusal code stops automatic recovery. The search and image sidecars also stop when a bounded error-body inspection cannot rule out a refusal; a large or slow ordinary error can therefore end that attempt without a same-key retry or account switch.
+
+On native Chat Completions and managed native Messages, an inconclusive upstream 429 body inspection stops same-key retry and credential rotation. The proxy returns HTTP 429 with `x-should-retry: false` and omits `Retry-After`.
+
 Mistral uses one API-key provider for both Studio and Vibe keys. Key types and plan allowances are
 described in [Mistral's API-key documentation](https://docs.mistral.ai/admin/identity-access/api-keys),
 and the proxy does not infer a subscription tier from the key. At `https://api.mistral.ai/v1`, the
@@ -192,7 +196,7 @@ model's list omits it, and requests clamp those to the highest listed rung:
 
 | Model | Efforts |
 |---|---|
-| `zai-glm-5-3`, `zai-glm-5-3-flash` | `low`, `high`, `max` |
+| `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` | `low`, `high`, `max` |
 | `mistral-large-4`, `mistral-large-4-0` | `low`, `medium`, `high` |
 | `deepseek-v4-1-flash-1017` | `low`, `high`, `xhigh`, `max` |
 
@@ -200,6 +204,17 @@ The GLM and Large 4 rows follow [Mistral's reasoning guide](https://docs.mistral
 Mistral documents no values for DeepSeek V4.1 Flash 1017, so its row is the set measured to
 answer HTTP 200 in November 2026 and may change. A `modelReasoningEfforts` entry of your own
 for a model replaces its row.
+
+On canonical Mistral Chat (`https://api.mistral.ai/v1`), some models listed by `/v1/models` (such as
+`zai-glm-5-4`) can return HTTP `403` with Mistral's recognized `APIKeyScope` model-scope refusal
+format (`Model <id> is not available for API key with scope APIKeyScope.<scope>`, for example
+`APIKeyScope.vibe`). Because that key still works for models inside its scope, the proxy never
+auto-pauses or globally cools it. When `mistral` has multiple keys in `apiKeyPool` (for example a
+Vibe key plus a standard Mistral API key), the proxy tries the remaining eligible enabled keys
+(subject to key cooldowns and the request send limit) for that request only while keeping the saved
+active key unchanged; if no eligible key in the pool can serve the model, the proxy returns HTTP
+`403` explaining that the key scope does not include that model and a standard Mistral API key is
+required.
 
 On native Chat Completions, for a model with reasoning enabled, a caller's `ultra` is sent as `max`, or as the model's highest
 declared rung below `max` (`high` on Large 4). This applies to every `openai-chat` provider
@@ -807,6 +822,7 @@ On upgrade, startup adds Pro to a saved model list only when it exactly matches 
 - **Read-only DSH credential store:** OpenCodeX treats `~/.dsh/.credentials.yaml` as strictly read-only. OpenCodeX never writes, modifies, removes, or alters the permissions of any files belonging to DeepSeek Harness.
 - **Isolated credential copy & logout:** Upon import, OpenCodeX validates the token against DeepSeek's authoritative identity endpoint (`/auth-api/v0/users/current`) and saves its own copy to the OpenCodeX auth store. Logging out or removing the account in OpenCodeX only deletes the OpenCodeX local copy; it never triggers upstream remote session logout and will not sign you out of DeepSeek Harness Desktop.
 - **No background token rotation & 401 re-import:** DSH session grants do not feature an automatic background refresh endpoint. If upstream returns HTTP 401 (`ACCOUNT_TOKEN_INVALID`), OpenCodeX marks the account `needsReauth` and halts routing. To restore access, the user must explicitly re-import via `ocx login dsh-account`.
+- **Identity endpoint answers without a profile:** if the identity endpoint answers with a success status but no profile (for example an empty HTTP 202 from DeepSeek's CDN), the import stops without saving anything and reports `HTTP <status>` with "The grant was not rejected; retry later." This is not an invalid grant, so signing in to DeepSeek Harness again does not help; retry the import later.
 - **Third-party disclaimer:** OpenCodeX makes no claim of official endorsement or authorization by DeepSeek for third-party clients reusing session grants.
 
 ## 3. API-key catalog
@@ -976,7 +992,10 @@ row; `503 credit_balance_unavailable`, 408, and 429 keep the last reading.
 does not follow redirects. The response's rolling, weekly, and monthly `percent` values are
 already-consumed utilization: rolling maps to the 5-hour bar, while weekly and monthly keep
 their matching bars. OpenCodex does not reconstruct dollar caps from local usage logs, and a
-provider using a non-canonical `baseUrl` is never sent the key for this probe.
+provider using a non-canonical `baseUrl` is never sent the key for this probe. Chat models
+that Go publishes with no monthly allowance stay eligible after those shared windows are spent:
+`beam-contributor`, `iceman-contributor-free`, `muse-ember-1.1-free`, and `subq-savant-1.4-free`.
+A paid Go model still stops, and the same model name on another provider does not inherit the exemption.
 
 **Z.AI GLM Coding Plan quota.** The `zai`, `glm`, `glm-cn`, and `zhipu-bigmodel-coding`
 presets read `GET /api/monitor/usage/quota/limit` and do not follow redirects. The probe

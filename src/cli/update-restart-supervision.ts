@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { statSync, type Stats } from "node:fs";
+import { lstatSync, statSync, type Stats } from "node:fs";
 import { systemdUserBusEnvironment } from "../service/systemd";
 import { assertLiveServiceManagerAllowed } from "../service/guards";
 import { LABEL, TASK } from "../service/state";
@@ -14,6 +14,8 @@ export interface UpdateRestartSupervisionDeps {
   environment?: NodeJS.ProcessEnv;
   exists?: (path: string) => boolean;
   run?: (command: string, args: string[], timeoutMs: number, environment: NodeJS.ProcessEnv) => UpdateRestartSupervisorReply;
+  /** Whether this Linux host was booted with systemd (sd_booted); without it no unit can supervise. */
+  systemdBooted?: () => boolean;
 }
 const PROBE_TIMEOUT_MS = 2000;
 export const UPDATE_RESTART_SYSTEMD_ARGS = ["--user", "show", "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID", "-p", "FragmentPath", "-p", "NeedDaemonReload", TASK];
@@ -28,6 +30,33 @@ function run(command: string, args: string[], timeout: number, env: NodeJS.Proce
     if (failure.signal || failure.code || !Number.isInteger(failure.status)) throw new Error("update_restart_supervision_unverified");
     return { status: failure.status!, stdout: failure.stdout?.toString() ?? "", stderr: failure.stderr?.toString() ?? "" };
   }
+}
+
+/**
+ * Whether a systemd manager could own this user's proxy. Only positive absence answers false: no
+ * system manager (`/run/systemd/system`, sd_booted), no user manager socket at
+ * `/run/user/<uid>/systemd/private` nor under a different `$XDG_RUNTIME_DIR` (a container can run a
+ * user manager without systemd as init), every one ENOENT, and no session bus address naming a
+ * manager. Any other answer, an unreadable path included, keeps the manager probes (and their
+ * fail-closed refusal).
+ * Injected platforms (tests) assume a manager unless they inject `systemdBooted`, so a simulated Linux
+ * never reads the host.
+ */
+export function linuxSystemdBooted(deps: UpdateRestartSupervisionDeps = {}): boolean {
+  if (deps.systemdBooted) return deps.systemdBooted();
+  if (deps.platform !== undefined) return true;
+  const environment = deps.environment ?? process.env;
+  if (environment.DBUS_SESSION_BUS_ADDRESS?.trim()) return true;
+  const runtimeDirs = new Set([`/run/user/${deps.uid ?? process.getuid?.() ?? 0}`]);
+  const xdg = environment.XDG_RUNTIME_DIR;
+  if (xdg !== undefined && xdg !== "") {
+    if (!xdg.startsWith("/")) return true;
+    runtimeDirs.add(xdg);
+  }
+  return ["/run/systemd/system", ...[...runtimeDirs].map(dir => `${dir}/systemd/private`)].some(path => {
+    try { lstatSync(path); return true; }
+    catch (error) { return (error as NodeJS.ErrnoException | null)?.code !== "ENOENT"; }
+  });
 }
 
 /** Ignore PATH; usr-merged systemctl symlinks may resolve to a regular trusted-location target. */
@@ -59,12 +88,16 @@ export function runBoundedUpdateRestartSupervisor(command: string, args: string[
 /** Registration presence is independent of liveness; only positive inactivity admits. */
 export function probeUpdateRestartSupervision(deadlineAt: number, deps: UpdateRestartSupervisionDeps = {}, command = resolveUpdateRestartSupervisor(deps)): UpdateRestartSupervision {
   const platform = deps.platform ?? process.platform;
+  // A container or init without systemd (cc-02, workout-box) has no unit that could own the proxy.
+  if (platform === "linux" && !linuxSystemdBooted(deps)) return "inactive";
   if (!command) return "unknown";
   if (platform === "darwin") {
     const uid = deps.uid ?? process.getuid?.() ?? 0;
     const states = [`gui/${uid}/${LABEL}`, `user/${uid}/${LABEL}`].map(target => {
       try {
         const result = runBoundedUpdateRestartSupervisor(command, ["print", target], deadlineAt, deps);
+        // A loaded job blocks even without a process: launchd may still start it (a pending load-time
+        // spawn, KeepAlive, timed or path activation), and its loaded policy is not provable from here.
         return result.status === 112 || result.status === 113 ? "inactive" : result.status === 0 ? "active" : "unknown";
       } catch { return "unknown"; }
     });

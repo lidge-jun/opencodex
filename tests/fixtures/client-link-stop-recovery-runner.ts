@@ -40,6 +40,8 @@ async function main() {
   config.client = { serverUrl: fixtureHome.url.origin, managementUrl: fixtureHome.url.origin, managementTransport: "direct", transport: "link",
     link: { tunnelPort: fixtureHome.port!, linkId: "lnk_0123456789abcdef" }, selectedClients: ["pi"], tokenEnv: "OPENCODEX_API_AUTH_TOKEN",
     apiKeyId: "fixture-client", tokenFingerprint: serviceApiTokenFingerprint(token), protocolVersion: 1, connectedAt: "2026-10-01T00:00:00.000Z" };
+  // The linked-Child Claude intercept binds port+100 (collision/overflow on random test ports); not measured here.
+  config.claudeCode = { ...config.claudeCode, intercept: { ...config.claudeCode?.intercept, enabled: false } };
   saveConfig(config); writeServiceApiTokenFile(token);
   const expected = structuredClone(config.client);
   process.env.PI_CODING_AGENT_DIR = join(process.env.HOME!, ".pi", "agent");

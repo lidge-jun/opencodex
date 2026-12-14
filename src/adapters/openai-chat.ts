@@ -1,4 +1,6 @@
 import { applyChatDestinationPolicy } from "./openai-chat/destination-policy";
+import { stripOpenAIReasoningSampling } from "./openai-chat/reasoning-sampling";
+import { chatToolCallGoogleMetadata } from "./openai-chat/google-thought-signature";
 import { withRequiredChatToolResult } from "./openai-chat/required-tool-result";
 import { prepareOpenAIChatImages } from "./openai-chat-images";
 import { registryEntryForProviderDestination } from "../providers/registry";
@@ -145,15 +147,9 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
             : toolChoice;
         }
         if (maxTokens !== undefined) body.max_tokens = maxTokens;
-        if (parsed.options.temperature !== undefined && !modelInList(provider.noTemperatureModels, parsed.modelId)) {
-          body.temperature = parsed.options.temperature;
-        }
-        if (parsed.options.topP !== undefined && !modelInList(provider.noTopPModels, parsed.modelId)) {
-          body.top_p = parsed.options.topP;
-        }
-        if (parsed.options.stopSequences !== undefined && !modelInList(provider.noStopModels, parsed.modelId)) {
-          body.stop = parsed.options.stopSequences;
-        }
+        if (parsed.options.temperature !== undefined && !modelInList(provider.noTemperatureModels, parsed.modelId)) body.temperature = parsed.options.temperature;
+        if (parsed.options.topP !== undefined && !modelInList(provider.noTopPModels, parsed.modelId)) body.top_p = parsed.options.topP;
+        if (parsed.options.stopSequences !== undefined && !modelInList(provider.noStopModels, parsed.modelId)) body.stop = parsed.options.stopSequences;
         const reasoningDisabled = modelInList(provider.noReasoningModels, parsed.modelId);
         const requestedEffort = protectGlmSummaryBudget(body, provider.baseUrl, parsed.options.reasoning)
           ? "low" : parsed.options.reasoning;
@@ -199,6 +195,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
             };
           }
         }
+        stripOpenAIReasoningSampling(body, provider, parsed.modelId, body.reasoning_effort);
         if (parsed.options.presencePenalty !== undefined && !modelInList(provider.noPenaltyModels, parsed.modelId)) {
           body.presence_penalty = parsed.options.presencePenalty;
         }
@@ -333,7 +330,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         for (const call of calls) {
           if (call.emittedEarly) continue;
           if (!call.id) call.id = `call_${++toolCallSeq}`;
-          yield { type: "tool_call_start", id: call.id, name: toolNames.restore(call.name) };
+          yield { type: "tool_call_start", id: call.id, name: toolNames.restore(call.name), ...(call.providerMetadata ? { providerMetadata: call.providerMetadata } : {}) };
           if (call.args.length > 0) yield { type: "tool_call_delta", arguments: call.args };
           yield { type: "tool_call_end" };
         }
@@ -397,13 +394,14 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           tierMetadata?.observeResponseServiceTier(chunk.service_tier);
         }
 
-        if (chunk.error !== undefined && chunk.error !== null) {
-          const event = upstreamErrorEvent(chunk.error, pendingUsage);
+        if (chunk.usage) pendingUsage = usageFromOpenAIChat(chunk.usage as Record<string, unknown>);
+
+        const chunkError = chunk.error ?? chunk.last_error;
+        if (chunkError !== undefined && chunkError !== null) {
+          const event = upstreamErrorEvent(chunkError, pendingUsage, chunk);
           debugProviderDiagnostic("openai-chat", "stream-error", { message: event.message });
           return yield* terminateWithError(event);
         }
-
-        if (chunk.usage) pendingUsage = usageFromOpenAIChat(chunk.usage as Record<string, unknown>);
 
         const choices = chunk.choices;
         if (choices === undefined) return "continue";
@@ -419,7 +417,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           error?: unknown;
         };
         if (choice.finish_reason === "error") {
-          const event = upstreamErrorEvent(choice.error, pendingUsage);
+          const event = upstreamErrorEvent(choice.error, pendingUsage, { ...chunk, error: choice.error });
           debugProviderDiagnostic("openai-chat", "stream-error", { message: event.message });
           return yield* terminateWithError(event);
         }
@@ -547,6 +545,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
               if (idDelta && !call.id) call.id = idDelta;
               if (typeof rawName === "string" && rawName && !call.name) call.name = rawName;
               if (typeof rawArguments === "string") call.sawArgumentsString = true;
+              if (!call.providerMetadata) { const meta = chatToolCallGoogleMetadata(rawToolCall, provider.baseUrl); if (meta) { budget.chargeRetained(budgetEncoder.encode(meta.google.thoughtSignature).byteLength, { kind: "tool_args", callId: call.key }); call.providerMetadata = meta; } }
               // Tool-call deltas are BUFFERED until a terminal signal, so this adapter can
               // consume upstream frames for a long time while yielding nothing. The Responses
               // bridge reads adapter activity, not socket activity, so a model that streams a
@@ -709,14 +708,15 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
       try {
         const payload = unwrapChatCompletionPayload(json);
         const usage = usageFromOpenAIChat(payload.usage as Record<string, unknown> | undefined);
-        if (json.success === false && payload.error === undefined) {
+        const error = payload.error ?? payload.last_error;
+        if (json.success === false && error === undefined) {
           return [{
             type: "error",
             message: "upstream reported failure without an error payload",
             ...(usage ? { usage } : {}),
           }];
         }
-        if (payload.error !== undefined && payload.error !== null) return [upstreamErrorEvent(payload.error, usage)];
+        if (error !== undefined && error !== null) return [upstreamErrorEvent(error, usage, payload)];
 
         const events: AdapterEvent[] = [];
         const choices = payload.choices as {
@@ -732,7 +732,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           return [invalidChoicesEvent(usage)];
         }
         const choice = rawChoice;
-        if (choice.finish_reason === "error") return [upstreamErrorEvent(choice.error, usage)];
+        if (choice.finish_reason === "error") return [upstreamErrorEvent(choice.error, usage, { ...payload, error: choice.error })];
         if (!choice.message) return [{ type: "error", message: "upstream response contained no choices", ...(usage ? { usage } : {}) }];
         // `!choice.message` splits this input class on TRUTHINESS, not on shape: `null` and `0` fail
         // closed here, while `"text"`, `true` and `[{...}]` pass and every property read below yields
@@ -797,7 +797,8 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
             }
             const delta: Extract<AdapterEvent, { type: "tool_call_delta" }> = { type: "tool_call_delta", arguments: args };
             structuredCalls.push({ wireName: name, restoredName: toolNames.restore(name), argumentsText: args, freeformTool: freeformTools.get(name), delta });
-            events.push({ type: "tool_call_start", id, name: toolNames.restore(name) }, delta, { type: "tool_call_end" });
+            const meta = chatToolCallGoogleMetadata(rawToolCall, provider.baseUrl);
+            events.push({ type: "tool_call_start", id, name: toolNames.restore(name), ...(meta ? { providerMetadata: meta } : {}) }, delta, { type: "tool_call_end" });
           }
         }
         const references = reconcileStructuredToolCalls(structuredCalls, answerText, /(?:^|[/-])mimo-v2(?:\.|$)/i.test(lastRequestedModelId ?? ""));

@@ -21,6 +21,15 @@ import {
   SendBudgetExhaustedError,
   TRANSIENT_RETRY_MAX_ATTEMPTS,
   isConnectionResetError,
+  hasClientReplayVeto,
+  hasExplicitClientReplayVeto,
+  hasUpstreamReplayRefusal,
+  observedReplayRefusalCode,
+  replayRefusalBodyVerdict,
+  projectReplayRefusal,
+  carryReplayRefusal,
+  carryReplayRefusalToClient,
+  markSameTargetRetryHold,
 } from "../lib/upstream-retry";
 
 const GOOGLE_RETRY_BASE_MS = 250;
@@ -41,6 +50,8 @@ export interface GoogleRetryOptions {
   repairInvalid400?: boolean;
   toolSchemaProfile?: GoogleToolSchemaProfile;
   toolSchemaPolicy?: GoogleToolSchemaPolicy;
+  /** Same-target wait ceiling for a Vertex 429 carrying provider retry advice. */
+  rateLimitRetryMaxWaitMs?: number;
 }
 
 async function normalizeFinalGoogleError(label: string, res: Response, request: AdapterRequest, signal?: AbortSignal): Promise<Response> {
@@ -112,14 +123,32 @@ export async function fetchGoogleWithRetry(
           if (previous) cancelResponseBodyBestEffort(previous);
           if (retryDelayMs > 0) await sleepWithAbort(retryDelayMs, ctx.abortSignal);
         },
-        dispatch: executor => fetchWithAttemptDeadline(activeRequest.url, {
+        dispatch: (executor, wasDispatched) => fetchWithAttemptDeadline(activeRequest.url, {
           method: activeRequest.method, headers: activeRequest.headers, body: activeRequest.body,
-        }, timeoutMs, ctx.abortSignal, ctx.stream, executor),
+        }, timeoutMs, ctx.abortSignal, ctx.stream, executor, { wasDispatched }),
       });
       retryDelayMs = 0;
       sendClass = "transient";
       recovery = undefined;
-      if (res.status === 400 && repairInvalid400 && !compatibilityReplayUsed) {
+      const canRepair = res.status === 400 && repairInvalid400 && !compatibilityReplayUsed;
+      if (await hasUpstreamReplayRefusal(res, ctx.abortSignal, { requireCompleteBody: retryableGoogleStatus(res.status) || canRepair })) {
+        if (ctx.abortSignal?.aborted) {
+          cancelResponseBodyBestEffort(res);
+          throw abortError(ctx.abortSignal);
+        }
+        if (ctx.returnRawErrors) return res;
+        const observed = observedReplayRefusalCode(res);
+        const body = observed || hasClientReplayVeto(res) ? undefined
+          : replayRefusalBodyVerdict(await readDisplaySafeErrorPayloadText(res.clone(), ctx.abortSignal));
+        const code = observed ?? body?.refusalCode;
+        if (code) {
+          cancelResponseBodyBestEffort(res);
+          return carryReplayRefusal(res, projectReplayRefusal(code, hasExplicitClientReplayVeto(res) || body?.explicitVeto));
+        }
+        return normalizeFinalGoogleError(label, res, activeRequest, ctx.abortSignal)
+          .then(client => carryReplayRefusalToClient(res, client));
+      }
+      if (canRepair) {
         let payloadText = "";
         try {
           payloadText = await readDisplaySafeErrorPayloadText(res.clone(), ctx.abortSignal);
@@ -161,11 +190,19 @@ export async function fetchGoogleWithRetry(
           if (seconds !== undefined) retryAfterMs = Number(seconds) * 1000;
           res = replaceGoogleRetryAfter(res, seconds);
         }
-        if (!lastAttempt && isQuotaExhaustedBody(peek, label)) {
-          if (ctx.returnRawErrors) return res;
-          return normalizeUpstreamHttpErrorResponse(res, {
+        const quotaExhausted = !lastAttempt && isQuotaExhaustedBody(peek, label);
+        const hold = opts.rateLimitRetryMaxWaitMs !== undefined && retryAfterMs !== undefined
+          && retryAfterMs > opts.rateLimitRetryMaxWaitMs;
+        if (quotaExhausted || hold) {
+          const answer = ctx.returnRawErrors ? res : normalizeUpstreamHttpErrorResponse(res, {
             signal: ctx.abortSignal,
             formatMessage: payloadText => safeGoogleHttpErrorMessage(label, res.status, payloadText || peek),
+          });
+          if (!hold) return answer;
+          // The marker belongs on the returned response. Key rotation can still use the refusal.
+          return Promise.resolve(answer).then(response => {
+            markSameTargetRetryHold(response);
+            return response;
           });
         }
         // #8897: replaying the same bytes requires evidence that the next send could succeed.
@@ -265,11 +302,11 @@ export const GOOGLE_HOSTED_ITERATION_SEND_LIMIT = TRANSIENT_RETRY_MAX_ATTEMPTS +
 export function fetchVertexWithRetry(
   request: AdapterRequest,
   ctx: AdapterFetchContext = {},
-  schemaPolicy: Pick<GoogleRetryOptions, "toolSchemaProfile" | "toolSchemaPolicy"> = {},
+  options: Pick<GoogleRetryOptions, "toolSchemaProfile" | "toolSchemaPolicy" | "rateLimitRetryMaxWaitMs"> = {},
 ): Promise<Response> {
   return fetchGoogleWithRetry("Vertex AI", request, ctx, {
     toolSchemaProfile: { endpointClass: "vertex" },
-    ...schemaPolicy,
+    ...options,
   });
 }
 

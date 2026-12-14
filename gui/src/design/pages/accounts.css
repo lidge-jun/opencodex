@@ -149,6 +149,7 @@
 }
 .acc-row__notes .codex-main-hard-lock-status p { margin: 0; }
 .acc-row__notes .codex-main-hard-lock-status { justify-content: flex-start; }
+.acc-row__notes .codex-main-hard-lock-banner { align-items: flex-start; }
 
 /* Account mode: the mode as a quiet chip, never the inverse "selected" chip. */
 .acc-v2 .acc-mode .badge { background: var(--ocx-surface-2); color: var(--ocx-fg); font-size: 11.5px; min-width: 0; }

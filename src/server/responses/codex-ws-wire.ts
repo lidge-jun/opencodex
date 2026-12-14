@@ -2,7 +2,7 @@ import { normalizeResponsesIncompleteReason } from "../../responses/incomplete-r
 import { MAX_CLIENT_SSE_FRAME_BYTES } from "../sse-frame-buffer";
 import {
   isTransientUpstreamStatus,
-  markResponseNonReplayable,
+  markAmbiguousSendNonReplayable,
   UPSTREAM_CLOSED_BEFORE_RESPONSE_CODE,
   UPSTREAM_NO_RESPONSE_CODE,
 } from "../../lib/upstream-retry";
@@ -221,6 +221,11 @@ export function codexWsPreOutputRefusalHold(
 ): CodexWsPreOutputRefusalHold {
   const half = Math.max(0, Math.floor(connectMs / 2));
   return { maxMs: Math.min(maxMs, half), until: now + half };
+}
+
+export function terminalErrorRecords(payload: Record<string, unknown>): Record<string, unknown>[] {
+  const response = plainRecord(payload.response) ? payload.response : undefined;
+  return [response?.error, payload.error, response?.last_error, payload.last_error].filter(plainRecord);
 }
 
 /** Only an absent mark or boolean false permits replay, on both the event and its snapshot. */
@@ -451,7 +456,7 @@ export function codexWsPreResponseFailure(status: 502 | 504, message: string, pr
   headers.set("cache-control", "no-store");
   const code = status === 504 ? UPSTREAM_NO_RESPONSE_CODE : UPSTREAM_CLOSED_BEFORE_RESPONSE_CODE;
   const response = new Response(JSON.stringify({ error: { type: "upstream_error", code, message } }), { status, headers });
-  markResponseNonReplayable(response);
+  markAmbiguousSendNonReplayable(response);
   return response;
 }
 

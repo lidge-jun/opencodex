@@ -44,7 +44,8 @@ import { selectedLaunch } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
 import { AcpInvalidArgumentGate } from "./error-envelope";
 import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuotaBannerGate } from "./quota-banner";
-import { stageClientTools } from "./client-tools";
+import { AgyToolCatalogError, stageClientTools } from "./client-tools";
+import { createAcpImageWorkBudget, fitAcpImages, type AcpImageWorkBudget } from "./images";
 import { agyAcpPolicyRefusal } from "./policy";
 
 /** Identity only: the transport is stdio. Never fetched. */
@@ -106,6 +107,7 @@ export interface AgyAcpDeps {
   resolveBinary?: () => string | undefined;
   probeVersion?: (binary: string, signal?: AbortSignal) => Promise<AgyVersionProbe>;
   createWorkspace?: () => Promise<TurnWorkspace>;
+  fitImages?: typeof fitAcpImages;
   clientVersion?: string;
   turnTimeoutMs?: number;
   reap?: (child: AgyAcpChild) => Promise<void>;
@@ -203,6 +205,7 @@ type LiveAgy = {
 };
 type StderrState = { onFailure: () => void; failed: boolean };
 type KeptSession = {
+  lifetime: AbortSignal;
   sessionId: string;
   workspace: TurnWorkspace;
   model: string;
@@ -215,6 +218,8 @@ type KeptSession = {
 type ResumeFrom = { sessionId: string; profileKey: string; delta: OcxParsedRequest; live?: LiveAgy; liveTail?: string };
 type CanonicalMessage = { role: string; text: string };
 const keptSessions = new Map<string, KeptSession>();
+const observedLifetimes = new WeakSet<AbortSignal>();
+type ResumeOwner = NonNullable<OcxParsedRequest["_acpResumeOwner"]>;
 
 function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
@@ -278,7 +283,8 @@ function endTurnSessionKey(model: string, history: readonly CanonicalMessage[]):
 }
 
 function keepSession(
-  key: string,
+  owner: ResumeOwner,
+  continuation: string,
   sessionId: string,
   workspace: TurnWorkspace,
   model: string,
@@ -286,6 +292,23 @@ function keepSession(
   profileKey: string,
   live?: LiveAgy,
 ): void {
+  if (owner.signal.aborted) {
+    const released = live?.release() ?? Promise.resolve();
+    void released.then(() => workspace.remove()).catch(() => { /* retain on failed cleanup */ });
+    return;
+  }
+  if (!observedLifetimes.has(owner.signal)) {
+    const lifetime = owner.signal;
+    observedLifetimes.add(lifetime);
+    lifetime.addEventListener("abort", () => {
+      for (const [key, entry] of keptSessions) {
+        if (entry.lifetime !== lifetime) continue;
+        keptSessions.delete(key);
+        retireKept(entry);
+      }
+    }, { once: true });
+  }
+  const key = JSON.stringify([owner.key, continuation]);
   const existing = keptSessions.get(key);
   if (existing) {
     keptSessions.delete(key);
@@ -305,7 +328,7 @@ function keepSession(
     else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
   }, RESUME_TTL_MS);
   timer.unref?.();
-  const entry: KeptSession = { sessionId, workspace, model, systemKey, profileKey, timer };
+  const entry: KeptSession = { lifetime: owner.signal, sessionId, workspace, model, systemKey, profileKey, timer };
   if (live) {
     const lives = [...keptSessions.values()].filter(other => other.live);
     for (let i = 0; i <= lives.length - MAX_LIVE; i++) void dropLive(lives[i]!);
@@ -352,6 +375,8 @@ export function takeKeptSession(
   parsed: OcxParsedRequest,
   model: string,
 ): (ResumeFrom & { workspace: TurnWorkspace; reaping?: Promise<void> }) | undefined {
+  const owner = parsed._acpResumeOwner;
+  if (!owner || owner.signal.aborted) return undefined;
   const messages = parsed.context.messages;
   const at = messages.findLastIndex(message => message.role === "assistant");
   const last = messages[at];
@@ -362,9 +387,10 @@ export function takeKeptSession(
     for (const part of last.content) {
       if (part.type !== "toolCall") continue;
       hasToolCall = true;
-      const kept = keptSessions.get(part.id);
+      const key = JSON.stringify([owner.key, part.id]);
+      const kept = keptSessions.get(key);
       if (!kept || kept.model !== model || kept.systemKey !== systemKey) continue;
-      keptSessions.delete(part.id);
+      keptSessions.delete(key);
       const calls = { ...last, content: last.content.filter(p => p.type === "toolCall") };
       const delta = { ...parsed, context: { ...parsed.context, messages: [calls, ...messages.slice(at + 1)] } };
       return { sessionId: kept.sessionId, profileKey: kept.profileKey, workspace: kept.workspace, delta, ...claimKept(kept) };
@@ -372,9 +398,11 @@ export function takeKeptSession(
   }
   if (!hasToolCall) {
     const endKey = endTurnSessionKey(model, canonicalMessages(messages.slice(0, at + 1)));
-    const kept = endKey ? keptSessions.get(endKey) : undefined;
+    if (!endKey) return undefined;
+    const key = JSON.stringify([owner.key, endKey]);
+    const kept = keptSessions.get(key);
     if (kept && kept.model === model && kept.systemKey === systemKey) {
-      keptSessions.delete(endKey!);
+      keptSessions.delete(key);
       const delta = { ...parsed, context: { ...parsed.context, messages: messages.slice(at + 1) } };
       return { sessionId: kept.sessionId, profileKey: kept.profileKey, workspace: kept.workspace, delta, ...claimKept(kept) };
     }
@@ -384,6 +412,7 @@ export function takeKeptSession(
 
 /** Test hook: register a kept session without a live turn. */
 export function keepSessionForTests(
+  owner: ResumeOwner,
   callId: string,
   sessionId: string,
   workspace: TurnWorkspace,
@@ -391,7 +420,7 @@ export function keepSessionForTests(
   systemKey = DEFAULT_SYSTEM_KEY,
   profileKey = DEFAULT_PROFILE_KEY,
 ): void {
-  keepSession(callId, sessionId, workspace, model, systemKey, profileKey);
+  keepSession(owner, callId, sessionId, workspace, model, systemKey, profileKey);
 }
 
 /** Test hook: drop all kept sessions and cancel their expiry timers. */
@@ -421,6 +450,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
   }
   const probeVersion = deps.probeVersion ?? ((binary, signal) =>
     probeAgyVersion(binary, target => runVersion(target, makeWorkspace, spawnChild, cleanup, signal)));
+  const fitImages = deps.fitImages ?? fitAcpImages;
   const turnTimeoutMs = deps.turnTimeoutMs ?? TURN_TIMEOUT_MS;
 
   return {
@@ -494,10 +524,25 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           // A resumed workspace already holds the previous turn's catalog (written with flag "wx").
           const toolDir = kept && parsed.context.tools?.length ? await mkdtemp(join(workspace.tmp, "turn-")) : workspace.tmp;
           tools = await stageClientTools(parsed, toolDir);
-        } catch {
+        } catch (error) {
           if (kept?.live) await kept.live.release();
           await cleanup(workspace);
-          emit(invalidRequest("agy_acp_tool_catalog", "The client tool catalog could not be prepared."));
+          emit(invalidRequest("agy_acp_tool_catalog", error instanceof AgyToolCatalogError ? error.message : "The client tool catalog could not be prepared."));
+          return;
+        }
+        // Fit retained images to the ACP caps for the prompt only; session keys keep using the raw request.
+        const imageWorkBudget = createAcpImageWorkBudget();
+        let prompt: OcxParsedRequest | undefined;
+        let promptDelta: OcxParsedRequest | undefined;
+        try {
+          if (kept) promptDelta = await fitImages(kept.delta, incoming.abortSignal, { workBudget: imageWorkBudget });
+          else prompt = await fitImages(parsed, incoming.abortSignal, { workBudget: imageWorkBudget });
+        } catch (error) {
+          if (kept?.live) await kept.live.release();
+          await cleanup(workspace);
+          if (!incoming.abortSignal?.aborted) {
+            emit(invalidRequest("unsupported_input_modality", error instanceof UnsupportedAcpMedia ? error.message : "The inline images could not be prepared for the ACP prompt."));
+          }
           return;
         }
         const executable = readAgyExecutable(binary);
@@ -524,7 +569,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           }
           version = refreshed;
         }
-        await driveTurn({ version: version.version, binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, incoming, emit, requested, thoughtWanted, resumeFrom: kept, toolsKey });
+        const resumeFrom = kept && promptDelta ? { ...kept, delta: promptDelta } : kept;
+        await driveTurn({ version: version.version, binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, prompt, imageWorkBudget, incoming, emit, requested, thoughtWanted, resumeFrom, toolsKey });
       } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) throw error;
         emit({ type: "error", status: 502, errorType: "upstream_error", code: "agy_acp_protocol", message: error.message });
@@ -534,11 +580,12 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
 
   async function driveTurn(turn: {
     version: string; tools: Awaited<ReturnType<typeof stageClientTools>>; binary: string; executableIdentity: string;
-    workspace: TurnWorkspace; parsed: OcxParsedRequest; incoming: IncomingMeta;
+    workspace: TurnWorkspace; parsed: OcxParsedRequest; prompt?: OcxParsedRequest; imageWorkBudget: AcpImageWorkBudget; incoming: IncomingMeta;
     emit: (event: AdapterEvent) => void; requested: string; thoughtWanted: readonly string[] | undefined;
     resumeFrom?: ResumeFrom; toolsKey: string;
   }): Promise<void> {
     const { tools, workspace, parsed, incoming, emit, requested, thoughtWanted } = turn;
+    const owner = parsed._acpResumeOwner;
     let resumeFrom = turn.resumeFrom;
     let profile: ReturnType<typeof selectedLaunch>;
     try {
@@ -569,6 +616,22 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       resumeFrom = undefined;
       await previous?.release();
     }
+    if (!resumeFrom && !turn.prompt) {
+      try {
+        turn.prompt = await fitImages(parsed, incoming.abortSignal, { workBudget: turn.imageWorkBudget });
+      } catch (error) {
+        await cleanup(workspace);
+        if (!incoming.abortSignal?.aborted) {
+          emit(invalidRequest("unsupported_input_modality", error instanceof UnsupportedAcpMedia ? error.message : "The inline images could not be prepared for the ACP prompt."));
+        }
+        return;
+      }
+      if (incoming.abortSignal?.aborted || readAgyExecutable(turn.binary)?.identity !== turn.executableIdentity) {
+        await cleanup(workspace);
+        if (!incoming.abortSignal?.aborted) emit(failure("agy_acp_unavailable", "the Antigravity CLI changed during startup"));
+        return;
+      }
+    }
     const live = resumeFrom?.live;
     let child: AgyAcpChild;
     try {
@@ -588,6 +651,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     let nextId = live?.nextId ?? 1;
     let detachTurn = (): void => {};
     let settled = false;
+    const replayAbort = new AbortController();
     let spawnFailed = false;
     const stderrState: StderrState = live?.stderrState ?? { onFailure: () => {}, failed: false };
     let sessionId: string | undefined;
@@ -670,6 +734,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     function finish(terminal: AdapterEvent | undefined, aborted = false, refusal?: { error: unknown }): void {
       if (settled) return;
       settled = true;
+      replayAbort.abort();
       cancelWaitCleanup();
       clearTimeout(turnTimer);
       incoming.abortSignal?.removeEventListener("abort", onAbort);
@@ -677,7 +742,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         ? pendingTool?.events[0]
         : undefined;
       const keepFor = first?.type === "tool_call_start" ? first.id : undefined;
-      const keepEndTurn = supportsResume && !keepFor && terminal?.type === "done" && !terminal.stopReason && promptReplied && !!sessionId && !aborted && !incoming.abortSignal?.aborted;
+      const keepEndTurn = owner && supportsResume && !keepFor && terminal?.type === "done" && !terminal.stopReason && promptReplied && !!sessionId && !aborted && !incoming.abortSignal?.aborted;
       let endTurnReapedOk = false;
       let endLive: LiveAgy | undefined;
       const reaped = (
@@ -707,7 +772,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           const endKey = !aborted && !incoming.abortSignal?.aborted
             ? endTurnSessionKey(requested, [...canonicalMessages(parsed.context.messages), { role: "assistant", text: emittedText }])
             : undefined;
-          if (endKey) keepSession(endKey, sessionId!, workspace, requested, systemKey, profileKey, endLive);
+          if (endKey) keepSession(owner, endKey, sessionId!, workspace, requested, systemKey, profileKey, endLive);
           else if (endLive) void endLive.release().then(() => workspace.remove().catch(() => { /* best-effort workspace removal */ }), () => { /* reaper retains workspace */ });
           else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
         }
@@ -865,14 +930,15 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         return;
       }
       // Only a process that answered the cancelled prompt is in a known state for the next one.
+      if (!owner || owner.signal.aborted) return cleanup(workspace, child);
       const lv = replied ? goLive(tail) : undefined;
-      if (lv) return keepSession(callId, sessionId!, workspace, requested, systemKey, profileKey, lv);
+      if (lv) return keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, lv);
       try { stdout?.destroy(); } catch { /* already closed */ }
       try { await reap(child); } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => { /* best-effort workspace removal */ });
         throw error;
       }
-      keepSession(callId, sessionId!, workspace, requested, systemKey, profileKey);
+      keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey);
     }
 
     function emitOutput(type: "text_delta" | "thinking_delta", text: string): void {
@@ -951,7 +1017,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         // A resumed session already holds the system text, tool instruction and history: send only what is new.
         const logBudget = (stats: AcpPromptStats) => debugProviderDiagnostic("agy-acp", "prompt-budget", { ...stats });
         const prompt = resumeFrom ? acpPromptBlocks(resumeFrom.delta, false, undefined, logBudget)
-          : acpPromptBlocks(parsed, !systemOnSession, systemOnSession ? undefined : tools.instruction, logBudget);
+          : acpPromptBlocks(turn.prompt!, !systemOnSession, systemOnSession ? undefined : tools.instruction, logBudget);
         if (!allowsImage && prompt.some(block => block.type === "image")) {
           return finish(invalidRequest("unsupported_input_modality", "This ACP session did not advertise image input."));
         }
@@ -990,10 +1056,31 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       }
     }
 
+    let replayPreparing = false;
+    function startFullReplay(): void {
+      if (settled || replayPreparing) return;
+      resumeFrom = undefined;
+      replayPreparing = true;
+      void (async () => {
+        if (!turn.prompt) {
+          turn.prompt = await fitImages(parsed, replayAbort.signal, { workBudget: turn.imageWorkBudget });
+        }
+        replayPreparing = false;
+        if (settled) return;
+        if (incoming.abortSignal?.aborted) return onAbort();
+        startNewSession();
+      })().catch(error => {
+        replayPreparing = false;
+        if (settled) return;
+        if (incoming.abortSignal?.aborted) return onAbort();
+        finish(invalidRequest("unsupported_input_modality", error instanceof UnsupportedAcpMedia ? error.message : "The inline images could not be prepared for the ACP prompt."));
+      });
+    }
+
     function onReply(kind: Pending, result: unknown, error: { code?: unknown; signInRequired?: boolean } | undefined): void {
       if (error) {
         // A session agy no longer knows falls back to the full replay in a new session.
-        if (kind === "session/resume" && error.code !== ACP_AUTH_REQUIRED && !error.signInRequired) { resumeFrom = undefined; return startNewSession(); }
+        if (kind === "session/resume" && error.code !== ACP_AUTH_REQUIRED && !error.signInRequired) return startFullReplay();
         if ((error.code === ACP_AUTH_REQUIRED || error.signInRequired)) return fail("agy_login_required");
         const code = typeof error.code === "number" && Number.isSafeInteger(error.code) ? error.code : undefined;
         return fail("agy_acp_protocol", `${kind} failed${code !== undefined ? `, code ${code}` : ""}`);
@@ -1014,8 +1101,9 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         startNewSession = () => request("session/new", id => sessionNewFrame(id, workspace.dir, systemOnSession ? system : undefined, tools.servers, systemMode, turn.version));
         if (resumeFrom && supportsResume) {
           request("session/resume", id => sessionResumeFrame(id, resumeFrom!.sessionId, workspace.dir, tools.servers, turn.version));
+        } else if (resumeFrom) {
+          startFullReplay();
         } else {
-          resumeFrom = undefined;
           startNewSession();
         }
         return;
@@ -1027,7 +1115,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         if (!resolvedSessionId) return fail("agy_acp_protocol", `${kind}: no session`);
         const initialState = parseConfigOptions(r.configOptions);
         if (!initialState) {
-          if (kind === "session/resume" && !live) { resumeFrom = undefined; return startNewSession(); }
+          if (kind === "session/resume" && !live) return startFullReplay();
           return fail("agy_acp_unsupported_selection");
         }
         sessionId = resolvedSessionId;

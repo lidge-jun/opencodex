@@ -13,6 +13,7 @@ import {
 } from "./combos";
 import type { NormalizedComboConfig } from "./combos/types";
 import { cachedProviderQuotaIsExhausted } from "./combos/resolve";
+import { openCodeGoSkipsSharedAllowance } from "./providers/opencode-go-allowance";
 import { getCachedProviderRoutingQuota } from "./providers/quota-routing-cache";
 import { codexQuotaScopeForModel } from "./codex/routing/health-store";
 import { codexPoolHasConfirmedUsageLimit } from "./codex/routing/selection";
@@ -308,7 +309,7 @@ interface BlockedModelRedirectState {
   requestedModel?: string;
 }
 
-function crossProviderRedirectTarget(config: OcxConfig, providerName: string, value: string | undefined): string | undefined {
+export function crossProviderRedirectTarget(config: OcxConfig, providerName: string, value: string | undefined): string | undefined {
   if (!value) return undefined;
   const slash = value.indexOf("/");
   if (slash <= 0) return undefined;
@@ -827,7 +828,12 @@ export function comboDestinationQuotaExhausted(config: OcxConfig, target: { prov
   } catch {
     return false;
   }
-  if (cachedProviderQuotaIsExhausted(getCachedProviderRoutingQuota(route.providerName, route.provider, now), now, route.modelId)) {
+  if (cachedProviderQuotaIsExhausted(
+    getCachedProviderRoutingQuota(route.providerName, route.provider, now),
+    now,
+    route.modelId,
+    { ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(route.provider, route.modelId, config, route.providerName, true) },
+  )) {
     return true;
   }
   return route.codexAccountMode === "pool" && !route.codexAccountId

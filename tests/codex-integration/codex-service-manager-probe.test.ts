@@ -585,6 +585,43 @@ describe("the Windows chain walk", () => {
     expect(result.claims[0].backend).toBe("scheduler");
   });
 
+  function writeDesktopFallbackWrapper(edit: (script: string) => string = script => script): string {
+    const dir = join(home, ".opencodex");
+    const wrapper = join(dir, "opencodex-service.cmd");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(wrapper, edit(buildWindowsServiceScript({
+      bun: "C:\\OpenCodex\\ocx.exe", bunRuntimeSource: "standalone", cli: null,
+      fallback: {
+        bun: "C:\\Users\\ws\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\node_modules\\bun\\bin\\bun.exe",
+        cli: "C:\\Users\\ws\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\src\\cli\\index.ts",
+      },
+    }, 10100)));
+    writeWindowsTask(writeWindowsLauncher(wrapper));
+    return wrapper;
+  }
+
+  test("a Desktop-runtime wrapper carrying the package fallback is accepted (#8938)", () => {
+    writeDesktopFallbackWrapper();
+    const statePath = writeStandaloneState();
+    const { runRaw } = recorder(() => ({ status: 1, stderr: "ERROR: The system cannot find the file specified." }));
+    const result = inspectServiceManagerInstallation({ platform: "win32", home, runRaw, winswStatus: () => "nonexistent", statePaths: [statePath] });
+    expect(result.kind).toBe("present");
+  });
+
+  test("a half fallback pair or an edited fallback launch is not a generated wrapper (#8938)", () => {
+    for (const edit of [
+      (script: string) => script.replace(/^set "OCX_FALLBACK_CLI=[^\r\n]*\r\n/m, ""),
+      (script: string) => script.replace('"%OCX_FALLBACK_BUN%" "%OCX_FALLBACK_CLI%" start', '"%OCX_FALLBACK_BUN%" "%OCX_FALLBACK_CLI%" evil start'),
+      (script: string) => script.replace('set "OCX_BUN_RUNTIME_SOURCE=bundled"', 'set "OCX_BUN_RUNTIME_SOURCE=standalone"'),
+    ]) {
+      writeDesktopFallbackWrapper(edit);
+      const statePath = writeStandaloneState();
+      const { runRaw } = recorder(() => ({ status: 1, stderr: "ERROR: The system cannot find the file specified." }));
+      expect(inspectServiceManagerInstallation({ platform: "win32", home, runRaw, winswStatus: () => "nonexistent", statePaths: [statePath] }).kind)
+        .toBe("unknown");
+    }
+  });
+
   test("a registered production-generated standalone action establishes native ownership", () => {
     process.env.CODEX_HOME = "C:\\Users\\ws\\.codex";
     process.env.OPENCODEX_HOME = "C:\\Users\\ws\\.opencodex";

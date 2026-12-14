@@ -273,6 +273,7 @@ export async function executeResponsesSidecars(
       config,
       workerIdentity: `${route.modelId} (provider ${route.providerName})`,
       workerModelId: route.modelId,
+      workerProviderName: route.providerName,
       callerPrincipal: requestState.advisorCallerPrincipal,
       admissionScope,
       admissionPolicy: requestState.advisorAdmissionPolicy,

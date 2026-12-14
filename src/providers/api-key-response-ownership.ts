@@ -2,7 +2,7 @@ import type { OcxConfig, OcxProviderConfig } from "../types";
 import { isEgressTransparentExecutor, markEgressTransparentExecutor } from "../lib/provider-egress";
 import { inheritPassiveKeyProof } from "../lib/passive-key-fetch-proof";
 import { inheritTlsContextProof } from "../lib/tls-context-proof";
-import { isNonReplayableResponse } from "../lib/upstream-retry";
+import { isNonReplayableResponse, isReplayRefusalResponse } from "../lib/upstream-retry";
 import { providerApiKeySelectionOwnsFailure } from "./api-key-selection";
 import { recordDistributedKeyFailure } from "./key-failover";
 import { registerProviderResponseProvenance } from "./request-pacing";
@@ -10,6 +10,7 @@ import { registerProviderResponseProvenance } from "./request-pacing";
 interface KeyResponseOwner {
   readonly providerName: string;
   readonly provider: OcxProviderConfig;
+  readonly nonReplayableAtReceipt: boolean;
 }
 const owners = new WeakMap<Response, KeyResponseOwner | null>();
 registerProviderResponseProvenance(owners);
@@ -37,12 +38,13 @@ export function distributedKeyPhysicalFetch(
     const expected = authHeader === "authorization" ? `Bearer ${provider.apiKey}` : provider.apiKey;
     const ownsCredential = destination === target && headers.get(authHeader) === expected
       && !hasConflictingApiKeyHeaders(headers.keys(), authHeader);
-    const owner: KeyResponseOwner | null = provider._apiKeyAttempt?.distributed && ownsCredential
-      ? Object.freeze({ providerName, provider: Object.freeze({ ...provider,
-        _apiKeyAttempt: Object.freeze({ ...provider._apiKeyAttempt }) }) }) : null;
+    const sentProvider = provider._apiKeyAttempt?.distributed && ownsCredential
+      ? Object.freeze({ ...provider, _apiKeyAttempt: Object.freeze({ ...provider._apiKeyAttempt }) }) : null;
     const response = await physicalFetch(input, init);
     // Reused response identities cannot safely describe two physical sends.
-    owners.set(response, owners.has(response) ? null : owner);
+    owners.set(response, sentProvider && !owners.has(response) ? Object.freeze({
+      providerName, provider: sentProvider, nonReplayableAtReceipt: isNonReplayableResponse(response),
+    }) : null);
     return response;
   }) as typeof globalThis.fetch;
   inheritPassiveKeyProof(wrapped, physicalFetch);
@@ -63,7 +65,10 @@ export function distributedKeyResponseOwner(
 export function recordDistributedResponseFailure(
   response: Response, config: OcxConfig, providerName: string, signal?: AbortSignal,
 ): void {
-  if (signal?.aborted || isNonReplayableResponse(response) || (response.status !== 401 && response.status !== 429)) return;
+  if (signal?.aborted || isReplayRefusalResponse(response) || (response.status !== 401 && response.status !== 429)) return;
+  // A refusal already marked by the executor does not prove the upstream rejected the credential.
+  // A later safety check can stop replay of a genuine upstream 429 without changing its owner.
+  if (owners.get(response)?.nonReplayableAtReceipt) return;
   const owner = distributedKeyResponseOwner(response, config, providerName);
   if (!owner) return;
   recordDistributedKeyFailure(config, providerName, owner._apiKeyAttempt,

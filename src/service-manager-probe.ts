@@ -623,15 +623,21 @@ function matchesGeneratedStandaloneControlFlow(body: string, port: number): bool
   const expected = scriptLines(buildWindowsServiceScript({
     bun: "C:\\OpenCodex\\ocx.exe", bunRuntimeSource: "standalone", cli: null,
   }, port, []));
+  // A Desktop-runtime wrapper installed from the package also names that package's runtime (#8938).
+  const expectedFallback = scriptLines(buildWindowsServiceScript({
+    bun: "C:\\OpenCodex\\ocx.exe", bunRuntimeSource: "standalone", cli: null,
+    fallback: { bun: "C:\\opencodex\\bun.exe", cli: "C:\\opencodex\\src\\cli\\index.ts" },
+  }, port, []));
   const tokenBlock = 'if exist "%OCX_API_TOKEN_FILE%" (';
   const boundary = lines.indexOf(tokenBlock);
   const expectedBoundary = expected.indexOf(tokenBlock);
-  if (boundary < 0 || expectedBoundary < 0) return false;
+  const fallbackBoundary = expectedFallback.indexOf(tokenBlock);
+  if (boundary < 0 || expectedBoundary < 0 || fallbackBoundary < 0) return false;
   const allowed = [
     "OCX_SERVICE", WINDOWS_WRAPPER_PROTOCOL_ENV, BUN_RUNTIME_SOURCE_ENV,
     BUN_RUNTIME_PATH_ENV, "PATH", "CODEX_HOME", "CODEX_SQLITE_HOME",
     "OPENCODEX_HOME", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-    "OCX_API_TOKEN_FILE", "OCX_SERVICE_LOG", "OCX_BUN",
+    "OCX_API_TOKEN_FILE", "OCX_SERVICE_LOG", "OCX_BUN", "OCX_FALLBACK_BUN", "OCX_FALLBACK_CLI",
   ];
   const required = [
     "OCX_SERVICE", WINDOWS_WRAPPER_PROTOCOL_ENV, BUN_RUNTIME_SOURCE_ENV,
@@ -654,6 +660,13 @@ function matchesGeneratedStandaloneControlFlow(body: string, port: number): bool
     scriptLines.filter((line, index) => index >= end || line === 'set "ERRORLEVEL="' || !line.startsWith('set "'));
   const actualFlow = withoutPrefixSets(lines, boundary);
   const generatedFlow = withoutPrefixSets(expected, expectedBoundary);
+  const fallbackFlow = withoutPrefixSets(expectedFallback, fallbackBoundary);
+  const hasFallback = seen.has("OCX_FALLBACK_BUN") || seen.has("OCX_FALLBACK_CLI");
+  if (hasFallback) {
+    // Both halves of the pair, and only the exact generated fallback flow (no legacy variants).
+    return seen.has("OCX_FALLBACK_BUN") && seen.has("OCX_FALLBACK_CLI")
+      && actualFlow.length === fallbackFlow.length && actualFlow.every((line, index) => line === fallbackFlow[index]);
+  }
   // Read-only recognition of the exact previous generator output keeps installed
   // standalone services identifiable across the backup-log hardening update.
   // Never emit or execute this legacy variant; every other control line still matches.
@@ -714,14 +727,18 @@ function wrapperLaunchShape(body: string): "source" | { standaloneBun: string } 
     || !new RegExp(`^if "%ERRORLEVEL%"=="${WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE}" goto stopped\\s*$`, "im").test(body)
     || !/^:stopped\s*$/im.test(body)) return null;
   if (!matchesGeneratedStandaloneControlFlow(body, Number(port))) return null;
+  // The markers are read from the prefix the generator emits them in. Everything after the token
+  // block was just matched line for line against the generator, including the Desktop-runtime
+  // fallback's own provenance pair inside its setlocal subroutine (#8938).
+  const prefix = body.slice(0, body.indexOf('if exist "%OCX_API_TOKEN_FILE%" ('));
   for (const [name, value] of [
     ["OCX_SERVICE", "1"],
     [WINDOWS_WRAPPER_PROTOCOL_ENV, "1"],
     [BUN_RUNTIME_SOURCE_ENV, "standalone"],
   ]) {
-    if (generatedBatchSetValue(body, name) !== value) return null;
+    if (generatedBatchSetValue(prefix, name) !== value) return null;
   }
-  const runtimePath = generatedBatchSetValue(body, BUN_RUNTIME_PATH_ENV);
+  const runtimePath = generatedBatchSetValue(prefix, BUN_RUNTIME_PATH_ENV);
   if (!bun || !runtimePath || normalizeWindowsPath(decodeBatchPathValue(bun)) !== normalizeWindowsPath(decodeBatchPathValue(runtimePath))) return null;
   for (const name of ["CODEX_HOME", "OPENCODEX_HOME"]) {
     const assignments = body.split(/\r?\n/).filter(line => new RegExp(`^\\s*@?set\\s+"?${name}=`, "i").test(line));

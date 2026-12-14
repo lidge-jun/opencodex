@@ -21,12 +21,13 @@ import { isAllowedToolChoice, namespacedToolName, resolveToolChoiceWireName, too
 import type { OcxTool } from "../types";
 import { contentPartsToText, parseDataUrl } from "./image";
 import { bindVertexRequestAuthority, GCP_CREDENTIAL_MARKER_PREFIX, gcpCredentialMarkerAccount, getVertexAccessTokenWithAuthority } from "../lib/gcp-adc";
+import { rateLimitRetryPolicyFor } from "../providers/key-failover";
 import { isProviderApiKeyPaused, ProviderApiKeyPausedError } from "../providers/api-key-pause";
 import { fetchAntigravityWithRetry, fetchVertexWithRetry, GOOGLE_HOSTED_ITERATION_SEND_LIMIT } from "./google-http";
 import { safeAntigravityHttpErrorMessage, safeVertexHttpErrorMessage } from "./google-errors";
 import { readDisplaySafeErrorPayloadText } from "./upstream-http-error";
 import { googleModeLabel, googlePromptBlockedEvent, googleStopReason, isGoogleTruncatedTurn, vertexTruncationErrorEvent } from "./google-truncation";
-import { antigravitySessionAnchor, antigravityUserAgentForWireModel, antigravitySessionId, isLikelyRealThoughtSignature, sanitizeAntigravityClaudeSignatures } from "./google-antigravity-wire";
+import { antigravitySessionAnchor, antigravityUserAgentForWireModel, antigravitySessionId, ensureAntigravityClaudeToolCallIds, isLikelyRealThoughtSignature, sanitizeAntigravityClaudeSignatures } from "./google-antigravity-wire";
 import { summarizeGoogleWireShape } from "./google-wire-shape";
 import { usageFromGemini } from "./google-usage";
 import { compileGoogleWireBody } from "./google-wire-compiler";
@@ -961,6 +962,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
     }
   }
 
+  const vertexRateLimitPolicy = provider.googleMode === "vertex" ? rateLimitRetryPolicyFor(provider) : null;
+  const rateLimitRetryMaxWaitMs = vertexRateLimitPolicy?.respectRetryAfter ? vertexRateLimitPolicy.maxIntervalMs : undefined;
   return {
     name: "google",
 
@@ -975,7 +978,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
             const res = await (provider.googleMode === "cloud-code-assist" ? fetchAntigravityWithRetry : fetchVertexWithRetry)(
               request,
               ctx,
-              { toolSchemaProfile, toolSchemaPolicy },
+              { toolSchemaProfile, toolSchemaPolicy, rateLimitRetryMaxWaitMs },
             );
             // A rejected replay usually arrives as a real HTTP 400, and the dispatcher reports a
             // non-ok response without ever calling parseStream/parseResponse — the only other
@@ -1186,6 +1189,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
             applyAntigravityReplay(wireModelId, sessionId, contents);
           } else {
             sanitizeAntigravityClaudeSignatures(contents);
+            ensureAntigravityClaudeToolCallIds(wireModelId, contents);
           }
           // After replay, not instead of it: a real signature always wins, and the sentinel only
           // fills a first functionCall that replay could not sign. Outside the cache branch too,

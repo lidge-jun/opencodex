@@ -184,26 +184,42 @@ describe("readBoundedResponseBody", () => {
 	});
 
 	test("keeps the inter-chunk inactivity deadline after the first byte", async () => {
-		let timer: ReturnType<typeof setTimeout> | undefined;
+		const deadlines: Array<{ callback: () => void; ms: number | undefined }> = [];
+		const timers = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => {
+			deadlines.push({ callback, ms });
+			return 0 as unknown as ReturnType<typeof setTimeout>;
+		}) as typeof setTimeout);
+		let stalled!: () => void;
+		const ready = new Promise<void>(resolve => { stalled = resolve; });
+		let pulls = 0;
+		let cancelled = false;
 		const response = new Response(new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(encoder.encode("first"));
-				timer = setTimeout(() => controller.enqueue(encoder.encode("late")), 30);
+			pull(controller) {
+				if (pulls++ === 0) controller.enqueue(encoder.encode("first"));
+				else { stalled(); return new Promise<void>(() => {}); }
 			},
-			cancel() {
-				if (timer) clearTimeout(timer);
-			},
-		}));
-
-		const result = await readBoundedResponseBody(response, {
-			totalTimeoutMs: 100,
-			inactivityTimeoutMs: 15,
-			firstByteTimeoutMs: 60,
-		});
-
-		expect(result.text).toBe("first");
-		expect(result.truncated).toBe(true);
-		expect(result.inactivityTimedOut).toBe(true);
+			cancel() { cancelled = true; },
+		}, { highWaterMark: 0 }));
+		try {
+			const pending = readBoundedResponseBody(response, {
+				totalTimeoutMs: 100,
+				inactivityTimeoutMs: 15,
+				firstByteTimeoutMs: 60,
+			});
+			// The second pull proves the first chunk was consumed and its deadline reset.
+			// A producer timer armed at stream construction races that reset under CI load.
+			await ready;
+			expect(deadlines.at(-1)?.ms).toBe(15);
+			deadlines.at(-1)!.callback();
+			const result = await pending;
+			expect(result.text).toBe("first");
+			expect(result.truncated).toBe(true);
+			expect(result.inactivityTimedOut).toBe(true);
+			expect(result.totalTimedOut).toBe(false);
+			expect(cancelled).toBe(true);
+		} finally {
+			timers.mockRestore();
+		}
 	});
 
 	test("uses the inactivity deadline for the first byte by default", async () => {

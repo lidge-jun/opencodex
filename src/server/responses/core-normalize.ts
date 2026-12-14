@@ -3,6 +3,7 @@ import { normalizeThinkingOptions } from "../../clients/reasoning-controls";
 import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
 import { sanitizeLogMetadataString } from "../../lib/redact";
 import type { RouteResult } from "../../router";
+import { hardLockRosterGuidance } from "./hard-lock-roster-guidance";
 import type { InboundWire } from "../../providers/registry";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig, TierDecision } from "../../types";
@@ -332,10 +333,9 @@ export async function applyFinalRouteRequestNormalization(args: {
     const guidance = await multiAgentGuidanceText(parsed, {
       multiAgentGuidanceEnabled: config.multiAgentGuidanceEnabled,
       codexAccountNamespace: route.codexAccountNamespace,
-      injectionModel: config.injectionModel,
+      // While the hard lock blocks, a routed request's roster omits native rows.
+      ...hardLockRosterGuidance(config, route),
       injectionEffort: config.injectionEffort,
-      subagentModels: config.subagentModels,
-      subagentModelFallback: config.subagentModelFallback,
       injectionPrompt: config.injectionPrompt,
     });
     if (guidance) {

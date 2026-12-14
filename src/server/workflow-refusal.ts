@@ -1,6 +1,6 @@
 import { carryProxyError, isProxyError, markProxyError } from "../lib/client-error-body";
 import { sharedPoolContinuityDenial } from "../lib/spend-reservation-ledger";
-import { markResponseNonReplayable } from "../lib/upstream-retry";
+import { markLocalRefusalNonReplayable } from "../lib/upstream-retry";
 /**
  * The one place that knows how this proxy refuses a turn on its own workflow budget.
  *
@@ -109,7 +109,7 @@ export function workflowRefusalResponse(
   // Access-Control-Expose-Headers, so a cross-origin reader sees only the CORS-safelisted ones.
   refusal.headers.set("Access-Control-Expose-Headers", WORKFLOW_LOCAL_REFUSAL_HEADER);
   // No Combo target has an allowance after a root send denial; do not classify it as quota.
-  if (reason === "workflow-sends-exhausted") markResponseNonReplayable(refusal);
+  if (reason === "workflow-sends-exhausted") markLocalRefusalNonReplayable(refusal);
   return markProxyError(refusal, reason === "workflow-spend-exhausted" && spend && Object.hasOwn({ root: 1, identity: 1, pool: 1 }, spend.scope) ? (spend.includesUnboundPoolHistory ? "workflow_unbound" : "workflow") : undefined);
 }
 

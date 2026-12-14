@@ -9,6 +9,16 @@ import { hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
 export type AdvisorBudgetReservation = { ok: true; used: number } | { ok: false; reason: "exhausted" | "unavailable" };
 export interface AdvisorTaskBudget {
   reserve(task: string, limit: number, now: number): AdvisorBudgetReservation;
+  /**
+   * Read-only: true only when the task's live allowance is already spent. A missing,
+   * unreadable or locked budget reads as not exhausted so visibility never fails closed;
+   * `reserve` stays the authority that actually refuses a consultation.
+   */
+  exhausted?(task: string, limit: number, now: number): boolean;
+}
+
+function budgetTaskKey(task: string): string {
+  return new Bun.CryptoHasher("sha256").update(`advisor-budget\0${task}`).digest("hex");
 }
 
 /**
@@ -18,10 +28,25 @@ export interface AdvisorTaskBudget {
  */
 export function createAdvisorTaskBudget(path?: string): AdvisorTaskBudget {
   return {
+    exhausted(task, limit, now) {
+      let db: Database | undefined;
+      try {
+        const file = path ?? join(getConfigDir(), "advisor-budget.sqlite");
+        const stat = lstatSync(file, { throwIfNoEntry: false });
+        if (!stat || !stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) return false;
+        db = new Database(file, { readonly: true });
+        db.exec("PRAGMA busy_timeout = 0");
+        const row = db.query<{ used: number }, [string, number]>("SELECT used FROM tasks WHERE task = ? AND expires > ?")
+          .get(budgetTaskKey(task), now);
+        return !!row && row.used >= limit;
+      } catch {
+        return false;
+      } finally { try { db?.close(); } catch { /* read-only probe */ } }
+    },
     reserve(task, limit, now) {
       let db: Database | undefined;
       try {
-        const key = new Bun.CryptoHasher("sha256").update(`advisor-budget\0${task}`).digest("hex");
+        const key = budgetTaskKey(task);
         const file = path ?? join(getConfigDir(), "advisor-budget.sqlite");
         const dir = dirname(file);
         assertNotRealHomeUnderTest(dir);

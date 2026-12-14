@@ -2,22 +2,17 @@
 
 Native steering follows [the shared WebSocket contract](../transports/streaming-health.md#experimental-native-mid-turn-steering); this surface's defaults remain unchanged.
 
-The configuration-only [plaintext V2 contract](../subagents.md#plaintext-v2-agent-messages)
-is scoped to canonical ChatGPT Responses forwarding; other source-area behavior described here is unchanged. Cursor's localized native-shell names follow the [routing-commentary guard contract](cursor.md#cursor-native-exec).
+The configuration-only [plaintext V2 contract](../subagents.md#plaintext-v2-agent-messages) is scoped to canonical ChatGPT Responses forwarding; other source-area behavior described here is unchanged. Cursor's localized native-shell names follow the [routing-commentary guard contract](cursor.md#cursor-native-exec).
 
-Native Codex Spark-specific request exceptions are absent. General Lite and namespace repair
-remain shared [Responses compatibility](../transports/responses.md#responses-httpsse), including
-other providers whose models happen to share a name fragment.
+Native Codex Spark-specific request exceptions are absent. General Lite and namespace repair remain shared [Responses compatibility](../transports/responses.md#responses-httpsse), including other providers whose models happen to share a name fragment.
+
+## Qwen sFNX Code Mode continuation
+
+For `qwen3.8-flash-sfnx-arena` in Code Mode, `src/adapters/openai-chat/qwen-code-mode.ts` adds a polling reminder to the latest outgoing `exec` result. A new user turn disqualifies earlier calls even when their results arrive late. A pending receipt or a trailing Desktop status supplies the session ID. The adapter joins text-only developer parts and skips the reminder if the latest status lacks a single running ID, conflicts with the receipt or the command has finished. Assistant XML stays text. See `tests/adapters/exec-tool-result-normalize.test.ts`.
 
 ## Chronological in-conversation instructions
 
-`src/adapters/openai-chat/messages.ts` keeps text-only timeline developer messages in their
-original slots unless the [LM Studio instruction policy](lm-studio-chat.md) applies. A later reminder does not rewrite the
-leading system prompt or move ahead of earlier turns; pending tool results still precede
-deferred reminders. This behavior previously covered only OpenCode Go and
-`deepseek-v4.1-flash`. The base system prompt, vision conversion, native OpenAI developer
-roles, and Claude trailing-notice option are unchanged; cache hits are not guaranteed.
-Tests: `tests/adapters/openai/openai-chat-system-order.test.ts` and `tests/adapters/openai/openai-chat-developer-position.test.ts`.
+`src/adapters/openai-chat/messages.ts` keeps text-only timeline developer messages in their original slots unless the [LM Studio instruction policy](lm-studio-chat.md) applies. A later reminder does not rewrite the leading system prompt or move ahead of earlier turns; pending tool results still precede deferred reminders. This behavior previously covered only OpenCode Go and `deepseek-v4.1-flash`. The base system prompt, vision conversion, native OpenAI developer roles, and Claude trailing-notice option are unchanged; cache hits are not guaranteed. Tests: `tests/adapters/openai/openai-chat-system-order.test.ts` and `tests/adapters/openai/openai-chat-developer-position.test.ts`.
 
 The role that slot carries is a separate decision, and the setting that makes it is tri-state.
 `foldDeveloperRoleToSystem` unset sends `system`, `true` sends `system`, and `false` sends
@@ -417,7 +412,7 @@ permit; tool-argument schemas do not rely on those scalar instances. Non-object 
 compositions, such as string constraints, remain untyped. An over-budget reference keeps the
 bare-`$ref` fallback.
 Unresolvable or cyclic references do the same, and unrelated OpenAI-compatible providers
-retain the caller's schema unchanged.
+retain the caller's schema unchanged. Schema-map keywords (`properties`, `patternProperties`, `$defs`, `definitions`, `dependentSchemas`, `dependencies`) keep caller-chosen member names verbatim and normalize each member as a schema, while `dependentRequired` passes through as data so keyword-named keys never trigger data-keyword copying or phantom object typing.
 
 > Decision record: [ADR-0064](../decisions/ADR-0064-chat-structured-output-compatibility.md)
 > Decision record: [ADR-0355](../decisions/ADR-0355-chat-structured-output-compatibility.md)
@@ -588,3 +583,9 @@ DeepSeek Artifact compatibility: `src/adapters/openai-chat/tool-schema.ts` omits
 Claude Chat gateway tool schemas: `src/adapters/openai-chat/tool-schema.ts` flattens root `oneOf`/`anyOf`/`allOf` for upstream model ids whose final slash-separated segment starts with `claude-` (case-insensitive); `_wireModelOverride` takes precedence over the request model id. Other models on the same gateway retain their existing behavior.
 The Claude-only pass preserves nested schemas and literal data after shared Chat normalization. It merges branch properties, retains root required fields and promotes branch required fields only for `allOf`. This is lossy: branch constraints disappear and later definitions of the same property win; tool execution must validate arguments. Local root-branch ref chains use own-property JSON Pointer lookup with a per-schema shared 64-reference budget; unresolved/cyclic/external/over-budget refs or referenced compositions preserve the original root composition for upstream validation. Inline nested composition edges are scanned iteratively with a per-schema 256-entry budget and cycle guard; unread properties/refs or exhausted inspection preserve the original root, while constraint-only nesting still flattens. Property schemas/literals are not scanned. Nested refs stay intact. Existing Zen/Azure sanitization retains priority.
 `tests/providers/claude-chat-gateway-tool-schema.test.ts` covers root composition, required fields, wire overrides, non-Claude exclusion, nested/literal preservation and caller-schema immutability.
+
+## OpenAI reasoning sampling strip and Google OpenAI-compat thought signatures
+
+`src/adapters/openai-chat/reasoning-sampling.ts` strips `temperature` and `top_p` on both translated (`src/adapters/openai-chat.ts`) and native passthrough (`src/adapters/openai-chat/passthrough.ts`) Chat requests to OpenAI reasoning models (`o1+`, `gpt-5+`, `gpt-6+`, excluding `-chat` variants) on destinations where OpenAI's rule runs (`api.openai.com`, Azure OpenAI, and GitHub Copilot) whenever reasoning is active (any effort other than `none`, or omitted effort on models without a `none` level). Effort `none`, non-reasoning models, and third-party relays/OpenRouter keep their caller parameters. `detectRefusedSamplingFields` also recognizes both `"Unsupported parameter"` and OpenAI's `"does not support ... Only the default"` 400 wording while ignoring out-of-range value errors, expanding to drop both fields on OpenAI reasoning models. Coverage: `tests/adapters/openai/openai-reasoning-sampling.test.ts`.
+
+`src/adapters/openai-chat/google-thought-signature.ts` extracts `extra_content.google.thought_signature` onto `tool_call_start.providerMetadata.google.thoughtSignature` (streaming and buffered) and replays it on outbound `assistant.tool_calls[].extra_content` strictly for Google OpenAI-compatible hosts (`generativelanguage.googleapis.com` and `aiplatform.googleapis.com`), never leaking opaque Google signatures to non-Google Chat vendors. Coverage: `tests/adapters/openai/openai-chat-google-thought-signature.test.ts`.

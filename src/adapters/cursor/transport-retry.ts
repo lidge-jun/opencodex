@@ -5,6 +5,7 @@ import type { AttemptRecoveryKind } from "../../usage/log";
 import { SendBudgetExhaustedError, providerErrorDestinationLabel, abortError, retryBackoffDelayMs, sleepWithAbort } from "../../lib/upstream-retry";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { isCursorRootEnvelopeError, safeCursorErrorMessage } from "./cursor-errors";
+import { HeldCursorRunGoneError } from "./held-run";
 
 // Compat: historical name for the shared abortable sleep, kept for external callers.
 export { sleepWithAbort as abortAwareSleep } from "../../lib/upstream-retry";
@@ -42,6 +43,8 @@ export interface CursorTurnExecutionOptions {
  * never replay a turn the Cursor server might already have accepted.
  */
 export function isRetryableCursorError(err: unknown): boolean {
+  // A held run whose stream was gone before any tool result was written: replaying is safe (#8986).
+  if (err instanceof HeldCursorRunGoneError) return true;
   // Local envelope failures are deterministic: the same request produces the same rejection.
   // Checked before the text heuristics below, which would otherwise have to infer this from
   // wording.

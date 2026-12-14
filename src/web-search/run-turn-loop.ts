@@ -1,3 +1,5 @@
+import { currentTurnReplayState, turnReplayRefusal } from "../lib/turn-replay-gate";
+import { replayRefusalEvent, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../lib/upstream-retry";
 // LOCAL PATCH (runturn-websearch): web-search sidecar loop for runTurn adapters.
 //
 // Upstream's runWithWebSearch (loop.ts) only drives the buildRequest/fetch/
@@ -208,6 +210,12 @@ export async function* runTurnWebSearchLoop(
   deps: RunTurnWebSearchDeps,
 ): AsyncGenerator<AdapterEvent> {
   const { parsed, plan, abortSignal } = deps;
+  // Every later iteration, empty-completion retry and forced answer is another send of the turn:
+  // a sealed turn gets the fixed no-retry refusal instead (src/lib/turn-replay-gate.ts, #7148).
+  const turnReplay = currentTurnReplayState();
+  const dispatch = (iterParsed: OcxParsedRequest): AsyncIterable<AdapterEvent> => turnReplayRefusal(turnReplay) === undefined
+    ? deps.dispatch(iterParsed)
+    : (async function* () { yield replayRefusalEvent(UPSTREAM_RESET_REPLAY_REFUSED_CODE, true); })();
   const messages: OcxMessage[] = [...parsed.context.messages];
   const allTools = [...(parsed.context.tools ?? []), buildWebSearchTool()];
   const failedQueries = new Set<string>();
@@ -434,7 +442,7 @@ export async function* runTurnWebSearchLoop(
           firstEvents: source,
           continuation: () => {
             ordinaryEmptyRetries++;
-            return deps.dispatch(currentParsed);
+            return dispatch(currentParsed);
           },
         });
       }
@@ -521,7 +529,7 @@ export async function* runTurnWebSearchLoop(
               console.warn("[web-search-runturn] empty forced answer — retrying once without tools");
               yield { type: "heartbeat" };
               if (abortSignal?.aborted) { yield abortEvent(); return; }
-              source = deps.dispatch({
+              source = dispatch({
                 ...parsed,
                 options: { ...parsed.options, toolChoice: "none" as const },
                 context: {
@@ -576,7 +584,7 @@ export async function* runTurnWebSearchLoop(
         },
       };
       currentParsed = iterParsed;
-      source = deps.dispatch(iterParsed);
+      source = dispatch(iterParsed);
     }
 
     // Repeated over-budget calls terminate instead of leaving an unfinished stream.

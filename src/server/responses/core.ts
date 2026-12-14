@@ -24,6 +24,8 @@ import { captureHostedAdvisorSpendScope } from "./hosted-advisor-spend";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
 import { isUnattendedAgyAcpHttpTurn } from "../../adapters/agy-acp/policy";
 import { withSendAdmissionScope } from "./send-admission";
+import { runInTurnReplayScope } from "../../lib/turn-replay-gate";
+import { turnReplayStateOf } from "../../lib/request-execution-budget";
 /**
  * Route one `/v1/responses` request through the adapter pipeline: recovery loop, passthrough
  * wire, image/web-search bridges, and the terminal-guard continuation.
@@ -44,7 +46,10 @@ export async function handleResponses(
   function cancel() { accountLoad.cancelled = true; release(); }
   abortSignal.addEventListener("abort", cancel, { once: true });
   try {
-    const response = await runWithCompactionRecovery(req, config, logCtx, {
+    // Once at ingress, spend observer included: a combo child inherits the parent's holder.
+    const sendBudget = options.sendBudget ?? createInferenceSendBudget(req, logCtx, hostedAdvisorSpendScope?.ceilings);
+    // Every send, recovery and Combo hop of this logical request answers to one replay seal.
+    const response = await runInTurnReplayScope(turnReplayStateOf(sendBudget), () => runWithCompactionRecovery(req, config, logCtx, {
       ...options, abortSignal,
       plaintextV2Decision: options.plaintextV2Decision ?? isPlaintextV2AgentMessagesEnabled(config),
       advisorAdmissionPolicy: options.advisorAdmissionPolicy ?? captureAdmissionPolicy(config, options.admission, options.admissionScope),
@@ -62,10 +67,9 @@ export async function handleResponses(
       translatorBudget,
       accountLoad,
       hostedAdvisorSpendScope,
-      // Once at ingress, spend observer included: a combo child inherits the parent's holder.
-      sendBudget: options.sendBudget ?? createInferenceSendBudget(req, logCtx, hostedAdvisorSpendScope?.ceilings),
+      sendBudget,
     }, (req, config, logCtx, options) => withSendAdmissionScope(
-      () => handleResponsesInner(req, config, logCtx, options, requestDispatchers)));
+      () => handleResponsesInner(req, config, logCtx, options, requestDispatchers))));
     const finalResponse = ownsBudget ? finalizeOwnedTranslatorBudget(response, translatorBudget, abortSignal) : response;
     if (!accountLoad.lease) { release(); return finalResponse; }
     return finalizeAccountLease(finalResponse, release);

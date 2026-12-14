@@ -592,6 +592,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   skills?: OcxSkillsConfig;
   /** Opt-in process-local aggregate request metrics on the authenticated management plane. */
   metricsExport?: { enabled?: boolean };
+  /** Opt-in operator CLI for OpenAI Batch jobs (`ocx batch`); off unless `enabled` is true. */
+  openaiBatch?: { enabled?: boolean };
   telemetry?: OcxTelemetryConfig;
   /**
    * Opt-in recovery of a managed service proxy that stays alive but stops answering /healthz:
@@ -689,6 +691,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * the generated native tier on the next catalog write.
    */
   ultraFastTier?: boolean;
+  /** Optional subset of roster-confirmed accounts for Ultra Fast Pool requests. */
+  ultraFastAccountIds?: string[];
   /**
    * Stop new identity-matched main-account requests at configured window usage (#5694).
    *
@@ -697,7 +701,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * who wants Reserve has to turn the setting off rather than delete the key.
    */
   codexMainAccountHardLock?: boolean;
-  /** Per-window percentages: short defaults to 90, long to 98; integers 80..100, short <= long. */
+  /** Per-window percentages: both default to 98; integers 80..100, short <= long. Either window blocks on its own. */
   codexMainAccountHardLockThresholds?: { short?: number; long?: number };
   /**
    * Extended hard-lock settings: while the lock blocks and no Codex account can serve a
@@ -1780,6 +1784,13 @@ export interface OcxAdvisorConfig {
    * "xai/grok-..."), or an account-qualified native model ("<namespace>/gpt-6-astra").
    */
   model?: string;
+  /**
+   * Secondary Advisor model, in the same format as `model`. Consulted only when `model` names
+   * the routed worker model; when absent (or also the worker), a same-model request skips the
+   * Advisor. Matching uses router-resolved destinations (including aliases), with literal matching
+   * only when resolution is unavailable; combo and policy selectors stay eligible.
+   */
+  fallbackModel?: string;
   /** Reasoning effort for the advisor call. Validated against the canonical effort ladder. */
   effort?: "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
   /**
@@ -1815,6 +1826,8 @@ export interface OcxAdvisorConfig {
  * explicit account selection. Only automatic rotation skips it.
  */
 export interface OcxCodexPoolConfig {
+  /** Prefer accounts not at their included usage limit before spending credits. Defaults off. */
+  creditsLast?: boolean;
   /** Start idle Codex windows when the pool is initialized. */
   startIdleWindows?: boolean;
   /** Enable process-local affinity for caller-owned credentials; defaults off. */

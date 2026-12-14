@@ -9,7 +9,11 @@ Las entradas de OpenAI usan dos rutas de credenciales: la sesión nativa de Code
 
 `gpt-daybreak-blue-latest` depende del acceso de cada cuenta. opencodex comprueba la lista de modelos de Codex de cada cuenta ChatGPT autenticada antes de anunciarlo o enrutarlo. En modo Pool, la fila sin calificador existe solo si alguna cuenta Pool apta informa de ese identificador. En modo Direct, sigue la cuenta principal del catálogo local, y cada solicitud también comprueba la credencial reenviada del cliente, o la principal almacenada si se sustituyó un bearer de admisión de OpenCodex. Una fila `<selector>/gpt-daybreak-blue-latest` solo existe si la cuenta asignada a ese selector lo informa. Pool excluye las cuentas sin acceso. Si no se puede confirmar ninguna lista, la fila restringida rechaza la selección, en vez de gastar un prompt en un HTTP 400 del proveedor.
 
+Cuando el catálogo se reconstruye después de cambiar el inicio de sesión de una cuenta Pool o el inicio de sesión almacenado en modo Direct, opencodex ignora una lista en caché de modelos restringidos por cuenta si puede confirmar que el inicio de sesión almacenado difiere. El selector puede seguir mostrando una fila anterior hasta que se actualice el catálogo; ejecuta `ocx sync` para reconstruirlo. Si no se puede leer el inicio de sesión actual, la lista en caché puede seguir incluyéndose hasta que caduque. Ver un modelo en el selector no demuestra que tu inicio de sesión actual pueda usarlo; las comprobaciones de acceso en el momento de la solicitud no cambian.
+
 `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` y `gpt-6-astra` son deliberadamente **no** filtrados de esa manera: se enumeran en cada instalación, diga lo que diga la lista de derechos. opencodex pregunta aguas arriba bajo una versión de cliente lo suficientemente nueva como para devolverlos, pero no puede hacer que aparezca una respuesta: una cuenta no confirmada, una búsqueda que agota el tiempo o un fragmento que aún no se ha puesto al día haría desaparecer el modelo del selector sin explicación. Enumerarlos significa que se envía la solicitud y en su lugar se ve el estado ascendente real. Una cuenta que no tiene uno de estos modelos obtendrá un rechazo ascendente en el momento de la solicitud en lugar de una fila ausente, y en una cuenta múltiple Pool la solicitud ya no se dirige primero a la cuenta que posee el modelo. `disabledModels` es la palanca para ocultar cualquiera de ellos.
+
+Un modelo nativo que aparece en la lista de descubrimiento más reciente, pero no en la lista del cliente instalado, conserva los programas de acceso de esa fila de descubrimiento en su fila base del selector. Desktop puede tratar la fila como un modelo nativo normal cuando `cyber` es una lista de cadenas que incluye `standard`. Los valores que no son listas de cadenas se descartan. Un valor explícito de la lista del cliente instalado, incluida una concesión vacía explícita, prevalece. Una fila calificada por cuenta no hereda esta concesión de descubrimiento y usa únicamente la lista de la cuenta que selecciona esa fila.
 
 Una entrada separada y explícita `customModels` puede mostrar la misma selección como `openai/gpt-daybreak-blue-latest` a través del proveedor de reenvío de inicio de sesión canónico Codex:
 
@@ -25,7 +29,7 @@ Una entrada separada y explícita `customModels` puede mostrar la misma selecci�
 }
 ```
 
-Solo ese proveedor exacto, el punto final y la identificación del modelo reciben la instantánea de capacidad de Sol fijada: una ventana predeterminada de 272.000 tokens con compactación automática a los 244.800 (829.800 si la ventana se amplía a 922.000), los niveles de razonamiento nativos y los metadatos de la herramienta nativa Codex. OpenCodex comprueba si la cuenta tiene acceso a `gpt-daybreak-blue-latest`. En modo automático elige el modelo más reciente de esa cuenta compatible con `daybreak_blue`. Si fijas un modelo en los ajustes del proveedor OpenAI (Codex login), solo se usa ese modelo. Si ninguna cuenta elegible lo ofrece con acceso a Blue, la solicitud se rechaza antes del envío. En el registro, `wireModel` identifica el modelo enviado y `servedModel` recoge el modelo que indica la respuesta cuando puede registrarse. El nombre en el selector no acredita el acceso a Daybreak. La fila `openai-apikey/daybreak-blue-latest` API facturada por separado es una ruta diferente y sus límites de 1.050.000 / 922.000 nunca se copian en la fila de inicio de sesión Codex.
+Solo ese proveedor exacto, el punto final y la identificación del modelo reciben la instantánea de capacidad de Sol fijada: una ventana predeterminada de 272.000 tokens con compactación automática a los 244.800 (784.800 si la ventana se amplía a 872.000), los niveles de razonamiento nativos y los metadatos de la herramienta nativa Codex. OpenCodex comprueba si la cuenta tiene acceso a `gpt-daybreak-blue-latest`. En modo automático elige el modelo más reciente de esa cuenta compatible con `daybreak_blue`. Si fijas un modelo en los ajustes del proveedor OpenAI (Codex login), solo se usa ese modelo. Si ninguna cuenta elegible lo ofrece con acceso a Blue, la solicitud se rechaza antes del envío. En el registro, `wireModel` identifica el modelo enviado y `servedModel` recoge el modelo que indica la respuesta cuando puede registrarse. El nombre en el selector no acredita el acceso a Daybreak. La fila `openai-apikey/daybreak-blue-latest` API facturada por separado es una ruta diferente y sus límites de 1.050.000 / 922.000 nunca se copian en la fila de inicio de sesión Codex.
 
 En la API pública de Responses, OpenAI documenta `gpt-6-sol` con `access_programs.cyber` en `daybreak_blue`. Se requiere una organización autorizada y una clave de un proyecto distinto del predeterminado en el que un propietario de la organización haya habilitado ese acceso. [Guía de Daybreak de OpenAI](https://developers.openai.com/api/docs/guides/daybreak)
 
@@ -43,7 +47,7 @@ Seleccione la ruta de credenciales representada por el identificador de selector
 gpt-5.6-sol                         # bare Codex-login route via Pool or Direct
 <selector>/gpt-5.6-sol              # stored Codex account mapped by that selector
 openai-apikey/gpt-5.6-sol           # API key
-openai/gpt-daybreak-blue-latest     # explicit Codex-forward custom row (272,000 by default, up to 922,000)
+openai/gpt-daybreak-blue-latest     # explicit Codex-forward custom row (272,000 by default, up to 872,000)
 <selector>/gpt-daybreak-blue-latest # account-qualified native id, only when that account reports it
 openai-apikey/daybreak-blue-latest  # separate API-key route (1,050,000 / 922,000)
 ```
@@ -127,9 +131,9 @@ El conjunto de reserva nativo incluye `gpt-5.5` y GPT-5.6 Sol / Terra / Luna. Pa
 
 | Ruta | Identificadores de selección y metadatos de catálogo |
 | --- | --- |
-| Inicio de sesión de Codex (filas por cuenta desactivadas) | Identificadores nativos sin prefijo como `gpt-5.6-sol`, `gpt-5.6-terra` y `gpt-5.6-luna`; `codexAccountMode` selecciona Pool o Direct. Las filas GPT-5.6 tienen una ventana predeterminada de 272.000 tokens, ampliable a 922.000. `gpt-6.1-terra` tiene 500,000 de forma predeterminada y 872,000 en contexto largo. |
+| Inicio de sesión de Codex (filas por cuenta desactivadas) | Identificadores nativos sin prefijo como `gpt-5.6-sol`, `gpt-5.6-terra` y `gpt-5.6-luna`; `codexAccountMode` selecciona Pool o Direct. Las filas GPT-5.6 tienen una ventana predeterminada de 272.000 tokens, ampliable a 872.000. `gpt-6.1-terra` tiene 500,000 de forma predeterminada y 872,000 en contexto largo. |
 | Codex inicio de sesión (filas calificadas por cuenta habilitadas con selectores elegibles) | Una fila `<selector>/<native-openai-model>` por selector elegible y modelo nativo compatible; cada fila usa solo su cuenta asignada, y las filas nativas desnudas están ocultas para el selector. Se conservan los metadatos nativos y las ventanas de contexto. |
-| Codex inicio de sesión (explícita fila de Daybreak forward) | `openai/gpt-daybreak-blue-latest` solo cuando la fila exacta `customModels` está configurada en el proveedor canónico `openai`. Comprueba el acceso a Daybreak, envía el modelo compatible con Blue seleccionado y utiliza la instantánea de capacidad Sol fijada (ventana predeterminada de 272.000 con compactación a los 244.800, o ventana ampliada a 922.000 con compactación a los 829.800). |
+| Codex inicio de sesión (explícita fila de Daybreak forward) | `openai/gpt-daybreak-blue-latest` solo cuando la fila exacta `customModels` está configurada en el proveedor canónico `openai`. Comprueba el acceso a Daybreak, envía el modelo compatible con Blue seleccionado y utiliza la instantánea de capacidad Sol fijada (ventana predeterminada de 272.000 con compactación a los 244.800, o ventana ampliada a 872.000 con compactación a los 784.800). |
 | OpenAI (clave API) | Los modelos con espacio de nombres incluyen `gpt-5.5`, `gpt-5.6`, Sol/Terra/Luna, los identificadores virtuales `*-pro` y los alias Daybreak (1.050.000 de contexto y 922.000 de entrada máxima). `openai-apikey/gpt-6.1-terra` añade 1,050,000 de contexto y 128,000 de salida máxima. |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` (922.000) |
 | OpenRouter | `openrouter/openai/gpt-6.1-terra` (1,050,000) |
@@ -189,7 +193,26 @@ Pero el catálogo de modelos y el identificador de nivel de solicitud en entorno
 
 ### Seleccionar Flex en Codex
 
-Para un proveedor y modelo enrutados cuya compatibilidad con `service_tier: "flex"` esté
+En la API oficial de OpenAI (Responses con una clave de API), elige tu modelo habitual y
+selecciona **Flex** en su menú de velocidad. No necesitas otro proveedor ni otra clave de API.
+Mantén el modo Fast global de OpenCodex en **Auto** (`fastMode` sin configurar): `true`
+envía `priority` y `false` elimina `service_tier`, aunque el selector siga ofreciendo Flex.
+El menú anuncia Flex solo para los modelos exactos de la
+[tabla de precios Flex de OpenAI](https://developers.openai.com/api/docs/pricing?latest-pricing=flex),
+como `gpt-6-sol`. GPT-6.2 Astra y Sol conservan sus opciones existentes. Standard sigue
+siendo el valor predeterminado. Batch es una API de trabajos asíncronos separada, no una
+velocidad interactiva.
+
+Si OpenAI devuelve **429 Resource Unavailable**, vuelve a intentarlo más tarde con Flex o
+elige Standard si te importa más la latencia que el precio. La ruta directa no cambia la
+velocidad ni rota claves de API por falta de capacidad compartida de Flex. Un reintento
+configurado con la misma clave conserva Flex. Las estimaciones de uso aplican los precios
+publicados de Flex cuando la respuesta oficial confirma ese nivel, salvo que tengan
+precedencia los precios de modelo definidos por el operador o los cargos por créditos del
+proveedor. Cuando se aplican los precios publicados de Flex, las escrituras de caché sin una
+duración de facturación distinguible quedan sin estimar.
+
+Para otros proveedores y modelos enrutados cuya compatibilidad con `service_tier: "flex"` esté
 verificada, declara Flex junto con la configuración existente de Fast. Combina estos campos
 con la entrada **existente** de `providers.nanogpt`; no reemplaces su URL ni sus credenciales:
 
@@ -245,6 +268,8 @@ La asignación se aplica a todos los modelos Fast-elegibles en ese proveedor. Ut
 
 Solo un cable `service-tier` elegible con una asignación explícita de `ultrafast → ultrafast` agrega esta opción a las filas enrutadas; el soporte Fast ordinario o un nombre similar a GPT es insuficiente. La eliminación de la asignación o la desactivación del soporte de nivel de servicio de ese modelo elimina la opción enrutada generada tanto del catálogo como de la caché en la siguiente sincronización exitosa. La declaración activa también controla la opción Ultra Fast cuando Codex carga su lista de modelos sobre HTTP.
 [Fast y Ultrafast para combos](/es/guides/combos/#fast-and-ultrafast-in-codex)
+
+Para solicitudes del Pool nativo de Codex, Ultra Fast usa solo cuentas cuya lista autenticada concede ese nivel para el modelo. Las cuentas con una ventana de uso agotada quedan excluidas, incluso si tienen créditos habilitados. `ultraFastAccountIds` puede restringir las cuentas permitidas (por ejemplo, `["work-account"]`); una lista vacía desactiva Ultra Fast para el Pool. OpenCodex vuelve a comprobar la lista permitida activa y la ventana de uso antes de enviar una solicitud. Si no hay ninguna cuenta elegible, la solicitud se rechaza antes de generar.
 
 Para filas enrutadas, `ultraFastTier` conserva los niveles Ultra Fast suministrados de forma independiente desde la misma fila persistente exacta; los niveles enrutados generados no se tratan como proporcionados por el operador. Para las filas nativas sin calificar `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra` y `gpt-6.2-sol` y sus clones vinculados a la cuenta de confianza, habilitar `ultraFastTier` también genera una opción Ultrafast que falta sin cambiar el nivel predeterminado nativo. Al deshabilitarlo, solo se retiran los metadatos de nivel nativo rastreados según se generan; se conservan los descriptores de nivel nativo suministrados o editados de forma independiente.
 

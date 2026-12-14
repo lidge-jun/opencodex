@@ -3,6 +3,23 @@
 `src/codex/catalog/effort.ts` projects each catalog onto the selected Codex runtime's supported
 efforts. This projection runs on each sync; its diagnostic is an observation, not a heartbeat.
 
+The CLI probe, retained sync and convergence pair each bundled catalog with its runtime version.
+Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate
+GPT-6.3 Astra. A nonempty observed ladder on those versions therefore accepts `persistent` for
+both sync and client compatibility checks. Accepting `persistent` in the supported set does not
+add `persistent` to arbitrary models; for older or unknown versions, a nonempty ladder that omits
+`persistent` makes a downloaded catalog using it incompatible, while an absent bundle or one
+listing no efforts keeps client compatibility `unverified`.
+
+Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the
+selected runtime supports it and the saved `persistent_turn_budget` and remaining reasoning levels
+match the shipped row with only `persistent` removed. The repair leaves the default effort and
+other metadata intact, and leaves routed, alias, budgetless, and customized rows unchanged.
+`tests/codex-integration/gpt63-configured-fallback-promotion.test.ts` and
+`tests/codex-integration/codex-convergence-account-selectors.test.ts` cover recovery after a
+runtime upgrade or lagging 0.177.1 bundle, repeated projection, and exclusion of routed and
+customized rows.
+
 `persistEffortClamp` in `src/codex/runtime.ts` compares the existing diagnostic's runtime path and
 version and the order-independent sets of removed efforts and affected models before writing.
 An unchanged observation preserves file bytes and its timestamp and returns false; a new nonempty

@@ -8,6 +8,7 @@ import {
   createClaudeInterceptLifecycle,
   type ClaudeInterceptLifecycle,
 } from "./claude-intercept-lifecycle";
+import { ensureClaudeRemoteProxy } from "../../claude/intercept/runtime";
 import {
   createClaudeRemoteTunnelSupervisor,
   getClaudeRemoteTunnelSupervisor,
@@ -247,10 +248,16 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
       const supervisorRemote = createClaudeRemoteTunnelSupervisor({ reapOrphansOnCreate: true });
       remoteTunnelSupervisor = supervisorRemote;
       setClaudeRemoteTunnelSupervisor(supervisorRemote);
-      void claudeIntercept.ensure().then(outcome => {
+      void claudeIntercept.ensure().then(async outcome => {
         if (outcome.ok && remoteTunnelSupervisor === supervisorRemote) {
-          const hosts = ctx.config.claudeCode?.remoteHosts ?? [];
-          if (hosts.length > 0) supervisorRemote.syncHosts(hosts, outcome.state.proxyPort);
+          if ((ctx.config.claudeCode?.remoteHosts ?? []).length > 0) {
+            const remoteProxyPort = await ensureClaudeRemoteProxy();
+            // Re-read after the await so a host removed meanwhile is not restarted.
+            const hosts = ctx.config.claudeCode?.remoteHosts ?? [];
+            if (remoteProxyPort !== null && remoteTunnelSupervisor === supervisorRemote) {
+              supervisorRemote.syncHosts(hosts, remoteProxyPort);
+            }
+          }
         }
       }).catch(() => { /* degraded optional integration */ });
       // Last, after every listener started: JEV advisory quota follows the live config while serving.

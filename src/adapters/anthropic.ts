@@ -1,3 +1,4 @@
+import { hasNoRetryDirective, replayRefusalProviderErrorVerdict, UPSTREAM_RESPONSE_REFUSED_CODE } from "../lib/upstream-retry";
 import { captureAnthropicRejectionPayloads, keepAnthropicReplayBlock } from "./anthropic-rejection-memo";
 import { anthropicDeclaredTools } from "./anthropic-tool-catalog";
 import { anthropicReplayContent, createAnthropicReplayCapture } from "./anthropic-replay";
@@ -1048,7 +1049,9 @@ function withAnthropicServerTools(tools: unknown[] | undefined, parsed: OcxParse
   const serverTools = declared.filter(t => !parsed.context.tools?.some(f => f.name === t.name));
   if (!serverTools.length) return tools;
   // The caller's breakpoints are dropped on this lane; applyPromptCaching places its own.
-  return [...(tools ?? []), ...serverTools.map(t => ({ ...t, cache_control: undefined }))];
+  // Deferral is dropped too: this lane sends every tool eagerly, and the last tool takes that
+  // breakpoint, which Anthropic rejects on a `defer_loading` tool (Claude Code's Advisor).
+  return [...(tools ?? []), ...serverTools.map(t => ({ ...t, cache_control: undefined, defer_loading: undefined }))];
 }
 
 export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetention?: "none" | "short" | "long"): ProviderAdapter {
@@ -1632,12 +1635,18 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                 break;
               }
               case "error": {
-                const err = data.error as { message?: unknown; type?: unknown; code?: unknown; status?: unknown } | undefined;
+                const err = (data.error ?? data.last_error) as { message?: unknown; type?: unknown; code?: unknown; status?: unknown } | undefined;
+                const { refusalCode, explicitVeto } = replayRefusalProviderErrorVerdict(data);
+                const veto = explicitVeto || hasNoRetryDirective(response) || refusalCode === UPSTREAM_RESPONSE_REFUSED_CODE;
                 yield { type: "error", message: typeof err?.message === "string" ? err.message : "Anthropic error",
                   ...(typeof err?.type === "string" ? { errorType: err.type } : {}),
                   ...(typeof err?.code === "string" ? { code: err.code } : {}),
                   ...(typeof err?.status === "number" && Number.isInteger(err.status) && err.status >= 400 && err.status <= 599
                     ? { status: err.status } : {}),
+                  ...(refusalCode === undefined ? {} : { code: refusalCode }),
+                  ...(veto ? { retryable: false } : {}),
+                  ...(veto || refusalCode !== undefined
+                    ? { usage: usageFromAnthropic(mergeAnthropicUsage(pendingUsage, data.usage)) } : {}),
                 };
                 return;
               }
@@ -1748,6 +1757,26 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
         retainTranslatedEventBatch(batch, budget);
         return batch;
       };
+      if (json.type === "error" || json.error != null || json.last_error != null) {
+        const { refusalCode, explicitVeto } = replayRefusalProviderErrorVerdict(json);
+        const veto = explicitVeto || hasNoRetryDirective(response) || refusalCode === UPSTREAM_RESPONSE_REFUSED_CODE;
+        // Any 2xx error envelope is still an error: falling through would find no `content` and
+        // report an empty success. Mirror the streaming `error` frame for both ordinary and
+        // veto/refusal envelopes.
+        const err = json.error ?? json.last_error;
+        const errRecord = isAnthropicRecord(err) ? err : undefined;
+        return finishWithEvents([{
+          type: "error",
+          message: typeof errRecord?.message === "string" ? errRecord.message : "Anthropic error",
+          ...(typeof errRecord?.type === "string" ? { errorType: errRecord.type } : {}),
+          ...(typeof errRecord?.code === "string" ? { code: errRecord.code } : {}),
+          ...(typeof errRecord?.status === "number" && Number.isInteger(errRecord.status)
+            && errRecord.status >= 400 && errRecord.status <= 599 ? { status: errRecord.status } : {}),
+          ...(refusalCode === undefined ? {} : { code: refusalCode }),
+          ...(veto ? { retryable: false } : {}),
+          ...(veto || refusalCode !== undefined ? { usage: usageFromAnthropic(json.usage) } : {}),
+        }]);
+      }
       const rawContent: unknown = json.content;
       // `content` is claimed model output inside a well-formed response, so it is governed by the
       // #1332 nested-shape rule (fail closed) rather than #1240's root-frame padding rule (skip).
