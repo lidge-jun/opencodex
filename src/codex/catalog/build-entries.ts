@@ -268,6 +268,13 @@ export function buildCatalogEntriesFromObservedState({
       const catalogSlug = `${selector}/${nativeSlug}`;
       if (nativeSlug === NATIVE_RESERVE_MODEL && disabledNativeAccountSlugs.has(catalogSlug)) continue;
       e.slug = catalogSlug;
+      // The first roster refresh may use this deep clone as the selector's retained row.
+      const reduction = e.opencodex_native_compaction;
+      if (reduction && typeof reduction === "object" && "slug" in reduction && reduction.slug === nativeSlug) {
+        reduction.slug = catalogSlug;
+      } else {
+        delete e.opencodex_native_compaction;
+      }
       e.display_name = accountBoundNativeDisplayName(selector, native);
       // Codex ignores this OpenCodex extension; preserve the native comp_hash unchanged.
       e.opencodex_catalog_kind = CODEX_ACCOUNT_BOUND_CATALOG_KIND;
