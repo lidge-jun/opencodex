@@ -65,6 +65,7 @@ import { ambiguousResendAllowanceFor, selfContainedChatBody } from "./responses/
 import {
   hasKeyPoolFailover,
   readQuotaResetAt,
+  reselectQueuedMistralKey,
   selectProactiveApiKeyTransport,
   rateLimitRetryDelayMs,
   rateLimitRetryPolicyFor,
@@ -518,6 +519,7 @@ export async function runNativeChatAttempt(
   };
 
   let responseOwnsDistributedKey = true;
+  const triedKeyPoolKeys = new Set<string>();
   const send = async (
     request: AdapterRequest,
     recovery?: "rate-limit-429" | "key-401" | "key-429" | UpstreamSendRecovery,
@@ -555,8 +557,12 @@ export async function runNativeChatAttempt(
                 if (outputDelivered) throw new Error("Provider key selection is unavailable during the native Chat turn");
                 if (!providerAffinityGenerationIsCurrent(config, route.providerName, activeProvider)) throw new Error("Provider affinity selection is no longer available");
                 if (attempt >= 3) throw new Error("Provider key selection changed repeatedly before native Chat dispatch");
-                let current = resolveCurrentProviderApiKeyTransport(config, route.providerName, activeProvider);
-                if (!current && activeProvider.requestPacing?.enabled
+                const local = activeProvider._apiKeyAttempt?.requestLocal;
+                let current = local
+                  ? reselectQueuedMistralKey(config, route.providerName, activeProvider, triedKeyPoolKeys,
+                    typeof execution.chatBody.prompt_cache_key === "string" ? execution.chatBody.prompt_cache_key : undefined)
+                  : resolveCurrentProviderApiKeyTransport(config, route.providerName, activeProvider);
+                if (!local && !current && activeProvider.requestPacing?.enabled
                   && (activeProvider.requestPacing.keys || activeProvider.requestPacing.keySelection === "round-robin")) {
                   const fresh = resolveCurrentProviderApiKeyTransport(config, route.providerName, { ...activeProvider, _apiKeyAttempt: undefined });
                   if (fresh) current = selectProactiveApiKeyTransport(config, route.providerName, fresh) ?? fresh;
@@ -665,7 +671,6 @@ export async function runNativeChatAttempt(
     const retryPolicy = rateLimitRetryPolicyFor(activeProvider);
     let retries = 0;
     let autoPauseMoves = 0;
-    const triedKeyPoolKeys = new Set<string>();
     for (;;) {
       let priorResponse = response;
       for (; wasAccountAutoPaused(response) && !isAutomaticReplayBlocked(response) && config.providers[route.providerName]?.apiKey && autoPauseMoves < 3 && transientSendAvailable(); autoPauseMoves++) {

@@ -153,7 +153,7 @@ export async function prepareAdapterExchange(
     | "sameTargetParsed"
     | "sameTargetToken"
     | "transportToken"
-    | "oauthDispatch"
+    | "oauthDispatch" | "triedKeyPoolKeys"
     | "recoverAutoPausedSelection"
     | "imageTierBias"
     | "oauth401ReplayAttempted"
@@ -930,7 +930,7 @@ export async function prepareAdapterExchange(
       });
     };
    // Keep recovery kinds in sync with the native Responses `passthroughRecovery:` loop above.
-   const triedKeyPoolKeys = new Set<string>();
+   const { triedKeyPoolKeys } = transportState;
    recovery: for (;;) {
       await observeResponsesRecoveryResponse(upstreamResponse, upstream.signal);
       await rejectAnthropicPerMessageEffort(parsed, upstreamResponse, upstream.signal);

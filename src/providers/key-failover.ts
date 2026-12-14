@@ -1147,6 +1147,23 @@ function selectNextRequestLocalKeyTransport(
   return null;
 }
 
+/** A queued scope hop may lose its key to another request's cooldown. Recheck its
+ * revision and destination, keeping the same exclusions without recording a send. */
+export function reselectQueuedMistralKey(
+  config: OcxConfig,
+  providerName: string,
+  routedProvider: OcxProviderTransport,
+  excludedKeys: ReadonlySet<string>,
+  promptCacheKey?: string,
+): OcxProviderTransport | null {
+  const attempt = routedProvider._apiKeyAttempt;
+  if (!attempt?.requestLocal || !attempt.entryId || !isKeyInCooldown(providerName, attempt.entryId)
+    || turnReplayRefusal() !== undefined) return null;
+  return selectNextRequestLocalKeyTransport(config, providerName, routedProvider, {
+    excludedKeys, promptCacheKey, requireCanonicalMistral: true, allowCoolingAttempt: true,
+  });
+}
+
 /** After a scope hop, keep walking eligible siblings even when the failure changes to 401/429.
  * The saved selection can already be excluded and must never replace the request-local walk. */
 function resolveRotatedOrRequestLocalTransport(

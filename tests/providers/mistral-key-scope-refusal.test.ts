@@ -11,6 +11,8 @@ import {
   rotateProviderTransportOnMistralKeyScope,
 } from "../../src/providers/key-failover";
 import { providerApiKeySelectionIsCurrent, resolveCurrentProviderApiKeyTransport } from "../../src/providers/api-key-selection";
+import { setKeyCooldown } from "../../src/providers/api-key-cooldowns";
+import { providerRequestPacingStatus, resetProviderRequestPacingForTest, waitForProviderRequestSlot } from "../../src/providers/request-pacing";
 import {
   formatMistralKeyScopeRefusalMessage,
   isMistralKeyScopeRefusal,
@@ -53,6 +55,7 @@ afterEach(() => {
   clearKeyCooldowns("custom-mistral");
   clearKeyCooldowns("other-provider");
   forgetApiKeyRotationCursor("mistral");
+  resetProviderRequestPacingForTest();
   releaseSpendHome?.();
   releaseSpendHome = undefined;
   if (originalHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -492,6 +495,63 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
         expect(getKeyCooldownUntil("mistral", "std-b")).toBeNull();
       } else expect(getKeyCooldownUntil("mistral", "std-b")).not.toBeNull();
       expect(getKeyCooldownUntil("mistral", "std-c")).toBeNull();
+    });
+
+    test.each(["cool", "distributed", "exhaust", "reselect", "cancel"] as const)(
+      `${lane}: queued scope hop after 403 and 401 respects exclusions on %s`, async mode => {
+      releaseSpendHome = acquireOwnedSpendHome();
+      const pool = ["scoped", "rejected", "queued", "last"].slice(0, mode === "exhaust" ? 3 : 4)
+        .map(id => ({ id, key: `synthetic-${lane}-${mode}-${id}` }));
+      const [a, b, c, d] = pool;
+      const provider: OcxProviderConfig = {
+        ...MISTRAL_PROVIDER, apiKey: a!.key, apiKeyPool: pool, apiKeySelectionRevision: "initial", cacheAffinity: "off",
+        requestPacing: { enabled: true, keys: { maxConcurrentRequests: 1 },
+          ...(mode === "distributed" ? { keySelection: "round-robin" as const } : {}) },
+      };
+      const config = { port: 0, defaultProvider: "mistral", providers: { mistral: provider } } as OcxConfig;
+      saveConfig(config);
+      const seen: string[] = [];
+      globalThis.fetch = (async (_input, init) => {
+        const auth = new Headers(init?.headers).get("authorization");
+        const id = pool.find(entry => auth === `Bearer ${entry.key}`)?.id;
+        seen.push(id ?? "unknown");
+        if (seen.length === 1) return new Response(VIBE_SCOPE_JSON, { status: 403 });
+        if (seen.length === 2) return Response.json({ message: "Unauthorized" }, { status: 401 });
+        return chatOk();
+      }) as typeof fetch;
+      const lease = await waitForProviderRequestSlot("mistral", { ...provider, apiKey: c!.key });
+      const controller = new AbortController();
+      const request = new Request(`http://localhost/v1/${lane === "chat" ? "chat/completions" : "responses"}`, {
+        method: "POST", signal: controller.signal, headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "mistral/zai-glm-5-4", stream: false,
+          ...(lane === "chat" ? { messages: [{ role: "user", content: "hi" }] } : { input: "hi" }) }),
+      });
+      const pending = (lane === "chat" ? handleChatCompletions : handleResponses)(request, config, {} as never);
+      const pacing = () => providerRequestPacingStatus("mistral", provider);
+      try {
+        const deadline = Date.now() + 5000;
+        while (!pacing().queued && Date.now() < deadline) await Bun.sleep(5);
+        expect(pacing().keys?.find(row => row.id === c!.id)?.queued).toBe(1);
+        expect(seen).toEqual([a!.id, b!.id]);
+        if (mode === "cancel") controller.abort();
+        else if (mode === "reselect") {
+          config.providers.mistral = { ...provider, apiKey: d!.key, apiKeySelectionRevision: "manual" };
+          saveConfig(config);
+        } else setKeyCooldown("mistral", c!.id, Date.now() + 60_000);
+        lease.release();
+        const response = await pending;
+        const replaced = mode === "cool" || mode === "distributed";
+        expect(seen).toEqual(replaced ? [a!.id, b!.id, d!.id] : [a!.id, b!.id]);
+        expect(response.ok).toBe(replaced);
+        expect(pacing().keys?.find(row => row.id === "last")?.starts ?? 0).toBe(replaced ? 1 : 0);
+        expect(pacing().inFlight).toBe(0);
+        expect(loadConfig().providers.mistral!.apiKey).toBe(mode === "reselect" ? d!.key : a!.key);
+        expect(getKeyCooldownUntil("mistral", a!.id)).toBeNull();
+      } finally {
+        controller.abort();
+        lease.release();
+        await pending.catch(() => {});
+      }
     });
 
     test(`${lane}: empty-id pool entry fails closed without looping and returns 403 scope hint`, async () => {
