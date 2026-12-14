@@ -4,6 +4,7 @@ import {
   parseContextOverflowTokens, REPORTED_LIMIT_SAFETY, shrinkCompactionInputForOverflow,
 } from "../../src/responses/compaction-overflow-shrink";
 import { applyReasoningRetention, isLocallyRetainedReasoningItem } from "../../src/responses/reasoning-retention";
+import { anthropicProgressItems } from "../../src/responses/anthropic-progress";
 
 const user = (text: string) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
 const developer = (text: string) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
@@ -278,6 +279,17 @@ describe("same-route compaction input shrink", () => {
     const result = shrinkCompactionInputForOverflow([image, older, user("more"), final, user("latest"), { type: "compaction_trigger" }], 0.5);
     expect(JSON.stringify(result.input)).not.toContain("Earlier answer");
     expect(JSON.stringify(result.input)).toContain("Total 42.");
+  });
+
+  test("an Anthropic progress mirror is weightless like the reasoning it copies", () => {
+    // parseRequest skips the visible copy that follows its signed carrier, so removing the pair
+    // may leave the upstream request unchanged.
+    const [carrier, mirror] = anthropicProgressItems("PROGRESS-NOTE " + randomish(6_000), "sig-progress");
+    const input = [user("goal"), carrier, mirror, user("latest"), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.3);
+    expect(result.changed).toBe(false);
+    expect(result.input).toEqual(input);
+    expect(result.beforeChars).toBe(size([input[0], input[3], input[4]]));
   });
 });
 

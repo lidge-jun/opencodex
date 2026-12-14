@@ -12,9 +12,10 @@
  *    calls, so a call never loses its output and signed reasoning never loses the tool use it
  *    precedes (Anthropic replay rejects a `tool_use` whose thinking block is gone).
  *
- * Reasoning items and assistant messages without text never count toward the budget and never
- * leave on their own. Whether a route sends them depends on local retention, the parser and each
- * adapter's replay policy, so they leave only with the round they belong to. A changed input
+ * Reasoning items, assistant messages without text and Anthropic progress mirrors (the visible
+ * copy of the reasoning item before it, which the parser skips) never count toward the budget and
+ * never leave on their own. Whether a route sends them depends on local retention, the parser and
+ * each adapter's replay policy, so they leave only with the round they belong to. A changed input
  * therefore always removes or shortens content the provider receives.
  *
  * Routed compaction replaces images that precede the latest non-empty final answer with a note
@@ -30,6 +31,7 @@
  * differs from what the provider receives. Pure: no I/O, no configuration reads; the caller
  * decides eligibility.
  */
+import { anthropicProgressEnvelope, isAnthropicProgressMirror } from "./anthropic-progress";
 import { externalTaskInputOutput } from "./task-input";
 
 /** Tool results whose text may be trimmed. Client-owned shell/computer/patch outputs never reach here. */
@@ -317,7 +319,11 @@ export function shrinkCompactionInputForOverflow(
 ): CompactionOverflowShrink {
   const safeRatio = Number.isFinite(ratio) ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio)) : DEFAULT_SHRINK_RATIO;
   const localOnly = options.localOnly ?? (() => false);
-  const sizeOf = (item: unknown) => localOnly(item) || isWeightless(item) ? 0 : options.sentChars?.(item) ?? itemChars(item);
+  // The same adjacency test parseRequest uses to skip a progress mirror.
+  const mirrors = new Set<unknown>(input.filter((item, index) =>
+    index > 0 && isAnthropicProgressMirror(item, anthropicProgressEnvelope(input[index - 1]))));
+  const weightless = (item: unknown) => isWeightless(item) || mirrors.has(item);
+  const sizeOf = (item: unknown) => localOnly(item) || weightless(item) ? 0 : options.sentChars?.(item) ?? itemChars(item);
   const totalChars = (list: readonly unknown[]) => list.reduce<number>((sum, item) => sum + sizeOf(item), 0);
   const items = [...input];
   const beforeChars = totalChars(items);
@@ -350,7 +356,7 @@ export function shrinkCompactionInputForOverflow(
   for (const round of droppableRounds(items, localOnly)) {
     if (current <= targetChars) break;
     // Removing only weightless items may leave the upstream request unchanged on this route.
-    if (round.every(member => isWeightless(items[member]))) continue;
+    if (round.every(member => weightless(items[member]))) continue;
     // Removing the image-omission boundary would make the retry send earlier images again.
     if (round.includes(boundary)) continue;
     for (const member of round) {
