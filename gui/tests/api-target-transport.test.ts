@@ -6,6 +6,7 @@ import {
   targetFetch,
   TARGET_CHANGED_EVENT,
   TARGET_PREFLIGHT_LEGACY_EVENT,
+  usageSessionSnapshot,
 } from "../src/api";
 import { standaloneApiTargets, type ApiTargets } from "../src/api-targets";
 
@@ -168,9 +169,10 @@ test("a configured relay ignores a caller-supplied base", async () => {
 });
 
 test.each([
-  ["ordinary request", false, false],
-  ["verified target", true, false],
-  ["verified target downgraded during recovery", true, true],
+  ["ordinary request", false, null],
+  ["verified target", true, null],
+  ["verified target downgraded before the first 401", true, "before-401"],
+  ["verified target downgraded during recovery", true, "during-recovery"],
 ] as const)("401 recovery with the captured expected target: %s", async (_scenario, requireVerifiedTarget, downgrade) => {
   const { installApiAuthFetch, installApiSessionFromHtml, resetApiAuthFetchForTests } = await import("../src/api");
   const sessionHtml = (token: string) => [
@@ -189,12 +191,15 @@ test.each([
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     if (url.pathname.endsWith("/opencodex-session")) {
       minted += 1;
-      if (downgrade) configureApiTargets(relayTargets(HUB_A));
+      if (downgrade === "during-recovery") configureApiTargets(relayTargets(HUB_A));
       return new Response(sessionHtml("ocx_session_fresh"), { status: 200, headers: { "Content-Type": "text/html" } });
     }
     attempts.push({ expected: headers.get("x-opencodex-expected-target"), key: headers.get("x-opencodex-api-key") });
     redirectModes.push(init?.redirect);
-    if (attempts.length === 1) return new Response("unauthorized", { status: 401 });
+    if (attempts.length === 1) {
+      if (downgrade === "before-401") configureApiTargets(relayTargets(HUB_A));
+      return new Response("unauthorized", { status: 401 });
+    }
     return Response.json({ ok: true });
   }) as typeof fetch;
   Object.defineProperty(win, "fetch", { configurable: true, writable: true, value: raw });
@@ -205,6 +210,8 @@ test.each([
     installApiAuthFetch();
     Object.defineProperty(globalThis, "fetch", { configurable: true, value: win.fetch });
     expect(installApiSessionFromHtml("shared", sessionHtml("ocx_session_old"))).toBe(true);
+    const usageBefore = usageSessionSnapshot();
+    expect(usageBefore.blocked).toBe(false);
     const capture = captureApiTarget("shared");
     const response = await targetFetch(capture, "/api/machine/hub-relay/api/providers?name=p",
       { method: "PATCH", body: "{}" }, { requireVerifiedTarget });
@@ -214,7 +221,9 @@ test.each([
     // The retry re-reads authentication but never re-derives the expected target.
     expect(attempts[0]).toEqual({ expected: HUB_A, key: "ocx_session_old" });
     if (!downgrade) expect(attempts[1]).toEqual({ expected: HUB_A, key: "ocx_session_fresh" });
-    expect(minted).toBe(1);
+    expect(minted).toBe(downgrade === "before-401" ? 0 : 1);
+    if (downgrade === "before-401") expect(usageSessionSnapshot()).toEqual(usageBefore);
+    expect(usageSessionSnapshot().blocked).toBe(false);
   } finally {
     resetApiAuthFetchForTests();
   }

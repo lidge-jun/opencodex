@@ -863,8 +863,11 @@ export function installApiAuthFetch(): void {
       if (await isProviderAccountAuth401(path, response, callerSignal)) return finish(response);
       if (callerSignal?.aborted) return response;
     }
+    // A retired target cannot recover this 401. Leave the current Usage session intact.
+    if (!canReplayTargetRequest(init)) return response;
     const recoverUsage = usageRequest && !callerSignal?.aborted;
     if (classified.plane === "shared" && state.generation === generation) denyUsageSession(usageGeneration);
+    // Usage invalidation synchronously notifies listeners that can change the target.
     if (runtimes.get(classified.plane) !== state || state.logoutBarrier || !canReplayTargetRequest(init)) return response;
     const refreshed = state.session.token;
     if (refreshed && (refreshed !== token || state.generation !== generation)) {
