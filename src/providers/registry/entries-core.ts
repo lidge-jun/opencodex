@@ -946,6 +946,9 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       // Zen Go discovers only the gateway id, so carry DeepSeek's official 1M V4.1
       // window here or Codex falls back to its conservative 128k routed-model default.
       "deepseek-v4.1-flash": 1_048_576,
+      // OpenCode Go live /v1/models advertises deepseek-v4-pro with a 1,000,000-token context
+      // window (limit.context = 1000000, verified 2026-12-14, #9588).
+      "deepseek-v4-pro": 1_000_000,
       // The DeepSeek vision preview id is metadata-only here: the Go roster is
       // discovered live, so it applies the moment the gateway serves the id.
       [DEEPSEEK_VISION_PREVIEW_MODEL]: 1_048_576,
@@ -987,6 +990,9 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       // stale-vision-classification-migration.ts; correcting the registry alone
       // would fix new installs and leave existing ones stripping images.
       "deepseek-v4.1-flash": ["text", "image"],
+      // OpenCode Go live /v1/models and models.dev declare deepseek-v4-pro text-only
+      // (modalities.input = ["text"], verified 2026-12-14, #9588).
+      "deepseek-v4-pro": ["text"],
       // Muse Spark Contributor is natively multimodal on Zen Go: it accepts input_image
       // parts over /responses (probed 2026-08-26). Without this declaration the catalog
       // advertises it text-only and the Codex app blocks image attachments client-side with
@@ -1012,6 +1018,9 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       ...Object.fromEntries(OPENCODE_GO_THINKING_TOGGLE_MODELS.map(id => [id, THINKING_TOGGLE_EFFORTS])),
       ...Object.fromEntries(OPENCODE_GO_THINKING_BUDGET_MODELS.map(id => [id, THINKING_BUDGET_EFFORTS])),
       ...Object.fromEntries(DEEPSEEK_GATEWAY_THINKING_MODELS.map(id => [id, deepseekThinkingEffortsFor(id)])),
+      // OpenCode Go /v1/models (capabilities.reasoning.effort) and models.dev advertise
+      // high/max only for deepseek-v4-pro (verified 2026-12-14, #9588).
+      "deepseek-v4-pro": ["high", "max"],
     },
     modelDefaultReasoningEfforts: { "grok-4.6": "high", "grok-4.7": "high", "kimi-k3": "max" },
     // glm-5.2 uses identity labels now that `max` is a native Codex level (no alias map);
@@ -1028,6 +1037,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       "glm-5.1": true,
       "glm-5": true,
       ...Object.fromEntries(DEEPSEEK_GATEWAY_THINKING_MODELS.map(id => [id, true])),
+      "deepseek-v4-pro": true,
     },
     thinkingToggleModels: OPENCODE_GO_THINKING_TOGGLE_MODELS,
     /*
@@ -1048,6 +1058,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       // gateway 2026-09-19 (see the modelInputModalities note above). Its sibling
       // deepseek-v4-flash stays listed — that route rejects image_url upstream.
       "deepseek-v4-flash",
+      "deepseek-v4-pro",
       "mimo-v2-pro", "mimo-v2.5-pro",
       // V2.6 is multimodal first-party, but image forwarding on this gateway is unprobed:
       // the sidecar describes images until a route probe proves native input.
@@ -1060,7 +1071,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     noPenaltyModels: ["kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed"],
     autoToolChoiceOnlyModels: ["kimi-k2.7-code", "kimi-k2.7-code-highspeed"],
     // Issue #78: DeepSeek V4 thinking mode requires reasoning_content replay on tool-call turns.
-    preserveReasoningContentModels: ["glm-5.3", "glm-5.3-flash", "glm-5.2", "kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", ...DEEPSEEK_GATEWAY_THINKING_MODELS],
+    preserveReasoningContentModels: ["glm-5.3", "glm-5.3-flash", "glm-5.2", "kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", ...DEEPSEEK_GATEWAY_THINKING_MODELS, "deepseek-v4-pro"],
     /*
      * Issues #1338 / #1415: this gateway answers a `response_format` of type
      * `json_schema` with HTTP 400 `This response_format type is unavailable now`
@@ -1070,7 +1081,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
      * The reported rejection is type-specific, so this narrower list downgrades the
      * request to `json_object` instead of claiming the whole field is unavailable.
      */
-    noJsonSchemaModels: [...DEEPSEEK_GATEWAY_THINKING_MODELS],
+    noJsonSchemaModels: [...DEEPSEEK_GATEWAY_THINKING_MODELS, "deepseek-v4-pro"],
   },
   {
     id: "neuralwatt",

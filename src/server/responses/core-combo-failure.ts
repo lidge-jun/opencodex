@@ -307,7 +307,7 @@ export function comboAccountExhaustionCanAdvance(
  * account from one that is only rate-limited. The returned response replays the same body.
  */
 export async function readQuotaRefusal(response: Response, signal?: AbortSignal): Promise<{
-  response: Response; at: number | undefined; quotaExhausted: boolean;
+  response: Response; at: number | undefined; quotaExhausted: boolean; text: string;
 }> {
   const peeked = await readQuotaResetAt(response, { signal });
   carryReplayRefusal(response, peeked.response);
@@ -317,6 +317,7 @@ export async function readQuotaRefusal(response: Response, signal?: AbortSignal)
     response: peeked.response,
     at: peeked.at,
     quotaExhausted: isConfirmedComboExhaustion(response.status, refusal.message ?? refusal.safeText, refusal.code, refusal.type),
+    text: peeked.text,
   };
 }
 

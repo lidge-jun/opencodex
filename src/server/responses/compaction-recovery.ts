@@ -32,6 +32,7 @@ import { failedTerminalReplayVerdict, preflightComboStreamResponse } from "./com
 import { conversationCarriesUploadedFiles } from "./account-change-state";
 import { selfContainedResponsesBody } from "./reset-replay";
 import { decideCompactionRecovery, readCompactionRecoveryConfig } from "./compaction-recovery-policy";
+import { runWithPreTurnCompaction429Fallback } from "./compaction-preturn-fallback";
 import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 
 type Options = HandleResponsesOptions & { translatorBudget: TranslatorBudget };
@@ -125,6 +126,11 @@ async function bufferedJson(response: Response, signal: AbortSignal): Promise<{ 
 export async function runWithCompactionRecovery(
   req: Request, config: OcxConfig, logCtx: RequestLogContext, options: Options, dispatch: Dispatch,
 ): Promise<Response> {
+  return runWithPreTurnCompaction429Fallback(req, config, logCtx, options, runConfiguredCompactionRecovery(dispatch));
+}
+
+function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
+  return async (req, config, logCtx, options) => {
   const recovery = readCompactionRecoveryConfig(config.compactionRecovery);
   const kind = options.compactionRecoveryKind ?? "compaction-v2";
   if (!recovery || options.compactionRecoveryAttempted || options.comboAttempt || (options.inboundWire && options.inboundWire !== "responses")
@@ -186,6 +192,9 @@ export async function runWithCompactionRecovery(
   };
   try {
     let response = await dispatch(req, config, logCtx, firstOptions);
+    if (firstOptions.compactionRoutingOverride && !options.compactionRoutingOverride) {
+      options.compactionRoutingOverride = firstOptions.compactionRoutingOverride;
+    }
     const keep = (value: Response) => { gate.commit(); return value; };
     if (!snapshot || !sourceRoute || signal.aborted || req.signal.aborted) return keep(response);
     // A veto already stops recovery. A buffered HTTP success can still need a client-facing failure status.
@@ -412,6 +421,7 @@ export async function runWithCompactionRecovery(
     recoveryPermit?.release();
     snapshot = undefined;
   }
+  };
 }
 
 function projectBufferedFallbackFailure(httpStatus: number, errors: Record<string, unknown>[], summaryFailure?: ReturnType<typeof bufferedCompactionFailure>): Response {

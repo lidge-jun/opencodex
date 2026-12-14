@@ -421,8 +421,8 @@ Providers can expose a built-in shorthand, such as `agy` for `google-antigravity
 | `modelReasoningEffortMap?` | `Record<string, Record<string, string>>` | Per-model wire aliases for reasoning labels. Map a label to `"__omit__"` to drop the reasoning field from the upstream request entirely. |
 | `reasoningWireFormat?` | `"gateway-object"` | For OpenAI-compatible gateways that accept `reasoning: { enabled, effort }` instead of `reasoning_effort`. For custom Responses destinations, this also explicitly permits the OCX `reasoning.enabled` extension; other Responses destinations strip that internal field. Model thinking capability alone does not opt into this wire format. The ClinePass preset sets this automatically. A provider save that keeps the destination keeps it; see [What a provider save keeps](#what-a-provider-save-keeps). `PATCH` accepts `"gateway-object"` or `null` to clear it. |
 | `noReasoningModels?` | `string[]` | Models that reject reasoning/thinking parameters. |
-| `noTemperatureModels?` | `string[]` | Models that reject caller-specified `temperature`. |
-| `noTopPModels?` | `string[]` | Models that reject caller-specified `top_p`. |
+| `noTemperatureModels?` | `string[]` | Models that reject caller-specified `temperature`. On official OpenAI, Azure OpenAI, and GitHub Copilot Chat destinations, opencodex also automatically omits `temperature` and `top_p` for OpenAI reasoning models (`o1+`, `gpt-5+`, `gpt-6+`, excluding `-chat` variants) whenever reasoning is active, while preserving sampling for explicit `reasoning_effort: "none"`, omitted effort on `none`-capable models, and third-party gateways. |
+| `noTopPModels?` | `string[]` | Models that reject caller-specified `top_p`. See `noTemperatureModels` for automatic OpenAI reasoning-model sampling omission on first-party OpenAI, Azure OpenAI, and Copilot Chat routes. |
 | `noStopModels?` | `string[]` | Models that reject caller-specified `stop`. The `openai-chat` adapter, the Chat passthrough and the Responses passthrough omit the field for those ids. The built-in `xai` preset lists its reasoning models (`grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20-multi-agent-0309`, `grok-4.20-0309-reasoning`, `grok-build-0.1`), which xAI documents as rejecting it; `grok-4.20-0309-non-reasoning`, `grok-composer-2.5-fast` keep caller `stop`. |
 | `noPenaltyModels?` | `string[]` | Models that reject presence/frequency penalties. The built-in `xai` preset lists its reasoning models (`grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20-multi-agent-0309`, `grok-4.20-0309-reasoning`, `grok-build-0.1`), which xAI documents as rejecting them; non-reasoning ids keep caller penalties. |
 | `noStructuredOutputModels?` | `string[]` | Exact model IDs whose `openai-chat` endpoint rejects `response_format`. Only an exact requested-model match omits the field; structured-output translation stays enabled for every other `openai-chat` model. |
@@ -1499,7 +1499,8 @@ Experimental: with `OPENCODEX_CURSOR_HELD_RUN=1` in the proxy's environment, a G
 run stays open while the client runs a requested tool, and the tool result is sent back on that same
 run. Without it, the next request opens a new run that the model can read as a new user turn. The
 held run is used only when the next request answers every pending tool call of the same account,
-conversation and model with text; anything else, an HTTP/1.1 transport, a run idle for 10 minutes, or a
+conversation and model with text. Changing the endpoint, execution permissions, MCP configuration or
+client tool catalog starts a fresh run with the current settings. An unmatched result, an HTTP/1.1 transport, a run idle for 10 minutes, or a
 run closed because more than 24 are held (oldest first) falls back to replaying the history. The switch is off by default.
 
 Cursor Router's optimization ladder is exposed as separate Codex ids because the picker cannot render
@@ -1815,14 +1816,7 @@ configuration alone.
 
 ## OpenCode Go reasoning efforts
 
-Go catalog rows preserve their configured reasoning efforts exactly, including during
-catalog sync. OpenCodex does not append synthetic `max` or `ultra` choices to these rows.
-Use `modelReasoningEfforts` and `modelDefaultReasoningEfforts` for each model's accepted
-upstream values. Key these per-provider maps by upstream model ID, not the routed
-`opencode-go/<model-id>` catalog slug. For example, a configured `["high", "max"]` list
-remains exactly those two choices; a configured `["high", "xhigh"]` list does not gain `max`.
-See the [OpenCode Go model list](https://opencode.ai/docs/go/#models) for the current roster.
-A configured subset can exclude the lower tiers. Other providers retain their existing behavior.
+Go catalog rows preserve their configured reasoning efforts exactly, including during catalog sync. OpenCodex does not append synthetic `max` or `ultra` choices to these rows. Use `modelReasoningEfforts` and `modelDefaultReasoningEfforts` for each model's accepted upstream values. Key these per-provider maps by upstream model ID, not the routed `opencode-go/<model-id>` catalog slug. For example, a configured `["high", "max"]` list remains exactly those two choices; a configured `["high", "xhigh"]` list does not gain `max`. See the [OpenCode Go model list](https://opencode.ai/docs/go/#models) for the current roster. A configured subset can exclude the lower tiers. Other providers retain their existing behavior. For `deepseek-v4-pro` on `opencode-go`, OpenCodex advertises Go's `["high", "max"]` ladder and maps `low`, `medium`, and `xhigh` requests to `high` (`max` stays `max`); the model is natively text-only (`["text"]`) and relies on the vision sidecar for image attachments when the sidecar is enabled.
 
 For a native-first picker, include native ids in `modelPickerOrder` followed by the
 routed ids. This orders the complete picker while preserving OpenCodex's separate natural-priority

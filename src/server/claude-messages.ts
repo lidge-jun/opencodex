@@ -53,7 +53,8 @@ import { linkAdvisorPlanConfig } from "./responses/advisor-plan-slot";
 import { claudeCodeForIngress } from "../claude/intercept/model-bindings";
 import { classifyInterceptClient } from "../claude/intercept/client-class";
 import { analyzeClaudeCompatibility, isClaudeCompatibilityMode } from "../claude/compatibility";
-import { carriesMessageThread, messageThreadUnsupportedResponse } from "../claude/message-threads";
+import { carriesMessageThread, MESSAGE_THREAD_UNSUPPORTED_ERROR_CODE, messageThreadUnsupportedResponse } from "../claude/message-threads";
+import { normalizeNativeAnthropicBaseUrl, upstreamRelayUrl } from "../claude/intercept/upstream-relay-url";
 import {
   applyReplayRefusalClientHeaders,
   applyTerminalRefusalClientHeaders,
@@ -248,8 +249,8 @@ async function readAnthropicBody(req: Request, budget: TranslatorBudget, maxByte
 
 const PASSTHROUGH_STRIP_HEADERS = new Set([
   "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailer",
-  "proxy-authenticate", "proxy-authorization", "host", "content-length",
-  "accept-encoding", "x-opencodex-api-key", "origin", SUBSCRIPTION_PRIORITY_HEADER,
+  "proxy-authenticate", "proxy-authorization", "proxy-connection", "host", "content-length",
+  "content-encoding", "accept-encoding", "x-opencodex-api-key", "origin", SUBSCRIPTION_PRIORITY_HEADER,
 ]);
 
 function singleCredentialToken(name: "authorization" | "x-api-key", value: string | null): string | null {
@@ -306,7 +307,7 @@ function shouldForwardNativeHeader(name: string, value: string, config: OcxConfi
 }
 
 function nativeAnthropicBaseUrl(config: OcxConfig): string {
-  return (config.claudeCode?.anthropicBaseUrl ?? "https://api.anthropic.com").replace(/\/$/, "");
+  return normalizeNativeAnthropicBaseUrl(config.claudeCode?.anthropicBaseUrl ?? "https://api.anthropic.com");
 }
 
 function callerSubscriptionObservationKey(config: OcxConfig, headers: Headers): string | undefined {
@@ -386,6 +387,14 @@ async function anthropicNativePassthrough(
 
   const base = nativeAnthropicBaseUrl(config);
   const search = new URL(req.url).search;
+  let targetUrl: string;
+  try {
+    targetUrl = upstreamRelayUrl(base, `https://api.anthropic.com${pathname}${search}`).href;
+  } catch {
+    // Malformed base URLs fall through to fetchWithHeaderDeadline so the guarded fetch path
+    // owns the 502 connection-error response and finalizes the request log identically.
+    targetUrl = `${base}${pathname}${search}`;
+  }
   // Native passthrough bypasses the anthropic adapter, so the generous image pipeline
   // (devlog/260714_image_normalization_pipeline/040) must run here: tier-normalize then
   // guard the already-Anthropic-wire messages before serialization. Applies to
@@ -404,7 +413,7 @@ async function anthropicNativePassthrough(
 
   const reserveKey = callerSubscriptionObservationKey(config, headers);
   const result = await fetchWithHeaderDeadline(
-    `${base}${pathname}${search}`,
+    targetUrl,
     { method: "POST", headers, body: JSON.stringify(body) },
     // Local Anthropic-compatible endpoints (a self-hosted base URL) disable the header deadline
     // when the operator sets none, so a slow local prefill is not cut before the first header.
@@ -512,12 +521,21 @@ async function anthropicNativePassthrough(
   const throughput = isThroughputLimitText(originalMessage);
   const overflow = messagesRelayedOverflowPresentation(text, parsed);
   const type = typeof error.type === "string" ? error.type : undefined;
-  const out = Response.json(ownedAnthropicErrorPayload({
+  const upstreamDetails = isRec(error.details) ? error.details : undefined;
+  const threadUnsupported = !replayRefusal
+    && status >= 400 && status < 500
+    && carriesMessageThread(body)
+    && upstreamDetails?.error_code === MESSAGE_THREAD_UNSUPPORTED_ERROR_CODE;
+  const payload = ownedAnthropicErrorPayload({
     status, type: replayRefusal ? undefined : type, code,
     overflow: !replayRefusal && overflow, ...(throughput ? { condition: "rate_limited" as const } : {}),
     ...(replayRefusal ? { contract: "replay_refused" as const } : {}),
     evidence: { status: upstream.status, type, code, message: originalMessage },
-  }), {
+  });
+  if (threadUnsupported && isRec(payload.error)) {
+    payload.error = { ...payload.error, details: { error_code: MESSAGE_THREAD_UNSUPPORTED_ERROR_CODE } };
+  }
+  const out = Response.json(payload, {
     status,
     headers: { ...rateLimitHeaders, "Content-Type": "application/json", ...(retryAfter ? { "Retry-After": retryAfter } : {}) },
   });

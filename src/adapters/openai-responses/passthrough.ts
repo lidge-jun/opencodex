@@ -57,6 +57,7 @@ import { applyTierDecisionToResponsesBody, normalizeCanonicalForwardContinuation
 import { normalizeImageGenClientTools, preferConfiguredHostedTools } from "./image-gen";
 import { stripMuseSparkUnsupportedWebSearchFields, stripOpenAiOnlyWebSearchFields } from "./web-search";
 import { observeOutbound } from "../../usage/cache-diagnostic";
+import { configurationUpdateReasoningLog, extractLatestConfigurationUpdateEffort } from "../../server/responses/configuration-update-effort";
 
 import { normalizeMuseToolCatalog } from "./muse-tool-catalog";
 import { normalizeMuseToolChoice } from "./muse-tool-choice";
@@ -574,6 +575,14 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         && isOfficialOpenAiResponsesDestination(provider)) {
         tierLog.outcome.firstPartyOpenAiFlexModel = wireBody.model;
       }
+      const configUpdateEffort = isOpenAiOperatedResponsesDestination(provider)
+        ? extractLatestConfigurationUpdateEffort(wireBody)
+        : undefined;
+      const outboundPreviousResponseId = isPlainObject(wireBody)
+        && typeof wireBody.previous_response_id === "string"
+        && wireBody.previous_response_id.trim()
+        ? wireBody.previous_response_id.trim()
+        : undefined;
       const body = JSON.stringify(wireBody);
       const releaseBodyObservation = translatorBudget.observeExternallyCapped(
         "passthrough_serialization",
@@ -586,6 +595,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         body,
         hostedToolSubstitutions,
         ...(isPlainObject(wireBody) && typeof wireBody.model === "string" ? { outboundModelId: wireBody.model } : {}),
+        ...(outboundPreviousResponseId ? { outboundPreviousResponseId } : {}),
         ...(isPlainObject(wireBody) && isPlainObject(wireBody.access_programs)
           && wireBody.access_programs.cyber === "daybreak_blue" ? { outboundDaybreakBlue: true as const } : {}),
         releaseBodyObservation,
@@ -596,6 +606,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         ...(plaintextV2AgentMessageToolNames ? { plaintextV2AgentMessageToolNames } : {}),
         ...(plaintextV2AgentMessageAliasedToolNames ? { plaintextV2AgentMessageAliasedToolNames } : {}),
         ...(convertedMuseToolNameAliases ? { convertedMuseToolNameAliases } : {}),
+        ...(configUpdateEffort ? { reasoningLog: configurationUpdateReasoningLog(configUpdateEffort) } : {}),
         ...(tierLog ? { tierLog } : {}),
       };
     },

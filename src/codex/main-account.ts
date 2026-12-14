@@ -870,6 +870,11 @@ export function setMainAccountPlan(plan: string | null): void {
   if (plan === null) jwtPlanAttempted = false;
 }
 
+/** Plan already published in this process. Never reads the login file. */
+export function observedMainAccountPlan(): string | undefined {
+  return mainAccountPlan || undefined;
+}
+
 export function getMainAccountPlan(): string | undefined {
   if (mainAccountPlan) return mainAccountPlan;
   if (jwtPlanAttempted) return undefined;
