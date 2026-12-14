@@ -898,6 +898,8 @@ export function createAdapterContinuations(
       ? guardTerminalEventStream({
           parsed,
           firstEvents: retryEvents,
+          inboundWire,
+          bufferedBudget: parsed.stream ? undefined : translatorBudget,
           adapterName: transportState.activeAdapter.name,
           maxAutoContinuations: 1,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
