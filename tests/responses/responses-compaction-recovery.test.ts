@@ -1055,5 +1055,25 @@ describe("same-route compaction overflow shrink", () => {
     await (await handleResponses(request(bigBody()), shrinkSettings(false), { model: "", provider: "" })).text();
     expect(calls.map(call => call.model)).toEqual(["swe-2"]);
   });
+
+  test("a Codex pre-turn model-downshift compaction that overflows the smaller model is retried shrunk", async () => {
+    // Switching an existing long thread to a smaller-window model makes Codex compact on the new
+    // model before the turn. That compaction carries the whole history and can itself overflow.
+    const metadata = JSON.stringify({
+      request_kind: "compaction", thread_id: "thr_shrink_fixture", turn_id: "turn_shrink_fixture",
+      compaction: { trigger: "auto", reason: "model_downshift", implementation: "responses_compaction_v2", phase: "pre_turn", strategy: "memento" },
+    });
+    const downshift = new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json", session_id: "recovery-fixture", "x-codex-turn-metadata": metadata },
+      body: JSON.stringify(bigBody()),
+    });
+    const log: RequestLogContext = { model: "", provider: "" };
+    const json = await (await handleResponses(downshift, shrinkSettings(false), log)).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+    expect(log.provider).toBe("source");
+  });
 });
 
