@@ -1752,16 +1752,22 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       if (json.type === "error" || json.error != null || json.last_error != null) {
         const { refusalCode, explicitVeto } = replayRefusalProviderErrorVerdict(json);
         const veto = explicitVeto || hasNoRetryDirective(response) || refusalCode === UPSTREAM_RESPONSE_REFUSED_CODE;
-        if (veto || refusalCode !== undefined) {
-          const error = json.error ?? json.last_error;
-          const status = isAnthropicRecord(error) ? error.status : undefined;
-          return finishWithEvents([{
-            type: "error", message: "Anthropic error", usage: usageFromAnthropic(json.usage),
-            ...(refusalCode === undefined ? {} : { code: refusalCode }),
-            ...(veto ? { retryable: false } : {}),
-            ...(typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? { status } : {}),
-          }]);
-        }
+        // Any 2xx error envelope is still an error: falling through would find no `content` and
+        // report an empty success. Mirror the streaming `error` frame for both ordinary and
+        // veto/refusal envelopes.
+        const err = json.error ?? json.last_error;
+        const errRecord = isAnthropicRecord(err) ? err : undefined;
+        return finishWithEvents([{
+          type: "error",
+          message: typeof errRecord?.message === "string" ? errRecord.message : "Anthropic error",
+          ...(typeof errRecord?.type === "string" ? { errorType: errRecord.type } : {}),
+          ...(typeof errRecord?.code === "string" ? { code: errRecord.code } : {}),
+          ...(typeof errRecord?.status === "number" && Number.isInteger(errRecord.status)
+            && errRecord.status >= 400 && errRecord.status <= 599 ? { status: errRecord.status } : {}),
+          ...(refusalCode === undefined ? {} : { code: refusalCode }),
+          ...(veto ? { retryable: false } : {}),
+          ...(veto || refusalCode !== undefined ? { usage: usageFromAnthropic(json.usage) } : {}),
+        }]);
       }
       const rawContent: unknown = json.content;
       // `content` is claimed model output inside a well-formed response, so it is governed by the

@@ -203,7 +203,7 @@ import { codexAccountSelectionForTurn, registerTurn, trackStreamLifetime, unregi
 import type { AdmissionLease } from "../../lib/admission";
 import { redactSecretString } from "../../lib/redact";
 import { resolveConnectTimeoutMs } from "../../stall-timeout";
-import { bufferCompactResponse, readCompactResponseBytes } from "./compact-response-body";
+import { bufferCompactResponseWithBytes, readCompactResponseBytes } from "./compact-response-body";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import { isRateLimitOrQuotaFailureMessage } from "../../lib/errors";
 import { isProxyError } from "../../lib/client-error-body";
@@ -1597,10 +1597,15 @@ async function handleResponsesCompactInTurn(
     ].filter(Boolean);
     // An alternate's failure can still reach the model handoff or native 404 fallback.
     await hasUpstreamReplayRefusal(upstream, req.signal, { requireCompleteBody: true });
-    const buffered = await bufferCompactResponse(upstream, req.signal, config.stallTimeoutSec, isLocalUpstream(compactUrl));
-    const bufferedErrorText = buffered.ok
-      ? ""
-      : await buffered.clone().text().catch(() => "");
+    const bufferedResult = await bufferCompactResponseWithBytes(upstream, req.signal, config.stallTimeoutSec, isLocalUpstream(compactUrl));
+    const buffered = bufferedResult.response;
+    try {
+      const bufferedErrorText = buffered.ok
+        ? ""
+        : bufferedResult.bytes
+          ? new TextDecoder().decode(bufferedResult.bytes)
+          : await buffered.clone().text().catch(() => "");
+      if (!buffered.ok) bufferedResult.bytes = undefined;
     // The client-facing 429 of a synthesized replay refusal says nothing about this
     // account's quota. Pool accounting keeps reading it as the transport failure it is,
     // which is also what it recorded before the status was corrected for the client.
@@ -1635,7 +1640,10 @@ async function handleResponsesCompactInTurn(
     // request log; the routed branch gets the same through handleResponses. The
     // synthetic buffer errors are not upstream bodies and stay uninspected.
     if (buffered.ok) {
-      const compactText = await buffered.clone().text();
+      const compactText = bufferedResult.bytes
+        ? new TextDecoder().decode(bufferedResult.bytes)
+        : await buffered.clone().text();
+      bufferedResult.bytes = undefined;
       if (gatewayReplayParsed) {
         try {
           if (nativeCompactResponseSchema.safeParse(JSON.parse(compactText)).success) {
@@ -1688,6 +1696,9 @@ async function handleResponsesCompactInTurn(
       return carryReplayRefusalToClient(upstream, buffered);
     }
     if (preserveConfiguredRefusal) nativeNotFound = buffered;
+    } finally {
+      bufferedResult.bytes = undefined;
+    }
     } finally {
       releaseUpstreamHostAdmission(compactHostAdmissionLease);
       releaseCodexAuthContextProbeLease(authCtx);

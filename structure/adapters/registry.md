@@ -135,7 +135,12 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   already fit stay byte-identical; oversized ones are re-encoded with the shared image codec behind the normalizer's
   pre-decode guards (never its shared emitted-position store), the oldest are demoted until the total fits, and a valid
   image that still cannot fit becomes a text note. An image that needs fitting but cannot be decoded safely leaves the
-  request unchanged, so the existing cap error applies. Session keys keep using the raw request.
+  request unchanged, so the existing cap error applies. A prompt admits at most 100 image parts before parsing or codec
+  work, aggregate accounting is incremental, and one request shares a fixed codec-work budget across its delta and a
+  possible full replay. A retained session fits its delta first; full history is fitted only if resume actually falls
+  back to `session/new`. Pending full-replay fitting is cancelled when its continuation settles, including while it
+  waits for a shared codec slot. An in-flight codec attempt may finish, then fitting stops before another quality
+  or tier attempt. Session keys keep using the raw request.
   Inline user and tool-result images require ACP image capability and enforce per-image and aggregate
   encoded byte limits before sending `session/prompt`. System and client-tool instructions travel on
   `session/new` when the server advertises either `sessionCapabilities.systemPrompt` or
@@ -354,6 +359,7 @@ pre-terminal named pings, data-only pings and SSE comments remain heartbeats. It
 releases decoder reservations, attempts reader cancellation and unlocking on a best-effort basis,
 and closes any remaining tool-call budget entry. A never-settling cancellation can delay direct-parser
 cleanup. `src/web-search/progress-stream.ts` continues to reject post-terminal adapter events.
+Buffered Anthropic `parseResponse` also fails closed on any 2xx error envelope (`type: "error"`, `error`, or `last_error`) by emitting a terminal `error` event mirroring the streaming `error` frame rather than falling through to an empty `done`. In `src/adapters/zed.ts`, `zedEventStream` appends a synthetic provider terminal payload on `stream_ended`, `completed`, or `[DONE]` only when no provider-matched non-empty native terminal event was already forwarded, preserving native `length`, `content_filter`, and `MAX_TOKENS` finish reasons for last-wins delegate parsers; clean EOF closes cleanly when such a native terminal was already forwarded and fails closed otherwise.
 
 Chat helper admission in `src/server/responses/core.ts` follows the
 [deferred stored-main contract](../providers/openai-tiers.md): only a needed Direct OpenAI helper

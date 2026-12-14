@@ -88,6 +88,15 @@ Los turnos de Chat nativo y de Messages con clave de API usan la ruta traducida 
 - **`preflight`**: OpenCodex intenta además una consulta automática por tarea. Después de la primera señal de orientación —una llamada a herramienta del asistente o un resultado de herramienta posterior al último mensaje del usuario—, consulta al asesor antes del siguiente turno del modelo principal. No requiere que este llame a la herramienta. El disparador es una aproximación determinista, no una detección semántica de que el modelo esté atascado. Si la consulta falla, la tarea continúa y el fallo no se trata como una recomendación válida. El tipo de fallo determina cuándo se puede volver a consultar.
 - **`adaptive`**: añade consultas tras una reparación fallida al intento inicial de `preflight`. Debe observar una validación que termine con error, una edición de archivo posterior que tenga éxito y una nueva ejecución del **mismo comando en el mismo directorio de trabajo** que vuelva a fallar. Una validación exitosa borra el estado de fallo. Una comprobación iniciada antes de la edición no cuenta como reintento posterior. Los intentos iniciales y los de reparación tienen registros de deduplicación separados. Solo los clientes con identidad de conversación estable reciben consultas adaptativas automáticas.
 
+<a id="advisor-with-code-mode"></a>
+
+### Asesor con Code Mode
+
+Llama directamente a la herramienta Advisor, no mediante `exec` de Code Mode. Tras dos intentos
+de buscar Advisor dentro de Code Mode, el proxy deja de repetir el recordatorio de enrutamiento
+hasta el siguiente mensaje del usuario. Esto no retira la herramienta Advisor ni cambia el
+presupuesto de consultas.
+
 <a id="adaptive-budget-and-evidence"></a>
 
 ### Presupuesto y evidencia adaptativa

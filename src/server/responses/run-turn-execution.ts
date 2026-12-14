@@ -602,6 +602,7 @@ export async function executeResponsesRunTurn(
         const rotated = rotate(config, route.providerName, failed, {
           attemptedKey: failed.apiKey, attemptedSelection: failed._apiKeyAttempt,
           promptCacheKey: parsed.options.promptCacheKey,
+          ...(error.status === 429 ? { errorBody: error.message } : {}),
         });
         if (!rotated || failedKeys.size >= keyAttemptLimit || failedKeys.has(rotated.apiKey ?? "") || runTurnAbort.signal.aborted) {
           hop.permit?.release();
