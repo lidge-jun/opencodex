@@ -7,9 +7,11 @@ import {
   clearThreadAccountMap,
   pickLowestUsageCodexAccount,
   previewCodexAccountForRequest,
+  recordCodexUpstreamOutcome,
   resolveCodexAccountForThread,
+  resolveCodexAccountForThreadDetailed,
 } from "../../src/codex/routing";
-import { codexAccountBlockReason } from "../../src/codex/routing/selection";
+import { codexAccountBlockReason, pickAlternateCodexAccount } from "../../src/codex/routing/selection";
 import {
   codexAccountUsesCreditsAfterLimit,
   forgetCodexAccountCreditUse,
@@ -126,6 +128,235 @@ describe("codex credits after the usage limit", () => {
     expect(resolveCodexAccountForThread("default", config)).toBe("saver");
     expect(previewCodexAccountForRequest("default", config)).toBe("saver");
     expect(codexAccountBlockReason(config, "spender", Date.now())).toBe("credits_off");
+  });
+
+  test.each(["fill-first", "round-robin", "reset-first", "quota"] as const)(
+    "credits last crosses the billing boundary between turns under %s",
+    accountPoolStrategy => {
+      const now = Date.now() + 1_000;
+      const reset = now + DAY_MS;
+      const config = makeConfig({ accountPoolStrategy, codexPool: { creditsLast: true },
+        codexAccountPriorities: { spender: 2 }, creditCodexAccountIds: ACCOUNT_IDS });
+      recordWeekly("spender", 60, reset);
+      recordWeekly("saver", 99, reset);
+      expect(resolveCodexAccountForThread("billing", config, now)).toBe("spender");
+
+      recordWeekly("spender", 100, now + 60_000);
+      expect(previewCodexAccountForRequest("billing", config, now)).toBe("saver");
+      expect(resolveCodexAccountForThread("billing", config, now)).toBe("saver");
+      expect(previewCodexAccountForRequest(null, config, now)).toBe("saver");
+
+      recordWeekly("saver", 100, reset);
+      expect(previewCodexAccountForRequest("billing", config, now)).toBe("saver");
+      expect(resolveCodexAccountForThread("billing", config, now)).toBe("saver");
+      expect(previewCodexAccountForRequest(null, config, now)).toBe("spender");
+
+      const afterReset = now + 60_000;
+      expect(previewCodexAccountForRequest("billing", config, afterReset)).toBe("spender");
+      expect(resolveCodexAccountForThread("billing", config, afterReset)).toBe("spender");
+    },
+  );
+
+  test("credits last remains an ordering preference, not a spending grant or account entitlement", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ accountPoolStrategy: "fill-first", codexPool: { creditsLast: true },
+      codexAccountPriorities: { spender: 2 }, creditCodexAccountIds: ACCOUNT_IDS });
+    recordWeekly("spender", 100, now + DAY_MS);
+    recordWeekly("saver", 40, now + DAY_MS);
+    expect(previewCodexAccountForRequest(null, config, now)).toBe("saver");
+    expect(previewCodexAccountForRequest(null, config, now, undefined, {
+      deniedModelAccountIds: new Set(["saver"]),
+    })).toBe("spender");
+    expect(pickAlternateCodexAccount(config, "saver", now)).toBe("spender");
+    recordWeekly("saver", 100, now + DAY_MS);
+    expect(previewCodexAccountForRequest(null, { ...config, creditCodexAccountIds: [] }, now)).toBeNull();
+  });
+
+  test("credits last does not override a manual pin or break a conversation with account-owned files", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ accountPoolStrategy: "fill-first", codexPool: { creditsLast: true },
+      codexAccountPriorities: { spender: 2 }, creditCodexAccountIds: ACCOUNT_IDS });
+    recordWeekly("spender", 40, now + DAY_MS);
+    recordWeekly("saver", 20, now + DAY_MS);
+    expect(resolveCodexAccountForThread("with-files", config, now)).toBe("spender");
+    recordWeekly("spender", 100, now + DAY_MS);
+    const options = { retainAccountForUploadedFiles: true };
+    expect(previewCodexAccountForRequest("with-files", config, now, undefined, options)).toBe("spender");
+    expect(resolveCodexAccountForThreadDetailed("with-files", config, now, undefined, options)).toMatchObject({
+      status: "selected", accountId: "spender",
+    });
+    expect(previewCodexAccountForRequest(null, { ...config, activeCodexAccountPinned: "spender" }, now)).toBe("spender");
+  });
+
+  test("initial Daybreak selection prefers the newest eligible model before included usage", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ accountPoolStrategy: "fill-first", activeCodexAccountId: undefined,
+      codexPool: { creditsLast: true }, creditCodexAccountIds: ["spender"] });
+    const options = { daybreakAccountRanks: new Map([["spender", 0], ["saver", 1]]) };
+    recordWeekly("spender", 100, now + DAY_MS);
+    recordWeekly("saver", 20, now + DAY_MS);
+
+    expect(previewCodexAccountForRequest("initial-ranked", config, now, undefined, options)).toBe("spender");
+    expect(resolveCodexAccountForThreadDetailed("initial-ranked", config, now, undefined, options)).toMatchObject({
+      status: "selected", accountId: "spender",
+    });
+    const noConsent = { ...config, activeCodexAccountId: undefined, creditCodexAccountIds: [] };
+    expect(previewCodexAccountForRequest("initial-no-consent", noConsent, now, undefined, options)).toBe("saver");
+    expect(resolveCodexAccountForThreadDetailed("initial-no-consent", noConsent, now, undefined, options)).toMatchObject({
+      status: "selected", accountId: "saver",
+    });
+  });
+
+  test("credits last does not downgrade an automatic model selection between turns", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ codexPool: { creditsLast: true }, creditCodexAccountIds: ACCOUNT_IDS });
+    const options = { daybreakAccountRanks: new Map([["spender", 0], ["saver", 1]]) };
+    recordWeekly("spender", 40, now + DAY_MS);
+    recordWeekly("saver", 20, now + DAY_MS);
+    expect(resolveCodexAccountForThreadDetailed("ranked", config, now, undefined, options)).toMatchObject({
+      status: "selected", accountId: "spender",
+    });
+
+    recordWeekly("spender", 100, now + DAY_MS);
+    expect(previewCodexAccountForRequest(null, config, now, undefined, options)).toBe("spender");
+    expect(previewCodexAccountForRequest("ranked", config, now, undefined, options)).toBe("spender");
+    expect(resolveCodexAccountForThreadDetailed("ranked", config, now, undefined, options)).toMatchObject({
+      status: "selected", accountId: "spender",
+    });
+  });
+
+  test("a refused account cannot hide a healthy included-usage replacement in a lower tier", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ accountPoolStrategy: "fill-first", codexPool: { creditsLast: true },
+      codexAccountPriorities: { spender: 3, saver: 2, healthy: 1 }, creditCodexAccountIds: ACCOUNT_IDS });
+    config.codexAccounts!.push({ id: "healthy", email: "healthy@test", isMain: false, plan: "pro" });
+    saveTestCredential("healthy");
+    recordWeekly("spender", 40, now + DAY_MS);
+    recordWeekly("saver", 20, now + DAY_MS);
+    recordWeekly("healthy", 30, now + DAY_MS);
+    expect(resolveCodexAccountForThread("past-refusal", config, now)).toBe("spender");
+
+    recordWeekly("spender", 100, now + DAY_MS);
+    recordCodexUpstreamOutcome(config, "saver", 429, {
+      now: now - 2 * 60 * 60_000, retryAfter: "1", fixedAccount: true,
+    });
+    expect(pickAlternateCodexAccount(config, "spender", now)).toBe("saver");
+    expect(previewCodexAccountForRequest("past-refusal", config, now)).toBe("healthy");
+    expect(resolveCodexAccountForThread("past-refusal", config, now)).toBe("healthy");
+  });
+
+  test.each([0, 11 * 60_000])("a transient detour uses its included replacement after %i ms", elapsed => {
+    const now = Date.now() + 1_000;
+    const start = now - elapsed;
+    const config = makeConfig({ accountPoolStrategy: "fill-first", codexPool: { creditsLast: true },
+      codexAccountPriorities: { spender: 4, saver: 3, refused: 2, healthy: 1 }, creditCodexAccountIds: ["saver"] });
+    for (const id of ["refused", "healthy"]) {
+      config.codexAccounts!.push({ id, email: `${id}@test`, isMain: false, plan: "pro" });
+      saveTestCredential(id);
+      recordWeekly(id, 30, now + DAY_MS);
+    }
+    recordWeekly("spender", 10, now + DAY_MS);
+    recordWeekly("saver", 20, now + DAY_MS);
+    expect(resolveCodexAccountForThread("billing-detour", config, start)).toBe("spender");
+    for (let i = 0; i < 3; i++) recordCodexUpstreamOutcome(config, "spender", 503, { now: start });
+    expect(resolveCodexAccountForThreadDetailed("billing-detour", config, start)).toMatchObject({
+      status: "selected", accountId: "saver", affinity: { move: "detour", reason: "transient" },
+    });
+
+    recordWeekly("saver", 100, now + DAY_MS);
+    recordCodexUpstreamOutcome(config, "refused", 429, {
+      now: now - 2 * 60 * 60_000, retryAfter: "1", fixedAccount: true,
+    });
+    if (elapsed > 0) {
+      for (let i = 0; i < 3; i++) recordCodexUpstreamOutcome(config, "spender", 503, { now });
+    }
+    expect(previewCodexAccountForRequest("billing-detour", config, now)).toBe("healthy");
+    expect(resolveCodexAccountForThreadDetailed("billing-detour", config, now)).toMatchObject({
+      status: "selected", accountId: "healthy", affinity: elapsed > 0
+        ? { move: "rebound", reason: "transient_hold_expired" }
+        : { move: "detour", reason: "transient" },
+    });
+  });
+
+  test("expired model detours fall through to the ordinary binding when its account becomes eligible", () => {
+    const now = Date.now() - 11 * 60_000 + 1_000;
+    const late = now + 11 * 60_000;
+    const thread = "expired-model-detour";
+    const model = "fixture-model";
+    const config = makeConfig({ accountPoolStrategy: "fill-first", codexPool: { creditsLast: true },
+      codexAccountPriorities: { spender: 1, saver: 4, detour: 3, included: 2 }, creditCodexAccountIds: ["detour"] });
+    const ordinaryOnly = { ...config, codexAccounts: config.codexAccounts!.filter(account => account.id === "spender") };
+    recordWeekly("spender", 20, late + DAY_MS);
+    expect(resolveCodexAccountForThread(thread, ordinaryOnly, now, "shared")).toBe("spender");
+
+    for (const id of ["detour", "included"]) {
+      config.codexAccounts!.push({ id, email: `${id}@test`, isMain: false, plan: "pro" });
+      saveTestCredential(id);
+      recordWeekly(id, 30, late + DAY_MS);
+    }
+    recordWeekly("saver", 20, late + DAY_MS);
+    const narrow = { modelEligibleAccountIds: new Set(["saver", "detour", "included"]) };
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, "shared", narrow, model)).toMatchObject({
+      status: "selected", accountId: "saver",
+    });
+    for (let i = 0; i < 3; i++) recordCodexUpstreamOutcome(config, "saver", 503, { now });
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, "shared", narrow, model)).toMatchObject({
+      status: "selected", accountId: "detour", affinity: { move: "detour", reason: "transient" },
+    });
+
+    recordWeekly("detour", 100, late + DAY_MS);
+    for (let i = 0; i < 3; i++) recordCodexUpstreamOutcome(config, "saver", 503, { now: late });
+    const expanded = { modelEligibleAccountIds: new Set([...narrow.modelEligibleAccountIds, "spender"]) };
+    const preview = previewCodexAccountForRequest(thread, config, late, "shared", expanded, model);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, late, "shared", expanded, model)).toMatchObject({
+      status: "selected", accountId: "spender", affinity: { move: "reused", reason: "healthy" },
+    });
+    expect(preview).toBe("spender");
+  });
+
+  test("priority failback cannot use a billing-only move to abandon an uploaded file's account", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ accountPoolStrategy: "quota", codexPool: { creditsLast: true },
+      codexAccountPriorityFailback: true, autoSwitchThreshold: 90,
+      codexAccountPriorities: { spender: 2, saver: 1 }, creditCodexAccountIds: ACCOUNT_IDS });
+    const options = { retainAccountForUploadedFiles: true };
+    recordWeekly("spender", 20, now + DAY_MS);
+    recordWeekly("saver", 40, now + DAY_MS);
+    expect(resolveCodexAccountForThreadDetailed("file-failback", config, now, undefined, options)).toMatchObject({
+      status: "selected", accountId: "spender",
+    });
+
+    recordWeekly("spender", 100, now + DAY_MS);
+    expect(previewCodexAccountForRequest("file-failback", config, now + 1, undefined, options)).toBe("spender");
+    expect(resolveCodexAccountForThreadDetailed("file-failback", config, now + 1, undefined, options)).toMatchObject({
+      status: "selected", accountId: "spender", affinity: { move: "reused", reason: "healthy" },
+    });
+  });
+
+  test("a retry prefers included usage over a higher-priority credit account", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ accountPoolStrategy: "fill-first", codexPool: { creditsLast: true },
+      codexAccountPriorities: { spender: 2 }, creditCodexAccountIds: ACCOUNT_IDS });
+    config.codexAccounts!.push({ id: "refused", email: "refused@test", isMain: false, plan: "pro" });
+    saveTestCredential("refused");
+    recordWeekly("spender", 100, now + DAY_MS);
+    recordWeekly("saver", 99, now + DAY_MS);
+    expect(pickAlternateCodexAccount(config, "refused", now)).toBe("saver");
+    expect(pickAlternateCodexAccount({ ...config, codexPool: { creditsLast: false } }, "refused", now)).toBe("spender");
+    expect(pickAlternateCodexAccount(config, "refused", now, undefined, {
+      modelEligibleAccountIds: new Set(["spender"]),
+    })).toBe("spender");
+  });
+
+  test("quota steering does not move included usage to credits just to satisfy a threshold", () => {
+    const now = Date.now() + 1_000;
+    const config = makeConfig({ codexPool: { creditsLast: true }, autoSwitchThreshold: 90,
+      pool: { cacheAffinity: false }, codexAccountPriorities: { saver: 2 }, creditCodexAccountIds: ACCOUNT_IDS });
+    recordWeekly("spender", 99, now + DAY_MS);
+    recordWeekly("saver", 100, now + DAY_MS);
+    expect(previewCodexAccountForRequest(null, config, now)).toBe("spender");
+    expect(resolveCodexAccountForThread("at-threshold", config, now)).toBe("spender");
+    expect(resolveCodexAccountForThread("at-threshold", config, now + 1)).toBe("spender");
   });
 
   test("an account allowed to use credits keeps serving at 100%", () => {

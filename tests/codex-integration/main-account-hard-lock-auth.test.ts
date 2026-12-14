@@ -424,7 +424,7 @@ describe("main quota policy at native admission", () => {
     expect(headersForCodexAuthContext(new Headers(), context, cfg).get("authorization")).toBe(`Bearer ${bearer()}`);
   });
 
-  test("use-remaining admits selected main at 95 and still blocks materialization at 100", async () => {
+  test("use-remaining admits at 100 with credits-off guard independent", async () => {
     const cfg = accountZeroConfig();
     cfg.codexUseRemainingQuotaAccountIds = [MAIN];
     quota(95);
@@ -432,7 +432,7 @@ describe("main quota policy at native admission", () => {
     expect(context.kind).toBe("main-pool");
     expect(headersForCodexAuthContext(new Headers(), context, cfg).get("authorization")).toBe(`Bearer ${bearer()}`);
     quota(100);
-    expect(() => headersForCodexAuthContext(new Headers(), context, cfg)).toThrow(CodexMainAccountHardLockError);
+    expect(() => headersForCodexAuthContext(new Headers(), context, cfg)).toThrow(CodexMainAccountCreditsOffError);
     cfg.codexMainAccountHardLock = false;
     expect(() => headersForCodexAuthContext(new Headers(), context, cfg)).toThrow(CodexMainAccountCreditsOffError);
     expect(cfg.creditCodexAccountIds).toBeUndefined();
@@ -441,7 +441,7 @@ describe("main quota policy at native admission", () => {
   test("use-remaining admits caller-owned Direct main until preference is revoked", async () => {
     const cfg = accountZeroConfig();
     cfg.codexUseRemainingQuotaAccountIds = [MAIN];
-    observeMainQuotaCredential(bearer(), accountId); quota(95);
+    observeMainQuotaCredential(bearer(), accountId); quota(99);
     forbidPhysicalReads();
     await expect(resolveCodexAuthContext(caller(), cfg, "direct")).resolves.toMatchObject({ kind: "main" });
     cfg.codexUseRemainingQuotaAccountIds = [];
@@ -662,7 +662,7 @@ describe("main quota policy at native admission", () => {
     for (const model of ["gpt-5.6-sol", "fixture-native/gpt-5.6-sol"]) {
       const blocked = await post(model);
       expect(blocked.status).toBe(429);
-      expect(await blocked.text()).toContain("codexMainAccountHardLock");
+      expect(await blocked.text()).toContain("main-account protection in Settings");
     }
     expect(sends).toEqual([]);
     const keyed = await post("independent/fixture-model");
@@ -701,7 +701,7 @@ describe("main quota policy at native admission", () => {
 
     const blocked = await post("gpt-5.6-sol");
     expect(blocked.status).toBe(429);
-    expect(await blocked.text()).toContain("codexMainAccountHardLock");
+    expect(await blocked.text()).toContain("main-account protection in Settings");
     expect(sends).toEqual([]);
     const keyed = await post("openai-apikey/gpt-5.6-sol");
     expect(keyed.status).toBe(200);
@@ -727,11 +727,11 @@ describe("main quota policy at native admission", () => {
     const error = new CodexMainAccountHardLockError();
     expect(error).toBeInstanceOf(CodexAccountCooldownError);
     expect(shouldMarkAccountNeedsReauthForCodexAuthFailure(error)).toBe(false);
-    expect(cooldownErrorMessage(error)).toContain("codexMainAccountHardLock");
+    expect(cooldownErrorMessage(error)).toContain("main-account protection in Settings");
     expect(cooldownErrorMessage(error)).not.toContain("clear-cooldown");
     const response = mapCodexAuthContextErrorToResponse(error, { now: Date.now() });
     expect(response?.status).toBe(429);
-    expect(response?.headers.has("retry-after")).toBe(false);
+    expect(response?.headers.get("retry-after")).toBe("60");
     expect(await response?.text()).not.toContain(accountId);
     const now = Date.now();
     expect(cooldownErrorResponse(new CodexMainAccountHardLockError(now + 60_000), now).headers.get("retry-after"))

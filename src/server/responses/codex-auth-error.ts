@@ -2,6 +2,7 @@ import { CodexDaybreakSelectionError } from "../../codex/daybreak-model-choice";
 import { markProxyError, markProxyQuotaExhaustion } from "../../lib/client-error-body";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import { formatErrorResponse } from "../../bridge";
+import { formatClientRetryAfter } from "../../lib/client-retry-after";
 import {
   CodexAccountCooldownError, CodexMainAccountHardLockError, CodexMainAccountCreditsOffError, CodexPoolAccountCreditsOffError, CodexReserveUnavailableError, CodexRecoveryWithheldError,
   codexMainProfileDrainingResponse,
@@ -76,6 +77,19 @@ export function nativeMainRefreshFailureResponse(error: unknown): Response {
   return markProxyError(formatErrorResponse(401, "authentication_error", "No usable Codex main credential to serve this request"));
 }
 
+/**
+ * The recovery hold's overload verdict, stated rather than inferred. `formatErrorResponse` derives
+ * the code from message text, and this message names a masked account label: a label ending in
+ * "ntfs" reads as a local ACL failure and turned the overload into `upstream_server_error`, which
+ * Codex does not back off on. The code is fixed here; the message is carried unchanged.
+ */
+function recoveryWithheldResponse(message: string, retryAfter: string): Response {
+  return new Response(JSON.stringify({ error: { message, type: "server_error", code: "server_is_overloaded" } }), {
+    status: 503,
+    headers: { "Content-Type": "application/json", "Retry-After": retryAfter },
+  });
+}
+
 /** Shared HTTP contract for Codex auth-context failures on Responses surfaces. */
 export function mapCodexAuthContextErrorToResponse(
   error: unknown,
@@ -87,18 +101,24 @@ export function mapCodexAuthContextErrorToResponse(
   if (error instanceof CodexDaybreakSelectionError) {
     return markProxyError(formatErrorResponse(400, "invalid_request_error", error.message), "model_availability");
   }
+  // A local recovery hold refused this request before inference, not because quota ran out.
+  // Preserve the limiter's deadline; this response does not admit an early recovery probe.
+  if (error instanceof CodexRecoveryWithheldError) {
+    const retryAfter = formatClientRetryAfter(Math.max(1, Math.ceil((error.cooldownUntil - options.now) / 1000)))!;
+    return markProxyError(recoveryWithheldResponse(error.message, retryAfter), "recovery");
+  }
   if (error instanceof CodexAccountCooldownError) {
     const response = cooldownErrorResponse(error, options.now, options.accountSelector);
     if (error instanceof CodexMainAccountCreditsOffError || error instanceof CodexPoolAccountCreditsOffError) {
       return markProxyQuotaExhaustion(response);
     }
-    // Exact class only (#7850): main hard-lock, credit, Reserve, recovery-withheld and future
+    // Exact class only (#7850): main hard-lock, credit, Reserve and future
     // policy subclasses keep their own retry semantics, including in combo target cooldowns.
     const presentation = error instanceof CodexMainAccountHardLockError ? "hard_lock"
-      : error instanceof CodexRecoveryWithheldError ? "recovery"
       : error instanceof CodexReserveUnavailableError ? undefined
       : options.accountSelector ? "cooldown_pinned" : "cooldown";
-    return markProxyError(error.constructor === CodexAccountCooldownError ? markCodexAccountCooldownResponse(response) : response, presentation);
+    return markProxyError(error.constructor === CodexAccountCooldownError ? markCodexAccountCooldownResponse(response) : response, presentation,
+      error instanceof CodexMainAccountHardLockError ? "usage_limit_reached" : undefined);
   }
   if (error instanceof CodexMainProfileDrainingError) {
     return markProxyError(codexMainProfileDrainingResponse());

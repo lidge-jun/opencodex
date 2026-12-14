@@ -97,6 +97,17 @@ source URL. In structured-output turns (`json_schema` / `json_object`) it is han
 JSON instead of prose. For text-only routed models, the search model is also told to describe
 relevant images in words and include their source URLs.
 
+A turn that searches and then ends on a client tool call leaves Codex holding only the hosted
+`web_search_call` cell, without the result text. On the next request, opencodex puts the result it
+recorded for that cell back in front of the routed model, so it can use the result without
+searching again.
+Recorded results stay in memory only, within a fixed size limit and for at most one hour. They're
+scoped to the conversation and to the calling opencodex API key. A client that reaches a
+loopback-bound proxy without a key, which is how Codex connects by default, gets a separate keyless
+scope per conversation that keyed callers can't read. When no recorded result is available, for
+example after a restart, after expiry, or for a keyless caller outside loopback, the model sees the
+queries and sources with a note that the result text is unavailable.
+
 ```json
 {
   "webSearchSidecar": {

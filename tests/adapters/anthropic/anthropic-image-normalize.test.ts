@@ -18,6 +18,7 @@ import {
   TOTAL_IMAGE_BASE64_BUDGET,
 } from "../../../src/adapters/anthropic-image-guard";
 import {
+  processAt,
   recordEmittedPosition,
   recordedEmittedPosition,
   TIER0_COUNT,
@@ -77,6 +78,44 @@ function sizedEncoder(sizeFor: (maxEdge: number) => number): EncodeFn {
 
 beforeEach(() => resetNormalizeStateForTests());
 afterEach(() => setNormalizeCacheLimitsForTests());
+
+describe("image codec ladder cancellation", () => {
+  const validate = async () => {};
+  const encoded = { data: "AAAA", mediaType: "image/jpeg" };
+
+  test.each([2, 4])("stops after an in-flight over-cap encode at position %i", async pos => {
+    const controller = new AbortController();
+    const reason = new Error("image fitting cancelled");
+    const firstEncode = Promise.withResolvers<typeof encoded>();
+    const entered = Promise.withResolvers<void>();
+    const attempts: number[] = [];
+    const result = processAt(ONE_PX_PNG, pos, "image/bmp", async (_input, _spec, quality) => {
+      attempts.push(quality);
+      if (attempts.length !== 1) return encoded;
+      entered.resolve();
+      return firstEncode.promise;
+    }, validate, controller.signal);
+
+    await entered.promise;
+    controller.abort(reason);
+    firstEncode.resolve({ ...encoded, data: "A".repeat(TIER_SPECS[pos]!.hardCap + 4) });
+
+    await expect(result).rejects.toBe(reason);
+    expect(attempts).toEqual([TIER_SPECS[pos]!.qualities[0]!]);
+  });
+
+  test("tries the next quality when an over-cap encode is not cancelled", async () => {
+    const pos = 2;
+    const attempts: number[] = [];
+    const result = await processAt(ONE_PX_PNG, pos, "image/bmp", async (_input, spec, quality) => {
+      attempts.push(quality);
+      return attempts.length === 1 ? { ...encoded, data: "A".repeat(spec.hardCap + 4) } : encoded;
+    }, validate, new AbortController().signal);
+
+    expect(attempts).toEqual(TIER_SPECS[pos]!.qualities);
+    expect(result).toEqual({ kind: "encoded", pos, ...encoded });
+  });
+});
 
 describe("bounded normalization cache accounting", () => {
   const target = (base64: string): NormalizeTarget => ({

@@ -204,6 +204,37 @@ describe("checked Windows stop, part A", () => {
     expect(endCaps).toEqual(outcome === "stopped" ? [2_000] : []);
   });
 
+  // #9270: inside an update, one completed read without a usable list is read again while a whole
+  // enumeration cap still fits before the reserved time; the stop binds to the second read alone.
+  test.each([
+    { name: "null then a list", first: "null", second: "list", preUpdate: true, deadlineMs: 75_000, reads: 2, outcome: "stopped" },
+    { name: "unreadable then a list", first: "error", second: "list", preUpdate: true, deadlineMs: 75_000, reads: 2, outcome: "stopped" },
+    { name: "null twice", first: "null", second: "null", preUpdate: true, deadlineMs: 75_000, reads: 2, outcome: "unknown" },
+    { name: "null then a timeout", first: "null", second: "timeout", preUpdate: true, deadlineMs: 75_000, reads: 2, outcome: "unknown" },
+    { name: "null then a denial", first: "null", second: "denied", preUpdate: true, deadlineMs: 75_000, reads: 2, outcome: "denied" },
+    { name: "a timeout is not retried", first: "timeout", second: "list", preUpdate: true, deadlineMs: 75_000, reads: 1, outcome: "unknown" },
+    { name: "a denial is not retried", first: "denied", second: "list", preUpdate: true, deadlineMs: 75_000, reads: 1, outcome: "denied" },
+    { name: "no room for a whole second cap", first: "null", second: "list", preUpdate: true, deadlineMs: 54_000, reads: 1, outcome: "unknown" },
+    { name: "an interactive stop is not retried", first: "null", second: "list", preUpdate: false, deadlineMs: 75_000, reads: 1, outcome: "unknown" },
+  ] as const)("pre-update bind read retry: $name", async ({ first, second, preUpdate, deadlineMs, reads, outcome }) => {
+    const h = harness({}, []);
+    const caps: number[] = [];
+    const answer = (kind: string) => {
+      if (kind === "error") throw new Error("unreadable");
+      if (kind === "timeout") throw new WindowsSnapshotReadError("timeout");
+      if (kind === "denied") throw new WindowsSnapshotReadError("denied");
+      return kind === "null" ? null : [];
+    };
+    h.deps.enumerate = cap => { caps.push(cap); h.clock.advance(1_000); return answer(caps.length === 1 ? first : second) as WindowsStopProcessEntry[]; };
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + deadlineMs, budget: { orphanDiscovery: false }, preUpdate },
+    });
+    expect(result).toMatchObject({ outcome, changed: outcome === "stopped" });
+    expect(caps).toHaveLength(reads);
+    expect(caps.every(cap => cap >= 5_000)).toBe(true);
+    if (outcome !== "stopped") expect(mutations(h.calls)).toEqual([]);
+  });
+
   test.each([
     { scheduler: "absent", winsw: "nonexistent", reused: false, reads: [5_000] },
     { scheduler: "absent", winsw: "started", reused: false, reads: [5_000] },

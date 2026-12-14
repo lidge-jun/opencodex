@@ -61,6 +61,9 @@ import { captureInitialSelectionBaseline, finalizeInitialModelSelection } from "
 import { catalogFastRowEligible, fastRowId } from "../fast-row";
 import { knownEffortRowIds } from "../effort-row";
 import { visionSidecarConsumerClassifier } from "../../vision/eligibility";
+import { hasOwnProvider } from "../../config/provider-name";
+import { preservesPhysicalComboProvider } from "../../combos/identifiers";
+import { knownModelIdsForProvider, routeConcreteModel } from "../../router";
 import { modelRowPrice, type ModelRowPrice } from "./model-row-price";
 
 /** Admit one manual discovery without joining work started by any caller. */
@@ -100,6 +103,8 @@ export type ManagementModelRow = Partial<CatalogModel> & {
   id: string;
   namespaced: string;
   disabled: boolean;
+  /** The selector crosses a provider boundary through a configured blocked-model redirect. */
+  compactionRecoveryRedirected?: true;
   initialSelectionPending?: boolean;
   native?: boolean;
   custom?: boolean;
@@ -572,6 +577,30 @@ export async function listManagementModelRows(
   const knownIds = config.fastRows === false ? new Set<string>() : knownEffortRowIds(config);
   for (const row of rows) knownIds.add(row.namespaced);
   const isVisionSidecarConsumer = visionSidecarConsumerClassifier(config);
+  const redirectSources = new Set(Object.entries(config.blockedModelRedirects ?? {})
+    .filter(([, target]) => target.includes("/")).map(([source]) => source));
+  const knownRedirectModelIds = new Map<string, Set<string>>();
+  const physicalComboProvider = preservesPhysicalComboProvider(config);
+  const crossesProvider = (row: ManagementModelRow) => {
+    if (redirectSources.size === 0 || row.native || row.disabled || (row.provider === "combo" && !physicalComboProvider)) return false;
+    try {
+      if (hasOwnProvider(config.providers, row.provider) && row.namespaced === routedSlug(row.provider, row.id)
+        && !redirectSources.has(row.id) && !redirectSources.has(`${row.provider}/${row.id}`)
+        && !redirectSources.has(row.namespaced) && !redirectSources.has(`${row.provider}/${row.namespaced}`)) {
+        let known = knownRedirectModelIds.get(row.provider);
+        if (!known) {
+          known = new Set(knownModelIdsForProvider(row.provider, config.providers[row.provider], config));
+          knownRedirectModelIds.set(row.provider, known);
+        }
+        // Known explicit ids resolve before aliases. A stale catalog row can still
+        // resolve as an alias, so leave it to the full router.
+        if (known.has(row.id) || known.has(row.namespaced)) return false;
+      }
+      return routeConcreteModel(config, row.namespaced).credentialDomainRewrite === true;
+    } catch {
+      return false;
+    }
+  };
   return rows.map(row => {
     const pending = initialModelSelectionPending(config.providers[row.provider]);
     const modelCosts = Object.hasOwn(config.providers, row.provider)
@@ -594,6 +623,7 @@ export async function listManagementModelRows(
     const price = row.provider !== "combo" ? modelRowPrice(row.provider, priceId) : undefined;
     return {
       ...row,
+      ...(crossesProvider(row) ? { compactionRecoveryRedirected: true as const } : {}),
       // One shared definition with the request path: the GUI must not re-derive consumer
       // status from declared-vs-advertised modalities (see the field doc above).
       visionSidecarConsumer: isVisionSidecarConsumer(row.provider, row.id),

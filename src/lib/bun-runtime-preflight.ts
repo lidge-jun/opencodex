@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import type { DurableBunRuntime } from "./bun-runtime";
+import { machineDesktopRuntimePath, type DurableBunRuntime } from "./bun-runtime";
 
 export type RuntimePreflightReason = "spawn" | "timeout" | "create" | "remove" | "protocol";
 export const RUNTIME_PREFLIGHT_TIMEOUT_MS = 5_000;
@@ -134,7 +134,9 @@ export function assertSelectedRuntimeWritable(
   // Another standalone executable is admitted only as a Desktop service selection, and then by
   // running the same probe in it: a compiled Bun executable runs `-e` as Bun when BUN_BE_BUN=1.
   const foreignDesktop = runtime.source === "standalone" && runtime.path !== process.execPath;
-  if (foreignDesktop && (!runtime.desktop || !runtime.fallback)) throw new RuntimePreflightError("protocol");
+  if (foreignDesktop && (!runtime.desktop || (!runtime.fallback && runtime[machineDesktopRuntimePath] !== runtime.path))) {
+    throw new RuntimePreflightError("protocol");
+  }
   const fs = deps.fs ?? probeFs;
   // The config root is durable: never delete it by pathname, even on refusal.
   prepareRoot(fs, configDir, deps.rootWasAbsent);

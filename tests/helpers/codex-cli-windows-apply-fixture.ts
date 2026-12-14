@@ -5,6 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import { realpathSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { createCodexCliUpdatePlan } from "../../src/codex/cli-update-plan";
+import { inspectCodexCliInstall } from "../../src/codex/cli-install-provenance";
+import { windowsCodexCliPlanRefusalForTests } from "../../src/codex/cli-windows-plan-provenance";
 import { hardenSecretDirAsync } from "../../src/lib/windows-secret-acl";
 import { removeTreeAfterBackgroundWork } from "./remove-tree";
 import { fixtureArtifact, fixtureTar } from "./codex-cli-apply-artifact";
@@ -123,8 +125,18 @@ export function createWindowsApplyFixtures() {
     return { root, prefix, old, target, deps };
   }
   async function approved(f: Awaited<ReturnType<typeof fixture>>) {
-    const plan = await createCodexCliUpdatePlan(f.deps);
-    expect(plan, JSON.stringify(plan)).toMatchObject({ applicable: true, refusal: null });
+    // #9365: a plan refused as windows_inspection_deferred keeps the refused Windows gate out of
+    // the report, so the message carries the gate the inspection recorded. Observation only: the
+    // inspector is the plan's own default.
+    const refusals: NonNullable<ReturnType<typeof windowsCodexCliPlanRefusalForTests>>[] = [];
+    const inspect = async (deps: Parameters<typeof inspectCodexCliInstall>[0]) => {
+      const report = await inspectCodexCliInstall(deps);
+      const refusal = windowsCodexCliPlanRefusalForTests(report);
+      if (refusal) refusals.push(refusal);
+      return report;
+    };
+    const plan = await createCodexCliUpdatePlan({ ...f.deps, inspect });
+    expect(plan, JSON.stringify({ plan, refusals })).toMatchObject({ applicable: true, refusal: null });
     expect(plan.planId).toMatch(/^[a-f0-9]{32}$/); return plan.planId!;
   }
 

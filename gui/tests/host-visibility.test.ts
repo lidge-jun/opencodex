@@ -7,7 +7,7 @@ import {
   hasPollTimerForTests,
   useClientResource,
 } from "../src/client-resource";
-import { hostDocumentHidden, onHostVisibilityChange } from "../src/host-visibility";
+import { hostDocumentHidden, installHostVisibilityAttribute, onHostVisibilityChange } from "../src/host-visibility";
 import { startVisibilityPoll } from "../src/visibility-poll";
 
 // Same setup as visibility-poll.test.ts / client-resource-poll.test.tsx: a real
@@ -193,4 +193,25 @@ test("a polling subscriber skips its interval for a host-hidden window and makes
 
   await act(async () => { root.unmount(); });
   container.remove();
+});
+
+test("installHostVisibilityAttribute mirrors host-hidden state onto <html> and cleans up", () => {
+  expect(document.documentElement.hasAttribute("data-host-hidden")).toBe(false);
+  const dispose = installHostVisibilityAttribute();
+  expect(document.documentElement.hasAttribute("data-host-hidden")).toBe(false);
+
+  // Windows WebView2 case: document stays "visible", host event hides the window.
+  dispatchHostEvent(false);
+  expect(document.visibilityState).toBe("visible");
+  expect(document.documentElement.hasAttribute("data-host-hidden")).toBe(true);
+
+  dispatchHostEvent(true);
+  expect(document.documentElement.hasAttribute("data-host-hidden")).toBe(false);
+
+  // Standard document visibility also toggles the attribute.
+  setVisibility("hidden");
+  expect(document.documentElement.hasAttribute("data-host-hidden")).toBe(true);
+
+  dispose();
+  expect(document.documentElement.hasAttribute("data-host-hidden")).toBe(false);
 });

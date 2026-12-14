@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { accountSwitchRequest, fetchTrayJson, parseTrayUsage, filterUsage, measuredTotals, parseAccounts, providerSources, quotaWindows, relativeReset, resetTimestamp } from '../src/pages/tray-data';
 import type { CompanionSettings } from '../src/pages/usage-companion-utils';
+import { readFileSync } from 'node:fs';
 
 describe('tray data', () => {
+  test('native tray protection text does not assume a configured threshold', () => {
+    const source = readFileSync(new URL('../../app/Sources/NativeTray/AccountSwitch.swift', import.meta.url), 'utf8');
+    expect(source).toContain('Blocked by main-account protection');
+    expect(source).not.toContain('Blocked by 98% protection');
+  });
   const now = Date.UTC(2026, 8, 21, 0);
   test('OAuth tray identity uses only alias or the safe label and a localized ordinal', () => {
     const parse = parseAccounts as unknown as (value: unknown, kind: string, ordinal: (index: number) => string) => ReturnType<typeof parseAccounts>;

@@ -47,6 +47,12 @@ export interface UsageLedgerScanResult {
   invalidRows: number;
   /** Rows skipped after exceeding USAGE_LEDGER_MAX_LINE_BYTES. */
   oversizedRows: number;
+  /**
+   * Which of the counts above, if any, includes the unterminated suffix after the last LF. That
+   * suffix is provisional: a later scan from `processedThroughBytes` reads it again once the writer
+   * finishes the line, so a caller accumulating appends must replace this part, never add it.
+   */
+  tornSuffix: "none" | "invalid" | "oversized";
   bytesRead: number;
   /** Absolute byte offset immediately after the last handled LF. */
   processedThroughBytes: number;
@@ -271,6 +277,7 @@ export async function scanUsageLedgerCooperatively(
         parsedRows: 0,
         invalidRows: 0,
         oversizedRows: 0,
+        tornSuffix: "none",
         bytesRead: 0,
         processedThroughBytes: 0,
         processedThroughDigest: createHash("sha256").digest("hex"),
@@ -422,8 +429,10 @@ export async function scanUsageLedgerCooperatively(
 
     // A non-empty suffix without LF is not a committed JSONL row, even when it happens
     // to contain valid JSON. Count it as invalid and leave it out of the aggregate.
+    let tornSuffix: UsageLedgerScanResult["tornSuffix"] = droppingOversizedLine ? "oversized" : "none";
     if (!droppingOversizedLine && lineLength > 0 && !isJsonWhitespace(line, lineLength)) {
       invalidRows += 1;
+      tornSuffix = "invalid";
     }
 
     throwIfAborted(options.signal);
@@ -474,6 +483,7 @@ export async function scanUsageLedgerCooperatively(
       parsedRows,
       invalidRows,
       oversizedRows,
+      tornSuffix,
       bytesRead,
       processedThroughBytes,
       processedThroughDigest,
