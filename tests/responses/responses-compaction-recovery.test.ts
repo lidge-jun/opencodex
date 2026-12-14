@@ -1103,7 +1103,8 @@ describe("same-route compaction overflow shrink", () => {
   });
 
   test("a delegated sub-agent task seed survives the shrink untouched", async () => {
-    const task = "Delegated task MARKER-TASK-55: " + "keep every constraint. ".repeat(4_000);
+    // Larger than the oversized tool output, so trimming it would be the cheapest cut if it were a tool result.
+    const task = "Delegated task MARKER-TASK-55: " + "keep every constraint. ".repeat(9_000);
     const seed = { type: "function_call_output", id: "seed_1", name: "spawn_agent", namespace: "multi_agent", output: task };
     const payload = bigBody();
     (payload.input as unknown[]).unshift(seed);
@@ -1111,7 +1112,8 @@ describe("same-route compaction overflow shrink", () => {
     expect(json.status).toBe("completed");
     expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
     expect(sentText(1)).toContain("MARKER-TASK-55");
-    expect(sentText(1).split("keep every constraint.").length - 1).toBe(4_000);
+    expect(sentText(1).split("keep every constraint.").length - 1).toBe(9_000);
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
   });
 });
 
