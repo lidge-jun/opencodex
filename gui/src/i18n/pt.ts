@@ -3166,7 +3166,7 @@ export const pt: Record<TKey, string> = {
   "accountPool.strategyDesc": "Como o OpenCodex atribui uma conta a uma tarefa nova/sem vínculo.",
   "accountPool.strategyPreserveLongQuota": "Preservar cota de longo prazo",
   "accountPool.strategyHintPreserveLongQuota": "Prefere contas comprovadamente limitadas apenas à janela curta, depois cotas semanais e mensais. Em cada grupo, prefere o reinício mais próximo da janela mais longa. Janelas desconhecidas ficam como reserva. Tarefas vinculadas mantêm a política de afinidade; cotas independentes por modelo usam a ordenação por cota.",
-  "accountPool.preserveBelowThreshold": "preservar cota de longo prazo abaixo de {threshold}%",
+  "accountPool.preserveBelowThreshold": "preferir uso abaixo de {threshold}%, senão o menor uso",
   "accountPool.strategyResetFirst": "Reinício mais próximo primeiro",
   "accountPool.strategyResetNearWeighted": "Ponderado pela renovação mais próxima",
   "accountPool.strategyHintResetFirst": "Prefere o reinício de 5 horas ou semanal futuro mais próximo entre as contas abaixo do limite de uso. As tarefas vinculadas seguem a política de afinidade configurada. Cotas independentes por modelo usam a ordenação por cota.",

@@ -778,6 +778,7 @@ test("preserve-long-quota renders its explanation only for Codex", () => {
   );
   expect(controls(true)).toContain("Preserve long-term quota");
   expect(controls(true)).toContain("short-only");
+  expect(controls(true)).toContain("prefer usage below 80%, otherwise lowest usage");
   expect(controls(false)).not.toContain("Preserve long-term quota");
 });
 

@@ -3121,7 +3121,7 @@ export const fr: Record<TKey, string> = {
   "accountPool.strategyDesc": "Méthode utilisée par OpenCodex pour affecter un compte à une tâche nouvelle/non liée.",
   "accountPool.strategyPreserveLongQuota": "Préserver le quota à long terme",
   "accountPool.strategyHintPreserveLongQuota": "Privilégier les comptes dont seul le quota court est confirmé, puis les quotas hebdomadaires et mensuels. Dans chaque groupe, choisir la prochaine réinitialisation de la fenêtre la plus longue. Les fenêtres inconnues restent en réserve. Les tâches liées conservent leur politique d’affinité ; les quotas de modèles indépendants suivent l’ordre de consommation.",
-  "accountPool.preserveBelowThreshold": "préserver le quota à long terme sous {threshold}%",
+  "accountPool.preserveBelowThreshold": "privilégier un usage sous {threshold}%, sinon le plus faible",
   "accountPool.strategyResetFirst": "Réinitialisation la plus proche",
   "accountPool.strategyResetNearWeighted": "Pondéré selon la réinitialisation la plus proche",
   "accountPool.strategyHintResetFirst": "Parmi les comptes sous le seuil, privilégier le prochain reset de 5 heures ou hebdomadaire. Les tâches liées suivent la politique d’affinité configurée. Les quotas de modèles indépendants suivent l’ordre de consommation.",

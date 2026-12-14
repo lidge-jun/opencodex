@@ -491,10 +491,14 @@ export function hasCodexSharedStateQuotaHeadroom(
 export function pickPreserveLongQuotaCodexAccount(
   config: OcxConfig, ids: readonly string[], now: number,
   selectionOptions?: CodexAccountUsabilityOptions,
+  boundUsage?: number,
 ): string | null {
-  const available = ids.filter(id => hasPreserveLongQuotaHeadroom(config, id, selectionOptions, now));
+  const available = ids.filter(id => hasPreserveLongQuotaHeadroom(config, id, selectionOptions, now)
+    && (boundUsage === undefined || codexSelectionUsage(config, id, selectionOptions, now, "preserve-long-quota") < boundUsage));
+  // An unbound request needs a fallback; a live thread can stay on its current account.
+  if (boundUsage !== undefined && !available.length) return null;
   const candidates = available.length === 0 ? ids : preserveLongQuotaCandidates(available, getAccountQuota, now);
-  return pickLowestUsageAmong(config, candidates, selectionOptions, now, preserveLongQuotaShortUsage);
+  return pickLowestUsageAmong(config, candidates, selectionOptions, now, "preserve-long-quota");
 }
 
 /** Earliest future shared short/weekly reset; missing evidence and ties use usage order. */
@@ -758,26 +762,30 @@ export function pickLowerUsageAccount(
   return best;
 }
 
+export function codexSelectionUsage(
+  config: OcxConfig, id: string, selectionOptions: CodexAccountUsabilityOptions | undefined,
+  now: number, strategy?: OcxConfig["accountPoolStrategy"],
+): number {
+  const quota = getAccountQuota(id);
+  const short = strategy === "preserve-long-quota" ? preserveLongQuotaShortUsage(quota, now) : undefined;
+  // Keep the shared terminal-window and credit handling at exhaustion.
+  return short !== undefined && short < 100 ? short : computeCodexUsageScore(
+    quota, getPoolAccountPlanForSelection(config, id, selectionOptions), now, codexAccountUsesCreditsAfterLimit(config, id),
+  );
+}
+
 /** Coolest account in an already-selected candidate list; first index wins ties. */
 export function pickLowestUsageAmong(
   config: OcxConfig,
   ids: readonly string[],
   selectionOptions?: CodexAccountUsabilityOptions,
   now: number = Date.now(),
-  shortOnlyUsage?: typeof preserveLongQuotaShortUsage,
+  strategy?: OcxConfig["accountPoolStrategy"],
 ): string | null {
   let best: string | null = null;
   let bestUsage = Number.POSITIVE_INFINITY;
   for (const id of ids) {
-    const quota = getAccountQuota(id);
-    const short = shortOnlyUsage?.(quota, now);
-    // Keep the shared terminal-window and credit handling at exhaustion.
-    const usage = short !== undefined && short < 100 ? short : computeCodexUsageScore(
-      quota,
-      getPoolAccountPlanForSelection(config, id, selectionOptions),
-      now,
-      codexAccountUsesCreditsAfterLimit(config, id),
-    );
+    const usage = codexSelectionUsage(config, id, selectionOptions, now, strategy);
     if (usage < bestUsage) {
       best = id;
       bestUsage = usage;

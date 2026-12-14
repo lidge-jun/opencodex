@@ -358,7 +358,7 @@ export async function commitPoolQuotaResponse(
     resolveWorkspaceBalance?: (usage: WhamUsageResponse) => Promise<WhamUsageResponse>;
   },
 ): Promise<PoolQuotaResult> {
-  const { accountId, existing, configuredPlan, generation, writerGeneration } = ctx;
+  const { accountId, configuredPlan, generation, writerGeneration } = ctx;
   const data = (await resp.json()) as WhamUsageResponse;
   const observedAt = Date.now();
   if (ctx.mayPublish?.() === false) {
@@ -388,7 +388,7 @@ export async function commitPoolQuotaResponse(
     true, true, null, { data: usage, poolWriter: ctx.poolWriter });
   if (!quota) {
     return {
-      quota: isCodexAccountGenerationLive(accountId, generation) ? existing ?? null : getAccountQuota(accountId),
+      quota: getAccountQuota(accountId),
       needsReauth: false,
       credentialGeneration: generation,
       ...(freshPlan !== undefined ? { freshPlan, freshCredentialGeneration: generation } : {}),

@@ -7,7 +7,7 @@ import { clearAccountQuota, getAccountQuota, parseMainPolicyUsageQuota, parseUsa
 import type { StoredAccountQuota, WhamUsageResponse } from "../../src/codex/quota-types";
 import { clearPoolRotationState, parseAccountPoolStrategy, parseCodexAccountPoolStrategy } from "../../src/codex/pool-rotation";
 import { setCodexAccountPriority } from "../../src/codex/account-priority";
-import { clearCodexUpstreamHealth, clearThreadAccountMap, getEffectiveActiveCodexAccountId, pickAlternateCodexAccount, previewCodexAccountForRequest, recordCodexUpstreamOutcome, resolveCodexAccountForThread } from "../../src/codex/routing";
+import { clearCodexUpstreamHealth, clearThreadAccountMap, getEffectiveActiveCodexAccountId, pickAlternateCodexAccount, previewCodexAccountForRequest, recordCodexUpstreamOutcome, resolveCodexAccountForThread, resolveCodexAccountForThreadDetailed } from "../../src/codex/routing";
 import type { OcxConfig } from "../../src/types";
 import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
 
@@ -233,8 +233,10 @@ describe("preserve-long-quota", () => {
     expect(getAccountQuota("b")?.shortOnlyObservedAt).toBe(observed);
     const current = readCodexAccountRecord("b")!;
     const live = capturePoolQuotaWriter("b", { ...current.credential!, generation: current.generation })!;
-    await commit(live, current.generation);
+    const response = await commit(live, current.generation);
     expect(getAccountQuota("b")?.shortOnlyObservedAt).toBeUndefined();
+    expect(response.quota?.shortPercent).toBe(20);
+    expect(response.quota?.shortOnlyObservedAt).toBeUndefined();
     saveCodexAccountCredential("b", { ...current.credential!, accessToken: "fixture-replacement-topology" });
     publishWham("b", shortOnlyWham());
     const replacementProof = getAccountQuota("b")?.shortOnlyObservedAt;
@@ -380,6 +382,46 @@ describe("preserve-long-quota", () => {
     quota("a", { weeklyPercent: 90 });
     expect(previewCodexAccountForRequest("bound", config, now + 2)).toBe(cacheAffinity ? "a" : "b");
     expect(resolveCodexAccountForThread("bound", config, now + 2)).toBe(cacheAffinity ? "a" : "b");
+  });
+  test.each([[true, 20, "b"], [false, 20, "a"], [true, 80, "a"]] as const)(
+    "bound thread needs measured short-only headroom: complete=%j usage=%i", (complete, usage, expected) => {
+      config.pool = { cacheAffinity: false };
+      quota("a", { weeklyPercent: 10, weeklyResetAt: now + HOUR });
+      expect(resolveCodexAccountForThread("bound", config, now)).toBe("a");
+      const data = shortOnlyWham(complete);
+      data.rate_limit!.primary_window!.used_percent = usage;
+      publishWham("b", data);
+      quota("a", { weeklyPercent: 90 });
+      expect(previewCodexAccountForRequest("bound", config, now + 1)).toBe(expected);
+      expect(resolveCodexAccountForThread("bound", config, now + 1)).toBe(expected);
+    },
+  );
+  test.each([[false, 80, "b"], [true, 80, "a"], [false, 0, "a"]] as const)(
+    "short-only source respects cacheAffinity=%j and threshold=%i", (cacheAffinity, threshold, expected) => {
+      config.pool = { cacheAffinity };
+      config.autoSwitchThreshold = threshold;
+      const data = shortOnlyWham();
+      publishWham("a", data);
+      quota("b", { weeklyPercent: 20, weeklyResetAt: now + HOUR });
+      expect(resolveCodexAccountForThread("bound", config, now)).toBe("a");
+      data.rate_limit!.primary_window!.used_percent = 90;
+      publishWham("a", data);
+      const uploads = { retainAccountForUploadedFiles: true };
+      expect(previewCodexAccountForRequest("bound", config, now + 1, undefined, uploads)).toBe("a");
+      expect(resolveCodexAccountForThreadDetailed("bound", config, now + 1, undefined, uploads).accountId).toBe("a");
+      expect(previewCodexAccountForRequest("bound", config, now + 2)).toBe(expected);
+      expect(resolveCodexAccountForThread("bound", config, now + 2)).toBe(expected);
+    },
+  );
+  test.each([85, 90])("a higher threshold does not justify moving from 85 to %i percent usage", usage => {
+    config.pool = { cacheAffinity: false };
+    config.codexAccountAutoSwitchThresholds = { b: 95 };
+    quota("a", { weeklyPercent: 10, weeklyResetAt: now + HOUR });
+    expect(resolveCodexAccountForThread("bound", config, now)).toBe("a");
+    quota("a", { weeklyPercent: 85 });
+    quota("b", { weeklyPercent: usage, weeklyResetAt: now + HOUR });
+    expect(previewCodexAccountForRequest("bound", config, now + 1)).toBe("a");
+    expect(resolveCodexAccountForThread("bound", config, now + 1)).toBe("a");
   });
   test("disabled threshold retains a binding until an actual failure", () => {
     config.autoSwitchThreshold = 0;
