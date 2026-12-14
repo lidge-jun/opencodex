@@ -60896,6 +60896,32 @@
 				"maxLevel": "max"
 			}
 		},
+		"gpt-6.3-astra": {
+			"id": "gpt-6.3-astra",
+			"name": "GPT-6.3 Astra",
+			"cost": {
+				"input": 8,
+				"output": 40,
+				"cacheRead": 0.4,
+				"cacheWrite": 10
+			},
+			"api": "openai-responses",
+			"provider": "openai",
+			"baseUrl": "",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"contextWindow": 1050000,
+			"maxTokens": 128000,
+			"applyPatchToolType": "freeform",
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max"
+			}
+		},
 		"gpt-6.2-astra": {
 			"id": "gpt-6.2-astra",
 			"name": "GPT-6.2 Astra",
@@ -61828,6 +61854,33 @@
 				"image"
 			],
 			"contextWindow": 500000,
+			"maxTokens": 128000,
+			"preferWebsockets": true,
+			"applyPatchToolType": "freeform",
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max"
+			}
+		},
+		"gpt-6.3-astra": {
+			"id": "gpt-6.3-astra",
+			"name": "GPT-6.3 Astra",
+			"cost": {
+				"input": 8,
+				"output": 40,
+				"cacheRead": 0.4,
+				"cacheWrite": 10
+			},
+			"api": "openai-codex-responses",
+			"provider": "openai-codex",
+			"baseUrl": "https://chatgpt.com/backend-api",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"contextWindow": 272000,
 			"maxTokens": 128000,
 			"preferWebsockets": true,
 			"applyPatchToolType": "freeform",
@@ -70629,6 +70682,31 @@
 				"output": 10,
 				"cacheRead": 0.1,
 				"cacheWrite": 2.5
+			},
+			"contextWindow": 1050000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max"
+			}
+		},
+		"openai/gpt-6.3-astra": {
+			"id": "openai/gpt-6.3-astra",
+			"name": "GPT-6.3 Astra",
+			"api": "openai-completions",
+			"provider": "openrouter",
+			"baseUrl": "https://openrouter.ai/api/v1",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 8,
+				"output": 40,
+				"cacheRead": 0.4,
+				"cacheWrite": 10
 			},
 			"contextWindow": 1050000,
 			"maxTokens": 128000,

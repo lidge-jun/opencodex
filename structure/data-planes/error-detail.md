@@ -402,7 +402,7 @@ terminal objects retain their prior decisions. Tests cover these boundaries in
 The Anthropic code set is the union of Anthropic types, OpenAI codes,
 `desktop_model_mapping_unavailable` and `thread_unsupported_request`. The locally constructed
 thread refusal retains `thread_unsupported_request` only in `error.details.error_code`; the
-normalized general envelope does not copy that reserved extension into `error.code`.
+normalized general envelope does not copy that reserved extension into `error.code`. On caller-forward native passthrough for a threaded request, an upstream 4xx response carrying the exact closed `error.details.error_code === "thread_unsupported_request"` retains that fixed literal in `error.details.error_code`, while unrecognized detail codes and non-4xx responses remain stripped.
 
 ## Messages error bodies and headers
 

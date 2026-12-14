@@ -17,6 +17,7 @@ import { getMainAccountHardLockStatus, latestMainBlockingResetAt, registerMainHa
 import { waitForMainAccountPolicyBinding } from "../main-account-policy-wait";
 import { isNativeMainTrafficBlocked } from "../native-profile-startup";
 import { claimMainUsageReadFlight, joinMainUsageReadFlight } from "./main-usage-read-flight";
+import { forceMainUsageRead } from "./main-hard-lock-refusal-read";
 import type { OcxConfig } from "../../types";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -106,11 +107,47 @@ function poolCreditRenewalDue(config: OcxConfig, accountId: string, now = Date.n
 /** The recovery read in flight and the main identity and credential it reads for. */
 let mainHardLockRecoveryInFlight: { promise: Promise<void>; identity: number; credential: number } | null = null;
 /** `floor` and `resetBound` apply only while a predicted reset is (or just was) holding the lock. */
-type MainRecoveryAttempt = { identity: number; credential: number; after: number; delay: number; floor?: number; resetBound?: number };
+type MainRecoveryAttempt = { identity: number; credential: number; after: number; delay: number; floor?: number; resetBound?: number; creditRecovery?: boolean };
 let mainHardLockRecoveryAttempt: MainRecoveryAttempt | undefined;
 /** The identity/credential that already waited out its first hold interval. */
 let mainHardLockHoldSeen: { identity: number; credential: number } | undefined;
 const MAIN_HOLD_MIN_INTERVAL_MS = nextQuotaQueryDelay();
+
+/** Whether main's governing hard-lock windows depend on spendable credits right now (98%+). */
+function mainHardLockDependsOnCredits(status: ReturnType<typeof getMainAccountHardLockStatus>): boolean {
+  return status.windows.some(window => window.state === "blocked"
+    || (window.state === "unlocked" && window.unlockedBy === "credits"));
+}
+
+/**
+ * Drop a prior non-credit hard-lock recovery backoff so newly enabled credit consent or an unlock
+ * can discover credits without waiting out an old 5-60 minute hold delay. Server-advised query
+ * pacing (`nextCodexUsageQueryAt`) stays untouched.
+ */
+export function clearStaleNonCreditMainRecoveryBackoff(): void {
+  if (mainHardLockRecoveryAttempt && mainHardLockRecoveryAttempt.creditRecovery !== true) {
+    mainHardLockRecoveryAttempt = undefined;
+  }
+}
+
+/**
+ * After turning credits-after-limit ON for `__main__`, clear any non-credit hard-lock backoff and
+ * kick one best-effort passive WHAM refresh when main is already at/above its limit without fresh
+ * spendable credits. Shares `main-usage-read-flight` so an immediate incoming request joins it.
+ */
+export function kickMainCreditsRefreshAfterPolicyChange(config: OcxConfig): void {
+  clearStaleNonCreditMainRecoveryBackoff();
+  if (!codexAccountUsesCreditsAfterLimit(config, MAIN_CODEX_ACCOUNT_ID)
+    || isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID)
+    || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)
+    || isNativeMainTrafficBlocked()) return;
+  const now = Date.now();
+  const quota = getMainPolicyQuota();
+  if (!quota || hasSpendableCodexCredits(quota, now)) return;
+  const status = getMainAccountHardLockStatus(config, now);
+  if (codexUsageLimitResetAt(quota, undefined, now) === undefined && !mainHardLockDependsOnCredits(status)) return;
+  void trackBackgroundWork("codex-main-credit-toggle-refresh", forceMainUsageRead(config).catch(() => {}));
+}
 
 /** The predicted reset of a blocked main, or undefined when no future reset is known. */
 function predictedMainResetHold(status: ReturnType<typeof getMainAccountHardLockStatus>): number | undefined {
@@ -176,11 +213,13 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
     const now = Date.now();
     const quota = getMainPolicyQuota();
     const observedAt = quota?.credits?.observedAt;
-    // Positive evidence renews before expiry; unavailable evidence keeps discovery
-    // eligible under the same pacing. Admission still requires fresh spendable funds.
+    const status = getMainAccountHardLockStatus(config, now);
+    // Positive evidence renews before expiry (including 98%-99% hard-lock credit bypasses);
+    // unavailable evidence keeps discovery eligible under the same pacing. Admission still requires
+    // fresh spendable funds.
     return codexAccountUsesCreditsAfterLimit(config, MAIN_CODEX_ACCOUNT_ID)
       && !isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID)
-      && codexUsageLimitResetAt(quota, undefined, now) !== undefined
+      && (codexUsageLimitResetAt(quota, undefined, now) !== undefined || mainHardLockDependsOnCredits(status))
       && (!hasSpendableCodexCredits(quota, now)
         || (observedAt !== undefined && now - observedAt >= MAIN_CREDIT_RENEWAL_AGE_MS));
   };
@@ -188,8 +227,9 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
   const recheckNeeded = (): boolean => getMainAccountHardLockStatus(config).recheck === true;
   const status = getMainAccountHardLockStatus(config);
   const recheck = status.recheck === true;
+  const creditRecovery = creditRecoveryNeeded();
   if (status.state !== "blocked") mainHardLockHoldSeen = undefined;
-  if (status.state !== "blocked" && !recheck && !creditRecoveryNeeded()) { mainHardLockRecoveryAttempt = undefined; return; }
+  if (status.state !== "blocked" && !recheck && !creditRecovery) { mainHardLockRecoveryAttempt = undefined; return; }
   if (isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return;
   // A predicted reset is a scheduling hint, never proof that the hard lock can be lifted. The
   // hold is rechecked on the capped WHAM schedule so an early reset redeemed elsewhere is
@@ -207,8 +247,9 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
   if (joined) { await joined; return; }
   const immediateKey = recheckInstanceKey(status, identity, credential);
   const immediate = options.immediate === true && immediateKey !== undefined && !spentImmediateRechecks.has(immediateKey);
+  if (creditRecovery) clearStaleNonCreditMainRecoveryBackoff();
   const previous = mainHardLockRecoveryAttempt;
-  if (holdResetAt !== undefined && !immediate && !mainHoldSeenFor(identity, credential)) {
+  if (holdResetAt !== undefined && !immediate && !creditRecovery && !mainHoldSeenFor(identity, credential)) {
     armMainResetHold(identity, credential, holdResetAt);
     return;
   }
@@ -223,10 +264,10 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
   let published = false;
   const promise = (async () => {
     reconcileMainCodexAccountRuntimeState();
+    if (!isMainAccountIdentityGenerationLive(identity)) return;
     if ((getMainAccountHardLockStatus(config).state !== "blocked" && !recheckNeeded() && !creditRecoveryNeeded())
       || isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)) return;
-    const identityGeneration = captureMainAccountIdentityGeneration();
-    const passive = getMainAccountHardLockStatus(config).state !== "blocked";
+    const identityGeneration = identity;
     let prepared: Awaited<ReturnType<typeof getValidMainAccountToken>>;
     try {
       // Refresh can require an exclusive credential claim: never hold WHAM's shared
@@ -240,25 +281,33 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
       // Native refresh retains its own grant-scoped refusal; global quarantine would outlive it.
       return;
     }
-    const currentHold = predictedMainResetHold(getMainAccountHardLockStatus(config));
+    const currentStatus = getMainAccountHardLockStatus(config);
+    const blockedNow = currentStatus.state === "blocked";
+    const currentCreditRecovery = creditRecoveryNeeded();
+    const currentHold = predictedMainResetHold(currentStatus);
+    // Credit renewal stays passive even when the hard lock is blocked so WHAM 401/403 never sets or
+    // clears needs-reauth; non-credit blocked hard-lock recovery keeps its existing quarantine rule.
+    const passive = !blockedNow || currentCreditRecovery;
     if (isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)
       || !isMainAccountIdentityGenerationLive(identityGeneration)
-      || (passive && !recheckNeeded() && !creditRecoveryNeeded())
+      || (!blockedNow && !recheckNeeded() && !currentCreditRecovery)
       || ((currentHold !== undefined || recheckNeeded()) && isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID))) return;
     const credential = getMainQuotaCredentialGeneration();
+    claim.updateCredential(identityGeneration, credential);
     // A hold that appeared during preparation is first seen now and waits its base interval.
-    if (currentHold !== undefined && !immediate && !mainHoldSeenFor(identityGeneration, credential)) {
+    if (currentHold !== undefined && !immediate && !currentCreditRecovery && !mainHoldSeenFor(identityGeneration, credential)) {
       armMainResetHold(identityGeneration, credential, currentHold);
       return;
     }
+    const samePrevious = previous?.identity === identityGeneration && previous.credential === credential
+      && (previous.creditRecovery === true || !currentCreditRecovery);
     // Reconcile the physical bearer before consulting the previous credential's delay.
-    if (!immediate && previous?.identity === identityGeneration && previous.credential === credential
-      && mainRecoveryDueAt(previous, currentHold, config) > Date.now()) return;
+    if (!immediate && samePrevious && mainRecoveryDueAt(previous, currentHold, config) > Date.now()) return;
     const currentQueryAfter = nextCodexUsageQueryAt(`main:${captureConfigGeneration()}:${credential}`) ?? 0;
     if (currentQueryAfter > Date.now()) {
       mainHardLockRecoveryAttempt = { identity: identityGeneration, credential,
-        delay: previous?.identity === identityGeneration && previous.credential === credential ? previous.delay : 0,
-        after: currentQueryAfter };
+        delay: samePrevious ? previous.delay : 0,
+        after: currentQueryAfter, ...(currentCreditRecovery ? { creditRecovery: true } : {}) };
       return;
     }
     // The passed reset's one immediate read is spent only when a read actually dispatches.
@@ -269,8 +318,7 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
     if (isMainAccountIdentityGenerationLive(identityGeneration)
       && credential === getMainQuotaCredentialGeneration()) {
       const queryAfter = nextCodexUsageQueryAt(`main:${captureConfigGeneration()}:${credential}`) ?? 0;
-      const previousDelay = previous?.identity === identityGeneration && previous.credential === credential
-        ? previous.delay : 0;
+      const previousDelay = samePrevious ? previous.delay : 0;
       if (result.quotaRefresh) {
         const authStatus = result.quotaRefresh.status === "http_error"
           ? result.quotaRefresh.httpStatus : undefined;
@@ -280,14 +328,16 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
         else {
           const delay = nextQuotaQueryDelay(previousDelay || undefined);
           const hold = predictedMainResetHold(getMainAccountHardLockStatus(config));
-          mainHardLockRecoveryAttempt = getMainAccountHardLockStatus(config).state === "blocked" || recheckNeeded() || creditRecoveryNeeded()
+          const stillNeedsCredits = creditRecoveryNeeded();
+          mainHardLockRecoveryAttempt = getMainAccountHardLockStatus(config).state === "blocked" || recheckNeeded() || stillNeedsCredits
             ? { identity: identityGeneration, credential, delay, after: Math.max(Date.now() + delay, queryAfter),
-              ...(hold !== undefined ? { floor: Date.now() + MAIN_HOLD_MIN_INTERVAL_MS, resetBound: hold } : {}) }
+              ...(hold !== undefined ? { floor: Date.now() + MAIN_HOLD_MIN_INTERVAL_MS, resetBound: hold } : {}),
+              ...(stillNeedsCredits ? { creditRecovery: true } : {}) }
             : undefined;
         }
       } else if (queryAfter > Date.now()) {
         mainHardLockRecoveryAttempt = { identity: identityGeneration, credential,
-          delay: previousDelay, after: queryAfter };
+          delay: previousDelay, after: queryAfter, ...(creditRecoveryNeeded() ? { creditRecovery: true } : {}) };
       }
     }
   })().catch(() => {

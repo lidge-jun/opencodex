@@ -183,9 +183,9 @@ hardcoded Bottlerocket effort family". Two ways to still choose an effort:
 Regular Cursor shows a **Max** toggle next to some models. That is Max Mode, a larger context
 window, not a reasoning tier. In the local-agent build the same idea appears as a **Context**
 entry in the model menu, and opencodex lights it up for the native GPT-5.6 family: **272K**
-(default) or **922K** (the 1M opt-in, marked as costing more). The value you pick caps that
+(default) or **872K** (the long-context opt-in, marked as costing more). The value you pick caps that
 turn's context. Routed models show a single window and no Context entry; a provider context
-cap below 922K removes the entry for the native rows too.
+cap below 872K removes the entry for the native rows too.
 
 Reasoning-effort **Max** (opencodex's `max`/`ultra`) is the other meaning, and that one is
 not reachable: Cursor takes the effort ladder from its own table rather than from the gateway,

@@ -245,6 +245,18 @@ test("45-second flight deadline bounds an uncooperative executor and next load s
   expect((await bundled.loadBundledCodexCatalogAsync({ commandCandidates: () => [selected.command], execFile: async () => JSON.stringify(catalog) }))?.models[0]?.slug).toBe("gpt-5.5");
 });
 
+test("retained sync uses the version that supplied the bundle when the live roster is newer", async () => {
+  selected.version = "0.177.1";
+  warmRuntime();
+  await bundled.loadBundledCodexCatalogAsync();
+  const snapshot = bundled.bundledCatalogObservationSnapshot();
+  expect(snapshot.observedVersion).toBe(selected.version);
+  expect(snapshot.observedCatalog).toEqual(catalog);
+  const row = { slug: "gpt-6.3-astra", supported_reasoning_levels: [{ effort: "medium" }, { effort: "persistent" }] };
+  clampCatalogModelsToCodexSupport([row], snapshot);
+  expect(row.supported_reasoning_levels.map(level => level.effort)).toEqual(["medium", "persistent"]);
+});
+
 test("observed effort clamp never invokes synchronous runtime/model probes", () => {
   warmRuntime();
   let syncCalls = 0;
