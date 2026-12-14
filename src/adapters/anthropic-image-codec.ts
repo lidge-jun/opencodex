@@ -352,6 +352,7 @@ export const bunImageValidate: ValidateFn = async input => {
  * downward encoding until a hard cap is met; terminal accepts measured size.
  * `mediaType` must be the ORIGINAL source media type (cache keys include it — C-gate
  * round 1, blocker 4 — and pass-through eligibility depends on it).
+ * Cancellation stops further codec attempts after any in-flight call settles.
  */
 export async function processAt(
   b64: string,
@@ -359,7 +360,9 @@ export async function processAt(
   mediaType: string,
   encode: EncodeFn,
   validate: ValidateFn,
+  signal?: AbortSignal,
 ): Promise<ProcessResult & { pos: number }> {
+  signal?.throwIfAborted();
   const dims = sniffImageDimensions(b64);
   const hash = Bun.hash(b64).toString(36);
   let input: Uint8Array;
@@ -381,25 +384,30 @@ export async function processAt(
       try {
         await validate(input); // sniffable-but-truncated data must not ride pass-through
       } catch {
+        signal?.throwIfAborted();
         return { kind: "failed", pos };
       }
+      signal?.throwIfAborted();
       cachePut(key, "pass");
       return { kind: "pass", b64Length: b64.length, pos };
     }
 
     let last: { data: string; mediaType: string } | null = null;
-    try {
-      for (const quality of spec.qualities) {
-        encodeCalls++;
+    for (const quality of spec.qualities) {
+      signal?.throwIfAborted();
+      encodeCalls++;
+      try {
         last = await encode(input, spec, quality);
+        signal?.throwIfAborted();
         if (last.data.length <= spec.hardCap) {
           cachePut(key, last);
           return { kind: "encoded", data: last.data, mediaType: last.mediaType, pos };
         }
+      } catch {
+        signal?.throwIfAborted();
+        // Decode/encode failure: corrupt or unsupported payload (audit round 2, blocker 2).
+        return { kind: "failed", pos };
       }
-    } catch {
-      // Decode/encode failure: corrupt or unsupported payload (audit round 2, blocker 2).
-      return { kind: "failed", pos };
     }
     if (pos === TERMINAL_POS && last) {
       cachePut(key, last);
