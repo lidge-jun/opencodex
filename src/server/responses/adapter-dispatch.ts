@@ -1,4 +1,5 @@
 import { projectLocalModelRefusalLog, recordUpstreamProviderErrorDetail } from "../request-log-failure-detail";
+import { createPacingDispatchObserver } from "./jev-quota-pacing-apply";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { createAnthropicImageRecovery, recoverAdapterImageContext, retainAdapterFailureResponse } from "./image-context-recovery";
@@ -376,10 +377,11 @@ export async function prepareAdapterExchange(
     const msg = err instanceof Error ? err.message : String(err);
     return formatErrorResponse(400, "invalid_request_error", redactSecretString(msg));
   }
-  // The catch path above always returns, so the request is definitely assigned here.
-  // Capture it in a const so the fetch callbacks read a narrowed, immutable value
-  // (TypeScript drops narrowing for a `let` captured by a nested function).
+  // Keep the narrowed request immutable across fetch callbacks.
   const builtInitialRequest = initialRequest;
+  const observeDispatch = createPacingDispatchObserver(config, route, admissionState, parsed);
+  const dispatchGuard = () => isCanonicalOpenAiForwardProvider(route.provider)
+    ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
   type CredentialReplay = ReturnType<typeof transportState.createCredentialReplayAttempt>;
   transportState.sameTargetRequest = builtInitialRequest;
   transportState.sameTargetParsed = parsed;
@@ -434,11 +436,10 @@ export async function prepareAdapterExchange(
             pacingSlotAcquired: true,
             pacingSlot,
             dispatchOverride: oauthDispatch(builtInitialRequest, parsed, "adapter", true),
-            onPhysicalDispatch: publish,
+            onPhysicalDispatch: observeDispatch(publish),
             providerName: route.providerName,
             modelId: route.modelId,
-            beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-              ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+            beforeDispatch: dispatchGuard(),
           }),
         }));
       } finally { producer?.close(); }
@@ -512,7 +513,7 @@ export async function prepareAdapterExchange(
               dispatchOverride: oauthDispatch(builtInitialRequest, parsed, "adapter", Boolean(handoffReplay)),
               providerName: route.providerName,
               modelId: route.modelId,
-              onPhysicalDispatch: () => {
+              onPhysicalDispatch: observeDispatch(() => {
                 if (deferredInitial) {
                   if (!deferredInitial.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(builtInitialRequest.url));
                   if (compactPrepaid && !compactPrepaidUsed) {
@@ -527,9 +528,8 @@ export async function prepareAdapterExchange(
                   compactPrepaidUsed = true;
                 }
                 handoffReplay?.(builtInitialRequest, transportState.activeAdapter.name, recovery);
-              },
-              beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+              }),
+              beforeDispatch: dispatchGuard(),
             }));
         },
         {
@@ -745,11 +745,10 @@ export async function prepareAdapterExchange(
                   pacingSlotAcquired: true,
                   pacingSlot,
                   dispatchOverride: oauthDispatch(retryRequest, parsed, "adapter", true),
-                  onPhysicalDispatch: publish,
+                  onPhysicalDispatch: observeDispatch(publish),
                   providerName: route.providerName,
                   modelId: route.modelId,
-                  beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                    ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                  beforeDispatch: dispatchGuard(),
                 }),
               });
             });
@@ -803,16 +802,15 @@ export async function prepareAdapterExchange(
                   }, recoveryKind), upstream.signal, sendConnectMs(), parsed.stream,
                   providerFetch(route.provider, options.codexWsRuntimeIdentity, {
                     dispatchOverride: oauthDispatch(retryRequest, parsed, "adapter", Boolean(replay)),
-                    onPhysicalDispatch: () => {
+                    onPhysicalDispatch: observeDispatch(() => {
                       if (replay) upstream.signal.throwIfAborted();
                       if (deferredRefetch && !deferredRefetch.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(retryRequest.url));
                       if (deferredRefetch || replay) confirmDispatch();
                       replay?.(retryRequest, transportState.activeAdapter.name, recoveryKind);
-                    },
+                    }),
                     providerName: route.providerName,
                     modelId: route.modelId,
-                    beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                      ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                    beforeDispatch: dispatchGuard(),
                   }));
               },
               {

@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as z from "zod/v4";
+import { autoSpeedSchema } from "./schema/auto-speed";
 import { compactionRecoveryConfigError } from "./schema/compaction-recovery";
 import { nativeReasoningRetentionConfigError } from "./schema/native-reasoning-retention";
 import { WORKFLOW_BUDGET_SHAPE_HINT, workflowBudgetConfigError } from "./schema/workflow-budget";
@@ -819,6 +820,16 @@ export function telemetryConfigError(value: unknown): string | null {
 }
 
 export function validateConfigCandidate(value: unknown): { ok: true; config: OcxConfig } | { ok: false; error: string } {
+  // The read schema tolerates hand-edited settings. A write must not silently erase them.
+  const autoSpeed = rawConfigRecord(value)?.autoSpeed;
+  if (autoSpeed !== undefined) {
+    const result = autoSpeedSchema.safeParse(autoSpeed);
+    if (!result.success) {
+      const issue = result.error.issues[0];
+      const field = issue?.path.join(".");
+      return { ok: false, error: redactSecretString(`schema_invalid: autoSpeed${field ? "." + field : ""}: ${issue?.message ?? "invalid configuration"}`) };
+    }
+  }
   if (!ultraFastAccountIdsSchema.safeParse(rawConfigRecord(value)?.ultraFastAccountIds).success) {
     return { ok: false, error: "schema_invalid: ultraFastAccountIds: expected an array of nonempty account IDs" };
   }

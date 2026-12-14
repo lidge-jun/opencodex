@@ -8,7 +8,7 @@ import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
 import { isMainQuotaDispatchLive } from "../../codex/main-account-cache";
 import type { CodexAuthContext } from "../../codex/auth-context";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
-import { JEV_PACING_TIER_RANK, jevPacedTierForAccount, type JevPacedTier, type JevPacingReason } from "../../combos/jev-quota-pacing";
+import { jevPacedTierForAccount, type JevPacedTier, type JevPacingReason } from "../../combos/jev-quota-pacing";
 import { noteJevPacingSend, type JevPacingProvider, type JevPacingTierRank } from "../../combos/jev-quota-pacing-history";
 import { comboBlocksSpeedTier } from "../../combos/speed";
 import { normalizeSpeedForecast } from "../../lib/jev-quota-pacing-report";
@@ -16,6 +16,7 @@ import { decideTier, tierObservationContext, type ResolvedFastPolicy } from "../
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-destination";
 import type { OcxComboSpeedTier, OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { OcxJevQuotaPacingPlan } from "../../types/request";
+import { parseOutboundRequestBody } from "./outbound-request-body";
 
 type JevQuotaPacingPlan = OcxJevQuotaPacingPlan;
 type JevQuotaPacingCandidate = JevQuotaPacingPlan["candidates"][number];
@@ -91,20 +92,50 @@ function settle(parsed: OcxParsedRequest, plan: JevQuotaPacingPlan, tier: JevPac
   }
 }
 
-/** The tier rank a settled, non-paced request will send, or null when it cannot be named. */
-function settledTierRank(parsed: OcxParsedRequest): JevPacingTierRank | null {
-  const decision = parsed.options.tierDecision;
-  if (!decision || decision.kind === "drop") return 0;
-  if (decision.kind !== "set") return parsed.options.serviceTier === undefined ? 0 : null;
-  const wire = parsed.options.tierObservation?.fastWire;
-  if (wire?.kind !== "service-tier") return null;
-  return decision.value === wire.canonicalToWire.ultrafast ? 2 : decision.value === wire.canonicalToWire.priority ? 1 : null;
+/** Inspect the serialized send. An unknown tier must invalidate an otherwise Fast-only interval. */
+function dispatchedTierRank(body: BodyInit | null | undefined, observation?: OcxParsedRequest["options"]["tierObservation"]): JevPacingTierRank | null {
+  const payload = typeof body === "string" ? parseOutboundRequestBody(body) : undefined;
+  if (!payload) return null;
+  const tier = payload.service_tier;
+  if (tier === undefined || tier === "default" || tier === "standard") return 0;
+  if (typeof tier !== "string") return null;
+  const wire = observation?.fastWire;
+  const mapping = wire?.kind === "service-tier" ? wire.canonicalToWire : undefined;
+  if (tier === "priority" || tier === mapping?.priority) return 1;
+  if (tier === "ultrafast" || tier === mapping?.ultrafast) return 2;
+  return null;
+}
+
+/** Call only after all local admission and budget checks for this physical attempt have passed. */
+export function recordJevPacingDispatch(
+  config: Pick<OcxConfig, "autoSpeed">,
+  route: PacingRoute,
+  ctx: CodexAuthContext | undefined,
+  body: BodyInit | null | undefined,
+  observation?: OcxParsedRequest["options"]["tierObservation"],
+): void {
+  if (!config.autoSpeed?.enabled || codexQuotaScopeForModel(route.modelId) !== "shared") return;
+  const account = pacingAccount(route, ctx);
+  if (!account) return;
+  noteJevPacingSend(account.provider, account.id, dispatchedTierRank(body, observation), Date.now(),
+    ctx?.kind === "pool" ? ctx.generation : undefined);
+}
+
+type Dispatch = (body?: BodyInit | null) => void;
+
+/** Read the current credential and wire policy on each attempt, after the receipt can no longer refuse it. */
+export function createPacingDispatchObserver(
+  config: Pick<OcxConfig, "autoSpeed">, route: PacingRoute, admission: { authCtx: CodexAuthContext }, parsed: OcxParsedRequest,
+): (admit: Dispatch) => Dispatch {
+  return admit => !config.autoSpeed?.enabled ? admit : body => {
+    admit(body);
+    recordJevPacingDispatch(config, route, admission.authCtx, body, parsed.options.tierObservation);
+  };
 }
 
 /**
  * Choose the tier for the account about to serve this request. Call after every account
- * selection and before the adapter builds the request. Without a pacing plan the request is left
- * alone; its tier is only recorded, so the history can tell paced consumption from other traffic.
+ * selection and before the adapter builds the request. A plan alone is never evidence of a send.
  */
 export function applyJevQuotaPacing(
   parsed: OcxParsedRequest,
@@ -126,10 +157,7 @@ export function applyJevQuotaPacing(
       ctx.mainQuotaWriter = dispatch.writer;
     }
   }
-  if (!plan) {
-    if (account) noteJevPacingSend(account.provider, account.id, settledTierRank(parsed), now);
-    return;
-  }
+  if (!plan) return;
   const permitted = plan.candidates.map(candidate => candidate.tier).filter(tier => {
     if (tier !== "ultrafast") return true;
     if (!account) return false;
@@ -138,6 +166,11 @@ export function applyJevQuotaPacing(
   });
   const choice = jevPacedTierForAccount(account, permitted, now, plan.ceilingPercent);
   settle(parsed, plan, choice.tier, choice.reason);
+  // Auth runs before Auto chooses a tier. Keep its live dispatch guard in sync on every replay.
+  if (ctx) {
+    if (choice.tier === "ultrafast") ctx.ultraFast = true;
+    else delete ctx.ultraFast;
+  }
   const report = parsed.options.tierObservation?.jevQuotaPacing;
   if (report) {
     report.plannedTier = choice.tier;
@@ -152,5 +185,4 @@ export function applyJevQuotaPacing(
     });
     if (forecast) report.forecast = forecast;
   }
-  if (account) noteJevPacingSend(account.provider, account.id, JEV_PACING_TIER_RANK[plan.applied ?? "standard"], now);
 }

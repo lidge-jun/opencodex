@@ -335,9 +335,14 @@ For each Auto request the proxy picks the route and account as usual. It then se
 permitted tier whose projected consumption stays within every observed quota window until reset.
 The default reserve is 5%, so the forecast must stay at or below 95% used. A reserve is a planning
 target. A change in demand or use by other clients can still exhaust a window.
+The reserve accepts whole percentages from 0 to 99. For example, after enabling Auto,
+`ocx config set autoSpeed.quotaReservePercent 10` sets a 90% usage target. Invalid settings
+in `ocx config set` or `ocx config import` leave the saved configuration unchanged.
 
 The proxy shares local quota history across models using the same Codex subscription account.
-It records quota readings from existing collectors and responses, including manual traffic.
+It projects usage from the time of the latest reading through reset. Speed history reflects
+requests sent upstream, including manual requests and native compaction. Local refusals do
+not count. The history file keeps recent samples within 8 MiB.
 A new history needs three readings in the current period spanning at least 30 minutes for a
 five-hour window or six hours for a weekly or monthly window. Stale or incomplete evidence,
 API-key routes and providers without comparable subscription windows use Standard under Auto.
@@ -346,6 +351,7 @@ Request details show the selected speed, the tier sent and the reason. When a fo
 they also show the current percentage and projected use at reset for each permitted speed. A projection
 above 100% means demand would exhaust the window before reset. The upstream tier echo is separate.
 Turning Auto speed off removes the added choices on the next catalog refresh.
+The previous default returns only if the model still offers that speed.
 
 ## Fast tier rules
 

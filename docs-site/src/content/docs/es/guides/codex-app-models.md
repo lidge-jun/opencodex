@@ -174,6 +174,33 @@ El backend de ChatGPT acepta niveles desde `none` hasta `max`, así que una soli
 
 La publicidad del catálogo de los dos niveles superiores es incondicional: `ocx sync` ya no elimina `max` o `ultra` cuando el binario Codex instalado es demasiado viejo para ofrecerlos: las versiones Codex sin esos peldaños están fuera de soporte, y ocultarlos de los clientes actuales cuesta más de lo que compra. Otros peldaños todavía se intersectan con la escalera de entorno de ejecución observada, y un diagnóstico de pinza registrado por un binario anterior deja de aplicarse una vez que el binario en esa ruta informa una versión diferente (el caso de actualización en el lugar), por lo que `ocx status` y `ocx doctor` dejan de advertir sobre una pinza que el entorno de ejecución actualizado ya no necesita. La visibilidad del catálogo no es un derecho: la publicidad `max` / `ultra` no garantiza que la cuenta ascendente o el proveedor acepte el nivel, y para los modelos nativos más antiguos cuya escalera real se detenga en `xhigh`, la limitación aplicada al protocolo descrita antes aún mapea la selección en el momento de la solicitud.
 
+<a id="auto-speed"></a>
+
+## Velocidad automática
+
+Activa **Velocidad automática** en **Modelos → Ajustes del modelo** y actualiza la lista de modelos
+del cliente. Los modelos con Fast o Ultrafast ofrecen la opción **Auto**. **Usar Auto por defecto**
+cambia la selección inicial del catálogo. El cliente puede conservar su propia elección.
+Al desactivar la función, solo se recupera la velocidad anterior si el modelo aún la admite.
+
+Al elegir **Auto**, OpenCodex selecciona primero la ruta y la cuenta habituales. Después elige la
+velocidad permitida más rápida que, según la previsión, respeta la reserva en todas las ventanas.
+La reserva inicial es del 5 %. Admite enteros de 0 a 99. Con la función activa, el comando
+`ocx config set autoSpeed.quotaReservePercent 10` fija un objetivo de consumo del 90 %.
+Si los ajustes de Auto no son válidos, `ocx config set` y `ocx config import` conservan la configuración guardada.
+
+El historial local se comparte entre modelos que usan la misma cuenta de suscripción. El archivo
+conserva las muestras recientes hasta un máximo de 8 MiB. Se cuentan las solicitudes enviadas,
+incluidas las manuales y las de compactación nativa. La previsión abarca desde la última lectura
+hasta el reinicio de la cuota. Cada ventana requiere tres lecturas del período actual que abarquen
+al menos 30 minutos para una ventana de cinco horas o seis horas para una semanal o mensual.
+Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto
+utiliza la velocidad estándar. Ultrafast también requiere permiso para la credencial en uso.
+
+Los detalles de la solicitud muestran la velocidad elegida, la enviada y, cuando está disponible,
+la previsión de cada ventana. Si supera el 100 %, se prevé que la cuota se agote antes del reinicio.
+La demanda puede variar y otros clientes también pueden consumir cuota.
+
 <a id="fast-tier-rules"></a>
 
 ## Reglas de nivel rápido

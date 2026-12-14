@@ -174,6 +174,7 @@ import {
 } from "../../codex/loopback-target";
 import { slugsEquivalent } from "../../providers/slug-codec";
 import { applyCompactFastTier } from "./compact-fast-tier";
+import { recordJevPacingDispatch } from "./jev-quota-pacing-apply";
 import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
 import {
@@ -1150,7 +1151,11 @@ async function handleResponsesCompactInTurn(
                 { ...init, headers: sendHeaders, body: JSON.stringify({ ...buildCompactSendBody() as typeof compactBody, model: route.modelId }) },
                 init.signal ?? req.signal, connectMs(), false, physicalFetch);
             } : undefined,
-          onPhysicalDispatch: () => { noteCredentialAttemptSend(logCtx, route, sendProvider, receipt?.recovery ?? upstreamRecovery); receipt?.onDispatch?.(); },
+          onPhysicalDispatch: body => {
+            noteCredentialAttemptSend(logCtx, route, sendProvider, receipt?.recovery ?? upstreamRecovery);
+            receipt?.onDispatch?.();
+            recordJevPacingDispatch(config, { provider: sendProvider, modelId: route.modelId }, sendAuthCtx, body);
+          },
         }),
         // Every credential-bearing forward send gets manual redirects, not only
         // pool sends: direct mode carries the caller's credential too (#914).

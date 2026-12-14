@@ -7,7 +7,7 @@ import {
   type JevPacingCurrentWindow,
 } from "../../src/combos/jev-quota-pacing";
 import {
-  flushJevPacingHistory, JEV_PACING_HISTORY_FILENAME, loadJevPacingHistory, noteJevPacingSend, readJevPacingSeries,
+  flushJevPacingHistory, JEV_PACING_HISTORY_FILENAME, JEV_PACING_HISTORY_LIMITS, loadJevPacingHistory, noteJevPacingSend, readJevPacingSeries,
   recordJevPacingWindows, replaceJevPacingRoster, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests,
   type JevPacingPoint, type JevPacingTierRank,
 } from "../../src/combos/jev-quota-pacing-history";
@@ -115,6 +115,18 @@ describe("JEV quota pacing forecast", () => {
     const forecast = forecastJevPacingWindow("weekly", { percent: 30, resetAt: weeklyReset, observedAt: NOW }, [...previous, ...enough], NOW)!;
     expect(forecast.spanMs).toBe(12 * HOUR);
     expect(forecast.projected.standard).toBeCloseTo(30 + 30 / 12 * 72, 5);
+  });
+
+  test("a cached reading still projects from the time it was observed through reset", () => {
+    const reset = NOW + 30 * MIN;
+    const series = { "5h": ramp(reset, NOW, 30 * MIN, 20, 80, 3, 1) };
+    const windows = [reading("5h", 80, reset)];
+    for (const elapsed of [0, 29 * MIN]) {
+      const choice = chooseJevPacedTier({ windows, series, permitted: ["fast"], now: NOW + elapsed });
+      expect(choice.forecasts[0]!.resetsInMs).toBe(30 * MIN - elapsed);
+      expect(choice.forecasts[0]!.projected.fast).toBeCloseTo(140, 5);
+      expect(choice.tier).toBe("standard");
+    }
   });
 
   test("a reading that drops inside a period restarts the verifiable history", () => {
@@ -242,6 +254,32 @@ describe("JEV quota pacing history", () => {
     noteJevPacingSend("codex", "a", null, at(5.1));
     recordJevPacingWindows("codex", "a", 1, weekly(7, at(5.5)), NOW); // a send whose tier is unknown
     expect(readJevPacingSeries("codex", "a")!.weekly!.map(point => point.tier)).toEqual([undefined, 1, 1, undefined, 0, 0, undefined]);
+  });
+
+  test("a full roster persists within the loader's UTF-8 limit and keeps recent samples after restart", async () => {
+    const { accounts, bytes, resolutionMs, ageMs } = JEV_PACING_HISTORY_LIMITS;
+    const rows = Array.from({ length: accounts }, (_, i) => ({ id: `账号-${i}`, lineage: `lineage-${i}`, generation: 1 }));
+    replaceJevPacingRoster("codex", rows);
+    const count = ageMs / resolutionMs;
+    for (let i = count - 1; i >= 0; i--) {
+      const at = NOW - i * resolutionMs;
+      const windows = [...weekly(10, at), { window: "5h", percent: 5, observedAt: at, resetAt: NOW + HOUR }];
+      for (const row of rows) recordJevPacingWindows("codex", row.id, 1, windows, NOW);
+    }
+    flushJevPacingHistory();
+    await settleJevPacingHistoryPersistenceForTests();
+    expect(readFileSync(join(home, JEV_PACING_HISTORY_FILENAME)).byteLength).toBeLessThanOrEqual(bytes);
+    expect(readJevPacingSeries("codex", rows[0]!.id)!.weekly).toHaveLength(count);
+    resetJevPacingHistoryForTests();
+    loadJevPacingHistory(NOW);
+    replaceJevPacingRoster("codex", rows);
+    for (const row of rows) {
+      const series = readJevPacingSeries("codex", row.id);
+      for (const name of ["5h", "weekly"] as const) {
+        expect(series?.[name]?.at(-1)?.at).toBe(NOW);
+        expect(series?.[name]?.at(-3)?.at).toBe(NOW - 2 * resolutionMs);
+      }
+    }
   });
 
   test("history persists across a restart for the same account only", async () => {

@@ -1,4 +1,4 @@
-import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
+import { applyJevQuotaPacing, createPacingDispatchObserver, recordJevPacingDispatch } from "./jev-quota-pacing-apply";
 import { codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
 import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { clientFacingModelText } from "../../lib/error-destination";
@@ -778,10 +778,7 @@ export async function preparePassthroughExchange(
     const { compactHandoffSendCeiling } = sendBudgetState;
     const reserveRetrySpend = () => sendBudgetState.adapterSendBudget?.spendEnforced === true
       && (compactHandoffSendCeiling !== undefined || isCanonicalOpenAiForwardProvider(route.provider) && transientSendPolicy() !== null);
-    const transientSendAttempts = (): number => transientSendCapFor(
-      transientSendPolicy()?.attempts,
-      sendBudgetState.targetSendsUsed,
-    );
+    const transientSendAttempts = () => transientSendCapFor(transientSendPolicy()?.attempts, sendBudgetState.targetSendsUsed);
     const configuredTransientSendBudgetExhausted = (): boolean =>
       transientSendPolicy() !== null && transientSendAttempts() === 0;
     // Judged once on the inbound body and once per send on the body that physically leaves; the
@@ -792,7 +789,11 @@ export async function preparePassthroughExchange(
       parsed,
       currentRequest: () => request,
     });
-    const recordPhysicalSend = replayGuard.sendHandler;
+    const observeDispatch = createPacingDispatchObserver(config, route, admissionState, parsed);
+    const recordPhysicalSend = (next?: () => void) => observeDispatch(replayGuard.sendHandler(next));
+    const dispatchGuard = () => isCanonicalOpenAiForwardProvider(route.provider)
+      ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config,
+        route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
     /**
      * The operator's replacement grant for THIS logical request.
      *
@@ -837,9 +838,7 @@ export async function preparePassthroughExchange(
         admissionState.authCtx.mainQuotaDispatch = renewMainQuotaDispatchForAttempt(admissionState.authCtx.mainQuotaDispatch);
       }
       const accounting = sendAccounting(), report = accounting.report;
-      const credentialGuard = isCanonicalOpenAiForwardProvider(route.provider)
-        ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config,
-          route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
+      const credentialGuard = dispatchGuard();
       let started = false;
       const run = () => fetchWithHeaderTimeout(
       request.url,
@@ -1025,7 +1024,11 @@ export async function preparePassthroughExchange(
     // #6969: Subscription sends hold empty lifecycle frames so a pre-output refusal reaches the ladder below.
     const preOutputRefusals = new PoolPreOutputRefusals();
     const preOutputRefusalHold = () => subscriptionPreOutputRefusalHold(admissionState.authCtx, route.provider, connectMs, options.comboAttempt);
-    const onContinuationDispatch = createNativeContinuationDispatch(sendBudgetState, logCtx);
+    const admitContinuation = createNativeContinuationDispatch(sendBudgetState, logCtx);
+    const onContinuationDispatch = (frame: Parameters<typeof admitContinuation>[0]) => {
+      admitContinuation(frame);
+      recordJevPacingDispatch(config, route, admissionState.authCtx, frame.text, parsed.options.tierObservation);
+    };
     try {
       // Transient-5xx pre-stream retry (devlog/_plan/260716_claudecode_hardening/010):
       // the ChatGPT backend emits transient 502/520s that an immediate retry absorbs.
@@ -1056,8 +1059,7 @@ export async function preparePassthroughExchange(
               onContinuationDispatch,
               accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
               onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
-              beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+              beforeDispatch: dispatchGuard(),
               preOutputRefusalHold: preOutputRefusalHold(),
             }),
             route.provider.authMode === "forward")
@@ -1143,8 +1145,7 @@ export async function preparePassthroughExchange(
             onContinuationDispatch,
             accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
             onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
-            beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-              ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+            beforeDispatch: dispatchGuard(),
           }), route.provider.authMode === "forward").then(adoptObservedResponse),
         { abortSignal: upstream.signal, label: safeHostLabel(request.url), destination: errorDestinationLabel(request.url),
           attempts: remainingTransientSendBudget(transientSendAttempts()),
@@ -1236,8 +1237,7 @@ export async function preparePassthroughExchange(
                 onContinuationDispatch,
                 accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
                 onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
-                beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                  ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                beforeDispatch: dispatchGuard(),
               }),
               route.provider.authMode === "forward")
               .then(adoptObservedResponse);
@@ -1618,8 +1618,7 @@ export async function preparePassthroughExchange(
                 onContinuationDispatch,
                 accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
                 onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
-                beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                  ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                beforeDispatch: dispatchGuard(),
               }),
               route.provider.authMode === "forward")
               .then(adoptObservedResponse);

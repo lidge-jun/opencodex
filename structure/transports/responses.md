@@ -270,11 +270,11 @@ stream, and every timeout, read failure, or cancellation cancels the reader and 
 cancellation terminates dispatch before rotation can persist another key.
 
 ### Routed service-tier capability
-When enabled, global Auto consumes an explicit `service_tier: auto` in `core-normalize.ts`. `jev-quota-pacing-apply.ts` settles it against the selected account before request preparation, account moves and credential replay. Native compaction and native Chat or Messages children consume it at Standard.
+When enabled, global Auto consumes an explicit `service_tier: auto` in `core-normalize.ts`. `jev-quota-pacing-apply.ts` settles it after each account selection and credential replay, keeping the Ultrafast dispatch check aligned with the chosen tier. Native compaction and native Chat or Messages children consume Auto at Standard.
+Ordinary and compact requests contribute the serialized tier to [Auto speed history](../providers/jev-decision.md#loaded-advisory-quota) only at physical dispatch, after local admission. A retry contributes to the account that sends it.
 OpenAI-compatible service-tier support is resolved only after the final provider/model wire is known. `supportsServiceTier` remains the provider fallback, while the exact `modelSupportsServiceTier` map can override it per upstream model, including an explicit `false`.
-The catalog and request path share this decision: a routed row publishes `service_tiers` only when the resolved policy is eligible, and the final-route normalizer applies the same gate to
-`service_tier`. Both `openai-responses` and `openai-chat` use the resolved provider/model capability
-for catalog publication, routing evidence, and fingerprints. Canonical Fast injection additionally
+The same eligibility check gates catalog `service_tiers` and the normalized request's `service_tier`.
+Both `openai-responses` and `openai-chat` use that capability for catalog publication, routing evidence and fingerprints. Canonical Fast injection additionally
 requires a compatible FastWire mapping on the final adapter and an eligible policy. Setting
 `fastMode: false` drops it. Combos also apply their [per-target speed policy](responses-combo-boundaries.md#per-target-speed). On classified Chat routes, `chatServiceTier` separately authorizes
 foreign caller values; an exact-model `true` does not grant that forwarding permission. On

@@ -19,8 +19,12 @@ export function applyAutoSpeed(entries: RawEntry[], config: Pick<OcxConfig, "aut
         else delete row.service_tiers;
       }
       if (row.default_service_tier === AUTO && Object.hasOwn(previous, "previous")) {
-        if (previous.previous === false) delete row.default_service_tier;
-        else if (previous.previous === null || typeof previous.previous === "string") row.default_service_tier = previous.previous;
+        // Capability filtering may have withdrawn the saved tier while Auto was the default.
+        const saved = previous.previous;
+        if (saved === null) row.default_service_tier = null;
+        else if (typeof saved === "string" && Array.isArray(row.service_tiers)
+          && row.service_tiers.some(t => t?.id === saved)) row.default_service_tier = saved;
+        else delete row.default_service_tier;
       }
       delete row[MARKER];
     }

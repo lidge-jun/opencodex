@@ -6,7 +6,7 @@
  * reads it back.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig } from "../../src/config";
@@ -63,6 +63,14 @@ afterEach(() => {
 });
 
 describe("/api/settings autoSpeed", () => {
+  test("a hand-edited invalid Auto block does not prevent the rest of the config from loading", () => {
+    const config = baseConfig();
+    writeFileSync(join(TEST_DIR, "config.json"), JSON.stringify({ ...config, autoSpeed: { enabled: true, quotaReservePercent: 100 } }));
+    const loaded = loadConfig();
+    expect(loaded.autoSpeed).toBeUndefined();
+    expect(loaded.providers.openai!.baseUrl).toBe(config.providers.openai!.baseUrl);
+  });
+
   test("opt-in, refresh, strict validation, durable defaults and rollback", async () => {
     const config = baseConfig();
     saveConfig(config);

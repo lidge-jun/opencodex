@@ -154,10 +154,14 @@ function intervalTier(bucket: Bucket, from: number, to: number): JevPacingTierRa
 }
 
 /** Record the tier of one physical send on an account. Unregistered accounts are ignored. */
-export function noteJevPacingSend(provider: JevPacingProvider, id: string, tier: JevPacingTierRank | null, now = Date.now()): void {
+export function noteJevPacingSend(
+  provider: JevPacingProvider, id: string, tier: JevPacingTierRank | null, now = Date.now(), generation?: number,
+): void {
   ownRoot();
   if (!finite(now)) return;
-  const bucket = bucketFor(keyOf(provider, id), true, now);
+  const key = keyOf(provider, id);
+  if (generation !== undefined && registrations.get(key)?.generation !== generation) return;
+  const bucket = bucketFor(key, true, now);
   if (!bucket) return;
   const last = bucket.sends.at(-1);
   // A send older than one already recorded cannot be ordered; make the affected intervals unlabelled.
@@ -274,6 +278,29 @@ let persistWrite: Promise<void> = Promise.resolve();
 /** Test-only: resolves once the last requested write has finished. */
 export function settleJevPacingHistoryPersistenceForTests(): Promise<void> { return persistWrite; }
 
+/** Keep the newest samples of every window on disk without trimming the live forecast. */
+function serializeHistory(): string {
+  const accounts = Object.fromEntries([...buckets].map(([key, { lineage, series }]) => [key, { lineage, series: { ...series } }]));
+  const limit = JEV_PACING_HISTORY_LIMITS.bytes;
+  for (;;) {
+    const body = JSON.stringify({ version: 1, accounts }) + "\n";
+    const size = Buffer.byteLength(body);
+    if (size <= limit) return body;
+    // Reduce the longest series first. Recheck the actual bytes including escaped IDs and
+    // the final newline. The bounded account metadata alone always fits.
+    const windows = Object.values(accounts).map(account => account.series);
+    const longest = Math.max(...windows.flatMap(series => Object.values(series).map(points => points.length)));
+    // Cap each pass even when a single long series would otherwise shed one point at a time.
+    const keep = Math.floor(longest * Math.min(0.9, limit / size));
+    for (const series of windows) {
+      for (const name of JEV_PACING_WINDOWS) {
+        const points = series[name];
+        if (points && points.length > keep) series[name] = points.slice(points.length - keep);
+      }
+    }
+  }
+}
+
 /**
  * Write the history now when it changed, through the same hardened config-directory writer as
  * the other quota caches. Persistence is optional evidence: a failure is dropped.
@@ -283,9 +310,8 @@ export function flushJevPacingHistory(): void {
   const dir = root;
   if (!dirty || dir === undefined || dir !== getConfigDir()) return;
   dirty = false;
-  const body = JSON.stringify({ version: 1,
-    accounts: Object.fromEntries([...buckets].map(([key, bucket]) => [key, { lineage: bucket.lineage, series: bucket.series }])) });
-  persistWrite = withConfigDirHardeningSettled(dir, () => atomicWriteFile(join(dir, JEV_PACING_HISTORY_FILENAME), `${body}\n`))
+  const body = serializeHistory();
+  persistWrite = withConfigDirHardeningSettled(dir, () => atomicWriteFile(join(dir, JEV_PACING_HISTORY_FILENAME), body))
     .catch(() => { /* the in-memory history stays authoritative */ });
 }
 

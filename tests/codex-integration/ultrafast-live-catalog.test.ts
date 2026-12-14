@@ -31,6 +31,19 @@ test("global Auto is idempotent, reversible and scoped to rows with an accelerat
   expect(rows).toEqual(before);
 });
 
+test("removing the Auto overlay cannot restore a withdrawn default", () => {
+  const rows: RawEntry[] = ["ultrafast", "priority", "flex", "ultrafast"].map((tier, index) => ({
+    slug: `model-${index}`, service_tiers: [{ id: "priority" }, { id: "ultrafast" }, { id: "flex" }], default_service_tier: tier,
+  }));
+  applyAutoSpeed(rows, { autoSpeed: { enabled: true, defaultSpeed: "auto" } });
+  for (const row of rows) row.service_tiers = [{ id: "auto" }, { id: "priority" }];
+  delete rows[2]!.service_tiers;
+  rows[3]!.default_service_tier = "priority"; // an independent catalog edit wins
+  applyAutoSpeed(rows, {});
+  expect(rows.map(row => row.default_service_tier)).toEqual([undefined, "priority", undefined, "priority"]);
+  for (const row of rows) expect(row).not.toHaveProperty("opencodex_auto_speed");
+});
+
 /** Derive the declaration from provider policy, as live discovery does. */
 function model(overrides: Partial<OcxProviderConfig> = {}): CatalogModel {
   return applyProviderConfigHints("gateway", {

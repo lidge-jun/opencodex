@@ -155,6 +155,10 @@ Un alias nativo se hace cargo intencionalmente de un ID de modelo de primera per
 
 ## Fast y Ultrafast en Codex
 
+Al activar la [velocidad automática](/es/guides/codex-app-models/#auto-speed), los combos con opciones
+de velocidad también ofrecen Auto. Se mantienen el destino y la cuenta elegidos. Auto respeta las
+velocidades permitidas para ese destino y usa la estándar si falta historial de suscripción.
+
 En el panel actual, abre **Modelos → Combos**, activa **Configurar velocidades por destino** y marca
 **Rápido** o **Ultrarrápido** en cada destino donde quieras permitir esos modos. Deja ambas casillas
 sin marcar para usar el modo Estándar. Por ejemplo, puedes permitir Ultrafast en el destino de

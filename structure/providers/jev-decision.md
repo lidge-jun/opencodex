@@ -118,7 +118,16 @@ array/object answers, and duplicate-probability refusal) without live vendor net
 
 ## Loaded advisory quota
 
-Auto speed also activates the quota sink independently of JEV. `src/combos/jev-quota-pacing-history.ts` keeps bounded samples per account lineage and reset window. `src/combos/jev-quota-pacing.ts` forecasts permitted tiers from those samples without probing a provider. Disabling Auto stops history collection even if advisory signals stay on.
+`jevQuotaSignalsWanted` in `src/combos/jev-quota-activation.ts` keeps the shared sink active while
+global Auto speed is enabled or any live JEV combo has `decisionQuotaSignals: true`. Removing the
+last such combo leaves the rosters and windows intact while Auto remains enabled.
+
+Only Auto collects pacing history. `src/combos/jev-quota-pacing-history.ts` keeps samples per
+account lineage and window. The 8 MiB disk budget trims older samples from the saved copy.
+Each interval uses the slowest observed dispatch, including native compaction and the 15-minute
+carry for delayed usage. Unknown tiers and incomplete send history leave the interval unlabelled.
+`src/combos/jev-quota-pacing.ts` projects usage from the observation time through reset using
+loaded evidence alone.
 
 `decisionQuotaSignals: true` is the per-Combo opt-in across TypeSafe, System One and model
 backends. `src/combos/jev-quota-config.ts` merges partial `decisionQuotaTiers` over limited 70 /
@@ -135,11 +144,12 @@ binding, so if it completes after activation it publishes nothing (unknown) inst
 live config through `registerLiveConfigObserver` in `src/lib/state-store-registrations.ts`
 (notified by live adoption, live reconciliation and published-but-unreconciled combo writes, never
 by detached reads), is started last by `src/server/index/optional-listeners.ts` and stopped with
-it. The first live JEV combo with `decisionQuotaSignals: true` registers the snapshot-backed sink and
+it. The first consumer registers the snapshot-backed sink and
 replays the stores once through observe-only reads (`peekAuthStore`, `peekCodexAccountRecordStore`,
-in-memory `peekMainDecisionRow`) with no hardening, backup, write, credential resolution or probe;
-the last one turning off, deletion, or a config-root change detaches the sink first and then
-withdraws every roster and window. Evidence observed while inactive is not retained, so it starts
+in-memory `peekMainDecisionRow`) with no hardening, backup, write, credential resolution or probe.
+Losing the last consumer detaches the sink before withdrawing all rosters and windows. A config-root
+change or an Auto toggle restarts the owner if demand remains. Activation replays rosters and
+loads saved history only for Auto. Live windows need fresh publications. Evidence observed while inactive is not retained, so it starts
 accumulating at activation. With no retained main credential the native-main row is known-unusable, as
 before. A retained credential counts only for the root whose identity/credential observation claimed
 it; for any other root the row is unknown, and its writers stale, until the next owned observation. `tests/routing/jev-quota-core-boundary.test.ts` keeps the snapshot and activation

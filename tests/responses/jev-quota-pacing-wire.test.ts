@@ -10,13 +10,20 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
+import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { clearAccountQuota } from "../../src/codex/quota";
+import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
+import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
+import { resetCodexAccountEgressConfigForTests } from "../../src/codex/account-egress-runtime";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { resolveCodexModelEntitlements, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { normalizeJevQuotaPacingReport } from "../../src/lib/jev-quota-pacing-report";
 import { peekMainDecisionRow } from "../../src/codex/main-account-cache";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { deactivateJevQuotaActivation, reconcileJevQuotaActivation } from "../../src/combos/jev-quota-activation";
-import { readJevPacingSeries, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests } from "../../src/combos/jev-quota-pacing-history";
+import { readJevPacingSeries, recordJevPacingWindows, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests } from "../../src/combos/jev-quota-pacing-history";
 import { notifyCodexStoreLoaded, publishDecisionAccountQuota } from "../../src/lib/decision-quota-sink";
 import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { fastPolicyForModel } from "../../src/providers/service-tier";
@@ -24,6 +31,7 @@ import { applyJevQuotaPacing, planJevQuotaPacing } from "../../src/server/respon
 import type { CodexAccountCredentialRecord, OcxParsedRequest } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { handleResponses } from "../../src/server/responses/core";
+import { handleResponsesCompact } from "../../src/server/responses/compact";
 import type { OcxComboSpeedTier, OcxConfig } from "../../src/types";
 
 const HOUR = 3_600_000;
@@ -57,6 +65,8 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
   afterEach(async () => {
     deactivateJevQuotaActivation();
     resetCodexModelEntitlementCacheForTests();
+    clearAccountQuota(); clearCodexUpstreamHealth(); clearThreadAccountMap();
+    clearPoolRotationState(); clearPoolRecoveryState(); resetCodexAccountEgressConfigForTests();
     await settleJevPacingHistoryPersistenceForTests();
     resetJevPacingHistoryForTests();
     releaseSpendHome?.();
@@ -152,6 +162,112 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
   });
 
   const BOTH: OcxComboSpeedTier[] = ["fast", "ultrafast"];
+
+  /** An established Pool account with a calm weekly window and no sends in its latest interval. */
+  function storedPool() {
+    const id = "work";
+    const config = pacingConfig(BOTH, {
+      activeCodexAccountId: id, autoSwitchThreshold: 0,
+      codexAccounts: [{ id, email: "work@example.test", isMain: false }],
+    });
+    Object.assign(config.providers.openai!, { codexAccountMode: "pool", upstreamWebsocket: false });
+    const credential = { accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
+      expiresAt: Date.now() + HOUR };
+    const generation = saveCodexAccountCredential(id, credential);
+    bindStoredCodexPoolRoutingForTests();
+    reconcileJevQuotaActivation(config);
+    const now = Date.now();
+    const weekly = (at: number) => [{ window: "weekly", percent: 10, observedAt: at, resetAt: now + 72 * HOUR }];
+    recordJevPacingWindows("codex", id, generation, weekly(now - 9 * HOUR), now - 9 * HOUR);
+    for (const ago of [5 * HOUR, HOUR]) publishDecisionAccountQuota("codex", id, generation, weekly(now - ago), false);
+    publishDecisionAccountQuota("codex", id, generation, weekly(now - HOUR / 3), false);
+    const finish = () => {
+      publishDecisionAccountQuota("codex", id, generation, weekly(Date.now()), false);
+      const points = readJevPacingSeries("codex", id)?.weekly;
+      expect(points).toHaveLength(5);
+      return points!.at(-1)!.tier;
+    };
+    return { config, id, credential, generation, finish, weekly };
+  }
+
+  test("a manual Fast send alone labels its Pool interval Fast", async () => {
+    const { config, finish } = storedPool();
+    expect(await sendTier(config, "priority", MODEL)).toBe("priority");
+    expect(finish()).toBe(1);
+  });
+
+  test("a 429 retry records each physical tier on the account that sent it", async () => {
+    process.env.CODEX_HOME = join(home, "without-native-main");
+    const { config, weekly, finish } = storedPool();
+    config.accountPoolStrategy = "round-robin";
+    config.codexAccounts!.push({ id: "other", email: "other@example.test", isMain: false });
+    const other = saveCodexAccountCredential("other", { accessToken: "other-access", refreshToken: "other-grant",
+      chatgptAccountId: "other-account", expiresAt: Date.now() + HOUR });
+    const now = Date.now();
+    // The fallback has no current quota reading, so an Auto replay must drop Fast.
+    for (const at of [now - 2 * HOUR, now - HOUR]) recordJevPacingWindows("codex", "other", other, weekly(at), at);
+    const attempts: unknown[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input instanceof Request ? input.url : input).endsWith("/responses")) {
+        return Response.json({ rate_limit: { primary_window: { used_percent: 10 } } });
+      }
+      const account = new Headers(init?.headers).get("chatgpt-account-id");
+      attempts.push([account, JSON.parse(String(init?.body)).service_tier]);
+      return account === "fixture-account"
+        ? Response.json({ error: { message: "You have hit your usage limit." } }, { status: 429, headers: { "retry-after": "600" } })
+        : Response.json({ id: "resp_retry", object: "response", status: "completed", model: MODEL, output: [] });
+    }) as typeof fetch;
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: MODEL, input: "ping", stream: false, service_tier: "auto" }),
+    }), config, { model: "", provider: "" });
+    expect(response.status, await response.text()).toBe(200);
+    expect(attempts).toEqual([["fixture-account", "priority"], ["other-account", undefined]]);
+    expect(finish()).toBe(1);
+    recordJevPacingWindows("codex", "other", other, weekly(Date.now()));
+    expect(readJevPacingSeries("codex", "other")?.weekly?.at(-1)?.tier).toBe(0);
+  });
+
+  test.each(["priority", "auto"])("a locally refused %s request leaves no send in the account history", async service_tier => {
+    const { config, finish } = storedPool();
+    config.maxUpstreamBodyBytes = 1;
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: MODEL, input: "ping", stream: false, service_tier }),
+    }), config, { model: "", provider: "" });
+    expect(response.status, await response.text()).toBe(413);
+    expect(sent).toHaveLength(0);
+    expect(finish()).toBeUndefined();
+  });
+
+  test.each(["priority", "auto"])("native compact at %s and a Fast send share the same Pool interval", async service_tier => {
+    const { config, finish } = storedPool();
+    expect(await sendTier(config, "auto", MODEL)).toBe("priority");
+    const response = await handleResponsesCompact(new Request("http://localhost/v1/responses/compact", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: MODEL, input: [], service_tier }),
+    }), config, { model: "", provider: "" });
+    expect(response.status, await response.text()).toBe(200);
+    expect(sent.map(body => body.service_tier)).toEqual(["priority", service_tier === "auto" ? undefined : "priority"]);
+    expect(finish()).toBe(service_tier === "auto" ? 0 : 1);
+  });
+
+  test("Auto Ultrafast rechecks the current Pool allowlist at dispatch", async () => {
+    const { config, id, credential, generation, finish } = storedPool();
+    await resolveCodexModelEntitlements(config, {
+      credentials: [{ ...credential, accountId: id, credentialIdentity: `pool:${generation}:${credential.chatgptAccountId}` }],
+      fetcher: (async () => Response.json({ models: [{ slug: MODEL, visibility: "list", supported_in_api: true,
+        service_tiers: [{ id: "ultrafast" }] }] })) as unknown as typeof fetch,
+    });
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: MODEL, input: "ping", stream: false, service_tier: "auto" }),
+    }), config, { model: "", provider: "" }, { codexAuthPolicy: { ...config, ultraFastAccountIds: [] } });
+    expect(response.status, await response.text()).toBe(429);
+    expect(sent).toHaveLength(0);
+    expect(finish()).toBeUndefined();
+  });
+
   // Each case runs in its own home: [name, permission, history, global Fast toggle, caller tier, sent tier].
   const cases: [string, OcxComboSpeedTier[] | undefined, (hoursAgo: number) => number, boolean | undefined, string | undefined, string | undefined][] = [
     // Auto: the fastest permitted tier the serving account is forecast to sustain.

@@ -4,12 +4,12 @@
  * Inputs are the account's current windows (the loaded decision snapshot) and its own history
  * (`jev-quota-pacing-history.ts`). Nothing here probes upstream, reads disk or resolves a credential.
  *
- * For each current window the forecast is `used + rate x time-to-reset`, and a tier is sustainable
+ * For each window the forecast is `used + rate x time from observation to reset`. A tier is sustainable
  * when every window stays at or under the ceiling. The rate for a tier comes from the account's own
  * observed consumption in the current reset period:
  *
  *  - consumption observed while this proxy sent only at that tier or a faster one counts as measured;
- *  - every other observed consumption (standard sends, slower tiers, unlabelled or external traffic)
+ *  - every other observed interval (standard sends, slower tiers or unlabelled traffic)
  *    is scaled by the tier's planning factor, because it shows what that demand cost at a slower tier.
  *
  * The observed rate is never reduced: the standard forecast is the plain observed rate, and no past
@@ -110,13 +110,15 @@ export function forecastJevPacingWindow(
   const spanMs = tail.at(-1)!.at - tail[0]!.at;
   if (tail.length < JEV_PACING_MIN_POINTS || spanMs < JEV_PACING_MIN_SPAN_MS[window]) return undefined;
   const resetsInMs = current.resetAt - now;
-  const recentMs = Math.max(JEV_PACING_MIN_SPAN_MS[window], resetsInMs / 4);
+  // A cached percentage still describes the observation instant, even close to reset.
+  const forecastMs = current.resetAt - current.observedAt;
+  const recentMs = Math.max(JEV_PACING_MIN_SPAN_MS[window], forecastMs / 4);
   let recentFrom = tail.length - 2;
   while (recentFrom > 0 && tail.at(-1)!.at - tail[recentFrom]!.at < recentMs) recentFrom--;
   const recent = tail.slice(recentFrom);
   const projected = {} as Record<JevPacedTier, number>;
   for (const tier of TIERS) {
-    projected[tier] = current.percent + Math.max(tierRate(tail, tier), tierRate(recent, tier)) * resetsInMs;
+    projected[tier] = current.percent + Math.max(tierRate(tail, tier), tierRate(recent, tier)) * forecastMs;
   }
   return { window, usedPercent: current.percent, resetsInMs, spanMs, points: tail.length, projected };
 }
