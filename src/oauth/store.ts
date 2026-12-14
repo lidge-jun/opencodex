@@ -378,7 +378,7 @@ export function anthropicCredentialEvidenceKey(account: ProviderAccount): string
   ])).digest("hex");
 }
 
-/** Load and normalize the OAuth store with hardened permissions and publish it when Auto speed or JEV quota signals are active. */
+/** Load and normalize the OAuth auth store with hardened permissions, and hand the result to the opt-in decision-quota slot (a no-op unless JEV quota signals are active). */
 function loadAuthStoreInternal(): { store: AuthStore; hadLegacy: boolean } {
   const path = getAuthStorePath();
   hardenConfigDir();
