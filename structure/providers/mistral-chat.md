@@ -26,3 +26,24 @@ allow-listed plan separately as display text; neither contributes to inference e
 Either endpoint's terminal denial invalidates earlier readings even if the other request fails;
 transient failures leave the quota unavailable and retain only bounded last-good display data.
 `tests/providers/mistral-budget-quota.test.ts` covers both probe and key-selection behavior.
+
+The Mistral registry preset (`src/providers/registry/entries-extended.ts`) declares `modelReasoningEfforts`
+for `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` (`low`, `high`, `max`), `mistral-large-4`,
+`mistral-large-4-0` (`low`, `medium`, `high`), and `deepseek-v4-1-flash-1017` (`low`, `high`, `xhigh`, `max`);
+`zai-glm-5-4` retains native vision support rather than being restricted in `modelInputModalities`.
+`tests/providers/mistral-reasoning-efforts.test.ts` pins those ladders and wire clamping.
+
+`src/providers/mistral-key-scope-refusal.ts` recognizes canonical Mistral Chat (`isCanonicalMistralChat`)
+HTTP 403 bodies matching `Model <id> is not available for API key with scope APIKeyScope.<scope>`
+(bounded length, rejecting authentication envelopes and unrelated 403s). Such a refusal is a per-model
+key-scope policy on a valid credential — never an account ban or global credential failure — so it never
+triggers `accountAutoPause` or global key cooldowns. In a multi-key `apiKeyPool`,
+`rotateProviderTransportOnMistralKeyScope` (`src/providers/key-failover.ts`) performs a bounded,
+request-local hop (`requestLocal: true` in `src/providers/api-key-selection.ts`, fenced on
+`apiKeySelectionRevision`) across remaining enabled, non-cooling keys on both Responses
+(`src/server/responses/adapter-dispatch.ts`) and native Chat (`src/server/chat-native.ts`) without
+replacing the saved active key, keeping Vibe-scoped keys warm for Vibe models. When no eligible key
+remains, `mistralKeyScopeRefusalResponse` returns HTTP 403 with secret-free scope guidance and stamps
+`causeHint: "policy-refusal"` rather than `credential-rejected`.
+`tests/providers/mistral-key-scope-refusal.test.ts` covers parsing, host guards, auto-pause exclusion,
+request-local pool rotation, and terminal 403 responses across both lanes.

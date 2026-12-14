@@ -53,8 +53,9 @@ import {
   hasKeyPoolFailover,
   rotateProviderTransportOn401,
   rateLimitRetryDelayMs,
-  rotateProviderTransportOn429, rotateProviderTransportOnConcurrentLimit,
+  rotateProviderTransportOn429, rotateProviderTransportOnConcurrentLimit, rotateProviderTransportOnMistralKeyScope,
 } from "../../providers/key-failover";
+import { applyMistralKeyScopeComboFailure, mistralKeyScopeRefusalResponse } from "../../providers/mistral-key-scope-refusal";
 import {
   fetchWithTransientRetry,
   fetchWithResetRetry,
@@ -1312,9 +1313,10 @@ export async function prepareAdapterExchange(
         if (!peeked || options.abortSignal?.aborted) { cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse(); }
         upstreamResponse = peeked.response;
         if (route.provider.apiKey) triedKeyPoolKeys.add(route.provider.apiKey);
-        const keyOpts = { retryAfter: upstreamResponse.headers.get("retry-after"), now: Date.now(), attemptedKey: route.provider.apiKey, promptCacheKey: parsed.options.promptCacheKey };
+        const keyOpts = { retryAfter: upstreamResponse.headers.get("retry-after"), now: Date.now(), attemptedKey: route.provider.apiKey, promptCacheKey: parsed.options.promptCacheKey, excludedKeys: triedKeyPoolKeys };
         const rotated = upstreamResponse.status === 403
           ? rotateProviderTransportOnConcurrentLimit(config, route.providerName, route.provider, 403, peeked.text, keyOpts)
+            ?? rotateProviderTransportOnMistralKeyScope(config, route.providerName, route.provider, 403, peeked.text, keyOpts)
           : rotateProviderTransportOn429(config, route.providerName, route.provider, {
             ...keyOpts, quotaResetAt: peeked.at, quotaExhausted: peeked.quotaExhausted, errorBody: peeked.text,
           });
@@ -1877,6 +1879,8 @@ export async function prepareAdapterExchange(
         // The combo's abort-aware bounded reader owns the single response.body access.
         const failure = await consumeComboFailure(upstreamResponse, options.abortSignal, Date.now(), logCtx, !isProxyError(upstreamResponse), grokOAuth)
           .finally(cleanupUpstreamAbort);
+        const scoped = applyMistralKeyScopeComboFailure(route.provider, failure, logCtx);
+        if (scoped) failure.response = carryPolicyCandidateRefusal(upstreamResponse, scoped);
         options.onConsumedComboFailure?.(failure);
         return failure.response;
       }
@@ -1896,6 +1900,8 @@ export async function prepareAdapterExchange(
       }
       const refusal = projectResponsesUpstreamRefusal(upstreamResponse, errorText, grokOAuth ? logCtx : undefined);
       if (refusal) return refusal;
+      const mistralScopeRefusal = mistralKeyScopeRefusalResponse(route.provider, upstreamResponse.status, errorText, logCtx);
+      if (mistralScopeRefusal) return carryPolicyCandidateRefusal(upstreamResponse, carryReplayRefusal(upstreamResponse, mistralScopeRefusal.response));
       // The provider's own body (not a proxy-normalized one) may name its closed error class (#8446).
       if (!isProxyError(upstreamResponse)) recordUpstreamProviderErrorDetail(logCtx, upstreamResponse.status, errorText, upstreamResponse);
       if (upstreamResponse.status === 413) {
