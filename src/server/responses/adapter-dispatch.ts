@@ -31,12 +31,8 @@ import type { AdapterRequest } from "../../adapters/base";
 import type { AdapterEvent } from "../../types";
 import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse, formatUpstreamFailureResponse } from "../../bridge";
 import { trackStreamLifetime } from "../lifecycle";
-import {
-  recordAdapterReasoning,
-  recordAdapterTier,
-  sealRequestAttemptIdentity,
-  recordAttemptCredentialSource,
-} from "../request-log";
+import { recordAdapterReasoning, recordAdapterTier, sealRequestAttemptIdentity, recordAttemptCredentialSource } from "../request-log";
+import { recordSessionInspectorAdapterRequest } from "../../session-inspector/request-log-hook";
 import { credentialRecoveryStatus } from "../request-log-attempt-recovery";
 import { anthropicPoolCooldownResponse, clientCancelledResponse, readDisplaySafeErrorText } from "./core-errors";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
@@ -347,6 +343,7 @@ export async function prepareAdapterExchange(
       abortSignal: upstream.signal,
     });
     refreshRequestToolAliases(initialRequest);
+    recordSessionInspectorAdapterRequest(logCtx, parsed, initialRequest, route.providerName, transportState.activeAdapter.name);
     if (!handoffReplay && !transportState.activeAdapter.fetchResponse) {
       recordAdapterReasoning(logCtx, initialRequest); recordAdapterTier(logCtx, initialRequest);
     }

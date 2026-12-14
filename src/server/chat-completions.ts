@@ -1,3 +1,4 @@
+import { rememberSessionInspectorIngress } from "../session-inspector/request-log-hook";
 import { projectLocalModelRefusalLog } from "./request-log-failure-detail";
 import { carryWorkflowRefusal } from "./workflow-refusal";
 import { clientFacingModelLabel, clientFacingModelText, type ClientFacingModelLabel } from "../lib/error-destination";
@@ -196,6 +197,7 @@ export async function handleChatCompletions(
   if (logIds?.suppressProtocolTrace) suppressProtocolTrace(logCtx);
   // Set before routing so pre-dispatch refusals stay correlated. A Hermes-only id is marked as a
   // fallback, so a native id resolved later on the Responses bridge still replaces it.
+  rememberSessionInspectorIngress(logCtx, req.headers);
   assignNativeLogConversationId(logCtx, nativeLogConversationIdFromHeaders(req.headers));
   fillHermesLogConversationFallback(logCtx, req.headers);
   const translatorBudget = createTranslatorBudget();

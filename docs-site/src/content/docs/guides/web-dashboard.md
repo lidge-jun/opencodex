@@ -251,6 +251,32 @@ separately from **Unknown** and **Other**. Selecting one app hides this breakdow
 that does not supply the breakdown shows it as unavailable; an empty breakdown means no app
 usage in the report.
 
+### Inspecting sessions and subagents
+
+Open **Usage & Logs → Sessions** to inspect prompts, responses, tool calls and cache estimates.
+Capture starts off. Enable it before sending the requests you want to compare. A link from
+Logs can open a captured session, but cannot recover a request made before capture started.
+
+The session list groups captured subagents under their parent. In the request timeline,
+expand **Subagents** to open a child or use **Parent session** to go back. Each agent has its
+own timeline and token counts. A child remains accessible when its parent is no longer in
+the retained history.
+
+A request can send only the latest messages. The inspector follows a recorded response or
+message ID and can infer a link from an unambiguous tool result. It labels uncertain or
+partial history. For [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create),
+check the current request for instructions and tools. [Messages threads](https://platform.claude.com/docs/en/build-with-claude/message-threads)
+retain the initial system prompt and tools. The reconstructed view is an estimate based on
+what the proxy observed. The raw JSON view, when available, shows the captured request
+before reconstruction, subject to redaction and size limits. A prefix change alone does
+not establish that a provider missed its cache.
+
+Captured material may include private messages and tool output. Redaction covers known
+patterns only. Disk persistence stores compressed, unencrypted files under
+`OPENCODEX_HOME/session-inspector/sessions`. Turning off capture stops new recordings.
+Use the delete or clear controls to remove previous captures. If the newest request and its
+response exceed the disk limit even after compression, they stay in memory only.
+
 ### Filtering request logs
 
 Request details prefer a recognized upstream failure cause over generic proxy-error copy. Physical sends are always shown when valid; missing or invalid accounting shows **Unavailable**, not zero. **Retries** counts sends after the first only when one fully settled, consistent attempt is recorded. Multi-attempt, unresolved, inconsistent, or lossy-normalized records omit retries instead of inventing them. Unknown persisted causes use the status-based headline without raw attribution. **Upstream reason** shows a classified provider condition (for example rate limited, quota or credits exhausted, context window exceeded, location not supported, account verification required, or model unavailable), and **Failure detail** shows text written by the proxy, such as a stall timeout or byte-cap limit. When the provider names a published error class or finish reason (for example Gemini or Vertex `INVALID_ARGUMENT`, or `MALFORMED_FUNCTION_CALL`), Failure detail also shows that token; new rows do not store the provider's own error text. Older `usage.jsonl` files may still contain it, but the dashboard drops it when reading them.

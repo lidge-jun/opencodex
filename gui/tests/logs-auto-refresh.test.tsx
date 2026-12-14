@@ -831,6 +831,30 @@ test("Logs: casing-only rollover retains model and provider selection with curre
   }
 });
 
+test("Logs: open the matching stored session without forwarding the pasted Codex link", async () => {
+  const thread = "fixture-thread";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(thread));
+  const id = Array.from(new Uint8Array(digest).slice(0, 16), n => n.toString(16).padStart(2, "0")).join("");
+  serveLogSnapshot(() => [{ ...sampleLog, requestId: "linked", conversationId: id }]);
+  const { root, container } = await mountLogs();
+  const original = window.location.hash;
+  try {
+    await flushMicrotasks();
+    await enterConversation(container, "codex://threads/" + thread + "?hostId=local");
+    await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+    expect(visibleRequestIds(container)).toEqual(["linked"]);
+    const open = () => container.querySelector<HTMLButtonElement>(".logs-conversation-totals button");
+    expect(open()).not.toBeNull();
+    await act(async () => { open()!.click(); });
+    expect(window.location.hash).toBe("#sessions?session=" + id);
+    await enterConversation(container, "no-match");
+    expect(open()).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    window.location.hash = original;
+  }
+});
+
 test("Logs: detail conversation action and reset use the same filter state", async () => {
   const digest = jest.spyOn(crypto.subtle, "digest")
     .mockResolvedValueOnce(new Uint8Array(32).fill(17).buffer)

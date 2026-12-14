@@ -193,7 +193,8 @@ import {
 import { acquireUpstreamHostAdmission } from "../../codex/upstream-host-health";
 import { applyCompactionRoutingOverride, compactionRoutingKeepsProviderIdentity } from "./compaction-routing";
 import { applyMainHardLockFallbackOverride } from "./main-hard-lock-routing";
-import { captureSessionProvenance, recordSessionSelection } from "./hard-lock-session-provenance";
+import { rememberSessionInspectorIngress } from "../../session-inspector/request-log-hook";
+import { captureSessionProvenance, recordSessionSelection, requestTurnMetadata } from "./hard-lock-session-provenance";
 import { hardLockSideRerouteForResponses } from "./hard-lock-side-reroute";
 import { FallbackRefusedError, guardFallbackHop } from "../../routing/fallback-policy";
 import { codexAuthContextLogLabel } from "../../codex/account-label";
@@ -253,12 +254,14 @@ export async function prepareResponsesRequest(
     contextPrincipalIdOf(options.admission),
   );
   // After the diagnostic above: a body prompt_cache_key stands in for a missing session header (#9137).
-  if (inboundWire === "responses" && options.promptCacheKeyIsSharedCohort !== true) {
-    promotePromptCacheKeySession(req.headers, body, options.admission);
-  }
+  const promotedSessionId = inboundWire === "responses" && options.promptCacheKeyIsSharedCohort !== true
+    ? promotePromptCacheKeySession(req.headers, body, options.admission) : undefined;
   // Hard-lock side reroutes need the caller's own selection before any step rewrites it.
   const hardLockProvenance = !concreteSelection && !options.internalDecisionCall && inboundWire === "responses"
     ? captureSessionProvenance(req, config, options, body) : undefined;
+  rememberSessionInspectorIngress(logCtx, req.headers,
+    () => hardLockProvenance?.metadata ?? requestTurnMetadata(body, req.headers, options.inboundTransport),
+    promotedSessionId);
   recordSessionSelection(hardLockProvenance, config, (body as { model?: unknown } | null)?.model);
   if (!concreteSelection && !options.compactionRoutingOverride && inboundWire === "responses") {
     options.compactionRoutingOverride = applyCompactionRoutingOverride(body, req.headers, config, {

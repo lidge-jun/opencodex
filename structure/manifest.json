@@ -1,9 +1,7 @@
 {
   "version": 2,
   "sizeBudgetLines": 600,
-  "generatedPaths": [
-    "gui/dist"
-  ],
+  "generatedPaths": ["gui/dist"],
   "absentPaths": [
     {
       "path": "docs/",
@@ -1280,12 +1278,11 @@
       "tier": 5,
       "title": "Provider Completion Diagnostic",
       "scope": "Explicit single-model completion test: consent, applicability gate, send-time authority fingerprint, bounded streaming and metadata comparison.",
-      "documents": [
-        "gui/",
-        "src/cli/",
-        "src/server/"
-      ]
+      "documents": ["gui/", "src/cli/", "src/server/"]
     },
+    { "path": "session-inspector.md", "tier": 5, "title": "Session Inspector",
+      "scope": "Opt-in local session prompt/context capture, wire-order parsing, cache breakpoint and prefix divergence analysis, and the Sessions dashboard tab.",
+      "documents": ["src/session-inspector/", "src/server/management/session-inspector-routes.ts", "gui/src/pages/Sessions.tsx", "gui/src/components/session-inspector/"] },
     {
       "path": "dashboard-and-usage.md",
       "tier": 5,
