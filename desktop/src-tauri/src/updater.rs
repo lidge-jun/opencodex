@@ -120,16 +120,18 @@ impl CheckGeneration {
 
     // Call only inside application/inspect. This is an in-memory send, never a Tauri setter.
     fn queue_ui(&self, projection: UiProjection) {
-        // A periodic check can rediscover the same package before the user reopens
-        // the tray. Keep its failure visible until a retry or a different result.
-        if let UiProjection::Available(version) = &projection {
-            if matches!(
-                self.ui.borrow().as_ref().map(|u| &u.projection),
-                Some(UiProjection::Retry(failed, _)) if failed == version
-            ) {
-                return;
+        // Reapply even an unchanged retry label: the last native setter may have
+        // missed the menu. Drop the watch borrow before sending the new revision.
+        let projection = {
+            let last = self.ui.borrow();
+            match (&projection, last.as_ref().map(|u| &u.projection)) {
+                (
+                    UiProjection::Available(version),
+                    Some(retry @ UiProjection::Retry(failed, _)),
+                ) if failed == version => retry.clone(),
+                _ => projection,
             }
-        }
+        };
         let revision = self.latest_ui_revision.fetch_add(1, Ordering::AcqRel) + 1;
         self.ui.send_replace(Some(UiUpdate {
             revision,
@@ -1038,6 +1040,20 @@ mod tests {
     }
 
     #[test]
+    fn service_preparation_failure_keeps_the_installer_blocked_without_claiming_a_live_runtime() {
+        let failure =
+            super::InstallFailure::restart(super::RestartReadiness::ServicePreparationFailed);
+        assert_eq!(
+            failure.retry_reason,
+            "background service preparation failed"
+        );
+        let page = serde_json::to_value(failure).unwrap();
+        assert_eq!(page["manualDownload"], false);
+        assert_eq!(page["message"], "The update was downloaded and verified, but background service preparation failed. Installation has not started.");
+        assert_eq!(page.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
     fn rediscovering_the_failed_version_keeps_its_reason_until_retry() {
         let gate = CheckGeneration::default();
         let installing = AtomicBool::new(false);
@@ -1045,8 +1061,16 @@ mod tests {
         assert_eq!(failure.retry_reason, "the runtime did not stop");
         assert!(!failure.manual_download);
         gate.inspect(|| gate.queue_ui(UiProjection::Retry("2.66.0".into(), failure.retry_reason)));
-        let retry = gate.ui.borrow().clone().unwrap();
+        // The worker consumed this update while the native menu was unavailable.
+        let mut receiver = gate.ui.subscribe();
+        let missed = receiver.borrow_and_update().clone().unwrap();
         gate.inspect(|| gate.queue_ui(UiProjection::Available("2.66.0".into())));
+        assert!(
+            receiver.has_changed().unwrap(),
+            "recheck must refresh the tray"
+        );
+        let retry = receiver.borrow_and_update().clone().unwrap();
+        assert!(!gate.apply_ui_projection_if_current(missed, |_| panic!("stale retry")));
         assert!(gate.apply_ui_projection_if_current(retry.clone(), |view| {
             assert!(matches!(
                 view,

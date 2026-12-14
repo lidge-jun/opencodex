@@ -212,8 +212,8 @@ sequence brings one back in recovery mode. A runtime already stopped from the tr
 explicitly requests startup while that update drain is in flight; that newer request wins over the
 captured stopped intent. A quit's drain is never aborted.
 
-The tray keeps the failed version and a short reason on the retry action until the next
-attempt, a different version, or an up-to-date result. Raw diagnostics stay out of the menu.
+The tray keeps a retry reason while the same version is pending. Both the tray and update page
+distinguish runtime and service preparation failures without exposing raw diagnostics.
 
 Without the window, `ocx update --desktop` installs the same signed Windows MSI from the bundled
 `ocx.exe` and restarts the runtime still serving the old version; the app's own updater path is
