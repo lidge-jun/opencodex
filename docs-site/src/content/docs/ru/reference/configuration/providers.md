@@ -398,7 +398,7 @@ Routing сначала определяет endpoint провайдера, а у
 registry-endpoint имеет приоритет над настроенным `baseUrl`. Есть четыре типа записей, которые
 сохраняют именно настроенный URL:
 
-- провайдеры, где override разрешён: `ollama`, `vllm`, `lm-studio`, `litellm`, `qwen-cloud` и
+- провайдеры, где override разрешён: `ollama`, `vllm`, `lm-studio`, `omlx`, `litellm`, `qwen-cloud` и
   `alibaba-token-plan-intl`;
 - registry template'ы, заполняемые пользователем, например `azure-openai` и
   `cloudflare-ai-gateway`;

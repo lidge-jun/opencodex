@@ -383,7 +383,7 @@ Pool 2 账户只能通过浏览器 OAuth 添加。与 `anthropic` 不同，Pool 
 
 路由会先于适配器解析提供者端点。对于大多数内置项，注册表端点会覆盖所配置的 `baseUrl`。以下四类条目会保留所配置的 URL：
 
-- 启用覆盖的提供者：`ollama`、`vllm`、`lm-studio`、`litellm`、`qwen-cloud` 和 `alibaba-token-plan-intl`；
+- 启用覆盖的提供者：`ollama`、`vllm`、`lm-studio`、`omlx`、`litellm`、`qwen-cloud` 和 `alibaba-token-plan-intl`；
 - 由用户填写的注册表模板，例如 `azure-openai` 和 `cloudflare-ai-gateway`；
 - 被提升的固定 API key 预设，并保留一个更早、同名的自定义目标；以及
 - 不在注册表中的提供者。

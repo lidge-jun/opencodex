@@ -364,7 +364,7 @@ Pool 2가 없는 버전은 `anthropic2` 항목을 이해하지 못합니다. 이
 
 라우팅은 어댑터보다 먼저 공급자 엔드포인트를 해석합니다. 대부분의 내장 항목에서는 레지스트리 엔드포인트가 설정된 `baseUrl`보다 우선합니다. 다음 네 가지 유형은 설정한 URL을 유지합니다.
 
-- 오버라이드가 활성화된 공급자: `ollama`, `vllm`, `lm-studio`, `litellm`, `qwen-cloud`, `alibaba-token-plan-intl`;
+- 오버라이드가 활성화된 공급자: `ollama`, `vllm`, `lm-studio`, `omlx`, `litellm`, `qwen-cloud`, `alibaba-token-plan-intl`;
 - 사용자가 채운 레지스트리 템플릿, 예를 들면 `azure-openai`와 `cloudflare-ai-gateway`;
 - 이전에 같은 이름으로 존재하던 사용자 지정 목적지를 보존하는 승격된 고정 API 키 프리셋; 그리고
 - 레지스트리에 없는 공급자.

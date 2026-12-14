@@ -1448,8 +1448,8 @@ An optional `egress` object gives one pool account its own route, with the same 
 Routing resolves a provider endpoint before the adapter. For most built-ins, the registry endpoint
 wins over configured `baseUrl`. Four entry types keep the configured URL:
 
-- override-enabled providers: `ollama`, `vllm`, `lm-studio`, `litellm`, `qwen-cloud`, and
-  `alibaba-token-plan-intl`;
+- override-enabled providers: `ollama`, `vllm`, `lm-studio`, `omlx`, `litellm`, `qwen-cloud`,
+  and `alibaba-token-plan-intl`;
 - registry templates filled by the user, such as `azure-openai` and `cloudflare-ai-gateway`;
 - promoted fixed API-key presets preserving an older same-named custom destination; and
 - providers absent from the registry.
