@@ -302,7 +302,7 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
             cacheAffinity: "off",
             apiKey: "synthetic-vibe-key",
             apiKeySelectionRevision: "rev-initial",
-            accountAutoPause: { enabled: true, consecutiveRefusals: 1 },
+            accountAutoPause: { enabled: true, consecutiveFailures: 1 },
             apiKeyPool: [
               { id: "vibe-1", key: "synthetic-vibe-key" },
               { id: "std-1", key: "synthetic-std-key" },
@@ -392,6 +392,69 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
       expect(config.providers.mistral!.apiKey).toBe("synthetic-vibe-1");
       expect(getKeyCooldownUntil("mistral", "vibe-1")).toBeNull();
       expect(getKeyCooldownUntil("mistral", "vibe-2")).toBeNull();
+    });
+
+    test(`${lane}: mixed 403 scope -> 429 -> success reaches third eligible key while keeping Vibe key active and uncooled`, async () => {
+      releaseSpendHome = acquireOwnedSpendHome();
+      const keyA = `synthetic-vibe-a-${lane}`;
+      const keyB = `synthetic-std-b-${lane}`;
+      const keyC = `synthetic-std-c-${lane}`;
+      const auths: (string | null)[] = [];
+      globalThis.fetch = (async (_input, init) => {
+        const auth = new Headers(init?.headers).get("authorization");
+        auths.push(auth);
+        if (auth === `Bearer ${keyA}`) {
+          return new Response(VIBE_SCOPE_JSON, { status: 403, headers: { "content-type": "application/json" } });
+        }
+        if (auth === `Bearer ${keyB}`) {
+          return new Response(JSON.stringify({ message: "Rate limit exceeded" }), {
+            status: 429,
+            headers: { "content-type": "application/json", "retry-after": "30" },
+          });
+        }
+        return chatOk("ok-from-std-c");
+      }) as typeof fetch;
+
+      const config = {
+        port: 0,
+        defaultProvider: "mistral",
+        providers: {
+          mistral: {
+            adapter: "openai-chat",
+            baseUrl: MISTRAL_BASE_URL,
+            authMode: "key",
+            cacheAffinity: "off",
+            apiKey: keyA,
+            apiKeySelectionRevision: `rev-mixed-403-429-${lane}`,
+            apiKeyPool: [
+              { id: "vibe-a", key: keyA },
+              { id: "std-b", key: keyB },
+              { id: "std-c", key: keyC },
+            ],
+          },
+        },
+      } as unknown as OcxConfig;
+      saveConfig(config);
+
+      const logCtx: Record<string, unknown> = {};
+      const res = lane === "chat"
+        ? await handleChatCompletions(new Request("http://localhost/v1/chat/completions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "mistral/zai-glm-5-4", messages: [{ role: "user", content: "hi" }], stream: false }),
+        }), config, logCtx as never)
+        : await handleResponses(new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "mistral/zai-glm-5-4", input: "hi", stream: false }),
+        }), config, logCtx as never);
+
+      expect(res.status).toBe(200);
+      expect(auths).toEqual([`Bearer ${keyA}`, `Bearer ${keyB}`, `Bearer ${keyC}`]);
+      expect(config.providers.mistral!.apiKey).toBe(keyA);
+      expect(getKeyCooldownUntil("mistral", "vibe-a")).toBeNull();
+      expect(getKeyCooldownUntil("mistral", "std-b")).not.toBeNull();
+      expect(getKeyCooldownUntil("mistral", "std-c")).toBeNull();
     });
 
     test(`${lane}: empty-id pool entry fails closed without looping and returns 403 scope hint`, async () => {
@@ -578,7 +641,7 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
             baseUrl: MISTRAL_BASE_URL,
             authMode: "key",
             apiKey: "synthetic-single-vibe-key",
-            accountAutoPause: { enabled: true, consecutiveRefusals: 1 },
+            accountAutoPause: { enabled: true, consecutiveFailures: 1 },
           },
         },
       } as unknown as OcxConfig;
@@ -625,7 +688,7 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
             authMode: "key",
             apiKey: "synthetic-vibe-key-1",
             apiKeySelectionRevision: "rev-all-vibe",
-            accountAutoPause: { enabled: true, consecutiveRefusals: 1 },
+            accountAutoPause: { enabled: true, consecutiveFailures: 1 },
             apiKeyPool: [
               { id: "vibe-1", key: "synthetic-vibe-key-1" },
               { id: "vibe-2", key: "synthetic-vibe-key-2" },

@@ -206,11 +206,13 @@ answer HTTP 200 in November 2026 and may change. A `modelReasoningEfforts` entry
 for a model replaces its row.
 
 On canonical Mistral Chat (`https://api.mistral.ai/v1`), some models listed by `/v1/models` (such as
-`zai-glm-5-4`) can return HTTP `403` when sent with a scoped key (for example `APIKeyScope.vibe`).
-Because that key still works for models inside its scope, the proxy never auto-pauses or globally
-cools it. When `mistral` has multiple keys in `apiKeyPool` (for example a Vibe key plus a standard
-Mistral API key), the proxy tries the remaining enabled keys for that request only while keeping
-the saved active key unchanged; if no key in the pool can serve the model, the proxy returns HTTP
+`zai-glm-5-4`) can return HTTP `403` with Mistral's recognized `APIKeyScope` model-scope refusal
+format (`Model <id> is not available for API key with scope APIKeyScope.<scope>`, for example
+`APIKeyScope.vibe`). Because that key still works for models inside its scope, the proxy never
+auto-pauses or globally cools it. When `mistral` has multiple keys in `apiKeyPool` (for example a
+Vibe key plus a standard Mistral API key), the proxy tries the remaining eligible enabled keys
+(subject to key cooldowns and the request send limit) for that request only while keeping the saved
+active key unchanged; if no eligible key in the pool can serve the model, the proxy returns HTTP
 `403` explaining that the key scope does not include that model and a standard Mistral API key is
 required.
 

@@ -725,12 +725,13 @@ export async function runNativeChatAttempt(
         attemptedKey: activeProvider.apiKey,
         attemptedSelection: activeProvider._apiKeyAttempt,
         promptCacheKey: typeof execution.chatBody.prompt_cache_key === "string" ? execution.chatBody.prompt_cache_key : undefined,
+        excludedKeys: triedKeyPoolKeys,
       };
       const rotated = failureStatus === 401
         ? rotateProviderTransportOn401(config, route.providerName, activeProvider, keyOpts)
         : failureStatus === 403
           ? rotateProviderTransportOnConcurrentLimit(config, route.providerName, activeProvider, 403, errorBody, keyOpts)
-            ?? rotateProviderTransportOnMistralKeyScope(config, route.providerName, activeProvider, 403, errorBody, { ...keyOpts, excludedKeys: triedKeyPoolKeys })
+            ?? rotateProviderTransportOnMistralKeyScope(config, route.providerName, activeProvider, 403, errorBody, keyOpts)
           : rotateProviderTransportOn429(config, route.providerName, activeProvider, {
             ...keyOpts,
             quotaResetAt,
