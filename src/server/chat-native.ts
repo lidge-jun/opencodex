@@ -71,8 +71,10 @@ import {
   rotateProviderTransportOn429,
   rotateProviderTransportOn401,
   rotateProviderTransportOnConcurrentLimit,
+  rotateProviderTransportOnMistralKeyScope,
   transientRetryPolicyFor,
 } from "../providers/key-failover";
+import { mistralKeyScopeRefusalResponse } from "../providers/mistral-key-scope-refusal";
 import { fastPolicyForModel } from "../providers/service-tier";
 import { RequestPacingQueueOverloadError } from "../providers/request-pacing";
 import { stampApiKeyAccountLabel } from "../providers/label";
@@ -723,11 +725,13 @@ export async function runNativeChatAttempt(
         attemptedKey: activeProvider.apiKey,
         attemptedSelection: activeProvider._apiKeyAttempt,
         promptCacheKey: typeof execution.chatBody.prompt_cache_key === "string" ? execution.chatBody.prompt_cache_key : undefined,
+        excludedKeys: triedKeyPoolKeys,
       };
       const rotated = failureStatus === 401
         ? rotateProviderTransportOn401(config, route.providerName, activeProvider, keyOpts)
         : failureStatus === 403
           ? rotateProviderTransportOnConcurrentLimit(config, route.providerName, activeProvider, 403, errorBody, keyOpts)
+            ?? rotateProviderTransportOnMistralKeyScope(config, route.providerName, activeProvider, 403, errorBody, keyOpts)
           : rotateProviderTransportOn429(config, route.providerName, activeProvider, {
             ...keyOpts,
             quotaResetAt,
@@ -815,6 +819,13 @@ export async function runNativeChatAttempt(
       const refusal = xaiPrivacyModeRefusal(logCtx);
       finishLog(refusal.status);
       return carryReplayRefusalToClient(response, refusal);
+    }
+    const mistralScopeRefusal = !replayRefusal
+      ? mistralKeyScopeRefusalResponse(activeProvider, response.status, bodyText, logCtx)
+      : undefined;
+    if (mistralScopeRefusal) {
+      finishLog(mistralScopeRefusal.status, mistralScopeRefusal.message);
+      return carryReplayRefusalToClient(response, mistralScopeRefusal.response);
     }
     const detail = activeAdapter.formatErrorBody?.(response.status, response.headers, bodyText) ?? "";
     let upstreamType: string | undefined;

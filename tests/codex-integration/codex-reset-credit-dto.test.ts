@@ -20,7 +20,7 @@ const payload = {
   credits: [
     { id: "fixture-credit-1", granted_at: granted, expires_at: null, reset_type: "weekly", status: "available", title: "x".repeat(205), description: "Reset detail", ignored: "private" },
     { id: "fixture-credit-2", granted_at: granted, expires_at: expires },
-    { granted_at: granted, status: 42 },
+    { id: "has space", granted_at: granted, status: 42 },
     { expires_at: expires },
   ],
 };
@@ -60,11 +60,27 @@ describe("reset-credit safe DTO", () => {
   test("auto-redeemer sees every row, non-expiring ones included, without display fields", async () => {
     const result = await createResetCreditWhamClient(config, "dto-pool").inspect();
     expect(result.credits).toEqual([
-      { granted_at: granted, expires_at: null },
-      { granted_at: granted, expires_at: expires },
+      { id: "fixture-credit-1", granted_at: granted, expires_at: null },
+      { id: "fixture-credit-2", granted_at: granted, expires_at: expires },
       { granted_at: granted, expires_at: null },
       // No usable grant time: passed on as unorderable so the redeemer stands down.
       { granted_at: "", expires_at: expires },
+    ]);
+  });
+  test("auto-redeemer consume forwards a validated credit_id and rejects an invalid one before fetch", async () => {
+    const bodies: unknown[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume") throw new Error("unexpected fetch");
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ code: "reset" });
+    }) as typeof fetch;
+    const client = createResetCreditWhamClient(config, "dto-pool");
+    expect(await client.consume("req-1", "fixture-credit-2")).toEqual({ code: "reset" });
+    expect(await client.consume("req-2")).toEqual({ code: "reset" });
+    await expect(client.consume("req-3", "has space")).rejects.toThrow("invalid reset-credit id");
+    expect(bodies).toEqual([
+      { redeem_request_id: "req-1", credit_id: "fixture-credit-2" },
+      { redeem_request_id: "req-2" },
     ]);
   });
 });

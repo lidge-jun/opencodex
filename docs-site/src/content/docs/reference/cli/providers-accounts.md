@@ -581,17 +581,24 @@ and `ocx system settings --main-account-hard-lock-short 95 --main-account-hard-l
 can change them. Invalid persisted settings appear in startup diagnostics and
 `GET /api/settings` as `mainAccountHardLock.configIssues`.
 
-A window releases when its own known reset passes and a fresh usage read is requested. A missing
-reset keeps an observed block until fresh evidence releases it. The main card can temporarily
-unlock a window to use it until 100%; `ocx system settings --main-account-hard-lock-unlock short`
-and `--main-account-hard-lock-resume short` unlock or resume protection (`short`, `long`, or
-`both`). Send unlock or resume alone, not with other settings. `PUT /api/settings` accepts
-`codexMainAccountHardLockUnlock` or `codexMainAccountHardLockResume` with the same values. An
-unlock ends at that window's reset, a main login change, a different observed reset, or an
-OpenCodex restart. Without a known reset it lasts at most one window length. The other window can
-still block. The persistent `use-remaining` preference for `__main__` and enabled, spendable
-credits after limit bypass the lock; paid credits still require permission. At 100% Codex Desktop
-disables Send for every model. The lock does not reserve quota against concurrent or outside use.
+A window releases when its own known reset passes and OpenCodex requests a fresh usage reading.
+The main card can show a measured window as blocked with **reset time unknown** when its reset
+time is unavailable or unusable. Choose **Refresh quotas** to request a new reading. A fresh
+reading can supply a reset time or clear the block if usage is below the threshold.
+
+On the main card, **Use until 100% for this window** temporarily unlocks that window until its
+reset. If the reset time is unknown, the card asks for confirmation and uses a fallback expiry
+of at most one window length. An observed reset can end that unlock sooner. A main login change,
+an OpenCodex restart, or a different observed window can also end an unlock. The other window
+can still block.
+
+`ocx system settings --main-account-hard-lock-unlock short` and
+`--main-account-hard-lock-resume short` unlock or resume protection (`short`, `long`, or `both`).
+Send unlock or resume alone. `PUT /api/settings` accepts `codexMainAccountHardLockUnlock` or
+`codexMainAccountHardLockResume` with the same values. The persistent `use-remaining` preference
+for `__main__` and enabled, spendable credits after limit bypass the lock. Paid credits still
+require permission. At 100% Codex Desktop disables Send for every model. The lock does not
+reserve quota against concurrent or outside use.
 
 **While the lock blocks, requests can fall back to another model instead of failing.** The
 **Fallback while blocked** row sits beside the protection switch and works like the shadow-call

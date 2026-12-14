@@ -55,6 +55,8 @@ upstream refusal at request time rather than an absent row, and in a multi-accou
 is no longer steered to the account that owns the model first. `disabledModels` is the lever for
 hiding any of them.
 
+A native model that the newer discovery roster finds, but the installed client's roster does not list, keeps the access programs from that discovery row on its bare picker row. Desktop can treat the row as a normal native model when `cyber` is a list of strings that includes `standard`. Values that are not string lists are dropped. An explicit value from the installed client's roster, including an explicit empty grant, wins. An account-qualified row does not inherit this discovery grant. It uses only the roster of the account that row selects.
+
 A separate, explicit `customModels` entry can expose the same selection as
 `openai/gpt-daybreak-blue-latest` through the canonical Codex-login forward provider:
 
@@ -463,6 +465,7 @@ among accounts whose authenticated model list offers Ultra Fast for the requeste
 Accounts with a known exhausted usage window are excluded, even when credits are enabled. Set `ultraFastAccountIds`
 in the Home configuration to restrict this pool further (for example, `["work-account"]`).
 Omit the list to allow any eligible account. An empty list disables Ultra Fast Pool dispatch.
+OpenCodex rechecks the active allowlist and usage window before sending a request.
 If a hand-edited list is malformed, OpenCodex treats it as empty and loads the other settings.
 If the stored main account cannot refresh its token, another eligible account can serve the turn.
 When no eligible account is available, the request fails before generation. Normal and Fast use the ordinary pool.
