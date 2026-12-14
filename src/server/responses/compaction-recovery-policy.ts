@@ -104,7 +104,8 @@ export function decideCompactionOverflowShrink(
   const guarded = guardRecoveryEvidence(evidence, { refuseSameModel: false });
   if ("refusal" in guarded) return { shrink: false, reason: guarded.refusal.reason };
   const { status, code } = guarded;
-  const requestFailure = status === undefined || status === 200 || status === 400 || status === 413 || status === 422;
+  // The same request-failure statuses the emergency rung accepts for a context code.
+  const requestFailure = status === undefined || status === 200 || status === 400 || status === 413 || status === 422 || status >= 500;
   return requestFailure && code !== undefined && CONTEXT_CODES.has(code)
     ? { shrink: true, reason: "context-overflow" }
     : { shrink: false, reason: "not-context-overflow" };

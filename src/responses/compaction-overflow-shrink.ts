@@ -113,11 +113,28 @@ function outputTextLength(item: Item): number {
   return total;
 }
 
+/** How many omission markers trimming this output can insert: one per non-empty text part. */
+function outputTextParts(item: Item): number {
+  const output = item.output;
+  if (typeof output === "string") return 1;
+  if (!Array.isArray(output)) return 0;
+  return output.filter(part => isRecord(part) && typeof part.text === "string" && part.text.length > 0).length;
+}
+
+/**
+ * The identity that pairs a tool call with its output. A tool search call may carry it as `id`
+ * instead of `call_id` (the parser accepts both), while its output always uses `call_id`.
+ */
+function pairingKey(item: Item): string | undefined {
+  if (typeof item.call_id === "string" && item.call_id) return item.call_id;
+  return item.type === "tool_search_call" && typeof item.id === "string" && item.id ? item.id : undefined;
+}
+
 function omissionMarker(omitted: number): string {
   return "\n[... " + omitted + " characters omitted by OpenCodeX so this compaction request fits the model's context window ...]\n";
 }
-/** Upper bound of the marker a trimmed text gains, counted against the budget before trimming. */
-const MARKER_CHARS = omissionMarker(Number.MAX_SAFE_INTEGER).length;
+/** Upper bound of the marker a trimmed text gains, as serialized JSON (its newlines escape to two characters). */
+const MARKER_CHARS = JSON.stringify(omissionMarker(Number.MAX_SAFE_INTEGER)).length - 2;
 
 function trimText(text: string, keep: number): { text: string; omitted: number } {
   if (text.length <= keep) return { text, omitted: 0 };
@@ -153,11 +170,12 @@ function trimOutput(item: Item, cap: number): { item: Item; omitted: number } {
  * {@link MIN_TOOL_OUTPUT_CHARS}. Water-filling keeps every output's share even instead of
  * erasing the single largest one.
  */
-function chooseOutputCap(lengths: number[], fixedChars: number, target: number): number {
+function chooseOutputCap(lengths: number[], markers: number[], fixedChars: number, target: number): number {
   const largest = Math.max(0, ...lengths);
   if (largest <= MIN_TOOL_OUTPUT_CHARS) return largest;
+  // A multipart output gains one marker per trimmed part, so reserve one per text part.
   const fits = (cap: number) => fixedChars
-    + lengths.reduce((sum, length) => sum + (length > cap ? cap + MARKER_CHARS : length), 0) <= target;
+    + lengths.reduce((sum, length, index) => sum + (length > cap ? cap + MARKER_CHARS * Math.max(1, markers[index]!) : length), 0) <= target;
   if (!fits(MIN_TOOL_OUTPUT_CHARS)) return MIN_TOOL_OUTPUT_CHARS;
   let low = MIN_TOOL_OUTPUT_CHARS;
   let high = largest;
@@ -183,8 +201,9 @@ export function shrinkCompactionInputForOverflow(input: readonly unknown[], rati
     isRecord(item) && TOOL_OUTPUT_TYPES.has(String(item.type)) && !isExternalTaskInput(item) ? [index] : []);
   if (outputIndexes.length > 0) {
     const lengths = outputIndexes.map(index => outputTextLength(items[index] as Item));
+    const markers = outputIndexes.map(index => outputTextParts(items[index] as Item));
     const textTotal = lengths.reduce((sum, length) => sum + length, 0);
-    const cap = chooseOutputCap(lengths, beforeChars - textTotal, targetChars);
+    const cap = chooseOutputCap(lengths, markers, beforeChars - textTotal, targetChars);
     outputIndexes.forEach((index, position) => {
       if (lengths[position]! <= cap) return;
       const trimmed = trimOutput(items[index] as Item, cap);
@@ -199,18 +218,20 @@ export function shrinkCompactionInputForOverflow(input: readonly unknown[], rati
   // Partners are indexed once so a long tool history stays linear rather than rescanned per group.
   const partners = new Map<string, number[]>();
   items.forEach((item, index) => {
-    if (!isRecord(item) || typeof item.call_id !== "string" || !isDroppable(item)) return;
-    const members = partners.get(item.call_id);
+    if (!isRecord(item) || !isDroppable(item)) return;
+    const key = pairingKey(item);
+    if (key === undefined) return;
+    const members = partners.get(key);
     if (members) members.push(index);
-    else partners.set(item.call_id, [index]);
+    else partners.set(key, [index]);
   });
   let current = items.reduce<number>((sum, item) => sum + itemChars(item), 0);
   const removed = new Set<number>();
   for (let index = 0; index < items.length && current > targetChars; index += 1) {
     const item = items[index];
     if (removed.has(index) || !isDroppable(item)) continue;
-    const callId = isRecord(item) && typeof item.call_id === "string" ? item.call_id : undefined;
-    const group = callId !== undefined ? partners.get(callId) ?? [index] : [index];
+    const key = isRecord(item) ? pairingKey(item) : undefined;
+    const group = key !== undefined ? partners.get(key) ?? [index] : [index];
     for (const member of group) {
       if (removed.has(member)) continue;
       removed.add(member);

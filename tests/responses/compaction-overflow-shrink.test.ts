@@ -132,5 +132,25 @@ describe("same-route compaction input shrink", () => {
     expect(calls).toContain("c9999");
     expect(calls).not.toContain("c0");
   });
+
+  test("budgets one marker per trimmed part, so a two-part output keeps its pair instead of being dropped", () => {
+    const parts = [{ type: "input_text", text: "PART-A-HEAD " + randomish(10_000) + " PART-A-TAIL" }, { type: "input_text", text: "PART-B-HEAD " + randomish(10_000) + " PART-B-TAIL" }];
+    const input = [user("goal"), call("c1"), { type: "custom_tool_call_output", call_id: "c1", output: parts }, { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.5);
+    expect(result.droppedItems).toBe(0);
+    expect(result.trimmedOutputs).toBe(1);
+    expect(result.afterChars).toBeLessThanOrEqual(result.targetChars);
+    const text = JSON.stringify(result.input);
+    for (const marker of ["PART-A-HEAD", "PART-A-TAIL", "PART-B-HEAD", "PART-B-TAIL"]) expect(text).toContain(marker);
+  });
+
+  test("pairs a tool search call that carries its identity as id", () => {
+    const searchCall = { type: "tool_search_call", id: "s", arguments: { query: randomish(30_000) } };
+    const searchOutput = { type: "tool_search_output", call_id: "s", tools: [] };
+    const result = shrinkCompactionInputForOverflow([user("goal"), searchCall, searchOutput, user("latest"), { type: "compaction_trigger" }], 0.3);
+    const kept = result.input as Array<{ type?: string }>;
+    expect(kept.some(item => item.type === "tool_search_call")).toBe(kept.some(item => item.type === "tool_search_output"));
+    expect(result.droppedItems).toBe(2);
+  });
 });
 

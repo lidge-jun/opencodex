@@ -120,8 +120,12 @@ describe("same-route compaction overflow shrink policy", () => {
   });
 
   test("a classified overflow on v1, v2 and an HTTP-200 failed terminal is eligible on the same model", () => {
-    for (const patch of [{}, { requestKind: "compaction-v1" as const }, { httpStatus: 200 }, { httpStatus: 413 }, { errorCode: "input_too_long" }]) {
+    for (const patch of [{}, { requestKind: "compaction-v1" as const }, { httpStatus: 200 }, { httpStatus: 413 }, { httpStatus: 500 }, { errorCode: "input_too_long" }]) {
       expect(decideCompactionOverflowShrink(true, overflow(patch))).toEqual({ shrink: true, reason: "context-overflow" });
+    }
+    // The emergency rung accepts the same 400/500 overflow evidence; neither rung may disagree on it.
+    for (const httpStatus of [400, 500]) {
+      expect(decideCompactionRecovery(config, overflow({ httpStatus, fallbackModel: "google/main/gemini" }))).toMatchObject({ recover: true, reason: "context-overflow" });
     }
   });
 
