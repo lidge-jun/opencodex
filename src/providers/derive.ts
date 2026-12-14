@@ -8,11 +8,13 @@ import { mapFill, nestedMapFill, stableUnion } from "./resolved-model-policy-mer
 import { mergeReasoningModelCapabilities } from "./reasoning-capabilities";
 import {
   PROVIDER_REGISTRY,
+  getProviderRegistryEntry,
   normalizedProviderEndpoint,
   registryEntryForProviderDestination,
   registryModelServiceTierCapabilityApplies,
   type ProviderRegistryEntry,
 } from "./registry";
+import { volcengineArkPlanRegistryId } from "./volcengine-ark-plan";
 import {
   providerMatchesRegistryTransportWithStaticGuards,
   registryEntrySupportsLiveModelDiscovery,
@@ -558,6 +560,25 @@ export function enrichProviderFromRegistry(name: string, prov: OcxProviderConfig
     enrichReasoningMetadataByDestination(prov);
     applyServiceTierModelDefaults(prov, serviceTierModelDefaultsFor(registryEntryForProviderDestination(prov), prov));
     applyVerbosityDefaults(prov, registryEntryForProviderDestination(prov));
+    // Custom providers pointed at Volcengine Ark's Agent Plan (/api/plan*) or Coding Plan
+    // (/api/coding*) have no usable /models listing (/api/plan/v3/models 401/404s; /api/coding/v3
+    // returns the PAYG catalog), so populate the plan's static catalog when unconfigured.
+    if (
+      (prov.authMode === undefined || prov.authMode === "key")
+      && (prov.adapter === "openai-responses" || prov.adapter === "openai-chat")
+    ) {
+      const arkPlanId = volcengineArkPlanRegistryId(prov.baseUrl);
+      const arkEntry = arkPlanId ? getProviderRegistryEntry(arkPlanId) : undefined;
+      if (arkEntry) {
+        if ((!prov.models || prov.models.length === 0) && arkEntry.models) prov.models = [...arkEntry.models];
+        if (!prov.defaultModel && arkEntry.defaultModel) prov.defaultModel = arkEntry.defaultModel;
+        if (prov.liveModels === undefined) prov.liveModels = false;
+        if (!prov.modelInputModalities && arkEntry.modelInputModalities) {
+          prov.modelInputModalities = cloneRecordOfArrays(arkEntry.modelInputModalities);
+        }
+        if (!prov.noVisionModels && arkEntry.noVisionModels) prov.noVisionModels = [...arkEntry.noVisionModels];
+      }
+    }
     return;
   }
   const explicitDirectReasoning: DirectReasoningEffortOverrides = {
