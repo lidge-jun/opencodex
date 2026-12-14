@@ -32,7 +32,10 @@ The managed Advisor helper starts in the active Codex home for every project, ev
 
 To check the connection, ask Codex for an independent opinion on a specific decision. With the adaptive policy, each new consultation must include a stable `taskId` or `sessionId`. Without either, the API returns `advisor_budget_identity_required` before contacting the expert. Polls use `consultationId`. A completed consultation appears in Advisor activity.
 
-MCP uses those IDs for budgeting only. To share relevant material, include it in `context`. In `question-only` mode the expert receives only the question. In `context` and `full` modes, the material is subject to the mode's message and transcript limits. For example, the tool accepts up to 400,000 characters of context, but `context` mode omits the middle of a transcript longer than 48,000 characters.
+MCP uses `taskId` and `sessionId` for budgeting only. Neither ID loads a local transcript. Share only information the expert is allowed to receive.
+
+- In `question-only` mode, include essential background in a concise `question`. The expert receives only that field, subject to the question length limit. The `context` field is ignored.
+- In `context` and `full` modes, put the question in `question` and relevant background in `context`. Each mode limits message and transcript length. For example, the tool accepts up to 400,000 characters of context, but `context` mode omits the middle of a transcript longer than 48,000 characters.
 
 For an operator-managed setup, use `codex mcp add opencodex-advisor -- ocx advisor mcp` when both commands are on the client’s path. Inspect the entry with `codex mcp get opencodex-advisor`. An existing entry can be disabled or point to a different command. OpenCodex preserves operator-owned entries when you select or deselect the managed connection. If an entry conflicts, OpenCodex saves the Advisor settings, reports the MCP sync error separately, and leaves `config.toml` unchanged. To switch to OpenCodex management, remove the operator-owned entry with `codex mcp remove opencodex-advisor`, then retry MCP sync with **Codex** selected.
 
