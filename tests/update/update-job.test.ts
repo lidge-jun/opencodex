@@ -250,6 +250,35 @@ describe("GUI update check", () => {
 });
 
 describe("GUI update execution decisions", () => {
+  test.each([
+    ["https://github.com/lidge-jun/opencodex/releases/latest", "https://github.com/lidge-jun/opencodex/releases/latest"],
+    ["https://updates.example.invalid/release-notes", ""],
+  ])("persists only the canonical release notes URL (%s)", (releaseNotesUrl, expected) => {
+    const started = startUpdateJob("latest", false, {
+      checkForUpdateFn: () => ({
+        currentVersion: "2.7.40",
+        latestVersion: "2.7.41",
+        channel: "latest",
+        installer: "npm",
+        updateAvailable: true,
+        canUpdate: true,
+        command: "npm install -g opencodex@2.7.41",
+        releaseNotesUrl,
+      }),
+      spawnWorkerFn: () => ({
+        pid: 888,
+        unref: () => undefined,
+        once: () => undefined,
+      }),
+    });
+
+    expect(readUpdateJob(started.id)).toMatchObject({
+      status: "running",
+      command: "npm install -g opencodex@2.7.41",
+      releaseNotesUrl: expected,
+    });
+  });
+
   test("the persistence boundary redacts profile/cache paths and UID/GID from every field", () => {
     const privateOutput = [
       String.raw`profile C:\Users\Mary Jane van der Berg\Documents\private.txt`,
