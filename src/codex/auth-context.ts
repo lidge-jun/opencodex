@@ -1058,18 +1058,15 @@ export async function resolveCodexAuthContext(
   try {
     return await resolveCodexAuthContextWithHint(headers, config, mode, options);
   } catch (error) {
-    // #8113: a refusal resting on a reading older than 60 s first gets one fresh WHAM read, so a
-    // reset redeemed outside OpenCodex lifts the lock now instead of at the next paced recovery.
-    if (!(error instanceof CodexMainAccountHardLockError)) throw error;
-    const { readMainHardLockBeforeRefusal } = await import("./auth-api/main-hard-lock-refusal-read");
-    const outcome = await readMainHardLockBeforeRefusal(config, options.codexAuthPolicy ?? config, options.signal,
-      callerOwnedMainRefusal(headers, mode, options));
-    error.details.mode = mode;
-    if (outcome !== "released") {
-      error.details.recheck = outcome === "fresh-enough" ? "not-needed" : outcome;
-      { const status = getMainAccountHardLockStatus(options.codexAuthPolicy ?? config), windows = status.windows.filter(window => window.state === "blocked"); if (windows.length > 0) { error.details.windows = windows; error.resetAt = status.resetAt; } } // the reading the refusal now stands on
-      throw error;
-    }
+    // #8113: a stale hard-lock refusal, or an opted-in main credits-off refusal on stale/missing
+    // credit evidence (e.g. after unlocking or disabling the 98% lock), gets one paced WHAM read.
+    const policy = options.codexAuthPolicy ?? config;
+    const hardLock = error instanceof CodexMainAccountHardLockError;
+    if (!hardLock && !(error instanceof CodexMainAccountCreditsOffError && codexAccountUsesCreditsAfterLimit(policy, MAIN_CODEX_ACCOUNT_ID))) throw error;
+    const { refreshMainPolicyBeforeRefusal } = await import("./auth-api/main-hard-lock-refusal-read");
+    const outcome = await refreshMainPolicyBeforeRefusal(config, policy, hardLock ? { kind: "hard-lock", error, mode } : { kind: "credits-off" }, options.signal, callerOwnedMainRefusal(headers, mode, options));
+    if (outcome === "recheck-policy") { assertMainAccountPolicy(policy); throw error; }
+    if (outcome !== "released") throw error;
     return await resolveCodexAuthContextWithHint(headers, config, mode, options);
   }
 }

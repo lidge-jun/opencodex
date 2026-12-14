@@ -354,6 +354,7 @@ pre-terminal named pings, data-only pings and SSE comments remain heartbeats. It
 releases decoder reservations, attempts reader cancellation and unlocking on a best-effort basis,
 and closes any remaining tool-call budget entry. A never-settling cancellation can delay direct-parser
 cleanup. `src/web-search/progress-stream.ts` continues to reject post-terminal adapter events.
+Buffered Anthropic `parseResponse` also fails closed on any 2xx error envelope (`type: "error"`, `error`, or `last_error`) by emitting a terminal `error` event mirroring the streaming `error` frame rather than falling through to an empty `done`. In `src/adapters/zed.ts`, `zedEventStream` appends a synthetic provider terminal payload on `stream_ended`, `completed`, or `[DONE]` only when no provider-matched non-empty native terminal event was already forwarded, preserving native `length`, `content_filter`, and `MAX_TOKENS` finish reasons for last-wins delegate parsers; clean EOF closes cleanly when such a native terminal was already forwarded and fails closed otherwise.
 
 Chat helper admission in `src/server/responses/core.ts` follows the
 [deferred stored-main contract](../providers/openai-tiers.md): only a needed Direct OpenAI helper
