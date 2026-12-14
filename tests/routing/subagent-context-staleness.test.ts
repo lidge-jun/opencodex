@@ -76,8 +76,8 @@ describe("#2574 a subagent does not inherit a stale catalog width", () => {
     // 272,000 x 95% = 258,400 is exactly what was observed; the opt-in width is 3.4x larger,
     // which is why the symptom reads as premature compaction rather than a rounding error.
     expect(Math.floor(NATIVE_GPT56_CONTEXT_WINDOW * 0.95)).toBe(258_400);
-    expect(NATIVE_GPT56_OPT_IN_CONTEXT_WINDOW).toBe(922_000);
-    expect(Math.floor(NATIVE_GPT56_OPT_IN_CONTEXT_WINDOW * 0.95)).toBe(875_900);
+    expect(NATIVE_GPT56_OPT_IN_CONTEXT_WINDOW).toBe(872_000);
+    expect(Math.floor(NATIVE_GPT56_OPT_IN_CONTEXT_WINDOW * 0.95)).toBe(828_400);
   });
 });
 

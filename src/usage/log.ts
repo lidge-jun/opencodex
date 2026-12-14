@@ -6,7 +6,7 @@ import { isOfficialFlexModel } from "../providers/openai-flex";
 import { createHash, type Hash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { getConfigDir } from "../config";
+import { chmodIfDrifted, getConfigDir } from "../config";
 import type { CodexAffinityMove, CodexAffinityReason } from "../codex/routing";
 import { enforceAppOwnedMemoryBudget } from "../lib/app-owned-memory";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
@@ -1193,7 +1193,7 @@ function ensureUsageLogDir(now: number): void {
   if (usageLogPermissionCheckIsCurrent(ensuredUsageLogDir, dir, now)) return;
   recordOwnedConfigPath(dir, usageLogPath());
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try { chmodSync(dir, 0o700); } catch { /* best-effort on platforms that ignore chmod */ }
+  try { chmodIfDrifted(dir, 0o700); } catch { /* best-effort on platforms that ignore chmod */ }
   ensuredUsageLogDir = { path: dir, checkedAt: now };
 }
 

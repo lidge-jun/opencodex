@@ -165,7 +165,7 @@ keeps the saved state and renders fixed `ocx sync` guidance without server/accou
 `OcxUsage.providerCredits` preserves provider-reported credit spend in request and attempt rows
 through `src/usage/log.ts` normalization and ledger reloads. Missing readings stay absent, and zero
 is a measured value. `src/server/request-log-attempt-usage.ts` sums credits when every counted attempt has a reading. A dispatched attempt with missing usage leaves a partial total incomplete. The media, web-search and Advisor loops apply the same rule to their dispatched worker legs. `src/server/management/shared.ts` omits invalid or incomplete credit readings from Logs and request history while preserving that evidence for cost estimation. The field is independent
-of token estimation (`estimated` describes tokens) and is never treated as USD or token usage. The shared heuristic in `src/lib/token-estimate.ts` counts supplementary Han surrogate pairs as two CJK code units alongside its existing BMP buckets; model ratios and context-window caps stay unchanged. The human log projection in `src/cli/observe.ts` includes the persisted request ID as `id=...` for direct use with `ocx logs get` and `ocx logs explain`. Rows without an ID or with control characters in their ID omit it rather than rewriting the lookup key; JSON and JSONL keep the API payload. `ocx logs history` pages the same derived index the dashboard uses (`GET /api/request-history`) with a resumable `nextCursor`. Client labels follow the [attribution contract](usage-client-attribution.md).
+of token estimation (`estimated` describes tokens) and is never treated as USD or token usage. The shared heuristic in `src/lib/token-estimate.ts` counts supplementary Han surrogate pairs as two CJK code units alongside its existing BMP buckets; model ratios and context-window caps stay unchanged. The human log projection in `src/cli/observe.ts` includes the persisted request ID as `id=...` for direct use with `ocx logs get` and `ocx logs explain`. Rows without an ID or with control characters in their ID omit it rather than rewriting the lookup key; JSON and JSONL keep the API payload. `ocx logs history` pages the same derived index the dashboard uses (`GET /api/request-history`) with a resumable `nextCursor`. Conversation filters share the live Logs lookup keys. SQLite merges the ordered index scans across distinct keys and applies a single page limit. Client labels follow the [attribution contract](usage-client-attribution.md).
 
 ### Upstream key account attribution
 
@@ -258,9 +258,9 @@ status, so an unexpected management response cannot add raw upstream material. A
 
 `src/usage/log.ts` writes append-only JSONL to `~/.opencodex/usage.jsonl` with file mode `0o600`
 inside an owner-only `0o700` directory. Consecutive appends reuse the directory and permission
-check for at most one second; the first append at or after that boundary attempts to reapply both
-modes, and an `ENOENT` append invalidates the cache and recreates the path immediately. This is a
-bounded, write-triggered repair of externally widened POSIX modes, not continuous filesystem
+check for at most one second; the first append at or after that boundary reapplies the file mode and,
+only if it drifted, the directory mode; an `ENOENT` append invalidates the cache and recreates the path
+immediately. This is a bounded, write-triggered repair of externally widened POSIX modes, not continuous filesystem
 monitoring or protection against another process changing the path again after the check.
 An opt-in shadow-call rewrite persists the bounded, redacted original helper model as
 `shadowCallRewrittenFrom`, so helper traffic remains identifiable after restart without storing

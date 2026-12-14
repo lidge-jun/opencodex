@@ -61,5 +61,7 @@
   "messages-sse-baseline-contract.test.ts": "claude-integration",
   "messages-sse-control-fields.test.ts": "claude-integration",
   "messages-sse-continuation.test.ts": "claude-integration",
-  "sse-payload-rewrite-continuation.test.ts": "responses"
+  "claude-native-passthrough-parity.test.ts": "claude-integration",
+  "sse-payload-rewrite-continuation.test.ts": "responses",
+  "concurrent-limit-dispatch.test.ts": "server"
 }

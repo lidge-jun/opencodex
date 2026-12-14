@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as authCollision from "../../src/codex/auth-collision";
+import { CodexModelAvailabilityError, createCodexAuthDispatchGuard, resolveCodexAuthContext } from "../../src/codex/auth-context";
 import { setMainAccountPlan } from "../../src/codex/main-account";
 import { callerOwnedUltraFastEligibility } from "../../src/codex/request-owned-main-pin";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
@@ -10,6 +11,7 @@ import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/qu
 import { clearFallbackEventsForTests } from "../../src/routing/fallback-policy";
 import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
 import { handleResponses } from "../../src/server/responses";
+import { linkAdvisorPlanConfig } from "../../src/server/responses/advisor-plan-slot";
 import { handleResponsesCompact } from "../../src/server/responses/compact";
 import { resetHardLockSessionProvenanceForTests } from "../../src/server/responses/hard-lock-session-provenance";
 import type { OcxConfig } from "../../src/types";
@@ -82,8 +84,12 @@ test("caller-owned Ultra Fast ignores unrelated main quota and never reads store
   const read = spyOn(authCollision, "readCodexTokens").mockImplementation(() => { throw new Error("stored main read"); });
   try {
     const cfg = config(); cfg.ultraFastAccountIds = ["__main__"];
-    const eligible = callerOwnedUltraFastEligibility(new Headers({ authorization: "Bearer caller-owned" }), cfg, "gpt-5.3", true);
+    const callerHeaders = new Headers({ authorization: "Bearer caller-owned" });
+    const eligible = callerOwnedUltraFastEligibility(callerHeaders, cfg, "gpt-5.3", true);
     expect(await eligible()).toBe(true);
+    const guard = createCodexAuthDispatchGuard({ kind: "main", accountId: null, ultraFast: true }, cfg, "gpt-5.3");
+    expect(guard).toBeDefined();
+    expect(() => guard!(callerHeaders)).not.toThrow();
     expect(read).not.toHaveBeenCalled();
   } finally { read.mockRestore(); }
 });
@@ -93,6 +99,70 @@ test("caller-owned Ultra Fast respects quota bound to the same observed credenti
   observeMainQuotaCredential("caller-owned", "fixture-main");
   const headers = new Headers({ authorization: "Bearer caller-owned", "chatgpt-account-id": "fixture-main" });
   expect(await callerOwnedUltraFastEligibility(headers, cfg, "gpt-5.3", true)()).toBe(false);
+  const guard = createCodexAuthDispatchGuard({ kind: "main", accountId: null, ultraFast: true }, cfg, "gpt-5.3");
+  expect(() => guard!(headers)).toThrow(CodexModelAvailabilityError);
+});
+
+test("Ultra Fast dispatch observes updated quota without changing standard credit dispatch", async () => {
+  const cfg = config();
+  cfg.codexAccounts = [{ id: "pool-a", email: "pool-a@example.test", isMain: false }];
+  cfg.activeCodexAccountId = "pool-a";
+  cfg.ultraFastAccountIds = ["pool-a"];
+  cfg.creditCodexAccountIds = ["pool-a"];
+  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+  const weeklyResetAt = Math.floor(Date.now() / 1000) + 3600;
+  setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10, weeklyResetAt });
+  const modelsByAccount = new Map([["pool-a", new Set(["gpt-5.3"])]]);
+  const context = await resolveCodexAuthContext(new Headers(), cfg, "pool", {
+    modelId: "gpt-5.3", serviceTier: "ultrafast", primeCodexPoolQuotas: async () => {},
+    resolveCodexModelEntitlements: async () => ({
+      modelsByAccount, ultraFastModelsByAccount: modelsByAccount, confirmedAccountIds: new Set(["pool-a"]),
+      credentialIdentities: new Map<string, string>(), clientVersionByAccount: new Map<string, string>(),
+    }),
+  });
+  expect(context).toMatchObject({ kind: "pool", accountId: "pool-a", ultraFast: true });
+  const guard = createCodexAuthDispatchGuard(context, cfg, "gpt-5.3");
+  expect(() => guard!(new Headers())).not.toThrow();
+
+  setAccountQuotaFromParsed("pool-a", {
+    weeklyPercent: 100,
+    weeklyResetAt,
+    credits: { hasCredits: true, balance: 5, allowed: true, observedAt: Date.now() },
+  });
+  expect(() => guard!(new Headers())).toThrow(CodexModelAvailabilityError);
+
+  const standard = { ...context, ultraFast: undefined };
+  cfg.ultraFastAccountIds = [];
+  const standardGuard = createCodexAuthDispatchGuard(standard, cfg, "gpt-5.3");
+  expect(() => standardGuard!(new Headers())).not.toThrow();
+});
+
+test("a request-scoped Responses config uses the managed Ultra Fast policy at dispatch", async () => {
+  const cfg = config();
+  cfg.codexAccounts = [{ id: "pool-a", email: "pool-a@example.test", isMain: false }];
+  cfg.activeCodexAccountId = "pool-a";
+  cfg.ultraFastAccountIds = ["pool-a"];
+  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+  setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
+  const view = linkAdvisorPlanConfig(cfg, { ...cfg });
+
+  const response = await handleResponses(
+    request("", { model: "gpt-5.3", service_tier: "ultrafast", stream: false, input }),
+    view,
+    { model: "", provider: "" },
+    {
+      admission: principal,
+      codexAuthPolicy: cfg,
+      onCodexAuthContextResolved(context) {
+        expect(context).toMatchObject({ kind: "pool", accountId: "pool-a", ultraFast: true });
+        cfg.ultraFastAccountIds = [];
+      },
+    },
+  );
+  expect(view.ultraFastAccountIds).toEqual(["pool-a"]);
+  expect(response.status).toBe(429);
+  expect(await response.text()).toContain(ULTRA_FAST_UNAVAILABLE_MESSAGE);
+  expect(sends).toEqual([]);
 });
 
 test.each([

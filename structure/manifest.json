@@ -1165,6 +1165,8 @@
       "scope": "Cross-vendor Chat Completions behavior: reasoning, tool results, structured output, parallel tools.",
       "documents": [
         "src/adapters/",
+        "src/adapters/openai-chat/messages.ts",
+        "src/adapters/openai-chat/qwen-code-mode.ts",
         "src/chat/",
         "src/responses/"
       ]

@@ -31,6 +31,7 @@
   "cc-switch-import.test.ts": "providers",
   "kiro-completion-with-real-tools.test.ts": "providers/kiro",
   "mistral-image-limit.test.ts": "providers",
+  "mistral-key-scope-refusal.test.ts": "providers",
   "passive-key-limits.test.ts": "providers",
   "meta-muse-plan-refusal.test.ts": "providers",
   "model-discovery-skip-invalid-rows.test.ts": "providers",
@@ -41,5 +42,7 @@
   "provider-quota-probe-isolation.test.ts": "providers",
   "api-key-cooldown-store.test.ts": "providers",
   "registry-default-in-seed.test.ts": "providers",
-  "vendor-catalog-refresh.test.ts": "providers"
+  "vendor-catalog-refresh.test.ts": "providers",
+  "volcengine-ark-plan-quota.test.ts": "providers",
+  "opencode-go-deepseek-v4-pro.test.ts": "providers"
 }
