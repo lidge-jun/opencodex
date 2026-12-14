@@ -19,6 +19,7 @@ import { currentCacheAffinityIdentity } from "./cache-affinity-identity";
 import { carryProviderResponseProvenance, providerRequestPacingStatus, REQUEST_PACING_MAX_QUEUE_AGE_MS, RequestPacingQueueOverloadError } from "./request-pacing";
 import { isCanonicalOpenAiForwardProvider } from "./openai-tiers-destination";
 import { isCanonicalMistralChat } from "./mistral-transport";
+import { isMistralKeyScopeRefusal } from "./mistral-key-scope-refusal";
 import type { ProviderApiKeySelection } from "../types/provider";
 import { routedProviderConfig } from "./routed-config";
 import { getProviderRegistryEntry } from "./registry";
@@ -1082,6 +1083,64 @@ export function rotateProviderTransportOnConcurrentLimit(
   );
   if (!rotated) return null;
   return applyRotatedTransport(providerName, routedProvider, rotated, options.promptCacheKey);
+}
+
+/**
+ * Request-local key-pool hop for Mistral's HTTP 403 `APIKeyScope.*` model-scope refusal.
+ *
+ * A scoped key (for example `APIKeyScope.vibe`) stays valid for models inside its scope and must
+ * neither be cooled globally nor replaced as the saved active key. Walks remaining enabled,
+ * non-cooling pool entries for this request only, skipping resolved keys already tried here.
+ */
+export function rotateProviderTransportOnMistralKeyScope(
+  config: OcxConfig,
+  providerName: string,
+  routedProvider: OcxProviderTransport,
+  status: number,
+  errorBody: string,
+  options: Omit<RotateProviderTransportOptions, "retryAfter" | "quotaResetAt" | "quotaExhausted" | "errorBody"> & {
+    excludedKeys?: ReadonlySet<string>;
+  } = {},
+): OcxProviderTransport | null {
+  if (!isMistralKeyScopeRefusal(routedProvider, status, errorBody)) return null;
+  if (turnReplayRefusal() !== undefined) return null;
+  const configured = config.providers[providerName];
+  if (!configured || configured.disabled || !hasKeyPoolFailover(configured)) return null;
+  if (routedProvider._apiKeyAttempt && !providerApiKeySelectionIsCurrent(config, providerName, routedProvider)) return null;
+  const pool = configured.apiKeyPool ?? [];
+  const now = options.now ?? Date.now();
+  const attemptedSelection = options.attemptedSelection ?? routedProvider._apiKeyAttempt;
+  const attemptedKey = options.attemptedKey ?? routedProvider.apiKey;
+  const failedEntry = attemptedSelection?.entryId
+    ? pool.find(entry => entry.id === attemptedSelection.entryId && entry.key === attemptedSelection.reference)
+    : pool.find(entry => entry.key === (attemptedSelection?.reference ?? attemptedKey));
+  const startIndex = failedEntry ? pool.indexOf(failedEntry) : -1;
+  const candidateCount = failedEntry ? pool.length - 1 : pool.length;
+  const distributed = configured.requestPacing?.enabled === true && configured.requestPacing.keySelection === "round-robin";
+  for (let offset = 1; offset <= candidateCount; offset += 1) {
+    const candidate = pool[(startIndex + offset) % pool.length]!;
+    if (!candidate.id || !candidate.key || candidate.disabled || isKeyInCooldown(providerName, candidate.id, now)) continue;
+    const rotated = applyRotatedTransport(
+      providerName,
+      routedProvider,
+      {
+        ...configured,
+        apiKey: candidate.key,
+        _apiKeyAttempt: {
+          entryId: candidate.id,
+          reference: candidate.key,
+          revision: configured.apiKeySelectionRevision,
+          requestLocal: true,
+          ...(distributed ? { distributed: true } : {}),
+        },
+      },
+      options.promptCacheKey,
+    );
+    if (!isCanonicalMistralChat(rotated) || !rotated.apiKey || rotated.apiKey === attemptedKey
+      || options.excludedKeys?.has(rotated.apiKey)) continue;
+    return rotated;
+  }
+  return null;
 }
 
 /** 401 counterpart of `rotateProviderTransportOn429`; shares its transport-rebuild rules. */

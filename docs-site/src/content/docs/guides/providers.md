@@ -196,7 +196,7 @@ model's list omits it, and requests clamp those to the highest listed rung:
 
 | Model | Efforts |
 |---|---|
-| `zai-glm-5-3`, `zai-glm-5-3-flash` | `low`, `high`, `max` |
+| `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` | `low`, `high`, `max` |
 | `mistral-large-4`, `mistral-large-4-0` | `low`, `medium`, `high` |
 | `deepseek-v4-1-flash-1017` | `low`, `high`, `xhigh`, `max` |
 
@@ -204,6 +204,15 @@ The GLM and Large 4 rows follow [Mistral's reasoning guide](https://docs.mistral
 Mistral documents no values for DeepSeek V4.1 Flash 1017, so its row is the set measured to
 answer HTTP 200 in November 2026 and may change. A `modelReasoningEfforts` entry of your own
 for a model replaces its row.
+
+On canonical Mistral Chat (`https://api.mistral.ai/v1`), some models listed by `/v1/models` (such as
+`zai-glm-5-4`) can return HTTP `403` when sent with a scoped key (for example `APIKeyScope.vibe`).
+Because that key still works for models inside its scope, the proxy never auto-pauses or globally
+cools it. When `mistral` has multiple keys in `apiKeyPool` (for example a Vibe key plus a standard
+Mistral API key), the proxy tries the remaining enabled keys for that request only while keeping
+the saved active key unchanged; if no key in the pool can serve the model, the proxy returns HTTP
+`403` explaining that the key scope does not include that model and a standard Mistral API key is
+required.
 
 On native Chat Completions, for a model with reasoning enabled, a caller's `ultra` is sent as `max`, or as the model's highest
 declared rung below `max` (`high` on Large 4). This applies to every `openai-chat` provider

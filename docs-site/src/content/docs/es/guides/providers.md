@@ -131,11 +131,13 @@ Los esfuerzos Mistral aceptados se declaran por modelo en `modelReasoningEfforts
 
 | Modelo | Esfuerzos |
 |---|---|
-| `zai-glm-5-3`, `zai-glm-5-3-flash` | `low`, `high`, `max` |
+| `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` | `low`, `high`, `max` |
 | `mistral-large-4`, `mistral-large-4-0` | `low`, `medium`, `high` |
 | `deepseek-v4-1-flash-1017` | `low`, `high`, `xhigh`, `max` |
 
 GLM y Large 4 siguen la [guía de razonamiento Mistral](https://docs.mistral.ai/capabilities/reasoning). La fila DeepSeek se midió con HTTP 200 en noviembre de 2026, pues Mistral no documenta esos valores; puede cambiar. Una fila propia reemplaza la del registro. En Chat nativo con razonamiento, `ultra` pasa a `max` o al máximo declarado inferior, `high` en Large 4, salvo que la escala admita ultra. `reasoningEffortMap` se aplica al valor final y `__omit__` omite el campo. Con pensamiento y esfuerzo independientes, el esfuerzo también selecciona el interruptor; las rutas antiguas conservan su discriminador. `noReasoningModels` elimina `reasoning_effort`. Otros valores se conservan salvo fijación o límite que los reescriba.
+
+En Mistral Chat oficial (`https://api.mistral.ai/v1`), algunos modelos listados por `/v1/models` (como `zai-glm-5-4`) pueden devolver HTTP `403` cuando se envían con una clave con ámbito restringido (por ejemplo `APIKeyScope.vibe`). Como esa clave sigue funcionando para los modelos dentro de su ámbito, el proxy nunca la pausa automáticamente ni la enfría globalmente. Cuando `mistral` tiene varias claves en `apiKeyPool` (por ejemplo una clave Vibe y una clave API estándar de Mistral), el proxy prueba las claves habilitadas restantes solo para esa solicitud y mantiene intacta la clave activa guardada; si ninguna clave del grupo puede atender el modelo, el proxy devuelve HTTP `403` explicando que el ámbito de la clave no incluye ese modelo y que se requiere una clave API estándar de Mistral.
 
 <a id="providers-that-accept-both-a-login-and-a-key"></a>
 
