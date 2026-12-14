@@ -1130,5 +1130,29 @@ describe("same-route compaction overflow shrink", () => {
       await response.text();
     }
   });
+
+  test("reasoning held by local retention survives the shrink and reaches the retained compaction", async () => {
+    // A routed v2 attempt keeps reasoning out of the summarizer request when retention is on, so
+    // the shrink must neither count it nor drop it with the assistant turn it opened.
+    const config = shrinkSettings(false);
+    config.reasoningRetention = { enabled: true };
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "reasoning", summary: [{ type: "summary_text", text: "REASONING-MARK-31 " + "weigh the options carefully. ".repeat(1_000) }] },
+      { type: "message", role: "assistant", content: "Long draft ASSISTANT-MARK. " + "draft line. ".repeat(4_000) },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const json = await (await handleResponses(request(payload), config, { model: "", provider: "" })).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).toContain("ASSISTANT-MARK");
+    expect(sentText(1)).not.toContain("ASSISTANT-MARK");
+    expect(sentText(0) + sentText(1)).not.toContain("REASONING-MARK-31");
+    const data = decodeRetainedCompaction(json.output[0].encrypted_content);
+    expect(data?.reasoning[0]).toContain("REASONING-MARK-31");
+    expect(data?.summary).toContain("Shrunk summary keeps ALPHA-729.");
+    expect(data?.summary).toContain("OpenCodeX note");
+  });
 });
 

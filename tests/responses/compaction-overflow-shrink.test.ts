@@ -3,6 +3,7 @@ import {
   compactionOverflowShrinkNotice, compactionOverflowShrinkRatio, DEFAULT_SHRINK_RATIO, MIN_TOOL_OUTPUT_CHARS,
   parseContextOverflowTokens, REPORTED_LIMIT_SAFETY, shrinkCompactionInputForOverflow,
 } from "../../src/responses/compaction-overflow-shrink";
+import { applyReasoningRetention, isLocallyRetainedReasoningItem } from "../../src/responses/reasoning-retention";
 
 const user = (text: string) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
 const developer = (text: string) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
@@ -178,6 +179,32 @@ describe("same-route compaction input shrink", () => {
     expect(kept).not.toContain("note a");
     expect(kept).toContain("sig-b");
     expect(kept).toContain("note b");
+  });
+
+  test("leaves locally retained reasoning in place and out of the budget", () => {
+    const reasoning = { type: "reasoning", summary: [{ type: "summary_text", text: "LOCAL-REASONING " + randomish(30_000) }] };
+    const frame = applyReasoningRetention([{ type: "reasoning", summary: [{ type: "summary_text", text: "EARLIER-FRAME " + randomish(10_000) }] }],
+      { archiveDir: "/nonexistent-archive-dir" }).retainedReasoning![0]!;
+    const sent = [user("goal"), assistant("draft " + randomish(20_000)), user("latest"), { type: "compaction_trigger" }];
+    const input = [frame, sent[0], reasoning, sent[1], sent[2], sent[3]];
+    // Without the predicate the reasoning opens the assistant's round and leaves with it.
+    expect(JSON.stringify(shrinkCompactionInputForOverflow(input, 0.6).input)).not.toContain("LOCAL-REASONING");
+    const result = shrinkCompactionInputForOverflow(input, 0.6, { localOnly: isLocallyRetainedReasoningItem });
+    const kept = JSON.stringify(result.input);
+    expect(kept).toContain("LOCAL-REASONING");
+    expect(kept).toContain("EARLIER-FRAME");
+    expect(kept).not.toContain("draft ");
+    expect(result.droppedItems).toBe(1);
+    expect(result.beforeChars).toBe(size(sent));
+    expect(result.afterChars).toBe(size([sent[0], sent[2], sent[3]]));
+  });
+
+  test("reports no change when only locally retained reasoning could leave", () => {
+    const reasoning = { type: "reasoning", summary: [{ type: "summary_text", text: randomish(40_000) }] };
+    const input = [user("goal"), reasoning, user("latest"), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.3, { localOnly: isLocallyRetainedReasoningItem });
+    expect(result.changed).toBe(false);
+    expect(result.input).toEqual(input);
   });
 });
 

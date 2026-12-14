@@ -16,7 +16,9 @@
  * external task input (a call-less `function_call_output` seed, see `task-input.ts`) and any item
  * type this module does not recognize are never removed or rewritten. The budget comes from the
  * provider's own overflow report when its wording carries both numbers, otherwise from a fixed
- * ratio. Pure: no I/O, no configuration reads; the caller decides eligibility.
+ * ratio. Items the caller marks as local-only (reasoning that local retention keeps out of the
+ * summarizer request) are neither counted nor removed. Pure: no I/O, no configuration reads; the
+ * caller decides eligibility.
  */
 import { externalTaskInputOutput } from "./task-input";
 
@@ -50,6 +52,14 @@ export interface CompactionOverflowShrink {
   readonly beforeChars: number;
   readonly afterChars: number;
   readonly targetChars: number;
+}
+
+export interface CompactionOverflowShrinkOptions {
+  /**
+   * Items the retried dispatch keeps out of the upstream request, such as reasoning held by local
+   * reasoning retention. They stay in place, do not count toward the size and never join a round.
+   */
+  readonly localOnly?: (item: unknown) => boolean;
 }
 
 type Item = Record<string, unknown>;
@@ -196,13 +206,15 @@ function chooseOutputCap(lengths: number[], markers: number[], fixedChars: numbe
  * that call is. Protected items close the open round. An output whose call is not in this history
  * forms its own round. Linear in the history length.
  */
-function droppableRounds(items: readonly unknown[]): number[][] {
+function droppableRounds(items: readonly unknown[], localOnly: (item: unknown) => boolean): number[][] {
   const rounds: number[][] = [];
   const roundOfCall = new Map<string, number[]>();
   const unmatchedOutputs: Array<{ index: number; key: string | undefined }> = [];
   let open: number[] | null = null;
   let answered = false;
   items.forEach((item, index) => {
+    // The upstream request never sees a local-only item, so it neither joins nor splits a round.
+    if (localOnly(item)) return;
     if (!isRecord(item) || !isDroppable(item)) {
       open = null;
       return;
@@ -236,17 +248,21 @@ function droppableRounds(items: readonly unknown[]): number[][] {
 }
 
 /** Shrink a compaction input to roughly `ratio` of its serialized size. Never mutates `input`. */
-export function shrinkCompactionInputForOverflow(input: readonly unknown[], ratio: number): CompactionOverflowShrink {
+export function shrinkCompactionInputForOverflow(
+  input: readonly unknown[], ratio: number, options: CompactionOverflowShrinkOptions = {},
+): CompactionOverflowShrink {
   const safeRatio = Number.isFinite(ratio) ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio)) : DEFAULT_SHRINK_RATIO;
+  const localOnly = options.localOnly ?? (() => false);
+  const sentChars = (list: readonly unknown[]) => list.reduce<number>((sum, item) => sum + (localOnly(item) ? 0 : itemChars(item)), 0);
   const items = [...input];
-  const beforeChars = items.reduce<number>((sum, item) => sum + itemChars(item), 0);
+  const beforeChars = sentChars(items);
   const targetChars = Math.floor(beforeChars * safeRatio);
   let trimmedOutputs = 0;
   let omittedChars = 0;
 
   // 1. Trim oversized tool outputs under one shared cap.
   const outputIndexes = items.flatMap((item, index) =>
-    isRecord(item) && TOOL_OUTPUT_TYPES.has(String(item.type)) && !isExternalTaskInput(item) ? [index] : []);
+    isRecord(item) && TOOL_OUTPUT_TYPES.has(String(item.type)) && !isExternalTaskInput(item) && !localOnly(item) ? [index] : []);
   if (outputIndexes.length > 0) {
     const lengths = outputIndexes.map(index => outputTextLength(items[index] as Item));
     const markers = outputIndexes.map(index => outputTextParts(items[index] as Item));
@@ -263,9 +279,9 @@ export function shrinkCompactionInputForOverflow(input: readonly unknown[], rati
   }
 
   // 2. Drop the oldest model rounds until the input fits.
-  let current = items.reduce<number>((sum, item) => sum + itemChars(item), 0);
+  let current = sentChars(items);
   const removed = new Set<number>();
-  for (const round of droppableRounds(items)) {
+  for (const round of droppableRounds(items, localOnly)) {
     if (current <= targetChars) break;
     for (const member of round) {
       removed.add(member);
@@ -273,7 +289,7 @@ export function shrinkCompactionInputForOverflow(input: readonly unknown[], rati
     }
   }
   const kept = items.filter((_, index) => !removed.has(index));
-  const afterChars = kept.reduce<number>((sum, item) => sum + itemChars(item), 0);
+  const afterChars = sentChars(kept);
   return {
     input: kept,
     changed: trimmedOutputs > 0 || removed.size > 0,

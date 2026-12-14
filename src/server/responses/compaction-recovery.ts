@@ -21,7 +21,7 @@ import { bridgeToResponsesSSE, formatErrorResponse } from "../../bridge";
 import { buildCompactV1Output, decodeCompactionSummary, encodeCompactionSummary, extractCompactUserMessages } from "../../responses/compaction";
 import { bufferedCompactionFailure } from "../../responses/compaction-summary";
 import { decodeRetainedCompaction, encodeRetainedCompaction } from "../../responses/retained-compaction";
-import { collectReasoningTexts } from "../../responses/reasoning-retention";
+import { collectReasoningTexts, isLocallyRetainedReasoningItem } from "../../responses/reasoning-retention";
 import { finishRequestAttempt, usageFromResponsesPayload, type RequestLogContext } from "../request-log";
 import { restoreLocalFailureState, takeLocalFailureState } from "../request-log-failure-detail";
 import { linkRequestSessionLane } from "../request-log-conversation";
@@ -286,7 +286,10 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     if (!sourceRoute.credentialDomainRewrite && decideCompactionOverflowShrink(shrinkOnOverflow, evidence).shrink
       && Array.isArray(snapshot.input)) {
       const reported = failure.upstreamMessage ?? adapterError?.message ?? failure.classificationText;
-      const candidate = shrinkCompactionInputForOverflow(snapshot.input, compactionOverflowShrinkRatio(reported));
+      // A routed v2 attempt holds reasoning locally when retention is on (core-pipeline), so the
+      // shrink leaves it alone. Routed v1 removed it before this snapshot was taken (compact.ts).
+      const localOnly = config.reasoningRetention?.enabled === true && kind !== "compaction-v1" ? isLocallyRetainedReasoningItem : undefined;
+      const candidate = shrinkCompactionInputForOverflow(snapshot.input, compactionOverflowShrinkRatio(reported), { localOnly });
       if (candidate.changed) shrink = candidate;
     }
     if (!budget || !isRequestExecutionBudget(budget)) return keep(response);
