@@ -69,6 +69,14 @@ only after already recognized model fields. The normal config projection
 continues to honor lower limits. Covered by
 `tests/codex-integration/catalog-opencode-go-model-input.test.ts`.
 
+For the dashboard’s Free filter, `src/codex/catalog/model-hints.ts` checks
+`pricing`, `metadata.pricing` and `cost.text` together. Any recognized positive
+rate, including cache reads and writes, makes the row paid. Otherwise every
+published source must contain a complete zero pair with valid zero rates for
+any additional charges. Only `opencode-go` can qualify on `cost.text` alone.
+The catalog omits `pricingStatus` when the evidence is insufficient. Covered by
+`tests/codex-integration/catalog-free-pricing-status.test.ts`.
+
 OpenCode Go also retains `opencode-go/deepseek-v4-pro`: `src/codex/catalog/parsing.ts`
 does not exclude it while unverified third-party V4 Pro gateway slugs remain in
 `ROUTED_MODEL_COMPATIBILITY_EXCLUSIONS`. `src/providers/registry/entries-core.ts`
