@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { ADAPTER_REGISTRY } from "../../src/adapters/registry";
 import { getDefaultConfig } from "../../src/config";
 import { handleResponses, handleResponsesCompact } from "../../src/server/responses";
-import { runWithCompactionRecovery } from "../../src/server/responses/compaction-recovery";
+import { runWithCompactionRecovery, shrinkLocalOnlyItems } from "../../src/server/responses/compaction-recovery";
 import { decodeCompactionSummary } from "../../src/responses/compaction";
 import { decodeRetainedCompaction } from "../../src/responses/retained-compaction";
 import { COMPACTION_IMAGE_NOTE } from "../../src/responses/compaction-images";
@@ -1153,6 +1153,40 @@ describe("same-route compaction overflow shrink", () => {
     expect(data?.reasoning[0]).toContain("REASONING-MARK-31");
     expect(data?.summary).toContain("Shrunk summary keeps ALPHA-729.");
     expect(data?.summary).toContain("OpenCodeX note");
+  });
+
+  test("opaque reasoning a translating adapter never sends is not a shrink, so the emergency model runs", async () => {
+    // parseRequest drops native encrypted-only reasoning before a translated request is built, so
+    // removing it would spend the one retry on the same upstream input and skip the emergency model.
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "reasoning", id: "rs_native", summary: [], encrypted_content: "gAAAAB" + "0123456789abcdef".repeat(12_500) },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+  });
+
+  test("the shrink skips only what the route keeps out of the upstream request", () => {
+    const config = settings();
+    const native = { type: "reasoning", summary: [], encrypted_content: "gAAAAB-native" };
+    const readable = { type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] };
+    const translated = shrinkLocalOnlyItems(config, "compaction-v2", "devin")!;
+    expect(translated(native)).toBe(true);
+    expect(translated(readable)).toBe(false);
+    expect(shrinkLocalOnlyItems(config, "compaction-v1", "anthropic")!(native)).toBe(true);
+    // Passthrough Responses adapters forward the raw input, native ciphertext included.
+    expect(shrinkLocalOnlyItems(config, "compaction-v2", "openai-responses")).toBeUndefined();
+    expect(shrinkLocalOnlyItems(config, "compaction-v1", "azure")).toBeUndefined();
+    config.reasoningRetention = { enabled: true };
+    const retained = shrinkLocalOnlyItems(config, "compaction-v2", "openai-responses")!;
+    expect(retained(readable)).toBe(true);
+    expect(retained(native)).toBe(true);
+    expect(shrinkLocalOnlyItems(config, "compaction-v1", "openai-responses")).toBeUndefined();
+    expect(shrinkLocalOnlyItems(config, "compaction-v1", "anthropic")!(readable)).toBe(false);
   });
 });
 

@@ -189,3 +189,19 @@ export function decodeReasoningEnvelope(encryptedContent: string, budget?: Trans
     if (!budget) activeBudget.dispose();
   }
 }
+
+/**
+ * A reasoning item with no readable summary or content text and no ocxr1 envelope, usually native
+ * provider ciphertext. `parseRequest` makes no thinking part from it, so an adapter that builds its
+ * request from parsed messages never sends it. Passthrough Responses adapters forward it raw.
+ */
+export function isOpaqueReasoningItem(item: unknown): boolean {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  const reasoning = item as { type?: unknown; summary?: unknown; content?: unknown; encrypted_content?: unknown };
+  if (reasoning.type !== "reasoning") return false;
+  // The parser joins every part's text, so any non-empty value counts as readable.
+  const readable = (parts: unknown) => Array.isArray(parts) && parts.some(part => !!part && typeof part === "object"
+    && (part as { text?: unknown }).text != null && String((part as { text?: unknown }).text) !== "");
+  if (readable(reasoning.summary) || readable(reasoning.content)) return false;
+  return !(typeof reasoning.encrypted_content === "string" && reasoning.encrypted_content.startsWith(OCX_REASONING_PREFIX));
+}

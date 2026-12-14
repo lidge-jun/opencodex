@@ -16,9 +16,9 @@
  * external task input (a call-less `function_call_output` seed, see `task-input.ts`) and any item
  * type this module does not recognize are never removed or rewritten. The budget comes from the
  * provider's own overflow report when its wording carries both numbers, otherwise from a fixed
- * ratio. Items the caller marks as local-only (reasoning that local retention keeps out of the
- * summarizer request) are neither counted nor removed. Pure: no I/O, no configuration reads; the
- * caller decides eligibility.
+ * ratio. Items the caller marks as local-only (reasoning the retried request never sends upstream)
+ * are neither counted nor removed. Pure: no I/O, no configuration reads; the caller decides
+ * eligibility.
  */
 import { externalTaskInputOutput } from "./task-input";
 
@@ -57,7 +57,8 @@ export interface CompactionOverflowShrink {
 export interface CompactionOverflowShrinkOptions {
   /**
    * Items the retried dispatch keeps out of the upstream request, such as reasoning held by local
-   * reasoning retention. They stay in place, do not count toward the size and never join a round.
+   * reasoning retention or opaque reasoning a translating adapter drops. They stay in place, do not
+   * count toward the size and never join a round.
    */
   readonly localOnly?: (item: unknown) => boolean;
 }

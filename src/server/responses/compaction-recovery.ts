@@ -1,6 +1,7 @@
 import { clientFacingModelText } from "../../lib/error-destination";
 import { isProxyError, ownedChatErrorPayload } from "../../lib/client-error-body";
 import type { AdapterEvent, OcxConfig } from "../../types";
+import { effectiveAdapterContract } from "../../adapters/registry";
 import { carryResponseToolOwnership } from "./response-tool-ownership";
 import { routeConcreteModel, type RouteResult } from "../../router";
 import { preservesPhysicalComboProvider, resolveComboId } from "../../combos/identifiers";
@@ -22,6 +23,7 @@ import { buildCompactV1Output, decodeCompactionSummary, encodeCompactionSummary,
 import { bufferedCompactionFailure } from "../../responses/compaction-summary";
 import { decodeRetainedCompaction, encodeRetainedCompaction } from "../../responses/retained-compaction";
 import { collectReasoningTexts, isLocallyRetainedReasoningItem } from "../../responses/reasoning-retention";
+import { isOpaqueReasoningItem } from "../../responses/reasoning-envelope";
 import { finishRequestAttempt, usageFromResponsesPayload, type RequestLogContext } from "../request-log";
 import { restoreLocalFailureState, takeLocalFailureState } from "../request-log-failure-detail";
 import { linkRequestSessionLane } from "../request-log-conversation";
@@ -108,6 +110,23 @@ function routed(route: RouteResult, kind: "compaction-v1" | "compaction-v2"): bo
 
 function resolvesToCombo(config: OcxConfig, selector: string): boolean {
   return !preservesPhysicalComboProvider(config) && resolveComboId(config, selector) !== null;
+}
+
+/**
+ * Items a shrink retry on this route never sends upstream, so the shrink neither counts nor removes
+ * them. Local reasoning retention holds reasoning and earlier retained frames back on a routed v2
+ * attempt (core-pipeline), and routed v1 removed them before its snapshot (compact.ts). An adapter
+ * that builds from parsed messages never sends opaque reasoning either, because `parseRequest`
+ * drops it. Passthrough Responses adapters forward the raw input, so their sizing is unchanged.
+ */
+export function shrinkLocalOnlyItems(
+  config: OcxConfig, kind: "compaction-v1" | "compaction-v2", adapter: string,
+): ((item: unknown) => boolean) | undefined {
+  const retained = config.reasoningRetention?.enabled === true && kind !== "compaction-v1";
+  let translated = false;
+  try { translated = effectiveAdapterContract(adapter).wire !== "openai-responses"; } catch { /* Unknown adapter: count everything. */ }
+  if (!retained && !translated) return undefined;
+  return item => (retained && isLocallyRetainedReasoningItem(item)) || (translated && isOpaqueReasoningItem(item));
 }
 
 /** One reader, bounded bytes, and an exact replacement body; never clone a live stream. */
@@ -286,10 +305,8 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     if (!sourceRoute.credentialDomainRewrite && decideCompactionOverflowShrink(shrinkOnOverflow, evidence).shrink
       && Array.isArray(snapshot.input)) {
       const reported = failure.upstreamMessage ?? adapterError?.message ?? failure.classificationText;
-      // A routed v2 attempt holds reasoning locally when retention is on (core-pipeline), so the
-      // shrink leaves it alone. Routed v1 removed it before this snapshot was taken (compact.ts).
-      const localOnly = config.reasoningRetention?.enabled === true && kind !== "compaction-v1" ? isLocallyRetainedReasoningItem : undefined;
-      const candidate = shrinkCompactionInputForOverflow(snapshot.input, compactionOverflowShrinkRatio(reported), { localOnly });
+      const candidate = shrinkCompactionInputForOverflow(snapshot.input, compactionOverflowShrinkRatio(reported),
+        { localOnly: shrinkLocalOnlyItems(config, kind, sourceRoute.provider.adapter) });
       if (candidate.changed) shrink = candidate;
     }
     if (!budget || !isRequestExecutionBudget(budget)) return keep(response);
