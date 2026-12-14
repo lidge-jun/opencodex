@@ -5,7 +5,7 @@ import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import type { MessagesFailureVerdictSink } from "../claude/failure-verdict";
 import { upstreamErrorIsLocal } from "./request-log-failure-detail";
 import { boundedMessagesDisplayCount, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
-import { attachComboFailureEvidence, isProxyError, markProxyError, markProxyQuotaExhaustion } from "../lib/client-error-body";
+import { attachComboFailureEvidence, carryProxyError, isProxyError, markProxyError, markProxyQuotaExhaustion } from "../lib/client-error-body";
 import { captureAccountAutoPauseAttempt, wasAccountAutoPaused } from "../oauth/account-auto-pause";
 import { createPhysicalSendReporter, reportDispatchSends, type RequestExecutionBudget, type SingleUseDispatchPermit } from "../lib/request-execution-budget";
 import { createInferenceSendBudget, expandInferenceOAuthSendBudget } from "./inference/context";
@@ -65,7 +65,7 @@ import {
   fetchWithTransientRetry,
   hasUpstreamReplayRefusal,
   isNonReplayableResponse,
-  carryReplayRefusalToClient, isAutomaticReplayBlocked,
+  carryReplayRefusal, carryReplayRefusalToClient, isAutomaticReplayBlocked,
   isReplayRefusalResponse,
   hasExplicitClientReplayVeto,
   observedReplayRefusalCode,
@@ -86,10 +86,12 @@ import { providerAffinityGenerationIsCurrent, providerApiKeySelectionIsCurrent, 
 import { RequestPacingQueueOverloadError } from "../providers/request-pacing";
 import {
   hasKeyPoolFailover,
+  readQuotaResetAt,
   rateLimitRetryDelayMs,
   rateLimitRetryPolicyFor,
   rotateProviderTransportOn401,
   rotateProviderTransportOn429,
+  rotateProviderTransportOnConcurrentLimit,
   selectProactiveApiKeyTransport,
   transientRetryPolicyFor,
 } from "../providers/key-failover";
@@ -111,6 +113,7 @@ import { resolveWireProtocolOverride } from "./adapter-resolve";
 import {
   anthropicUsageToOcx,
   estimateClaudeRequestTokens,
+  normalizeNativeCacheControlScope,
   resolvePassthroughBodyGuard,
   sanitizePassthroughToolCallIds,
   tapAnthropicSseForLog,
@@ -468,12 +471,14 @@ function messageAsSse(message: Rec): string {
 
 /** Reject a body the Messages API cannot carry before anything is sent. */
 async function prepareNativeBody(body: Rec, signal: AbortSignal): Promise<void> {
-  if (!Array.isArray(body.messages)) return;
-  // The adapter normally owns these; this lane bypasses it, so it runs the same steps as the
-  // caller-forward passthrough: tier-normalize and guard images, then repair tool-call ids.
-  await normalizeAnthropicImages(body.messages, { abortSignal: signal });
-  enforceAnthropicImageLimits(body.messages);
-  sanitizePassthroughToolCallIds(body.messages);
+  if (Array.isArray(body.messages)) {
+    // The adapter normally owns these; this lane bypasses it, so it runs the same steps as the
+    // caller-forward passthrough: tier-normalize and guard images, then repair tool-call ids.
+    await normalizeAnthropicImages(body.messages, { abortSignal: signal });
+    enforceAnthropicImageLimits(body.messages);
+    sanitizePassthroughToolCallIds(body.messages);
+  }
+  normalizeNativeCacheControlScope(body);
 }
 
 /**
@@ -968,8 +973,9 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       && (!billingRecoveryActive || Math.max(physicalSendsUsed, physicalBudget.used) < physicalBudget.policy.maxTotalModelSends);
     let autoPauseMoves = 0;
     const recoveryPasses = activeProvider._apiKeyAttempt?.distributed ? activeProvider.apiKeyPool?.length ?? 1 : 1;
+    const triedKeyPoolKeys = new Set<string>();
     for (let pass = 0; ; pass++) {
-      const priorResponse = response;
+      let priorResponse = response;
       for (; !isAutomaticReplayBlocked(response) && wasAccountAutoPaused(response) && !oauthBinding && config.providers[route.providerName]?.apiKey && autoPauseMoves < 3 && keySendAvailable(); autoPauseMoves++) {
         const fresh = resolveCurrentProviderApiKeyTransport(config, route.providerName, { ...activeProvider, _apiKeyAttempt: undefined });
         const next = fresh && (selectProactiveApiKeyTransport(config, route.providerName, fresh) ?? fresh);
@@ -982,13 +988,14 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
 
       // A credential-scoped 401 on a static key pool says nothing about the sibling keys.
       while (response.status === 401 && !isAutomaticReplayBlocked(response) && distributedResponseOwnsKey && hasKeyPoolFailover(activeProvider) && keySendAvailable()) {
+        if (activeProvider.apiKey) triedKeyPoolKeys.add(activeProvider.apiKey);
         const rotated = rotateProviderTransportOn401(config, route.providerName, activeProvider, {
           now: Date.now(),
           attemptedKey: activeProvider.apiKey,
           attemptedSelection: activeProvider._apiKeyAttempt,
         });
         pendingDistributedFailure = undefined; // Rotation already records this physical failure.
-        if (!rotated) break;
+        if (!rotated || (rotated.apiKey && triedKeyPoolKeys.has(rotated.apiKey))) break;
         sealCredentialRefusal(logCtx, response.status, "key-401");
         discard(response);
         rebuildFor(rotated);
@@ -1023,15 +1030,29 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
         if (upstream.signal.aborted) throw upstream.signal.reason;
         response = await send("rate-limit-429");
       }
-      while (response.status === 429 && distributedResponseOwnsKey && !isAutomaticReplayBlocked(response) && hasKeyPoolFailover(activeProvider)) {
-        const rotated = rotateProviderTransportOn429(config, route.providerName, activeProvider, {
+      while ((response.status === 429 || (response.status === 403 && !wasAccountAutoPaused(response))) && distributedResponseOwnsKey && !isAutomaticReplayBlocked(response) && hasKeyPoolFailover(activeProvider)) {
+        const failureStatus = response.status;
+        if (activeProvider.apiKey) triedKeyPoolKeys.add(activeProvider.apiKey);
+        const peeked = await readQuotaResetAt(response, { signal: upstream.signal });
+        carryReplayRefusal(response, peeked.response);
+        carryProxyError(response, peeked.response);
+        if (response === priorResponse) priorResponse = peeked.response;
+        response = peeked.response;
+        const keyOpts = {
           retryAfter: response.headers.get("retry-after"),
           now: Date.now(),
           attemptedKey: activeProvider.apiKey,
           attemptedSelection: activeProvider._apiKeyAttempt,
-        });
-        pendingDistributedFailure = undefined; // Rotation already records this physical failure.
-        if (!rotated) break;
+        };
+        const rotated = failureStatus === 403
+          ? rotateProviderTransportOnConcurrentLimit(config, route.providerName, activeProvider, 403, peeked.text, keyOpts)
+          : rotateProviderTransportOn429(config, route.providerName, activeProvider, {
+            ...keyOpts,
+            quotaResetAt: peeked.at,
+            errorBody: peeked.text,
+          });
+        if (failureStatus === 429 || rotated) pendingDistributedFailure = undefined; // Rotation already records this physical failure.
+        if (!rotated || (rotated.apiKey && triedKeyPoolKeys.has(rotated.apiKey))) break;
         // Rotation already recorded the cooldown; keep the terminal 429 when no send remains.
         if (!keySendAvailable()) break;
         sealCredentialRefusal(logCtx, response.status, "key-429");
@@ -1045,6 +1066,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       if (wasAccountAutoPaused(response) && autoPauseMoves < 3) continue;
       if (distributedResponseOwnsKey && (
         (billingRecoveryActive && [401, 429].includes(response.status))
+        || (hasKeyPoolFailover(activeProvider) && response.status === 401)
         || (activeProvider.adapter === "anthropic" && hasKeyPoolFailover(activeProvider) && [400, 402].includes(response.status))
       )) continue;
       if (!activeProvider._apiKeyAttempt?.distributed || !distributedResponseOwnsKey

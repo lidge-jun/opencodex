@@ -296,3 +296,6 @@ CLI 内部重试和工具轮次不单独计入请求级发送次数上限，但�
 关闭响应头时限仍保留客户端取消和外层整体时限。显式正值 `stallTimeoutSec` 仍限制本地响应体静默；本地 header/stall 都未设置时，响应头到达前没有自动时限。原生 Chat/Messages 本地 JSON 读取使用 stall 预算，公开 JSON 读取保留原有 `max(connectTimeoutMs ?? 200000, 5000)`。Compact 响应体即使本地也默认 300 秒。图像/搜索 sidecar 预算不变。
 
 可选的 `opencodeClientExport` 包含 `headerTimeoutMs`、`chunkTimeoutMs`、`timeoutMs`，取正毫秒数或表示关闭的 `false`。省略时保留 OpenCode 默认值，无效字段不导出。设置在 V1 options 和 V2 settings 中对整个 provider 生效。参见[慢速本地模型](/guides/opencode/#slow-local-models-prefill-timeouts)。
+
+
+主账户保护的短期和长期窗口各自默认阈值为 98%，须为 80–100 的整数，且 `short <= long`。每个窗口独立触发阻止。已知重置时间过后，该窗口解除阻止并请求重新读取用量；重置时间未知时，已观察到的阻止会持续到获得新证据。`__main__` 的 `use-remaining` 和获准在限额后使用且可消费的额度会绕过锁定。主账户卡片可临时解除单个窗口的锁定以使用至 100%；也可通过 `PUT /api/settings` 的 `codexMainAccountHardLockUnlock` 或 `codexMainAccountHardLockResume`，或使用 `ocx system settings --main-account-hard-lock-unlock short` / `--main-account-hard-lock-resume short`（值为 `short`、`long`、`both`，须单独发送）。可在卡片或使用 `--main-account-hard-lock-short N`、`--main-account-hard-lock-long N` 修改阈值。临时解除在该窗口重置、主登录更换、观察到不同重置时间或 OpenCodex 重启时结束；重置时间未知时最长为一个窗口。达到 100% 时，Codex Desktop 会禁用所有模型的发送按钮。无效设置显示在启动诊断和 `mainAccountHardLock.configIssues` 中。

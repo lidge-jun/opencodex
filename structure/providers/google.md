@@ -511,3 +511,7 @@ unit did not have. `vertexHostForLocation` in `src/adapters/google-vertex-endpoi
 location to its inference authority: `global` → `aiplatform.googleapis.com`, `us`/`eu` →
 `aiplatform.<location>.rep.googleapis.com`, any region → `<location>-aiplatform.googleapis.com`; discovery and the
 express key-project probe stay on the global host. Coverage: `tests/adapters/google/google-request-fidelity.test.ts`.
+
+## Antigravity Claude tool-call ID synthesis and 403 concurrency caps
+
+`src/adapters/google-antigravity-tool-ids.ts` (`ensureAntigravityClaudeToolCallIds`, re-exported from `src/adapters/google-antigravity-wire.ts` and invoked on Antigravity Claude requests in `src/adapters/google.ts`) preserves every existing non-empty string `functionCall.id`/`functionResponse.id` verbatim and synthesizes unique paired `call_<N>` IDs when Gemini-shaped Claude histories omit them (single, parallel, partial-ID, nameless-result, and consecutive exchanges). Non-Claude models are untouched. `src/adapters/google-errors.ts` also delegates concurrency-cap detection to `isConcurrentRequestLimit` (`src/routing/concurrent-limit.ts`), so 403/429 in-flight concurrency caps classify as transient rate limits while concurrency prose alongside a daily/weekly/billing quota window remains quota-exhausted. Coverage: `tests/adapters/google/antigravity-claude-tool-ids.test.ts` and `tests/routing/concurrent-limit-classification.test.ts`.

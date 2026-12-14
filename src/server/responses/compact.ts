@@ -203,7 +203,7 @@ import { codexAccountSelectionForTurn, registerTurn, trackStreamLifetime, unregi
 import type { AdmissionLease } from "../../lib/admission";
 import { redactSecretString } from "../../lib/redact";
 import { resolveConnectTimeoutMs } from "../../stall-timeout";
-import { bufferCompactResponse, readCompactResponseBytes } from "./compact-response-body";
+import { bufferCompactResponseWithBytes, readCompactResponseBytes } from "./compact-response-body";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import { isRateLimitOrQuotaFailureMessage } from "../../lib/errors";
 import { isProxyError } from "../../lib/client-error-body";
@@ -473,6 +473,7 @@ async function resolveAlternateCompactContext(args: {
   config: OcxConfig;
   route: { provider: OcxProviderConfig; codexAccountMode?: CodexAccountMode };
   selectedModelId: string | undefined;
+  serviceTier?: string;
   excludeAccountId: string | null;
   turnAdmissionLease?: AdmissionLease;
   admission?: DataPlaneAdmission;
@@ -483,6 +484,7 @@ async function resolveAlternateCompactContext(args: {
   try {
     authCtx = await resolveCodexAuthContext(req.headers, config, route.codexAccountMode, {
       admission: args.admission,
+      serviceTier: args.serviceTier,
       ...(selectedModelId ? { modelId: selectedModelId } : {}),
       excludeAccountId,
       requestScopedMainCredential: hasForwardableCodexBearer(req.headers, config),
@@ -568,7 +570,7 @@ async function handleResponsesCompactInTurn(
   const sideReroute = await hardLockSideRerouteForCompact(req, config, admission, body, options.compactionRoutingOverride);
   if (sideReroute && "response" in sideReroute) return sideReroute.response;
   if (sideReroute) options = { ...options, compactionRoutingOverride: sideReroute.override };
-  const raw = body as { model?: unknown; input?: unknown };
+  const raw = body as { model?: unknown; input?: unknown; service_tier?: unknown };
   if (typeof raw.model !== "string" || raw.model.length === 0) {
     return formatErrorResponse(400, "invalid_request_error", "compaction request requires a model");
   }
@@ -580,6 +582,7 @@ async function handleResponsesCompactInTurn(
   // Correct the IDENTITY before routing, or the synthetic id does not route at all. Held in
   // a local rather than written back to `raw.model`: assigning to the property widens it out
   // of the `string` narrowing the guard above just established.
+  const compactTier = typeof raw.service_tier === "string" ? raw.service_tier : undefined;
   const compactFastRow = parseFastOnlyRowId(config, () => raw.model as string);
   let compactModel = compactFastRow ? compactFastRow.baseId : raw.model;
   if (compactFastRow) (raw as Record<string, unknown>).model = compactModel;
@@ -765,6 +768,7 @@ async function handleResponsesCompactInTurn(
     try {
       if (route.codexAccountMode || customReserveForward) {
         if (route.codexAccountMode) authCtx = await resolveCodexAuthContext(req.headers, config, route.codexAccountMode, {
+          serviceTier: compactFastRow ? "priority" : compactTier,
           admission,
           accountId: route.codexAccountId,
           modelId: selectedModelId,
@@ -1417,6 +1421,7 @@ async function handleResponsesCompactInTurn(
           config,
           route,
           selectedModelId,
+          serviceTier: compactFastRow ? "priority" : compactTier,
           excludeAccountId: authCtx.accountId,
           turnAdmissionLease,
         });
@@ -1528,6 +1533,7 @@ async function handleResponsesCompactInTurn(
         config,
         route,
         selectedModelId,
+        serviceTier: compactFastRow ? "priority" : compactTier,
         excludeAccountId: authCtx.accountId,
         turnAdmissionLease,
       });
@@ -1591,10 +1597,15 @@ async function handleResponsesCompactInTurn(
     ].filter(Boolean);
     // An alternate's failure can still reach the model handoff or native 404 fallback.
     await hasUpstreamReplayRefusal(upstream, req.signal, { requireCompleteBody: true });
-    const buffered = await bufferCompactResponse(upstream, req.signal, config.stallTimeoutSec, isLocalUpstream(compactUrl));
-    const bufferedErrorText = buffered.ok
-      ? ""
-      : await buffered.clone().text().catch(() => "");
+    const bufferedResult = await bufferCompactResponseWithBytes(upstream, req.signal, config.stallTimeoutSec, isLocalUpstream(compactUrl));
+    const buffered = bufferedResult.response;
+    try {
+      const bufferedErrorText = buffered.ok
+        ? ""
+        : bufferedResult.bytes
+          ? new TextDecoder().decode(bufferedResult.bytes)
+          : await buffered.clone().text().catch(() => "");
+      if (!buffered.ok) bufferedResult.bytes = undefined;
     // The client-facing 429 of a synthesized replay refusal says nothing about this
     // account's quota. Pool accounting keeps reading it as the transport failure it is,
     // which is also what it recorded before the status was corrected for the client.
@@ -1629,7 +1640,10 @@ async function handleResponsesCompactInTurn(
     // request log; the routed branch gets the same through handleResponses. The
     // synthetic buffer errors are not upstream bodies and stay uninspected.
     if (buffered.ok) {
-      const compactText = await buffered.clone().text();
+      const compactText = bufferedResult.bytes
+        ? new TextDecoder().decode(bufferedResult.bytes)
+        : await buffered.clone().text();
+      bufferedResult.bytes = undefined;
       if (gatewayReplayParsed) {
         try {
           if (nativeCompactResponseSchema.safeParse(JSON.parse(compactText)).success) {
@@ -1682,6 +1696,9 @@ async function handleResponsesCompactInTurn(
       return carryReplayRefusalToClient(upstream, buffered);
     }
     if (preserveConfiguredRefusal) nativeNotFound = buffered;
+    } finally {
+      bufferedResult.bytes = undefined;
+    }
     } finally {
       releaseUpstreamHostAdmission(compactHostAdmissionLease);
       releaseCodexAuthContextProbeLease(authCtx);

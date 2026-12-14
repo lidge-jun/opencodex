@@ -23,6 +23,7 @@ import { jsonResponse, manualImportDisabledResponse } from "./http";
 import { convergeAccountNamespaceCatalog, handleCodexAuthLoginStart, handleCodexAuthLoginCode, handleCodexAuthLoginCancel, handleCodexAuthLoginStatus } from "./login-flow";
 import type { CodexAuthCatalogConvergence } from "./login-flow";
 import { PoolQuotaProbeBusyError } from "./pool-quota-probe";
+import { kickMainCreditsRefreshAfterPolicyChange } from "./pool-mode-gate";
 import { inspectResetCredits, consumeResetCredits } from "./reset-credit-service";
 import { getRuntimeConfig, saveRuntimeConfig, configuredPoolAccount } from "./runtime-config";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
@@ -182,6 +183,7 @@ export async function handleCodexAuthAPI(
         .map(account => account.id)];
       setAllCodexAccountsCreditsAfterLimit(runtimeConfig, ids, body.all);
       saveRuntimeConfig(config, runtimeConfig);
+      if (body.all) kickMainCreditsRefreshAfterPolicyChange(runtimeConfig);
       return jsonResponse({ ok: true, all: body.all, ids: runtimeConfig.creditCodexAccountIds ?? [] });
     }
     const id = typeof body.id === "string" ? body.id.trim() : "";
@@ -194,6 +196,7 @@ export async function handleCodexAuthAPI(
 
     setCodexAccountCreditsAfterLimit(runtimeConfig, id, body.creditsAfterLimit);
     saveRuntimeConfig(config, runtimeConfig);
+    if (id === MAIN_CODEX_ACCOUNT_ID && body.creditsAfterLimit) kickMainCreditsRefreshAfterPolicyChange(runtimeConfig);
     return jsonResponse({ ok: true, id, creditsAfterLimit: body.creditsAfterLimit });
   }
 
