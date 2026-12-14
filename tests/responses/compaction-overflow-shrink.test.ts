@@ -239,5 +239,30 @@ describe("same-route compaction input shrink", () => {
     expect(kept.some(item => item.type === "additional_tools")).toBe(true);
     expect(result.droppedItems).toBe(3);
   });
+
+  test("a system message between a signed response and its call does not split the round", () => {
+    // parseRequest lifts a system message into the system prompt, so the call still joins the
+    // assistant turn that carries the thinking block.
+    const signed = { type: "reasoning", summary: [], encrypted_content: "sig-" + randomish(2_000) };
+    const system = { type: "message", role: "system", content: [{ type: "input_text", text: "Lifted system note." }] };
+    const input = [user("goal"), signed, assistant("draft " + randomish(6_000)), system, fnCall("s1"), fnOutput("s1", "out"), user("latest"), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.3);
+    const kept = result.input as Array<{ type?: string; role?: string }>;
+    expect(kept.some(item => item.type === "reasoning")).toBe(kept.some(item => item.type === "function_call"));
+    expect(kept.some(item => item.role === "system")).toBe(true);
+    expect(result.droppedItems).toBe(4);
+  });
+
+  test("an assistant message without text never leaves on its own", () => {
+    for (const content of ["", [], [{ type: "output_text", text: "" }]]) {
+      const input = [user("goal"), { type: "message", role: "assistant", content }, user("latest " + randomish(4_000)), { type: "compaction_trigger" }];
+      const result = shrinkCompactionInputForOverflow(input, 0.3);
+      expect(result.changed).toBe(false);
+      expect(result.input).toEqual(input);
+    }
+    // A refusal still becomes text, so that assistant turn counts and may leave.
+    const refusal = [user("goal"), { type: "message", role: "assistant", content: [{ type: "refusal", refusal: "no " + randomish(4_000) }] }, user("latest"), { type: "compaction_trigger" }];
+    expect(shrinkCompactionInputForOverflow(refusal, 0.3).droppedItems).toBe(1);
+  });
 });
 

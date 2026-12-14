@@ -12,10 +12,10 @@
  *    calls, so a call never loses its output and signed reasoning never loses the tool use it
  *    precedes (Anthropic replay rejects a `tool_use` whose thinking block is gone).
  *
- * Reasoning items never count toward the budget and never leave on their own. Whether a route
- * sends one depends on local retention, the parser and each adapter's replay policy, so a
- * reasoning item leaves only with the round it belongs to. A changed input therefore always
- * removes or shortens content the provider receives.
+ * Reasoning items and assistant messages without text never count toward the budget and never
+ * leave on their own. Whether a route sends them depends on local retention, the parser and each
+ * adapter's replay policy, so they leave only with the round they belong to. A changed input
+ * therefore always removes or shortens content the provider receives.
  *
  * User, developer and system messages, earlier compaction items, the compaction trigger, Codex
  * external task input (a call-less `function_call_output` seed, see `task-input.ts`) and any item
@@ -34,7 +34,7 @@ const TOOL_OUTPUT_TYPES: ReadonlySet<string> = new Set(["function_call_output", 
 const TOOL_CALL_TYPES: ReadonlySet<string> = new Set(["function_call", "custom_tool_call", "tool_search_call"]);
 /** Items that may leave whole once trimming is not enough. */
 const DROPPABLE_TYPES: ReadonlySet<string> = new Set([...TOOL_OUTPUT_TYPES, ...TOOL_CALL_TYPES, "reasoning", "web_search_call"]);
-/** Items the parser reads without starting or ending a turn, so they never split a model round. */
+/** Item types the parser reads without starting or ending a turn, so they never split a model round. */
 const NON_TURN_TYPES: ReadonlySet<string> = new Set(["additional_tools", "configuration_update", "compaction_trigger"]);
 
 /** A trimmed output always keeps at least this many characters of its own text. */
@@ -78,7 +78,24 @@ export interface CompactionOverflowShrinkOptions {
 
 type Item = Record<string, unknown>;
 const isRecord = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value);
-const isReasoning = (value: unknown): boolean => isRecord(value) && value.type === "reasoning";
+const isMessage = (item: Item, role: string): boolean => (item.type === "message" || item.type === undefined) && item.role === role;
+
+/** An assistant message from which the parser builds no text, so no route sends content for it. */
+function isTextlessAssistant(item: Item): boolean {
+  if (!isMessage(item, "assistant")) return false;
+  const content = item.content;
+  if (typeof content === "string") return content.length === 0;
+  if (!Array.isArray(content)) return true;
+  // Mirrors outputTextOf: non-empty output_text/text parts carry text, and any refusal string becomes a note.
+  return !content.some(part => isRecord(part) && (((part.type === "output_text" || part.type === "text")
+    && typeof part.text === "string" && part.text.length > 0) || (part.type === "refusal" && typeof part.refusal === "string")));
+}
+
+/** Items that never count toward the budget and leave only with their round. */
+const isWeightless = (value: unknown): boolean => isRecord(value) && (value.type === "reasoning" || isTextlessAssistant(value));
+
+/** Tool catalogs, configuration updates, the trigger and system messages (lifted into the system prompt) are no turn. */
+const isNonTurn = (item: Item): boolean => NON_TURN_TYPES.has(String(item.type)) || isMessage(item, "system");
 const toInt = (text: string | undefined): number => (text ? Number.parseInt(text.replace(/[,_\s]/g, ""), 10) : Number.NaN);
 
 /**
@@ -218,9 +235,9 @@ function chooseOutputCap(lengths: number[], markers: number[], fixedChars: numbe
  * Group droppable items into model rounds, oldest first. A model item (reasoning, assistant text,
  * a tool call) joins the open round until that round has received a tool output; the next model
  * item then starts a new response. A tool output joins the round of the call it answers, wherever
- * that call is. Protected items close the open round, while tool catalogs, configuration updates
- * and the trigger do not, matching the parser's turn boundaries. An output whose call is not in
- * this history forms its own round. Linear in the history length.
+ * that call is. Protected items close the open round, while tool catalogs, configuration updates,
+ * the trigger and system messages do not, matching the parser's turn boundaries. An output whose
+ * call is not in this history forms its own round. Linear in the history length.
  */
 function droppableRounds(items: readonly unknown[], localOnly: (item: unknown) => boolean): number[][] {
   const rounds: number[][] = [];
@@ -231,7 +248,7 @@ function droppableRounds(items: readonly unknown[], localOnly: (item: unknown) =
   items.forEach((item, index) => {
     // The upstream request never sees a local-only item, so it neither joins nor splits a round.
     if (localOnly(item)) return;
-    if (isRecord(item) && NON_TURN_TYPES.has(String(item.type))) return;
+    if (isRecord(item) && isNonTurn(item)) return;
     if (!isRecord(item) || !isDroppable(item)) {
       open = null;
       return;
@@ -270,7 +287,7 @@ export function shrinkCompactionInputForOverflow(
 ): CompactionOverflowShrink {
   const safeRatio = Number.isFinite(ratio) ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio)) : DEFAULT_SHRINK_RATIO;
   const localOnly = options.localOnly ?? (() => false);
-  const sizeOf = (item: unknown) => localOnly(item) || isReasoning(item) ? 0 : options.sentChars?.(item) ?? itemChars(item);
+  const sizeOf = (item: unknown) => localOnly(item) || isWeightless(item) ? 0 : options.sentChars?.(item) ?? itemChars(item);
   const totalChars = (list: readonly unknown[]) => list.reduce<number>((sum, item) => sum + sizeOf(item), 0);
   const items = [...input];
   const beforeChars = totalChars(items);
@@ -301,8 +318,8 @@ export function shrinkCompactionInputForOverflow(
   const removed = new Set<number>();
   for (const round of droppableRounds(items, localOnly)) {
     if (current <= targetChars) break;
-    // Removing only reasoning may leave the upstream request unchanged on this route.
-    if (round.every(member => isReasoning(items[member]))) continue;
+    // Removing only weightless items may leave the upstream request unchanged on this route.
+    if (round.every(member => isWeightless(items[member]))) continue;
     for (const member of round) {
       removed.add(member);
       current -= sizeOf(items[member]);
