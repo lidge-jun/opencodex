@@ -79,6 +79,39 @@ describe("native soft compaction overrides across catalog writes", () => {
     expect(next).not.toHaveProperty("opencodex_native_compaction");
   });
 
+  test("a trusted selector restores its own lower original without a roster window", () => {
+    const row: RawEntry = { ...native(410_000), slug: "team/" + slug, opencodex_catalog_kind: CODEX_ACCOUNT_BOUND_CATALOG_KIND };
+    applyNativeOpenAiContextOverride(row, limits(260_000));
+    expect(row.auto_compact_token_limit).toBe(260_000);
+    const saved = JSON.parse(JSON.stringify(row));
+    applyNativeOpenAiContextOverride(saved, limits());
+    expect(saved.auto_compact_token_limit).toBe(410_000);
+    expect(saved).not.toHaveProperty("opencodex_native_compaction");
+  });
+
+  test("selector alignment preserves the native original across repeated sync and roster projection", () => {
+    const account = "team-account";
+    const snapshot = {
+      modelsByAccount: new Map([[account, new Set([slug])]]), confirmedAccountIds: new Set([account]),
+      credentialIdentities: new Map(), clientVersionByAccount: new Map(),
+    };
+    const qualified = "team/" + slug;
+    let rows = [native(410_000)];
+    for (const budget of [260_000, 260_000, undefined]) {
+      const selector = { ...native(), slug: qualified, opencodex_catalog_kind: CODEX_ACCOUNT_BOUND_CATALOG_KIND };
+      const saved = JSON.parse(JSON.stringify(rows));
+      rows = mergeCatalogEntriesForSync(
+        saved, [], new Map(), [], false, new Set(), null, new Set(), undefined, "default",
+        new Set(), false, true, [selector], new Set(), new Set(), limits(budget),
+      ).filter(row => row.slug === slug || row.slug === qualified);
+      applyNativeRosterCapabilities(rows, snapshot, new Map([["team", account]]), limits(budget), saved);
+      const bound = rows.find(row => row.slug === qualified)!;
+      expect(bound.auto_compact_token_limit).toBe(budget ?? 410_000);
+      if (budget) expect(bound.opencodex_native_compaction).toMatchObject({ slug: qualified, original: 410_000 });
+      else expect(bound).not.toHaveProperty("opencodex_native_compaction");
+    }
+  });
+
   test("the account roster restores its original budget even after an intermediate pinned window", () => {
     const account = MAIN_CODEX_ACCOUNT_ID;
     const snapshot = {

@@ -517,7 +517,8 @@ export function applyNativeOpenAiContextOverride(entry: RawEntry, limits?: Nativ
     // long turn early. Lower-is-policy still holds whenever the window is unchanged.
     const retainedDescribesCurrentContext = incomingContextWindow === undefined
       || incomingContextWindow === effectiveContext;
-    const retained = retainedDescribesCurrentContext && isNativeOpenAiEntry(entry) ? entry : undefined;
+    // nativeSlug already restricts this operation to bare and trusted selector rows.
+    const retained = retainedDescribesCurrentContext ? entry : undefined;
     const ceiling = clampAutoCompactTokenLimit(
       effectiveContext,
       nativeOpenAiMaxInputTokens(nativeSlug, limits) ?? override?.maxInputTokens,
