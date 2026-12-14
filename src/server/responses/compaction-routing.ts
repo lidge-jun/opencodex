@@ -109,6 +109,30 @@ export function applyCompactionRoutingOverride(
 }
 
 /**
+ * The override a hard-lock side reroute carries for a compaction it moved to the session's
+ * routed model, so identity, ciphertext and credential handling take the existing
+ * cross-provider compaction path. A compactionRouting rewrite that already ran keeps its
+ * original source and source combo; otherwise the source is the request's own selector with
+ * the lane's recalled combo (#3891), derived exactly as applyCompactionRoutingOverride does.
+ */
+export function compactionRerouteOverride(
+  config: OcxConfig,
+  headers: Headers,
+  prior: CompactionRoutingOverride | null | undefined,
+  sourceModel: string,
+  targetModel: string,
+): CompactionRoutingOverride {
+  const targetCombo = resolveComboId(config, targetModel) ?? undefined;
+  const sourceCombo = prior ? prior.sourceCombo
+    : recallComboForLane(config, sessionLaneIdFromRequest(headers), sourceSelectorOf(config, sourceModel));
+  return {
+    sourceModel: prior ? prior.sourceModel : sourceModel,
+    ...(sourceCombo ? { sourceCombo } : {}),
+    ...(targetCombo ? { targetCombo } : {}),
+  };
+}
+
+/**
  * The selector a synthetic-row grammar actually routed on. `--fast`/`--effort` suffixes are
  * decoration applied at ingress; identity checks must see the base id or a decorated
  * virtual selector (`alias--fast`) slips past them.

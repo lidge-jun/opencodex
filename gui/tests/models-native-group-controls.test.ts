@@ -41,10 +41,10 @@ test("the native card keeps sorting first once a custom row joins it", () => {
   expect(groups[0]!.provider).toBe("openai");
 });
 
-test("the native cap ladder offers exactly the three contracted windows", () => {
-  expect(NATIVE_CAP_OPTIONS).toEqual([272_000, 372_000, 922_000]);
-  // A cap only lowers a window, so no option may sit above the advertised native window.
-  for (const value of NATIVE_CAP_OPTIONS) expect(value).toBeLessThanOrEqual(922_000);
+test("the native cap ladder offers exactly the three ChatGPT-aligned windows", () => {
+  expect(NATIVE_CAP_OPTIONS).toEqual([272_000, 500_000, 872_000]);
+  // A cap only lowers a window, so no option may sit above the ChatGPT native ceiling.
+  for (const value of NATIVE_CAP_OPTIONS) expect(value).toBeLessThanOrEqual(872_000);
   // The set must follow the list: the select inserts a saved value only when its own
   // option set is missing it, so a mismatched set would drop the selected option.
   for (const value of NATIVE_CAP_OPTIONS) expect(NATIVE_CAP_OPTION_SET.has(value)).toBe(true);

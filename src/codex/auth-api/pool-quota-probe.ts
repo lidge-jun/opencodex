@@ -85,7 +85,7 @@ export function isQuotaDispatchCurrent(sequence: number): boolean {
 }
 
 export function publishQuotaDispatch(sequence: number): void {
-  mainQuotaPublishedSequence = sequence;
+  if (sequence > mainQuotaPublishedSequence) mainQuotaPublishedSequence = sequence;
 }
 
 export interface PoolQuotaProbeEvidence {

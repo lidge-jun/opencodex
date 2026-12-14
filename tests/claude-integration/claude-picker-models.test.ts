@@ -85,11 +85,11 @@ test("picker marks long native opt-ins on the prompt-too-long recovery and leave
   const rows = buildPickerModels({
     nativeSlugs: ["gpt-5.5", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-terra"],
     routedModels: [], nativeContextCap: { modelWindows: {
-      "gpt-6-astra": 872_000, "gpt-6-sol": 872_000, "gpt-6-luna": 872_000, "gpt-5.6-terra": 922_000,
+      "gpt-6-astra": 872_000, "gpt-6-sol": 872_000, "gpt-6-luna": 872_000, "gpt-5.6-terra": 872_000,
     } },
   });
   expect(rows.map(row => row.id.endsWith("[1m]"))).toEqual([false, true, true, true, true]);
-  expect(rows.map(row => row.contextWindow)).toEqual([272_000, 872_000, 872_000, 872_000, 922_000]);
+  expect(rows.map(row => row.contextWindow)).toEqual([272_000, 872_000, 872_000, 872_000, 872_000]);
 });
 
 test("picker marks windows from the default compact floor up and leaves smaller routed windows unmarked", () => {

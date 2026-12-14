@@ -7,6 +7,7 @@ import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
 import { resolveMainAccountHardLockThresholds } from "../../codex/main-account-hard-lock";
 import { getMainAccountExternalUsageWarning } from "../../codex/main-account-external-usage";
 import { getObservedMainQuotaIdentityKey } from "../../codex/main-account-cache";
+import { handleMainHardLockUnlockRequest, mainHardLockOverridesSnapshot, MAIN_HARD_LOCK_RESUME_KEY, MAIN_HARD_LOCK_UNLOCK_KEY } from "./main-hard-lock-unlock-route";
 import { compactionAdditionalInstructionsSchema, compactionRoutingSchema, MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS, memoryModelsSchema, reasoningRetentionSchema } from "../../config/schema/leaf-validators";
 import { routedCompactionPrompt } from "../../responses/compaction";
 import { agyAcpUnattendedTargetIssues } from "../../config/schema/agy-acp-references";
@@ -17,7 +18,7 @@ import { isAnthropicInstanceId } from "../../providers/anthropic-instance-id";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
 import { getReplayRefusalRetryable, setReplayRefusalRetryable } from "../../lib/upstream-retry";
 import { adoptReserveCapabilityMigration, isCodexReserveEnabled, RESERVE_CAPABILITY_MIGRATION_VERSION } from "../../config/reserve-capability";
-import { readConfigFileSnapshot } from "../../config/diagnostics";
+import { readConfigDiagnostics, readConfigFileSnapshot } from "../../config/diagnostics";
 import type { IntegrationClientId } from "../../integrations/registry";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -488,6 +489,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       // the extended fields empty unless an explicit section exists.
       codexMainAccountHardLockFallback: config.codexMainAccountHardLockFallback ?? null,
       mainAccountHardLock: { ...getMainAccountHardLockStatus(config),
+        configIssues: (readConfigDiagnostics({ passive: true }).warnings ?? []).filter(w => w.startsWith("codexMainAccountHardLock")),
+        overrides: mainHardLockOverridesSnapshot(config),
         externalUsage: getMainAccountExternalUsageWarning(getObservedMainQuotaIdentityKey()) },
       // Absent means the historical auto-open, so the GUI can render the toggle
       // without having to know that `undefined` and `true` mean the same thing.
@@ -592,6 +595,9 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     let parsedBody: unknown;
     try { parsedBody = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     if (!isPlainRecord(parsedBody)) return jsonResponse({ error: "settings body must be an object" }, 400);
+    if (Object.hasOwn(parsedBody, MAIN_HARD_LOCK_UNLOCK_KEY) || Object.hasOwn(parsedBody, MAIN_HARD_LOCK_RESUME_KEY)) {
+      return handleMainHardLockUnlockRequest(parsedBody, config, req.signal);
+    }
     const body = parsedBody as {
       codexAutoStart?: unknown;
       replayRefusalRetryable?: unknown;
@@ -637,7 +643,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       && body.compactionRecovery === undefined
       && body.reasoningRetention === undefined
       && body.memoryModels === undefined) {
-      return jsonResponse({ error: "provide codexAutoStart, replayRefusalRetryable, streamMode, appOwnedMemoryBudgetMb, codexAccountPickerEnabled, codexQuotaAutoRefresh, oauthOpenBrowser, showCodexCredits, ultraFastTier, fastRows, codexMainAccountHardLock, codexMainAccountHardLockThresholds, codexMainAccountHardLockFallback, codexDesktopAuthless, codexReserveEnabled, codexClientCompaction, compactionRouting, compactionAdditionalInstructions, compactionRecovery, reasoningRetention, or memoryModels" }, 400);
+      return jsonResponse({ error: "provide codexAutoStart, replayRefusalRetryable, streamMode, appOwnedMemoryBudgetMb, codexAccountPickerEnabled, codexQuotaAutoRefresh, oauthOpenBrowser, showCodexCredits, ultraFastTier, fastRows, codexMainAccountHardLock, codexMainAccountHardLockThresholds, codexMainAccountHardLockFallback, codexDesktopAuthless, codexReserveEnabled, codexClientCompaction, compactionRouting, compactionAdditionalInstructions, compactionRecovery, reasoningRetention, memoryModels, codexMainAccountHardLockUnlock, or codexMainAccountHardLockResume" }, 400);
     }
     if (body.codexAutoStart !== undefined && typeof body.codexAutoStart !== "boolean") {
       return jsonResponse({ error: "codexAutoStart boolean is required" }, 400);

@@ -235,6 +235,15 @@ describe("the stop deadline", () => {
     expect(parseStopDeadlineMs("0")).toBeNull();
   });
 
+  test("a package update's stop child defaults to 75 s; an explicit value still wins (#9270)", () => {
+    const update = { OCX_WINDOWS_UPDATE_STOP: "1" };
+    expect(resolveStopDeadlineMs(null, update)).toBe(75_000);
+    expect(resolveStopDeadlineMs(null, { ...update, OCX_STOP_DEADLINE_MS: "" })).toBe(75_000);
+    expect(resolveStopDeadlineMs(null, { ...update, OCX_STOP_DEADLINE_MS: "60000" })).toBe(60_000);
+    expect(resolveStopDeadlineMs(50_000, update)).toBe(50_000);
+    expect(resolveStopDeadlineMs(null, { OCX_WINDOWS_UPDATE_STOP: "0" })).toBe(60_000);
+  });
+
   test("ocx stop's deadline is the command-start clock value it recorded", () => {
     setStopDeadlineMs(72_000);
     expect(windowsStopDeadlineAt(0)).toBe(72_000);

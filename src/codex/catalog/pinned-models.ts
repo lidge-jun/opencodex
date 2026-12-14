@@ -15,6 +15,7 @@ import rosterPinnedModels from "../data/roster-pinned-models.json";
  * upstream, but newer than this build's `upstream-models.json` pin), and `gpt-6.1-terra`,
  * copied verbatim from the same upstream file on 2026-10-27 after its 2026-10-26 release.
  * GPT-6.2 Sol and Astra come from the bundled rows in openai/codex #62106.
+ * GPT-6.3 Astra comes from the bundled row in openai/codex #67276 (rust-v0.177.3).
  *
  * The snapshot always wins: a roster row is appended only when its slug is absent from the
  * snapshot. Once a codex-rs refresh bundles Sol or Luna, that row takes over automatically and

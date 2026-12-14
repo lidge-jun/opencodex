@@ -165,10 +165,13 @@ export function comboFailureEvidence(response: Response): string | undefined { r
 const proxyErrors = new WeakSet<object>();
 export type ProxyErrorPresentation = "roster" | "pacing" | "input" | "outbound" | "inbound" | "send" | "cooldown" | "cooldown_pinned" | "hard_lock" | "recovery" | "usage" | "model_availability" | "oauth_login" | "discovery" | "muse_http" | "config" | "workflow" | "workflow_unbound" | "scope" | "body_stall" | "body_overflow" | "combo" | "copilot" | "pool_refresh" | "upstream_failed";
 const proxyPresentations = new WeakMap<object, ProxyErrorPresentation>();
+const proxyErrorCodes = new WeakMap<object, string>();
 export function proxyErrorPresentation(value: object): ProxyErrorPresentation | undefined { return proxyPresentations.get(value); }
-export function markProxyError<T extends object>(value: T, presentation?: ProxyErrorPresentation): T {
+export function proxyErrorCode(value: object): string | undefined { return proxyErrorCodes.get(value); }
+export function markProxyError<T extends object>(value: T, presentation?: ProxyErrorPresentation, code?: string): T {
   proxyErrors.add(value);
   if (presentation !== undefined) proxyPresentations.set(value, presentation);
+  if (code !== undefined) proxyErrorCodes.set(value, code);
   return value;
 }
 export function carryProxyErrorPresentation<T extends object>(source: object, target: T): T {
@@ -187,7 +190,8 @@ export function markProxyQuotaExhaustion(response: Response): Response {
 export function carryProxyError<T extends object>(source: object, target: T): T {
   if (source instanceof Response && target instanceof Response
     && source.status === target.status && isProxyQuotaExhaustion(source)) markProxyQuotaExhaustion(target);
-  return isProxyError(source) ? carryProxyErrorPresentation(source, markProxyError(target)) : target;
+  const code = source instanceof Response && target instanceof Response && source.status !== target.status ? undefined : proxyErrorCode(source);
+  return isProxyError(source) ? carryProxyErrorPresentation(source, markProxyError(target, undefined, code)) : target;
 }
 /** The tool guard records only messages it constructs for this response's request context. */
 export interface ProxyErrorMessageFields { type?: string; code?: string | null; presentation?: ProxyErrorPresentation }

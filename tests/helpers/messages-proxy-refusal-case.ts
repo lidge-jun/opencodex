@@ -172,13 +172,13 @@ if (kind.startsWith("native-pacing")) {
 } else if (kind === "workflow" || kind === "workflow-unbound") {
   const { workflowRefusalResponse } = await import("../../src/server/workflow-refusal");
   produced = workflowRefusalResponse("workflow-spend-exhausted", undefined, undefined, undefined, { scope: "identity", limit: 987654321, projected: 987654322, ...(kind === "workflow-unbound" ? { includesUnboundPoolHistory: true } : {}) }); absent = "987,654,321";
-} else if (["cooldown", "cooldown-unpinned", "hard-lock", "recovery"].includes(kind)) {
+} else if (["cooldown", "cooldown-unpinned", "hard-lock", "hard-lock-direct", "recovery"].includes(kind)) {
   const { mapCodexAuthContextErrorToResponse } = await import("../../src/server/responses/codex-auth-error");
   const { CodexAccountCooldownError, CodexMainAccountHardLockError, CodexRecoveryWithheldError } = await import("../../src/codex/auth-context");
   const until = Date.now() + 100000;
-  const error = kind === "hard-lock" ? new CodexMainAccountHardLockError(until, { short: 71, long: 93 }) : kind === "recovery" ? new CodexRecoveryWithheldError(KEY, until) : new CodexAccountCooldownError(KEY, until);
+  const error = kind.startsWith("hard-lock") ? new CodexMainAccountHardLockError(until, { short: 71, long: 93 }) : kind === "recovery" ? new CodexRecoveryWithheldError(KEY, until) : new CodexAccountCooldownError(KEY, until);
   produced = mapCodexAuthContextErrorToResponse(error, { accountSelector: kind === "cooldown" ? KEY : undefined, now: Date.now() })!;
-  if (kind === "hard-lock") absent = "71%";
+  if (kind.startsWith("hard-lock")) absent = KEY;
   else if (kind !== "cooldown") absent = new Date(until).toISOString();
 } else if (kind === "pool-refresh") {
   const { poolCredentialRefreshIncompleteResponse } = await import("../../src/server/responses/core-auth");
@@ -204,6 +204,11 @@ if (kind.startsWith("native-pacing")) {
   const [status, code, message] = table[kind]!;
   produced = (markProxyError as any)(formatErrorResponse(status, code, message), kind === "model" ? "model_availability" : kind);
 }
+if (kind === "hard-lock-direct" && produced) {
+  const { markClientWire } = await import("../../src/server/inference/client-wire");
+  markClientWire(produced, "messages");
+}
+const localMessage = kind.startsWith("hard-lock") && produced ? (await produced.clone().json() as any).error.message : undefined;
 if (produced) (globalThis as any).__localRefusalReply = produced;
 const collectedUpstream = kind === "sink" ? produced?.clone() : undefined;
 saveConfig(config);
@@ -230,4 +235,4 @@ if (collectedUpstream) {
   const collectedResponse = await handleClaudeMessages(collectedRequest, config, { model: "fixture", provider: "fixture" });
   collected = { status: collectedResponse.status, textLength: (await collectedResponse.text()).length };
 }
-console.log("REFUSAL_RESULT " + JSON.stringify({ status: response.status, text, absent, code: kind.startsWith("sink") ? null : JSON.parse(text).error?.code ?? null, retained: retainedCount(), expectedBody, copilotCalls: observations.__copilotCalls, usage: logCtx.usage, hooks, filterChecks, streaming, collected }));
+console.log("REFUSAL_RESULT " + JSON.stringify({ status: response.status, text, absent, localMessage, retryAfter: response.headers.get("retry-after"), code: kind.startsWith("sink") ? null : JSON.parse(text).error?.code ?? null, retained: retainedCount(), expectedBody, copilotCalls: observations.__copilotCalls, usage: logCtx.usage, hooks, filterChecks, streaming, collected }));

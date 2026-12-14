@@ -32,6 +32,8 @@ export const MAX_ACP_PROMPT_CHARS = MAX_ACP_PROMPT_BYTES;
 export const MAX_ACP_IMAGE_ENCODED_BYTES = 4 * 1024 * 1024;
 /** Hard ceiling on aggregate base64-encoded bytes across all inline ACP image blocks in one prompt. */
 export const MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES = 6 * 1024 * 1024;
+/** Hard ceiling on inline image parts considered for one ACP prompt. */
+export const MAX_ACP_IMAGES = 100;
 /** ACP v1 "Authentication required". */
 export const ACP_AUTH_REQUIRED = -32000;
 /** JSON-RPC "Method not found". */
@@ -629,11 +631,27 @@ const SAFE_ACP_IMAGE_MIME = /^image\/[a-z0-9.+-]+$/i;
 const MAX_ACP_IMAGE_MIME_LENGTH = 64;
 const VALID_ACP_IMAGE_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
+/** The inline image an ACP prompt accepts: a base64 data URL with a safe image MIME type, or undefined. */
+export function parseAcpInlineImage(imageUrl: string): { base64: string; mediaType: string } | undefined {
+  const image = parseDataUrl(imageUrl);
+  if (
+    !image
+    || image.mediaType.length > MAX_ACP_IMAGE_MIME_LENGTH
+    || !SAFE_ACP_IMAGE_MIME.test(image.mediaType)
+    || !image.base64
+    || image.base64.length % 4 === 1
+    || (image.base64.includes("=") && image.base64.length % 4 !== 0)
+    || !VALID_ACP_IMAGE_BASE64.test(image.base64)
+  ) return undefined;
+  return image;
+}
+
 /** Preserve the transcript positions of images, including MCP tool results.
  * Compact text with the existing history policy before substituting image bytes.
  */
 export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string, onClipped?: (stats: AcpPromptStats) => void): AcpPromptBlock[] {
   const images: AcpPromptBlock[] = [];
+  let imageParts = 0;
   let totalImageBytes = 0;
   const marker = crypto.randomUUID();
   const messages = parsed.context.messages.map(message => {
@@ -641,17 +659,11 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
     const content = message.content.map(part => {
       if (part.type === "document") return { type: "text" as const, text: part.text };
       if (part.type !== "image") return part;
-      const image = parseDataUrl(part.imageUrl);
-      if (
-        message.role === "developer"
-        || !image
-        || image.mediaType.length > MAX_ACP_IMAGE_MIME_LENGTH
-        || !SAFE_ACP_IMAGE_MIME.test(image.mediaType)
-        || !image.base64
-        || image.base64.length % 4 === 1
-        || (image.base64.includes("=") && image.base64.length % 4 !== 0)
-        || !VALID_ACP_IMAGE_BASE64.test(image.base64)
-      ) {
+      if (++imageParts > MAX_ACP_IMAGES) {
+        throw new UnsupportedAcpMedia(`An ACP prompt supports at most ${MAX_ACP_IMAGES} inline images.`);
+      }
+      const image = parseAcpInlineImage(part.imageUrl);
+      if (message.role === "developer" || !image) {
         throw new UnsupportedAcpMedia("Gemini ACP requires inline image attachments in user messages or tool results.");
       }
       const encodedBytes = Buffer.byteLength(image.base64, "utf8");
