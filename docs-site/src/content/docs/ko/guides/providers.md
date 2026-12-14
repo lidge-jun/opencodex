@@ -552,6 +552,7 @@ opencodex를 로컬 OpenAI 호환 서버로 향하게 하세요 — 보통은 �
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (Responses API. 프리셋이 메시지 phase 추론을 켭니다) |
 
 ## 모든 OpenAI 호환 엔드포인트
 

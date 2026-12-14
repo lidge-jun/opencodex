@@ -546,6 +546,7 @@ opencodex をローカルの OpenAI 互換サーバーに向けてください �
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1`（Responses API。プリセットでメッセージ phase の推定が有効になります） |
 
 ## すべての OpenAI 互換エンドポイント
 

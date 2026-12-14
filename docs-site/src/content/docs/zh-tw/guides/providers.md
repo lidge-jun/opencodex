@@ -612,6 +612,7 @@ opencodex 會以明確的錯誤拒絕結構化輸出請求（`text.format`），
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1`（Responses API，預設會開啟訊息 phase 推斷） |
 
 ## 任意 OpenAI-compatible endpoint
 

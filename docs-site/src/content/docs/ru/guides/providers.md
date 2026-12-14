@@ -577,6 +577,7 @@ Cloud. Поэтому для канонического `ollama-cloud` opencodex
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (Responses API, пресет включает определение фазы сообщений) |
 
 ## Любая OpenAI-совместимая конечная точка
 

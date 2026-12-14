@@ -765,6 +765,7 @@ anahtarla:
 | Ollama (yerel) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (Responses API, önayar mesaj fazı çıkarımını açar) |
 
 ## Herhangi bir OpenAI uyumlu uç nokta
 

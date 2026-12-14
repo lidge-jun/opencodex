@@ -36,6 +36,7 @@ import {
   type ProviderCompatCarryField,
 } from "../../src/server/management/provider-overwrite-carry";
 import type { OcxProviderConfig } from "../../src/types";
+import { providerInfersMessagePhase } from "../../src/server/responses-phase-inference";
 import { managementFetch as fetch } from "../helpers/management-auth";
 import { config } from "../helpers/management-relative-send-paths";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -242,6 +243,11 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
     seed: { videoApi: "openai" },
     // The bridge wire this row's video jobs use: the OpenAI wire finishes from /content, not a URL.
     probe: provider => videoWireFor(provider).requireUrl,
+  },
+  messagePhaseInference: {
+    seed: { messagePhaseInference: true },
+    // Whether this row's Responses passthrough streams get the phase-inference rewrite.
+    probe: provider => providerInfersMessagePhase(provider),
   },
 };
 

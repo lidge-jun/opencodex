@@ -4,6 +4,7 @@ import { deriveProviderPresets, enrichProviderFromRegistry, providerConfigSeed }
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { routedProviderConfig } from "../../src/providers/routed-config";
 import { handleResponses } from "../../src/server/responses";
+import { applyProviderCompatPatchFields, carryProviderCompatFields, providerCompatFieldConfigError, sampleProviderOverwrite } from "../../src/server/management/provider-overwrite-carry";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
@@ -34,6 +35,34 @@ test("an oMLX config saved before the preset backfills at load and route time, w
   expect(explicitFalse.messagePhaseInference).toBe(false);
   expect(routedProviderConfig("custom-local", local).messagePhaseInference).toBeUndefined();
   expect(providerConfigSchema.parse(loaded).messagePhaseInference).toBe(true);
+});
+
+test("a same-destination save keeps an explicit false over a newly seeded true, and a move drops it", () => {
+  const stored = { ...local, messagePhaseInference: false };
+  const candidate = { ...local };
+  const sample = sampleProviderOverwrite(candidate);
+  enrichProviderFromRegistry("omlx", candidate);
+  expect(candidate.messagePhaseInference).toBe(true);
+  carryProviderCompatFields(candidate, stored, sample);
+  expect(candidate.messagePhaseInference).toBe(false);
+  const moved = { ...local, baseUrl: "http://other.lan:8000/v1" };
+  carryProviderCompatFields(moved, stored, sampleProviderOverwrite(moved));
+  expect(moved.messagePhaseInference).toBeUndefined();
+});
+
+test("PATCH sets, clears and type-checks messagePhaseInference", () => {
+  for (const value of [true, false]) {
+    const next = { ...local };
+    expect(applyProviderCompatPatchFields({ messagePhaseInference: value }, next, "omlx")).toEqual({ touched: true });
+    expect(next.messagePhaseInference).toBe(value);
+  }
+  const cleared = { ...local, messagePhaseInference: false };
+  expect(applyProviderCompatPatchFields({ messagePhaseInference: null }, cleared, "omlx")).toEqual({ touched: true });
+  expect(cleared.messagePhaseInference).toBeUndefined();
+  for (const value of ["true", 1, {}, []]) {
+    expect(providerCompatFieldConfigError({ messagePhaseInference: value })).toBe("messagePhaseInference must be a boolean");
+    expect(applyProviderCompatPatchFields({ messagePhaseInference: value }, { ...local }, "omlx")).toEqual({ error: "messagePhaseInference must be a boolean" });
+  }
 });
 
 const frame = (event: Record<string, unknown>) => "event: " + String(event.type) + "\ndata: " + JSON.stringify(event) + "\n\n";

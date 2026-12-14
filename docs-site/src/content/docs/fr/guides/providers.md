@@ -710,6 +710,7 @@ Faites pointer opencodex vers un serveur local compatible OpenAI, généralement
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (API Responses, le préréglage active l'inférence de phase des messages) |
 
 ## Tout point de terminaison compatible OpenAI
 
