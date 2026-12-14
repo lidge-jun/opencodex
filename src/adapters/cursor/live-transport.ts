@@ -97,7 +97,7 @@ import {
   type CursorStreamPipeline,
   type CursorStreamBinding,
 } from "./stream-pipeline";
-import { heldCursorExecFrom, type HeldCursorExec } from "./held-run";
+import { heldCursorExecFrom, sameHeldRunToolSelection, type HeldCursorExec } from "./held-run";
 import { closeHeldCursorRun, parkCursorRunForReuse, resumeHeldCursorRun, type HeldCursorResume } from "./held-run-transport";
 export { armTimeoutDestroyFallback, createTerminalSettler, finalizeAfterDrain, parseConnectEndStreamError } from "./stream-pipeline";
 const CURSOR_RUN_PATH = "/agent.v1.AgentService/Run";
@@ -427,6 +427,7 @@ export class LiveCursorTransport implements CursorTransport {
   /** Set by the adapter when this run may be held; undefined keeps today's cancel-and-replay path. */
   heldRunKey?: string;
   heldModelId?: string;
+  heldPolicy?: string;
   heldPending: HeldCursorExec[] = [];
   heldResume?: HeldCursorResume;
   /** A parked run belongs to the held-run registry, so the retry wrapper's close() leaves it alone. */
@@ -742,9 +743,10 @@ export class LiveCursorTransport implements CursorTransport {
     return this.resumeCommitted ?? this.committed;
   }
 
-  armHeldRun(key: string | undefined, modelId?: string): void {
+  armHeldRun(key: string, modelId: string, policy: string): void {
     this.heldRunKey = key;
     this.heldModelId = modelId;
+    this.heldPolicy = policy;
   }
 
   /** Hand a parked run to the request that continues it (the retry wrapper's first attempt). */
@@ -1116,6 +1118,9 @@ export class LiveCursorTransport implements CursorTransport {
       rawMessages: preparedRawMessages,
       selectedImages,
     };
+    if (this.heldRunKey && preparedRawMessages !== request.rawMessages && !sameHeldRunToolSelection(request, activeRequest)) {
+      this.heldRunKey = undefined;
+    }
     const turn = this.prepareTurnState(activeRequest);
     // Build the payload once. The estimate is only worth deriving when there is no
     // carry-forward to fall back on — with a carry present it would never be used (#373).

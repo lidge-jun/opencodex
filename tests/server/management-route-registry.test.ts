@@ -679,6 +679,7 @@ describe("the sibling guard refuses only declared shared-state mutations", () =>
         ["PUT", "/api/native-integrations/grok"],
         ["POST", "/api/system/codex-restart"],
         ["PUT", "/api/codex-prompt/toggle"],
+        ["POST", "/api/claude-code/model-defaults"],
         // Archived-session storage lives in the shared CODEX_HOME.
         ["POST", "/api/storage/cleanup"],
         ["POST", "/api/storage/cleanup-policy/run"],

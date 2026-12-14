@@ -178,17 +178,20 @@ export function codexPoolHealthEvidence(
   if (live.length === 0) return undefined;
   const cooldowns: number[] = [];
   const softAvoids: number[] = [];
+  let unavailable = 0;
   for (const accountId of live) {
     const until = getCodexAccountCooldownUntil(accountId, now);
     if (until !== null) cooldowns.push(until);
     const softUntil = getCodexAccountSoftAvoidUntil(accountId, now);
-    if (softUntil !== null && softUntil > now) softAvoids.push(softUntil);
+    const isSoftAvoided = softUntil !== null && softUntil > now;
+    if (isSoftAvoided) softAvoids.push(softUntil);
+    if (until !== null || isSoftAvoided) unavailable += 1;
   }
   if (cooldowns.length === live.length) return { cooldownUntilMs: Math.max(...cooldowns) };
   // Every account is unavailable, but not uniformly hard-cooled (e.g. some in
   // cooldown, some soft-avoided): degrade to soft-avoid with the latest expiry
   // so scoring still penalizes the pool.
-  if (cooldowns.length + softAvoids.length >= live.length && softAvoids.length > 0) {
+  if (unavailable === live.length && softAvoids.length > 0) {
     return { softAvoidUntilMs: Math.max(...softAvoids, ...cooldowns) };
   }
   return undefined;

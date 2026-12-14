@@ -415,3 +415,156 @@ describe("provider PATCH durable atomicity", () => {
     expect(persisted?.providers.relay.modelContextTiers).toEqual(expected);
   });
 });
+
+describe("provider POST durable atomicity", () => {
+  const relayBody = {
+    name: "relay",
+    provider: {
+      adapter: "openai-chat",
+      baseUrl: "https://changed.example/v1",
+      models: ["relay-model"],
+    },
+  };
+
+  test("a failed save restores the previous provider when the row has no reasoning pin", async () => {
+    const config = fixture();
+    const before = structuredClone(config.providers.relay);
+    const h = harness(config, () => { throw failure; });
+    await expect(h.post(relayBody)).rejects.toBe(failure);
+    expect(config.providers.relay).toEqual(before);
+    expect(config.defaultProvider).toBe("fallback");
+    expect(h.events).toEqual(["save"]);
+    expect(routeModel(config, "relay/relay-model").provider.baseUrl).toBe("https://relay.example/v1");
+  });
+
+  test("a failed save of a new provider removes the unpublished row and restores discovery lists", async () => {
+    const config = fixture();
+    config.modelDiscovery = { knownModels: { extra: ["old-model"] }, recentArrivals: { extra: [] } };
+    config.disabledModels = ["extra/old-model", "relay/relay-model"];
+    const beforeDiscovery = structuredClone(config.modelDiscovery);
+    const beforeDisabled = structuredClone(config.disabledModels);
+    const h = harness(config, () => { throw failure; });
+    await expect(h.post({
+      name: "extra",
+      setDefault: true,
+      provider: { adapter: "openai-chat", baseUrl: "https://extra.example/v1", models: ["extra-model"] },
+    })).rejects.toBe(failure);
+    expect(config.providers.extra).toBeUndefined();
+    expect(config.defaultProvider).toBe("fallback");
+    expect(config.modelDiscovery).toEqual(beforeDiscovery);
+    expect(config.disabledModels).toEqual(beforeDisabled);
+  });
+
+  test.each([undefined, "high"] as const)("publication keeps the new provider when later bookkeeping throws (pin=%s)", async pin => {
+    const config = fixture();
+    saveConfig(config);
+    armClaudeCodeBaseline(config);
+    const h = harness(config, saveConfigPreservingClaudeCode);
+    spyOn(derivedRegistries, "refreshConfigDerivedRegistries").mockImplementation(() => { throw failure; });
+    const body = pin
+      ? { ...relayBody, provider: { ...relayBody.provider, pinnedReasoningEffort: pin } }
+      : relayBody;
+    await expect(h.post(body)).rejects.toMatchObject({ name: "ConfigWritePublishedError", cause: failure });
+    const disk = JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as OcxConfig;
+    expect(config.providers.relay.baseUrl).toBe("https://changed.example/v1");
+    expect(config.providers.relay).toEqual(disk.providers.relay);
+    expect(routeModel(config, "relay/relay-model").provider.baseUrl).toBe("https://changed.example/v1");
+  });
+
+  test("atomic file-write failure rolls back a real rebase that deleted the default provider", async () => {
+    const config = fixture();
+    saveConfig(config);
+    armClaudeCodeBaseline(config);
+    const providers = config.providers;
+    const fallback = providers.fallback;
+    const keys = Object.keys(providers);
+    const before = structuredClone(config);
+
+    // External disk edit removes the fallback default and switches defaultProvider to relay.
+    const disk = structuredClone(config);
+    delete disk.providers.fallback;
+    disk.defaultProvider = "relay";
+    writeFileSync(join(home, "config.json"), JSON.stringify(disk));
+    const diskBytes = readFileSync(join(home, "config.json"), "utf8");
+
+    const h = harness(config, saveConfigPreservingClaudeCode);
+    const write = spyOn(atomicWrite, "atomicWriteFile").mockImplementation(() => {
+      expect(config.defaultProvider).toBe("relay");
+      expect(config.providers.fallback).toBeUndefined();
+      throw failure;
+    });
+
+    await expect(h.post(relayBody)).rejects.toBe(failure);
+    write.mockRestore();
+
+    expect(config).toEqual(before);
+    expect(config.providers).toBe(providers);
+    expect(config.providers.fallback).toBe(fallback);
+    expect(Object.keys(config.providers)).toEqual(keys);
+    expect(config.defaultProvider).toBe("fallback");
+    expect(routeModel(config, "unlisted-model").providerName).toBe("fallback");
+    expect(readFileSync(join(home, "config.json"), "utf8")).toBe(diskBytes);
+  });
+
+  test("failed POST captures rollback inside the mutation lock and preserves concurrent commits", async () => {
+    let entered!: () => void;
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    spyOn(destinationPolicy, "providerDestinationResolvedError").mockImplementation(async (_name, candidate) => {
+      if (candidate.note === "delayed-post") { entered(); await gate; }
+      return null;
+    });
+    const config = fixture();
+    let persisted: OcxConfig | undefined;
+    const h = harness(config, saved => {
+      if (saved.providers.relay.note === "delayed-post") throw failure;
+      persisted = structuredClone(saved);
+    });
+
+    const delayed = h.post({
+      name: "relay",
+      setDefault: true,
+      provider: {
+        adapter: "openai-chat",
+        baseUrl: "https://delayed.example/v1",
+        models: ["relay-model"],
+        note: "delayed-post",
+      },
+    });
+    const outcome = delayed.then(value => ({ value }), error => ({ error }));
+    await waiting;
+
+    // A concurrent PATCH commits while POST is awaiting DNS validation.
+    expect((await h.patch({ headers: { "X-Committed": "first" }, note: "committed-patch" }))?.status).toBe(200);
+    const committedRelay = config.providers.relay;
+
+    // Simulate an additional concurrent mutation landing right before POST enters the mutation lock.
+    const realLock = mutationLock.withConfigMutationLockSync;
+    let injectedPreLock = false;
+    const lockSpy = spyOn(mutationLock, "withConfigMutationLockSync").mockImplementation((fn, dir) => {
+      if (!injectedPreLock) {
+        injectedPreLock = true;
+        config.defaultProvider = "openai";
+        config.providers.fallback.note = "interleaved-before-lock";
+      }
+      return realLock(fn, dir);
+    });
+
+    try {
+      release();
+      const result = await outcome;
+      expect(result).toEqual({ error: failure });
+    } finally {
+      lockSpy.mockRestore();
+    }
+
+    expect(injectedPreLock).toBe(true);
+    expect(config.providers.relay).toBe(committedRelay);
+    expect(config.providers.relay).toEqual(persisted!.providers.relay);
+    expect(config.providers.relay.note).toBe("committed-patch");
+    expect(config.providers.relay.headers).toMatchObject({ "X-Keep": "original", "X-Committed": "first" });
+    expect(config.defaultProvider).toBe("openai");
+    expect(config.providers.fallback.note).toBe("interleaved-before-lock");
+  });
+});

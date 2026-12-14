@@ -12,6 +12,17 @@ Native steering follows [the shared WebSocket contract](../transports/streaming-
 xAI uses the same shared credential and delivery policies through the Responses
 [core module ownership](../transports/responses.md#core-module-ownership). This surface retains its existing behavior.
 
+### Grok Build Responses SSE
+
+On Grok Build-marked Responses streams, `src/server/grok-responses-control-frame.ts` filters four
+control types that the strict decoder cannot accept: `codex.rate_limits`,
+`codex.response.metadata`, `response.metadata`, and `keepalive`. It recognizes the final SSE
+`event:` name or the JSON `type`. The explicit list preserves other Responses events and comment
+heartbeats. The proxy observes the original stream before this rewrite, and ordinary Responses
+delivery is unchanged. The same Grok-only module normalizes nested `response.created_at` and
+`response.completed_at` to integer form on `response.*` events when the value is a nonnegative safe
+integer, preserving invalid or already-canonical payloads.
+
 One Responses capability is seeded for xAI alone: `requiresPairedResponsesToolResults`, which
 answers a replayed tool call whose output never arrived. It is deliberately not the same flag as
 `requiresAdjacentResponsesToolResults`, which xAI also carries and shares with the Kimi presets.
@@ -152,8 +163,10 @@ The shared Responses path follows the [bounded multipart recovery contract](../s
   call items fold pending reasoning into the same turn.
 - **Grok CLI credential ownership:** `source:"local-cli"` xAI credentials re-read
   `~/.grok/auth.json` (read-only) before any refresh and adopt a newer usable generation with
-  zero IdP calls (`shouldAdoptGrokGeneration`, later-expiresAt authority); an IdP refresh
-  detaches the credential to `source:"oauth"`.
+  zero IdP calls (`shouldAdoptGrokGeneration`, later-expiresAt authority) only when the file
+  proves the same user, or neither side names a user and the row is active. A named row does not
+  absorb a file that names someone else or names nobody. An IdP refresh detaches the credential
+  to `source:"oauth"`.
 - **Browser login callback:** Grok's browser login uses the shared `OAuthCallbackFlow` listener
   on a per-provider FIXED loopback port, so every response it sends closes its connection. A
   retired flow that kept a pooled socket would capture the NEXT login's callback and reject it
