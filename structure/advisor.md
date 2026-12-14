@@ -554,7 +554,7 @@ content-hashed request dedup (including the budget identity, task ID and transcr
 `~/.workbuddy-ai`, `~/.qoder`, `~/.qoder-cn`, `~/.commandcode`, and `~/.claude/projects`,
 preferring exact session IDs over task-ID fallbacks and excluding prior Advisor calls and results
 with a hard 4 MiB plus one-byte read bound even when an active transcript grows after discovery,
-(`loadWorkBuddySessionMessages`), and a 32-entry consultation store with a 30-minute TTL. The store separates expiry pruning from insertion eviction and never evicts pending entries. It returns `429 advisor_capacity_exceeded` when saturated.
+(`loadWorkBuddySessionMessages`), and a 32-entry consultation store. Before accepting a new consultation, the store removes only entries that finished at least 30 minutes ago. If pending and retained entries still occupy all 32 slots, the API returns `429 advisor_capacity_exceeded`.
 The API, CLI (`ocx advisor consult`) and stdio MCP (`src/advisor/mcp-server.ts`, `ocx advisor mcp`, annotated `readOnlyHint: false, openWorldHint: true`) cap long-poll `waitMs` at `240_000` ms to stay below the 255s HTTP listener idle timeout.
 `nextCallArguments` (`{ consultationId, afterElapsedMs }`) accepts any nonnegative integer cursor alongside `notifications/progress` heartbeats.
 Hosts can share one stdio connection across chats with the same launch identity. It supports legacy initialization and MCP `2026-07-28` discovery. Discarding a discovery probe keeps the connection open.
