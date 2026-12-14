@@ -29,6 +29,10 @@ Los duplicados existentes se conservan, pero no pueden seleccionarse como una se
 
 `ocx sync` elimina del catálogo los esfuerzos de razonamiento que no admite el entorno de ejecución de Codex seleccionado. Informa de la limitación cuando cambian la identidad de ese entorno, los esfuerzos eliminados o los modelos afectados. Las sincronizaciones sin cambios conservan la fecha del diagnóstico y no repiten el aviso. Esta adaptación de compatibilidad no requiere ejecutar `ocx doctor`. Si la limitación desaparece y luego vuelve, se informa otra vez.
 
+Cuando OpenCodex detecta Codex CLI 0.177.0 o posterior, la sincronización conserva `persistent` en los modelos nativos que lo ofrecen, como GPT-6.3 Astra, incluso si `codex debug models --bundled` omite el modelo. Si se desconoce la versión de la CLI, OpenCodex usa la lista de esfuerzos incluida cuando está disponible. Selecciona Persistent en Codex o establece `model_reasoning_effort = "persistent"` para un modelo compatible.
+
+Si una sincronización anterior eliminó Persistent de GPT-6.3 Astra, selecciona un entorno de ejecución de Codex compatible (incluido Codex CLI 0.177.0 o posterior) y vuelve a ejecutar `ocx sync`. OpenCodex restaura la opción cuando el modelo nativo aún conserva su presupuesto de tiempo original y los demás niveles de razonamiento no han cambiado. Reinicia Codex Desktop si sigue mostrando la lista anterior. Tu nivel de razonamiento predeterminado permanece igual.
+
 OpenCodex serializa su configuración Codex. En Windows, un archivo mantenido temporalmente abierto por otro proceso obtiene un breve reintento limitado. Si el acceso permanece ocupado, vuelva a intentar la operación en breve; OpenCodex conserva la evidencia de bloqueo existente y no utiliza ese fallo de acceso para hacerse cargo de la cerradura de otro escritor.
 
 `ocx init`, `ocx start` y `ocx sync` ejecutan la inyección de configuración. Con la dirección de loopback predeterminada, OpenCodex conserva el identificador del proveedor integrado de Codex, `openai`, y dirige ese proveedor al proxy:

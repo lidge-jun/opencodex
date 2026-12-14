@@ -26,6 +26,12 @@ client-metadata fields; `main` and `main-pool` preserve caller values. Absent su
 and do not read identity storage. Provider overrides carry account credentials; derivation occurs
 only when a wire installation surface exists. Empty credential/routing headers remain omitted,
 while empty installation and turn-metadata headers retain their existence gates.
+Ultra Fast Pool contexts retain that admission policy through credential refreshes and retries.
+`src/codex/ultra-fast-dispatch.ts` rechecks the live account allowlist and current exhausted usage
+windows at the physical-send guard before every HTTP, WebSocket and compact send, refusing with the
+existing temporary-availability response without changing the selected account or requested tier. A
+caller-owned main credential consults main quota only when the outgoing headers match the observed
+quota identity.
 `src/codex/forward-transport-headers.ts` also isolates a present installation field inside native
 turn metadata and strips caller attestations from substituted credentials. Its selected-header merge
 prevents removed identity fields from reappearing through provider defaults.

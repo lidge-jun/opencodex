@@ -37,6 +37,8 @@ incluido en `[experimental] ignoredPorts` de `.wslconfig` se puede abrir en WSL
 aunque Windows lo use, así que la comprobación se omite y el inicio se sigue
 rechazando si el puerto de OpenCodex aparece ahí, si su propio `.wslconfig` no
 se puede leer o decodificar desde WSL, o si la comprobación no termina a tiempo.
+WSL en modo reflejado también excluye por defecto el puerto TCP 53 (DNS).
+Si se agota el tiempo en ese puerto, la titularidad queda sin determinar incluso con una configuración vacía.
 
 Un cliente conectado puede iniciarse con otro `--port` explícito si su propio
 `OPENCODEX_HOME` no tiene registros de PID ni de ejecución y OpenCodex verifica

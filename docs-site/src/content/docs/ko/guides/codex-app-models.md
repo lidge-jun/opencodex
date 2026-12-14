@@ -10,6 +10,8 @@ opencodex는 Codex App을 직접 고치지 않습니다. Codex CLI/TUI와 같은
 allowlist를 적용해 routed row를 picker에서 제거할 수 있습니다. 명시적 `nativeAlias: true` combo가
 이 업스트림 버그를 위한 호환 모드입니다.
 
+Pool 계정 또는 저장된 Direct 로그인을 바꾼 뒤 카탈로그를 다시 만들 때, opencodex는 로그인 변경이 확인되면 이전 로그인의 계정 제한 모델 캐시를 사용하지 않습니다. 카탈로그를 새로 고치기 전까지는 이전 항목이 보일 수 있습니다. 다시 만들려면 `ocx sync`를 실행하세요. 현재 로그인을 읽을 수 없으면 캐시가 만료될 때까지 항목이 남을 수 있습니다. 선택기에 표시된다고 해서 접근 권한이 있는 것은 아니며, 요청 시 검사 방식은 바뀌지 않습니다.
+
 OpenAI 항목에는 네이티브 Codex 로그인과 네임스페이스가 붙은 `openai-apikey/<model>` API key
 경로라는 두 가지 credential 경로가 있습니다. `codexAccountMode`만 Pool과 Direct 사이에서 바꾸는 것은
 선택기 id를 바꾸지 않습니다. 하지만 `codexAccountPickerEnabled`로 계정 한정 선택기 행이 활성화되어 있고

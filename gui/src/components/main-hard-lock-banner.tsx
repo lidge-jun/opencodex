@@ -5,6 +5,7 @@ import { useRenderTargetCapture } from "../use-render-target-capture";
 import { parseHardLockOverrides } from "../main-hard-lock-parse";
 import { useI18n } from "../i18n/shared";
 import { hardLockThresholds, type MainAccountHardLockStatus } from "../hooks/useCodexAccountPool";
+import { isValidDateTimestampMs } from "../../../src/codex/quota-types";
 
 type Kind = "short" | "long" | "both";
 type Props = { policy: MainAccountHardLockStatus; apiBase: string; targetKey?: string; onChanged: () => Promise<boolean>; onManage?: () => void; identity?: string };
@@ -79,7 +80,7 @@ export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onMa
   };
   const unlock = (kind: Kind, button: HTMLButtonElement) => {
     const selected = blocked.filter(window => kind === "both" || window.kind === kind);
-    if (selected.some(window => window.resetAt === undefined)) { trigger.current = button; setConfirm({ kind, policy: policySignature, capture, targetKey, identity }); }
+    if (selected.some(window => !isValidDateTimestampMs(window.resetAt))) { trigger.current = button; setConfirm({ kind, policy: policySignature, capture, targetKey, identity }); }
     else void act({ codexMainAccountHardLockUnlock: kind });
   };
   return <div className={`codex-main-hard-lock-status${windows.length ? " codex-main-hard-lock-banner" : ""}${blocked.length ? " is-blocked" : ""}`} aria-busy={pending || undefined}>
@@ -87,9 +88,11 @@ export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onMa
     {windows.map(window => {
       const name = t(window.period === "short" ? "hardLockBanner.short" : window.period === "weekly" ? "hardLockBanner.weekly" : "hardLockBanner.monthly");
       const override = overrides.find(item => item.window === window.kind);
-      const deadline = window.resetAt ?? override?.expiresAt;
+      const resetAt = isValidDateTimestampMs(window.resetAt) ? window.resetAt : undefined;
+      const overrideExpiresAt = override?.expiresAt;
+      const deadline = resetAt ?? (isValidDateTimestampMs(overrideExpiresAt) ? overrideExpiresAt : undefined);
       return <div key={window.kind} className="codex-main-hard-lock-window">
-        {window.state === "blocked" && <><p>{t("hardLockBanner.reading", { window: name, percent: window.percent ?? "?", threshold: window.threshold, reset: window.resetAt !== undefined ? t("hardLockBanner.reset", { time: time(window.resetAt) }) : t("hardLockBanner.unknownReset") })}</p>
+        {window.state === "blocked" && <><p>{t("hardLockBanner.reading", { window: name, percent: window.percent ?? "?", threshold: window.threshold, reset: resetAt !== undefined ? t("hardLockBanner.reset", { time: time(resetAt) }) : t("hardLockBanner.unknownReset") })}</p>
           <button type="button" className="link-btn" disabled={pending} onClick={event => unlock(window.kind, event.currentTarget)}>{t("hardLockBanner.unlock")}</button></>}
         {(window.state === "ready" || window.state === "unknown") && !override?.suspended && <p role="status">{name}: {t(window.state === "ready" ? "codexAuth.mainHardLockMonitoring" : "codexAuth.mainHardLockUnknown", hardLockThresholds(policy.thresholds))}</p>}
         {window.state === "reset-passed" && <p role="status">{name}: {t("hardLockBanner.rechecking")}</p>}

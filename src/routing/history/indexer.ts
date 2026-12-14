@@ -17,6 +17,7 @@
  */
 
 import { Database } from "bun:sqlite";
+import { logConversationLookupKeys } from "../../usage/log-conversation-id";
 import { existsSync, renameSync, unlinkSync } from "node:fs";
 import { getConfigDir } from "../../config";
 import { recordOwnedConfigPath } from "../../lib/config-ownership";
@@ -656,7 +657,6 @@ function queryRows(
   // same way — short selectors encode to themselves and still match verbatim.
   if (filters.requestedModel !== undefined) add("requested_model = ?", encodePersistedRequestedModel(filters.requestedModel));
   if (filters.status !== undefined) add("status = ?", filters.status);
-  if (filters.conversationId !== undefined) add("conversation_id = ?", filters.conversationId);
   if (filters.surface !== undefined) add("surface = ?", filters.surface);
   if (filters.inboundProtocol !== undefined) add("inbound_protocol = ?", filters.inboundProtocol);
   if (filters.apiKeyId !== undefined) add("api_key_id = ?", filters.apiKeyId);
@@ -669,9 +669,19 @@ function queryRows(
     values.push(cursor.t, cursor.t, cursor.i);
   }
   const whereSql = where.length > 0 ? ` WHERE ${where.join(" AND ")}` : "";
-  const rows = handle.query(
-    `SELECT row_json, timestamp, request_id FROM requests${whereSql} ORDER BY timestamp DESC, request_id DESC LIMIT ?`,
-  ).all(...values, limit + 1) as Array<HistoryQueryRow>;
+  let select = `SELECT row_json, timestamp, request_id FROM requests${whereSql}`;
+  let parameters = values;
+  if (filters.conversationId !== undefined) {
+    const keys = [...new Set(logConversationLookupKeys(filters.conversationId))];
+    if (keys.length === 0) return { rows: [], fetched: 0 };
+    // Each equality branch can walk the conversation/time index in page order. SQLite merges
+    // the disjoint streams under one cursor and limit instead of sorting a large IN selection.
+    const branch = select + (where.length ? " AND" : " WHERE") + " conversation_id = ?";
+    select = keys.map(() => branch).join(" UNION ALL ");
+    parameters = keys.flatMap(key => [...values, key]);
+  }
+  const rows = handle.query(`${select} ORDER BY timestamp DESC, request_id DESC LIMIT ?`)
+    .all(...parameters, limit + 1) as Array<HistoryQueryRow>;
   return { rows, fetched: rows.length };
 }
 

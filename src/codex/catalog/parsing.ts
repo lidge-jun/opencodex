@@ -197,11 +197,12 @@ export const ROUTED_MODEL_COMPATIBILITY_EXCLUSIONS = new Set([
   "opencode-go/mimo-v2-pro",
   /*
    * These third-party exclusions originated in the superseded V4 Pro retirement plan.
-   * First-party service continues (api-docs.deepseek.com/updates/); these gateway routes
-   * remain excluded pending provider-specific verification. Live discovery can reintroduce
-   * a model removed from a static registry, so these exclusions act on the routed catalog.
+   * First-party service continues (api-docs.deepseek.com/updates/) and OpenCode Go's
+   * live catalog serves deepseek-v4-pro (opencode.ai/docs/console/go.md, #9588); the
+   * remaining gateway routes stay excluded pending provider-specific verification. Live
+   * discovery can reintroduce a model removed from a static registry, so these
+   * exclusions act on the routed catalog.
    */
-  "opencode-go/deepseek-v4-pro",
   "command-code/deepseek-deepseek-v4-pro",
   "commandcode/deepseek-deepseek-v4-pro",
   "orcarouter/deepseek-deepseek-v4-pro",
