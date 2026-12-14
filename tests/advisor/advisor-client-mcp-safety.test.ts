@@ -122,6 +122,26 @@ describe("Advisor client MCP safety", () => {
     expect((await callAdvisorConsultApi({ question: "review" }, options)).content[0]?.text).toBe("done");
     expect(sends).toBe(1);
   });
+  test("MCP subtracts setup time from both start and poll waits without losing the polling ID", async () => {
+    const waits: number[] = [];
+    const options = {
+      baseUrl: "http://proxy.test",
+      prepareRuntime: () => Bun.sleep(30),
+      fetchImpl: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        waits.push(JSON.parse(String(init?.body)).waitMs);
+        return Response.json({ status: "in_progress", consultationId: "same", elapsedMs: 50 }, { status: 202 });
+      }) as typeof fetch,
+    };
+    const start = await callAdvisorConsultApi({ question: "review" }, { ...options, waitMs: 45_000 });
+    const next = JSON.parse(start.content[0]!.text).nextCallArguments;
+    expect(next).toEqual({ consultationId: "same", afterElapsedMs: 50 });
+    const poll = await callAdvisorConsultApi(next, { ...options, waitMs: 1 });
+    expect(JSON.parse(poll.content[0]!.text).consultationId).toBe("same");
+    expect(waits).toHaveLength(2);
+    expect(waits[0]).toBeGreaterThan(0);
+    expect(waits[0]).toBeLessThan(45_000);
+    expect(waits[1]).toBe(0);
+  });
   test("MCP identifiers scope budgets without selecting local transcripts", async () => {
     const bodies: Array<Record<string, unknown>> = [];
     const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {

@@ -4,7 +4,7 @@
  * Designed for harnesses whose built-in models talk outside OpenCodex's proxy (such as WorkBuddy
  * built-in DeepSeek/Kimi/Hy3). Importing this module starts no timer, socket, or proxy.
  *
- * Each tool invocation uses a bounded 45s wait (`waitMs: 45_000`) against `POST /api/advisor/consult`
+ * Each tool invocation shares a 45s default wait between setup and `POST /api/advisor/consult`
  * so hosts enforcing a ~60s MCP tool timeout receive a clean `in_progress` + `consultationId`
  * response and can resume waiting immediately without aborting slow reasoning advisors.
  */
@@ -120,11 +120,22 @@ export async function callAdvisorConsultApi(
   // when a consultation is requested, including when polling an existing one.
   const { RuntimeApiError, runtimeRequest } = await import("../cli/runtime-api");
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), Math.max(0, effectiveWaitMs) + MCP_TRANSPORT_MARGIN_MS);
+  const startedAt = performance.now();
+  const timeoutMs = Math.max(0, effectiveWaitMs) + MCP_TRANSPORT_MARGIN_MS;
+  const timer = setTimeout(() => deadline.abort(), timeoutMs);
   const requestSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   let runtimePrepared = false;
   try {
-    if (options.prepareRuntime) await waitForPreflight(options.prepareRuntime, requestSignal);
+    if (options.prepareRuntime) {
+      await waitForPreflight(options.prepareRuntime, requestSignal);
+      // Reserve transport time for the result or polling ID, including after a cold start.
+      const elapsedMs = performance.now() - startedAt;
+      if (elapsedMs >= timeoutMs) {
+        deadline.abort();
+        requestSignal.throwIfAborted();
+      }
+      payload.waitMs = Math.max(0, Math.floor(effectiveWaitMs - elapsedMs));
+    }
     runtimePrepared = true;
     const res = await runtimeRequest<Record<string, unknown>>(
       "/api/advisor/consult",
