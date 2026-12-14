@@ -21,7 +21,9 @@ import { isCanonicalOpenAiForwardProvider, supportsNativeResponsesCompactEndpoin
 import { bridgeToResponsesSSE, formatErrorResponse } from "../../bridge";
 import { buildCompactV1Output, decodeCompactionSummary, encodeCompactionSummary, extractCompactUserMessages } from "../../responses/compaction";
 import { bufferedCompactionFailure } from "../../responses/compaction-summary";
-import { decodeRetainedCompaction, encodeRetainedCompaction } from "../../responses/retained-compaction";
+import {
+  decodeRetainedCompaction, encodeRetainedCompaction, expandRetainedCompactionInput, isRetainedCompactionEnvelopeItem,
+} from "../../responses/retained-compaction";
 import { collectReasoningTexts, isLocallyRetainedReasoningItem } from "../../responses/reasoning-retention";
 import { isOpaqueReasoningItem } from "../../responses/reasoning-envelope";
 import { finishRequestAttempt, usageFromResponsesPayload, type RequestLogContext } from "../request-log";
@@ -39,7 +41,7 @@ import {
 } from "./compaction-recovery-policy";
 import {
   compactionOverflowShrinkNotice, compactionOverflowShrinkRatio, shrinkCompactionInputForOverflow,
-  type CompactionOverflowShrink,
+  type CompactionOverflowShrink, type CompactionOverflowShrinkOptions,
 } from "../../responses/compaction-overflow-shrink";
 import { runWithPreTurnCompaction429Fallback } from "./compaction-preturn-fallback";
 import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
@@ -113,20 +115,33 @@ function resolvesToCombo(config: OcxConfig, selector: string): boolean {
 }
 
 /**
- * Items a shrink retry on this route never sends upstream, so the shrink neither counts nor removes
- * them. Local reasoning retention holds reasoning and earlier retained frames back on a routed v2
- * attempt (core-pipeline), and routed v1 removed them before its snapshot (compact.ts). An adapter
- * that builds from parsed messages never sends opaque reasoning either, because `parseRequest`
- * drops it. Passthrough Responses adapters forward the raw input, so their sizing is unchanged.
+ * How a shrink retry on this route sizes its input. Items the retry never sends upstream are
+ * neither counted nor removed. Local reasoning retention withholds every reasoning item and
+ * retained frame on a routed v2 attempt, but only when some reasoning is readable
+ * (`prepareCompactionRetention` keeps the body unchanged otherwise), and routed v1 removed them
+ * before its snapshot (compact.ts). An adapter that builds from parsed messages never sends opaque
+ * reasoning either, because `parseRequest` drops it, while passthrough Responses adapters forward
+ * it raw. An earlier retained compaction envelope reaches the provider as its summary plus its
+ * reasoning frames, so it counts at that size, without the frames retention withholds.
  */
-export function shrinkLocalOnlyItems(
-  config: OcxConfig, kind: "compaction-v1" | "compaction-v2", adapter: string,
-): ((item: unknown) => boolean) | undefined {
-  const retained = config.reasoningRetention?.enabled === true && kind !== "compaction-v1";
+export function compactionShrinkSizing(
+  config: OcxConfig, kind: "compaction-v1" | "compaction-v2", adapter: string, input: readonly unknown[],
+): CompactionOverflowShrinkOptions {
+  let withheld = false;
+  if (config.reasoningRetention?.enabled === true && kind !== "compaction-v1") {
+    try { withheld = collectReasoningTexts(expandRetainedCompactionInput(input)).length > 0; } catch { /* The first attempt refused a malformed envelope. */ }
+  }
   let translated = false;
   try { translated = effectiveAdapterContract(adapter).wire !== "openai-responses"; } catch { /* Unknown adapter: count everything. */ }
-  if (!retained && !translated) return undefined;
-  return item => (retained && isLocallyRetainedReasoningItem(item)) || (translated && isOpaqueReasoningItem(item));
+  const localOnly = (item: unknown) => (withheld && isLocallyRetainedReasoningItem(item)) || (translated && isOpaqueReasoningItem(item));
+  const sentChars = (item: unknown): number | undefined => {
+    if (!isRetainedCompactionEnvelopeItem(item)) return undefined;
+    try {
+      const parts = expandRetainedCompactionInput([item]) as unknown[];
+      return parts.reduce<number>((sum, part) => sum + (localOnly(part) ? 0 : JSON.stringify(part).length), 0);
+    } catch { return undefined; }
+  };
+  return { localOnly, sentChars };
 }
 
 /** One reader, bounded bytes, and an exact replacement body; never clone a live stream. */
@@ -306,7 +321,7 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
       && Array.isArray(snapshot.input)) {
       const reported = failure.upstreamMessage ?? adapterError?.message ?? failure.classificationText;
       const candidate = shrinkCompactionInputForOverflow(snapshot.input, compactionOverflowShrinkRatio(reported),
-        { localOnly: shrinkLocalOnlyItems(config, kind, sourceRoute.provider.adapter) });
+        compactionShrinkSizing(config, kind, sourceRoute.provider.adapter, snapshot.input));
       if (candidate.changed) shrink = candidate;
     }
     if (!budget || !isRequestExecutionBudget(budget)) return keep(response);

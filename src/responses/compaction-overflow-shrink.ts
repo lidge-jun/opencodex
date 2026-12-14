@@ -17,8 +17,9 @@
  * type this module does not recognize are never removed or rewritten. The budget comes from the
  * provider's own overflow report when its wording carries both numbers, otherwise from a fixed
  * ratio. Items the caller marks as local-only (reasoning the retried request never sends upstream)
- * are neither counted nor removed. Pure: no I/O, no configuration reads; the caller decides
- * eligibility.
+ * are neither counted nor removed, and the caller may give the upstream size of an item whose
+ * serialized form differs from what the provider receives. Pure: no I/O, no configuration reads;
+ * the caller decides eligibility.
  */
 import { externalTaskInputOutput } from "./task-input";
 
@@ -61,6 +62,11 @@ export interface CompactionOverflowShrinkOptions {
    * count toward the size and never join a round.
    */
   readonly localOnly?: (item: unknown) => boolean;
+  /**
+   * Upstream size of an item whose serialized form differs from what the provider receives, such
+   * as an earlier retained compaction envelope. Undefined keeps the serialized size.
+   */
+  readonly sentChars?: (item: unknown) => number | undefined;
 }
 
 type Item = Record<string, unknown>;
@@ -254,9 +260,10 @@ export function shrinkCompactionInputForOverflow(
 ): CompactionOverflowShrink {
   const safeRatio = Number.isFinite(ratio) ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio)) : DEFAULT_SHRINK_RATIO;
   const localOnly = options.localOnly ?? (() => false);
-  const sentChars = (list: readonly unknown[]) => list.reduce<number>((sum, item) => sum + (localOnly(item) ? 0 : itemChars(item)), 0);
+  const sizeOf = (item: unknown) => localOnly(item) ? 0 : options.sentChars?.(item) ?? itemChars(item);
+  const totalChars = (list: readonly unknown[]) => list.reduce<number>((sum, item) => sum + sizeOf(item), 0);
   const items = [...input];
-  const beforeChars = sentChars(items);
+  const beforeChars = totalChars(items);
   const targetChars = Math.floor(beforeChars * safeRatio);
   let trimmedOutputs = 0;
   let omittedChars = 0;
@@ -280,17 +287,17 @@ export function shrinkCompactionInputForOverflow(
   }
 
   // 2. Drop the oldest model rounds until the input fits.
-  let current = sentChars(items);
+  let current = totalChars(items);
   const removed = new Set<number>();
   for (const round of droppableRounds(items, localOnly)) {
     if (current <= targetChars) break;
     for (const member of round) {
       removed.add(member);
-      current -= itemChars(items[member]);
+      current -= sizeOf(items[member]);
     }
   }
   const kept = items.filter((_, index) => !removed.has(index));
-  const afterChars = sentChars(kept);
+  const afterChars = totalChars(kept);
   return {
     input: kept,
     changed: trimmedOutputs > 0 || removed.size > 0,
