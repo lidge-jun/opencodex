@@ -918,6 +918,12 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   };
   /** Opt-in failure-only recovery; never replaces the initial compaction model. */
   compactionRecovery?: { enabled: boolean; model: string; allowDevinInvalidArgument?: boolean };
+  /**
+   * Opt-in (default off). When a routed compaction fails with a classified context overflow, retry
+   * it once on the same route with oversized tool outputs shortened and the oldest droppable items
+   * left out, the remedy codex-rs applies to local compaction. Runs before `compactionRecovery`.
+   */
+  compactionOverflowShrink?: boolean;
   /** Explicit opt-in (enabled === true), default off, for routed v1/v2 readable reasoning retention.
    * Defaults: 20% of the compacting model's context window and 100,000 tokens (the smaller limit).
    * Unknown windows use maxTokens alone; overflow is archived locally with a path notice.

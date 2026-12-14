@@ -1,0 +1,114 @@
+import { describe, expect, test } from "bun:test";
+import {
+  compactionOverflowShrinkNotice, compactionOverflowShrinkRatio, DEFAULT_SHRINK_RATIO, MIN_TOOL_OUTPUT_CHARS,
+  parseContextOverflowTokens, REPORTED_LIMIT_SAFETY, shrinkCompactionInputForOverflow,
+} from "../../src/responses/compaction-overflow-shrink";
+
+const user = (text: string) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+const developer = (text: string) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
+const assistant = (text: string) => ({ type: "message", role: "assistant", content: [{ type: "output_text", text }] });
+const call = (id: string) => ({ type: "custom_tool_call", call_id: id, name: "exec", input: "ls" });
+const output = (id: string, text: string) => ({ type: "custom_tool_call_output", call_id: id, output: [{ type: "input_text", text }] });
+const fnCall = (id: string) => ({ type: "function_call", call_id: id, name: "exec_command", arguments: "{}" });
+const fnOutput = (id: string, text: string) => ({ type: "function_call_output", call_id: id, output: text });
+const size = (items: unknown[]) => items.reduce<number>((sum, item) => sum + JSON.stringify(item).length, 0);
+const randomish = (length: number) => Array.from({ length }, (_, index) => "abcdefghijklmnopqrstuvwxyz0123456789"[(index * 7919) % 36]).join("");
+
+describe("context overflow token parsing", () => {
+  test("reads the oMLX, vLLM and Anthropic wording", () => {
+    expect(parseContextOverflowTokens("Prompt is too long: 65618 tokens > 65536 maximum context length")).toEqual({ actual: 65618, limit: 65536 });
+    expect(parseContextOverflowTokens("prompt is too long: 210,000 tokens > 200,000 maximum")).toEqual({ actual: 210000, limit: 200000 });
+  });
+
+  test("reads the OpenAI-compatible and llama.cpp wording", () => {
+    expect(parseContextOverflowTokens("This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens."))
+      .toEqual({ actual: 9000, limit: 8192 });
+    expect(parseContextOverflowTokens("request (9000 tokens) exceeds the available context size (8192 tokens), try increasing it"))
+      .toEqual({ actual: 9000, limit: 8192 });
+  });
+
+  test("ignores text without a definite overflow pair", () => {
+    for (const text of [undefined, "", "Provider error 400", "rate limit: 100 tokens > 50 per minute later", "128 tokens > 256 maximum"]) {
+      const parsed = parseContextOverflowTokens(text);
+      if (parsed) expect(parsed.actual).toBeGreaterThan(parsed.limit);
+    }
+    expect(parseContextOverflowTokens("128 tokens > 256 maximum")).toBeNull();
+    expect(parseContextOverflowTokens("Provider error 400")).toBeNull();
+  });
+
+  test("derives a bounded ratio from the reported pair", () => {
+    expect(compactionOverflowShrinkRatio("Prompt is too long: 65618 tokens > 65536 maximum context length"))
+      .toBeCloseTo((65536 / 65618) * REPORTED_LIMIT_SAFETY, 6);
+    expect(compactionOverflowShrinkRatio("Provider error 400")).toBe(DEFAULT_SHRINK_RATIO);
+    expect(compactionOverflowShrinkRatio("Prompt is too long: 9000000 tokens > 1000 maximum context length")).toBe(0.05);
+  });
+});
+
+describe("same-route compaction input shrink", () => {
+  test("shortens one oversized tool output and keeps its head and tail", () => {
+    const big = "HEAD-MARKER " + randomish(120_000) + " TAIL-MARKER";
+    const input = [developer("rules"), user("goal"), call("c1"), output("c1", big), assistant("done"), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.5);
+    expect(result.changed).toBe(true);
+    expect(result.trimmedOutputs).toBe(1);
+    expect(result.droppedItems).toBe(0);
+    expect(result.afterChars).toBeLessThanOrEqual(result.targetChars + 200);
+    const text = JSON.stringify(result.input);
+    expect(text).toContain("HEAD-MARKER");
+    expect(text).toContain("TAIL-MARKER");
+    expect(text).toContain("characters omitted by OpenCodeX");
+    expect(result.input.at(-1)).toEqual({ type: "compaction_trigger" });
+    // The caller's snapshot stays intact for retained user messages and logging.
+    expect(JSON.stringify(input)).not.toContain("characters omitted");
+  });
+
+  test("shares one cap across outputs instead of erasing only the largest", () => {
+    const input = [user("goal"), fnCall("a"), fnOutput("a", randomish(60_000)), fnCall("b"), fnOutput("b", randomish(30_000)), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.4);
+    const outputs = result.input.filter((item): item is { output: string } => (item as { type?: string }).type === "function_call_output");
+    expect(outputs).toHaveLength(2);
+    const lengths = outputs.map(item => item.output.length);
+    expect(Math.abs(lengths[0]! - lengths[1]!)).toBeLessThan(400);
+  });
+
+  test("drops the oldest droppable items with their pairs once trimming bottoms out", () => {
+    const input: unknown[] = [developer("rules"), user("first goal")];
+    for (let index = 0; index < 40; index += 1) input.push(assistant("note " + index + " " + randomish(1_500)), fnCall("c" + index), fnOutput("c" + index, randomish(MIN_TOOL_OUTPUT_CHARS)));
+    input.push(user("latest goal"), { type: "compaction", encrypted_content: "ocx1:" + Buffer.from("earlier summary").toString("base64") }, { type: "compaction_trigger" });
+    const result = shrinkCompactionInputForOverflow(input, 0.3);
+    expect(result.droppedItems).toBeGreaterThan(0);
+    expect(size(result.input)).toBeLessThanOrEqual(result.targetChars);
+    const kept = result.input as Array<{ type?: string; role?: string; call_id?: string }>;
+    // Protected items all survive, in order.
+    expect(kept.filter(item => item.role === "user" || item.role === "developer")).toHaveLength(3);
+    expect(kept.some(item => item.type === "compaction")).toBe(true);
+    expect(kept.at(-1)).toEqual({ type: "compaction_trigger" });
+    // No orphan: every kept output has its call and every kept call has its output.
+    const calls = new Set(kept.filter(item => item.type === "function_call").map(item => item.call_id));
+    const outputs = new Set(kept.filter(item => item.type === "function_call_output").map(item => item.call_id));
+    expect([...calls].sort()).toEqual([...outputs].sort());
+    // The oldest pairs left first, so the newest pair is still there.
+    expect(calls.has("c39")).toBe(true);
+    expect(calls.has("c0")).toBe(false);
+  });
+
+  test("reports no change when only protected items remain", () => {
+    const input = [developer(randomish(50_000)), user(randomish(50_000)), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.2);
+    expect(result.changed).toBe(false);
+    expect(result.input).toEqual(input);
+  });
+
+  test("never rewrites unknown item types", () => {
+    const opaque = { type: "future_item", payload: randomish(40_000) };
+    const result = shrinkCompactionInputForOverflow([user("goal"), opaque, { type: "compaction_trigger" }], 0.2);
+    expect(result.changed).toBe(false);
+    expect(result.input[1]).toBe(opaque);
+  });
+
+  test("the notice names what was cut", () => {
+    const result = shrinkCompactionInputForOverflow([user("goal"), call("c"), output("c", randomish(80_000)), { type: "compaction_trigger" }], 0.5);
+    expect(compactionOverflowShrinkNotice(result)).toContain("1 oversized tool output(s) were shortened");
+  });
+});
+

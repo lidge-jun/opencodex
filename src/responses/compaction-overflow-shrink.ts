@@ -1,0 +1,227 @@
+/**
+ * Same-route input shrink for a routed compaction whose provider reported a context overflow.
+ *
+ * codex-rs answers ContextWindowExceeded during local compaction by removing the oldest history
+ * item and retrying (core/src/compact.rs). A routed compaction is this proxy's stand-in for that
+ * summary, so when an operator opts in (`compactionOverflowShrink`) the recovery wrapper applies
+ * the same remedy in one step instead of failing the whole compaction:
+ *
+ * 1. Oversized tool outputs keep their head and tail under one shared per-output cap.
+ * 2. If that is not enough, the oldest droppable items leave, oldest first. A tool call and its
+ *    output leave together so the provider never sees an orphan.
+ *
+ * User, developer and system messages, earlier compaction items, the compaction trigger and any
+ * item type this module does not recognize are never removed or rewritten. The budget comes from
+ * the provider's own overflow report when its wording carries both numbers, otherwise from a fixed
+ * ratio. Pure: no I/O, no configuration reads; the caller decides eligibility.
+ */
+
+/** Tool results whose text may be trimmed. Client-owned shell/computer/patch outputs never reach here. */
+const TOOL_OUTPUT_TYPES: ReadonlySet<string> = new Set(["function_call_output", "custom_tool_call_output", "tool_search_output"]);
+/** Tool calls that pair with an output through `call_id`. */
+const TOOL_CALL_TYPES: ReadonlySet<string> = new Set(["function_call", "custom_tool_call", "tool_search_call"]);
+/** Items that may leave whole once trimming is not enough. */
+const DROPPABLE_TYPES: ReadonlySet<string> = new Set([...TOOL_OUTPUT_TYPES, ...TOOL_CALL_TYPES, "reasoning", "web_search_call"]);
+
+/** A trimmed output always keeps at least this many characters of its own text. */
+export const MIN_TOOL_OUTPUT_CHARS = 2_000;
+/** Budget fraction when the provider gave no usable numbers. */
+export const DEFAULT_SHRINK_RATIO = 0.5;
+/** Headroom kept under a reported limit for the compaction prompt, the summary and tokenizer drift. */
+export const REPORTED_LIMIT_SAFETY = 0.8;
+const MIN_RATIO = 0.05;
+const MAX_RATIO = 0.85;
+
+export interface ContextOverflowTokens {
+  readonly actual: number;
+  readonly limit: number;
+}
+
+export interface CompactionOverflowShrink {
+  readonly input: unknown[];
+  readonly changed: boolean;
+  readonly trimmedOutputs: number;
+  readonly omittedChars: number;
+  readonly droppedItems: number;
+  readonly beforeChars: number;
+  readonly afterChars: number;
+  readonly targetChars: number;
+}
+
+type Item = Record<string, unknown>;
+const isRecord = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value);
+const toInt = (text: string | undefined): number => (text ? Number.parseInt(text.replace(/[,_\s]/g, ""), 10) : Number.NaN);
+
+/**
+ * Read "actual > limit" token counts from a provider's overflow wording. Only definite numeric
+ * shapes are accepted; anything else returns null and the caller falls back to a fixed ratio.
+ */
+export function parseContextOverflowTokens(text: string | undefined): ContextOverflowTokens | null {
+  if (!text) return null;
+  const shapes: Array<{ pattern: RegExp; actual: number; limit: number }> = [
+    // oMLX, vLLM and Anthropic: "Prompt is too long: 65618 tokens > 65536 maximum context length".
+    { pattern: /(\d[\d,]*)\s*tokens?\s*>\s*(\d[\d,]*)/i, actual: 1, limit: 2 },
+    // OpenAI-compatible: "maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens".
+    { pattern: /maximum context length is\s+(\d[\d,]*)\s+tokens?[^\d]{1,80}?(\d[\d,]*)\s+tokens?/i, actual: 2, limit: 1 },
+    // llama.cpp: "request (9000 tokens) exceeds the available context size (8192 tokens)".
+    { pattern: /\((\d[\d,]*)\s+tokens?\)\s+exceeds the available context size\s+\((\d[\d,]*)\s+tokens?\)/i, actual: 1, limit: 2 },
+  ];
+  for (const shape of shapes) {
+    const match = shape.pattern.exec(text);
+    if (!match) continue;
+    const actual = toInt(match[shape.actual]);
+    const limit = toInt(match[shape.limit]);
+    if (Number.isSafeInteger(actual) && Number.isSafeInteger(limit) && limit > 0 && actual > limit) return { actual, limit };
+  }
+  return null;
+}
+
+/** The fraction of the current serialized input the retry may keep. */
+export function compactionOverflowShrinkRatio(text: string | undefined): number {
+  const tokens = parseContextOverflowTokens(text);
+  if (!tokens) return DEFAULT_SHRINK_RATIO;
+  return Math.min(MAX_RATIO, Math.max(MIN_RATIO, (tokens.limit / tokens.actual) * REPORTED_LIMIT_SAFETY));
+}
+
+function itemChars(item: unknown): number {
+  return JSON.stringify(item ?? null).length;
+}
+
+/** Only assistant messages and known reasoning/tool items may leave; user, developer and system turns stay. */
+function isDroppable(item: unknown): boolean {
+  if (!isRecord(item)) return false;
+  if (item.type === "message" || (item.type === undefined && typeof item.role === "string")) {
+    return item.role === "assistant";
+  }
+  return DROPPABLE_TYPES.has(String(item.type));
+}
+
+/** Text carried by a tool output, as one string or as a list of input_text/output_text parts. */
+function outputTextLength(item: Item): number {
+  const output = item.output;
+  if (typeof output === "string") return output.length;
+  if (!Array.isArray(output)) return 0;
+  let total = 0;
+  for (const part of output) if (isRecord(part) && typeof part.text === "string") total += part.text.length;
+  return total;
+}
+
+function omissionMarker(omitted: number): string {
+  return "\n[... " + omitted + " characters omitted by OpenCodeX so this compaction request fits the model's context window ...]\n";
+}
+/** Upper bound of the marker a trimmed text gains, counted against the budget before trimming. */
+const MARKER_CHARS = omissionMarker(Number.MAX_SAFE_INTEGER).length;
+
+function trimText(text: string, keep: number): { text: string; omitted: number } {
+  if (text.length <= keep) return { text, omitted: 0 };
+  const head = Math.ceil(keep * 0.6);
+  const tail = keep - head;
+  const omitted = text.length - head - tail;
+  return { text: text.slice(0, head) + omissionMarker(omitted) + (tail > 0 ? text.slice(text.length - tail) : ""), omitted };
+}
+
+/** Trim one tool output to at most `cap` characters of its own text, spread over its text parts. */
+function trimOutput(item: Item, cap: number): { item: Item; omitted: number } {
+  const output = item.output;
+  if (typeof output === "string") {
+    const trimmed = trimText(output, cap);
+    return { item: trimmed.omitted ? { ...item, output: trimmed.text } : item, omitted: trimmed.omitted };
+  }
+  if (!Array.isArray(output)) return { item, omitted: 0 };
+  const total = outputTextLength(item);
+  if (total <= cap) return { item, omitted: 0 };
+  let omitted = 0;
+  const parts = output.map(part => {
+    if (!isRecord(part) || typeof part.text !== "string" || part.text.length === 0) return part;
+    const share = Math.max(1, Math.floor(cap * (part.text.length / total)));
+    const trimmed = trimText(part.text, share);
+    omitted += trimmed.omitted;
+    return trimmed.omitted ? { ...part, text: trimmed.text } : part;
+  });
+  return { item: omitted ? { ...item, output: parts } : item, omitted };
+}
+
+/**
+ * The largest per-output cap that brings the input under `target`, never below
+ * {@link MIN_TOOL_OUTPUT_CHARS}. Water-filling keeps every output's share even instead of
+ * erasing the single largest one.
+ */
+function chooseOutputCap(lengths: number[], fixedChars: number, target: number): number {
+  const largest = Math.max(0, ...lengths);
+  if (largest <= MIN_TOOL_OUTPUT_CHARS) return largest;
+  const fits = (cap: number) => fixedChars
+    + lengths.reduce((sum, length) => sum + (length > cap ? cap + MARKER_CHARS : length), 0) <= target;
+  if (!fits(MIN_TOOL_OUTPUT_CHARS)) return MIN_TOOL_OUTPUT_CHARS;
+  let low = MIN_TOOL_OUTPUT_CHARS;
+  let high = largest;
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2);
+    if (fits(mid)) low = mid;
+    else high = mid;
+  }
+  return low;
+}
+
+/** Shrink a compaction input to roughly `ratio` of its serialized size. Never mutates `input`. */
+export function shrinkCompactionInputForOverflow(input: readonly unknown[], ratio: number): CompactionOverflowShrink {
+  const safeRatio = Number.isFinite(ratio) ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio)) : DEFAULT_SHRINK_RATIO;
+  const items = [...input];
+  const beforeChars = items.reduce<number>((sum, item) => sum + itemChars(item), 0);
+  const targetChars = Math.floor(beforeChars * safeRatio);
+  let trimmedOutputs = 0;
+  let omittedChars = 0;
+
+  // 1. Trim oversized tool outputs under one shared cap.
+  const outputIndexes = items.flatMap((item, index) => isRecord(item) && TOOL_OUTPUT_TYPES.has(String(item.type)) ? [index] : []);
+  if (outputIndexes.length > 0) {
+    const lengths = outputIndexes.map(index => outputTextLength(items[index] as Item));
+    const textTotal = lengths.reduce((sum, length) => sum + length, 0);
+    const cap = chooseOutputCap(lengths, beforeChars - textTotal, targetChars);
+    outputIndexes.forEach((index, position) => {
+      if (lengths[position]! <= cap) return;
+      const trimmed = trimOutput(items[index] as Item, cap);
+      if (trimmed.omitted === 0) return;
+      items[index] = trimmed.item;
+      trimmedOutputs += 1;
+      omittedChars += trimmed.omitted;
+    });
+  }
+
+  // 2. Drop the oldest droppable items until the input fits, keeping call/output pairs together.
+  let current = items.reduce<number>((sum, item) => sum + itemChars(item), 0);
+  const removed = new Set<number>();
+  for (let index = 0; index < items.length && current > targetChars; index += 1) {
+    const item = items[index];
+    if (removed.has(index) || !isDroppable(item)) continue;
+    const group = [index];
+    const callId = isRecord(item) && typeof item.call_id === "string" ? item.call_id : undefined;
+    if (callId !== undefined) {
+      items.forEach((other, otherIndex) => {
+        if (otherIndex !== index && isRecord(other) && other.call_id === callId && isDroppable(other)) group.push(otherIndex);
+      });
+    }
+    for (const member of group) {
+      if (removed.has(member)) continue;
+      removed.add(member);
+      current -= itemChars(items[member]);
+    }
+  }
+  const kept = items.filter((_, index) => !removed.has(index));
+  const afterChars = kept.reduce<number>((sum, item) => sum + itemChars(item), 0);
+  return {
+    input: kept,
+    changed: trimmedOutputs > 0 || removed.size > 0,
+    trimmedOutputs, omittedChars, droppedItems: removed.size,
+    beforeChars, afterChars, targetChars,
+  };
+}
+
+/** One line appended to the recovered summary so the next model knows detail was cut before summarizing. */
+export function compactionOverflowShrinkNotice(shrink: CompactionOverflowShrink): string {
+  const parts: string[] = [];
+  if (shrink.trimmedOutputs > 0) parts.push(shrink.trimmedOutputs + " oversized tool output(s) were shortened");
+  if (shrink.droppedItems > 0) parts.push(shrink.droppedItems + " older item(s) were left out");
+  return "[OpenCodeX note: the first compaction attempt exceeded the model's context window, so " + parts.join(" and ")
+    + " before this summary was written. Details from those parts may be missing.]";
+}
+

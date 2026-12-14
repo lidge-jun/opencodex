@@ -19,6 +19,9 @@ import { installCompactionHttpMock } from "../helpers/compaction-routing-fixture
 const originalFetch = globalThis.fetch;
 const sourceError: AdapterEvent = { type: "error", status: 400, code: "invalid_argument", message: "Source rejected compact fixture" };
 let sourceEvents: AdapterEvent[];
+/** Events for the second and later source sends; undefined repeats {@link sourceEvents}. */
+let sourceRetryEvents: AdapterEvent[] | undefined;
+let sourceCalls = 0;
 let fallbackEvents: AdapterEvent[];
 let calls: Array<{ model: string; parsed: OcxParsedRequest; headers: Headers }>;
 let releaseSpend: (() => void) | undefined;
@@ -63,6 +66,8 @@ beforeEach(() => {
   releaseSpend = acquireOwnedSpendHome();
   calls = [];
   sourceEvents = [sourceError];
+  sourceRetryEvents = undefined;
+  sourceCalls = 0;
   fallbackEvents = [
     { type: "thinking_delta", thinking: "Prepare the handoff." },
     { type: "text_delta", text: "Work is pending; resume the report." },
@@ -84,7 +89,12 @@ beforeEach(() => {
       incoming.onPhysicalSend?.({ ordinal: 1 });
       calls.push({ model: parsed.modelId, parsed: structuredClone(parsed), headers: new Headers(incoming.headers) });
       const isSource = context.providerId === "source";
-      for (const event of isSource ? sourceEvents : fallbackEvents) emit(event);
+      let events = fallbackEvents;
+      if (isSource) {
+        events = sourceCalls > 0 && sourceRetryEvents ? sourceRetryEvents : sourceEvents;
+        sourceCalls += 1;
+      }
+      for (const event of events) emit(event);
       if (isSource) abortOnSource?.abort();
     },
   }));
@@ -925,3 +935,125 @@ describe("emergency compaction provider allowance matrix", () => {
     expect(budget.used).toBeLessThanOrEqual(sharedCap);
   });
 });
+
+describe("same-route compaction overflow shrink", () => {
+  const overflow: AdapterEvent = {
+    type: "error", status: 400, code: "context_length_exceeded", errorType: "invalid_request_error",
+    message: "Prompt is too long: 65618 tokens > 65536 maximum context length",
+  };
+  const bigOutput = "HEAD-MARK " + "0123456789abcdef".repeat(10_000) + " TAIL-MARK";
+  function bigBody(stream = false, compact = true): Record<string, unknown> {
+    return {
+      model: "source/swe-2", stream, store: false, max_output_tokens: 512,
+      input: [
+        { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+        { type: "function_call", call_id: "call_ls", name: "exec_command", arguments: "{\"cmd\":\"ls\"}" },
+        { type: "function_call_output", call_id: "call_ls", output: bigOutput },
+        { type: "message", role: "assistant", content: "Listed." },
+        { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+        ...(compact ? [{ type: "compaction_trigger" }] : []),
+      ],
+    };
+  }
+  function shrinkSettings(withEmergency: boolean): OcxConfig {
+    const config = settings();
+    config.compactionOverflowShrink = true;
+    if (!withEmergency) delete config.compactionRecovery;
+    return config;
+  }
+  const sentText = (index: number) => JSON.stringify(calls[index]!.parsed.context.messages);
+
+  beforeEach(() => {
+    sourceEvents = [overflow];
+    sourceRetryEvents = [{ type: "text_delta", text: "Shrunk summary keeps ALPHA-729." }, { type: "done" }];
+  });
+
+  test.each([false, true])("v2 overflow retries its own route once with a trimmed input (emergency configured=%s)", async withEmergency => {
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = await handleResponses(request(bigBody()), shrinkSettings(withEmergency), log);
+    const json = await response.json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).not.toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("HEAD-MARK");
+    expect(sentText(1)).toContain("TAIL-MARK");
+    expect(sentText(1)).toContain("Latest goal: finish the report");
+    expect(sentText(1).length).toBeLessThan(sentText(0).length * 0.9);
+    const summary = decodeCompactionSummary(json.output.find((item: { type: string }) => item.type === "compaction").encrypted_content);
+    expect(summary).toContain("Shrunk summary keeps ALPHA-729.");
+    expect(summary).toContain("OpenCodeX note: the first compaction attempt exceeded the model's context window");
+    expect(summary).toContain("Latest goal: finish the report");
+    expect(log.provider).toBe("source");
+  });
+
+  test("streaming v2 carries the same recovered summary", async () => {
+    const response = await handleResponses(request(bigBody(true)), shrinkSettings(false), { model: "", provider: "" });
+    const terminal = (await response.text()).split("\n").filter(line => line.startsWith("data: {"))
+      .map(line => JSON.parse(line.slice(6))).find(event => event.type === "response.completed");
+    const summary = decodeCompactionSummary(terminal.response.output.find((item: { type: string }) => item.type === "compaction").encrypted_content);
+    expect(summary).toContain("OpenCodeX note");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+  });
+
+  test("routed v1 returns replacement history from the shrunk retry", async () => {
+    const response = await handleResponsesCompact(request(bigBody(false, false), "responses/compact"), shrinkSettings(false), { model: "", provider: "" });
+    expect(response.status).toBe(200);
+    const output = JSON.stringify((await response.json()).output);
+    expect(output).toContain("Shrunk summary keeps ALPHA-729.");
+    expect(output).toContain("OpenCodeX note");
+    expect(output).toContain("Latest goal: finish the report");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+  });
+
+  test("off by default: an overflow without the opt-in keeps the original failure", async () => {
+    const config = settings();
+    delete config.compactionRecovery;
+    const response = await handleResponses(request(bigBody()), config, { model: "", provider: "" });
+    expect((await response.json()).status).toBe("failed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+
+  test("a non-overflow failure still goes to the emergency model", async () => {
+    sourceEvents = [sourceError];
+    const response = await handleResponses(request(bigBody()), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+  });
+
+  test("nothing to trim keeps the original failure and sends nothing more", async () => {
+    const usersOnly = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(usersOnly), shrinkSettings(false), { model: "", provider: "" });
+    expect(response.status).toBe(400);
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+
+  test("a lone assistant turn is enough to retry once without it", async () => {
+    const response = await handleResponses(request(body()), shrinkSettings(false), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).toContain("Recorded.");
+    expect(sentText(1)).not.toContain("Recorded.");
+  });
+
+  test("a retry that overflows again returns the original failure; there is no second retry", async () => {
+    sourceRetryEvents = [overflow];
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = await handleResponses(request(bigBody()), shrinkSettings(true), log);
+    expect(response.status).toBe(400);
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(log.provider).toBe("source");
+  });
+
+  test("partial output before the overflow is never replayed", async () => {
+    sourceEvents = [{ type: "text_delta", text: "partial" }, overflow];
+    await (await handleResponses(request(bigBody()), shrinkSettings(false), { model: "", provider: "" })).text();
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+});
+

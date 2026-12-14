@@ -733,10 +733,13 @@ separately opted-in `allowDevinInvalidArgument` case covers only those remaining
 only on an identified compaction request. The emergency attempt shares the original request's
 send budget and never starts a second recovery attempt.
 
-Native encrypted compaction is outside this recovery path: its original error is retained.
-There is no automatic local truncation mode. A response being accepted is not proof that a
-long conversation retained its goals; verify the next turn on the original model before
-treating an emergency summary as a recovered task.
+Native encrypted compaction is outside this recovery path: its original error is retained. A response being accepted is not
+proof that a long conversation retained its goals; verify the next turn on the original model before treating an emergency
+summary as a recovered task. With `"compactionOverflowShrink": true` (default off), a routed compaction that the provider rejects
+with a classified context overflow is retried once on the same route with a smaller input, the remedy Codex applies to its own local
+compaction: oversized tool outputs keep their beginning and end, then the oldest assistant turns, reasoning and tool call/output pairs
+are left out, while user, developer and system messages, earlier summaries and unknown items stay. The size follows the provider's
+"X tokens > Y" numbers when given, otherwise half the input. The retry shares the send budget, follows the same refusals as `compactionRecovery`, runs before it for overflows only, and the recovered summary notes that history was shortened.
 
 ### Authless Codex Desktop (opt-in)
 

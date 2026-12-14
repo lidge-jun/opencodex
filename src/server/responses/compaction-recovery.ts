@@ -31,7 +31,14 @@ import { consumeComboFailure, createChildPassthroughCallbackGate } from "./core-
 import { failedTerminalReplayVerdict, preflightComboStreamResponse } from "./combo-stream-preflight";
 import { conversationCarriesUploadedFiles } from "./account-change-state";
 import { selfContainedResponsesBody } from "./reset-replay";
-import { decideCompactionRecovery, readCompactionRecoveryConfig } from "./compaction-recovery-policy";
+import {
+  decideCompactionOverflowShrink, decideCompactionRecovery, readCompactionRecoveryConfig,
+  type CompactionRecoveryEvidence,
+} from "./compaction-recovery-policy";
+import {
+  compactionOverflowShrinkNotice, compactionOverflowShrinkRatio, shrinkCompactionInputForOverflow,
+  type CompactionOverflowShrink,
+} from "../../responses/compaction-overflow-shrink";
 import { runWithPreTurnCompaction429Fallback } from "./compaction-preturn-fallback";
 import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 
@@ -131,10 +138,14 @@ export async function runWithCompactionRecovery(
 
 function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
   return async (req, config, logCtx, options) => {
-  const recovery = readCompactionRecoveryConfig(config.compactionRecovery);
+  const configured = readCompactionRecoveryConfig(config.compactionRecovery);
+  // A saved emergency selector that became a combo alias keeps the original failure; the
+  // same-route shrink below never leaves the conversation's route, so it may still run.
+  const recovery = configured && !resolvesToCombo(config, configured.model) ? configured : null;
+  const shrinkOnOverflow = config.compactionOverflowShrink === true;
   const kind = options.compactionRecoveryKind ?? "compaction-v2";
-  if (!recovery || options.compactionRecoveryAttempted || options.comboAttempt || (options.inboundWire && options.inboundWire !== "responses")
-    || resolvesToCombo(config, recovery.model)) {
+  if ((!recovery && !shrinkOnOverflow) || options.compactionRecoveryAttempted || options.comboAttempt
+    || (options.inboundWire && options.inboundWire !== "responses")) {
     return dispatch(req, config, logCtx, options);
   }
   let snapshot: Record<string, unknown> | undefined;
@@ -199,9 +210,14 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     if (!snapshot || !sourceRoute || signal.aborted || req.signal.aborted) return keep(response);
     // A veto already stops recovery. A buffered HTTP success can still need a client-facing failure status.
     if (isAutomaticReplayBlocked(response) && (!response.ok || !hasResponseMediaType(response.headers, "application/json"))) return keep(response);
-    let target: RouteResult;
-    try { target = routeConcreteModel(config, recovery.model); } catch { return keep(response); }
-    if (target.credentialDomainRewrite || !routed(target, kind) || identity(sourceRoute) === identity(target)) return keep(response);
+    let target: RouteResult | undefined;
+    if (recovery) {
+      try {
+        const resolved = routeConcreteModel(config, recovery.model);
+        if (!resolved.credentialDomainRewrite && routed(resolved, kind) && identity(sourceRoute) !== identity(resolved)) target = resolved;
+      } catch { /* An unroutable emergency selector leaves only the same-route shrink. */ }
+    }
+    if (!target && !shrinkOnOverflow) return keep(response);
     const budget = options.sendBudget;
     const settleSourceSends = () => budget && isRequestExecutionBudget(budget)
       ? settlePhysicalSends(logCtx, budget, sendsBefore, spentBefore, sourceReportedSends) : 0;
@@ -251,22 +267,44 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     // Reset-only fetch legs report their physical receipt but historically leave used alone.
     // Reconcile only a failed, eligible compaction; successful/disabled requests stay unchanged.
     const sourceSends = settleSourceSends();
-    const decision = decideCompactionRecovery(recovery, {
+    const evidence: CompactionRecoveryEvidence = {
       requestKind: options.compactionRecoveryKind ?? "compaction-v2", recoveryAttempts: 0,
       cancelled: signal.aborted || req.signal.aborted, nonReplayable: !!failure.nonReplayable || isNonReplayableUpstreamCode(code),
       partialOutput, toolEffects: replayUnsafe,
       remainingSends: budget && isRequestExecutionBudget(budget) ? budget.remainingBaseSends(TRANSIENT_RETRY_MAX_ATTEMPTS) : 0,
-      originalModel: identity(sourceRoute), fallbackModel: identity(target), provider: sourceRoute.provider.adapter,
+      originalModel: identity(sourceRoute), fallbackModel: identity(target ?? sourceRoute), provider: sourceRoute.provider.adapter,
       httpStatus: adapterError?.status ?? response.status, responseStatus: "failed", errorCode: code, errorType,
       authenticationDenied: response.status === 401 || response.status === 403,
       policyDenied: isCyberPolicyCode(code), budgetDenied: code === "translation_buffer_limit",
       refusal: isTerminalRefusalCode(code), upstreamFailure: sourceSends > 0,
-    });
-    // The original attempt may have yielded while an operator assigned this selector to a combo.
-    if (!decision.recover || !budget || !isRequestExecutionBudget(budget) || resolvesToCombo(config, decision.model)) return keep(response);
+    };
+    // A classified overflow first retries the conversation's own route with a smaller input, the
+    // remedy codex-rs applies to local compaction. It keeps the history on the selected provider.
+    let shrink: CompactionOverflowShrink | undefined;
+    if (decideCompactionOverflowShrink(shrinkOnOverflow, evidence).shrink && Array.isArray(snapshot.input)) {
+      const reported = failure.upstreamMessage ?? adapterError?.message ?? failure.classificationText;
+      const candidate = shrinkCompactionInputForOverflow(snapshot.input, compactionOverflowShrinkRatio(reported));
+      if (candidate.changed) shrink = candidate;
+    }
+    if (!budget || !isRequestExecutionBudget(budget)) return keep(response);
+    let childRoute: RouteResult;
+    let childModel: string;
+    if (shrink) {
+      childRoute = sourceRoute;
+      childModel = `${sourceRoute.providerName}/${sourceRoute.modelId}`;
+    } else {
+      const decision = target ? decideCompactionRecovery(recovery, evidence) : undefined;
+      // The original attempt may have yielded while an operator assigned this selector to a combo.
+      if (!target || !decision?.recover || resolvesToCombo(config, decision.model)) return keep(response);
+      childRoute = target;
+      childModel = decision.model;
+    }
     const fallbackBeforeSends = physicalSends(logCtx);
     const fallbackBeforeUsed = budget.used;
-    const reservation = budget.reserveDispatch({ sendClass: "combo-failover", targetKey: `compaction:${identity(target)}`, countedExternally: true, replaySafe: true });
+    const reservation = budget.reserveDispatch({
+      sendClass: "combo-failover", targetKey: `${shrink ? "compaction-shrink" : "compaction"}:${identity(childRoute)}`,
+      countedExternally: true, replaySafe: true,
+    });
     if (!reservation.allowed) return keep(response);
     recoveryPermit = reservation.permit;
     sourceFailure = response;
@@ -316,7 +354,7 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     headers.delete("content-length");
     headers.delete("content-encoding");
     headers.set("content-type", "application/json");
-    const nextBody = { ...snapshot, model: decision.model, stream: false, store: false };
+    const nextBody = { ...snapshot, ...(shrink ? { input: shrink.input } : {}), model: childModel, stream: false, store: false };
     const bytes = jsonUtf8Bytes(nextBody, MAX_BYTES);
     const serialization = options.translatorBudget.reserveTransient(bytes, { kind: "request_copies" });
     let fallback: Response;
@@ -333,7 +371,7 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
       }
       fallback = await dispatch(child, config, logCtx, {
         ...options, clientModelLabel: firstOptions.clientModelLabel, compactionRecoveryAttempted: true, compactionRecoveryPermit: recoveryPermit,
-        compactionRecoveryTargetProvider: target.providerName,
+        compactionRecoveryTargetProvider: childRoute.providerName,
         compactionRoutingOverride: { sourceModel: originalModel },
         onRequestBodyRead: undefined, onRequestBodyParsed: undefined,
         onCompactionRecoveryRoute: undefined, onCompactionRecoveryAdapterEvent: undefined,
@@ -389,11 +427,13 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     }
     // v1 unpacks this text through buildCompactV1Output, which already re-adds retained user
     // messages as items; embedding them here too would duplicate the same text in the output.
-    const preserved = options.compactionRecoveryKind === "compaction-v1" ? summary : (() => {
+    // A shrunk retry tells the next model that some history was cut before it was summarized.
+    const summaryText = shrink ? `${summary}\n\n${compactionOverflowShrinkNotice(shrink)}` : summary;
+    const preserved = options.compactionRecoveryKind === "compaction-v1" ? summaryText : (() => {
       const usersOnly = Array.isArray(snapshot.input) ? snapshot.input.filter(item => collectReasoningTexts([item]).length === 0) : snapshot.input;
       const retained = buildCompactV1Output(extractCompactUserMessages(usersOnly), summary).slice(0, -1);
       const userText = extractCompactUserMessages(retained).map((text, index) => `User message ${index + 1}:\n${text}`).join("\n\n");
-      return `${summary}\n\nRetained original user messages (verbatim; preserve their goals and constraints):\n${userText}`;
+      return `${summaryText}\n\nRetained original user messages (verbatim; preserve their goals and constraints):\n${userText}`;
     })();
     const encryptedContent = structured ? encodeRetainedCompaction(preserved, structured.reasoning) : encodeCompactionSummary(preserved);
     item!.encrypted_content = encryptedContent;
