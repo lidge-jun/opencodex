@@ -152,5 +152,32 @@ describe("same-route compaction input shrink", () => {
     expect(kept.some(item => item.type === "tool_search_call")).toBe(kept.some(item => item.type === "tool_search_output"));
     expect(result.droppedItems).toBe(2);
   });
+
+  test("drops signed reasoning only together with the tool round it precedes", () => {
+    const reasoning = { type: "reasoning", summary: [], encrypted_content: "sig-" + randomish(40_000) };
+    const input = [user("goal"), reasoning, fnCall("r1"), fnOutput("r1", "done"), user("latest"), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.3);
+    const kept = result.input as Array<{ type?: string }>;
+    const keptReasoning = kept.some(item => item.type === "reasoning");
+    expect(keptReasoning).toBe(false);
+    expect(kept.some(item => item.type === "function_call")).toBe(keptReasoning);
+    expect(kept.some(item => item.type === "function_call_output")).toBe(keptReasoning);
+    expect(result.droppedItems).toBe(3);
+  });
+
+  test("keeps one model response together and leaves the next response for later", () => {
+    const round = (id: string) => [
+      { type: "reasoning", summary: [], encrypted_content: "sig-" + id + randomish(6_000) },
+      assistant("note " + id), fnCall(id), fnOutput(id, "ok " + id),
+    ];
+    const input = [user("goal"), ...round("a"), ...round("b"), user("latest"), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.6);
+    const kept = JSON.stringify(result.input);
+    expect(result.droppedItems).toBe(4);
+    expect(kept).not.toContain("sig-a");
+    expect(kept).not.toContain("note a");
+    expect(kept).toContain("sig-b");
+    expect(kept).toContain("note b");
+  });
 });
 

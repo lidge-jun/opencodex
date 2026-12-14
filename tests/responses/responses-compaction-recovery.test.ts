@@ -1115,5 +1115,20 @@ describe("same-route compaction overflow shrink", () => {
     expect(sentText(1).split("keep every constraint.").length - 1).toBe(9_000);
     expect(sentText(1)).toContain("characters omitted by OpenCodeX");
   });
+
+  test.each([false, true])("a source reached through a cross-provider redirect skips the shrink (emergency configured=%s)", async withEmergency => {
+    const config = shrinkSettings(withEmergency);
+    config.providers.relay = { ...config.providers.source! };
+    config.blockedModelRedirects = { "relay/swe-2": "source/swe-2" };
+    const response = await handleResponses(request({ ...bigBody(), model: "relay/swe-2" }), config, { model: "", provider: "" });
+    expect(calls.map(call => call.model)).toEqual(withEmergency ? ["swe-2", "rescue"] : ["swe-2"]);
+    if (withEmergency) {
+      expect((await response.json()).status).toBe("completed");
+      expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+    } else {
+      expect(response.status).toBe(400);
+      await response.text();
+    }
+  });
 });
 

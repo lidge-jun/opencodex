@@ -281,7 +281,10 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     // A classified overflow first retries the conversation's own route with a smaller input, the
     // remedy codex-rs applies to local compaction. It keeps the history on the selected provider.
     let shrink: CompactionOverflowShrink | undefined;
-    if (decideCompactionOverflowShrink(shrinkOnOverflow, evidence).shrink && Array.isArray(snapshot.input)) {
+    // A source reached through a cross-provider redirect cannot be re-sent under the recovery
+    // provider guard, so it keeps the emergency rung (or the original failure) as before.
+    if (!sourceRoute.credentialDomainRewrite && decideCompactionOverflowShrink(shrinkOnOverflow, evidence).shrink
+      && Array.isArray(snapshot.input)) {
       const reported = failure.upstreamMessage ?? adapterError?.message ?? failure.classificationText;
       const candidate = shrinkCompactionInputForOverflow(snapshot.input, compactionOverflowShrinkRatio(reported));
       if (candidate.changed) shrink = candidate;

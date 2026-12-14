@@ -7,8 +7,10 @@
  * the same remedy in one step instead of failing the whole compaction:
  *
  * 1. Oversized tool outputs keep their head and tail under one shared per-output cap.
- * 2. If that is not enough, the oldest droppable items leave, oldest first. A tool call and its
- *    output leave together so the provider never sees an orphan.
+ * 2. If that is not enough, the oldest model rounds leave, oldest first. A round is one model
+ *    response (its reasoning, assistant text and tool calls) plus the outputs answering those
+ *    calls, so a call never loses its output and signed reasoning never loses the tool use it
+ *    precedes (Anthropic replay rejects a `tool_use` whose thinking block is gone).
  *
  * User, developer and system messages, earlier compaction items, the compaction trigger, Codex
  * external task input (a call-less `function_call_output` seed, see `task-input.ts`) and any item
@@ -187,6 +189,52 @@ function chooseOutputCap(lengths: number[], markers: number[], fixedChars: numbe
   return low;
 }
 
+/**
+ * Group droppable items into model rounds, oldest first. A model item (reasoning, assistant text,
+ * a tool call) joins the open round until that round has received a tool output; the next model
+ * item then starts a new response. A tool output joins the round of the call it answers, wherever
+ * that call is. Protected items close the open round. An output whose call is not in this history
+ * forms its own round. Linear in the history length.
+ */
+function droppableRounds(items: readonly unknown[]): number[][] {
+  const rounds: number[][] = [];
+  const roundOfCall = new Map<string, number[]>();
+  const unmatchedOutputs: Array<{ index: number; key: string | undefined }> = [];
+  let open: number[] | null = null;
+  let answered = false;
+  items.forEach((item, index) => {
+    if (!isRecord(item) || !isDroppable(item)) {
+      open = null;
+      return;
+    }
+    const key = pairingKey(item);
+    if (TOOL_OUTPUT_TYPES.has(String(item.type))) {
+      const owner = key !== undefined ? roundOfCall.get(key) : undefined;
+      if (!owner) unmatchedOutputs.push({ index, key });
+      else {
+        owner.push(index);
+        if (owner === open) answered = true;
+      }
+      return;
+    }
+    if (open === null || answered) {
+      open = [];
+      rounds.push(open);
+      answered = false;
+    }
+    open.push(index);
+    if (key !== undefined && TOOL_CALL_TYPES.has(String(item.type))) roundOfCall.set(key, open);
+  });
+  // An output that precedes its call still leaves with that call.
+  for (const { index, key } of unmatchedOutputs) {
+    const owner = key !== undefined ? roundOfCall.get(key) : undefined;
+    if (owner) owner.push(index);
+    else rounds.push([index]);
+  }
+  for (const round of rounds) round.sort((a, b) => a - b);
+  return rounds.sort((a, b) => a[0]! - b[0]!);
+}
+
 /** Shrink a compaction input to roughly `ratio` of its serialized size. Never mutates `input`. */
 export function shrinkCompactionInputForOverflow(input: readonly unknown[], ratio: number): CompactionOverflowShrink {
   const safeRatio = Number.isFinite(ratio) ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio)) : DEFAULT_SHRINK_RATIO;
@@ -214,26 +262,12 @@ export function shrinkCompactionInputForOverflow(input: readonly unknown[], rati
     });
   }
 
-  // 2. Drop the oldest droppable items until the input fits, keeping call/output pairs together.
-  // Partners are indexed once so a long tool history stays linear rather than rescanned per group.
-  const partners = new Map<string, number[]>();
-  items.forEach((item, index) => {
-    if (!isRecord(item) || !isDroppable(item)) return;
-    const key = pairingKey(item);
-    if (key === undefined) return;
-    const members = partners.get(key);
-    if (members) members.push(index);
-    else partners.set(key, [index]);
-  });
+  // 2. Drop the oldest model rounds until the input fits.
   let current = items.reduce<number>((sum, item) => sum + itemChars(item), 0);
   const removed = new Set<number>();
-  for (let index = 0; index < items.length && current > targetChars; index += 1) {
-    const item = items[index];
-    if (removed.has(index) || !isDroppable(item)) continue;
-    const key = isRecord(item) ? pairingKey(item) : undefined;
-    const group = key !== undefined ? partners.get(key) ?? [index] : [index];
-    for (const member of group) {
-      if (removed.has(member)) continue;
+  for (const round of droppableRounds(items)) {
+    if (current <= targetChars) break;
+    for (const member of round) {
       removed.add(member);
       current -= itemChars(items[member]);
     }
