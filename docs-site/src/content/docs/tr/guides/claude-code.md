@@ -760,7 +760,7 @@ dönüştürür:
 
 | Messages girdisi | Responses çıktısı |
 | --- | --- |
-| Üst düzey `system` | `instructions` (`\n\n` ile birleştirilmiş metin blokları). Codex girişiyle GPT-6.2 Sol ve Astra için önbelleğe alınabilmesi amacıyla ilk `developer` mesajı olarak gönderilir |
+| Üst düzey `system` | `instructions` (`\n\n` ile birleştirilmiş metin blokları). Codex girişiyle GPT-6.2 Sol/Astra ve GPT-6.3 Astra için önbelleğe alınabilmesi amacıyla ilk `developer` mesajı olarak gönderilir |
 | `messages[].role: "system"` | Özgün konumlarında `developer` mesajlarına çevrilir |
 | Kullanıcı metni / görsel | `input_text` / `input_image` (base64 → veri URL'si) |
 | Asistan metni | `output_text` |

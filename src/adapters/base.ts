@@ -164,6 +164,8 @@ export interface AdapterRequest {
     hostedToolSubstitutions?: ReadonlyArray<{ name: string; namespace?: string; callType: string }>;
     /** Exact final wire model, captured before serialization for model-scoped transport gates. */
     outboundModelId?: string;
+    /** Exact top-level `previous_response_id` emitted on the wire, captured before serialization. */
+    outboundPreviousResponseId?: string;
     /** Blue was explicit in the serialized request. This does not attest the upstream outcome. */
     outboundDaybreakBlue?: true;
     /** Final upstream wire names of custom tools lowered to functions while building this request. */
@@ -196,7 +198,7 @@ export interface AdapterRequest {
         }
       | {
           effectiveEffort: string;
-          wireField: "reasoning_effort" | "reasoning.effort" | "thinking.type";
+          wireField: "reasoning_effort" | "reasoning.effort" | "thinking.type" | "configuration_update";
           wireValue: string;
         };
     /**

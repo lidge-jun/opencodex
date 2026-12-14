@@ -65,13 +65,10 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   exact rejection and fresh grant before each later send; otherwise ordinary eligible-account
   failover applies.
 
-- The account-gated set is `gpt-daybreak-blue-latest` and `gpt-6-astra-minor`. Neither has a
-  shipped catalog row, so roster absence is the only evidence available for either. Astra Minor
-  borrows `gpt-6-astra` capability metadata for catalog rows only; it has no wire normalization, so
-  a request goes upstream as `gpt-6-astra-minor`.
+- The account-gated set is `gpt-daybreak-blue-latest` and `gpt-6-astra-minor`. Neither has a shipped catalog row, so roster absence is the only evidence available for either. Astra Minor borrows `gpt-6-astra` capability metadata for catalog rows only; it has no wire normalization, so a request goes upstream as `gpt-6-astra-minor`. `cachedAvailableAccountGatedNativeModels` ignores a cached grant when the stored credential identity differs. An unreadable credential leaves that grant in place, because the read cannot separate a deleted account from a transient miss. Coverage: `tests/codex-integration/codex-entitlement-identity-read-fence.test.ts`.
 
 - The flagship roster that lists unconditionally is `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`,
-  `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol` and `gpt-6.2-astra` (Sol and Luna added 2026-09-23 from a
+  `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra` (Sol and Luna added 2026-09-23 from a
   live roster probe; https://openai.com/index/introducing-gpt-6-sol-and-luna/; 6.1 Sol added
   2026-09-30 and 6.1 Terra on 2026-10-27 from openai/codex models.json). None is gated, and all are native-main
   drain sentinels. Roster-absence ordering stays scoped to the first four (`ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS`); every registered ungated native also learns exact upstream unsupported-model refusals, including configured and discovered models.
@@ -125,17 +122,14 @@ Native Spark membership and its model-specific request/tool exceptions are remov
 > Decision record: [ADR-0088](../decisions/ADR-0088-model-and-wire-identity.md)
 - The two GPT-5.6 surfaces advertise different windows on purpose. API rows use 1,050,000
   context with 922,000 max input. Codex-login rows default to the live catalog 272,000
-  (auto-compact 244,800) and only rise to 922,000 / 829,800 when the user turns the 1M
-  switch on.
+  (auto-compact 244,800) and rise to ChatGPT's 872,000 / 784,800 ceiling when the user turns
+  the long-context switch on (aligned with GPT-6.x and live `/backend-api/codex/models`).
 
-  The ceiling is the same on both — probing a real Codex-login account accepted 921,508 input
-  tokens and refused 922,013 with `context_length_exceeded` on Sol, Terra and Luna alike,
-  matching the 922,000 the API surface already declared. A Codex-login `context_window` is a
-  spending budget, not a label: Codex fills `context_window * effective_context_window_percent`
-  (95% by default, codex-rs `turn_context.rs`). Advertising 1,050,000 there spent 997,500 and
-  blew past the ceiling. The 922,000 opt-in yields a 875,900-token budget and keeps ~46k of
-  headroom. Evidence: `devlog/_fin/260817_native_gpt56_1m_context/001_measurement_evidence.md`
-  and `014_final_922k_with_margin.md`.
+  A Codex-login `context_window` is a spending budget, not a label: Codex fills
+  `context_window * effective_context_window_percent` (95% by default, codex-rs
+  `turn_context.rs`). Advertising 1,050,000 there spent 997,500 and blew past the ceiling. The
+  872,000 opt-in yields an 828,400-token budget, staying well inside the measured backend limit
+  (921,508 accepted / 922,013 refused, `devlog/_fin/260817_native_gpt56_1m_context/`).
 - `*-pro` selected ids rewrite to the base wire id with `reasoning.mode: "pro"`; request logs,
   usage, model visibility, subagent state, and injection state retain the selected virtual id.
 - Compact preserves provider/selected identity but sends the base model without a reasoning object.
@@ -296,6 +290,8 @@ grant rejection and applicable reauth quarantine, then throws the caller's abort
 Snapshot and identity checks still refuse to overwrite an external auth writer, including when the caller also cancelled.
 If publication is refused after an exchange, the active request alone receives the new access token, or throws its abort reason if the caller cancelled. The other writer's auth.json stays intact, the exchanged grant is not stored, and the old grant keeps its rejection status (#2999).
 Same-identity device reauth obtains a new login grant and keeps its pre-publication fence.
+
+`observedMainAccountPlan` returns the cached process plan and does not itself read the login file. `getMainAccountPlan()` can fill that cache from the login file. Replacing the login for the same account leaves the earlier plan in place; a different-account transition clears it. Caller-owned use is the [hard-lock refusal read](../codex-account-controls.md#hard-lock-refusal-read).
 
 ## Pool login policy and cancellation
 
@@ -485,7 +481,7 @@ wedged on an account that cannot serve it, which is why the refusal remains requ
 often that refusal fires and can never replace it.
 
 Upstream API-key usage follows the [physical-attempt account attribution contract](../dashboard-and-usage.md#upstream-key-account-attribution), independently of subscription quota observations.
-`src/codex/auth-api/login-flow.ts` distinguishes HTTP 429 from an attempted warmup as `codex_warmup_rate_limited` and preserves that code in OAuth status. Failed attempted warmup does not persist replacement credentials; quota-confirmed deferred registration and HTTP 401/403 handling remain separate. `src/codex/warmup.ts` retains a known 429 when bounded error-body draining times out. Before warmup or persistence, `src/codex/auth-api/login-collision.ts` acquires native-main admission and a shared claim for a bounded pinned-path read, refusing with a retry-login message while fenced or unreadable; `src/codex/auth-collision.ts` compares supplied or observed identity without physical reads and rejects native-main and pool duplicates sharing ChatGPT account ID, personal/workspace plan bucket, and email (or missing email), excluding the reauthenticated row. Distinct members, workspace IDs, and plan buckets remain independent. Login uses the access-token plan when WHAM fails or omits its plan; usable WHAM plans take precedence. Display-name fallback happens only after identity checks. `tests/helpers/codex-main-collision.ts`, registered by `tests/codex-integration/codex-auth-api.test.ts`, covers these admission paths. `src/codex/collision-identity.ts` also excludes existing native-main clones from automatic, pinned and exact stored-account selection without deleting config rows or credentials. Its comparison reads an identity snapshot published by owned lifecycle observations in `src/codex/account-lifecycle.ts`; passive DTO and caller-owned routing do not open native credentials. The snapshot follows same-ID member/plan changes and is scoped to the home and main identity generation. External relogins take effect at the next owned observation; confirmed API-key-only login clears prior ChatGPT collision evidence, while malformed reads retain it. Stored alias-as-email values fall back to token identity. The account DTO reports `selectionExcludedReason: "duplicate_main"` and `selectionExcludedAction`; `tests/codex-integration/codex-stored-main-duplicate.test.ts` covers existing rows, relogin, distinct members/buckets and read fences. A manual Pool pin remains a preference, not an exact binding. A validated caller-owned main credential may serve pool exhaustion or quota cooldown; an exact binding refuses instead, and observed-main pause remains effective. Successful fallback emits a constant reason-only diagnostic without credential or account identifiers. `tests/codex-integration/codex-pool-caller-fallback-policy.test.ts` covers this distinction.
+`src/codex/auth-api/login-flow.ts` distinguishes HTTP 429 from an attempted warmup as `codex_warmup_rate_limited` and preserves that code in OAuth status. Failed attempted warmup does not persist replacement credentials; quota-confirmed deferred registration and HTTP 401/403 handling remain separate. `src/codex/warmup.ts` retains a known 429 when bounded error-body draining times out. Before warmup or persistence, `src/codex/auth-api/login-collision.ts` acquires native-main admission and a shared claim for a bounded pinned-path read, refusing with a retry-login message while fenced or unreadable; `src/codex/auth-collision.ts` compares supplied or observed identity without physical reads and rejects native-main and pool duplicates sharing ChatGPT account ID, personal/workspace plan bucket, and email (or missing email), excluding the reauthenticated row. Distinct members, workspace IDs, and plan buckets remain independent. Login uses the access-token plan when WHAM fails or omits its plan; usable WHAM plans take precedence. A Team usage response that reports credits without an amount fills that amount from the workspace balance before the quota is stored. The fill uses the WHAM plan, or the access-token plan when WHAM omits it (strictly for the balance lookup without copying a fallback plan into parsed usage). A failed or unusable balance read leaves the WHAM observation and does not fail the login. Coverage: `tests/codex-integration/codex-login-team-balance.test.ts`. Display-name fallback happens only after identity checks. `tests/helpers/codex-main-collision.ts`, registered by `tests/codex-integration/codex-auth-api.test.ts`, covers these admission paths. `src/codex/collision-identity.ts` also excludes existing native-main clones from automatic, pinned and exact stored-account selection without deleting config rows or credentials. Its comparison reads an identity snapshot published by owned lifecycle observations in `src/codex/account-lifecycle.ts`; passive DTO and caller-owned routing do not open native credentials. The snapshot follows same-ID member/plan changes and is scoped to the home and main identity generation. External relogins take effect at the next owned observation; confirmed API-key-only login clears prior ChatGPT collision evidence, while malformed reads retain it. Stored alias-as-email values fall back to token identity. The account DTO reports `selectionExcludedReason: "duplicate_main"` and `selectionExcludedAction`; `tests/codex-integration/codex-stored-main-duplicate.test.ts` covers existing rows, relogin, distinct members/buckets and read fences. A manual Pool pin remains a preference, not an exact binding. A validated caller-owned main credential may serve pool exhaustion or quota cooldown; an exact binding refuses instead, and observed-main pause remains effective. Successful fallback emits a constant reason-only diagnostic without credential or account identifiers. `tests/codex-integration/codex-pool-caller-fallback-policy.test.ts` covers this distinction.
 
 ## Per-account auto-switch thresholds
 
@@ -555,6 +551,7 @@ the live preference when persistence fails; GET never saves. Coverage is in
 The main-account admission policy defaults to 98% for both short and long windows;
 `codexMainAccountHardLockThresholds` permits ordered integer thresholds from 80 through 100.
 Each window blocks independently. Its own passed known reset releases it and requests a fresh usage read; a missing reset keeps a measured block until fresh evidence. Use-remaining and authorized spendable credits bypass the lock. `src/codex/main-account-hard-lock-override.ts` keeps per-window unlocks in process memory; they end at the window reset, main identity change, changed reset, restart, or at most one window length when the reset is unknown.
+Only resets whose normalized milliseconds fit JavaScript Date's supported range become hard-lock deadlines. An out-of-range reset remains unknown without removing the blocking percentage. Refusal messages display malformed deadlines as unknown.
 
 A hard-lock refusal reaches every Responses client as HTTP 429 with `error.type`/`error.code`
 `usage_limit_reached` (#7046), on HTTP through `cooldownErrorResponse` and on the WebSocket

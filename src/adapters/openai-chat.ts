@@ -1,4 +1,6 @@
 import { applyChatDestinationPolicy } from "./openai-chat/destination-policy";
+import { stripOpenAIReasoningSampling } from "./openai-chat/reasoning-sampling";
+import { chatToolCallGoogleMetadata } from "./openai-chat/google-thought-signature";
 import { withRequiredChatToolResult } from "./openai-chat/required-tool-result";
 import { prepareOpenAIChatImages } from "./openai-chat-images";
 import { registryEntryForProviderDestination } from "../providers/registry";
@@ -145,15 +147,9 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
             : toolChoice;
         }
         if (maxTokens !== undefined) body.max_tokens = maxTokens;
-        if (parsed.options.temperature !== undefined && !modelInList(provider.noTemperatureModels, parsed.modelId)) {
-          body.temperature = parsed.options.temperature;
-        }
-        if (parsed.options.topP !== undefined && !modelInList(provider.noTopPModels, parsed.modelId)) {
-          body.top_p = parsed.options.topP;
-        }
-        if (parsed.options.stopSequences !== undefined && !modelInList(provider.noStopModels, parsed.modelId)) {
-          body.stop = parsed.options.stopSequences;
-        }
+        if (parsed.options.temperature !== undefined && !modelInList(provider.noTemperatureModels, parsed.modelId)) body.temperature = parsed.options.temperature;
+        if (parsed.options.topP !== undefined && !modelInList(provider.noTopPModels, parsed.modelId)) body.top_p = parsed.options.topP;
+        if (parsed.options.stopSequences !== undefined && !modelInList(provider.noStopModels, parsed.modelId)) body.stop = parsed.options.stopSequences;
         const reasoningDisabled = modelInList(provider.noReasoningModels, parsed.modelId);
         const requestedEffort = protectGlmSummaryBudget(body, provider.baseUrl, parsed.options.reasoning)
           ? "low" : parsed.options.reasoning;
@@ -199,6 +195,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
             };
           }
         }
+        stripOpenAIReasoningSampling(body, provider, parsed.modelId, body.reasoning_effort);
         if (parsed.options.presencePenalty !== undefined && !modelInList(provider.noPenaltyModels, parsed.modelId)) {
           body.presence_penalty = parsed.options.presencePenalty;
         }
@@ -333,7 +330,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         for (const call of calls) {
           if (call.emittedEarly) continue;
           if (!call.id) call.id = `call_${++toolCallSeq}`;
-          yield { type: "tool_call_start", id: call.id, name: toolNames.restore(call.name) };
+          yield { type: "tool_call_start", id: call.id, name: toolNames.restore(call.name), ...(call.providerMetadata ? { providerMetadata: call.providerMetadata } : {}) };
           if (call.args.length > 0) yield { type: "tool_call_delta", arguments: call.args };
           yield { type: "tool_call_end" };
         }
@@ -548,6 +545,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
               if (idDelta && !call.id) call.id = idDelta;
               if (typeof rawName === "string" && rawName && !call.name) call.name = rawName;
               if (typeof rawArguments === "string") call.sawArgumentsString = true;
+              if (!call.providerMetadata) { const meta = chatToolCallGoogleMetadata(rawToolCall, provider.baseUrl); if (meta) { budget.chargeRetained(budgetEncoder.encode(meta.google.thoughtSignature).byteLength, { kind: "tool_args", callId: call.key }); call.providerMetadata = meta; } }
               // Tool-call deltas are BUFFERED until a terminal signal, so this adapter can
               // consume upstream frames for a long time while yielding nothing. The Responses
               // bridge reads adapter activity, not socket activity, so a model that streams a
@@ -799,7 +797,8 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
             }
             const delta: Extract<AdapterEvent, { type: "tool_call_delta" }> = { type: "tool_call_delta", arguments: args };
             structuredCalls.push({ wireName: name, restoredName: toolNames.restore(name), argumentsText: args, freeformTool: freeformTools.get(name), delta });
-            events.push({ type: "tool_call_start", id, name: toolNames.restore(name) }, delta, { type: "tool_call_end" });
+            const meta = chatToolCallGoogleMetadata(rawToolCall, provider.baseUrl);
+            events.push({ type: "tool_call_start", id, name: toolNames.restore(name), ...(meta ? { providerMetadata: meta } : {}) }, delta, { type: "tool_call_end" });
           }
         }
         const references = reconcileStructuredToolCalls(structuredCalls, answerText, /(?:^|[/-])mimo-v2(?:\.|$)/i.test(lastRequestedModelId ?? ""));

@@ -45,7 +45,7 @@ interface ExchangeOptions {
    */
   onPhysicalDispatch?: (frameText: string) => void;
   recoverPhysicalSend?: (send: () => Promise<void>) => Promise<boolean>;
-  onContinuationDispatch?: (frame: { body: Record<string, unknown>; text: string }) => void;
+  onContinuationDispatch?: (frame: { body: Record<string, unknown>; text: string; explicitReasoningOverride?: boolean }) => void;
   /** Bun version string the caller gated on; stamped onto the stage record. */
   bunVersion?: string;
   /**
@@ -611,10 +611,21 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               admission.assert();
               beforeDispatch?.(new Headers(headers));
               if (frame.type === "response.create") {
+                const baseEffort = record(continuationBase?.reasoning) ? continuationBase.reasoning.effort : undefined;
+                const frameEffort = record(frame.reasoning) ? frame.reasoning.effort : undefined;
+                // Only a steering continuation that genuinely changed `reasoning.effort` counts as
+                // an explicit override; injection pins `reasoning` and Codex repeats baseline `reasoning`.
+                const explicitReasoningOverride = nativeControl.kind === "steering"
+                  && Object.hasOwn(frame, "reasoning")
+                  && frameEffort !== baseEffort;
                 // The exact serialized successor and its body, so admission can price the
                 // reconstructed input and the successor's own output ceiling — never the
                 // opening request's stale estimate.
-                options.onContinuationDispatch?.({ body: prepared.outgoing, text: prepared.text });
+                options.onContinuationDispatch?.({
+                  body: prepared.outgoing,
+                  text: prepared.text,
+                  explicitReasoningOverride,
+                });
                 continuationBase = prepared.outgoing;
               }
               try { ws.send(prepared.text); } catch {

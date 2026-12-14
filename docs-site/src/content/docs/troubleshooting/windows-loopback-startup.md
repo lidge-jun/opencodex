@@ -31,7 +31,8 @@ still refuses startup. A port listed in `[experimental] ignoredPorts` in
 `.wslconfig` can be bound in WSL while Windows uses it, so the check is skipped
 and startup still refuses when the OpenCodex port is listed there, when your
 own `.wslconfig` cannot be read or decoded from WSL, or when the check does
-not finish in time.
+not finish in time. Mirrored WSL also exempts TCP port 53 (DNS) by default.
+On that port a timeout leaves ownership unknown even with an empty configuration.
 
 A connected client can start on a different explicit `--port` when its own
 `OPENCODEX_HOME` has no PID or runtime record and OpenCodex verifies that the

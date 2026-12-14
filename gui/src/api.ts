@@ -53,6 +53,62 @@ export function denyUsageSession(generation: number): void {
 /** A successful management mutation may change the source-facet inventory. */
 export const USAGE_SOURCE_INVENTORY_CHANGED = "opencodex:usage-source-inventory-changed";
 
+const PROVIDER_ACCOUNT_AUTH_401_PATHS = new Set([
+  "/api/anthropic/reset-grants",
+  "/api/anthropic/reset-grants/consume",
+  "/api/grok/reset-coupons",
+  "/api/grok/reset-coupons/consume",
+]);
+
+function isProviderAccountAuth401Path(path: string | null): boolean {
+  return path !== null && PROVIDER_ACCOUNT_AUTH_401_PATHS.has(path);
+}
+
+/**
+ * Reset-grant and reset-coupon routes answer 401 `{ error: { code: "auth_failed" } }`
+ * when an upstream provider OAuth account is paused, stale, or rejected upstream —
+ * whereas management auth failures carry string errors. Treating that provider-account
+ * refusal as a management 401 wipes the dashboard session and loops the login prompt.
+ */
+async function isProviderAccountAuth401(
+  path: string | null,
+  response: Response,
+  signal?: AbortSignal | null,
+): Promise<boolean> {
+  if (response.status !== 401 || !isProviderAccountAuth401Path(path) || signal?.aborted) return false;
+  let cloned: Response;
+  try {
+    cloned = response.clone();
+  } catch {
+    return false;
+  }
+  let onAbort: (() => void) | null = null;
+  try {
+    const jsonPromise = cloned.json().catch(() => null);
+    const body = await (signal
+      ? new Promise<unknown>((resolve) => {
+          if (signal.aborted) {
+            resolve(null);
+            return;
+          }
+          onAbort = () => {
+            try { void cloned.body?.cancel?.().catch(() => {}); } catch { /* ignore */ }
+            resolve(null);
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+          void jsonPromise.then(resolve, () => resolve(null));
+        })
+      : jsonPromise) as { error?: unknown } | null;
+    const error = body?.error;
+    return typeof error === "object" && error !== null && !Array.isArray(error)
+      && (error as { code?: unknown }).code === "auth_failed";
+  } catch {
+    return false;
+  } finally {
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 function sourceInventoryMutation(path: string | null, method: string): boolean {
   if (!path) return false;
   if (path === "/api/keys") return ["POST", "PATCH", "DELETE"].includes(method);
@@ -748,11 +804,12 @@ export function installApiAuthFetch(): void {
     const usageGeneration = usageSession.generation;
     const token = state.session.token;
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    let path: string | null = null;
     let mutation = false;
     let usageRequest = false;
     try {
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
-      const path = relativeTargetPath(state.target, url);
+      path = relativeTargetPath(state.target, url);
       mutation = classified.plane === "shared" && sourceInventoryMutation(path, method);
       usageRequest = path === "/api/usage" || path === "/api/usage/devices" || path === "/api/usage/source-facets";
     } catch { /* A malformed URL cannot name an inventory mutation. */ }
@@ -771,10 +828,13 @@ export function installApiAuthFetch(): void {
     const callerSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
     const response = await originalFetch(firstInput, firstInit);
     if (callerSignal?.aborted && (response.status === 401 || response.status === 403)) return response;
-    const recoverUsage = usageRequest && !callerSignal?.aborted;
-    if (!classified.bootstrap && classified.plane === "shared" && state.generation === generation
-      && response.status === 401) denyUsageSession(usageGeneration);
     if (classified.bootstrap || response.status !== 401) return finish(response);
+    if (isProviderAccountAuth401Path(path)) {
+      if (await isProviderAccountAuth401(path, response, callerSignal)) return finish(response);
+      if (callerSignal?.aborted) return response;
+    }
+    const recoverUsage = usageRequest && !callerSignal?.aborted;
+    if (classified.plane === "shared" && state.generation === generation) denyUsageSession(usageGeneration);
     if (runtimes.get(classified.plane) !== state || state.logoutBarrier) return response;
     const refreshed = state.session.token;
     if (refreshed && (refreshed !== token || state.generation !== generation)) {
@@ -783,6 +843,12 @@ export function installApiAuthFetch(): void {
       const retry = await originalFetch(retryInput, retryInit);
       if (!isCurrentRevision(classified.plane, revision)) return finish(retry);
       if (retry.status !== 401) return finish(retry);
+      if (isProviderAccountAuth401Path(path)) {
+        if (callerSignal?.aborted) return retry;
+        if (await isProviderAccountAuth401(path, retry, callerSignal)) return finish(retry);
+        if (callerSignal?.aborted) return retry;
+        if (!isCurrentRevision(classified.plane, revision)) return finish(retry);
+      }
       clearSessionIfCurrent(classified.plane, refreshed);
     } else {
       if (state.generation !== generation && !state.resolutionInFlight) return response;
@@ -814,6 +880,11 @@ export function installApiAuthFetch(): void {
     const [retryInput, retryInit] = withAuth(classified.plane, input, init, next.token);
     const retry = await originalFetch(retryInput, retryInit);
     if (retry.status === 401 && isCurrentRevision(classified.plane, next)) {
+      if (isProviderAccountAuth401Path(path)) {
+        if (callerSignal?.aborted) return finish(retry);
+        if (await isProviderAccountAuth401(path, retry, callerSignal)) return finish(retry);
+        if (callerSignal?.aborted || !isCurrentRevision(classified.plane, next)) return finish(retry);
+      }
       clearSessionIfCurrent(classified.plane, next.token);
       if (!callerSignal?.aborted && !hasApiSession(classified.plane)) reportSessionEvent(classified.plane, SESSION_UNAVAILABLE_EVENT);
     }

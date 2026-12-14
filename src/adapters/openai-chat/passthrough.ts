@@ -1,4 +1,5 @@
 import { applyChatDestinationPolicy, mistralNativeChatEffort } from "./destination-policy";
+import { stripOpenAIReasoningSampling } from "./reasoning-sampling";
 import { protectGlmSummaryBudget } from "./summary-budget";
 import { openAIChatTransport, stripBracketedModelSuffix } from "./wire";
 import type { AdapterRequest } from "../base";
@@ -147,6 +148,7 @@ export function buildOpenAIChatPassthroughRequest(
 
   if (modelInList(provider.noTemperatureModels, modelId)) delete body.temperature;
   if (modelInList(provider.noTopPModels, modelId)) delete body.top_p;
+  stripOpenAIReasoningSampling(body, provider, modelId, body.reasoning_effort);
   if (modelInList(provider.noStopModels, modelId)) delete body.stop;
   if (modelInList(provider.noPenaltyModels, modelId)) {
     delete body.presence_penalty;
