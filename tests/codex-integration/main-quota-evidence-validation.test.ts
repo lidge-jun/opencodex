@@ -159,7 +159,7 @@ describe("main policy window replacement", () => {
   function retainedShort() {
     const old = Date.now() - 16 * 24 * 60 * 60_000;
     writeColdPolicy({ shortPercent: 100, shortWindowSeconds: 18_000,
-      shortObservedAt: old, shortResetAt: old / 1000 + 300, weeklyPercent: 35 });
+      shortObservedAt: old, shortResetAt: Math.floor(Date.now() / 1000) + 300, weeklyPercent: 35 });
     expect(getMainAccountHardLockStatus(cfg).state).toBe("blocked");
   }
 
@@ -350,7 +350,7 @@ describe("cold persisted policy percentage ranges", () => {
     test.each([0, 97.99, 98, 99, 100])(`${field}=%s survives disk hydration without clamping`, value => {
       const disk = writeColdPolicy({ [field]: value });
       expect(getMainPolicyQuota()).toEqual(disk);
-      expect(getMainAccountHardLockStatus(cfg).state).toBe(value < (field === "shortPercent" ? 90 : 98) ? "ready" : "blocked");
+      expect(getMainAccountHardLockStatus(cfg).state).toBe(value < 98 ? "ready" : "blocked");
     });
   }
 

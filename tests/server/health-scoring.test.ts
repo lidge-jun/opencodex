@@ -350,6 +350,27 @@ describe("health-aware scoring (RI-06)", () => {
     expect(evidence?.cooldownUntilMs).toBeUndefined();
   });
 
+  test("an account with both cooldown and soft-avoid is not double-counted against healthy peers", async () => {
+    const { clearCodexUpstreamHealth, getCodexAccountCooldownUntil, getCodexAccountSoftAvoidUntil, recordCodexUpstreamOutcome } = await import("../../src/codex/routing");
+    clearCodexUpstreamHealth();
+    const now = Date.now();
+    const cfg = config({
+      codexAccounts: [
+        { id: "pool-a", email: "pool-a@example.test", isMain: false },
+        { id: "pool-b", email: "pool-b@example.test", isMain: false },
+      ],
+    });
+    // pool-a accumulates both a live cooldown (429) and a live soft-avoid (503s),
+    // while pool-b stays completely healthy. The aggregate must remain usable.
+    recordCodexUpstreamOutcome(cfg, "pool-a", 429, { retryAfter: "3600", now });
+    recordCodexUpstreamOutcome(cfg, "pool-a", 503, { now: now + 1 });
+    recordCodexUpstreamOutcome(cfg, "pool-a", 503, { now: now + 2 });
+    recordCodexUpstreamOutcome(cfg, "pool-a", 503, { now: now + 3 });
+    expect(getCodexAccountCooldownUntil("pool-a", now + 4)).not.toBeNull();
+    expect(getCodexAccountSoftAvoidUntil("pool-a", now + 4)).not.toBeNull();
+    expect(codexPoolHealthEvidence(cfg, now + 4)).toBeUndefined();
+  });
+
   test("unknown health under allow blends neutrally instead of outranking measured health", () => {
     const cfg = config({
       routingProfiles: {

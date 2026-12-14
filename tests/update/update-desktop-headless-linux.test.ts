@@ -3,7 +3,7 @@ import { gzipSync } from "node:zlib";
 import { debApplier, readDebControl, type DebApplierDeps, type DebDesktopInstall } from "../../src/desktop-update/linux";
 import { detectDesktopInstall } from "../../src/desktop-update/install";
 import type { ApplyInput } from "../../src/desktop-update/apply";
-import { boundedTail, runTool } from "../../src/desktop-update/posix-system";
+import { boundedTail, linuxImageFromExeLink, linuxStartTimeFromStat, runTool } from "../../src/desktop-update/posix-system";
 
 const INSTALL: DebDesktopInstall = { platform: "linux", kind: "deb", ocx: "/usr/bin/ocx", desktopExe: "/usr/bin/opencodex-desktop", installedVersion: "2.100.17" };
 const SHA = "a".repeat(64);
@@ -137,8 +137,11 @@ describe("Debian package install", () => {
     expect(await harness({ after: "ii |2.100.17" }).applier.apply(input())).toMatchObject({ outcome: "installed-version-mismatch" });
   });
 
-  test("the runtime is reported, not restarted, on Linux", () => {
-    expect(harness().applier.runtimeHandoff).toBe("report");
+  // lidge, 2026-12-10: dpkg installed the package, then the run exited 2 telling the user to run
+  // 'ocx service restart' although a managed user service owned the port. The bound owner-aware
+  // restart (a service child exits for systemd, which relaunches the new /usr/bin/ocx) is the handoff.
+  test("the old runtime is handed to its owner for a restart on Linux", () => {
+    expect(harness().applier.runtimeHandoff).toBe("restart");
   });
 });
 
@@ -178,5 +181,22 @@ describe("bounded tool runs", () => {
     const slow = await runTool("/bin/sleep", ["2"], 200);
     expect(slow).toMatchObject({ code: null, timedOut: true });
     expect(Date.now() - started).toBeLessThan(1_500);
+  });
+});
+
+describe("Linux runtime identity from /proc", () => {
+  test("an executable dpkg replaced under a running process still names its installed path", () => {
+    expect(linuxImageFromExeLink("/usr/bin/ocx")).toBe("/usr/bin/ocx");
+    expect(linuxImageFromExeLink("/usr/bin/ocx (deleted)")).toBe("/usr/bin/ocx");
+    for (const link of ["", "ocx", "ocx (deleted)", " (deleted)", "/usr/bin/ocx\n"]) expect(linuxImageFromExeLink(link)).toBeNull();
+  });
+
+  test("the start time is field 22, read after the last parenthesis of the command name", () => {
+    const fields = (comm: string) => `4242 (${comm}) S 1 4242 4242 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 987654 1234 56`;
+    expect(linuxStartTimeFromStat(fields("ocx"))).toBe("987654");
+    expect(linuxStartTimeFromStat(fields("o) S 1 2 (x"))).toBe("987654");
+    for (const bad of ["", "4242 ocx S 1", "4242 (ocx) S 1 2", "4242 (ocx) S 1 4242 4242 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 -5 1"]) {
+      expect(linuxStartTimeFromStat(bad)).toBeNull();
+    }
   });
 });

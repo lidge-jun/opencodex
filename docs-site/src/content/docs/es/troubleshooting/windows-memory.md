@@ -45,7 +45,11 @@ corregidos:
   una advertencia con frecuencia limitada cuando la memoria observada supera 4 GiB.
   La memoria observada es el mayor valor entre RSS, `external` y `arrayBuffers`,
   sin sumarlos. En Windows, los contadores del conjunto de trabajo y RSS pueden mostrar
-  menos memoria de la que realmente está comprometida para retención externa.
+  menos memoria de la que realmente está comprometida para retención externa. Cuando no
+  hay turnos activos y la reserva libre del heap de JavaScriptCore (`heapCapacity - heapSize`
+  de `bun:jsc`) es de al menos 32 MiB, el supervisor también ejecuta un `Bun.gc(true)`
+  conservador en reposo como máximo una vez cada 60 segundos para evitar que la reserva
+  liberada quede retenida entre ráfagas; nunca se ejecuta durante un turno activo.
 - **`ocx doctor`**: la sección «Memoria / entorno de ejecución» muestra la versión de
   Bun del proceso del *servicio*, RSS, los contadores external/ArrayBuffers, el contexto
   del heap de JavaScript y la decisión del modo de transmisión. En entornos antiguos
@@ -53,7 +57,8 @@ corregidos:
   Compare la memoria observada con `responseState` y con muestras repetidas antes de
   atribuir una fuga a la aplicación.
 - **`GET /api/system/memory`**: ofrece los mismos datos mediante la API de gestión
-  autenticada para paneles o scripts. Junto a los contadores RSS/heap/external, devuelve
+  autenticada para paneles o scripts, incluido `watchdog.gcRuns` (el recuento acumulado
+  de recolecciones de basura en reposo de la instancia actual del supervisor). Junto a los contadores RSS/heap/external, devuelve
   un bloque escalar `responseState` para el almacén de continuaciones
   `previous_response_id` que el proxy mantiene en memoria. Incluye el número de
   entradas, el total y el máximo de bytes serializados y la antigüedad de la entrada

@@ -389,7 +389,9 @@ export function collectOAuthHealthEntries(
   return entries;
 }
 
-export type CodexMainAccountPolicyHealth = MainAccountHardLockStatus & { externalUsage?: MainAccountExternalUsageWarning };
+/** The aggregate policy projection; per-window detail stays on the settings and account-list surfaces. */
+export type CodexMainAccountPolicyHealth = Omit<MainAccountHardLockStatus, "windows" | "recheck">
+  & { externalUsage?: MainAccountExternalUsageWarning };
 
 type ProxyCodexAccountHealth = {
   mainAccountHardLock?: unknown;

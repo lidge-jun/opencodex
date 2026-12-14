@@ -59,3 +59,9 @@ export interface FillLockHolder {
 export declare function parseFillLock(text: string, mtimeMs: number): FillLockHolder | null;
 export declare function fillLockHolderKeeps(holder: FillLockHolder, nowMs: number, holderIo?: import("../lib/process-holder.mjs").ProcessHolderIo): boolean;
 export declare function fillLockRecord(token: string, holderIo?: import("../lib/process-holder.mjs").ProcessHolderIo): string;
+
+export type ChildBuildFetchOutcome =
+  | { readonly kind: "skipped"; readonly reason: "unsupported_platform" | "invalid_target" | "invalid_version" | "no_digests" | "invalid_digests" | "not_listed" | "busy" | ChildCacheClaimRefusal }
+  | { readonly kind: "filled"; readonly cached: readonly string[]; readonly fetched: readonly string[]; readonly failed: readonly string[] };
+/** One build of the running version, fetched and verified on demand (ocx link update of an ocx-child). */
+export declare function fetchChildBuildForTarget(options: ChildCacheFillOptions & { readonly file: string }): Promise<ChildBuildFetchOutcome>;

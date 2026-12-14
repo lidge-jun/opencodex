@@ -199,14 +199,38 @@ describe("runtime handoff after a POSIX install", () => {
     const stale = harness({ handoff: "report", installed: "2.100.18", runtime: [live(7, "2.100.17")] });
     expect(await runHeadlessDesktopUpdate({ check: false }, stale.deps)).toMatchObject({ outcome: "old-runtime-serving", exitCode: 2 });
     expect(stale.events.some(event => event.startsWith("restart"))).toBe(false);
-    // On POSIX an old runtime an earlier install left behind was never bound, so it is only reported.
-    const earlier = harness({ installed: "2.100.18", runtime: [live(7, "2.100.17")] });
-    const reported = await runHeadlessDesktopUpdate({ check: false }, earlier.deps);
-    expect(reported).toMatchObject({ outcome: "old-runtime-serving", exitCode: 2 });
-    expect(reported.message).toContain("quit and reopen OpenCodex Desktop");
-    expect(earlier.events.some(event => event.startsWith("restart"))).toBe(false);
     const none = harness({ handoff: "report", runtime: [null] });
     expect(await runHeadlessDesktopUpdate({ check: false }, none.deps)).toMatchObject({ outcome: "installed-stopped", exitCode: 0 });
+  });
+});
+
+// Fleet 2026-12-10: after the bundle was swapped, every later `ocx update --desktop` exited 2 while the old
+// runtime (re-parented to launchd) kept port 10100. Nothing newer is published then, so the earlier install's
+// runtime must be bound now and replaced through its owner, not reported forever.
+describe("an earlier install's old runtime on POSIX", () => {
+  test("is bound before the restart and replaced through its owner", async () => {
+    const h = harness({ installed: "2.100.18", runtime: [live(7, "2.100.17"), live(7, "2.100.17"), live(8, "2.100.18")] });
+    const result = await runHeadlessDesktopUpdate({ check: false }, h.deps);
+    expect(result).toMatchObject({ outcome: "runtime-replaced", exitCode: 0, targetVersion: "2.100.18", runtime: { pid: 8, version: "2.100.18" } });
+    expect(h.events).toEqual(["lease", "recover", "fetch latest.json 262144", "capture 7 true", "revalidate", "restart 7 2.100.18", "release"]);
+  });
+
+  test("--check only reports it and binds nothing", async () => {
+    const h = harness({ installed: "2.100.18", runtime: [live(7, "2.100.17")] });
+    expect(await runHeadlessDesktopUpdate({ check: true }, h.deps)).toMatchObject({ outcome: "old-runtime-serving", exitCode: 2 });
+    expect(h.events.some(event => event.startsWith("capture") || event.startsWith("restart"))).toBe(false);
+  });
+
+  test("an image that is not the installed ocx, or a runtime that cannot be bound, is never restarted", async () => {
+    const foreign = harness({ installed: "2.100.18", capture: { imageMatches: false, image: "/usr/local/bin/ocx" }, runtime: [live(7, "2.100.17")] });
+    expect(await runHeadlessDesktopUpdate({ check: false }, foreign.deps)).toMatchObject({ outcome: "old-runtime-serving", exitCode: 2, reason: "foreign-image" });
+    expect(foreign.events.some(event => event.startsWith("restart"))).toBe(false);
+    const unbound = harness({ installed: "2.100.18", capture: null, runtime: [live(7, "2.100.17")] });
+    expect(await runHeadlessDesktopUpdate({ check: false }, unbound.deps)).toMatchObject({ outcome: "old-runtime-serving", exitCode: 2, reason: "unattested" });
+    expect(unbound.events.some(event => event.startsWith("restart"))).toBe(false);
+    const changed = harness({ installed: "2.100.18", revalidate: false, runtime: [live(7, "2.100.17")] });
+    expect(await runHeadlessDesktopUpdate({ check: false }, changed.deps)).toMatchObject({ outcome: "old-runtime-serving", reason: "runtime-changed" });
+    expect(changed.events.some(event => event.startsWith("restart"))).toBe(false);
   });
 });
 

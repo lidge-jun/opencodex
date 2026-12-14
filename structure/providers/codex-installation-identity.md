@@ -20,7 +20,8 @@ unconfirmed access when the list is inconclusive; a confirmed omission establish
 for the checked account and at an adequate client version.
 
 `src/codex/auth-context.ts` and `src/codex/auth-context-provider.ts` carry the selected Pool identity
-in the runtime provider override. Only `kind: pool` rewrites existing installation headers and
+in the runtime provider override. Main-pool success and refusal evidence require a live captured dispatch. Automatic selection checks current exact model refusals before
+creating that credential context. Explicit selectors and manual pins retain their selection. Only `kind: pool` rewrites existing installation headers and
 client-metadata fields; `main` and `main-pool` preserve caller values. Absent surfaces remain absent
 and do not read identity storage. Provider overrides carry account credentials; derivation occurs
 only when a wire installation surface exists. Empty credential/routing headers remain omitted,
@@ -130,10 +131,10 @@ contracts are covered by `tests/responses/codex-installation-compact-empty.test.
 
 The Claude bridge carries its private pool identity through Codex selection; see [Claude affinity](../data-planes/inbound-compat.md#claude-affinity-at-final-go-dispatch).
 
-## Claude system prompt placement for GPT-6.2
+## Claude system prompt placement for GPT-6.2 and GPT-6.3
 
 The canonical Codex Responses adapter sends the translated Messages system prompt as the first
-`developer` item for GPT-6.2 Sol and Astra, so it participates in prefix caching. The projection
+`developer` item for GPT-6.2 Sol/Astra and GPT-6.3 Astra, so it participates in prefix caching. The projection
 uses the final outbound model and only changes the outbound copy. Cache keys and chronological
 system messages retain their original translation. Native Responses requests and compaction
 retain their existing prompt envelopes.

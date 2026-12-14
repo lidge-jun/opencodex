@@ -8,6 +8,8 @@ import {
   assertTrustedSystemExecutableForTests,
   buildWindowsElevatedArgumentList,
   formatWindowsSchtasksError,
+  isOrdinaryUnelevatedWindowsTokenForTests,
+  isOrdinaryUnelevatedWindowsUser,
   isWindowsAccessDenied,
   isWindowsAccessDeniedError,
   isWindowsSchtasksCreateAccessDenied,
@@ -36,6 +38,46 @@ function failedSchedulerCreate(args: string[], failure: unknown, freshRegistrati
 }
 
 describe("windows elevation helpers", () => {
+  test("requires a default token without elevation", () => {
+    const tokenIsOrdinary = (elevationType: number, elevated: number) =>
+      isOrdinaryUnelevatedWindowsTokenForTests((informationClass, value, returnedBytes) => {
+        expect([18, 20]).toContain(informationClass);
+        value[0] = informationClass === 18 ? elevationType : elevated;
+        returnedBytes[0] = 4;
+        return 1;
+      });
+
+    expect(tokenIsOrdinary(1, 0)).toBe(true);
+    expect(tokenIsOrdinary(1, 1)).toBe(false);
+    expect(tokenIsOrdinary(2, 1)).toBe(false);
+    expect(tokenIsOrdinary(3, 0)).toBe(false);
+    expect(tokenIsOrdinary(0, 0)).toBe(false);
+    expect(tokenIsOrdinary(1, 2)).toBe(false);
+  });
+
+  test("fails closed when either token query fails or returns malformed data", () => {
+    for (const failedClass of [18, 20]) {
+      const tokenIsOrdinary = (success: number, byteLength: number, writeValue = true) =>
+        isOrdinaryUnelevatedWindowsTokenForTests((informationClass, value, returnedBytes) => {
+          if (informationClass !== failedClass || writeValue) {
+            value[0] = informationClass === 18 ? 1 : 0;
+          }
+          returnedBytes[0] = informationClass === failedClass ? byteLength : 4;
+          return informationClass === failedClass ? success : 1;
+        });
+
+      expect(tokenIsOrdinary(0, 4)).toBe(false);
+      expect(tokenIsOrdinary(1, 0)).toBe(false);
+      expect(tokenIsOrdinary(1, 2)).toBe(false);
+      expect(tokenIsOrdinary(1, 8)).toBe(false);
+      expect(tokenIsOrdinary(1, 4, false)).toBe(false);
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("does not classify a non-Windows process as an ordinary Windows user", () => {
+    expect(isOrdinaryUnelevatedWindowsUser()).toBe(false);
+  });
+
   test("detects English and German access-denied text", () => {
     expect(isWindowsAccessDenied("FEHLER: Zugriff verweigert")).toBe(true);
     expect(isWindowsAccessDenied("ERROR: Access is denied.")).toBe(true);

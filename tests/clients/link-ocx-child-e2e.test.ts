@@ -129,7 +129,7 @@ describe.skipIf(process.platform === "win32")("end-to-end Home <-> compiled ocx-
     const childListenPort = await pickFreeLoopbackPort();
     const privateUtils = join(scratch, "private-utils");
     mkdirSync(privateUtils, { recursive: true });
-    for (const util of ["sh", "uname", "mktemp", "rm", "sleep", "kill", "wc", "cat", "printf", "awk", "curl"]) {
+    for (const util of ["sh", "uname", "mktemp", "rm", "sleep", "kill", "wc", "cat", "printf", "awk", "curl", "ls", "id", "dirname"]) {
       let resolved: string | null = null;
       for (const sysDir of ["/bin", "/usr/bin"]) {
         const p = join(sysDir, util);
@@ -515,7 +515,7 @@ describe.skipIf(process.platform === "win32")("end-to-end Home <-> compiled ocx-
     const childListenPort = await pickFreeLoopbackPort();
     const privateUtils = join(scratch, "bare-private-utils");
     mkdirSync(privateUtils, { recursive: true });
-    for (const util of ["sh", "uname", "mktemp", "mkdir", "chmod", "mv", "rmdir", "rm", "sleep", "kill", "wc", "cat", "printf", "awk", "curl"]) {
+    for (const util of ["sh", "uname", "mktemp", "mkdir", "chmod", "mv", "rmdir", "rm", "sleep", "kill", "wc", "cat", "printf", "awk", "curl", "ls", "id", "dirname"]) {
       let resolved: string | null = null;
       for (const sysDir of ["/bin", "/usr/bin"]) {
         const p = join(sysDir, util);

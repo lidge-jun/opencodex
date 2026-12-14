@@ -163,21 +163,36 @@ export async function settleRuntime(input: SettleInput, deps: RuntimeReplaceDeps
   const request = await deps.requestRestart({ ...live, pid }, input.targetVersion);
   if (!request.accepted && !request.uncertain) {
     const detail = request.error instanceof Error ? request.error.message : undefined;
+    // The owner fallbacks below (`ocx service restart`, `ocx stop`) act on this home's runtime by name, not
+    // by pid: right before one runs, the process refused above must still be the one serving.
+    const stillServing = async (): Promise<boolean> => {
+      if (bound) {
+        let same = false;
+        try { same = deps.revalidate?.(bound) === true; } catch { same = false; }
+        if (!same) return false;
+      }
+      const current = await deps.findLive();
+      return !!current && current.source === "runtime" && current.pid === pid && current.port === live.port;
+    };
     if (detail === "restart_supervised_service") {
       // The runtime's own image is this installation's, so its service runs the installed bytes;
       // `ocx service restart` is the owner path the refusal names.
+      if (!await stillServing()) return { kind: "stale", live, reason: "runtime-changed" };
       const restarted = await deps.restartService();
       if (!restarted.ok) return { kind: "stale", live, reason: "service-restart-failed", ...(restarted.detail ? { detail: restarted.detail } : {}) };
       return observe(input, deps, pid, live.port);
     }
     if (detail === "restart_supervised_desktop") {
       let app: string | null;
-      if (bound) app = bound.supervisor;
-      else { try { app = deps.desktopSupervisor(pid); } catch { app = null; } }
+      let current: string | null;
+      try { current = deps.desktopSupervisor(pid); } catch { current = null; }
+      // A bound runtime keeps the app bound with it, and that app must still be its supervisor now.
+      app = bound ? (bound.supervisor !== null && current === bound.supervisor ? bound.supervisor : null) : current;
       const sameInstallation = app !== null && (isPosix
         ? samePosixPath(posix.dirname(app), posix.dirname(input.installedExe))
         : sameWindowsPath(win32.dirname(app), win32.dirname(input.installedExe)));
       if (app && sameInstallation) {
+        if (!await stillServing()) return { kind: "stale", live, reason: "runtime-changed" };
         const drained = await deps.drainRuntime();
         if (!drained.ok) return { kind: "stale", live, reason: "drain-failed", ...(drained.detail ? { detail: drained.detail } : {}) };
         return observe(input, deps, pid, live.port);

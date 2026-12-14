@@ -13,7 +13,7 @@
 import { DESKTOP_ACQUIRE_LIMITS, DESKTOP_UPDATE_FEED_URL } from "./trust";
 import { DesktopAcquireError, type AcquireTimers } from "./acquire";
 import { compareToInstalled, DesktopUpdateRefusal, parseDesktopFeed, parseSha256Sidecar, SHA256_SIDECAR_MAX_BYTES, verifyDesktopPayload, verifySha256 } from "./release";
-import { settleRuntime, type RuntimeCapture, type RuntimeOutcome, type RuntimeReplaceDeps } from "./runtime";
+import { settleRuntime, type RuntimeCapture, type RuntimeOutcome, type RuntimeReplaceDeps, type SettleInput } from "./runtime";
 import { desktopUpdateCommand, installOcx, type HeadlessInstall, type WindowsDesktopInstall } from "./install";
 import { msiApplier, type MsiApplierDeps } from "./msi-apply";
 import type { Capability, InstallerView, PayloadApplier, PendingRecovery, RecoveryResult } from "./apply";
@@ -226,9 +226,7 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean; expect
     // Only this home's attested runtime, older than this installation, is one an install left behind.
     const stale = live?.source === "runtime" && live.version !== undefined
       && computeVersionSkew(installed, live.version).relation === "cli-newer";
-    // On POSIX a path names whatever bytes an earlier install put there, so a runtime this run did
-    // not bind before replacing files is reported with its owner's command, never restarted.
-    if (check || !stale || applier.runtimeHandoff === "report" || pathStyle === "posix") {
+    if (check || !stale || applier.runtimeHandoff === "report") {
       return finish({
         outcome: stale ? "old-runtime-serving" : "up-to-date",
         exitCode: stale ? HEADLESS_EXIT.runtimeStale : HEADLESS_EXIT.ok,
@@ -239,7 +237,18 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean; expect
       });
     }
     deps.log(`OpenCodex Desktop ${installed} is installed, but the running proxy serves ${live!.version}; replacing it.`);
-    const settled = await settleRuntime({ installedExe: ocx, targetVersion: installed, deadlineAt: runtimeDeadline(), wasRunning: true, expectedPort: live!.port, pathStyle }, deps.runtime);
+    // On POSIX a path names whatever bytes an install put there, so the runtime an earlier install left
+    // behind is bound now (its image, start time and runtime record) and acted on only through that binding.
+    // Without it every later run exited 2 while the old runtime kept the port (fleet, 2026-12-10).
+    let binding: Pick<SettleInput, "preverified" | "requirePreverified"> = {};
+    if (pathStyle === "posix") {
+      let capture: RuntimeCapture | null = null;
+      if (live!.pid !== null && deps.runtime.capture) {
+        try { capture = await deps.runtime.capture({ ...live!, pid: live!.pid }, ocx); } catch { capture = null; }
+      }
+      binding = { preverified: capture, requirePreverified: true };
+    }
+    const settled = await settleRuntime({ installedExe: ocx, targetVersion: installed, deadlineAt: runtimeDeadline(), wasRunning: true, expectedPort: live!.port, pathStyle, ...binding }, deps.runtime);
     return fromRuntime(settled, installed, null, null, "runtime-replaced");
   }
 

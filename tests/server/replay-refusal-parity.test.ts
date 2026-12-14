@@ -724,11 +724,13 @@ function comboReplayConfig(): OcxConfig {
   } as unknown as OcxConfig;
 }
 
-test.each([
+// Six sequential bodies each wait 2.5s in the delayed case, in addition to
+// starting and stopping the proxy. Keep the default limit for immediate replies.
+for (const { reason, nativeMessages } of [
   { reason: "response limit", nativeMessages: true }, { reason: "caller abort", nativeMessages: true },
   { reason: "response limit", nativeMessages: false }, { reason: "caller abort", nativeMessages: false },
   { reason: "delayed response limit", nativeMessages: true }, { reason: "delayed response limit", nativeMessages: false },
-])("a serialized relay $reason keeps one SDK attempt and no combo hop (native Messages $nativeMessages)", async ({ reason, nativeMessages }) => {
+]) test(`a serialized relay ${reason} keeps one SDK attempt and no combo hop (native Messages ${nativeMessages})`, async () => {
   const config = { ...parityConfig(), combos: comboReplayConfig().combos, protocols: { rollout: { managedMessagesNative: nativeMessages } } };
   Object.assign(config.providers, comboReplayConfig().providers);
   config.providers.messages = { ...config.providers.native, adapter: "anthropic" };
@@ -820,7 +822,7 @@ test.each([
     await delayedWire?.stop();
     for (const timer of delayedTimers) clearTimeout(timer);
   }
-});
+}, reason === "delayed response limit" ? 60_000 : undefined);
 
 test.each([undefined, "upstream_no_response", "upstream_closed_before_response"])("header-only no-retry keeps native Messages overflow normalization (%s)", async code => {
   const config = { ...parityConfig(), protocols: { rollout: { managedMessagesNative: true } } };

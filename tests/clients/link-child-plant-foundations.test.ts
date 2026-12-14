@@ -198,6 +198,7 @@ describe("remote-plant POSIX & Windows command contracts", () => {
       .replaceAll("/usr/local/bin", empty);
   }
 
+const FAKE_BUILD_PRELUDE = "if [ \"$1\" = install-plant ]; then mv \"$0\" \"$HOME/.cache/opencodex/bin/ocx-child\"; echo '{}'; exit 0; fi\nif [ \"$1 $2\" = \"detach --purge\" ]; then rm -f \"$0\"; echo '{\"purged\":true}'; exit 0; fi\n";
   test("POSIX inspect, stdin plant, and purge scripts operate end-to-end and refuse symlinked .cache", async () => {
     if (process.platform === "win32") return;
     const fakeHome = join(scratch, "remote-home");
@@ -211,7 +212,7 @@ describe("remote-plant POSIX & Windows command contracts", () => {
     const parsedMissing = parseRemoteRuntimeInspection("posix", inspectMissing.stdout.toString("utf8"));
     expect(parsedMissing?.runtimeKind).toBe("missing");
 
-    const scriptPayload = Buffer.from("#!/bin/sh\necho \"opencodex 2.98.0\"\n", "utf8");
+    const scriptPayload = Buffer.from("#!/bin/sh\n" + FAKE_BUILD_PRELUDE + "echo \"opencodex 2.98.0\"\n", "utf8");
     const scriptSha = createHash("sha256").update(scriptPayload).digest("hex");
     const plantArgv = remotePlantChildArgv("posix", scriptPayload.byteLength, scriptSha);
     const planted = Bun.spawnSync([plantArgv[0]!, ...plantArgv.slice(1)], { env, stdin: scriptPayload });
@@ -230,7 +231,7 @@ describe("remote-plant POSIX & Windows command contracts", () => {
     expect(existsSync(plantedPath)).toBe(false);
 
     // Preserves planted binary and returns nonzero when detach --purge fails (e.g. exit 4 conflict)
-    const failingScript = Buffer.from("#!/bin/sh\nif [ \"$1\" = \"detach\" ]; then exit 4; fi\necho \"opencodex 2.98.0\"\n", "utf8");
+    const failingScript = Buffer.from("#!/bin/sh\nif [ \"$1\" = \"detach\" ]; then exit 4; fi\n" + FAKE_BUILD_PRELUDE + "echo \"opencodex 2.98.0\"\n", "utf8");
     const failingSha = createHash("sha256").update(failingScript).digest("hex");
     const failPlantArgv = remotePlantChildArgv("posix", failingScript.byteLength, failingSha);
     expect(Bun.spawnSync([failPlantArgv[0]!, ...failPlantArgv.slice(1)], { env, stdin: failingScript }).exitCode).toBe(0);
@@ -262,7 +263,7 @@ describe("remote-plant POSIX & Windows command contracts", () => {
     }
     return dir;
   }
-  const PLANT_BASE_TOOLS = ["uname", "mkdir", "chmod", "cat", "wc", "awk", "rm", "mv"] as const;
+  const PLANT_BASE_TOOLS = ["uname", "mkdir", "chmod", "cat", "wc", "awk", "rm", "mv", "ls", "id", "dirname"] as const;
 
   test("POSIX plant refuses to install or execute a binary when no SHA-256 tool can verify it", () => {
     if (process.platform === "win32") return;
@@ -313,7 +314,7 @@ describe("remote-plant POSIX & Windows command contracts", () => {
     };
     const observed: unknown[] = [], expected: unknown[] = [];
     for (const explicitHomes of [false, true]) {
-      expect(runPurge("unrunnable", null, explicitHomes)).toEqual({ code: 0, kept: false, stderr: "" });
+      expect(runPurge("unrunnable", null, explicitHomes)).toMatchObject({ code: 0, kept: true });
       for (const record of RECOVERY_RECORDS) {
         for (const binary of ["unrunnable", "absent"] as const) {
           const res = runPurge(binary, record, explicitHomes);
@@ -337,7 +338,7 @@ describe("remote-plant POSIX & Windows command contracts", () => {
 
   test("POSIX plant verifies the digest with openssl when sha256sum and shasum are absent", () => {
     if (process.platform === "win32" || !["/usr/bin/openssl", "/bin/openssl"].some(p => existsSync(p))) return;
-    const payload = Buffer.from("#!/bin/sh\necho \"opencodex 2.98.0\"\n", "utf8");
+    const payload = Buffer.from("#!/bin/sh\n" + FAKE_BUILD_PRELUDE + "echo \"opencodex 2.98.0\"\n", "utf8");
     const sha = createHash("sha256").update(payload).digest("hex");
     const bin = restrictedBin(join(scratch, "openssl-bin"), [...PLANT_BASE_TOOLS, "openssl"]);
     const goodHome = join(scratch, "openssl-home");

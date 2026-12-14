@@ -16,7 +16,7 @@ export {
 } from "./api-key-cooldowns";
 import { affinitySelectionIsCurrent, commitProviderApiKeySelection, providerApiKeySelectionIsCurrent } from "./api-key-selection";
 import { currentCacheAffinityIdentity } from "./cache-affinity-identity";
-import { providerRequestPacingStatus, REQUEST_PACING_MAX_QUEUE_AGE_MS, RequestPacingQueueOverloadError } from "./request-pacing";
+import { carryProviderResponseProvenance, providerRequestPacingStatus, REQUEST_PACING_MAX_QUEUE_AGE_MS, RequestPacingQueueOverloadError } from "./request-pacing";
 import { isCanonicalOpenAiForwardProvider } from "./openai-tiers-destination";
 import { isCanonicalMistralChat } from "./mistral-transport";
 import type { ProviderApiKeySelection } from "../types/provider";
@@ -35,6 +35,7 @@ import { ProviderApiKeyPausedError } from "./api-key-pause-state";
 import { cachedApiKeyQuota } from "./quota-key-accounts";
 import { isDisplayOnlyQuota } from "./quota-types";
 import { turnReplayRefusal } from "../lib/turn-replay-gate";
+import { CONCURRENT_LIMIT_COOLDOWN_MS, isConcurrentRequestLimit } from "../routing/concurrent-limit";
 
 // ---- cooldown state (api-key-cooldowns.ts; a running server persists it until expiry) ----
 
@@ -82,11 +83,11 @@ interface QuotaResetReadOptions {
 }
 
 function rebuiltResponse(response: Response, body: ReadableStream<Uint8Array>): Response {
-  return new Response(body, {
+  return carryProviderResponseProvenance(response, new Response(body, {
     status: response.status,
     statusText: response.statusText,
     headers: response.headers,
-  });
+  }));
 }
 
 function replayOnlyResponse(response: Response, chunks: readonly Uint8Array[]): Response {
@@ -838,17 +839,19 @@ export function rateLimitRetryDelayMs(
 export function recordDistributedKeyFailure(
   config: OcxConfig, providerName: string, selection: ProviderApiKeySelection | undefined,
   status: 401 | 429 | "billing", now = Date.now(), retryAfter?: string | null, quotaResetAt?: number,
-  quotaExhausted = false,
+  quotaExhausted = false, concurrentLimit = false,
 ): boolean {
   const provider = config.providers[providerName];
   if (!selection?.distributed || !provider || provider.authMode === "oauth" || provider.authMode === "forward") return false;
   if (selection.cacheAffinity && (!cacheAffinityApplies(provider) || !affinitySelectionIsCurrent(providerName, provider, selection))) return false;
   const failed = provider.apiKeyPool?.find(entry => entry.id === selection.entryId && entry.key === selection.reference);
   if (!failed || failed.disabled || (!selection.cacheAffinity && provider.apiKeySelectionRevision !== selection.revision)) return false;
-  const delay = status === "billing" ? ANTHROPIC_BILLING_COOLDOWN_MS : status === 401 ? MAX_COOLDOWN_MS : quotaResetAt !== undefined
-    ? Math.max(1, quotaResetAt - now) : parseRetryAfterMs(retryAfter, now) ?? DEFAULT_COOLDOWN_MS;
+  const effectiveQuotaExhausted = !concurrentLimit && (status === "billing" || quotaExhausted);
+  const delay = status === "billing" ? ANTHROPIC_BILLING_COOLDOWN_MS : status === 401 ? MAX_COOLDOWN_MS
+    : !concurrentLimit && quotaResetAt !== undefined ? Math.max(1, quotaResetAt - now)
+      : parseRetryAfterMs(retryAfter, now) ?? (concurrentLimit ? CONCURRENT_LIMIT_COOLDOWN_MS : DEFAULT_COOLDOWN_MS);
   for (const entry of provider.apiKeyPool ?? []) if (entry.key === failed.key) {
-    setKeyCooldown(providerName, entry.id, now + delay, status === "billing" || quotaExhausted, entry.key);
+    setKeyCooldown(providerName, entry.id, now + delay, effectiveQuotaExhausted, entry.key);
   }
   sweepExpiredOnWrite(now);
   return true;
@@ -866,6 +869,8 @@ function rotateKeyAfterFailure(
   acceptsFreshProvider?: (provider: OcxProviderConfig) => boolean,
   /** The refusal body proved the key's quota spent. A credit refusal (`billing`) always does. */
   quotaExhausted = false,
+  /** A transient in-flight concurrency cap (403/429) clears in seconds and is never quota spent. */
+  concurrentLimit = false,
 ): OcxProviderConfig | null {
   const provider = config.providers[providerName];
   if (!provider) return null;
@@ -873,7 +878,7 @@ function rotateKeyAfterFailure(
 
   if (attemptedSelection?.distributed) {
     if (acceptsFreshProvider && !acceptsFreshProvider(provider)) return null;
-    if (!recordDistributedKeyFailure(config, providerName, attemptedSelection, failureStatus, now, retryAfterHeader, quotaResetAt, quotaExhausted)) return null;
+    if (!recordDistributedKeyFailure(config, providerName, attemptedSelection, failureStatus, now, retryAfterHeader, quotaResetAt, quotaExhausted, concurrentLimit)) return null;
     if (!(provider.apiKeyPool ?? []).some(entry => !entry.disabled && !isKeyInCooldown(providerName, entry.id, now))) return null;
     return allocateDistributedKey(providerName, provider, now);
   }
@@ -938,6 +943,7 @@ function rotateKeyAfterFailure(
     // A 401 is a verdict about the credential itself, not a timing signal: the key is rejected
     // until an operator replaces it, and upstreams send no Retry-After for it. Hold it for the
     // full cap instead of the 429 default so a dead key is not re-tried once a minute.
+    const effectiveQuotaExhausted = !concurrentLimit && (failureStatus === "billing" || quotaExhausted);
     const cooldownMs = failureStatus === "billing"
       ? ANTHROPIC_BILLING_COOLDOWN_MS
       : failureStatus === 401
@@ -945,10 +951,10 @@ function rotateKeyAfterFailure(
       // A reset instant the upstream dated outranks both the header and the
       // default: it is the only one of the three that knows when the quota
       // actually returns (#4024).
-      : quotaResetAt !== undefined
+      : !concurrentLimit && quotaResetAt !== undefined
         ? Math.max(quotaResetAt - now, 1)
-        : parseRetryAfterMs(retryAfterHeader, now) ?? DEFAULT_COOLDOWN_MS;
-    setKeyCooldown(providerName, outcome.value.failedId, now + cooldownMs, failureStatus === "billing" || quotaExhausted, failedKey);
+        : parseRetryAfterMs(retryAfterHeader, now) ?? (concurrentLimit ? CONCURRENT_LIMIT_COOLDOWN_MS : DEFAULT_COOLDOWN_MS);
+    setKeyCooldown(providerName, outcome.value.failedId, now + cooldownMs, effectiveQuotaExhausted, failedKey);
     sweepExpiredOnWrite(now);
   }
   if ("exhaustedCount" in outcome.value) {
@@ -980,9 +986,10 @@ export function rotateKeyOn429(
   attemptedSelection?: ProviderApiKeySelection,
   quotaResetAt?: number,
   quotaExhausted?: boolean,
+  concurrentLimit?: boolean,
 ): OcxProviderConfig | null {
   return rotateKeyAfterFailure(config, providerName, 429, retryAfterHeader, now, attemptedKey, attemptedSelection, quotaResetAt,
-    undefined, quotaExhausted);
+    undefined, quotaExhausted, concurrentLimit);
 }
 
 /**
@@ -1009,6 +1016,8 @@ interface RotateProviderTransportOptions {
   quotaResetAt?: number;
   /** The 429 body proved the key's quota or credit spent, so a quota-only Combo may leave the pool. */
   quotaExhausted?: boolean;
+  /** Bounded upstream refusal body used to identify transient in-flight concurrency caps. */
+  errorBody?: string;
   now?: number;
   attemptedKey?: string;
   attemptedSelection?: ProviderApiKeySelection;
@@ -1029,6 +1038,7 @@ export function rotateProviderTransportOn429(
 ): OcxProviderTransport | null {
   // A rotated key exists to send the same turn again; a sealed turn may not be sent again.
   if (turnReplayRefusal() !== undefined) return null;
+  const concurrentLimit = isConcurrentRequestLimit(429, options.errorBody);
   const rotated = rotateKeyOn429(
     config,
     providerName,
@@ -1036,8 +1046,39 @@ export function rotateProviderTransportOn429(
     options.now,
     options.attemptedKey,
     options.attemptedSelection ?? routedProvider._apiKeyAttempt,
-    options.quotaResetAt,
-    options.quotaExhausted,
+    concurrentLimit ? undefined : options.quotaResetAt,
+    concurrentLimit ? false : options.quotaExhausted,
+    concurrentLimit,
+  );
+  if (!rotated) return null;
+  return applyRotatedTransport(providerName, routedProvider, rotated, options.promptCacheKey);
+}
+
+/**
+ * Rotate a key after an HTTP 403/429 in-flight concurrency cap (e.g. Kimi Code's 403
+ * `access_terminated_error` "concurrent request limit"). Uses a short transient cooldown and
+ * never marks the key quota-exhausted. Returns null unless the body proves a concurrency cap.
+ */
+export function rotateProviderTransportOnConcurrentLimit(
+  config: OcxConfig,
+  providerName: string,
+  routedProvider: OcxProviderTransport,
+  status: number,
+  errorBody: string,
+  options: Omit<RotateProviderTransportOptions, "quotaResetAt" | "quotaExhausted" | "errorBody"> = {},
+): OcxProviderTransport | null {
+  if (!isConcurrentRequestLimit(status, errorBody)) return null;
+  if (turnReplayRefusal() !== undefined) return null;
+  const rotated = rotateKeyOn429(
+    config,
+    providerName,
+    options.retryAfter,
+    options.now,
+    options.attemptedKey,
+    options.attemptedSelection ?? routedProvider._apiKeyAttempt,
+    undefined,
+    false,
+    true,
   );
   if (!rotated) return null;
   return applyRotatedTransport(providerName, routedProvider, rotated, options.promptCacheKey);

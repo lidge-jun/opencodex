@@ -28,14 +28,20 @@ Bounded mitigation and visibility help diagnose retention; they do not establish
   rate-limited warning when observed memory crosses 4 GiB. Observed memory is
   the largest of RSS, `external`, and `arrayBuffers` (not their sum), because
   Windows working-set/RSS counters can under-report committed external
-  retention.
+  retention. When zero turns are active and free JavaScriptCore heap reserve
+  (`heapCapacity - heapSize` from `bun:jsc`) is at least 32 MiB, the watchdog
+  also runs a conservative idle `Bun.gc(true)` at most once every 60 seconds so
+  reclaimed reserve does not sit idle between bursts; it never runs during an
+  active turn.
 - **`ocx doctor`** — a "Memory / runtime" section shows the *service*
   process's Bun version, RSS, external/ArrayBuffers counters, JS-heap context,
   and stream-mode decision. On older Bun 1.3.14 runtimes, `heapUsed` /
   `jscHeap` alone are not a leak discriminator; compare observed memory with
   `responseState` and repeated samples before assigning an app-level leak.
 - **`GET /api/system/memory`** — the same data over the authenticated
-  management API for dashboards or scripts. Alongside RSS/heap/external counters
+  management API for dashboards or scripts, including `watchdog.gcRuns` (the
+  cumulative idle GC count for the currently running watchdog instance).
+  Alongside RSS/heap/external counters
   it reports a scalar `responseState` block (entry count, total/largest
   serialized bytes, oldest-entry age) for the proxy's in-memory
   `previous_response_id` continuation store. This further attributes growth: a

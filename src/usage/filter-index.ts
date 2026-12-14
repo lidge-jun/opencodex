@@ -184,6 +184,7 @@ const META_KEYS = {
   oversizedRows: "oversized_rows",
   minTimestamp: "min_timestamp",
   maxTimestamp: "max_timestamp",
+  tornSuffix: "torn_suffix",
 } as const;
 
 /** The file at the index path is not this projection. It is left untouched. */
@@ -327,6 +328,12 @@ interface IndexMeta {
   oversizedRows: number;
   minTimestamp: number | null;
   maxTimestamp: number | null;
+  /**
+   * Which diagnostic, if any, counts the unterminated suffix after `indexedOffset`. An append
+   * re-reads that suffix, so it replaces this part of the counts instead of adding to it.
+   * `unknown` is a projection written before this was recorded.
+   */
+  tornSuffix: UsageLedgerScanResult["tornSuffix"] | "unknown";
 }
 
 let ingestFlight: { path: string; promise: Promise<UsageFilterIndexSnapshot> } | null = null;
@@ -408,7 +415,12 @@ function readMeta(db: Database): IndexMeta {
     oversizedRows: metaNumber(db, META_KEYS.oversizedRows),
     minTimestamp: minTimestamp === "" ? null : Number(minTimestamp),
     maxTimestamp: maxTimestamp === "" ? null : Number(maxTimestamp),
+    tornSuffix: tornSuffixFrom(metaText(db, META_KEYS.tornSuffix)),
   };
+}
+
+function tornSuffixFrom(value: string): IndexMeta["tornSuffix"] {
+  return value === "none" || value === "invalid" || value === "oversized" ? value : "unknown";
 }
 
 function writeMetaStatements(db: Database, meta: IndexMeta): void {
@@ -428,6 +440,7 @@ function writeMetaStatements(db: Database, meta: IndexMeta): void {
   setMeta(db, META_KEYS.oversizedRows, meta.oversizedRows);
   setMeta(db, META_KEYS.minTimestamp, meta.minTimestamp === null ? "" : meta.minTimestamp);
   setMeta(db, META_KEYS.maxTimestamp, meta.maxTimestamp === null ? "" : meta.maxTimestamp);
+  setMeta(db, META_KEYS.tornSuffix, meta.tornSuffix);
 }
 
 function emptyMeta(generation: string): IndexMeta {
@@ -442,6 +455,7 @@ function emptyMeta(generation: string): IndexMeta {
     oversizedRows: 0,
     minTimestamp: null,
     maxTimestamp: null,
+    tornSuffix: "none",
   };
 }
 
@@ -1012,6 +1026,7 @@ async function rebuild(
       oversizedRows: result.scan.oversizedRows,
       minTimestamp: result.minTimestamp,
       maxTimestamp: result.maxTimestamp,
+      tornSuffix: result.scan.tornSuffix,
     };
     await testHooks?.beforePublish?.({
       dbPath: path,
@@ -1053,10 +1068,13 @@ async function append(
     indexedOffset: result.scan.processedThroughBytes,
     digest: result.scan.processedThroughDigest,
     indexedRows: meta.indexedRows + result.rows,
-    invalidRows: meta.invalidRows + result.scan.invalidRows,
-    oversizedRows: meta.oversizedRows + result.scan.oversizedRows,
+    // The append re-read the suffix the previous scan left unterminated, so its old diagnostic is
+    // replaced: a line the writer has since finished must stop counting as torn.
+    invalidRows: meta.invalidRows - (meta.tornSuffix === "invalid" ? 1 : 0) + result.scan.invalidRows,
+    oversizedRows: meta.oversizedRows - (meta.tornSuffix === "oversized" ? 1 : 0) + result.scan.oversizedRows,
     minTimestamp: earlier(meta.minTimestamp, result.minTimestamp),
     maxTimestamp: later(meta.maxTimestamp, result.maxTimestamp),
+    tornSuffix: result.scan.tornSuffix,
   };
   await testHooks?.beforePublish?.({
     dbPath: path,
@@ -1099,6 +1117,12 @@ async function refreshOnce(
   // and treating that as growth would let a same-size rewrite masquerade as an append.
   const recordedSize = meta.revision?.size ?? 0;
   if (revision.size < recordedSize) return rebuildOrRetry(db, dir, path, meta);
+  // A projection from before the torn suffix was recorded may still count a line the writer has
+  // since finished, and an idle ledger would keep that warning forever. Only a rebuild can tell;
+  // it runs once, and a projection without diagnostics keeps its rows.
+  if (meta.tornSuffix === "unknown" && (meta.invalidRows > 0 || meta.oversizedRows > 0)) {
+    return rebuildOrRetry(db, dir, path, meta);
+  }
   if (revision.size === recordedSize) {
     if (meta.revision && usageLogRevisionKey(meta.revision) === usageLogRevisionKey(revision)) {
       return snapshotFrom(meta, 0, ingestPassesFor(path));
@@ -1480,15 +1504,17 @@ function hasPublishedRows(db: Database, generation: string): boolean {
     .get(generation) !== null;
 }
 
+/** A validated, open handle on the published generation; the caller closes `db`. */
+interface PublishedProjection {
+  db: Database;
+  snapshot: UsageFilterIndexSnapshot;
+}
+
 /**
- * Refreshes the projection, then returns a paged reader for the published generation. Throws
+ * Refreshes the projection, then opens the published generation. Throws
  * `UsageLedgerRebuildRequiredError` when the published meta moved under the open.
  */
-async function readActive(
-  dir: string,
-  path: string,
-  query: UsageFilterIndexQuery,
-): Promise<UsageFilterCandidateRead> {
+async function openActive(dir: string, path: string): Promise<PublishedProjection> {
   const refreshed = await refreshUsageFilterIndex(dir, path);
   testHooks?.afterRefresh?.({ dbPath: path });
   const db = openIndexForRead(path);
@@ -1512,18 +1538,31 @@ async function readActive(
         requestUsageFilterIndexRebuild();
         throw new UsageLedgerRebuildRequiredError("content_changed");
       }
-      const pager = candidatePager(db, snapshot, query);
       db.exec("COMMIT");
-      return {
-        snapshot,
-        get candidateRows() { return pager.candidateRows; },
-        nextPage: () => pager.nextPage(),
-        close: () => db.close(),
-      };
+      return { db, snapshot };
     } catch (error) {
       try { db.exec("ROLLBACK"); } catch { /* nothing to roll back */ }
       throw error;
     }
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+/** Wraps an open projection in the keyset pager; the reader owns and closes the handle. */
+function candidateReader(
+  { db, snapshot }: PublishedProjection,
+  query: UsageFilterIndexQuery,
+): UsageFilterCandidateRead {
+  try {
+    const pager = candidatePager(db, snapshot, query);
+    return {
+      snapshot,
+      get candidateRows() { return pager.candidateRows; },
+      nextPage: () => pager.nextPage(),
+      close: () => db.close(),
+    };
   } catch (error) {
     db.close();
     throw error;
@@ -1541,13 +1580,23 @@ async function readActive(
 export async function readUsageFilterCandidates(
   query: UsageFilterIndexQuery,
 ): Promise<UsageFilterCandidateRead | null> {
+  return withActiveProjection(projection => candidateReader(projection, query));
+}
+
+/**
+ * Refresh and open the published projection, retrying a moved publish or brief contention, then
+ * hand it to `use`, which owns the handle. Returns null when the projection cannot be used.
+ */
+async function withActiveProjection<T>(
+  use: (projection: PublishedProjection) => T | Promise<T>,
+): Promise<T | null> {
   // Capture the home once: every open and ownership registration for this call must target the
   // directory the flight was keyed on, even if the environment changes mid-flight.
   const dir = getConfigDir();
   const path = usageFilterIndexPath(dir);
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await readActive(dir, path, query);
+      return await use(await openActive(dir, path));
     } catch (error) {
       if (error instanceof UsageFilterIndexSourceError) throw error;
       // A changed home never heals on a re-check; every later open targets the new directory.
@@ -1585,6 +1634,89 @@ export async function readUsageFilterCandidates(
       return null;
     }
   }
+}
+
+/** One distinct source combination in a window and how many rows carry it. */
+export interface UsageSourceGroup {
+  client: string | null;
+  surface: string | null;
+  apiKeyId: string | null;
+  admissionKind: string | null;
+  requests: number;
+}
+
+export interface UsageSourceGroupRead {
+  snapshot: UsageFilterIndexSnapshot;
+  groups: UsageSourceGroup[];
+}
+
+/** Ledger bytes folded per SQL statement; each slice is its own short transaction. */
+export const USAGE_SOURCE_GROUP_SLICE_BYTES = 32 * 1024 * 1024;
+/** More distinct combinations than this means the projection is not the right tool; stream. */
+export const MAX_USAGE_SOURCE_GROUPS = 65_536;
+
+/**
+ * Count rows per (client, surface, API key, admission) combination inside `window`.
+ *
+ * The source picker needs counts for every app and device option at once; selecting candidate
+ * offsets and re-reading the ledger would normalize every row in the window. These four columns
+ * are exactly what `matchesUsageSource` reads, so grouping by them in the projection gives the
+ * caller the same answer without touching `usage.jsonl`. The fold walks the published generation
+ * in byte-offset slices of the primary key, re-checks the generation in every slice and yields
+ * between slices, so a large ledger never holds the event loop for one long statement.
+ *
+ * Returns null when the projection cannot serve the read (see `readUsageFilterCandidates`) or the
+ * window holds more than `MAX_USAGE_SOURCE_GROUPS` combinations; the caller then streams.
+ */
+export async function readUsageSourceGroups(window: UsageTimeWindow): Promise<UsageSourceGroupRead | null> {
+  return withActiveProjection(async ({ db, snapshot }) => {
+    try {
+      const statement = db.query(
+        "SELECT client, surface, api_key_id AS apiKeyId, admission_kind AS admissionKind, COUNT(*) AS requests "
+        + "FROM usage_rows WHERE generation = ? AND byte_offset >= ? AND byte_offset < ? "
+        + "AND timestamp >= ? AND timestamp <= ? GROUP BY client, surface, api_key_id, admission_kind",
+      );
+      const groups = new Map<string, UsageSourceGroup>();
+      for (let start = 0; start < snapshot.indexedOffset; start += USAGE_SOURCE_GROUP_SLICE_BYTES) {
+        if (start > 0) await new Promise<void>(resolve => setTimeout(resolve, 0));
+        const end = Math.min(start + USAGE_SOURCE_GROUP_SLICE_BYTES, snapshot.indexedOffset);
+        db.exec("BEGIN");
+        try {
+          const meta = readMeta(db);
+          if (meta.schemaVersion !== USAGE_FILTER_INDEX_SCHEMA_VERSION || meta.generation !== snapshot.generation) {
+            throw new UsageLedgerRebuildRequiredError("content_changed");
+          }
+          const rows = statement.all(snapshot.generation, start, end, window.since, window.until) as UsageSourceGroup[];
+          db.exec("COMMIT");
+          for (const row of rows) {
+            const key = JSON.stringify([row.client, row.surface, row.apiKeyId, row.admissionKind]);
+            const existing = groups.get(key);
+            if (existing) existing.requests += row.requests;
+            else groups.set(key, { ...row });
+          }
+        } catch (error) {
+          try { db.exec("ROLLBACK"); } catch { /* nothing to roll back */ }
+          if (isCorruptError(error)) requestUsageFilterIndexRebuild();
+          throw error;
+        }
+        if (groups.size > MAX_USAGE_SOURCE_GROUPS) return null;
+      }
+      // The slices yielded: a ledger replaced or rewritten meanwhile (retention, a restore) has not
+      // been re-indexed yet, so these counts may include rows it no longer holds. The same check
+      // the candidate reader runs before trusting its offsets raises a rebuild, which retries.
+      await readUsageLedgerRowsAtOffsets({
+        offsets: [],
+        expectedIdentityKey: snapshot.identityKey,
+        expectedRevisionKey: usageLogRevisionKey(snapshot.revision),
+        expectedProcessedThroughBytes: snapshot.indexedOffset,
+        expectedProcessedThroughDigest: snapshot.processedThroughDigest,
+        expectedFileSize: snapshot.revision?.size,
+      });
+      return { snapshot, groups: [...groups.values()] };
+    } finally {
+      db.close();
+    }
+  });
 }
 
 /**

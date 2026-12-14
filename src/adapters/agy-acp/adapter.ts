@@ -44,7 +44,8 @@ import { selectedLaunch } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
 import { AcpInvalidArgumentGate } from "./error-envelope";
 import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuotaBannerGate } from "./quota-banner";
-import { stageClientTools } from "./client-tools";
+import { AgyToolCatalogError, stageClientTools } from "./client-tools";
+import { fitAcpImages } from "./images";
 import { agyAcpPolicyRefusal } from "./policy";
 
 /** Identity only: the transport is stdio. Never fetched. */
@@ -521,10 +522,22 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           // A resumed workspace already holds the previous turn's catalog (written with flag "wx").
           const toolDir = kept && parsed.context.tools?.length ? await mkdtemp(join(workspace.tmp, "turn-")) : workspace.tmp;
           tools = await stageClientTools(parsed, toolDir);
+        } catch (error) {
+          if (kept?.live) await kept.live.release();
+          await cleanup(workspace);
+          emit(invalidRequest("agy_acp_tool_catalog", error instanceof AgyToolCatalogError ? error.message : "The client tool catalog could not be prepared."));
+          return;
+        }
+        // Fit retained images to the ACP caps for the prompt only; session keys keep using the raw request.
+        let prompt: OcxParsedRequest;
+        let promptDelta: OcxParsedRequest | undefined;
+        try {
+          prompt = await fitAcpImages(parsed, incoming.abortSignal);
+          promptDelta = kept ? await fitAcpImages(kept.delta, incoming.abortSignal) : undefined;
         } catch {
           if (kept?.live) await kept.live.release();
           await cleanup(workspace);
-          emit(invalidRequest("agy_acp_tool_catalog", "The client tool catalog could not be prepared."));
+          if (!incoming.abortSignal?.aborted) emit(invalidRequest("unsupported_input_modality", "The inline images could not be prepared for the ACP prompt."));
           return;
         }
         const executable = readAgyExecutable(binary);
@@ -551,7 +564,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           }
           version = refreshed;
         }
-        await driveTurn({ version: version.version, binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, incoming, emit, requested, thoughtWanted, resumeFrom: kept, toolsKey });
+        const resumeFrom = kept && promptDelta ? { ...kept, delta: promptDelta } : kept;
+        await driveTurn({ version: version.version, binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, prompt, incoming, emit, requested, thoughtWanted, resumeFrom, toolsKey });
       } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) throw error;
         emit({ type: "error", status: 502, errorType: "upstream_error", code: "agy_acp_protocol", message: error.message });
@@ -561,7 +575,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
 
   async function driveTurn(turn: {
     version: string; tools: Awaited<ReturnType<typeof stageClientTools>>; binary: string; executableIdentity: string;
-    workspace: TurnWorkspace; parsed: OcxParsedRequest; incoming: IncomingMeta;
+    workspace: TurnWorkspace; parsed: OcxParsedRequest; prompt: OcxParsedRequest; incoming: IncomingMeta;
     emit: (event: AdapterEvent) => void; requested: string; thoughtWanted: readonly string[] | undefined;
     resumeFrom?: ResumeFrom; toolsKey: string;
   }): Promise<void> {
@@ -980,7 +994,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         // A resumed session already holds the system text, tool instruction and history: send only what is new.
         const logBudget = (stats: AcpPromptStats) => debugProviderDiagnostic("agy-acp", "prompt-budget", { ...stats });
         const prompt = resumeFrom ? acpPromptBlocks(resumeFrom.delta, false, undefined, logBudget)
-          : acpPromptBlocks(parsed, !systemOnSession, systemOnSession ? undefined : tools.instruction, logBudget);
+          : acpPromptBlocks(turn.prompt, !systemOnSession, systemOnSession ? undefined : tools.instruction, logBudget);
         if (!allowsImage && prompt.some(block => block.type === "image")) {
           return finish(invalidRequest("unsupported_input_modality", "This ACP session did not advertise image input."));
         }

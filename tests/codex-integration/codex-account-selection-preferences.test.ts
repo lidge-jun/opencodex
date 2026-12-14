@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,12 +9,18 @@ import {
   previewCodexAccountForRequest,
   resolveCodexAccountForThread,
   resolveCodexAccountForThreadDetailed,
+  recordCodexUpstreamOutcome,
 } from "../../src/codex/routing";
+import { bindModelDetourAffinity, getModelDetourAffinity, getThreadAffinity } from "../../src/codex/routing/thread-affinity";
+import { setAccountHealth } from "../../src/codex/routing/health-store";
+import { getEligiblePoolAccounts } from "../../src/codex/routing/selection";
+import { setObservedDenialGenerationCheck } from "../../src/codex/observed-model-denials";
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
-import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
+import { beginCodexAccountGenerationLiveCheck, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { getEffectiveActiveCodexAccountId, rememberActiveCodexAccount } from "../../src/codex/routing/active-account";
 import {
   cachedDeniedCodexAccountIdsForModel,
+  clearCodexModelDenialEvidence,
   cachedAvailableAccountGatedNativeModels,
   recordCodexModelDenialEvidence,
   resetCodexModelEntitlementCacheForTests,
@@ -26,6 +32,8 @@ import {
   updateAccountQuota,
 } from "../../src/codex/auth-api";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/main-account";
+import { reconcileMainCodexAccountRuntimeState } from "../../src/codex/account-lifecycle";
+import { fakeChatGptJwt } from "../helpers/agent-task-recovery";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import type { OcxConfig } from "../../src/types";
@@ -481,6 +489,367 @@ describe("Responses learns a native model refusal across requests", () => {
       }
     },
   );
+});
+
+describe("automatic pool all-account refusal acceptance", () => {
+  beforeEach(() => {
+    installScratchState();
+    setObservedDenialGenerationCheck(beginCodexAccountGenerationLiveCheck);
+  });
+  afterEach(removeScratchState);
+
+  test("observed refusal outranks roster absence and Daybreak recency", () => {
+    const config = makeConfig();
+    config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+    saveTestCredential("c");
+    const options = {
+      observedDeniedModelAccountIds: new Set(["a"]),
+      deniedModelAccountIds: new Set(["b"]),
+      daybreakAccountRanks: new Map([["a", 0], ["b", 1], ["c", 2]]),
+    };
+    expect(getEligiblePoolAccounts(config, undefined, Date.now(), undefined, options)).toEqual(["c"]);
+  });
+
+  test.each(["normal", "pinned", "uploads"])("bound refused account handles %s in preview and selection", mode => {
+    const config = makeConfig();
+    updateAccountQuota("a", 10);
+    updateAccountQuota("b", 20);
+    const thread = "fixture-bound-model-refusal";
+    expect(resolveCodexAccountForThreadDetailed(thread, config).accountId).toBe("a");
+    if (mode === "pinned") config.activeCodexAccountPinned = "a";
+    const options = {
+      deniedModelAccountIds: new Set(["a"]), observedDeniedModelAccountIds: new Set(["a"]),
+      retainAccountForUploadedFiles: mode === "uploads",
+    };
+    const expected = mode === "normal" ? "b" : "a";
+    expect(previewCodexAccountForRequest(thread, config, Date.now(), undefined, options, "gpt-6.2-sol")).toBe(expected);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, Date.now(), undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
+  });
+
+  test.each([false, true])("refusal replacement respects candidate failure health (%s)", failing => {
+    const config = makeConfig();
+    config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+    saveTestCredential("c");
+    const now = Date.now();
+    updateAccountQuota("a", 1);
+    updateAccountQuota("b", 5);
+    updateAccountQuota("c", 20);
+    const thread = "fixture-refusal-health";
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+    setAccountHealth("b", { consecutiveFailures: failing ? 3 : 2,
+      lastFailureAt: now - 1_000, softAvoidUntil: now - 1 });
+    const options = {
+      deniedModelAccountIds: new Set(["a"]), observedDeniedModelAccountIds: new Set(["a"]),
+    };
+    const expected = failing ? "c" : "b";
+    expect(previewCodexAccountForRequest(thread, config, now, undefined, options, "gpt-6.2-sol")).toBe(expected);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
+  });
+
+  test.each(["normal", "pinned", "uploads"])("refused transient detour handles %s", mode => {
+    const config = makeConfig();
+    config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+    saveTestCredential("c");
+    const now = Date.now();
+    updateAccountQuota("a", 10);
+    updateAccountQuota("b", 20);
+    updateAccountQuota("c", 30);
+    const thread = "fixture-refused-transient-detour";
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+    recordCodexUpstreamOutcome(config, "a", 503, { now });
+    recordCodexUpstreamOutcome(config, "a", 503, { now });
+    recordCodexUpstreamOutcome(config, "a", 503, { now });
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("b");
+    if (mode === "pinned") config.activeCodexAccountPinned = "b";
+    const options = {
+      deniedModelAccountIds: new Set(["b"]), observedDeniedModelAccountIds: new Set(["b"]),
+      retainAccountForUploadedFiles: mode === "uploads",
+    };
+    const expected = mode === "normal" ? "c" : "b";
+    expect(previewCodexAccountForRequest(thread, config, now, undefined, options, "gpt-6.2-sol")).toBe(expected);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
+  });
+
+  test.each((["quota", "fill-first", "round-robin", "reset-first", "reset-near-weighted"] as const)
+    .flatMap(strategy => [false, true].map(failing => ({ strategy, failing }))))(
+    "refusal-driven transient detour filters failure health (%j)", ({ strategy, failing }) => {
+      const config = makeConfig();
+      config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false }, { id: "d", email: "d@test", isMain: false });
+      saveTestCredential("c"); saveTestCredential("d");
+      const now = Date.now();
+      updateAccountQuota("a", 1); updateAccountQuota("b", 5);
+      updateAccountQuota("c", 10); updateAccountQuota("d", 20);
+      const thread = "fixture-refused-detour-health";
+      expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+      recordCodexUpstreamOutcome(config, "a", 503, { now });
+      recordCodexUpstreamOutcome(config, "a", 503, { now });
+      recordCodexUpstreamOutcome(config, "a", 503, { now });
+      expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("b");
+      config.accountPoolStrategy = strategy;
+      config.codexAccountPriorities = { c: 1 };
+      setAccountHealth("c", { consecutiveFailures: failing ? 3 : 2,
+        lastFailureAt: now - 1_000, softAvoidUntil: now - 1 });
+      const options = {
+        deniedModelAccountIds: new Set(["b"]), observedDeniedModelAccountIds: new Set(["b"]),
+      };
+      const expected = failing ? "d" : "c";
+      expect(previewCodexAccountForRequest(thread, config, now, undefined, options, "gpt-6.2-sol")).toBe(expected);
+      expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
+    },
+  );
+
+  test.each(["normal", "pinned", "uploads", "all-refused"])("model-detour refusal handles %s", mode => {
+    const config = makeConfig();
+    config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+    saveTestCredential("c");
+    const now = Date.now();
+    updateAccountQuota("a", 1); updateAccountQuota("b", 5); updateAccountQuota("c", 20);
+    const thread = "fixture-model-detour-refusal";
+    const model = "gpt-6.2-sol";
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+    bindModelDetourAffinity(thread, "b", now, model);
+    if (mode === "pinned") config.activeCodexAccountPinned = "b";
+    const refused = new Set(mode === "all-refused" ? ["b", "c"] : ["b"]);
+    const options = {
+      modelEligibleAccountIds: new Set(["b", "c"]), deniedModelAccountIds: refused,
+      observedDeniedModelAccountIds: refused, retainAccountForUploadedFiles: mode === "uploads",
+    };
+    const expected = mode === "normal" ? "c" : "b";
+    expect(previewCodexAccountForRequest(thread, config, now, undefined, options, model)).toBe(expected);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, model).accountId).toBe(expected);
+    expect(getThreadAffinity(thread)?.accountId).toBe("a");
+    expect(getModelDetourAffinity(thread, model)?.accountId).toBe(expected);
+  });
+
+  test("a first model-scoped refusal replacement preserves ordinary affinity", () => {
+    const config = makeConfig();
+    const now = Date.now();
+    const thread = "fixture-first-refusal-model-lane";
+    const model = "gpt-6.2-sol";
+    updateAccountQuota("a", 10); updateAccountQuota("b", 20);
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+    const options = { modelEligibleAccountIds: new Set(["a", "b"]),
+      deniedModelAccountIds: new Set(["a"]), observedDeniedModelAccountIds: new Set(["a"]) };
+    expect(previewCodexAccountForRequest(thread, config, now, undefined, options, model)).toBe("b");
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, model).accountId).toBe("b");
+    expect(getThreadAffinity(thread)?.accountId).toBe("a");
+    expect(getModelDetourAffinity(thread, model)?.accountId).toBe("b");
+    expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+  });
+
+  test.each([false, true].flatMap(modelScoped =>
+    ["normal", "pinned", "uploads", "all-refused"].map(mode => ({ modelScoped, mode }))))(
+    "expired refused detour handles scope and controls (%j)", ({ modelScoped, mode }) => {
+      const config = makeConfig();
+      config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+      saveTestCredential("c");
+      const now = Date.now();
+      const thread = "fixture-expired-refused-detour";
+      const model = "gpt-6.2-sol";
+      updateAccountQuota("a", 10); updateAccountQuota("b", 20); updateAccountQuota("c", 30);
+      expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("a");
+      setAccountHealth("a", { consecutiveFailures: 3, lastFailureAt: now, softAvoidUntil: now + 1_000 });
+      expect(resolveCodexAccountForThreadDetailed(thread, config, now).accountId).toBe("b");
+      const late = now + 11 * 60_000;
+      setAccountHealth("a", { consecutiveFailures: 3, lastFailureAt: late, softAvoidUntil: late + 1_000 });
+      if (mode === "pinned") config.activeCodexAccountPinned = "b";
+      const refused = new Set(mode === "all-refused" ? ["b", "c"] : ["b"]);
+      const options = { modelEligibleAccountIds: modelScoped ? new Set(["a", "b", "c"]) : undefined,
+        deniedModelAccountIds: refused, observedDeniedModelAccountIds: refused,
+        retainAccountForUploadedFiles: mode === "uploads" };
+      const expected = mode === "normal" ? "c" : "b";
+      if (mode === "normal" || mode === "uploads") expect(previewCodexAccountForRequest(thread, config, late, undefined, options, model)).toBe(expected);
+      expect(resolveCodexAccountForThreadDetailed(thread, config, late, undefined, options, model).accountId).toBe(expected);
+      if (mode === "normal" && modelScoped) {
+        expect(getThreadAffinity(thread)?.accountId).toBe("a");
+        expect(getModelDetourAffinity(thread, model)?.accountId).toBe("c");
+      }
+    },
+  );
+
+  test.each((["quota", "fill-first", "round-robin", "reset-first", "reset-near-weighted"] as const)
+    .flatMap(strategy => [false, true].map(failing => ({ strategy, failing }))))(
+    "unbound refusal routing filters candidate health (%j)", ({ strategy, failing }) => {
+      const config = makeConfig();
+      config.codexAccounts!.push({ id: "c", email: "c@test", isMain: false });
+      saveTestCredential("c");
+      const now = Date.now();
+      updateAccountQuota("a", 1); updateAccountQuota("b", 5); updateAccountQuota("c", 20);
+      expect(resolveCodexAccountForThreadDetailed(null, config, now).accountId).toBe("a");
+      config.accountPoolStrategy = strategy;
+      config.codexAccountPriorities = { b: 1 };
+      setAccountHealth("b", { consecutiveFailures: failing ? 3 : 2,
+        lastFailureAt: now - 1_000, softAvoidUntil: now - 1 });
+      const options = {
+        deniedModelAccountIds: new Set(["a"]), observedDeniedModelAccountIds: new Set(["a"]),
+      };
+      const expected = failing ? "c" : "b";
+      expect(previewCodexAccountForRequest(null, config, now, undefined, options, "gpt-6.2-sol")).toBe(expected);
+      expect(resolveCodexAccountForThreadDetailed(null, config, now, undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
+    },
+  );
+
+  test("a continuing Responses conversation leaves a refused account for a usable sibling", async () => {
+    const release = acquireOwnedSpendHome();
+    const harness = installHarness();
+    try {
+      updateAccountQuota("a", 10); updateAccountQuota("b", 20);
+      const model = "gpt-6.2-sol";
+      const config = makeConfig({ defaultProvider: "openai", providers: { openai: {
+        adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex",
+        authMode: "forward", codexAccountMode: "pool", upstreamWebsocket: false,
+      } } });
+      const dispatch = async () => {
+        const req = new Request("http://localhost/v1/responses", { method: "POST",
+          headers: { "content-type": "application/json", session_id: "fixture-continuing-thread" },
+          body: JSON.stringify({ model, input: "fixture", stream: false }),
+        });
+        const response = await handleResponses(req, config, {} as RequestLogContext);
+        await response.text(); return response.status;
+      };
+      expect(await dispatch()).toBe(200);
+      recordCodexModelDenialEvidence("a", model, readCodexAccountRecord("a")!.generation);
+      expect(await dispatch()).toBe(200);
+      expect(harness.sends).toEqual(["Bearer access-a", "Bearer access-b"]);
+    } finally {
+      release(); restorePool401Fetch(); clearResponseStateForTests();
+    }
+  });
+
+  test.each([
+    { replace: false, success: false }, { replace: true, success: false },
+    { replace: false, success: true }, { replace: true, success: true },
+  ])("main-pool evidence stays with its physical identity (%j)", async ({ replace, success }) => {
+    const release = acquireOwnedSpendHome();
+    const model = "gpt-6.2-sol";
+    const writeMain = (account: string) => writeFileSync(join(TEST_DIR, "auth.json"), JSON.stringify({ tokens: {
+      access_token: fakeChatGptJwt(account), account_id: account,
+    } }));
+    writeMain("fixture-main-before");
+    const harness = installHarness({ responseForSend() {
+      if (replace) {
+        writeMain("fixture-main-after");
+        reconcileMainCodexAccountRuntimeState();
+      }
+      if (success) {
+        recordCodexModelDenialEvidence(MAIN_CODEX_ACCOUNT_ID, model, undefined);
+        return undefined;
+      }
+      return Response.json({ detail: `The '${model}' model is not supported when using Codex with a ChatGPT account.` }, { status: 400 });
+    } });
+    try {
+      const config = makeConfig({ codexAccounts: [], activeCodexAccountId: MAIN_CODEX_ACCOUNT_ID,
+        codexMainAccountHardLock: false, defaultProvider: "openai", providers: { openai: {
+          adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex",
+          authMode: "forward", codexAccountMode: "pool", upstreamWebsocket: false,
+        } } });
+      const req = new Request("http://localhost/v1/responses", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model, input: "fixture", stream: false }),
+      });
+      const response = await handleResponses(req, config, {} as RequestLogContext);
+      await response.text();
+      expect(response.status).toBe(success ? 200 : 400);
+      expect(harness.sends).toHaveLength(1);
+      expect(cachedDeniedCodexAccountIdsForModel(model)?.has(MAIN_CODEX_ACCOUNT_ID) === true)
+        .toBe(success ? replace : !replace);
+    } finally {
+      release(); restorePool401Fetch(); clearResponseStateForTests();
+    }
+  });
+
+  test.each(["gpt-5.6-sol", "gpt-6-astra"])("%s tries a roster-unknown alternative before stopping", async model => {
+    const release = acquireOwnedSpendHome();
+    const harness = installHarness({ responseForSend(authorization) {
+      if (authorization === "Bearer access-a") return Response.json({
+        detail: `The '${model}' model is not supported when using Codex with a ChatGPT account.`,
+      }, { status: 400 });
+    } });
+    try {
+      updateAccountQuota("a", 10);
+      updateAccountQuota("b", 20);
+      const config = makeConfig({ defaultProvider: "openai", providers: { openai: {
+        adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex",
+        authMode: "forward", codexAccountMode: "pool", upstreamWebsocket: false,
+      } } });
+      const a = readCodexAccountRecord("a")!;
+      const b = readCodexAccountRecord("b")!;
+      recordCodexModelDenialEvidence("a", model, a.generation);
+      seedCodexModelEntitlementsForTests("b", ["gpt-5.5"], Date.now(), "0.146.0",
+        `pool:${b.generation}:${b.credential!.chatgptAccountId}`);
+      expect(cachedDeniedCodexAccountIdsForModel(model)).toEqual(new Set(["a", "b"]));
+      const req = new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model, input: "fixture", stream: false }),
+      });
+      const response = await handleResponses(req, config, {} as RequestLogContext);
+      await response.text();
+      expect(response.status).toBe(200);
+      expect(harness.sends).toEqual(["Bearer access-b"]);
+    } finally {
+      release();
+      restorePool401Fetch();
+      clearResponseStateForTests();
+    }
+  });
+
+  test.each(["gpt-6.2-sol", "gpt-6.2-astra"].flatMap(model =>
+    ["cached", "explicit", "manual-pin", "grant", "credential", "success"].map(recovery => [model, recovery] as const),
+  ))("%s handles %s after every account refused", async (model, recovery) => {
+    const release = acquireOwnedSpendHome();
+    let recovered = false;
+    const harness = installHarness({ responseForSend() {
+      if (recovered) return undefined;
+      return Response.json({
+        detail: `The '${model}' model is not supported when using Codex with a ChatGPT account.`,
+      }, { status: 400 });
+    } });
+    try {
+      updateAccountQuota("a", 10);
+      updateAccountQuota("b", 20);
+      const config = makeConfig({ defaultProvider: "openai", providers: { openai: {
+        adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex",
+        authMode: "forward", codexAccountMode: "pool", upstreamWebsocket: false,
+      } } });
+      const dispatch = async (selector = model) => {
+        const request = new Request("http://localhost/v1/responses", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: selector, input: "fixture", stream: false }),
+        });
+        const response = await handleResponses(request, config, {} as RequestLogContext);
+        const body = await response.text();
+        return { status: response.status, body };
+      };
+      expect((await dispatch()).status).toBe(400);
+      expect(harness.sends).toEqual(["Bearer access-a", "Bearer access-b"]);
+
+      if (recovery === "explicit") config.codexAccountNamespaces = { work: "a" };
+      if (recovery === "manual-pin") {
+        config.activeCodexAccountId = "a";
+        config.activeCodexAccountPinned = "a";
+      }
+      if (recovery === "grant") {
+        const record = readCodexAccountRecord("a")!;
+        seedCodexModelEntitlementsForTests("a", [model], Date.now(), "0.146.0",
+          `pool:${record.generation}:${record.credential!.chatgptAccountId}`);
+      }
+      if (recovery === "credential") saveCodexAccountCredential("a", {
+        accessToken: "access-a-replaced", refreshToken: "refresh-a-replaced",
+        expiresAt: Date.now() + 300_000, chatgptAccountId: "acct-a-replaced",
+      });
+      if (recovery === "success") clearCodexModelDenialEvidence("a", model, readCodexAccountRecord("a")!.generation);
+      recovered = ["grant", "credential", "success"].includes(recovery);
+      const second = await dispatch(recovery === "explicit" ? `work/${model}` : model);
+      expect(second.status).toBe(recovered ? 200 : 400);
+      expect(harness.sends.length).toBe(recovery === "cached" ? 2 : 3);
+      if (recovery === "cached") expect(second.body).toContain("previously refused");
+      expect(harness.refreshes).toEqual([]);
+    } finally {
+      release();
+      restorePool401Fetch();
+      clearResponseStateForTests();
+    }
+  });
 });
 
 describe("uploaded-file account retention (#4778)", () => {

@@ -266,8 +266,9 @@ for (const policy of [
   test(`${policy().constructor.name} keeps its refusal behavior without ordinary cooldown provenance`, async () => {
     const now = 1_800_000_000_000;
     const error = policy();
+    const recovery = error instanceof CodexRecoveryWithheldError;
     const response = localRefusal(error, now);
-    expect(response.status).toBe(429);
+    expect(response.status).toBe(recovery ? 503 : 429);
     expect(isCodexAccountCooldownResponse(response)).toBe(false);
     const reserve = error instanceof CodexReserveUnavailableError;
     expect(response.headers.get("retry-after")).toBe(reserve ? null : "84692");
@@ -277,6 +278,8 @@ for (const policy of [
       } });
     }
     const consumed = await consumeComboFailure(response, undefined, now);
+    expect(consumed.response.status).toBe(recovery ? 503 : 429);
+    if (recovery) expect(consumed.upstreamCode).toBe("server_is_overloaded");
     expect(isCodexAccountCooldownResponse(consumed.response)).toBe(false);
     expect(isProxyQuotaExhaustion(consumed.response)).toBe(
       error instanceof CodexMainAccountCreditsOffError || error instanceof CodexPoolAccountCreditsOffError,

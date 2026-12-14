@@ -155,6 +155,16 @@ export function adoptPersistedAdvisor(config: OcxConfig, persisted: OcxConfig["a
   if (baseline) clearConfigTopLevelDeletionIntent(baseline, ["advisor"]);
 }
 
+/** Rebase only the field read for a conditional recovery write under the config lock. */
+export function adoptPersistedCompactionRecovery(config: OcxConfig, persisted: OcxConfig["compactionRecovery"]): void {
+  const baseline = liveConfigBaseline.get(config);
+  for (const target of baseline ? [config, baseline] : [config]) {
+    // Keep a known absent key rebaseable when a cooperating writer adds it back.
+    target.compactionRecovery = structuredClone(persisted);
+    clearConfigTopLevelDeletionIntent(target, ["compactionRecovery"]);
+  }
+}
+
 /**
  * Adopt stored combos into the live config and its rebase baseline together. Changing only the
  * live rows would make a later save treat them as pending live edits and overwrite a newer disk edit.
@@ -645,6 +655,8 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
               : []),
             // An absent Reserve value reads as off, so a disk-only value is never left behind.
             ...RESERVE_CAPABILITY_KEYS,
+            // The CLI can enable recovery while the server still has no recovery section.
+            "compactionRecovery",
           ]);
           for (const key of Object.keys(persistedDiagnostics.config as unknown as Record<string, unknown>)) {
             if (!rebaseableKeys.has(key)) skipped.add(key);

@@ -979,15 +979,20 @@ row; `503 credit_balance_unavailable`, 408, and 429 keep the last reading.
 **bf16.ai balance and concurrency.** A provider of any name whose `baseUrl` is
 `https://api.bf16.ai` or `https://api.bf16.ai/v1` reads `GET https://api.bf16.ai/v1/me` with its
 active key as a Bearer token and does not follow redirects. `balance.available_usd` renders as a
-USD balance window and `concurrency.in_use` / `concurrency.limit` renders as a concurrency bar
-when reported. Non-retryable 4xx errors clear the last-good row; 408, 429, and 5xx keep it.
+USD balance window. When available, `concurrency.in_use` and `concurrency.limit` show the number
+of active requests and the limit. Both windows are for display only. They do not change provider
+or key selection or configured concurrency limits. A 4xx response clears the row except for 408
+and 429. Those two statuses, 5xx errors and replies without a valid balance keep the last reading.
 
 **OpenCode Go quota.** The canonical `opencode-go` preset reads
 `GET https://opencode.ai/zen/go/v1/usage` with the configured key as a Bearer token and
 does not follow redirects. The response's rolling, weekly, and monthly `percent` values are
 already-consumed utilization: rolling maps to the 5-hour bar, while weekly and monthly keep
 their matching bars. OpenCodex does not reconstruct dollar caps from local usage logs, and a
-provider using a non-canonical `baseUrl` is never sent the key for this probe.
+provider using a non-canonical `baseUrl` is never sent the key for this probe. Chat models
+that Go publishes with no monthly allowance stay eligible after those shared windows are spent:
+`beam-contributor`, `iceman-contributor-free`, `muse-ember-1.1-free`, and `subq-savant-1.4-free`.
+A paid Go model still stops, and the same model name on another provider does not inherit the exemption.
 
 **Z.AI GLM Coding Plan quota.** The `zai`, `glm`, `glm-cn`, and `zhipu-bigmodel-coding`
 presets read `GET /api/monitor/usage/quota/limit` and do not follow redirects. The probe

@@ -43,7 +43,10 @@ export const creditReceipt = z.object({ ok: z.literal(true), id: accountId, cred
 export const remainingQuotaReceipt = z.object({ ok: z.literal(true), id: accountId,
   useRemainingQuota: z.boolean(), autoSwitchThreshold: threshold,
   mainAccountHardLock: z.object({ enabled: z.boolean(), state: z.enum(["off", "unknown", "ready", "blocked"]),
-    thresholds: z.object({ short: threshold, long: threshold }) }).optional(),
+    thresholds: z.object({ short: threshold, long: threshold }),
+    windows: z.array(z.object({ kind: z.enum(["short", "long"]),
+      state: z.enum(["ready", "blocked", "unknown", "reset-passed", "unlocked"]),
+      unlockedBy: z.enum(["override", "use-remaining", "credits"]).optional() })).optional() }).optional(),
 });
 export const creditAllReceipt = z.object({ ok: z.literal(true), all: z.boolean(),
   ids: z.array(accountId).refine(ids => new Set(ids).size === ids.length) });

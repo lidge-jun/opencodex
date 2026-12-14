@@ -346,7 +346,7 @@ test.each(["retained", "convergence"] as const)("%s projects fresh per-account r
     resetCodexModelEntitlementCacheForTests();
     rows = await writeWith(writer, config);
     const fallback = rows.find(row => row.slug === WRITER_MODEL);
-    expect(fallback).toMatchObject({ context_window: 272_000, max_context_window: 922_000, auto_compact_token_limit: 244_800 });
+    expect(fallback).toMatchObject({ context_window: 272_000, max_context_window: 872_000, auto_compact_token_limit: 244_800 });
     expect(fallback?.supports_experimental_context).not.toBe(true);
     expect(rows.find(row => row.slug === WRITER_MODEL)?.availability_nux).toBeNull();
     for (const slug of [`desktop/${WRITER_MODEL}`, `team/${WRITER_MODEL}`]) {

@@ -15,7 +15,6 @@ use std::time::Duration;
 use ocx_child::cli::AttachRollbackSnapshot;
 use ocx_child::codex_home::{ClaimPolicy, CodexHomeGuard};
 use ocx_child::codex_settings::HomeCodexSettings;
-use ocx_child::daemon::pick_ephemeral_link_port;
 use ocx_child::journal::apply_attach_or_sync;
 use ocx_child::state::ChildPaths;
 
@@ -32,7 +31,7 @@ fn creds_json() -> String {
 
 fn distinct_port(taken: &[u16]) -> u16 {
     loop {
-        let port = pick_ephemeral_link_port().unwrap();
+        let port = common::unique_link_port();
         if !taken.contains(&port) {
             return port;
         }

@@ -541,7 +541,7 @@ describe("agy acp turn", () => {
       api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } });
       api.reply(frame.id, {
         stopReason: "end_turn",
-        usage: { inputTokens: 10_000, outputTokens: 240, cachedReadTokens: 7_500, cachedWriteTokens: 200, thoughtTokens: 90 },
+        usage: { inputTokens: 2_300, outputTokens: 240, cachedReadTokens: 7_500, cachedWriteTokens: 200, thoughtTokens: 90 },
       });
       return true;
     }));
@@ -1605,6 +1605,147 @@ describe("host tools and multimodal replay", () => {
     } finally {
       await removeTreeWithRetry(root);
     }
+  });
+
+  test("captures lazy call_mcp_tool calls for the opencodex server and ignores other servers or invalid payloads", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-lazy-mcp-"));
+    try {
+      const request = parsed();
+      request.context.tools = [
+        {
+          name: "get_weather",
+          description: "Get weather",
+          parameters: { type: "object", properties: { city: { type: "string" } }, required: ["city"] },
+        },
+        {
+          name: "ping",
+          description: "Ping with no arguments",
+          parameters: { type: "object", properties: {} },
+        },
+      ];
+      const staged = await stageClientTools(request, root);
+
+      // Lazy call_mcp_tool envelope used by newer agy builds
+      const lazy = staged.capture({
+        toolCallId: "lazy-1",
+        name: "call_mcp_tool",
+        rawInput: { ServerName: "opencodex", ToolName: "get_weather", Arguments: { city: "Tokyo", toolSummary: "Weather" } },
+      });
+      expect(lazy?.id).toBe("lazy-1");
+      expect(lazy?.events).toMatchObject([
+        { type: "tool_call_start", name: "get_weather" },
+        { type: "tool_call_delta", arguments: JSON.stringify({ city: "Tokyo" }) },
+        { type: "tool_call_end" },
+      ]);
+
+      // Prefixed ToolName fallback when a model echoes mcp_opencodex_<name>
+      const prefixed = staged.capture({
+        toolCallId: "lazy-2",
+        name: "call_mcp_tool",
+        args: { ServerName: "opencodex", ToolName: "mcp_opencodex_get_weather", Arguments: { city: "Osaka" } },
+      });
+      expect(prefixed?.events).toMatchObject([
+        { type: "tool_call_start", name: "get_weather" },
+        { type: "tool_call_delta", arguments: JSON.stringify({ city: "Osaka" }) },
+        { type: "tool_call_end" },
+      ]);
+
+      // Omitted Arguments defaults to {}
+      const noArgs = staged.capture({
+        toolCallId: "lazy-3",
+        name: "call_mcp_tool",
+        rawInput: { ServerName: "opencodex", ToolName: "ping" },
+      });
+      expect(noArgs?.events).toMatchObject([
+        { type: "tool_call_start", name: "ping" },
+        { type: "tool_call_delta", arguments: "{}" },
+        { type: "tool_call_end" },
+      ]);
+
+      // Unrelated MCP server, unknown tool, or non-object Arguments are ignored
+      expect(staged.capture({
+        toolCallId: "other-server",
+        name: "call_mcp_tool",
+        rawInput: { ServerName: "ahda", ToolName: "get_weather", Arguments: { city: "Tokyo" } },
+      })).toBeUndefined();
+      expect(staged.capture({
+        toolCallId: "unknown-tool",
+        name: "call_mcp_tool",
+        rawInput: { ServerName: "opencodex", ToolName: "nonexistent", Arguments: {} },
+      })).toBeUndefined();
+      expect(staged.capture({
+        toolCallId: "bad-args",
+        name: "call_mcp_tool",
+        rawInput: { ServerName: "opencodex", ToolName: "get_weather", Arguments: ["Tokyo"] },
+      })).toBeUndefined();
+      expect(staged.capture({
+        toolCallId: "null-args",
+        name: "call_mcp_tool",
+        rawInput: { ServerName: "opencodex", ToolName: "get_weather", Arguments: null },
+      })).toBeUndefined();
+    } finally {
+      await removeTreeWithRetry(root);
+    }
+  });
+
+  test("relays lazy call_mcp_tool calls end-to-end through runTurn including parallel siblings", async () => {
+    const request = withTool();
+    const firstCall = {
+      toolCallId: "call-lazy-1",
+      name: "call_mcp_tool",
+      rawInput: { ServerName: "opencodex", ToolName: tool.name, Arguments: { path: "a.ts" } },
+    };
+    const siblingCall = {
+      toolCallId: "call-lazy-2",
+      name: "call_mcp_tool",
+      rawInput: { ServerName: "opencodex", ToolName: tool.name, Arguments: { path: "b.ts" } },
+    };
+    const result = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.batch([
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", ...firstCall, status: "in_progress" } } },
+        { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", ...siblingCall, status: "in_progress" } } },
+        { jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } },
+      ]);
+      return true;
+    }), { parsed: request, deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+
+    const starts = result.events.filter(e => e.type === "tool_call_start");
+    const deltas = result.events.filter(e => e.type === "tool_call_delta");
+    expect(starts).toHaveLength(2);
+    expect(starts.map(e => e.name)).toEqual([tool.name, tool.name]);
+    expect(deltas.map(e => e.arguments)).toEqual([
+      JSON.stringify({ path: "a.ts" }),
+      JSON.stringify({ path: "b.ts" }),
+    ]);
+    expect(terminal(result)).toMatchObject([{ type: "done", stopReason: "tool_use", endTurn: false }]);
+  });
+
+  test("captures a lazy call_mcp_tool request that arrives through session/request_permission", async () => {
+    const lazy = { toolCallId: "lazy-perm-1", name: "call_mcp_tool", rawInput: { ServerName: "opencodex", ToolName: tool.name, Arguments: { path: "c.ts" } } };
+    const result = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.request(301, "session/request_permission", { sessionId: "s1", toolCall: lazy });
+      return true;
+    }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(result.sent.find(frame => frame.id === 301)?.result).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(result.events.filter(event => event.type === "tool_call_start").map(event => event.name)).toEqual([tool.name]);
+    expect(result.events.find(event => event.type === "tool_call_delta")).toMatchObject({ arguments: JSON.stringify({ path: "c.ts" }) });
+    expect(terminal(result)).toMatchObject([{ type: "done", stopReason: "tool_use" }]);
+  });
+
+  test("cancels a lazy permission request for another MCP server without relaying a client tool call", async () => {
+    const foreign = { toolCallId: "lazy-perm-2", name: "call_mcp_tool", rawInput: { ServerName: "other", ToolName: tool.name, Arguments: { path: "d.ts" } } };
+    const result = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.batch([
+        { jsonrpc: "2.0", id: 302, method: "session/request_permission", params: { sessionId: "s1", toolCall: foreign } },
+        { jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } },
+      ]);
+      return true;
+    }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
+    expect(result.sent.find(frame => frame.id === 302)?.result).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(result.events.some(event => event.type === "tool_call_start")).toBe(false);
   });
 });
 

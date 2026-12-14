@@ -17,6 +17,8 @@ import { getTokenForAccountQuotaProbe } from "./account-cache";
 import type { AccountQuotaMode, ProviderQuota, ProviderQuotaCreditsUsd } from "../quota-types";
 import { markDisplayOnlyQuota } from "../quota-types";
 import type { OcxProviderConfig } from "../../types";
+import { volcengineArkPlanForBaseUrl } from "../volcengine-ark-plan";
+import { probeVolcenginePlanQuota } from "./volcengine";
 
 // A quota probe must use the provider's inference route so it neither reports a false healthy path nor leaks a key through another exit.
 async function quotaFetch(providerName: string, config: OcxProviderConfig, url: string, init: RequestInit): Promise<Response> {
@@ -1257,10 +1259,11 @@ export function parseBf16AccountMe(
   const concurrency = asRecord(body?.concurrency);
   const inUse = toFiniteNumber(concurrency?.in_use);
   const limit = toFiniteNumber(concurrency?.limit);
-  if (inUse !== undefined && limit !== undefined && inUse >= 0 && limit > 0) {
+  if (inUse !== undefined && Number.isSafeInteger(inUse) && inUse >= 0
+    && limit !== undefined && Number.isSafeInteger(limit) && limit > 0) {
     const percent = normalizePercent((inUse / limit) * 100);
     if (percent !== undefined) {
-      windows.push({ label: `Concurrency (${Math.round(inUse)}/${Math.round(limit)})`, percent });
+      windows.push({ label: `Concurrency (${inUse}/${limit})`, percent });
     }
   }
   return windows;
@@ -1289,10 +1292,9 @@ async function fetchBf16Quota(provider: string, config: OcxProviderConfig): Prom
   if (raw === QUOTA_JSON_READ_FAILURE) return null;
   const windows = parseBf16AccountMe(asRecord(raw));
   if (!windows) return null;
-  return report(provider, "bf16:account-me", markDisplayOnlyQuota({
-    customWindows: windows,
-    updatedAt: Date.now(),
-  }));
+  // Bind the reading to its key without supplying an inference quota.
+  const quota = markDisplayOnlyQuota({ customWindows: windows, updatedAt: Date.now() });
+  return keyReport(provider, "bf16:account-me", quota, config, apiKey, undefined, { bindCredential: true });
 }
 
 
@@ -1683,6 +1685,14 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   if (isCanonicalAbliterationBaseUrl(provider.baseUrl)) return fetchAbliterationQuota;
   // bf16.ai has no registry preset either; match strictly on the canonical api.bf16.ai origin.
   if (isCanonicalBf16BaseUrl(provider.baseUrl)) return fetchBf16Quota;
+  if (volcengineArkPlanForBaseUrl(provider.baseUrl) !== null) {
+    return async (id, config) => {
+      const outcome = await probeVolcenginePlanQuota(id, config);
+      if (outcome.kind === "terminal") return TERMINAL_QUOTA_FAILURE;
+      if (outcome.kind === "unavailable") return null;
+      return keyReport(id, outcome.source, outcome.quota, config, outcome.credentialId);
+    };
+  }
   return null;
 }
 

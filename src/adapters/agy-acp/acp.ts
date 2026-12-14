@@ -310,9 +310,93 @@ function tryClipBoundaryBlock(
  * advertise session-level system prompt support (then it travels on session/new instead, never both).
  */
 export interface AcpPromptStats {
-  promptBytes: number; budgetBytes: number; blocksTotal: number; blocksKept: number;
+  ingressBytes: number; promptBytes: number; budgetBytes: number; blocksTotal: number; blocksKept: number;
   blocksDropped: number; blocksClipped: number; latestUserPreserved: boolean;
   latestUserClipped: boolean; images: number;
+}
+
+const CODEX_METADATA_TAGS = [
+  "environment_context",
+  "collaboration_mode",
+  "skills_instructions",
+  "plugins_instructions",
+  "apps_instructions",
+  "app-context",
+  "model_switch",
+  "multi_agent_mode",
+  "permissions instructions",
+  "memory_instructions",
+  "codex_internal_context",
+  "recommended_plugins",
+  "system-reminder",
+  "turn_aborted",
+  "user_instructions",
+  "INSTRUCTIONS",
+] as const;
+
+const AGENTS_MD_HEADER = "# AGENTS.md instructions";
+
+function skipWhitespace(text: string, pos: number): number {
+  while (pos < text.length && /\s/.test(text[pos]!)) pos++;
+  return pos;
+}
+
+function consumeTagBlock(text: string, pos: number, tag: string): number {
+  const afterTagIdx = pos + 1 + tag.length;
+  const afterTag = text[afterTagIdx];
+  if (afterTag !== ">" && afterTag !== "/" && (afterTag === undefined || !/\s/.test(afterTag))) return -1;
+  const gt = text.indexOf(">", afterTagIdx);
+  if (gt < 0) return -1;
+  const nestedLt = text.indexOf("<", pos + 1);
+  if (nestedLt >= 0 && nestedLt < gt) return -1;
+  if (text[gt - 1] === "/") {
+    if (afterTag === "/" && afterTagIdx !== gt - 1) return -1;
+    return gt + 1;
+  }
+  if (afterTag === "/") return -1;
+  const closeTag = `</${tag}>`;
+  const closeIdx = text.indexOf(closeTag, gt + 1);
+  return closeIdx >= 0 ? closeIdx + closeTag.length : -1;
+}
+
+function consumeCodexMetadataBlock(text: string, pos: number): number {
+  if (text.startsWith(AGENTS_MD_HEADER, pos)) {
+    const nl = text.indexOf("\n", pos);
+    if (nl < 0) return -1;
+    const suffix = text.slice(pos + AGENTS_MD_HEADER.length, nl).replace(/\r$/, "");
+    if (suffix.trim().length > 0 && !suffix.startsWith(" for ")) return -1;
+    const bodyPos = skipWhitespace(text, nl + 1);
+    if (text[bodyPos] === "<" && text.startsWith("INSTRUCTIONS", bodyPos + 1)) {
+      return consumeTagBlock(text, bodyPos, "INSTRUCTIONS");
+    }
+    return -1;
+  }
+  if (text[pos] === "<") {
+    for (const tag of CODEX_METADATA_TAGS) {
+      if (text.startsWith(tag, pos + 1)) return consumeTagBlock(text, pos, tag);
+    }
+  }
+  return -1;
+}
+
+/** Return true only when a user message consists solely of Codex metadata envelopes. */
+export function isCodexMetadataUserText(text: string): boolean {
+  let pos = skipWhitespace(text, 0);
+  if (pos >= text.length) return false;
+  let consumed = 0;
+  while (pos < text.length) {
+    const next = consumeCodexMetadataBlock(text, pos);
+    if (next <= pos) return false;
+    consumed++;
+    pos = skipWhitespace(text, next);
+  }
+  return consumed > 0;
+}
+
+function extractUserText(message: OcxParsedRequest["context"]["messages"][number]): string {
+  if (message.role !== "user") return "";
+  if (typeof message.content === "string") return message.content;
+  return message.content.map(part => part.type === "text" ? part.text : "").filter(Boolean).join("\n");
 }
 
 export function buildAcpPrompt(
@@ -323,7 +407,19 @@ export function buildAcpPrompt(
   onClipped?: (stats: AcpPromptStats) => void,
 ): string {
   const messages = parsed.context.messages;
-  const latestUser = messages.findLastIndex(message => message.role === "user");
+  const hasUserText = (message: OcxParsedRequest["context"]["messages"][number]) =>
+    message.role === "user" && extractUserText(message).trim().length > 0;
+  const isSubstantiveUser = (message: OcxParsedRequest["context"]["messages"][number]) => {
+    if (message.role !== "user") return false;
+    const text = extractUserText(message);
+    return text.trim().length > 0 && !isCodexMetadataUserText(text);
+  };
+  const latestSubstantiveUser = messages.findLastIndex(isSubstantiveUser);
+  // Text alone cannot prove that a block is client metadata: a real request may consist solely of a supported tag.
+  // Every non-empty user block newer than the latest substantive request therefore stays a priority block; only the
+  // substantive request gets the latest-user allowance, so metadata-looking blocks never take it.
+  const latestUser = latestSubstantiveUser >= 0 ? latestSubstantiveUser : messages.findLastIndex(hasUserText);
+  const trailingUser = (index: number) => index > latestSubstantiveUser && hasUserText(messages[index]!);
   interface PromptBlock {
     text: string;
     bytes: number;
@@ -359,14 +455,14 @@ export function buildAcpPrompt(
 
   // A short "go ahead" can refer to both an earlier request and the preceding proposal.
   const before = messages.slice(0, Math.max(latestUser, 0));
-  const priorUser = before.findLastIndex(m => m.role === "user");
+  const priorUser = before.findLastIndex(isSubstantiveUser);
   const priorReply = before.findLastIndex(m => m.role === "assistant" && m.content.some(p => p.type === "text"));
   const final = messages.at(-1);
   let latestUserBlock = -1;
   const pairedCall = final?.role === "toolResult" ? messages.findLastIndex(m =>
     m.role === "assistant" && m.content.some(p => p.type === "toolCall" && p.id === final.toolCallId)) : -1;
   for (const [index, message] of messages.entries()) {
-    const priority = index === latestUser || index === priorUser || index === priorReply
+    const priority = index === latestUser || trailingUser(index) || index === priorUser || index === priorReply
       || index === pairedCall || index === messages.length - 1;
     if (message.role === "toolResult") {
       const body = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
@@ -516,7 +612,7 @@ export function buildAcpPrompt(
   }
   const result = header + blocks.flatMap((_, i) => kept.has(i) ? [kept.get(i)!] : []).join("\n\n");
   onClipped?.({
-    promptBytes: Buffer.byteLength(result, "utf8"), budgetBytes, blocksTotal: blocks.length,
+    ingressBytes: totalBytes, promptBytes: Buffer.byteLength(result, "utf8"), budgetBytes, blocksTotal: blocks.length,
     blocksKept: kept.size, blocksDropped: blocks.length - kept.size,
     blocksClipped: [...kept].filter(([i, text]) => text !== blocks[i]!.text).length,
     latestUserPreserved: latestUserBlock >= 0 && kept.has(latestUserBlock),
@@ -533,6 +629,21 @@ const SAFE_ACP_IMAGE_MIME = /^image\/[a-z0-9.+-]+$/i;
 const MAX_ACP_IMAGE_MIME_LENGTH = 64;
 const VALID_ACP_IMAGE_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
+/** The inline image an ACP prompt accepts: a base64 data URL with a safe image MIME type, or undefined. */
+export function parseAcpInlineImage(imageUrl: string): { base64: string; mediaType: string } | undefined {
+  const image = parseDataUrl(imageUrl);
+  if (
+    !image
+    || image.mediaType.length > MAX_ACP_IMAGE_MIME_LENGTH
+    || !SAFE_ACP_IMAGE_MIME.test(image.mediaType)
+    || !image.base64
+    || image.base64.length % 4 === 1
+    || (image.base64.includes("=") && image.base64.length % 4 !== 0)
+    || !VALID_ACP_IMAGE_BASE64.test(image.base64)
+  ) return undefined;
+  return image;
+}
+
 /** Preserve the transcript positions of images, including MCP tool results.
  * Compact text with the existing history policy before substituting image bytes.
  */
@@ -545,17 +656,8 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
     const content = message.content.map(part => {
       if (part.type === "document") return { type: "text" as const, text: part.text };
       if (part.type !== "image") return part;
-      const image = parseDataUrl(part.imageUrl);
-      if (
-        message.role === "developer"
-        || !image
-        || image.mediaType.length > MAX_ACP_IMAGE_MIME_LENGTH
-        || !SAFE_ACP_IMAGE_MIME.test(image.mediaType)
-        || !image.base64
-        || image.base64.length % 4 === 1
-        || (image.base64.includes("=") && image.base64.length % 4 !== 0)
-        || !VALID_ACP_IMAGE_BASE64.test(image.base64)
-      ) {
+      const image = parseAcpInlineImage(part.imageUrl);
+      if (message.role === "developer" || !image) {
         throw new UnsupportedAcpMedia("Gemini ACP requires inline image attachments in user messages or tool results.");
       }
       const encodedBytes = Buffer.byteLength(image.base64, "utf8");
@@ -583,7 +685,13 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
     includeSystem,
     images.length ? pattern : undefined,
     bodyBudget,
-    stats => onClipped?.({ ...stats, promptBytes: stats.promptBytes + prefixBytes, budgetBytes: MAX_ACP_PROMPT_BYTES, images: images.length }),
+    stats => onClipped?.({
+      ...stats,
+      ingressBytes: stats.ingressBytes + prefixBytes,
+      promptBytes: stats.promptBytes + prefixBytes,
+      budgetBytes: MAX_ACP_PROMPT_BYTES,
+      images: images.length,
+    }),
   );
   const blocks: AcpPromptBlock[] = [];
   if (prefixText) blocks.push({ type: "text", text: prefixText });
@@ -638,11 +746,19 @@ export function mapAcpUsage(raw: unknown): OcxUsage | undefined {
   const cachedRead = nonNegativeToken(u.cachedReadTokens);
   const cachedWrite = nonNegativeToken(u.cachedWriteTokens);
   const thought = nonNegativeToken(u.thoughtTokens);
-  const inputTokens = input ?? 0;
+  // Antigravity CLI reports ACP inputTokens exclusive of cache reads/writes;
+  // normalize to OpenCodex's canonical inclusive OcxUsage.inputTokens contract
+  // (matching usageFromAnthropic, normalizeCostTokens, and calculateCacheHitRate).
+  const inputTokens = (input ?? 0) + (cachedRead ?? 0) + (cachedWrite ?? 0);
   const outputTokens = output ?? 0;
-  const hasPositive = inputTokens > 0 || outputTokens > 0
-    || (cachedRead ?? 0) > 0 || (cachedWrite ?? 0) > 0 || (thought ?? 0) > 0;
-  if (!hasPositive || !Number.isSafeInteger(inputTokens + outputTokens)) return undefined;
+  const hasPositive = inputTokens > 0 || outputTokens > 0 || (thought ?? 0) > 0;
+  if (
+    !hasPositive
+    || !Number.isSafeInteger(inputTokens)
+    || !Number.isSafeInteger(inputTokens + outputTokens)
+  ) {
+    return undefined;
+  }
   return {
     inputTokens,
     outputTokens,

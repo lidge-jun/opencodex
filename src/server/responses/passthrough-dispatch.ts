@@ -27,7 +27,7 @@ import { CopilotAutoAdapterHandoff, type ResponsesTransport } from "./request-tr
 import type { ResponsesEffects } from "./response-effects";
 import { transientSendCapFor, type ResponsesSendBudget } from "./request-send-budget";
 import { renewMainQuotaDispatchForAttempt } from "../../codex/main-account-cache";
-import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
+import { isCanonicalOpenAiForwardProvider, isOpenAiOperatedResponsesDestination } from "../../providers/openai-tiers";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import { resolveConnectTimeoutMs } from "../../stall-timeout";
 import { codexSafetyBufferingFilterOptions, createTerminalStatusTracker } from "../relay";
@@ -185,6 +185,13 @@ import { upstreamErrorMessageFromPayload, ENCRYPTED_FUNCTION_OUTPUT_REJECTION } 
 import { isTransientConsoleGoUploadRejection } from "../../providers/opencode-zen-rate-limit";
 import { unboundPoolSpendRefusalResponse } from "../workflow-refusal";
 import { createNativeContinuationDispatch } from "./native-continuation-send";
+import {
+  attachInheritedConfigurationUpdateReasoning,
+  bindConfigurationUpdateEffortScope,
+  buildPassthroughConfigurationUpdateEffortScope,
+  rememberConfigurationUpdateEffortForLog,
+  rememberInspectedConfigurationUpdateEffort,
+} from "./configuration-update-effort";
 import { guardPassthroughCompletion, isResetReplacementStream, parseOutboundRequestBody, selectPassthroughResetResponse } from "./passthrough-completion";
 
 /** Transfer an uncommitted Copilot exchange to the existing translated pipeline without new admission. */
@@ -569,7 +576,8 @@ export async function preparePassthroughExchange(
       // First terminal stays authoritative even in metadata-only inspection, which
       // intentionally continues parsing after a failed/incomplete terminal.
       const terminal = inspectedTerminalStatus(payload);
-      if (inspectedTerminal === null && terminal !== null) {
+      const isFirstTerminal = inspectedTerminal === null && terminal !== null;
+      if (isFirstTerminal) {
         inspectedTerminal = terminal;
         // The client boundary accepts a terminal by event type, even without a
         // response object. Such a terminal must permanently decline recall.
@@ -613,6 +621,7 @@ export async function preparePassthroughExchange(
       ) !== undefined) {
         inspectionSawUndeclaredTool = true;
       }
+      rememberInspectedConfigurationUpdateEffort(logCtx, terminal, isFirstTerminal, inspectionSawUndeclaredTool, payload);
       // The snapshot callback opts the inspector into output reconstruction. Compaction
       // has no continuation cache, so use the parsed terminal here without adding retention.
       if (responseEffects.plaintextV2AgentMessageToolNames.size === 0 && !rememberPassthroughResponse
@@ -668,6 +677,9 @@ export async function preparePassthroughExchange(
           ).value
         : replayResponse) as typeof replayResponse;
       rememberPassthroughResponse?.(normalizedReplayResponse);
+      if (inspectedTerminal !== "failed" && (response.status === "completed" || response.status === "incomplete")) {
+        rememberConfigurationUpdateEffortForLog(logCtx, response.id);
+      }
       const firstCompletion = !inspectedCompletionSeen;
       inspectedCompletionSeen = true;
       if (firstCompletion && (inspectedTerminal === null || firstTerminalAllowsRecall)) {
@@ -684,7 +696,22 @@ export async function preparePassthroughExchange(
         }
       }
     };
-    recordAdapterReasoning(logCtx, request);
+    const recordPassthroughReasoning = (outbound: typeof request): void => {
+      bindConfigurationUpdateEffortScope(logCtx, buildPassthroughConfigurationUpdateEffortScope({
+        openAiOperated: isOpenAiOperatedResponsesDestination(route.provider),
+        providerName: route.providerName,
+        admissionPrincipalId: parsed._admissionPrincipalId,
+        admission: options.admission,
+        inboundTransport: options.inboundTransport,
+        replayScope: options.replayScope,
+        stateOptions: responseStateOptions(),
+        ownThreadId: parsed._codexOwnThreadId,
+        conversationId: logCtx.conversationId,
+      }));
+      attachInheritedConfigurationUpdateReasoning(logCtx, outbound);
+      recordAdapterReasoning(logCtx, outbound);
+    };
+    recordPassthroughReasoning(request);
     recordAdapterTier(logCtx, request);
     const actualHostKey = upstreamHostHealthKey(
       route.providerName,
@@ -1148,7 +1175,7 @@ export async function preparePassthroughExchange(
           });
         }
         refreshRequestToolAliases(request);
-        if (!replay) { recordAdapterReasoning(logCtx, request); recordAdapterTier(logCtx, request); }
+        if (!replay) { recordPassthroughReasoning(request); recordAdapterTier(logCtx, request); }
       } catch (err) {
         if (err instanceof CodexInstallationIdUnavailableError || err instanceof ContinuationReplayRequiredError) return { failed: transportFailureResponse(err) };
         upstream.abort();
@@ -1607,7 +1634,7 @@ export async function preparePassthroughExchange(
     }
     if (upstreamResponse.status === 429 && request.tierLog?.outcome.firstPartyOpenAiFlexModel
       && await isOpenAiFlexCapacityResponse(upstreamResponse, upstream.signal)) break passthroughRecovery;
-    const keyRotation = await rotatePassthroughKeyOn429({ config, route, parsed, response: upstreamResponse, adapterName: transportState.adapter.name, budgetSpent: () => sendBudgetExhausted(transientSendAttempts()), refetch: () => rebuildAndRefetch("key-429") }); if (keyRotation) { if ("failed" in keyRotation) return keyRotation.failed; upstreamResponse = keyRotation; continue passthroughRecovery; }
+    const keyRotation = await rotatePassthroughKeyOn429({ config, route, parsed, response: upstreamResponse, adapterName: transportState.adapter.name, signal: upstream.signal, onResponseReplaced: next => { upstreamResponse = next; }, budgetSpent: () => sendBudgetExhausted(transientSendAttempts()), refetch: () => rebuildAndRefetch("key-429") }); if (keyRotation) { if ("failed" in keyRotation) return keyRotation.failed; upstreamResponse = keyRotation; continue passthroughRecovery; }
     const captureAffinityResponse = (
       response: Response,
       captureAuthCtx: CodexAuthContext = admissionState.authCtx,
