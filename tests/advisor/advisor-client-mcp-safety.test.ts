@@ -142,6 +142,63 @@ describe("Advisor client MCP safety", () => {
     expect(waits[0]).toBeLessThan(45_000);
     expect(waits[1]).toBe(0);
   });
+  test.each(["abort", "deadline"] as const)("MCP stops waiting for stalled discovery on %s and never sends late", async mode => {
+    const caller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let sends = 0;
+    let discoverySignal: AbortSignal | undefined;
+    const pending = callAdvisorConsultApi({ question: "review" }, {
+      waitMs: 0,
+      findLiveProxy: async io => {
+        discoverySignal = io?.signal;
+        started.resolve();
+        await release.promise;
+        return { pid: null, port: 10100, source: "config" };
+      },
+      fetchImpl: (async () => { sends++; return Response.json({ content: "late" }); }) as typeof fetch,
+    }, caller.signal);
+    await started.promise;
+    if (mode === "abort") caller.abort();
+    try {
+      const result = await Promise.race([pending, Bun.sleep(mode === "abort" ? 250 : 1600).then(() => null)]);
+      expect(result?.isError).toBe(true);
+      expect(result?.content[0]?.text).toContain("no consultation request was sent");
+      expect(discoverySignal?.aborted).toBe(true);
+    } finally {
+      release.resolve();
+      await pending;
+      await Bun.sleep(0);
+    }
+    expect(sends).toBe(0);
+  });
+  test("MCP budgets proxy discovery and uses the verified endpoint once", async () => {
+    let probes = 0;
+    let deadlineAt: number | undefined;
+    const started = Date.now();
+    let postedWait = -1;
+    const result = await callAdvisorConsultApi({ consultationId: "existing" }, {
+      waitMs: 5000,
+      prepareRuntime: () => Bun.sleep(30),
+      findLiveProxy: async io => {
+        probes++;
+        deadlineAt = io?.deadlineAt;
+        await Bun.sleep(50);
+        return { pid: null, port: 12345, hostname: "127.0.0.1", source: "runtime" };
+      },
+      fetchImpl: (async (input, init) => {
+        expect(String(input)).toBe("http://127.0.0.1:12345/api/advisor/consult");
+        postedWait = JSON.parse(String(init?.body)).waitMs;
+        return Response.json({ content: "done" });
+      }) as typeof fetch,
+    });
+    expect(result.content[0]?.text).toBe("done");
+    expect(probes).toBe(1);
+    expect(deadlineAt).toBeGreaterThan(started);
+    expect(deadlineAt).toBeLessThan(Date.now() + 6000);
+    expect(postedWait).toBeGreaterThan(0);
+    expect(postedWait).toBeLessThan(4950);
+  });
   test("MCP identifiers scope budgets without selecting local transcripts", async () => {
     const bodies: Array<Record<string, unknown>> = [];
     const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {

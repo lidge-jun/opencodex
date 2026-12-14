@@ -75,15 +75,16 @@ function errorMessageFromBody(body: unknown, fallback: string): string {
   return fallback;
 }
 
-// One caller can stop waiting while another completes the shared preflight.
-async function waitForPreflight(prepare: () => Promise<void>, signal: AbortSignal): Promise<void> {
+// A caller can stop waiting even when a shared preflight or a probe has not settled.
+async function waitForSetup<T>(prepare: () => Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   const aborted = Promise.withResolvers<never>();
   const onAbort = () => aborted.reject(signal.reason);
   signal.addEventListener("abort", onAbort, { once: true });
   try {
-    await Promise.race([aborted.promise, prepare()]);
+    const result = await Promise.race([aborted.promise, prepare()]);
     signal.throwIfAborted();
+    return result;
   } finally {
     signal.removeEventListener("abort", onAbort);
   }
@@ -118,16 +119,22 @@ export async function callAdvisorConsultApi(
       };
   // Discovery only needs the MCP contract. Load authenticated proxy discovery
   // when a consultation is requested, including when polling an existing one.
-  const { RuntimeApiError, runtimeRequest } = await import("../cli/runtime-api");
+  const { RuntimeApiError, runtimeBaseUrl, runtimeRequest } = await import("../cli/runtime-api");
   const deadline = new AbortController();
   const startedAt = performance.now();
   const timeoutMs = Math.max(0, effectiveWaitMs) + MCP_TRANSPORT_MARGIN_MS;
+  const deadlineAt = Date.now() + timeoutMs;
   const timer = setTimeout(() => deadline.abort(), timeoutMs);
   const requestSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   let runtimePrepared = false;
   try {
-    if (options.prepareRuntime) {
-      await waitForPreflight(options.prepareRuntime, requestSignal);
+    if (options.prepareRuntime) await waitForSetup(options.prepareRuntime, requestSignal);
+    const baseUrl = options.baseUrl || await waitForSetup(
+      () => runtimeBaseUrl(options, { deadlineAt, signal: requestSignal }),
+      requestSignal,
+    );
+    requestSignal.throwIfAborted();
+    if (options.prepareRuntime || !options.baseUrl) {
       // Reserve transport time for the result or polling ID, including after a cold start.
       const elapsedMs = performance.now() - startedAt;
       if (elapsedMs >= timeoutMs) {
@@ -145,7 +152,7 @@ export async function callAdvisorConsultApi(
         body: JSON.stringify(payload),
         signal: requestSignal,
       },
-      options,
+      { ...options, baseUrl },
     );
     if (res.status === "in_progress" && typeof res.consultationId === "string") {
       const elapsed = typeof res.elapsedMs === "number" ? res.elapsedMs : 0;
