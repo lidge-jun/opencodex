@@ -36,7 +36,9 @@ The combo's request outcome and its child's [sealed upstream refusal](../usage-c
 can have different statuses. Child finalization preserves the refusal's physical attempt.
 
 When ladder exhaustion returns a child response, the combo's logical row takes diagnostics from that
-child. A synthetic exhaustion response can retain child diagnostics. For example, the quota-cooldown
+child. The request context retains its resolved provider in `comboFailureProvider` for pre-turn
+compaction policy checks. This field stays internal and the route trace keeps the initial pick.
+A synthetic exhaustion response can retain child diagnostics. For example, the quota-cooldown
 snapshot exit can adopt the last failed child's diagnostics before returning a synthetic 503 with
 quota cooldown advice. Only HTTP 402 and 429 qualify as retained quota responses, and the replay
 refusal marker excludes those refusals from quota retention. An HTTP 504 from a
