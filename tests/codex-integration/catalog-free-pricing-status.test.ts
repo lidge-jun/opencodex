@@ -119,6 +119,20 @@ describe("discovered model pricing classification (#3666)", () => {
     expect(catalogHintsFromModelsApiItem("opencode-zen", { ...item, metadata }).pricingStatus).toBe("free");
   });
 
+  test.each([
+    ["text", { input: { price: 0 }, output: { price: 0 }, request: 0.05 }],
+    ["input", { input: { price: 0, cache_write: 0.05 }, output: { price: 0 } }],
+    ["output", { input: { price: 0 }, output: { price: 0, extra: { price: 1 } } }],
+  ] as const)("unsupported %s fields prevent a free label but never hide a known charge", (_, text) => {
+    for (const pricing of [undefined, { prompt: 0, completion: 0 }]) {
+      const item = { id: "mixed", cost: { text }, pricing };
+      expect(discoveredPricingStatus(item)).toBe("unknown");
+      expect(catalogHintsFromModelsApiItem("opencode-go", item).pricingStatus).toBeUndefined();
+      const paid = { ...item, cost: { text: { ...text, output: { ...text.output, price: 1 } } } };
+      expect(catalogHintsFromModelsApiItem("opencode-go", paid).pricingStatus).toBe("paid");
+    }
+  });
+
   test("malformed published text-cache pricing is never displayed as free", () => {
     for (const cache of [1, "", true, [], {}, { other: 0.01 }]) {
       const item = { id: "unclassified-cache", cost: { text: { input: { price: 0, cache }, output: { price: 0 } } } };

@@ -819,9 +819,13 @@ function discoveredGoTextPricingStatus(value: unknown): "free" | "paid" | "unkno
   const text = plainRecord(value);
   if (!text) return "unknown";
   const rates: Array<number | undefined> = [];
+  // Unknown fields can describe additional charges. Keep looking for known positive rates.
+  if (Object.keys(text).some(key => key !== "input" && key !== "output")) rates.push(undefined);
   for (const side of [plainRecord(text.input), plainRecord(text.output)]) {
     rates.push(discoveredPricingRate(side?.price));
-    if (!side || !("cache" in side)) continue;
+    if (!side) continue;
+    if (Object.keys(side).some(key => key !== "price" && key !== "cache")) rates.push(undefined);
+    if (!("cache" in side)) continue;
     const cache = plainRecord(side.cache);
     if (!cache || Object.keys(cache).length === 0) rates.push(undefined);
     for (const [key, rate] of Object.entries(cache ?? {})) {

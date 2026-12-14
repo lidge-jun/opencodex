@@ -73,7 +73,8 @@ For the dashboard’s Free filter, `src/codex/catalog/model-hints.ts` checks
 `pricing`, `metadata.pricing` and `cost.text` together. Any recognized positive
 rate, including cache reads and writes, makes the row paid. Otherwise every
 published source must contain a complete zero pair with valid zero rates for
-any additional charges. Only `opencode-go` can qualify on `cost.text` alone.
+any additional charges. Extra fields on the text price, either side or its cache
+prevent a free label. Only `opencode-go` can qualify on `cost.text` alone.
 The catalog omits `pricingStatus` when the evidence is insufficient. Covered by
 `tests/codex-integration/catalog-free-pricing-status.test.ts`.
 
