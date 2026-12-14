@@ -626,6 +626,11 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         }
         return;
       }
+      if (incoming.abortSignal?.aborted || readAgyExecutable(turn.binary)?.identity !== turn.executableIdentity) {
+        await cleanup(workspace);
+        if (!incoming.abortSignal?.aborted) emit(failure("agy_acp_unavailable", "the Antigravity CLI changed during startup"));
+        return;
+      }
     }
     const live = resumeFrom?.live;
     let child: AgyAcpChild;

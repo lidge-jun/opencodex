@@ -3,11 +3,11 @@
  * actionable catalog errors, and inline images fitted to the ACP encoded byte caps (#9452).
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearKeptSessionsForTests } from "../../src/adapters/agy-acp/adapter";
+import { clearKeptSessionsForTests, createAgyAcpAdapter } from "../../src/adapters/agy-acp/adapter";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { createTurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { AgyToolCatalogError, stageClientTools } from "../../src/adapters/agy-acp/client-tools";
@@ -21,7 +21,8 @@ import { recordedEmittedPosition, TIER_SPECS } from "../../src/adapters/anthropi
 import { resetNormalizeStateForTests } from "../../src/adapters/anthropic-image-normalize";
 import type { OcxParsedRequest, OcxTool } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
-import { errorCode, methods, parsed, run, script, terminal, type Frame } from "../fixtures/agy-acp/harness";
+import { errorCode, methods, parsed, provider as acpProvider, run, script, terminal, type Frame } from "../fixtures/agy-acp/harness";
+import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 
 beforeEach(() => resetNormalizeStateForTests());
 afterEach(() => {
@@ -343,23 +344,28 @@ describe("inline images fitted to the ACP encoded byte caps", () => {
   });
 
   test("keeps an already-smaller replacement when a later ladder step returns pass", async () => {
-    // Source is a 1x1 PNG over the total budget across two copies, with mediaType png so later
-    // tiers pass through if their hardCap still allows the source; ensure the smaller tier-0 encode
-    // is retained instead of reverting to the larger original bytes.
+    // Three ~3.5 MiB 1x1 PNGs exceed the 6 MiB aggregate cap while each stays under the 4 MiB
+    // per-image cap. Demoting slot 0 shrinks it to `smaller`, yet slots 1+2 still exceed 6 MiB,
+    // so slot 0 walks all the way to TERMINAL_POS (hardCap = Infinity, 1x1 <= 320px), where
+    // processAt returns "pass". Slot 0 must retain `smaller` instead of reverting to `raw`.
     const raw = paddedPng(Math.floor(MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES * 0.45), 46);
     const smaller = "B".repeat(128);
-    const req = imageRequest(dataUrl(raw), dataUrl(raw));
-    let calls = 0;
+    const req = imageRequest(dataUrl(raw), dataUrl(raw), dataUrl(raw));
+    let encodeCalls = 0;
+    let validateCalls = 0;
     const fitted = await fitAcpImages(req, undefined, {
       encode: async () => {
-        calls++;
+        encodeCalls++;
         return { data: smaller, mediaType: "image/jpeg" };
       },
-      validate: async () => {},
+      validate: async () => {
+        validateCalls++;
+      },
     });
-    expect(calls).toBeGreaterThan(0);
+    expect(encodeCalls).toBeGreaterThan(1);
+    expect(validateCalls).toBeGreaterThan(0);
     const blocks = acpPromptBlocks(fitted, false).filter(b => b.type === "image");
-    expect(blocks.some(b => b.data === smaller)).toBe(true);
+    expect(blocks.map(b => b.data)).toEqual([smaller, smaller, raw]);
   });
 });
 
@@ -490,5 +496,64 @@ describe("image fitting across retained ACP sessions", () => {
     expect(initial.removed).toBe(true);
     if (settlement === "child exit") expect(errorCode(second)).toBe("agy_acp_protocol");
     else expect(terminal(second)).toEqual([]);
+  });
+
+  test("revalidates executable identity after deferred full-history fitting before spawning", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-deferred-bin-"));
+    const bin = join(root, "agy");
+    const replacement = join(root, "agy-next");
+    writeFileSync(bin, "v1");
+    writeFileSync(replacement, "v2-replacement");
+    try {
+      const first = imageRequest(dataUrl(PIXEL.toString("base64")));
+      const initial = await run(script((frame, api) => {
+        if (frame.method !== "session/prompt") return;
+        api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
+        api.reply(frame.id, { stopReason: "end_turn" });
+        api.exit(0);
+        return true;
+      }, { resume: true, image: true }), { parsed: first, deps: { resolveBinary: () => bin } });
+      expect(terminal(initial)).toMatchObject([{ type: "done" }]);
+
+      const followUp = parsed();
+      followUp.context.messages = [
+        first.context.messages[0]!,
+        { role: "assistant", content: [{ type: "text", text: "hello" }] },
+        { role: "user", content: [{ type: "text", text: "FOLLOW-UP" }] },
+      ];
+      let spawned = 0;
+      let removed = false;
+      const events: Array<Record<string, unknown>> = [];
+      const adapter = createAgyAcpAdapter(
+        { ...acpProvider, proxy: "http://127.0.0.1:8888" },
+        {
+          resolveBinary: () => bin,
+          probeVersion: async () => ({ ok: true, version: "1.5.3" }),
+          createWorkspace: async () => ({ dir: root, tmp: root, remove: async () => { removed = true; } }),
+          reap: async () => {},
+          spawn: () => {
+            spawned++;
+            throw new Error("must not spawn after executable identity changed");
+          },
+          fitImages: async (request, signal, options) => {
+            if (request.context.messages.length === 3) renameSync(replacement, bin);
+            return fitAcpImages(request, signal, options);
+          },
+        },
+      );
+      await runWithRequestPeer({ local: true }, () =>
+        adapter.runTurn!(followUp, { headers: new Headers(), translatorBudget: undefined as never }, event => events.push(event as Record<string, unknown>)));
+
+      expect(spawned).toBe(0);
+      expect(removed).toBe(false);
+      expect(initial.removed).toBe(true);
+      expect(events).toMatchObject([{
+        type: "error",
+        code: "agy_acp_unavailable",
+        message: expect.stringContaining("changed during startup"),
+      }]);
+    } finally {
+      removeTreeWithRetry(root);
+    }
   });
 });
