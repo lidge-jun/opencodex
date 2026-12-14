@@ -959,7 +959,7 @@ En la búsqueda web alojada, cada cuenta secundaria usa su propio proxy o, si no
 
 El enrutamiento resuelve un extremo del proveedor antes del adaptador. Para la mayoría de las funciones integradas, el punto final del registro gana sobre el `baseUrl` configurado. Cuatro tipos de entrada mantienen la URL configurada:
 
-- proveedores habilitados para anulación: `ollama`, `vllm`, `lm-studio`, `litellm`, `qwen-cloud` y `alibaba-token-plan-intl`;
+- proveedores habilitados para anulación: `ollama`, `vllm`, `lm-studio`, `rapid-mlx`, `litellm`, `qwen-cloud` y `alibaba-token-plan-intl`;
 - plantillas de registro rellenadas por el usuario, tales como `azure-openai` y `cloudflare-ai-gateway`;
 - preajustes fijos de clave API promovidos que conservan un destino personalizado más antiguo con el mismo nombre; y
 - proveedores ausentes del registro.
