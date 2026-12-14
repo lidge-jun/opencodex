@@ -738,7 +738,7 @@ proof that a long conversation retained its goals; verify the next turn on the o
 summary as a recovered task. With `"compactionOverflowShrink": true` (default off), a routed compaction that the provider rejects
 with a classified context overflow is retried once on the same route with a smaller input, the remedy Codex applies to its own local
 compaction: oversized tool outputs keep their beginning and end, then the oldest assistant turns, reasoning and tool call/output pairs
-are left out, while user, developer and system messages, earlier summaries and unknown items stay. The size follows the provider's
+are left out, while user, developer and system messages, delegated sub-agent task inputs, earlier summaries and unknown items stay. The size follows the provider's
 "X tokens > Y" numbers when given, otherwise half the input. The retry shares the send budget, follows the same refusals as `compactionRecovery`, runs before it for overflows only, and the recovered summary notes that history was shortened.
 
 ### Authless Codex Desktop (opt-in)

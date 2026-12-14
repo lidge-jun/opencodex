@@ -1075,5 +1075,43 @@ describe("same-route compaction overflow shrink", () => {
     expect(sentText(1)).toContain("characters omitted by OpenCodeX");
     expect(log.provider).toBe("source");
   });
+
+  test("a same-route shrink keeps one redirect hop: a -> b stays on b even when b -> c is also configured", async () => {
+    const config = shrinkSettings(false);
+    config.blockedModelRedirects = { "swe-2": "swe-3", "swe-3": "swe-4" };
+    const response = await handleResponses(request(bigBody()), config, { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-3", "swe-3"]);
+  });
+
+  test("a same-route shrink re-sends the first attempt's credentials to the same destination", async () => {
+    const original = request(bigBody());
+    const sent: Headers[] = [];
+    const response = await runWithCompactionRecovery(
+      original, shrinkSettings(false), { model: "", provider: "" },
+      { translatorBudget: createTranslatorBudget(), sendBudget: createRequestExecutionBudget() },
+      async (child, config, log, options) => {
+        sent.push(new Headers(child.headers));
+        return handleResponses(child, config, log, { ...options, compactionRecoveryAttempted: true });
+      },
+    );
+    expect((await response.json()).status).toBe("completed");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.get("authorization")).toBe("Bearer inbound-fixture");
+    expect(sent[1]!.get("authorization")).toBe(sent[0]!.get("authorization"));
+    expect(sent[1]!.get("chatgpt-account-id")).toBe(sent[0]!.get("chatgpt-account-id"));
+  });
+
+  test("a delegated sub-agent task seed survives the shrink untouched", async () => {
+    const task = "Delegated task MARKER-TASK-55: " + "keep every constraint. ".repeat(4_000);
+    const seed = { type: "function_call_output", id: "seed_1", name: "spawn_agent", namespace: "multi_agent", output: task };
+    const payload = bigBody();
+    (payload.input as unknown[]).unshift(seed);
+    const json = await (await handleResponses(request(payload), shrinkSettings(false), { model: "", provider: "" })).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(1)).toContain("MARKER-TASK-55");
+    expect(sentText(1).split("keep every constraint.").length - 1).toBe(4_000);
+  });
 });
 

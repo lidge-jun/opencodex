@@ -10,11 +10,13 @@
  * 2. If that is not enough, the oldest droppable items leave, oldest first. A tool call and its
  *    output leave together so the provider never sees an orphan.
  *
- * User, developer and system messages, earlier compaction items, the compaction trigger and any
- * item type this module does not recognize are never removed or rewritten. The budget comes from
- * the provider's own overflow report when its wording carries both numbers, otherwise from a fixed
+ * User, developer and system messages, earlier compaction items, the compaction trigger, Codex
+ * external task input (a call-less `function_call_output` seed, see `task-input.ts`) and any item
+ * type this module does not recognize are never removed or rewritten. The budget comes from the
+ * provider's own overflow report when its wording carries both numbers, otherwise from a fixed
  * ratio. Pure: no I/O, no configuration reads; the caller decides eligibility.
  */
+import { externalTaskInputOutput } from "./task-input";
 
 /** Tool results whose text may be trimmed. Client-owned shell/computer/patch outputs never reach here. */
 const TOOL_OUTPUT_TYPES: ReadonlySet<string> = new Set(["function_call_output", "custom_tool_call_output", "tool_search_output"]);
@@ -93,7 +95,12 @@ function isDroppable(item: unknown): boolean {
   if (item.type === "message" || (item.type === undefined && typeof item.role === "string")) {
     return item.role === "assistant";
   }
-  return DROPPABLE_TYPES.has(String(item.type));
+  return DROPPABLE_TYPES.has(String(item.type)) && !isExternalTaskInput(item);
+}
+
+/** A sub-agent's delegated task arrives as a call-less tool output; it is user input, not a result. */
+function isExternalTaskInput(item: Item): boolean {
+  return externalTaskInputOutput(item) !== undefined;
 }
 
 /** Text carried by a tool output, as one string or as a list of input_text/output_text parts. */
@@ -172,7 +179,8 @@ export function shrinkCompactionInputForOverflow(input: readonly unknown[], rati
   let omittedChars = 0;
 
   // 1. Trim oversized tool outputs under one shared cap.
-  const outputIndexes = items.flatMap((item, index) => isRecord(item) && TOOL_OUTPUT_TYPES.has(String(item.type)) ? [index] : []);
+  const outputIndexes = items.flatMap((item, index) =>
+    isRecord(item) && TOOL_OUTPUT_TYPES.has(String(item.type)) && !isExternalTaskInput(item) ? [index] : []);
   if (outputIndexes.length > 0) {
     const lengths = outputIndexes.map(index => outputTextLength(items[index] as Item));
     const textTotal = lengths.reduce((sum, length) => sum + length, 0);
@@ -188,18 +196,21 @@ export function shrinkCompactionInputForOverflow(input: readonly unknown[], rati
   }
 
   // 2. Drop the oldest droppable items until the input fits, keeping call/output pairs together.
+  // Partners are indexed once so a long tool history stays linear rather than rescanned per group.
+  const partners = new Map<string, number[]>();
+  items.forEach((item, index) => {
+    if (!isRecord(item) || typeof item.call_id !== "string" || !isDroppable(item)) return;
+    const members = partners.get(item.call_id);
+    if (members) members.push(index);
+    else partners.set(item.call_id, [index]);
+  });
   let current = items.reduce<number>((sum, item) => sum + itemChars(item), 0);
   const removed = new Set<number>();
   for (let index = 0; index < items.length && current > targetChars; index += 1) {
     const item = items[index];
     if (removed.has(index) || !isDroppable(item)) continue;
-    const group = [index];
     const callId = isRecord(item) && typeof item.call_id === "string" ? item.call_id : undefined;
-    if (callId !== undefined) {
-      items.forEach((other, otherIndex) => {
-        if (otherIndex !== index && isRecord(other) && other.call_id === callId && isDroppable(other)) group.push(otherIndex);
-      });
-    }
+    const group = callId !== undefined ? partners.get(callId) ?? [index] : [index];
     for (const member of group) {
       if (removed.has(member)) continue;
       removed.add(member);

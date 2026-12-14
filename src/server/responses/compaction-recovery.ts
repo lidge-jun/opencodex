@@ -291,7 +291,9 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     let childModel: string;
     if (shrink) {
       childRoute = sourceRoute;
-      childModel = `${sourceRoute.providerName}/${sourceRoute.modelId}`;
+      // Re-send the selector exactly as the first attempt parsed it. Rebuilding it from the resolved
+      // route would be read as a fresh public selector and could take a further redirect hop.
+      childModel = String(snapshot.model);
     } else {
       const decision = target ? decideCompactionRecovery(recovery, evidence) : undefined;
       // The original attempt may have yielded while an operator assigned this selector to a combo.
@@ -349,8 +351,12 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     delete logCtx.terminalErrorCode;
     delete logCtx.terminalIncompleteReason;
     const headers = new Headers(req.headers);
-    headers.delete("authorization");
-    headers.delete("chatgpt-account-id");
+    // Another provider must not receive the caller's credentials. A same-route shrink goes back to
+    // the destination that already received them, so it keeps the first attempt's headers.
+    if (!shrink) {
+      headers.delete("authorization");
+      headers.delete("chatgpt-account-id");
+    }
     headers.delete("content-length");
     headers.delete("content-encoding");
     headers.set("content-type", "application/json");
@@ -372,7 +378,8 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
       fallback = await dispatch(child, config, logCtx, {
         ...options, clientModelLabel: firstOptions.clientModelLabel, compactionRecoveryAttempted: true, compactionRecoveryPermit: recoveryPermit,
         compactionRecoveryTargetProvider: childRoute.providerName,
-        compactionRoutingOverride: { sourceModel: originalModel },
+        // A shrink repeats the first attempt's routing decision; the emergency target keeps the logical model.
+        compactionRoutingOverride: shrink ? firstOptions.compactionRoutingOverride ?? undefined : { sourceModel: originalModel },
         onRequestBodyRead: undefined, onRequestBodyParsed: undefined,
         onCompactionRecoveryRoute: undefined, onCompactionRecoveryAdapterEvent: undefined,
         onCompactionRecoverySendsReported: count => {

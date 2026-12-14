@@ -110,5 +110,27 @@ describe("same-route compaction input shrink", () => {
     const result = shrinkCompactionInputForOverflow([user("goal"), call("c"), output("c", randomish(80_000)), { type: "compaction_trigger" }], 0.5);
     expect(compactionOverflowShrinkNotice(result)).toContain("1 oversized tool output(s) were shortened");
   });
+
+  test("keeps a call-less external task input seed whole while trimming real tool outputs", () => {
+    const seed = { type: "function_call_output", id: "seed_1", name: "spawn_agent", namespace: "multi_agent", output: randomish(60_000) };
+    const input = [seed, user("goal"), fnCall("a"), fnOutput("a", randomish(60_000)), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.2);
+    expect(result.changed).toBe(true);
+    expect(result.input[0]).toBe(seed);
+  });
+
+  test("drops paired history from a long tool log and keeps every pair whole", () => {
+    const input: unknown[] = [user("goal")];
+    for (let index = 0; index < 10_000; index += 1) input.push(fnCall("c" + index), fnOutput("c" + index, "ok " + index));
+    input.push(user("latest"), { type: "compaction_trigger" });
+    const result = shrinkCompactionInputForOverflow(input, 0.3);
+    const kept = result.input as Array<{ type?: string; call_id?: string }>;
+    const calls = kept.filter(item => item.type === "function_call").map(item => item.call_id).sort();
+    const outputs = kept.filter(item => item.type === "function_call_output").map(item => item.call_id).sort();
+    expect(result.droppedItems).toBeGreaterThan(0);
+    expect(calls).toEqual(outputs);
+    expect(calls).toContain("c9999");
+    expect(calls).not.toContain("c0");
+  });
 });
 
