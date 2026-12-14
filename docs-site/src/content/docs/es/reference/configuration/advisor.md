@@ -63,6 +63,12 @@ Puedes administrarlo en **Advisor** —la casilla para compartir contexto empiez
 
 ## Mismo modelo que el principal
 
+En la página **Advisor**, elige otro modelo concreto en **Modelo alternativo** para los
+agentes que pasan por el proxy y usan el modelo principal de Advisor. Guarda los cambios.
+Si dejas este campo vacío, se omite esa consulta.
+La conexión automática de MCP es independiente. Las consultas externas de MCP usan el
+modelo principal de Advisor.
+
 Un asesor que es el mismo modelo que el principal no aporta una segunda opinión independiente, así que OpenCodex no consulta al modelo principal sobre su propio trabajo. Cuando `model` es el modelo principal enrutado, OpenCodex consulta `fallbackModel` en su lugar. Si no hay `fallbackModel`, o también es el modelo principal, el asesor se omite en esa solicitud: el modelo principal no recibe la herramienta `advisor`, ni consultas automáticas, ni el aviso del asesor. En la ruta traducida, el proxy también registra una sola línea `[advisor] skipped same-model`.
 
 ```sh
@@ -81,6 +87,15 @@ Los turnos de Chat nativo y de Messages con clave de API usan la ruta traducida 
 - **`manual`**: solo se consulta cuando el modelo principal llama explícitamente a la herramienta sintética `advisor`. El proxy intercepta la llamada; el cliente no la ve y no se ejecuta como herramienta local.
 - **`preflight`**: OpenCodex intenta además una consulta automática por tarea. Después de la primera señal de orientación —una llamada a herramienta del asistente o un resultado de herramienta posterior al último mensaje del usuario—, consulta al asesor antes del siguiente turno del modelo principal. No requiere que este llame a la herramienta. El disparador es una aproximación determinista, no una detección semántica de que el modelo esté atascado. Si la consulta falla, la tarea continúa y el fallo no se trata como una recomendación válida. El tipo de fallo determina cuándo se puede volver a consultar.
 - **`adaptive`**: añade consultas tras una reparación fallida al intento inicial de `preflight`. Debe observar una validación que termine con error, una edición de archivo posterior que tenga éxito y una nueva ejecución del **mismo comando en el mismo directorio de trabajo** que vuelva a fallar. Una validación exitosa borra el estado de fallo. Una comprobación iniciada antes de la edición no cuenta como reintento posterior. Los intentos iniciales y los de reparación tienen registros de deduplicación separados. Solo los clientes con identidad de conversación estable reciben consultas adaptativas automáticas.
+
+<a id="advisor-with-code-mode"></a>
+
+### Asesor con Code Mode
+
+Llama directamente a la herramienta Advisor, no mediante `exec` de Code Mode. Tras dos intentos
+de buscar Advisor dentro de Code Mode, el proxy deja de repetir el recordatorio de enrutamiento
+hasta el siguiente mensaje del usuario. Esto no retira la herramienta Advisor ni cambia el
+presupuesto de consultas.
 
 <a id="adaptive-budget-and-evidence"></a>
 

@@ -1,13 +1,12 @@
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import { clearIdleWindowSteering, pickIdleWindowAccount } from "./routing/idle-window";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
-import { codexQuotaHasFreshUsage } from "./quota-observation-freshness";
 import { saveConfigPreservingClaudeCode } from "../config";
 import { isCodexAccountGenerationLive, registerCodexRefreshGenerationHandoff } from "./account-store";
 import { handOffThreadAffinityGeneration } from "./routing/thread-affinity";
 import { codexAccountLogLabel } from "./account-label";
 import { isCodexAccountPaused } from "./account-pause";
-import { clearCodexAccountPin, pinnedCodexAccountId, codexAccountPriorityFailbackEnabled, CODEX_PRIORITY_FAILBACK_REFRESH_MS } from "./account-priority";
+import { clearCodexAccountPin, pinnedCodexAccountId } from "./account-priority";
 import { isCodexAccountUsable, type CodexAccountUsabilityOptions } from "./account-usability";
 import { markAccountNeedsReauth } from "./account-runtime-state";
 import { codexAccountPinDrainReason } from "./routing/pin-drain";
@@ -103,6 +102,7 @@ import {
   applyFailureFailover,
   applyQuotaAutoSwitch,
   codexAccountBlockReason,
+  codexPoolAccountNeedsCredits,
   getEligiblePoolAccounts,
   getPoolAccountPlanForSelection,
   hasCodexQuotaHeadroom,
@@ -111,7 +111,9 @@ import {
   isCodexAccountSelectable,
   isHealthySharedCodexSelection,
   isUnknownUsage,
+  pickAffinityPriorityFailback,
   pickAlternateCodexAccount,
+  pickIncludedUsageReplacement,
   pickLowerUsageAccount,
   pickLowestUsageAmong,
   pickLowestUsageCodexAccount,
@@ -119,6 +121,7 @@ import {
   pickResetFirstCodexAccount,
   pickUnboundStrategyAccount,
   preferModelEntitledAccount,
+  modelRefusalAffinityReplacement,
   sharedStateSelectionOptions,
   sharesActiveSelection,
   strategySelectionOptionsForModelDetour,
@@ -332,17 +335,12 @@ function isTransientHoldSpentForAccount(threadId: string, accountId: string, now
   return matched;
 }
 
-/**
- * Who serves this thread while its own account is held. Prefers the account already doing so,
- * because a detour that moves every turn is just the original defect wearing a different name.
- */
-function transientDetourAccount(
+function healthyTransientDetourAccount(
   config: OcxConfig,
   entry: ThreadAffinityEntry,
   now: number,
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
-  mode: "commit" | "peek" = "commit",
 ): string | null {
   const held = entry.transientDetourAccountId;
   if (
@@ -352,9 +350,25 @@ function transientDetourAccount(
     && !hasUnrecoveredCodexQuotaRefusal(held, quotaScope)
     && !shouldFailover(config, held, now)
     && !isCodexAccountSoftAvoided(held, now)
+    && (!selectionOptions?.observedDeniedModelAccountIds?.has(held)
+      || selectionOptions.retainAccountForUploadedFiles === true || pinnedCodexAccountId(config) === held)
   ) {
     return held;
   }
+  return null;
+}
+
+/** Prefer the current detour while it can still serve without an included-usage replacement. */
+function transientDetourAccount(
+  config: OcxConfig,
+  entry: ThreadAffinityEntry,
+  now: number,
+  quotaScope?: CodexQuotaScope,
+  selectionOptions?: CodexAccountUsabilityOptions,
+  mode: "commit" | "peek" = "commit",
+): string | null {
+  const held = healthyTransientDetourAccount(config, entry, now, quotaScope, selectionOptions);
+  if (held !== null) return pickIncludedUsageReplacement(config, held, now, quotaScope, selectionOptions) ?? held;
   // Preview must name the same account resolve would, including before any detour has been
   // recorded -- but without advancing the round-robin ring, which is the one side effect in
   // the selection path.
@@ -402,6 +416,10 @@ function lineageServingAccountId(
       && !hasUnrecoveredCodexQuotaRefusal(serving, quotaScope)
       && !shouldFailover(config, serving, now)
       && !isCodexAccountSoftAvoided(serving, now)
+      && !pickIncludedUsageReplacement(config, serving, now, quotaScope, selectionOptions)
+      && (!selectionOptions?.observedDeniedModelAccountIds?.has(serving)
+        || selectionOptions.retainAccountForUploadedFiles === true
+        || config.activeCodexAccountPinned === serving)
     ? serving
     : null;
 }
@@ -508,44 +526,13 @@ export function resolveCodexAccountForThread(
   return resolution.status === "selected" ? resolution.accountId : null;
 }
 
-/** The opt-in may preempt priority, never eligibility, a quota refusal or a manual pin. */
-function pickAffinityPriorityFailback(
-  config: OcxConfig,
-  accountId: string,
-  now: number,
-  quotaScope?: CodexQuotaScope,
-  selectionOptions?: CodexAccountUsabilityOptions,
-): string | null {
-  if (!codexAccountPriorityFailbackEnabled(config, accountId)
-    || accountPoolStrategyForScope(config, quotaScope) !== "quota") return null;
-  if (!pickPriorityPreemption(config, accountId, now, quotaScope, selectionOptions)) return null;
-  // The selected tier can contain a stale cooler account beside a fresh one.
-  // Check every member before the lowest-usage picker sees it.
-  const candidates = getEligiblePoolAccounts(config, undefined, now, quotaScope, selectionOptions).filter(id => {
-    if (!hasCodexQuotaHeadroom(config, id, selectionOptions, now)
-      || hasUnrecoveredCodexQuotaRefusal(id, quotaScope)
-      || shouldFailover(config, id, now)) return false;
-    const quota = getAccountQuota(id);
-    const plan = getPoolAccountPlanForSelection(config, id, selectionOptions);
-    // Retained bars alone are not a reason to discard a healthy conversation's cache.
-    if (!quota || !codexQuotaHasFreshUsage(quota, plan, now, CODEX_PRIORITY_FAILBACK_REFRESH_MS)
-      || !Number.isFinite(quota.updatedAt)
-      || now - quota.updatedAt >= CODEX_PRIORITY_FAILBACK_REFRESH_MS
-      || (quota.shortObservedAt !== undefined
-        && now - quota.shortObservedAt >= CODEX_PRIORITY_FAILBACK_REFRESH_MS)) return false;
-    const usage = computeCodexUsageScore(quota, plan, now, codexAccountUsesCreditsAfterLimit(config, id));
-    const threshold = getEffectiveCodexAutoSwitchThreshold(config, id);
-    return !isUnknownUsage(usage) && usage < 100 && (threshold <= 0 || usage < threshold);
-  });
-  return pickLowestUsageAmong(config, candidates, selectionOptions, now);
-}
-
 function previewReusableAffinityAccount(
   entry: ThreadAffinityEntry | undefined,
   config: OcxConfig,
   now: number,
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
+  lane: "ordinary" | "model" = "ordinary",
 ): string | null {
   if (
     !entry
@@ -571,8 +558,24 @@ function previewReusableAffinityAccount(
       // Nowhere to detour still means the thread keeps its account, so preview says so too.
       return entry.accountId;
     }
+    // Resolve drops an expired model detour and checks ordinary affinity next.
+    if (lane === "ordinary" && selectionOptions?.retainAccountForUploadedFiles === true
+      && isTransientHoldExpired(entry, now) && isThreadAffinityGenerationLive(entry)
+      && !hasUnrecoveredCodexQuotaRefusal(entry.accountId, quotaScope)) {
+      const held = healthyTransientDetourAccount(config, entry, now, quotaScope, selectionOptions);
+      if (held !== null) return pickIncludedUsageReplacement(config, held, now, quotaScope, selectionOptions) ?? held;
+    }
+    if (lane === "ordinary" && config.codexPool?.creditsLast && isTransientHoldExpired(entry, now)
+      && isThreadAffinityGenerationLive(entry) && !hasUnrecoveredCodexQuotaRefusal(entry.accountId, quotaScope)) {
+      const held = healthyTransientDetourAccount(config, entry, now, quotaScope, selectionOptions);
+      if (held !== null) return pickIncludedUsageReplacement(config, held, now, quotaScope, selectionOptions);
+    }
     return null;
   }
+  const modelReplacement = modelRefusalAffinityReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
+  if (modelReplacement) return modelReplacement;
+  const included = pickIncludedUsageReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
+  if (included) return included;
   if (accountPoolStrategyForScope(config, quotaScope) === "reset-first") {
     return resetFirstAffinityReplacement(entry, config, now, quotaScope, selectionOptions) ?? entry.accountId;
   }
@@ -618,7 +621,8 @@ function resetFirstAffinityReplacement(
   if (threshold <= 0) return null;
   const usage = computeCodexUsageScore(getAccountQuota(entry.accountId), getPoolAccountPlanForSelection(config, entry.accountId, selectionOptions), now, codexAccountUsesCreditsAfterLimit(config, entry.accountId));
   if (!mayRebindAffinityForQuota(config, entry.accountId, usage, threshold, selectionOptions)) return null;
-  const candidates = getEligiblePoolAccounts(config, entry.accountId, now, quotaScope, selectionOptions, true)
+  const candidates = getEligiblePoolAccounts(config, entry.accountId, now, quotaScope, selectionOptions, true,
+    { includedOnly: !codexPoolAccountNeedsCredits(config, entry.accountId, now, selectionOptions) })
     // Headroom alone answers true for an UNMEASURED account, which is the right default for an
     // unbound request and the wrong bet for a bound one. The quota strategy already excludes
     // those through the strictly-cooler compare; reset ordering has no such compare, so it has
@@ -672,6 +676,7 @@ function pickCacheSafeQuotaReplacement(
     quotaScope,
     selectionOptions,
     true,
+    { includedOnly: !codexPoolAccountNeedsCredits(config, boundAccountId, now, selectionOptions) },
   ).filter(id => hasCodexQuotaHeadroom(config, id, selectionOptions, now));
   const best = pickLowestUsageAmong(config, candidates, selectionOptions, now);
   if (best === null || best === boundAccountId) return null;
@@ -694,6 +699,8 @@ function reevaluateAffinityQuota(
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
 ): string | null {
+  const included = pickIncludedUsageReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
+  if (included) return included;
   const strategy = accountPoolStrategyForScope(config, quotaScope);
   if (strategy === "reset-first") {
     const replacement = resetFirstAffinityReplacement(entry, config, now, quotaScope, selectionOptions);
@@ -761,6 +768,7 @@ export function previewCodexAccountForRequest(
       now,
       quotaScope,
       selectionOptions,
+      "model",
     );
     if (detourPreview) return detourPreview;
   }
@@ -774,9 +782,8 @@ export function previewCodexAccountForRequest(
   );
   if (ordinaryPreview) return ordinaryPreview;
 
-  // A conversation carried across an in-process swap is still bound under the pre-#4546 raw
-  // parent key, and resolve adopts that binding rather than rebinding cold. Preview has to name
-  // the same account. Read-only, as everything here is: it neither adopts nor retires the entry.
+  // Preview the legacy parent binding that resolve adopts after an in-process swap (#4546).
+  // This read neither adopts nor retires it.
   if (threadId && !entry && lineage?.legacyConversationKey !== undefined) {
     const legacyPreview = previewReusableAffinityAccount(
       getThreadAffinity(lineage.legacyConversationKey, quotaScope),
@@ -843,8 +850,7 @@ export function previewCodexAccountForRequest(
     const best = pickLowestUsageCodexAccount(config, active, now, quotaScope, selectionOptions);
     if (best) active = best;
   }
-  // Same correction resolve applies, for the same reason: preview must name the account the
-  // request will actually use, or subagent fallback scores a model against the wrong one.
+  // Match final resolution so fallback evaluates the account that will serve this request.
   active = preferModelEntitledAccount(config, active, now, quotaScope, selectionOptions);
   if (!isCodexAccountUsable(config, active, selectionOptions)) {
     return hasConfiguredPoolAccount(config, active, selectionOptions) ? active : null;
@@ -891,11 +897,7 @@ export function resolveCodexAccountForThreadDetailed(
     )
   );
 
-  // A conversation that was live across an in-process code swap is still bound under the
-  // pre-#4546 raw parent key. Adopt that binding onto this thread's key BEFORE anything below
-  // reads an entry, so the conversation arrives here as an ordinary bound thread instead of a
-  // cold one: every branch that follows -- detour reuse, transient hold, quota re-eval --
-  // should treat it as the continuing conversation it is. No-op on a fresh process.
+  // Adopt pre-#4546 parent-key bindings before detour reuse, transient hold, or quota re-evaluation.
   if (threadId) adoptLegacyLineageAffinity(threadId, lineage, now, quotaScope, modelId);
   const hadModelAffinity = !!(threadId && getModelDetourAffinity(threadId, modelId, quotaScope));
 
@@ -908,15 +910,16 @@ export function resolveCodexAccountForThreadDetailed(
         && !hasUnrecoveredCodexQuotaRefusal(detourEntry.accountId, quotaScope)
         && !shouldFailover(config, detourEntry.accountId, now);
       if (detourReusable) {
+        const modelReplacement = modelRefusalAffinityReplacement(config, detourEntry.accountId, now, quotaScope, selectionOptions);
+        if (modelReplacement) {
+          bindModelDetourAffinity(threadId, modelReplacement, now, modelId, quotaScope);
+          return { status: "selected", accountId: modelReplacement, affinity: { move: "rebound", reason: "model_lane" } };
+        }
         detourEntry.lastUsedAt = now;
-        // Same as the ordinary lane: serving again ends the hold. Without this the marker
-        // survives recovery, and a later streak reads a hold that started before the account
-        // ever came back -- which is the pin drop this whole branch exists to prevent.
+        // Successful reuse ends the prior transient hold, as in the ordinary lane.
         if (detourEntry.transientHoldSince !== undefined) delete detourEntry.transientHoldSince;
         if (detourEntry.transientDetourAccountId !== undefined) delete detourEntry.transientDetourAccountId;
-        // Model detours follow the same affinity policy as ordinary bindings:
-        // RR/fill-first stay sticky, while quota strategy may re-evaluate an
-        // over-threshold account without changing the ordinary lane.
+        // Re-evaluate model-lane quota under the ordinary affinity policy, preserving the shared lane.
         const cooler = reevaluateAffinityQuota(
           detourEntry,
           config,
@@ -982,22 +985,19 @@ export function resolveCodexAccountForThreadDetailed(
       // (soft-avoid covers the first-hit case; this catches post-avoid residual streaks).
       && !failoverReady
     ) {
+      const modelReplacement = modelRefusalAffinityReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
+      if (modelReplacement) {
+        if (modelScopedSelection) bindModelDetourAffinity(threadId, modelReplacement, now, modelId, quotaScope);
+        else bindThreadAffinity(threadId, modelReplacement, now, quotaScope);
+        return { status: "selected", accountId: modelReplacement, affinity: { move: "rebound", reason: "model_lane" } };
+      }
       entry.lastUsedAt = now;
-      // Serving again ends any transient hold: the thread is home, so the detour it was
-      // parked on is no longer the answer to anything.
+      // Serving again ends the previous transient hold and detour.
       if (entry.transientHoldSince !== undefined) delete entry.transientHoldSince;
       if (entry.transientDetourAccountId !== undefined) delete entry.transientDetourAccountId;
-      // Periodic quota re-eval: a long-lived bound thread must still switch when
-      // it crosses its effective threshold, but only onto an account that has genuine
-      // quota headroom AND is strictly cooler — moving to a destination still over
-      // the threshold just trades the warmed prompt-cache prefix for an equally hot
-      // account, which is the #4546 ping-pong.
-      // Without this the reuse branch returns before applyQuotaAutoSwitch and the
-      // thread stays pinned for the full idle TTL (the WSL "never switches" report).
-      // Over-threshold pins re-eval immediately so a depleted primary does not keep
-      // serving for up to 60s after a secondary with quota is available (#584).
-      // Non-quota strategies (RR / fill-first) keep affinity for ongoing threads —
-      // rotation is new-session-only (affinity policy A).
+      // Quota re-evaluation moves a bound thread only to genuine, strictly cooler headroom.
+      // Over-threshold pins re-evaluate immediately (#584); other strategies remain sticky.
+      // This avoids cold-cache ping-pong between equally exhausted accounts (#4546).
       const cooler = reevaluateAffinityQuota(entry, config, now, quotaScope, selectionOptions);
       if (cooler) {
         if (!isIndependentCodexQuotaScope(quotaScope) && sharesActiveSelection(cooler, selectionOptions)) {
@@ -1008,10 +1008,7 @@ export function resolveCodexAccountForThreadDetailed(
       }
       return { status: "selected", accountId: entry.accountId, affinity: { move: "reused", reason: "healthy" } };
     }
-    // Transient trouble on the bound account is a reason to send elsewhere, not a reason to
-    // give up the conversation. Detour this request and KEEP the binding, so recovery is free
-    // instead of costing another cold prefix (#4546). Bounded: once the hold outlives what a
-    // transient failure can explain, fall through and release it like any other dead account.
+    // Keep the conversation binding through a bounded transient hold; expiry allows replacement.
     if (
       !isTransientHoldExpired(entry, now)
       && isTransientOnlyAffinityBlock(config, entry, now, quotaScope, selectionOptions)
@@ -1028,12 +1025,8 @@ export function resolveCodexAccountForThreadDetailed(
     // A model-only exclusion does not invalidate the shared task binding. Health,
     // generation, pause, cooldown, and failure evidence still retire it normally.
     if (!modelScopedSelection || !healthyForSharedAffinity) {
-      // A hold that outlived its window is not the same as a conversation with nowhere to go.
-      // If the account that has actually been serving this thread is still healthy, promote it
-      // instead of deleting the entry and re-picking cold: releasing here threw away the one
-      // piece of evidence the request had -- that B works -- and handed the thread back to a
-      // fresh strategy choice, which is the cold-prefix cost #4546 is about. A timer expiring
-      // restores the right to re-decide; it is not itself a recovery.
+      // After hold expiry, retain a healthy serving account to avoid a needless cold re-pick.
+      // Exact model refusals still require a scope-preserving replacement before promotion.
       const expiredDetour = entry.transientDetourAccountId;
       if (
         isTransientHoldExpired(entry, now)
@@ -1046,13 +1039,20 @@ export function resolveCodexAccountForThreadDetailed(
         && !shouldFailover(config, expiredDetour, now)
         && !isCodexAccountSoftAvoided(expiredDetour, now)
       ) {
-        if (!isIndependentCodexQuotaScope(quotaScope) && sharesActiveSelection(expiredDetour, selectionOptions)) {
-          promoteActiveCodexAccount(config, expiredDetour);
+        const modelReplacement = modelRefusalAffinityReplacement(config, expiredDetour, now, quotaScope, selectionOptions);
+        if (modelReplacement) {
+          if (modelScopedSelection) bindModelDetourAffinity(threadId, modelReplacement, now, modelId, quotaScope);
+          else bindThreadAffinity(threadId, modelReplacement, now, quotaScope);
+          return { status: "selected", accountId: modelReplacement, affinity: { move: "rebound", reason: "model_lane" } };
         }
-        bindThreadAffinity(threadId, expiredDetour, now, quotaScope);
+        const accountId = pickIncludedUsageReplacement(config, expiredDetour, now, quotaScope, selectionOptions) ?? expiredDetour;
+        if (!isIndependentCodexQuotaScope(quotaScope) && sharesActiveSelection(accountId, selectionOptions)) {
+          promoteActiveCodexAccount(config, accountId);
+        }
+        bindThreadAffinity(threadId, accountId, now, quotaScope);
         return {
           status: "selected",
-          accountId: expiredDetour,
+          accountId,
           affinity: { move: "rebound", reason: "transient_hold_expired" },
         };
       }

@@ -47,6 +47,15 @@ export const DEFAULT_WINSW_STOP_TIMEOUT_MS = 20_000;
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
 /** Deadline of a caller that passes none (a terminal, a script, an older Desktop). */
 export const DEFAULT_WINDOWS_STOP_DEADLINE_MS = 60_000;
+/**
+ * Deadline of the stop a package update runs before it replaces files, when that stop is given
+ * neither --deadline-ms nor OCX_STOP_DEADLINE_MS (#9270). The registered-scheduler worst case is
+ * 53.5 s plus 3 s per distinct inherited endpoint, so the 60 s default refused a host with three
+ * of them before it changed anything. 75 s holds three with margin and matches the Desktop drain
+ * budget; the dashboard worker's update timeout grows by the same 15 s, so package replacement
+ * keeps the time it had.
+ */
+export const WINDOWS_UPDATE_STOP_DEADLINE_MS = 75_000;
 
 export interface WindowsStopBudgetInput {
   /** What Part A's registration probe found. */

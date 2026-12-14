@@ -24,6 +24,8 @@ import {
 } from "../../src/clients/config-export";
 import { buildOpencodeProviderBlockFromCatalog, opencodeCatalogFromProxyRows, opencodeGlobalConfigPath } from "../../src/cli/opencode";
 import { exportModelsFromProxyRows } from "../../src/cli/export-command";
+import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/provider-fetch";
+import { knownToolsSupport } from "../../src/clients/config-export/contracts";
 import { attachNestedSelectors } from "../../src/clients/config-export/nested-selectors";
 import { routeModel } from "../../src/router";
 import { resolveResponsesCodexAuth } from "../../src/server/responses/core-auth";
@@ -520,6 +522,25 @@ describe("relocated OpenCode serializer (accept criterion 1)", () => {
       expect(entry.limit).toBeUndefined();
     }
   });
+});
+
+test("NanoGPT detailed model metadata exports tool support to both OpenCode generations", () => {
+  const id = "TEE/test-model";
+  const namespaced = "nanogpt/TEE-test-model";
+  const hints = catalogHintsFromModelsApiItem("nanogpt", {
+    id, context_length: 262144, capabilities: { tool_calling: true },
+  });
+  expect(hints.capabilities).toContain("tools");
+  const model: ExportModel = {
+    id, namespaced, provider: "nanogpt", contextWindow: hints.contextWindow,
+    supportsTools: knownToolsSupport(hints),
+  };
+  const doc = opencodeConfig(ctx({ models: [model] }));
+  expect(doc.provider.opencodex!.models[namespaced]!.tool_call).toBe(true);
+  expect(doc.providers.opencodex!.models[namespaced]!.capabilities?.tools).toBe(true);
+  expect(knownToolsSupport(catalogHintsFromModelsApiItem("nanogpt", {
+    id, capabilities: { tool_calling: false },
+  }))).toBeUndefined();
 });
 
 /**

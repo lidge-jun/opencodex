@@ -548,6 +548,12 @@ describe("update stops the running proxy before replacing files", () => {
     expect(updateSource).toContain("if (!homePolicy.packageOnly && runtimePlan.mayStopRuntime && (serviceWasInstalled || readPid() || readRuntimePort() || pendingTeardownOutstanding()))");
   });
 
+  test("bun/source update path marks its Windows stop child as the pre-update stop (#9270)", () => {
+    const stopAt = updateSource.indexOf('selfLaunchArgv(["stop"])');
+    const spawn = updateSource.slice(stopAt, updateSource.indexOf("});", stopAt));
+    expect(spawn).toContain('env: process.platform === "win32" ? mutation.controlEnvironment({ ...process.env, OCX_WINDOWS_UPDATE_STOP: "1" }) : mutation.controlEnvironment(),');
+  });
+
   test("integrity pre-flight runs BEFORE the stop so anomalous metadata never unloads the proxy", () => {
     const gateAt = updateSource.indexOf("const integrity = checkUpdatePackageIntegrity(latest, probeSpawnSync, installer, owner);");
     const abortAt = updateSource.indexOf("aborting the update before stopping the proxy");

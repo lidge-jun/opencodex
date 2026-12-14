@@ -1398,7 +1398,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx system settings`
 
-Usage: `ocx system settings [--auto-start <on|off>] [--stream-mode <auto|legacy-tee|eager-relay>] [--desktop-authless <on|off>] [--client-compaction <on|off>] [--show-codex-credits <on|off>] [--account-picker <on|off>] [--main-account-hard-lock <on|off>] [--ultra-fast-tier <on|off>] [--fast-rows <on|off>] [--reserve <on|off>] [--json]`
+Usage: `ocx system settings [--auto-start <on|off>] [--stream-mode <auto|legacy-tee|eager-relay>] [--desktop-authless <on|off>] [--client-compaction <on|off>] [--show-codex-credits <on|off>] [--account-picker <on|off>] [--main-account-hard-lock <on|off>] [--main-account-hard-lock-short <80-100>] [--main-account-hard-lock-long <80-100>] [--main-account-hard-lock-unlock <short|long|both>] [--main-account-hard-lock-resume <short|long|both>] [--ultra-fast-tier <on|off>] [--fast-rows <on|off>] [--reserve <on|off>] [--json]`
 
 Read or update supported runtime settings.
 
@@ -1419,6 +1419,10 @@ State-changing: yes. JSON mode: `envelope`.
 | `--show-codex-credits` | string | on/off display preference only; never paid-credit permission. |
 | `--account-picker` | string | on/off Codex account picker visibility. |
 | `--main-account-hard-lock` | string | on/off routing ownership policy; does not rotate native login. |
+| `--main-account-hard-lock-short` | string | Short-window threshold, integer 80–100. |
+| `--main-account-hard-lock-long` | string | Long-window threshold, integer 80–100. |
+| `--main-account-hard-lock-unlock` | string | Temporarily unlock short, long, or both windows; send alone. |
+| `--main-account-hard-lock-resume` | string | Resume protection for short, long, or both windows; send alone. |
 | `--ultra-fast-tier` | string | on/off routing tier; confirmed by same-target read-back. |
 | `--fast-rows` | string | on/off Fast model rows, separate from provider Fast. |
 | `--reserve` | string | on/off Luna Reserve compatibility; independent of desktop authless, grants no entitlement. |

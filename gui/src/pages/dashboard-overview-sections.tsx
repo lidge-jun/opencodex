@@ -177,7 +177,7 @@ export function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
 /* ---- Codex app ---------------------------------------------------------------------------------- */
 
 export function DashboardCodexSection({ d }: { d: Dash }) {
-  const { t, settings, settingsSaving, syncing, toggleCodexAutoStart, toggleCodexDesktopAuthless, toggleCodexClientCompaction } = d;
+  const { t, settings, settingsSaving, syncing, toggleCodexAutoStart, toggleCodexDesktopAuthless, toggleCodexClientCompaction, toggleReplayRefusalRetryable } = d;
   const locked = !settings || settingsSaving || syncing;
   const catalogPending = settings?.catalogRefreshPending
     ? <p className="m-0 text-[13px] text-fg-muted" role="status">{t("codexAuth.catalogRefreshPending")}</p>
@@ -221,6 +221,12 @@ export function DashboardCodexSection({ d }: { d: Dash }) {
           </div>
         )}
       </SettingsRow>
+      <SettingsRow
+        label={t("dash.replayRefusalRetryable")}
+        details={t("dash.replayRefusalRetryableHint")}
+        inline
+        control={<CodexSwitch on={settings?.replayRefusalRetryable ?? false} label={t("dash.replayRefusalRetryable")} disabled={locked} onClick={toggleReplayRefusalRetryable} />}
+      />
       <DashboardMaintenancePanel d={d} />
     </SettingsSection>
   );

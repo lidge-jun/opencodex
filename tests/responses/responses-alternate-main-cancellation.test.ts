@@ -409,3 +409,31 @@ test("unkeyed caller-main 5xx does not inspect quota response body", async () =>
     await response.text();
   } finally { quotaInspector.mockRestore(); turn?.release(); }
 });
+
+test.each([429, 503])("Ultra Fast with no eligible alternate preserves the original %i response", async status => {
+  const turn = tryAdmitTurn();
+  expect(turn).not.toBeNull();
+  const controller = new AbortController();
+  const headers = new Headers();
+  try {
+    const first = await resolveCodexAuthContext(headers, config, "pool", {
+      modelId: "gpt-5.5", beginCodexAccountSelection: codexAccountSelectionForTurn(turn!),
+      primeCodexPoolQuotas: async () => {},
+    });
+    if (first.kind !== "pool") throw new Error("expected the pool fixture");
+    const firstResponse = Response.json({ error: { message: "original refusal" } }, { status });
+    const result = await retryCodexPoolOnAlternateAccount({
+      callerAuthHeaders: headers, config, firstAuthCtx: first, firstResponse, outcomeStatus: status,
+      route: { providerName: "openai", modelId: "gpt-6.2-astra", provider: config.providers.openai! },
+      parsed: parseRequest({ model: "gpt-6.2-astra", service_tier: "ultrafast", input: "hello", stream: false }),
+      logCtx: { model: "", provider: "" },
+      options: { abortSignal: controller.signal, translatorBudget: createTranslatorBudget(), turnAdmissionLease: turn!,
+        resolveCodexModelEntitlements: async () => ({ modelsByAccount: new Map(), ultraFastModelsByAccount: new Map(),
+          confirmedAccountIds: new Set(), credentialIdentities: new Map(), clientVersionByAccount: new Map() }) },
+      upstream: controller, connectMs: 10_000, stream: false, httpOnly: true,
+    });
+    expect(result.kind).toBe("no-alternate");
+    expect(firstResponse.status).toBe(status);
+    expect(await firstResponse.json()).toEqual({ error: { message: "original refusal" } });
+  } finally { turn?.release(); }
+});

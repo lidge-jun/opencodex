@@ -226,7 +226,8 @@ test.each(["facet-headers", "facet-body", "device-headers", "device-body"])("a s
   }) as typeof fetch;
   await mount();
   try {
-    Object.defineProperty(AbortSignal, "timeout", { configurable: true, value: (ms: number) => { requestedDeadline = ms; return ++deadlines === 1 ? timeout.signal : originalTimeout.value(ms); } });
+    // Counts and devices each get a deadline; the first load's pair both expire here.
+    Object.defineProperty(AbortSignal, "timeout", { configurable: true, value: (ms: number) => { requestedDeadline = ms; return ++deadlines <= 2 ? timeout.signal : originalTimeout.value(ms); } });
     await click(trigger());
     expect(requestedDeadline).toBe(60_000);
     jest.useFakeTimers();
@@ -375,6 +376,93 @@ test("no-key uses Mac, device, and connected Home context labels", async () => {
   const hub = [...host.querySelectorAll<HTMLButtonElement>(".usage-scope-control button")].find(button => button.textContent === "Hub-wide")!;
   await click(hub); await click(trigger());
   expect(radio("Home device")).toBeTruthy();
+});
+
+const hubKeys = [
+  { apiKeyId: "salvaged-1", alias: "Build box", linked: false, configured: true },
+  { apiKeyId: "salvaged-2", alias: "Build box", linked: false, configured: true },
+  { apiKeyId: "key-c", alias: "Laptop", linked: true, configured: true },
+  { apiKeyId: "unnamed-key", alias: null, linked: false, configured: true },
+];
+
+test("legacy inventory seeds the roster while facets fail on first load", async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("source-facets")) return new Response(null, { status: 503 });
+    if (url.includes("/devices")) return response({ devices: [{ apiKeyId: "key-a", alias: "Laptop" }] });
+    return response(report(url));
+  }) as typeof fetch;
+  await mount(); await click(trigger());
+  expect(radio("Laptop")).toBeTruthy();
+  expect(document.body.textContent).toContain("Counts unavailable or incomplete");
+});
+
+test("legacy refresh retains the facet roster when counts fail", async () => {
+  let reads = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("source-facets")) return ++reads === 1 ? response(facets(url)) : new Response(null, { status: 503 });
+    if (url.includes("/devices")) return response({ devices: [{ apiKeyId: "key-a", alias: "Laptop" }] });
+    return response(report(url));
+  }) as typeof fetch;
+  await mount(); await click(trigger());
+  expect(radio("Laptop")).toBeTruthy();
+  await act(async () => window.dispatchEvent(new win.Event("focus")));
+  expect(radio("Laptop")).toBeTruthy();
+  expect(document.body.textContent).toContain("Counts unavailable or incomplete");
+});
+
+test("switching identity hides a stalled roster and ignores its late facets", async () => {
+  let release!: (value: Response) => void;
+  let oldUrl = "";
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("source-facets") && url.includes("old-picker")) {
+      oldUrl = url;
+      return new Promise<Response>(resolve => { release = resolve; });
+    }
+    if (url.includes("source-facets")) return new Promise<Response>(() => {});
+    if (url.includes("/devices")) return Promise.resolve(response({ devices: url.includes("old-picker") ? [{ apiKeyId: "key-a", alias: "Laptop" }] : [] }));
+    return Promise.resolve(response(report(url)));
+  }) as typeof fetch;
+  await mount({}, "http://old-picker"); await click(trigger());
+  expect(radio("Laptop")).toBeTruthy();
+  await act(async () => root.render(<LanguageProvider><Usage apiBase="http://new-picker" /></LanguageProvider>));
+  expect(radio("Laptop")).toBeUndefined();
+  await act(async () => release(response(facets(oldUrl))));
+  expect(radio("Laptop")).toBeUndefined();
+  expect(radio("Unknown device 1")).toBeUndefined();
+});
+
+test.each(["pending", "failed"])("configured keys are selectable while counts are %s, and a key name is not a Remote Link", async state => {
+  let release!: () => void;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input); calls.push({ url });
+    if (url.includes("source-facets")) {
+      if (state === "pending") await new Promise<void>(resolve => { release = resolve; });
+      return Response.json({ error: "usage_facets_unavailable" }, { status: 503, headers: { "cache-control": "no-store" } });
+    }
+    if (url.includes("/devices")) return response({ devices: hubKeys });
+    return response(report(url));
+  }) as typeof fetch;
+  await mount(); await click(trigger());
+  if (state === "failed") expect(document.body.textContent).toContain("Counts unavailable or incomplete");
+  const buildBox = radio("Build box · salvaged-1");
+  expect(buildBox.textContent).not.toContain("Remote Link");
+  expect(radio("Build box · salvaged-2").textContent).toContain("—");
+  expect(radio("Laptop").textContent).toContain("Remote Link");
+  expect(radio("Unknown device")).toBeTruthy();
+  await click(buildBox);
+  expect(calls.some(call => call.url.includes("device=key&apiKeyId=salvaged-1"))).toBe(true);
+  if (state === "pending") await act(async () => release());
+});
+
+test("no-key is not named after the browser's machine when the dashboard is remote", async () => {
+  Object.defineProperty(win.navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)" });
+  win.happyDOM.setURL("https://hub.example.ts.net/");
+  await mount(); await click(trigger());
+  expect(radio("No key")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("This Mac");
 });
 
 test("shared popup has a valid dialog relationship and releases focus outside", async () => {
@@ -555,10 +643,17 @@ test.each([["facet", "switch"], ["facet", "unmount"], ["device", "switch"], ["de
   Object.defineProperty(win, "fetch", { configurable: true, writable: true, value: raw });
   installApiAuthFetch(); globalThis.fetch = win.fetch.bind(win) as typeof fetch;
   await mount({}, "http://localhost"); await click(trigger());
-  expect(document.body.textContent).toContain("Counts unavailable or incomplete");
-  expect(siblingSignal?.aborted).toBe(true);
+  if (failed === "device") {
+    // Nothing is selectable without the device list, so its failure cancels the counts too.
+    expect(document.body.textContent).toContain("Counts unavailable or incomplete");
+    expect(siblingSignal?.aborted).toBe(true);
+  } else {
+    // Failed counts leave the device list loading; switching or unmounting cancels it.
+    expect(siblingSignal?.aborted).toBe(false);
+  }
   if (next === "switch") await click(radio("Grok"));
   else await act(async () => root.unmount());
+  expect(siblingSignal?.aborted).toBe(true);
   await act(async () => { releaseSibling(new Response(null, { status: 401 })); await Promise.resolve(); });
   expect(usageSessionSnapshot().blocked).toBe(false);
 });

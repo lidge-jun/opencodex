@@ -72,7 +72,11 @@ deadlines remain authoritative. Public JSON reads retain their legacy total/inac
 `max(connectTimeoutMs ?? 200000, 5000)`. `src/lib/bounded-body.ts` arms no non-positive body timer;
 byte caps and cancellation remain active. `src/server/responses/compact-response-body.ts` applies
 the same raw 32 MiB body limit and inactivity policy to native compact delivery and to retaining
-a refusal before a paced retry. The compact default is 300 seconds even locally.
+a refusal before a paced retry. Its `bufferCompactResponseWithBytes` helper returns the already-read
+`Uint8Array` alongside the buffered `Response` on completed reads (and omits `bytes` on null-body,
+cancelled, oversized, stalled, or failed reads), with `bufferCompactResponse` remaining a wrapper,
+so `src/server/responses/compact.ts` decodes inspection and error text directly from those bytes
+instead of cloning the buffered response body. The compact default is 300 seconds even locally.
 If the retry cannot send, an oversized body returns 502
 (`compact_response_too_large`) and a stalled body returns 504 (`upstream_stall_timeout`).
 Unset local header and stall clocks do not create an overall bound before
@@ -100,7 +104,7 @@ injection chains (`isNativeControlResponse`) stay unguarded: between responses t
 which a byte-silence clock cannot tell from upstream silence, and they keep their own timeliness checks. `tests/responses/responses-native-sse-stall.test.ts` covers explicit
 local and public expiry and the unset and `0` cases.
 
-The dispatched-POST refusal rule also applies to Kiro's owned attempt deadline and the image loop's physical-send deadline. Before dispatch, an image deadline remains an ordinary timeout; after dispatch, the exact owned deadline cause returns a fixed replay refusal. Caller cancellation wins in both cases. The HTTP response-header timer ends when headers arrive and never governs consumption of a healthy slow body. See the [wire error contract](../data-planes/error-detail.md#client-error-bodies-chat).
+The dispatched-POST refusal rule also applies to Kiro's owned attempt deadline and the image loop's physical-send deadline. The shared `fetchWithHeaderTimeout` follows the same split when its executor reports a physical-send receipt; with any other executor a POST deadline is still refused. Before dispatch, an image deadline remains an ordinary timeout; after dispatch, the exact owned deadline cause returns a fixed replay refusal. Caller cancellation wins in both cases. The HTTP response-header timer ends when headers arrive and never governs consumption of a healthy slow body. See the [wire error contract](../data-planes/error-detail.md#client-error-bodies-chat).
 
 ## Offline wait and resend
 

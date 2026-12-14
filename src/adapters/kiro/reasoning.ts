@@ -33,6 +33,8 @@ export const KIRO_NATIVE_EFFORT_FIELDS: Record<string, "reasoning" | "output_con
   // 261118 preemptive: GPT-6.2 Sol and Astra (mirror GPT-6.1 Sol; see kiro-models.ts).
   "gpt-6.2-sol": "reasoning",
   "gpt-6.2-astra": "reasoning",
+  // 261212 preemptive: GPT-6.3 Astra (mirrors GPT-6.1 Sol; see kiro-models.ts).
+  "gpt-6.3-astra": "reasoning",
   // Claude models whose output_config.effort was accepted by a live probe on 2026-11-07, at every
   // ladder rung except xhigh on the 4.6 pair. Haiku 4.5, Opus 4.5 and Sonnet 4.5 reject the field
   // (HTTP 400). The probe covered these nine ids individually; no other Claude id was measured, so

@@ -3,6 +3,7 @@ import { Notice, Select } from "../ui";
 import { cn } from "../lib/utils";
 import { useDataSurface } from "../data-surface";
 import { useT, type TKey } from "../i18n/shared";
+import { useAdvisorModelCatalog } from "../use-advisor-model-catalog";
 import { AdvisorModelSelect } from "../components/AdvisorModelSelect";
 import { HelpButton, SettingsRow, SettingsSection } from "../components/v2-proxy/settings-layout";
 import AdvisorActivity from "./advisor/AdvisorActivity";
@@ -24,6 +25,7 @@ import "./advisor/advisor.css";
 export interface AdvisorSettings {
   enabled: boolean;
   model: string;
+  fallbackModel?: string;
   effort: string;
   policy: "manual" | "preflight" | "adaptive";
   contextMode?: "context" | "full" | "question-only";
@@ -67,6 +69,7 @@ export function AdvisorEditor({
   initialMcpClients?: readonly AdvisorMcpClientStatusDto[];
 }) {
   const t = useT();
+  const modelCatalog = useAdvisorModelCatalog(apiBase);
   // Mount-time snapshot. The parent remounts this editor when the first load settles
   // (`key` flips cold → ready), so later parent dto changes do not need to be copied here.
   // After mount, `saved` only advances from a successful PUT.
@@ -106,6 +109,7 @@ export function AdvisorEditor({
         body: JSON.stringify({
           enabled: submitted.enabled,
           model: submitted.model,
+          ...(submitted.fallbackModel !== undefined ? { fallbackModel: submitted.fallbackModel } : {}),
           effort: submitted.effort,
           policy: submitted.policy,
           contextMode: submitted.contextMode ?? "context",
@@ -152,6 +156,8 @@ export function AdvisorEditor({
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
   const modelMissing = draft.enabled && draft.model.trim() === "";
   const consentMissing = draft.enabled && draft.model.trim() !== "" && draft.contextSharingConsent !== "v1";
+  const primaryModel = draft.model.trim();
+  const fallbackRepeatsPrimary = primaryModel !== "" && draft.fallbackModel?.trim() === primaryModel;
 
   return (
     <>
@@ -180,11 +186,28 @@ export function AdvisorEditor({
           control={(
             <div className={ADVISOR_FIELD_WIDTH}>
               <AdvisorModelSelect
-                apiBase={apiBase}
+                resource={modelCatalog}
                 value={draft.model}
                 disabled={saving}
                 onChange={model => edit({ model })}
               />
+            </div>
+          )}
+        />
+        <SettingsRow
+          className="advisor-model-row"
+          label={t("advisor.fallbackModel")}
+          labelFor="advisor-fallback-model"
+          control={(
+            <div className={ADVISOR_FIELD_WIDTH}>
+              <AdvisorModelSelect
+                resource={modelCatalog}
+                primaryModel={draft.model}
+                value={draft.fallbackModel ?? ""}
+                disabled={saving}
+                onChange={fallbackModel => edit({ fallbackModel })}
+              />
+              {fallbackRepeatsPrimary && <Notice tone="warn">{t("advisor.fallbackRepeatsPrimary")}</Notice>}
             </div>
           )}
         />

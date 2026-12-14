@@ -17,7 +17,7 @@ import { acquireSyncGuard, staleUpdateMarkerHint } from "../src/update/sync-upda
 import { desktopCliRecordPath } from "../src/lib/desktop-cli-record.mjs";
 import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../src/update/stop-contract.mjs";
 import { probeProxyEndpoint, probeProxyLiveness } from "../src/update/proxy-liveness-probe.mjs";
-import { decidePostStopUpdate } from "../src/update/stop-decision.mjs";
+import { decidePostStopUpdate, stopFailedWithProxyDown, stoppedProxyGuidance } from "../src/update/stop-decision.mjs";
 import { createUpdateServiceHomePolicy, isUpdateHomeProbe, parseUpdateWorkerHome, UPDATE_HOME_LAUNCHER_PROTOCOL, UPDATE_PACKAGE_ONLY_EXIT_CODE, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION } from "../src/update/service-home-policy.mjs";
 import { probeUpdateServiceHome, supportsUpdateHomeProbe, updateHomeProbeEnvironment } from "../src/update/service-home-probe.mjs";
 import {
@@ -969,6 +969,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
       // The same decision the Bun updater makes, from the same module (#3008). Absent PID and
       // runtime files are weak evidence, so the captured endpoint is asked; "unknown" aborts
       // because a silent listener is exactly the state where replacing files is dangerous.
+      const postStopLiveness = probeProxyLiveness(bakePort, bakeHostname);
       const decision = decidePostStopUpdate({
         status: stopRes.status,
         hasRuntimeState: stillHasRuntimeState,
@@ -976,7 +977,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         // (there is nothing left to stop), so a pre-stop check alone let the retry install
         // over a teardown that never ran.
         teardownOutstanding: hasPendingTeardownIn(readdirSync, configDir()),
-        liveness: probeProxyLiveness(bakePort, bakeHostname),
+        liveness: postStopLiveness,
       });
       const historyOnlyStop = decision.reason === "history-only";
       if (!decision.proceed) {
@@ -987,8 +988,15 @@ async function runPackageManagerSelfUpdate(manager, child) {
         } else console.error(decision.reason === "proxy-unknown"
           ? `opencodex: could not confirm the proxy on ${bakeHostname}:${bakePort} is stopped; aborting the update. Run 'ocx stop' and retry.`
           : "opencodex: could not stop the running proxy; aborting the update. Run 'ocx stop' and retry.");
+        // #9273: the stop failed after the proxy stopped answering. Nothing restarts it here (a
+        // dead endpoint does not prove the manager will not), so say it is down and how to recover.
+        // The dashboard withholds this output, so the same fact also rides on its stop marker.
+        const proxyDown = stopFailedWithProxyDown(decision, postStopLiveness) ? (serviceWasInstalled ? "service" : "direct") : null;
+        if (proxyDown) {
+          console.error("opencodex: " + stoppedProxyGuidance({ hostname: bakeHostname, port: bakePort, serviceInstalled: serviceWasInstalled }));
+        }
         releaseUpdateLease();
-        const marker = decision.reason === "stop-failed" && dashboardStopMarker(dashboardStopToken, stopRes);
+        const marker = (decision.reason === "stop-failed" || proxyDown) && dashboardStopMarker(dashboardStopToken, stopRes, proxyDown);
         if (marker) console.log("\n" + marker); // Node writes synchronously to the Windows dashboard's pipe.
         process.exit(1);
       }

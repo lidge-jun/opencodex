@@ -38,6 +38,12 @@ export interface OcxReasoningReplayScopeRef {
    */
   readonly clientPrincipalId?: string;
   /**
+   * True only when request preparation admitted the caller on the loopback data plane and resolved
+   * no context principal. Never a principal: it selects the shared keyless namespace for state whose
+   * loopback callers already share one trust domain, which today is the sidecar search replay memo.
+   */
+  readonly keylessLoopback?: boolean;
+  /**
    * Conversation namespace for replay state. The request's own thread-id wins so a child agent
    * cannot write its route into the parent's record (#8632); otherwise this is the Codex
    * parent-thread id, and headerless Responses callers use a raw sanitized thread/Cursor/session

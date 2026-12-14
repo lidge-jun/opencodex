@@ -2,6 +2,7 @@ import type { Server, ServerWebSocket } from "bun";
 import { cliCatalogKind, rewriteCliCatalogResponse, type CliCatalogKind } from "./cli-catalog";
 import type { PemKeyPair } from "./local-ca";
 import type { PickerModelEntry } from "./picker-bootstrap";
+import { upstreamRelayUrl } from "./upstream-relay-url";
 import { relayClose, relayMessage, relayOpen, upgradeRelay, type RelayState } from "./websocket-relay";
 
 /**
@@ -72,11 +73,10 @@ export function forwardHeadersForUpstream(source: Headers): Headers {
 }
 
 export async function relayToUpstream(req: Request, upstreamBase: string, fetchImpl: typeof fetch = fetch): Promise<Response> {
-  const url = new URL(req.url);
-  const target = `${upstreamBase.replace(/\/$/, "")}${url.pathname}${url.search}`;
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
   let upstream: Response;
   try {
+    const target = upstreamRelayUrl(upstreamBase, req.url).href;
     upstream = await fetchImpl(target, {
       method: req.method,
       headers: forwardHeadersForUpstream(req.headers),

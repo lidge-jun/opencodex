@@ -28,12 +28,15 @@ export function snapshotConfiguredKeyIds(ids: readonly string[]): string[] {
   return [...new Set(ids)].sort();
 }
 
+/** The row fields a source filter reads; the filter index projects exactly these. */
+export type UsageSourceFields = Pick<PersistedUsageEntry, "client" | "surface" | "apiKeyId" | "admissionKind">;
+
 /** Old rows in the historic Codex surface are disclosed as unclassified, never as a subtype. */
-export function isLegacyCodexUsage(entry: PersistedUsageEntry): boolean {
+export function isLegacyCodexUsage(entry: UsageSourceFields): boolean {
   return entry.client === undefined && entry.surface === undefined;
 }
 
-export function matchesUsageSource(entry: PersistedUsageEntry, filter: UsageSourceFilter, configuredIds?: ReadonlySet<string>): boolean {
+export function matchesUsageSource(entry: UsageSourceFields, filter: UsageSourceFilter, configuredIds?: ReadonlySet<string>): boolean {
   const device = filter.device;
   if (device.kind === "no-key" && entry.apiKeyId !== undefined) return false;
   if (device.kind === "key" && entry.apiKeyId !== device.id) return false;

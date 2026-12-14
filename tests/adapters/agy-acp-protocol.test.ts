@@ -283,15 +283,20 @@ describe("config options and the Gemini/Claude proof", () => {
 });
 
 describe("ACP usage mapping", () => {
-  test("maps input, output, cached read/write, and thought tokens while rejecting non-integer or negative values", async () => {
+  test("normalizes exclusive ACP inputTokens plus cache read/write into inclusive OcxUsage and rejects invalid or overflowing counts", async () => {
     const { mapAcpUsage, mapAcpUsageUpdate } = await import("../../src/adapters/agy-acp/acp");
-    expect(mapAcpUsage({
-      inputTokens: 12_000,
+    const { normalizeCostTokens } = await import("../../src/usage/cost");
+    const { calculateCacheHitRate } = await import("../../src/usage/summary");
+    const { responsesUsage } = await import("../../src/bridge/internal");
+
+    const mapped = mapAcpUsage({
+      inputTokens: 3_500,
       outputTokens: 450,
       cachedReadTokens: 8_000,
       cachedWriteTokens: 500,
       thoughtTokens: 180,
-    })).toEqual({
+    });
+    expect(mapped).toEqual({
       inputTokens: 12_000,
       outputTokens: 450,
       cachedInputTokens: 8_000,
@@ -299,9 +304,49 @@ describe("ACP usage mapping", () => {
       cacheCreationInputTokens: 500,
       reasoningOutputTokens: 180,
     });
+    expect(normalizeCostTokens(mapped!)).toEqual({
+      input: 3_500,
+      output: 450,
+      cacheRead: 8_000,
+      cacheWrite: 500,
+    });
+    expect(calculateCacheHitRate(true, mapped!.inputTokens, mapped!.cacheReadInputTokens!)).toBeCloseTo(8_000 / 12_000, 6);
+    expect(responsesUsage(mapped)).toEqual({
+      input_tokens: 12_000,
+      output_tokens: 450,
+      total_tokens: 12_450,
+      input_tokens_details: { cached_tokens: 8_000, cache_write_tokens: 500 },
+      output_tokens_details: { reasoning_tokens: 180 },
+    });
+
+    // Warm-session turn where cachedReadTokens greatly exceeds fresh inputTokens.
+    const warm = mapAcpUsage({
+      inputTokens: 14_349,
+      outputTokens: 777,
+      cachedReadTokens: 40_436,
+      cachedWriteTokens: 0,
+      thoughtTokens: 144,
+    });
+    expect(warm).toEqual({
+      inputTokens: 54_785,
+      outputTokens: 777,
+      cachedInputTokens: 40_436,
+      cacheReadInputTokens: 40_436,
+      cacheCreationInputTokens: 0,
+      reasoningOutputTokens: 144,
+    });
+    expect(normalizeCostTokens(warm!)).toEqual({
+      input: 14_349,
+      output: 777,
+      cacheRead: 40_436,
+      cacheWrite: 0,
+    });
+    expect(calculateCacheHitRate(true, warm!.inputTokens, warm!.cacheReadInputTokens!)).toBeCloseTo(40_436 / 54_785, 6);
+
     expect(mapAcpUsage({ inputTokens: -1, outputTokens: 0 })).toBeUndefined();
     expect(mapAcpUsage({ inputTokens: 1.5, outputTokens: 0 })).toBeUndefined();
     expect(mapAcpUsage({ inputTokens: 0, outputTokens: 0 })).toBeUndefined();
+    expect(mapAcpUsage({ inputTokens: Number.MAX_SAFE_INTEGER, cachedReadTokens: 1, outputTokens: 0 })).toBeUndefined();
 
     expect(mapAcpUsageUpdate({ sessionUpdate: "usage_update", used: 9_600, size: 1_000_000 })).toEqual({
       inputTokens: 9_600,
@@ -311,7 +356,7 @@ describe("ACP usage mapping", () => {
     expect(mapAcpUsageUpdate({
       sessionUpdate: "usage_update",
       used: 9_600,
-      usage: { inputTokens: 9_500, outputTokens: 100, cachedReadTokens: 4_000 },
+      usage: { inputTokens: 5_500, outputTokens: 100, cachedReadTokens: 4_000 },
     })).toEqual({
       inputTokens: 9_500,
       outputTokens: 100,
