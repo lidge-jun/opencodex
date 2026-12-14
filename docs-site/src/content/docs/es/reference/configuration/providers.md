@@ -1003,8 +1003,9 @@ Experimental: con `OPENCODEX_CURSOR_HELD_RUN=1` en el entorno del proxy, una eje
 Grok 4.7 sigue abierta mientras el cliente ejecuta una herramienta solicitada, y el resultado se envía
 por esa misma ejecución. Sin esa variable, la siguiente solicitud abre una ejecución nueva que el
 modelo puede leer como un turno nuevo del usuario. La ejecución retenida solo se usa cuando la siguiente
-solicitud responde con texto a todas las llamadas pendientes de la misma cuenta, conversación y modelo;
-cualquier otro caso, el transporte HTTP/1.1, una ejecución inactiva durante 10 minutos o una
+solicitud responde con texto a todas las llamadas pendientes de la misma cuenta, conversación y modelo.
+Un cambio de URL, permisos de ejecución, configuración MCP o catálogo de herramientas del cliente inicia
+una ejecución nueva con la configuración actual. Un resultado sin correspondencia, el transporte HTTP/1.1, una ejecución inactiva durante 10 minutos o una
 ejecución cerrada porque hay más de 24 retenidas (primero la más antigua) vuelve a reenviar el historial. Está desactivado de forma predeterminada.
 
 La escalera de optimización del Cursor Router se expone como ids de Codex separados porque el selector no puede representar los parámetros de modelo específicos de Cursor:
@@ -1252,7 +1253,7 @@ Los destinos Non-Go no se ven afectados: opencodex nunca obtiene o agrega el enc
 
 ## Esfuerzos de razonamiento OpenCode Go
 
-Las filas de catálogo Go conservan sus esfuerzos de razonamiento configurados exactamente, incluso durante la sincronización del catálogo. OpenCodex no anexa opciones sintéticas `max` o `ultra` a estas filas. Use `modelReasoningEfforts` y `modelDefaultReasoningEfforts` para los valores ascendentes aceptados de cada modelo. Teclee estos mapas por proveedor por ID de modelo ascendente, no por la identificador de catálogo `opencode-go/<model-id>` enrutada. Por ejemplo, una lista `["high", "max"]` configurada sigue siendo exactamente esas dos opciones; una lista `["high", "xhigh"]` configurada no gana `max`. Vea el [Lista de modelos de OpenCode](https://opencode.ai/docs/go/#models) para la lista actual. Un subconjunto configurado puede excluir los niveles inferiores. Otros proveedores mantienen su comportamiento existente.
+Las filas de catálogo Go conservan sus esfuerzos de razonamiento configurados exactamente, incluso durante la sincronización del catálogo. OpenCodex no anexa opciones sintéticas `max` o `ultra` a estas filas. Use `modelReasoningEfforts` y `modelDefaultReasoningEfforts` para los valores ascendentes aceptados de cada modelo. Teclee estos mapas por proveedor por ID de modelo ascendente, no por la identificador de catálogo `opencode-go/<model-id>` enrutada. Por ejemplo, una lista `["high", "max"]` configurada sigue siendo exactamente esas dos opciones; una lista `["high", "xhigh"]` configurada no gana `max`. Vea el [Lista de modelos de OpenCode](https://opencode.ai/docs/go/#models) para la lista actual. Un subconjunto configurado puede excluir los niveles inferiores. Otros proveedores mantienen su comportamiento existente. Para `deepseek-v4-pro` en `opencode-go`, OpenCodex anuncia la escala `["high", "max"]` de Go y asigna las solicitudes `low`, `medium` y `xhigh` a `high` (`max` permanece en `max`); el modelo es nativamente solo de texto (`["text"]`) y utiliza el sidecar de visión para adjuntos de imagen cuando el sidecar está habilitado.
 
 Para un selector nativo-primero, incluya los identificadores nativos en `modelPickerOrder` seguidos de los identificadores enrutados. Esto ordena el selector completo mientras se conserva el cálculo de orientación de prioridad natural separado de OpenCodex. Native Codex anuncia cinco prioridad de selector de seguimiento y puede cambiar; la elegibilidad de anulación de nombre exacto no se limita a ese anuncio. Las órdenes de solo ruta mantienen su comportamiento anterior. Ver el [Ordenar nota de migración](/es/guides/model-ordering/#migration-note-native-ids-in-existing-orders). `modelDisplayNames` en un proveedor controla las etiquetas legibles sin cambiar los identificadores de cable.
 

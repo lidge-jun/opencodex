@@ -1500,7 +1500,8 @@ Experimental: with `OPENCODEX_CURSOR_HELD_RUN=1` in the proxy's environment, a G
 run stays open while the client runs a requested tool, and the tool result is sent back on that same
 run. Without it, the next request opens a new run that the model can read as a new user turn. The
 held run is used only when the next request answers every pending tool call of the same account,
-conversation and model with text; anything else, an HTTP/1.1 transport, a run idle for 10 minutes, or a
+conversation and model with text. Changing the endpoint, execution permissions, MCP configuration or
+client tool catalog starts a fresh run with the current settings. An unmatched result, an HTTP/1.1 transport, a run idle for 10 minutes, or a
 run closed because more than 24 are held (oldest first) falls back to replaying the history. The switch is off by default.
 
 Cursor Router's optimization ladder is exposed as separate Codex ids because the picker cannot render
@@ -1816,14 +1817,7 @@ configuration alone.
 
 ## OpenCode Go reasoning efforts
 
-Go catalog rows preserve their configured reasoning efforts exactly, including during
-catalog sync. OpenCodex does not append synthetic `max` or `ultra` choices to these rows.
-Use `modelReasoningEfforts` and `modelDefaultReasoningEfforts` for each model's accepted
-upstream values. Key these per-provider maps by upstream model ID, not the routed
-`opencode-go/<model-id>` catalog slug. For example, a configured `["high", "max"]` list
-remains exactly those two choices; a configured `["high", "xhigh"]` list does not gain `max`.
-See the [OpenCode Go model list](https://opencode.ai/docs/go/#models) for the current roster.
-A configured subset can exclude the lower tiers. Other providers retain their existing behavior.
+Go catalog rows preserve their configured reasoning efforts exactly, including during catalog sync. OpenCodex does not append synthetic `max` or `ultra` choices to these rows. Use `modelReasoningEfforts` and `modelDefaultReasoningEfforts` for each model's accepted upstream values. Key these per-provider maps by upstream model ID, not the routed `opencode-go/<model-id>` catalog slug. For example, a configured `["high", "max"]` list remains exactly those two choices; a configured `["high", "xhigh"]` list does not gain `max`. See the [OpenCode Go model list](https://opencode.ai/docs/go/#models) for the current roster. A configured subset can exclude the lower tiers. Other providers retain their existing behavior. For `deepseek-v4-pro` on `opencode-go`, OpenCodex advertises Go's `["high", "max"]` ladder and maps `low`, `medium`, and `xhigh` requests to `high` (`max` stays `max`); the model is natively text-only (`["text"]`) and relies on the vision sidecar for image attachments when the sidecar is enabled.
 
 For a native-first picker, include native ids in `modelPickerOrder` followed by the
 routed ids. This orders the complete picker while preserving OpenCodex's separate natural-priority

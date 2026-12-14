@@ -160,7 +160,8 @@ Bare gated rows and Pool selection require a confirmed eligible account. Selecto
 Both disk writers and Codex-shaped HTTP discovery use the exact account's built-in model flags and context windows, with shipped fallbacks for missing or invalid fields. Confirmed defaults are not reduced to shipped opt-in ceilings; those ceilings constrain only user-requested increases. Model and provider limits, caps and lower compaction budgets still apply. Both writers retain an exact row's lower compaction budget when its incoming and final effective windows match, independent of intermediate pinned metadata; a genuinely changed window drops that retained budget. Duplicate incoming native slugs use the first row's window and budget, matching final slug deduplication; a later duplicate cannot supply retention policy.
 The roster's per-model `available_access_programs` is projected separately: bare native rows use only confirmed main-account
 metadata, and selector-qualified rows use only their mapped account. An object requires a valid `cyber` string array; malformed values under other program keys are omitted without losing that grant. Explicit `null` stays null; omission stays omitted.
-Failed discovery or credential replacement removes stale access-program metadata. It changes presentation, not routing grants.
+Failed discovery removes stale access-program metadata. Credential replacement does not clear the discovery file, so an unconfirmed bare row keeps that file's programs until a confirmed roster lists the slug or the record expires. The fallback changes presentation only, not routing grants.
+When the installed-client roster does not list a discovered native, the bare row keeps that discovery row's access programs after the same normalization: `cyber` must be a string array, and any other malformed program value is omitted. An explicit roster value, including null, still wins. Account-qualified rows do not use this fallback.
 The roster's `availability_nux.message` is trimmed, capped at 2,000 UTF-16 units without leaving a lone surrogate, and projected only onto bare native rows from a confirmed main-account roster that lists the slug. Missing or unconfirmed main metadata writes `null` to clear stale prompts; account-qualified, combo, and native alias rows carry no availability prompt. Pool-account prompts never reach the bare row.
 
 `client_version` arrives on the inbound request and is part of that cache identity, so
@@ -550,7 +551,7 @@ Provider `showThinkingSummary` is a Responses request default; it does not rewri
 
 Paginated and migration-capable history follows the [authoritative writer contract](codex-home.md#paginated-history-writer-boundary); this document adds no independent writer guarantee.
 
-Codex pool settings and their consumers follow the [reset-first ordering contract](providers/openai-accounts.md#reset-first-account-ordering), including independent-quota fallback, preserved affinity, strategy-specific threshold summaries, and shared short-observation freshness for switch warnings.
+Codex pool settings and their consumers follow the [reset-first ordering contract](providers/openai-accounts.md#reset-first-account-ordering), including independent-quota fallback, preserved affinity, strategy-specific threshold summaries, and shared short-observation freshness for switch warnings; policy-level pool unavailability counts distinct live accounts under [Codex pool health aggregation](fallback-policy.md#codex-pool-health-aggregation).
 
 Claude replay carries [Go conversation affinity](data-planes/inbound-compat.md#claude-affinity-at-final-go-dispatch)
 privately to final dispatch; preliminary route selection does not inject Go-only headers.

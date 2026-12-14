@@ -412,7 +412,7 @@ permit; tool-argument schemas do not rely on those scalar instances. Non-object 
 compositions, such as string constraints, remain untyped. An over-budget reference keeps the
 bare-`$ref` fallback.
 Unresolvable or cyclic references do the same, and unrelated OpenAI-compatible providers
-retain the caller's schema unchanged.
+retain the caller's schema unchanged. Schema-map keywords (`properties`, `patternProperties`, `$defs`, `definitions`, `dependentSchemas`, `dependencies`) keep caller-chosen member names verbatim and normalize each member as a schema, while `dependentRequired` passes through as data so keyword-named keys never trigger data-keyword copying or phantom object typing.
 
 > Decision record: [ADR-0064](../decisions/ADR-0064-chat-structured-output-compatibility.md)
 > Decision record: [ADR-0355](../decisions/ADR-0355-chat-structured-output-compatibility.md)

@@ -250,15 +250,13 @@ hop without one keeps them and is [charged to that key](api-key-policies.md#inte
 Senders pick that credential with `selfFetchAdmissionToken` (`src/lib/local-destinations.ts`): the
 unchanged ladder where the destination requires admission, otherwise only the first ladder credential
 this data plane recognizes, so a hub client key a loopback bind left out of its admission credentials
-is not sent. Neither branch offers a disabled or expired key, taking the first active one. When a loopback
-listener admitted the hop, `selfFetchHostPolicy` takes paid-combo consent from the validated key
-instead of the loopback default a public bind always refuses; the combo's own opt-in and the caller's
-consent still bind, and the hop keeps loopback transport identity.
-`tests/advisor/advisor-caller-policy-self-fetch.test.ts` covers both on the real listener.
+is not sent. Neither branch offers a disabled or expired key, taking the first active one. When a loopback listener
+admitted the hop, `selfFetchHostPolicy` takes paid-combo consent from the validated key instead of the loopback default
+a public bind always refuses; the combo's own opt-in and the caller's consent still bind, and the hop keeps loopback
+transport identity. `tests/advisor/advisor-caller-policy-self-fetch.test.ts` covers both on the real listener.
 
-The host keeps its admission identity and adds the captured caller constraints. Usage rows do not:
-Chat logs the hop under the policy's `usageAttribution` (the originating admission kind and key id,
-kept through nested hops), so the caller's key, never the self-fetch key, is charged. Shared scope,
+The host keeps its admission identity and adds the captured caller constraints. Usage rows follow the policy's
+`usageAttribution` (originating admission kind and key id, kept through nested hops), charging the caller's key. Shared scope,
 metered-consent and fallback guards require the intersection of caller and host policy for every
 resolved destination, combo pick (including router-collapsed picks), proactive/reactive fallback
 and child invocation. Nested JEV decision turns retain that same admission. Scope intersection
@@ -529,6 +527,8 @@ When long tool loops or repeated errors push an older runtime notice beyond `ADV
 only validated runtime-marked copies are stripped and re-anchored at the tail (`urgentRepair` wording
 after `>= 2` errors or long loops) without touching application-owned `## Advisor` developer messages
 or splitting `tool_call`/`tool_result` pairs.
+When the callable catalog contains code-mode `exec`, that notice says to call the advisor tool directly (`tools.<name>` inside `exec` is not a consultation). After two such calls since the latest user message, re-anchoring stops until the next user turn so urgent wording cannot sustain a loop.
+The bounded source scan never executes JavaScript; it skips literals and member paths (`obj.tools`), caps template interpolation depth and regex steps, and counts only recognized Code Mode `tools` lookups.
 `src/advisor/state.ts` keeps in-flight preflight ledger claims alive for the full duration of an
 active consultation (`isAlive` liveness predicate settled in `finally`) while retaining
 `ADVISOR_INFLIGHT_TTL_MS` for untracked/abandoned claims.

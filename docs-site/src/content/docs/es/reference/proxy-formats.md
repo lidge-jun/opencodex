@@ -358,7 +358,8 @@ El WebSocket aguas arriba comprueba `NO_PROXY` / `no_proxy` primero. De lo contr
 
 Estas reglas pertenecen al transporte WebSocket ascendente, independientemente del proveedor seleccionado. adaptador. HTTP Las solicitudes fetch basadas en Responses, incluida la reserva SSE, utilizan el
 [fetch de salida configurada](/es/reference/configuration/server/#server-fields). Un servidor proxy SOCKS5 — conjunto con `config.proxy` o heredado de un SOCKS5 `ALL_PROXY` — utiliza el túnel incorporado de OpenCodex cuando
-`NO_PROXY`/`no_proxy` No exime al objetivo. Esquema específico
+`NO_PROXY`/`no_proxy` no exime al objetivo; las cargas fragmentadas en streaming omiten los fragmentos
+de longitud cero del cuerpo de la solicitud para que un fragmento vacío no finalice la carga antes de tiempo. Esquema específico
 `HTTP_PROXY`/`HTTPS_PROXY` Los valores retienen el manejo nativo de HTTP(S) de Bun, mientras que un manejo que no es SOCKS
 `ALL_PROXY` No es un nativo HTTP fetch ruta. `config.proxy` llena faltante
 `HTTP_PROXY`/`HTTPS_PROXY` valores; el valor específico del esquema resultante también tiene prioridad sobre Un existente `ALL_PROXY` para WebSocket. Para un HTTPS de origen que requiere un proxy, establezca
