@@ -1126,14 +1126,14 @@ export async function prepareAdapterExchange(
         if (rotated) { upstreamResponse = rotated; continue recovery; }
       }
 
-      // Static API-key pools can recover a credential-scoped 401 without abandoning the
-      // provider: one revoked or mistyped key says nothing about its siblings. OAuth providers
-      // refresh above and never enter here — `hasKeyPoolFailover` rejects oauth/forward modes.
-      // Runs after the OAuth replay so a refreshable token is never treated as a dead key.
+      // Static pools recover a credential-scoped 401 after OAuth replay. A request-local
+      // scope hop retains its exclusions across status changes and recovery iterations.
       while (upstreamResponse.status === 401 && hasKeyPoolFailover(route.provider)) {
+        if (route.provider._apiKeyAttempt?.requestLocal && route.provider.apiKey) triedKeyPoolKeys.add(route.provider.apiKey);
         const rotated = rotateProviderTransportOn401(config, route.providerName, route.provider, {
           now: Date.now(),
           attemptedKey: route.provider.apiKey,
+          excludedKeys: triedKeyPoolKeys,
           promptCacheKey: parsed.options.promptCacheKey,
         });
         if (!rotated) break;

@@ -42,8 +42,11 @@ triggers `accountAutoPause` or global key cooldowns. In a multi-key `apiKeyPool`
 request-local hop (`requestLocal: true` in `src/providers/api-key-selection.ts`, fenced on
 `apiKeySelectionRevision`) across remaining enabled, non-cooling keys on both Responses
 (`src/server/responses/adapter-dispatch.ts`) and native Chat (`src/server/chat-native.ts`) without
-replacing the saved active key, keeping Vibe-scoped keys warm for Vibe models. When no eligible key
-remains, `mistralKeyScopeRefusalResponse` returns HTTP 403 with secret-free scope guidance and stamps
+replacing the saved active key, keeping Vibe-scoped keys warm for Vibe models. Both lanes retain
+the request's attempted keys across a subsequent 401 or 429. The rejected sibling receives its
+normal cooldown, and any further hop stays within the existing replay and send limits. If the pool
+is exhausted, the last refusal stands. For a terminal scope denial,
+`mistralKeyScopeRefusalResponse` returns HTTP 403 with secret-free scope guidance and stamps
 `causeHint: "policy-refusal"` rather than `credential-rejected`.
 `tests/providers/mistral-key-scope-refusal.test.ts` covers parsing, host guards, auto-pause exclusion,
 request-local pool rotation, and terminal 403 responses across both lanes.
