@@ -1160,6 +1160,9 @@ function resolveRotatedOrRequestLocalTransport(
   if (!attemptedSelection?.requestLocal) {
     return rotated ? applyRotatedTransport(providerName, routedProvider, rotated, options.promptCacheKey) : null;
   }
+  // Static pools return the confirmed provider even for a cooldown-only update.
+  // A null result leaves no authority to walk the old pool. Distributed hops skip that transaction.
+  if (!attemptedSelection.distributed && !rotated) return null;
   return selectNextRequestLocalKeyTransport(config, providerName, routedProvider, {
     ...options,
     attemptedSelection,

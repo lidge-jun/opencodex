@@ -416,8 +416,11 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
       expect(getKeyCooldownUntil("mistral", "vibe-2")).toBeNull();
     });
 
-    test.each([[429, 3, false], [401, 3, false], [401, 2, false], [401, 3, true]] as const)(
-      `${lane}: scope refusal then %i with %i keys (distributed=%s) visits each eligible key once`, async (status, size, distributed) => {
+    test.each([
+      [429, 3, "static"], [401, 3, "static"], [401, 2, "static"], [401, 3, "distributed"],
+      [401, 3, "removed"], [429, 3, "removed"],
+    ] as const)(
+      `${lane}: scope refusal then %i with %i keys (%s) visits only eligible keys`, async (status, size, mode) => {
       releaseSpendHome = acquireOwnedSpendHome();
       const keyA = `synthetic-vibe-a-${lane}`;
       const keyB = `synthetic-std-b-${lane}-${status}-${size}`;
@@ -430,9 +433,11 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
           return new Response(VIBE_SCOPE_JSON, { status: 403, headers: { "content-type": "application/json" } });
         }
         if (auth === `Bearer ${keyB}`) {
+          // The in-flight request still has the old snapshot when the provider disappears.
+          if (mode === "removed") saveConfig({ ...config, defaultProvider: "other", providers: { other: MISTRAL_PROVIDER } });
           return new Response(JSON.stringify({ message: status === 401 ? "Unauthorized" : "Rate limit exceeded" }), {
             status,
-            headers: { "content-type": "application/json", ...(status === 429 ? { "retry-after": "30" } : {}) },
+            headers: { "content-type": "application/json", ...(status === 429 ? { "retry-after": mode === "removed" ? "1" : "30" } : {}) },
           });
         }
         return chatOk("ok-from-std-c");
@@ -449,7 +454,8 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
             cacheAffinity: "off",
             apiKey: keyA,
             apiKeySelectionRevision: `rev-mixed-403-${status}-${lane}`,
-            ...(distributed ? { requestPacing: { enabled: true, keySelection: "round-robin" } } : {}),
+            ...(mode === "removed" ? { retryOn429: { enabled: false } } : {}),
+            ...(mode === "distributed" ? { requestPacing: { enabled: true, keySelection: "round-robin" } } : {}),
             apiKeyPool: [
               { id: "vibe-a", key: keyA },
               { id: "std-b", key: keyB },
@@ -473,12 +479,18 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
           body: JSON.stringify({ model: "mistral/zai-glm-5-4", input: "hi", stream: false }),
         }), config, logCtx as never);
 
-      expect(auths).toEqual([`Bearer ${keyA}`, `Bearer ${keyB}`, `Bearer ${keyC}`].slice(0, size));
-      expect(res.status).toBe(size === 3 ? 200 : 401);
+      const canContinue = size === 3 && mode !== "removed";
+      expect(auths).toEqual([`Bearer ${keyA}`, `Bearer ${keyB}`, `Bearer ${keyC}`].slice(0, canContinue ? 3 : 2));
+      expect(res.status).toBe(canContinue ? 200 : status);
       expect(config.providers.mistral!.apiKeySelectionRevision).toBe(`rev-mixed-403-${status}-${lane}`);
       expect(config.providers.mistral!.apiKey).toBe(keyA);
       expect(getKeyCooldownUntil("mistral", "vibe-a")).toBeNull();
-      expect(getKeyCooldownUntil("mistral", "std-b")).not.toBeNull();
+      if (mode === "removed") {
+        const saved = loadConfig();
+        expect(saved.defaultProvider).toBe("other");
+        expect(saved.providers.mistral).toBeUndefined();
+        expect(getKeyCooldownUntil("mistral", "std-b")).toBeNull();
+      } else expect(getKeyCooldownUntil("mistral", "std-b")).not.toBeNull();
       expect(getKeyCooldownUntil("mistral", "std-c")).toBeNull();
     });
 
