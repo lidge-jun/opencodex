@@ -65,6 +65,7 @@ export interface DerivedKeyLoginProvider {
   openaiChatEofTolerance?: boolean;
   foldDeveloperRoleToSystem?: boolean;
   singleLeadingSystemMessage?: boolean;
+  messagePhaseInference?: boolean;
   googleMode?: "ai-studio" | "vertex" | "cloud-code-assist";
   project?: string;
   location?: string;
@@ -293,6 +294,7 @@ export function providerConfigSeed(entry: ProviderRegistryEntry): OcxProviderCon
     ...(entry.openaiChatEofTolerance !== undefined ? { openaiChatEofTolerance: entry.openaiChatEofTolerance } : {}),
     ...(entry.foldDeveloperRoleToSystem !== undefined ? { foldDeveloperRoleToSystem: entry.foldDeveloperRoleToSystem } : {}),
     ...(entry.singleLeadingSystemMessage !== undefined ? { singleLeadingSystemMessage: entry.singleLeadingSystemMessage } : {}),
+    ...(entry.messagePhaseInference !== undefined ? { messagePhaseInference: entry.messagePhaseInference } : {}),
     ...(entry.responsesPath !== undefined ? { responsesPath: entry.responsesPath } : {}),
     ...(entry.chatCompletionsPath !== undefined ? { chatCompletionsPath: entry.chatCompletionsPath } : {}),
     ...(entry.statelessResponses !== undefined ? { statelessResponses: entry.statelessResponses } : {}),
@@ -374,6 +376,7 @@ export function deriveKeyLoginMap(): Record<string, DerivedKeyLoginProvider> {
       ...(entry.openaiChatEofTolerance !== undefined ? { openaiChatEofTolerance: entry.openaiChatEofTolerance } : {}),
       ...(entry.foldDeveloperRoleToSystem !== undefined ? { foldDeveloperRoleToSystem: entry.foldDeveloperRoleToSystem } : {}),
       ...(entry.singleLeadingSystemMessage !== undefined ? { singleLeadingSystemMessage: entry.singleLeadingSystemMessage } : {}),
+      ...(entry.messagePhaseInference !== undefined ? { messagePhaseInference: entry.messagePhaseInference } : {}),
       ...(entry.googleMode ? { googleMode: entry.googleMode } : {}),
       ...(entry.project ? { project: entry.project } : {}),
       ...(entry.location ? { location: entry.location } : {}),
@@ -644,6 +647,9 @@ export function enrichProviderFromRegistry(name: string, prov: OcxProviderConfig
   }
   if (prov.singleLeadingSystemMessage === undefined && seed.singleLeadingSystemMessage !== undefined) {
     prov.singleLeadingSystemMessage = seed.singleLeadingSystemMessage;
+  }
+  if (prov.messagePhaseInference === undefined && seed.messagePhaseInference !== undefined) {
+    prov.messagePhaseInference = seed.messagePhaseInference;
   }
   // Fill-only: a hand-edited path must survive, and a config saved before the registry
   // learned this route still gets backfilled.

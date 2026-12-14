@@ -334,7 +334,7 @@
   "codex-quota-auto-refresh-generation.test.ts": "codex-integration",
   "low-quota-desktop-notifier.test.ts": "codex-integration", "low-quota-protection.test.ts": "codex-integration", "provider-antigravity-quota-retry.test.ts": "providers",
   "responses-compaction-recovery.test.ts": "responses", "responses-canonical-nonstream.test.ts": "responses",
-  "compaction-recovery-settings.test.ts": "config", "responses-compaction-recovery-policy.test.ts": "responses",
+  "compaction-recovery-settings.test.ts": "config", "omlx-phase-policy.test.ts": "config", "responses-compaction-recovery-policy.test.ts": "responses",
   "bun-runtime-preflight.test.ts": "lib",
   "plugin-loader.test.ts": "lib", "plugin-upstream-hooks.test.ts": "lib",
   "cli-kiro-auto-selection.test.ts": "cli", "codebuddy-live-models.test.ts": "providers", "m365-copilot.test.ts": "providers", "m365-copilot-discovery.test.ts": "providers", "m365-copilot-images.test.ts": "providers", "m365-copilot-failover.test.ts": "providers",
