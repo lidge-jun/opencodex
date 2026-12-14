@@ -280,12 +280,12 @@ function messageTextIncludesMarker(message: OcxMessage): boolean {
 /**
  * Caller-owned system/developer policy takes precedence. Look across the whole history, not
  * a moving tail window, so appending tool results cannot cause a new system block to appear.
- * User/assistant summaries and obsolete runtime message copies are not policy.
+ * A legacy notice bound to thinking replay still supplies the policy for this request.
  */
 export function hasAdvisorWorkerNotice(parsed: OcxParsedRequest): boolean {
   if ((parsed.context.systemPrompt ?? []).some(part => part.includes(ADVISOR_WORKER_NOTICE_MARKER))) return true;
-  return parsed.context.messages.some(message => isNoticeRole(message.role)
-    && !isRuntimeAdvisorWorkerNotice(message) && messageTextIncludesMarker(message));
+  return parsed.context.messages.some((message, index, messages) => isNoticeRole(message.role)
+    && messageTextIncludesMarker(message) && !canRemoveLegacyNotice(messages, index));
 }
 
 function isRuntimeAdvisorWorkerNotice(message: OcxMessage): boolean {
@@ -300,13 +300,16 @@ function isRuntimeAdvisorWorkerNotice(message: OcxMessage): boolean {
     && inner.endsWith(ADVISOR_NOTICE_FOOTER);
 }
 
+function canRemoveLegacyNotice(messages: readonly OcxMessage[], index: number): boolean {
+  return isRuntimeAdvisorWorkerNotice(messages[index]!)
+    && !messagesCarryThinkingReplay(messages.slice(index + 1));
+}
+
 /** Continuation builders share the message array while pairing outstanding tool calls. */
 function removeLegacyWorkerNotices(parsed: OcxParsedRequest): void {
   const messages = parsed.context.messages;
   for (let i = messages.length - 1; i >= 0; i--) {
-    // A notice already sent ahead of replayed signed thinking is part of that signature's
-    // bound conversation; removing it would invalidate the replay.
-    if (isRuntimeAdvisorWorkerNotice(messages[i]!) && !messagesCarryThinkingReplay(messages.slice(i + 1))) messages.splice(i, 1);
+    if (canRemoveLegacyNotice(messages, i)) messages.splice(i, 1);
   }
 }
 

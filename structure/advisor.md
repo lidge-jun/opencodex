@@ -521,9 +521,10 @@ translated exchange after attaching the synthetic `advisor` tool — excluding r
 image/video paths without an allowed external advisor tool, and skipping duplicate synthetic
 attachment on both normal and web-search paths only when `advisorPlan.hasExternalMcpTool` is true
 for the effective `tool_choice`).
-The notice stays byte-identical as history grows. The system block and synthetic tool description
-include the repair reminder. Anthropic uses the catalog's actual tool name. Removing an unavailable
-tool preserves caller policy, tool pairs and notices bound to signed or redacted thinking replay.
+The system block includes the repair reminder and stays byte-identical as history grows. Anthropic
+uses the catalog's actual tool name. A legacy developer notice preceding signed or redacted thinking
+stays in place and suppresses system injection. The synthetic tool keeps its pre-migration description
+so the replayed request retains the same catalog. Cleanup preserves caller policy and tool pairs.
 With Code Mode, the notice explains direct calls. Two advisor lookups inside `exec` suspend new notices
 until the next real user turn. Preflight messages do not reset this count. The bounded source scan
 skips literals and unrelated member paths, limits template depth and regex steps, and never runs code.
