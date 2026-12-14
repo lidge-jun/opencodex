@@ -4,10 +4,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  cachedAvailableAccountGatedNativeModels,
   cachedDeniedCodexAccountIdsForModel,
   resetCodexModelEntitlementCacheForTests,
   seedCodexModelEntitlementsForTests,
 } from "../../src/codex/model-entitlements";
+import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
 import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
@@ -28,6 +30,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
  */
 
 const ASTRA = "gpt-6-astra";
+const DAYBREAK = "gpt-daybreak-blue-latest";
 const VERSION_A = "0.146.0";
 const VERSION_B = "0.147.0";
 const NOW = 1_800_000_000_000;
@@ -171,6 +174,126 @@ describe("the denial pass resolves credential identity once, not once per cache 
     try {
       expect(readCodexAccountRecord("calibration")).not.toBeNull();
       expect(counter.reads()).toBe(1);
+    } finally {
+      counter.restore();
+    }
+  });
+});
+
+describe("the gated catalog projection follows the current credential", () => {
+  const previousOpencodexHome = process.env.OPENCODEX_HOME;
+  const previousCodexHome = process.env.CODEX_HOME;
+  let projectionHome = "";
+
+  beforeEach(() => {
+    setIcaclsRunnerForTests(() => ICACLS_OK);
+    setAsyncIcaclsRunnerForTests(async () => ICACLS_OK);
+    projectionHome = mkdtempSync(join(tmpdir(), "ocx-gated-roster-identity-"));
+    process.env.OPENCODEX_HOME = projectionHome;
+    process.env.CODEX_HOME = projectionHome;
+    resetCodexModelEntitlementCacheForTests();
+  });
+
+  afterEach(async () => {
+    await flushConfigDirHardeningForTests();
+    setIcaclsRunnerForTests(null);
+    setAsyncIcaclsRunnerForTests(null);
+    if (previousOpencodexHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousOpencodexHome;
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousCodexHome;
+    if (projectionHome) removeTreeWithRetry(projectionHome);
+    projectionHome = "";
+    resetCodexModelEntitlementCacheForTests();
+  });
+
+  test("a replaced pool credential stops advertising the previous grant", () => {
+    const previous = storedIdentity("pool-replaced");
+    seedCodexModelEntitlementsForTests("pool-replaced", [DAYBREAK], NOW, VERSION_A, previous);
+    expect(cachedAvailableAccountGatedNativeModels(NOW).has(DAYBREAK)).toBe(true);
+
+    saveCodexAccountCredential("pool-replaced", {
+      accessToken: "access-pool-replaced-next",
+      refreshToken: "grant-pool-replaced-next",
+      expiresAt: NOW + 3600_000,
+      chatgptAccountId: "chatgpt-pool-replaced-next",
+    });
+
+    expect(cachedAvailableAccountGatedNativeModels(NOW).has(DAYBREAK)).toBe(false);
+  });
+
+  test("a replaced native-main login stops advertising the previous grant", () => {
+    fs.writeFileSync(join(projectionHome, "auth.json"), JSON.stringify({
+      tokens: { access_token: "access-main-a", account_id: "acct-a" },
+    }));
+    seedCodexModelEntitlementsForTests(MAIN_CODEX_ACCOUNT_ID, [DAYBREAK], NOW, VERSION_A, "main:acct-a");
+    expect(cachedAvailableAccountGatedNativeModels(NOW).has(DAYBREAK)).toBe(true);
+
+    fs.writeFileSync(join(projectionHome, "auth.json"), JSON.stringify({
+      tokens: { access_token: "access-main-b", account_id: "acct-b" },
+    }));
+    expect(cachedAvailableAccountGatedNativeModels(NOW).has(DAYBREAK)).toBe(false);
+  });
+
+  test("a matching credential keeps its grant and a replaced sibling does not", () => {
+    const current = storedIdentity("pool-current");
+    seedCodexModelEntitlementsForTests("pool-current", [DAYBREAK], NOW, VERSION_A, current);
+    const stale = storedIdentity("pool-stale");
+    seedCodexModelEntitlementsForTests("pool-stale", ["gpt-6-astra-minor"], NOW, VERSION_A, `${stale}-superseded`);
+
+    const available = cachedAvailableAccountGatedNativeModels(NOW);
+    expect(available.has(DAYBREAK)).toBe(true);
+    expect(available.has("gpt-6-astra-minor")).toBe(false);
+  });
+
+  test("an account with no stored record keeps its seeded grant", () => {
+    seedCodexModelEntitlementsForTests("unstored-grant", [DAYBREAK], NOW, VERSION_A, "test:unstored-grant");
+    storedIdentity("present-so-the-file-exists");
+    expect(cachedAvailableAccountGatedNativeModels(NOW).has(DAYBREAK)).toBe(true);
+  });
+
+  test("an allowlist that excludes every cached account opens no store", () => {
+    const identity = storedIdentity("excluded-grant");
+    seedCodexModelEntitlementsForTests("excluded-grant", [DAYBREAK], NOW, VERSION_A, identity);
+    const counter = countAccountStoreReads();
+    try {
+      expect(cachedAvailableAccountGatedNativeModels(NOW, new Set()).has(DAYBREAK)).toBe(false);
+      expect(counter.reads()).toBe(0);
+    } finally {
+      counter.restore();
+    }
+  });
+
+  test("scanning multiple gated rosters across accounts still reads the pool store once", () => {
+    for (const accountId of ["scan-a", "scan-b", "scan-c"]) {
+      const identity = storedIdentity(accountId);
+      seedCodexModelEntitlementsForTests(accountId, [DAYBREAK], NOW, VERSION_A, `${identity}-superseded`);
+      seedCodexModelEntitlementsForTests(accountId, ["gpt-6-astra-minor"], NOW, VERSION_B, `${identity}-superseded`);
+    }
+    const keeper = storedIdentity("scan-keeper");
+    seedCodexModelEntitlementsForTests("scan-keeper", [DAYBREAK], NOW, VERSION_A, keeper);
+
+    const counter = countAccountStoreReads();
+    try {
+      const available = cachedAvailableAccountGatedNativeModels(NOW);
+      expect(available.has(DAYBREAK)).toBe(true);
+      expect(available.has("gpt-6-astra-minor")).toBe(false);
+      expect(counter.reads()).toBe(1);
+    } finally {
+      counter.restore();
+    }
+  });
+
+  test("rosters without gated grants open no pool store", () => {
+    for (const accountId of ["plain-a", "plain-b"]) {
+      const identity = storedIdentity(accountId);
+      seedCodexModelEntitlementsForTests(accountId, ["gpt-5.5"], NOW, VERSION_A, identity);
+    }
+
+    const counter = countAccountStoreReads();
+    try {
+      expect(cachedAvailableAccountGatedNativeModels(NOW).size).toBe(0);
+      expect(counter.reads()).toBe(0);
     } finally {
       counter.restore();
     }

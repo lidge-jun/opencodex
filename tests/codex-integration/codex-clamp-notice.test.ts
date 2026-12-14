@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexRuntimeClampStatePath, persistEffortClamp, type EffortClampDiagnostic } from "../../src/codex/runtime";
-import { clampCatalogModelsToCodexSupport } from "../../src/codex/catalog/effort";
+import { clampCatalogModelsToCodexSupport, codexSupportedReasoningEfforts, supportedCodexReasoningEffortsFromObservedCatalog } from "../../src/codex/catalog/effort";
+import { assessClientCatalogCompatibility } from "../../src/client/catalog-compatibility";
 import { resetBundledCatalogCacheForTests } from "../../src/codex/catalog/bundled";
 import { resetCodexRuntimeResolveCacheForTests } from "../../src/codex/runtime";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -70,4 +71,60 @@ test("catalog clamp warns only on changes, preserves callbacks and can clear the
     clampCatalogModelsToCodexSupport(models(), deps);
     expect(notices()).toHaveLength(2);
   } finally { warn.mockRestore(); stderr.mockRestore(); }
+});
+
+test.each([
+  [null, false],
+  ["0.176.0", false],
+  ["0.177.0-alpha.1", false],
+  ["0.177.0", true],
+  ["0.177.1", true],
+] as const)("Codex %s checks persistent turn budget support even when its bundle predates Astra", (version, supported) => {
+  const row = { slug: "gpt-6.3-astra", default_reasoning_level: "persistent",
+    supported_reasoning_levels: [{ effort: "medium" }, { effort: "ultra" }, { effort: "persistent" }] };
+  const other = { slug: "gpt-6.2-sol", base_instructions: "fixture", supported_reasoning_levels: [{ effort: "medium" }] };
+  const deps = { commandCandidates: () => ["/fixture/codex"], selectedRuntime: { source: "environment" as const, version },
+    platform: "linux" as const, existsSync: () => true, execFileSync: () => JSON.stringify({ models: [other] }) };
+  clampCatalogModelsToCodexSupport([row, other], deps);
+  expect(row.supported_reasoning_levels.map(level => level.effort)).toEqual(
+    supported ? ["medium", "ultra", "persistent"] : ["medium", "ultra"]);
+  expect(row.default_reasoning_level).toBe(supported ? "persistent" : "medium");
+  expect(other.supported_reasoning_levels).toEqual([{ effort: "medium" }]);
+});
+
+test("client compatibility and multi-candidate probes handle persistent evidence boundaries", () => {
+  const other = { slug: "gpt-6.2-sol", base_instructions: "fixture", supported_reasoning_levels: [{ effort: "medium" }] };
+  const astraCatalog = JSON.stringify({
+    models: [{ slug: "gpt-6.3-astra", supported_reasoning_levels: [{ effort: "medium" }, { effort: "persistent" }] }],
+  });
+  // Empty observed effort ladder stays unverified even on 0.177.0+.
+  expect(supportedCodexReasoningEffortsFromObservedCatalog({ models: [{ slug: "gpt-6.2-sol" }] }, "0.177.1")).toBeNull();
+  expect(assessClientCatalogCompatibility(astraCatalog, {
+    supportedEfforts: () => supportedCodexReasoningEffortsFromObservedCatalog({ models: [{ slug: "gpt-6.2-sol" }] }, "0.177.1"),
+  }).kind).toBe("unverified");
+
+  // Nonempty observed ladder accepts persistent on 0.177.0+ and rejects it on older/unknown versions.
+  expect(assessClientCatalogCompatibility(astraCatalog, {
+    supportedEfforts: () => supportedCodexReasoningEffortsFromObservedCatalog({ models: [other] }, "0.177.1"),
+  }).kind).toBe("compatible");
+  expect(assessClientCatalogCompatibility(astraCatalog, {
+    supportedEfforts: () => supportedCodexReasoningEffortsFromObservedCatalog({ models: [other] }, "0.176.0"),
+  })).toMatchObject({ kind: "incompatible", unsupportedEfforts: ["persistent"] });
+  expect(assessClientCatalogCompatibility(astraCatalog, {
+    supportedEfforts: () => supportedCodexReasoningEffortsFromObservedCatalog({ models: [other] }, null),
+  })).toMatchObject({ kind: "incompatible", unsupportedEfforts: ["persistent"] });
+
+  // Multi-candidate probes do not attribute selectedRuntime.version to a fallback binary.
+  const multi = codexSupportedReasoningEfforts({
+    commandCandidates: () => ["/fixture/missing", "/fixture/fallback"],
+    selectedRuntime: { source: "environment", version: "0.177.1" },
+    platform: "linux",
+    existsSync: () => true,
+    execFileSync: file => {
+      if (file === "/fixture/missing") throw new Error("ENOENT");
+      return JSON.stringify({ models: [other] });
+    },
+  });
+  expect(multi?.has("medium")).toBe(true);
+  expect(multi?.has("persistent")).toBe(false);
 });

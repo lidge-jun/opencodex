@@ -70,10 +70,14 @@ export function requestOwnedMainPinState(
   };
 }
 
-export function mainCreditsHoldResetAt(config: Pick<OcxConfig, "creditCodexAccountIds">): number | undefined {
+export function mainCreditsHoldResetAt(
+  config: Pick<OcxConfig, "creditCodexAccountIds">,
+  now = Date.now(),
+): number | undefined {
+  const quota = getMainPolicyQuota();
   if (codexAccountUsesCreditsAfterLimit(config, MAIN_CODEX_ACCOUNT_ID)
-    && hasSpendableCodexCredits(getMainPolicyQuota())) return undefined;
-  return codexUsageLimitResetAt(getMainPolicyQuota(), undefined, Date.now());
+    && hasSpendableCodexCredits(quota, now)) return undefined;
+  return codexUsageLimitResetAt(quota, undefined, now);
 }
 
 

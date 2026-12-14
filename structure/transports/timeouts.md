@@ -72,7 +72,11 @@ deadlines remain authoritative. Public JSON reads retain their legacy total/inac
 `max(connectTimeoutMs ?? 200000, 5000)`. `src/lib/bounded-body.ts` arms no non-positive body timer;
 byte caps and cancellation remain active. `src/server/responses/compact-response-body.ts` applies
 the same raw 32 MiB body limit and inactivity policy to native compact delivery and to retaining
-a refusal before a paced retry. The compact default is 300 seconds even locally.
+a refusal before a paced retry. Its `bufferCompactResponseWithBytes` helper returns the already-read
+`Uint8Array` alongside the buffered `Response` on completed reads (and omits `bytes` on null-body,
+cancelled, oversized, stalled, or failed reads), with `bufferCompactResponse` remaining a wrapper,
+so `src/server/responses/compact.ts` decodes inspection and error text directly from those bytes
+instead of cloning the buffered response body. The compact default is 300 seconds even locally.
 If the retry cannot send, an oversized body returns 502
 (`compact_response_too_large`) and a stalled body returns 504 (`upstream_stall_timeout`).
 Unset local header and stall clocks do not create an overall bound before

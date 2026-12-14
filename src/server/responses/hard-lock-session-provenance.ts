@@ -16,13 +16,14 @@
  * - Keys are scoped to the admitted principal, or to the loopback lineage scope of an
  *   unidentified local caller, plus the request's own thread. A request whose metadata names
  *   another thread than its headers is not captured.
- * - The record is process-local, bounded and never persisted.
+ * - The record is process-local, bounded by entry count and retained selector bytes, and never persisted.
  */
 import type { OcxConfig } from "../../types";
 import { resolveComboId } from "../../combos/identifiers";
 import { resolvePolicyProfileId } from "../../routing/profile";
 import { isBareOpenAiFamilyModel, previewRouteModel } from "../../router";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
+import { retainedUtf8Bytes } from "../../lib/admission";
 import { currentRequestIsLocal } from "../../lib/request-peer-scope";
 import { resolveContextPrincipal } from "../auth-cors";
 import { localShadowFollowScope } from "./shadow-follow-conversation";
@@ -30,17 +31,23 @@ import type { HandleResponsesOptions } from "./core-options";
 
 export const HARD_LOCK_PROVENANCE_MAX_ENTRIES = 2048;
 export const HARD_LOCK_PROVENANCE_TTL_MS = 6 * 60 * 60 * 1000;
+export const HARD_LOCK_PROVENANCE_MAX_SELECTOR_BYTES = 512;
 const MAX_ID_LENGTH = 256;
 
 export type SessionSelectionKind = "routed" | "native";
 
-interface SelectionRecord {
-  /** `unproven`: a newer selection (combo, policy, unresolvable) that proves no routed session. */
-  kind: SessionSelectionKind | "unproven";
-  selector: string;
+interface SelectionRecordBase {
   seq: number;
   at: number;
 }
+
+type SelectionRecord = SelectionRecordBase & ({
+  kind: "routed";
+  selector: string;
+} | {
+  /** `unproven`: a newer selection (combo, policy, unresolvable) that proves no routed session. */
+  kind: "native" | "unproven";
+});
 
 /** One request's captured identity: caller scope plus its own (and parent) thread. */
 export interface SessionProvenance {
@@ -185,12 +192,18 @@ function setBounded(key: string, record: SelectionRecord): void {
 export function recordSessionSelection(
   provenance: SessionProvenance | undefined, config: OcxConfig, selector: unknown, now = Date.now(),
 ): void {
-  if (!provenance?.writer || typeof selector !== "string" || !selector.trim()) return;
-  // A selection that proves nothing (combo, policy, unresolvable) still replaces an older proof.
-  const kind = classifySelection(config, selector) ?? "unproven";
+  if (!provenance?.writer || typeof selector !== "string") return;
   const existing = records.get(provenance.ownKey);
   if (existing && existing.seq > provenance.seq) return;
-  setBounded(provenance.ownKey, { kind, selector, seq: provenance.seq, at: now });
+  if (!/\S/.test(selector)) return;
+  // A selection that proves nothing (combo, policy, unresolvable or oversized) still replaces an older proof.
+  const kind = selector.length <= HARD_LOCK_PROVENANCE_MAX_SELECTOR_BYTES
+    && retainedUtf8Bytes(selector) <= HARD_LOCK_PROVENANCE_MAX_SELECTOR_BYTES
+    ? classifySelection(config, selector) ?? "unproven"
+    : "unproven";
+  setBounded(provenance.ownKey, kind === "routed"
+    ? { kind, selector, seq: provenance.seq, at: now }
+    : { kind, seq: provenance.seq, at: now });
 }
 
 export type SessionRoutedTarget =
@@ -211,8 +224,7 @@ export function sessionSelectionFor(
     records.delete(key);
     return { kind: "none" };
   }
-  if (record.kind === "native") return { kind: "native" };
-  if (record.kind === "unproven") return { kind: "none" };
+  if (record.kind !== "routed") return { kind: record.kind === "native" ? "native" : "none" };
   // The session was proven routed when this was recorded. Whether that destination still serves
   // is the caller's decision (proven target, else the configured fallback), not a loss of proof.
   return { kind: "routed", selector: record.selector };
