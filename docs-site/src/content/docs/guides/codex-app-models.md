@@ -342,7 +342,8 @@ in `ocx config set` or `ocx config import` leave the saved configuration unchang
 The proxy shares local quota history across models using the same Codex subscription account.
 It projects usage from the time of the latest reading through reset. Speed history reflects
 requests sent upstream, including manual requests and native compaction. Local refusals do
-not count. The history file keeps recent samples within 8 MiB.
+not count. Refreshing the same account's credentials preserves its history. If usage drops
+before reset, Auto starts a new history for that window. The file keeps recent samples within 8 MiB.
 A new history needs three readings in the current period spanning at least 30 minutes for a
 five-hour window or six hours for a weekly or monthly window. Stale or incomplete evidence,
 API-key routes and providers without comparable subscription windows use Standard under Auto.

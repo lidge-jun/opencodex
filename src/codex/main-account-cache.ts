@@ -227,7 +227,7 @@ function mainDecisionRow(): MainDecisionRow | undefined {
     ...(observedMainQuotaIdentityKey !== undefined ? { lineage: observedMainQuotaIdentityKey } : {}) };
 }
 
-/** Hand the main decision row to the opt-in decision-quota slot (a no-op unless JEV quota signals are active); identity/credential observations claim the current root. */
+/** Publish the main row for Auto speed or JEV quota signals. Only identity and credential observations claim the current root. */
 function publishMainDecisionRoster(claimsRoot = false): void {
   notifyMainRosterChanged(() => {
     if (claimsRoot) mainDecisionRoot = getConfigDir();

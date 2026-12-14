@@ -221,6 +221,35 @@ describe("JEV quota pacing history", () => {
     expect(readJevPacingSeries("codex", "a")).toBeUndefined();
   });
 
+  test("a drop inside the thinning interval restarts only the affected history before forecasting", () => {
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
+    const resetAt = NOW + HOUR;
+    const short = { window: "5h", percent: 12, observedAt: NOW - 2 * MIN, resetAt: NOW - MIN };
+    recordJevPacingWindows("codex", "a", 1, [short, ...weekly(22, NOW - 8 * HOUR - 2 * MIN, resetAt)], NOW);
+    recordJevPacingWindows("codex", "a", 1, weekly(30, NOW - 2 * MIN, resetAt), NOW);
+    recordJevPacingWindows("codex", "a", 1, weekly(40, NOW - MIN, resetAt), NOW);
+    const windows = weekly(35, NOW, resetAt);
+    recordJevPacingWindows("codex", "a", 1, windows, NOW);
+    const series = readJevPacingSeries("codex", "a")!;
+    expect(chooseJevPacedTier({ windows, series, permitted: ["fast"], now: NOW }))
+      .toMatchObject({ tier: "standard", reason: "insufficient_history" });
+    expect(series.weekly).toEqual([{ at: NOW, percent: 35, resetAt }]);
+    expect(series["5h"]).toEqual([{ at: short.observedAt, percent: 12, resetAt: short.resetAt }]);
+  });
+
+  test("more frequent readings cannot discard sends since another window's first point", () => {
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
+    noteJevPacingSend("codex", "a", 0, NOW - 3 * HOUR);
+    recordJevPacingWindows("codex", "a", 1, weekly(10, NOW - 2 * HOUR), NOW);
+    noteJevPacingSend("codex", "a", 0, NOW - 100 * MIN);
+    for (const ago of [90, 60, 30]) {
+      recordJevPacingWindows("codex", "a", 1, [{ window: "5h", observedAt: NOW - ago * MIN, percent: 20, resetAt: NOW + HOUR }], NOW);
+    }
+    noteJevPacingSend("codex", "a", 1, NOW - 10 * MIN);
+    recordJevPacingWindows("codex", "a", 1, weekly(20, NOW), NOW);
+    expect(readJevPacingSeries("codex", "a")!.weekly!.at(-1)?.tier).toBe(0);
+  });
+
   test("readings are thinned to one point per resolution step plus the newest", () => {
     replaceJevPacingRoster("codex-main", [{ id: "__main__", lineage: "main", generation: 1 }]);
     for (let minute = 60; minute >= 0; minute--) recordJevPacingWindows("codex-main", "__main__", 1, weekly(60 - minute, NOW - minute * MIN), NOW);

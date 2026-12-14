@@ -778,11 +778,12 @@ export async function preparePassthroughExchange(
     const { compactHandoffSendCeiling } = sendBudgetState;
     const reserveRetrySpend = () => sendBudgetState.adapterSendBudget?.spendEnforced === true
       && (compactHandoffSendCeiling !== undefined || isCanonicalOpenAiForwardProvider(route.provider) && transientSendPolicy() !== null);
-    const transientSendAttempts = () => transientSendCapFor(transientSendPolicy()?.attempts, sendBudgetState.targetSendsUsed);
-    const configuredTransientSendBudgetExhausted = (): boolean =>
-      transientSendPolicy() !== null && transientSendAttempts() === 0;
-    // Judged once on the inbound body and once per send on the body that physically leaves; the
-    // split and its reasons live in the sibling module.
+    const transientSendAttempts = (): number => transientSendCapFor(
+      transientSendPolicy()?.attempts,
+      sendBudgetState.targetSendsUsed,
+    );
+    const configuredTransientSendBudgetExhausted = (): boolean => transientSendPolicy() !== null && transientSendAttempts() === 0;
+    // Check replay safety on the inbound body and again on each physical send.
     const replayGuard = createNativeReplayGuard({
       providerExecuted: () => isXaiResponsesDestination(route.provider)
         && collectProviderExecutedCallTypes(clientToolAuthorizationBody).size > 0,

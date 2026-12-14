@@ -5,7 +5,7 @@
  */
 import { cachedUltraFastGrant } from "../../codex/model-entitlements";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
-import { isMainQuotaDispatchLive } from "../../codex/main-account-cache";
+import { isMainQuotaDispatchLive, isMainQuotaWriterLive } from "../../codex/main-account-cache";
 import type { CodexAuthContext } from "../../codex/auth-context";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
 import { jevPacedTierForAccount, type JevPacedTier, type JevPacingReason } from "../../combos/jev-quota-pacing";
@@ -114,11 +114,22 @@ export function recordJevPacingDispatch(
   body: BodyInit | null | undefined,
   observation?: OcxParsedRequest["options"]["tierObservation"],
 ): void {
-  if (!config.autoSpeed?.enabled || codexQuotaScopeForModel(route.modelId) !== "shared") return;
-  const account = pacingAccount(route, ctx);
-  if (!account) return;
-  noteJevPacingSend(account.provider, account.id, dispatchedTierRank(body, observation), Date.now(),
-    ctx?.kind === "pool" ? ctx.generation : undefined);
+  if (!config.autoSpeed?.enabled || !ctx || !isCanonicalOpenAiForwardProvider(route.provider)
+    || codexQuotaScopeForModel(route.modelId) !== "shared") return;
+  // A token refresh invalidates a quota writer, but cannot undo a physical send on the same account.
+  if (ctx.kind === "pool") {
+    const writer = ctx.poolQuotaWriter;
+    if (!writer) {
+      noteJevPacingSend("codex", ctx.accountId, null, Date.now(), { generation: ctx.generation });
+      return;
+    }
+    if (writer.accountId !== ctx.accountId || writer.credentialGeneration !== ctx.generation) return;
+    noteJevPacingSend("codex", ctx.accountId, dispatchedTierRank(body, observation), Date.now(), { lineage: writer.historyIdentity });
+    return;
+  }
+  const writer = ctx.mainQuotaDispatch?.writer;
+  if (!writer || !isMainQuotaWriterLive(writer)) return;
+  noteJevPacingSend("codex-main", MAIN_CODEX_ACCOUNT_ID, dispatchedTierRank(body, observation), Date.now(), { lineage: writer.identityKey });
 }
 
 type Dispatch = (body?: BodyInit | null) => void;

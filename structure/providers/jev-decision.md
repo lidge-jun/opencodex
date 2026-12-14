@@ -120,12 +120,16 @@ array/object answers, and duplicate-probability refusal) without live vendor net
 
 `jevQuotaSignalsWanted` in `src/combos/jev-quota-activation.ts` keeps the shared sink active while
 global Auto speed is enabled or any live JEV combo has `decisionQuotaSignals: true`. Removing the
-last such combo leaves the rosters and windows intact while Auto remains enabled.
+last such combo leaves the rosters and windows intact while Auto remains enabled. A Combo
+that opts in can immediately use a fresh reading collected for Auto.
 
 Only Auto collects pacing history. `src/combos/jev-quota-pacing-history.ts` keeps samples per
-account lineage and window. The 8 MiB disk budget trims older samples from the saved copy.
+account lineage and window. A same-period decrease restarts just that window before thinning.
+The 8 MiB disk budget trims older samples from the saved copy.
 Each interval uses the slowest observed dispatch, including native compaction and the 15-minute
 carry for delayed usage. Unknown tiers and incomplete send history leave the interval unlabelled.
+Physical sends follow the captured account identity across a token refresh. A new Pool lineage
+or main login invalidates the old identity. Quota publication still requires a live credential.
 `src/combos/jev-quota-pacing.ts` projects usage from the observation time through reset using
 loaded evidence alone.
 

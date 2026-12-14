@@ -153,14 +153,17 @@ function intervalTier(bucket: Bucket, from: number, to: number): JevPacingTierRa
   return slowest;
 }
 
-/** Record the tier of one physical send on an account. Unregistered accounts are ignored. */
+/** A physical send survives a same-account refresh. Without a captured lineage, require the exact generation. */
 export function noteJevPacingSend(
-  provider: JevPacingProvider, id: string, tier: JevPacingTierRank | null, now = Date.now(), generation?: number,
+  provider: JevPacingProvider, id: string, tier: JevPacingTierRank | null, now = Date.now(),
+  owner?: { lineage: string } | { generation: number },
 ): void {
   ownRoot();
   if (!finite(now)) return;
   const key = keyOf(provider, id);
-  if (generation !== undefined && registrations.get(key)?.generation !== generation) return;
+  const registration = registrations.get(key);
+  if (!registration) return;
+  if (owner && ("lineage" in owner ? registration.lineage !== owner.lineage : registration.generation !== owner.generation)) return;
   const bucket = bucketFor(key, true, now);
   if (!bucket) return;
   const last = bucket.sends.at(-1);
@@ -200,8 +203,10 @@ export function recordJevPacingWindows(
       const tier = from === undefined ? undefined : intervalTier(bucket, from, row.observedAt);
       return { at: row.observedAt, percent: row.percent, resetAt: row.resetAt!, ...(tier !== undefined ? { tier } : {}) };
     };
-    // Keep points one resolution apart: a newer reading in the same period replaces the tail.
-    if (last && anchor && row.observedAt - anchor.at < JEV_PACING_HISTORY_LIMITS.resolutionMs
+    // Check the unthinned tail first: replacing it could hide a drop above the previous anchor.
+    if (last && row.percent < last.percent && sameJevPacingPeriod(last.resetAt, row.resetAt)) {
+      points.splice(0, points.length, point(undefined));
+    } else if (last && anchor && row.observedAt - anchor.at < JEV_PACING_HISTORY_LIMITS.resolutionMs
       && sameJevPacingPeriod(anchor.resetAt, last.resetAt) && sameJevPacingPeriod(last.resetAt, row.resetAt)) {
       points[points.length - 1] = point(anchor.at);
     } else points.push(point(last?.at));
@@ -210,8 +215,8 @@ export function recordJevPacingWindows(
     changed = true;
   }
   if (!changed) return;
-  // Sends older than every series' anchor can no longer label an interval.
-  const anchors = JEV_PACING_WINDOWS.flatMap(name => bucket.series[name]?.at(-2)?.at ?? []);
+  // The first reading after a restart already anchors that window's next interval.
+  const anchors = Object.values(bucket.series).flatMap(points => points.at(-2)?.at ?? points.at(-1)?.at ?? []);
   if (anchors.length) {
     const keepAfter = Math.min(...anchors) - JEV_PACING_HISTORY_LIMITS.sendCarryMs;
     while (bucket.sends.length && bucket.sends[0]!.at <= keepAfter) bucket.sends.shift();

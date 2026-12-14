@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
-import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { capturePoolQuotaWriter, isPoolQuotaWriterLive, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
 import { clearAccountQuota } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
@@ -20,14 +20,15 @@ import { resetCodexAccountEgressConfigForTests } from "../../src/codex/account-e
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { resolveCodexModelEntitlements, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { normalizeJevQuotaPacingReport } from "../../src/lib/jev-quota-pacing-report";
-import { peekMainDecisionRow } from "../../src/codex/main-account-cache";
+import { captureMainQuotaDispatch, isMainQuotaDispatchLive, observeMainQuotaCredential, observeMainQuotaIdentity, peekMainDecisionRow } from "../../src/codex/main-account-cache";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { deactivateJevQuotaActivation, reconcileJevQuotaActivation } from "../../src/combos/jev-quota-activation";
+import { jevQuotaCandidates } from "../../src/combos/jev-quota-route";
 import { readJevPacingSeries, recordJevPacingWindows, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests } from "../../src/combos/jev-quota-pacing-history";
 import { notifyCodexStoreLoaded, publishDecisionAccountQuota } from "../../src/lib/decision-quota-sink";
 import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { fastPolicyForModel } from "../../src/providers/service-tier";
-import { applyJevQuotaPacing, planJevQuotaPacing } from "../../src/server/responses/jev-quota-pacing-apply";
+import { applyJevQuotaPacing, planJevQuotaPacing, recordJevPacingDispatch } from "../../src/server/responses/jev-quota-pacing-apply";
 import type { CodexAccountCredentialRecord, OcxParsedRequest } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { handleResponses } from "../../src/server/responses/core";
@@ -189,6 +190,94 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     };
     return { config, id, credential, generation, finish, weekly };
   }
+
+  test.each(["unrelated Pool write", "token refresh", "account change", "switch away and back"])(
+    "an admitted Standard main send still belongs to the same identity after %s", change => {
+      const config = pacingConfig(BOTH);
+      const route = { provider: config.providers.openai!, modelId: MODEL };
+      reconcileJevQuotaActivation(config);
+      const capture = (account: string, bearer: string) => {
+        observeMainQuotaIdentity(account);
+        observeMainQuotaCredential(bearer, account);
+        const dispatch = captureMainQuotaDispatch(bearer, account, 1)!;
+        expect(isMainQuotaDispatchLive(dispatch)).toBe(true);
+        return { kind: "main" as const, accountId: null, mainQuotaDispatch: dispatch };
+      };
+      const initial = capture("pacing-main", token);
+      if (change === "unrelated Pool write") saveCodexAccountCredential("other", {
+        accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "other", expiresAt: Date.now() + HOUR,
+      });
+      if (change === "switch away and back") observeMainQuotaIdentity("other");
+      const current = capture(change === "account change" ? "other" : "pacing-main", change === "token refresh" ? "fresh" : token);
+      expect(isMainQuotaDispatchLive(initial.mainQuotaDispatch)).toBe(false);
+      const generation = peekMainDecisionRow()!.generation;
+      const now = Date.now();
+      const sample = (at: number) => recordJevPacingWindows("codex-main", "__main__", generation,
+        [{ window: "weekly", percent: 10, observedAt: at, resetAt: now + 72 * HOUR }], at);
+      sample(now - 2 * HOUR);
+      sample(now - HOUR);
+      recordJevPacingDispatch(config, route, initial, "{}");
+      recordJevPacingDispatch(config, route, current, '{"service_tier":"priority"}');
+      sample(Date.now());
+      const replaced = change === "account change" || change === "switch away and back";
+      expect(readJevPacingSeries("codex-main", "__main__")?.weekly?.at(-1)?.tier).toBe(replaced ? 1 : 0);
+    },
+  );
+
+  test.each(["token refresh", "account change"])("a Pool send uses its captured account identity after %s", change => {
+    const { config, id, credential, generation, weekly } = storedPool();
+    const route = { provider: config.providers.openai!, modelId: MODEL };
+    const capture = (cred: typeof credential, generation: number) => ({
+      kind: "pool" as const, accountId: id, generation, writerGeneration: 1,
+      accessToken: cred.accessToken, chatgptAccountId: cred.chatgptAccountId,
+      poolQuotaWriter: capturePoolQuotaWriter(id, { ...cred, generation })!,
+    });
+    const initial = capture(credential, generation);
+    expect(isPoolQuotaWriterLive(initial.poolQuotaWriter)).toBe(true);
+    const replaced = change === "account change";
+    const next = { ...credential, accessToken: "fresh", chatgptAccountId: replaced ? "other" : credential.chatgptAccountId };
+    expect(saveCodexAccountCredentialIfGeneration(id, generation, next)).toBe(true);
+    const current = capture(next, generation + 1);
+    expect(isPoolQuotaWriterLive(initial.poolQuotaWriter)).toBe(false);
+    expect(isPoolQuotaWriterLive(current.poolQuotaWriter)).toBe(true);
+    expect(current.poolQuotaWriter.historyIdentity === initial.poolQuotaWriter.historyIdentity).toBe(!replaced);
+    if (replaced) {
+      for (const at of [Date.now() - 2 * HOUR, Date.now() - HOUR]) recordJevPacingWindows("codex", id, current.generation, weekly(at), at);
+    }
+    recordJevPacingDispatch(config, route, initial, "{}");
+    recordJevPacingDispatch(config, route, current, '{"service_tier":"priority"}');
+    recordJevPacingWindows("codex", id, current.generation, weekly(Date.now()));
+    expect(readJevPacingSeries("codex", id)?.weekly?.at(-1)?.tier).toBe(replaced ? 1 : 0);
+  });
+
+  test("a Pool send without a captured writer cannot establish a Fast-only interval", async () => {
+    const { config, id, credential, generation, finish } = storedPool();
+    recordJevPacingDispatch(config, { provider: config.providers.openai!, modelId: MODEL }, {
+      kind: "pool", accountId: id, generation, writerGeneration: 1,
+      accessToken: credential.accessToken, chatgptAccountId: credential.chatgptAccountId,
+    }, '{"service_tier":"priority"}');
+    expect(await sendTier(config, "priority", MODEL)).toBe("priority");
+    expect(finish()).toBeUndefined();
+  });
+
+  test("Auto can collect a fresh reading before a Combo opts into JEV quota signals", () => {
+    const { config } = storedPool();
+    config.pausedCodexAccountIds = ["__main__"];
+    const combo = config.combos!["jev-auto"]!;
+    const quota = () => jevQuotaCandidates({
+      config, decisionQuotaSignals: combo.decisionQuotaSignals, body: {},
+      candidates: [{ key: MODEL, provider: "openai", model: MODEL, reasoningEfforts: [] }],
+      fallback: { targetKey: MODEL, effort: null },
+    })[0]!.quota;
+    expect(quota()).toBeUndefined();
+    combo.decisionQuotaSignals = true;
+    reconcileJevQuotaActivation(config);
+    expect(quota()).toMatchObject({ tier: "healthy", usedPercent: 10, window: "weekly" });
+    combo.decisionQuotaSignals = false;
+    reconcileJevQuotaActivation(config);
+    expect(quota()).toBeUndefined();
+    expect(readJevPacingSeries("codex", "work")?.weekly).toHaveLength(4);
+  });
 
   test("a manual Fast send alone labels its Pool interval Fast", async () => {
     const { config, finish } = storedPool();

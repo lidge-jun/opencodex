@@ -192,7 +192,9 @@ Si los ajustes de Auto no son válidos, `ocx config set` y `ocx config import` c
 El historial local se comparte entre modelos que usan la misma cuenta de suscripción. El archivo
 conserva las muestras recientes hasta un máximo de 8 MiB. Se cuentan las solicitudes enviadas,
 incluidas las manuales y las de compactación nativa. La previsión abarca desde la última lectura
-hasta el reinicio de la cuota. Cada ventana requiere tres lecturas del período actual que abarquen
+hasta el reinicio de la cuota. Al renovar las credenciales de la misma cuenta se conserva el historial.
+Si el porcentaje de uso baja antes del reinicio, Auto comienza un historial nuevo para esa ventana.
+Cada ventana requiere tres lecturas del período actual que abarquen
 al menos 30 minutos para una ventana de cinco horas o seis horas para una semanal o mensual.
 Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto
 utiliza la velocidad estándar. Ultrafast también requiere permiso para la credencial en uso.
