@@ -17,6 +17,10 @@
  * adapter's replay policy, so they leave only with the round they belong to. A changed input
  * therefore always removes or shortens content the provider receives.
  *
+ * Routed compaction replaces images that precede the latest non-empty final answer with a note
+ * (`omitEarlierCompactionImages`). When such an image exists, the round holding that final answer
+ * stays, so the retry keeps the same omission and never sends an image the first attempt left out.
+ *
  * User, developer and system messages, earlier compaction items, the compaction trigger, Codex
  * external task input (a call-less `function_call_output` seed, see `task-input.ts`) and any item
  * type this module does not recognize are never removed or rewritten. The budget comes from the
@@ -96,6 +100,32 @@ const isWeightless = (value: unknown): boolean => isRecord(value) && (value.type
 
 /** Tool catalogs, configuration updates, the trigger and system messages (lifted into the system prompt) are no turn. */
 const isNonTurn = (item: Item): boolean => NON_TURN_TYPES.has(String(item.type)) || isMessage(item, "system");
+
+/** A user message or tool output carrying an image part, the items whose images compaction may omit. */
+function carriesImage(item: Item): boolean {
+  const parts = isMessage(item, "user") ? item.content : TOOL_OUTPUT_TYPES.has(String(item.type)) ? item.output : undefined;
+  return Array.isArray(parts) && parts.some(part => isRecord(part) && (part.type === "input_image" || part.type === "image"));
+}
+
+/** An assistant final answer with visible text, the boundary `omitEarlierCompactionImages` looks for. */
+function isFinalAnswer(item: Item): boolean {
+  if (!isMessage(item, "assistant") || item.phase !== "final_answer") return false;
+  const content = item.content;
+  if (typeof content === "string") return content.trim().length > 0;
+  return Array.isArray(content) && content.some(part => isRecord(part) && (((part.type === "output_text" || part.type === "text")
+    && typeof part.text === "string" && part.text.trim().length > 0) || (part.type === "refusal" && typeof part.refusal === "string")));
+}
+
+/** Index of the latest final answer when an image before it depends on it for omission, else -1. */
+function imageOmissionBoundary(items: readonly unknown[]): number {
+  let boundary = -1;
+  for (let index = items.length - 1; index >= 0 && boundary < 0; index--) {
+    const item = items[index];
+    if (isRecord(item) && isFinalAnswer(item)) boundary = index;
+  }
+  if (boundary < 0) return -1;
+  return items.slice(0, boundary).some(item => isRecord(item) && carriesImage(item)) ? boundary : -1;
+}
 const toInt = (text: string | undefined): number => (text ? Number.parseInt(text.replace(/[,_\s]/g, ""), 10) : Number.NaN);
 
 /**
@@ -316,10 +346,13 @@ export function shrinkCompactionInputForOverflow(
   // 2. Drop the oldest model rounds until the input fits.
   let current = totalChars(items);
   const removed = new Set<number>();
+  const boundary = imageOmissionBoundary(items);
   for (const round of droppableRounds(items, localOnly)) {
     if (current <= targetChars) break;
     // Removing only weightless items may leave the upstream request unchanged on this route.
     if (round.every(member => isWeightless(items[member]))) continue;
+    // Removing the image-omission boundary would make the retry send earlier images again.
+    if (round.includes(boundary)) continue;
     for (const member of round) {
       removed.add(member);
       current -= sizeOf(items[member]);

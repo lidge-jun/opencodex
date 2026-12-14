@@ -1189,6 +1189,20 @@ describe("same-route compaction overflow shrink", () => {
     expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
   });
 
+  test("the final answer that bounds an earlier image's omission is never removed, so the emergency model runs", async () => {
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "Original chart" }, { type: "input_image", image_url: "data:image/png;base64,OLD_SHRINK_FIXTURE" }] },
+      { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Chart total: 42. " + "Detail line. ".repeat(4_000) }] },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(0)).toContain(COMPACTION_IMAGE_NOTE);
+    expect(sentText(0)).not.toContain("OLD_SHRINK_FIXTURE");
+  });
+
   test("retention keeps reasoning in place only on a routed v2 attempt that withholds it", () => {
     const config = settings();
     const native = { type: "reasoning", summary: [], encrypted_content: "gAAAAB-native" };

@@ -264,5 +264,20 @@ describe("same-route compaction input shrink", () => {
     const refusal = [user("goal"), { type: "message", role: "assistant", content: [{ type: "refusal", refusal: "no " + randomish(4_000) }] }, user("latest"), { type: "compaction_trigger" }];
     expect(shrinkCompactionInputForOverflow(refusal, 0.3).droppedItems).toBe(1);
   });
+
+  test("the latest final answer stays while an earlier image depends on it for omission", () => {
+    // omitEarlierCompactionImages replaces images before the latest final answer with a note, so
+    // removing that answer would make the retry send the image the first attempt left out.
+    const image = { type: "message", role: "user", content: [{ type: "input_text", text: "chart" }, { type: "input_image", image_url: "data:image/png;base64,IMG" }] };
+    const final = { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Total 42. " + randomish(6_000) }] };
+    expect(shrinkCompactionInputForOverflow([image, final, user("latest"), { type: "compaction_trigger" }], 0.3).changed).toBe(false);
+    // Without an earlier image the final answer is ordinary history.
+    expect(shrinkCompactionInputForOverflow([user("goal"), final, user("latest"), { type: "compaction_trigger" }], 0.3).droppedItems).toBe(1);
+    // Only the latest final answer marks the boundary, so an older one may still leave.
+    const older = { ...final, content: [{ type: "output_text", text: "Earlier answer " + randomish(6_000) }] };
+    const result = shrinkCompactionInputForOverflow([image, older, user("more"), final, user("latest"), { type: "compaction_trigger" }], 0.5);
+    expect(JSON.stringify(result.input)).not.toContain("Earlier answer");
+    expect(JSON.stringify(result.input)).toContain("Total 42.");
+  });
 });
 
