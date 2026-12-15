@@ -51,6 +51,8 @@ const ROUTES: readonly Route[] = [
   { method: "POST", path: "/v1/realtime/calls", body: "{}", expectation: "handler-error" },
   { method: "POST", path: "/v1/live", body: "{}", expectation: "handler-error" },
   { method: "POST", path: "/v1/alpha/search", body: "{}", expectation: "handler-error" },
+  { method: "POST", path: "/v1/memories/trace_summarize", body: "{}", expectation: "handler-error" },
+  { method: "POST", path: "/backend-api/codex/memories/trace_summarize", body: "{}", expectation: "handler-error" },
   { method: "POST", path: "/v1/alpha/history/v2/list_windows", body: "{}", expectation: "handler-error" },
   { method: "POST", path: "/v1/alpha/history/v2/list_items", body: "{}", expectation: "handler-error" },
   { method: "POST", path: "/v1/alpha/history/v2/read_item", body: "{}", expectation: "handler-error" },

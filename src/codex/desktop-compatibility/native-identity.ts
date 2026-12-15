@@ -1,3 +1,4 @@
+import { isDesktopUsagePersonalPlan } from '../plan';
 import { createHash, randomUUID } from 'node:crypto';
 import { nativeAuthStatStamp, readNativeMainAuthBytesStable } from '../native-main-auth-file';
 import type { UsageIdentity } from './usage-controller';
@@ -22,7 +23,7 @@ export function createNativeIdentityReader(authPath: string, upstreamFetch: type
     const claims = JSON.parse(Buffer.from(auth.tokens.id_token.split('.')[1], 'base64url').toString('utf8'))['https://api.openai.com/auth'];
     if (!claims || claims.chatgpt_account_id !== auth.tokens.account_id
       || typeof claims.chatgpt_user_id !== 'string' || !claims.chatgpt_user_id
-      || !['plus', 'pro'].includes(claims.chatgpt_plan_type)) throw new Error('Unsupported identity');
+      || !isDesktopUsagePersonalPlan(claims.chatgpt_plan_type)) throw new Error('Unsupported identity');
     return { identity: { id: auth.tokens.account_id, userId: claims.chatgpt_user_id,
       plan: claims.chatgpt_plan_type, structure: 'personal', credentialGeneration: `${readerId}:${generation}` }, accessToken: auth.tokens.access_token };
   };

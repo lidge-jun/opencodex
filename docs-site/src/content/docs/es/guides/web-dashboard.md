@@ -229,6 +229,8 @@ La pestaña **Todos** (`#models/overall`) muestra en una sola lista todos los mo
 
 <a id="managing-models-in-a-provider-workspace"></a>
 
+Si se conoce el precio de al menos un modelo del proveedor, **Solo gratis** muestra los modelos con tarifas completas y todas a cero. OpenCodex evalúa `pricing`, `metadata.pricing` y `cost.text` en conjunto. Una tarifa positiva, incluida la de caché, excluye el modelo. También se excluyen los modelos con precios desconocidos o incompletos. Solo en OpenCode Go basta con `cost.text`.
+
 ### Administrar modelos en un espacio de trabajo de proveedor
 
 La pestaña **Modelos** de un proveedor muestra todos sus modelos, también los desactivados, cada uno con el mismo interruptor que la página **Modelos**; ambas páginas leen y escriben el mismo estado. Un interruptor guarda al instante. Hasta que terminan ese guardado y la recarga posterior, los demás interruptores, **Añadir** y **Eliminar** esperan, de modo que solo hay un cambio en curso; elegir otro proveedor no lo cancela, pero salir de la página **Proveedores** antes de que termine puede cancelar la solicitud; la siguiente carga muestra si se guardó. Desactivar un modelo solo cambia la visibilidad del catálogo: no elimina la definición ni cambia la política de enrutamiento directo. **Gestionar la visibilidad en modelos** abre la página **Modelos**.

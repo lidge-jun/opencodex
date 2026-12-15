@@ -294,3 +294,5 @@ Coverage: `tests/codex-integration/main-account-hard-lock-release.test.ts`, `mai
 
 The main-account hard-lock refusal reports the blocking windows and their observed usage, thresholds and reset times without account identifiers. A missing reset receives a 60-second retry hint without a predicted reset. The request mode determines the available remedies, and a fresh refusal-time usage read updates the reported windows. Messages clients receive the same local guidance as an Anthropic `rate_limit_error`; Responses clients receive `usage_limit_reached`. An in-process marker identifies the final refusal in request logs; the Responses body logger records it on EOF, leaving cancellation and read failures to their own outcomes.
 
+
+The account snapshot in `src/codex/auth-api/account-list.ts` exposes `ultraFast.allowed` from the configured allowlist and optional `ultraFast.models` from cached, confirmed account roster evidence. An absent models field means unobserved; this display projection never grants dispatch and performs no roster fetch or token refresh.

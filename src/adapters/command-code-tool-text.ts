@@ -4,7 +4,7 @@ import type { TranslatorBudget } from "../lib/translator-budget";
 import { validatesRestoredValue } from "./command-code-restored-schema";
 
 /**
- * MiMo tool-call markup on the Command Code /alpha/generate stream.
+ * MiMo tool-call markup on the Command Code /v1/generate stream.
  *
  * Xiaomi MiMo writes tool calls in its native chat-template grammar,
  * `<tool_call><function=NAME><parameter=KEY>VALUE</parameter></function></tool_call>`, with string

@@ -48,6 +48,8 @@ An uncoded veto retains its error status. Refusal responses omit `Retry-After`.
 
 `src/server/responses/fetch-helpers.ts`, the Google and Kiro attempt wrappers, image-model
 physical sends and native Anthropic Messages passthrough give caller cancellation precedence.
+When a dispatched POST hits the response header deadline in `fetchWithHeaderTimeout`, the proxy logs
+the timeout in milliseconds and the upstream host before refusing to replay the request.
 Kiro and Google classify POST header deadlines using the attempt’s physical-send receipt. The shared classifier accepts the owned deadline reason either as the executor rejection or as the direct cause of its Error. Caller cancellation takes precedence and propagates the caller reason. Before the receipt, Kiro returns HTTP 504 and Google retains its ordinary timeout handling.
 
 Image dispatch distinguishes a deadline before a physical send from one after that POST left;

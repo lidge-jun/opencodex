@@ -688,7 +688,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx account reset-credits`
 
-Usage: `ocx account reset-credits <account-id|main> [--consume --yes [--credit-id <credit-id>] [--operation-id <uuid>]] [--json]`
+Usage: `ocx account reset-credits <account-id|main> [--confirm-account | --consume --yes [--account-receipt <receipt>] [--credit-id <credit-id>] [--operation-id <uuid>]] [--json]`
 
 Read Codex reset-credit state, or explicitly consume one with operator authorization.
 
@@ -699,11 +699,14 @@ State-changing: yes. JSON mode: `payload`.
 | GET | `/api/codex-auth/reset-credits` |
 | POST | `/api/codex-auth/reset-credits/consume` |
 | POST | `/api/codex-auth/reset-credits/consume-selected` |
+| POST | `/api/codex-auth/reset-credits/consume-confirmed` |
 
 | Flag | Value | Meaning |
 |---|---|---|
+| `--confirm-account` | boolean | Inspect the inventory and require a receipt for its current account. |
 | `--consume` | boolean | Spend a reset credit; requires operator intent and --yes. |
 | `--yes` | boolean | Confirm consumption. |
+| `--account-receipt` | string | Require the inspected account to still own the credit at submission. |
 | `--credit-id` | string | Opaque ID of the credit to spend; requires --consume and --operation-id. Omitted, the server chooses. |
 | `--operation-id` | string | UUIDv4 retry identity; required with --credit-id and only valid with --consume. |
 | `--json` | boolean | Emit reset-credit state or receipt. |

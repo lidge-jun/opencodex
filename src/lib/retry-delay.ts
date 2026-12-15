@@ -28,7 +28,7 @@ function durationSeconds(tail: string, allowBareSeconds: boolean): number | unde
       if (components !== 0 || !allowBareSeconds) return undefined;
       // A header-style bare number means seconds. Never salvage the numeric
       // prefix of an unsupported unit, exponent, signed value or clock time.
-      const bare = /^(\d+(?:\.\d+)?)(?![\w.:+-])(?=\s*(?:$|[.,;!?)\]}]))/.exec(rest);
+      const bare = /^(\d+(?:\.\d+)?)(?=\s*(?:$|[,;!?)\]}]|\.(?=\s|$)))/.exec(rest);
       if (!bare) return undefined;
       seconds = Number(bare[1]);
       break;
