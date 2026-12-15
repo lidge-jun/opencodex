@@ -17,6 +17,7 @@ import { modelInList } from "../types";
 import { codexEffortRank, configuredPersistentReasoning, configuredReasoningEfforts, isCodexReasoningEffort, isDeclaredReasoningEffort, isPersistentReasoningEffort, modelRecordValue } from "../reasoning-effort";
 import { catalogModelEfforts } from "../codex/catalog/effort";
 import { nativeModelSupportsPersistent } from "../codex/catalog/persistent-reasoning";
+import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
 import { multiAgentModelModesSelectV2 } from "../config/multi-agent-surface";
 
 /**
@@ -141,10 +142,13 @@ export function supportedLadderFor(route: { provider: OcxProviderConfig; modelId
   return undefined;
 }
 
-/** True when the route can run Codex Persistent: a native forward model that ships it, or a routed opt-in. */
+/**
+ * True when the route can run Codex Persistent: a model on the canonical ChatGPT forward destination
+ * whose shipped row offers it, or a routed per-model opt-in. Other forward-auth endpoints are routed.
+ */
 export function supportsPersistent(route: { provider: OcxProviderConfig; modelId: string }): boolean {
-  return (route.provider.adapter === "openai-responses" && route.provider.authMode === "forward"
-    && nativeModelSupportsPersistent(route.modelId)) || configuredPersistentReasoning(route.provider, route.modelId);
+  return (isCanonicalOpenAiForwardProvider(route.provider) && nativeModelSupportsPersistent(route.modelId))
+    || configuredPersistentReasoning(route.provider, route.modelId);
 }
 
 /**

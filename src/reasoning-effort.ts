@@ -274,14 +274,18 @@ export function mapReasoningEffort(provider: OcxProviderConfig, modelId: string,
   // through a raw alias. Apply the boundary before alias/clamp resolution.
   let boundary = requested === "ultra" ? "max" : requested;
 
+  // Codex Persistent is resolved before any alias lookup: an opted-in route always receives Codex's
+  // wire spelling, and any other route receives its top standard rung (including that rung's
+  // alias), never a Persistent spelling an alias map might produce.
+  if (isPersistentReasoningEffort(boundary)) {
+    if (configuredPersistentReasoning(provider, modelId)) return PERSISTENT_WIRE_EFFORT;
+    boundary = "max";
+  }
+
   const wireMap = reasoningEffortMapFor(provider, modelId);
   if (wireMap && Object.prototype.hasOwnProperty.call(wireMap, boundary)) {
     const mapped = wireMap[boundary];
     return mapped === REASONING_EFFORT_OMIT_SENTINEL ? undefined : mapped;
-  }
-  if (isPersistentReasoningEffort(boundary)) {
-    if (configuredPersistentReasoning(provider, modelId)) return PERSISTENT_WIRE_EFFORT;
-    boundary = "max";
   }
 
   const supported = configuredReasoningEfforts(provider, modelId);

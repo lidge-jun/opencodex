@@ -35,8 +35,23 @@ test("native and routed Persistent effort respects model capability", () => {
     expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled" } }, route, "model")).toEqual({ reasoning: { effort: expected } });
   }
   expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled" } }, provider, "model")).toEqual({ reasoning: { effort: "max" } });
-  expect(mapReasoningEffort({ ...provider, reasoningEffortMap: { disabled: "high" } }, "model", "disabled")).toBe("high");
-  expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled", summary: "auto" } }, { ...provider, reasoningEffortMap: { disabled: "__omit__" } }, "model")).toEqual({ reasoning: { summary: "auto" } });
+  // Persistent resolves before alias lookup: a non-opted route uses its top rung's alias and never
+  // a Persistent spelling from the map; an opted route always receives Codex's wire value.
+  expect(mapReasoningEffort({ ...provider, reasoningEffortMap: { disabled: "disabled" } }, "model", "disabled")).toBe("max");
+  expect(mapReasoningEffort({ ...provider, reasoningEffortMap: { max: "high" } }, "model", "persistent")).toBe("high");
+  expect(mapReasoningEffort({ ...opted, reasoningEffortMap: { persistent: "persistent" } }, "model", "persistent")).toBe("disabled");
+  expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled", summary: "auto" } }, { ...provider, reasoningEffortMap: { max: "__omit__" } }, "model")).toEqual({ reasoning: { summary: "auto" } });
+});
+
+test("only the canonical ChatGPT forward destination counts as native Persistent", () => {
+  const relay = { ...provider, baseUrl: "https://relay.example.invalid/codex", authMode: "forward" as const, pinnedReasoningEffort: "high" };
+  const relayRoute = { provider: relay, modelId: "gpt-6.3-astra" };
+  const pinned = request();
+  expect(applyPinnedEffort(pinned, relayRoute)?.to).toBe("high");
+  expect(supportedLadderFor(relayRoute) ?? []).not.toContain("persistent");
+  expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled" } }, relay, "gpt-6.3-astra")).toEqual({ reasoning: { effort: "max" } });
+  expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "high" } }, relay, "gpt-6.3-astra")).toEqual({ reasoning: { effort: "high" } });
+  expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled" } }, native, "gpt-6.3-astra")).toEqual({ reasoning: { effort: "disabled" } });
 });
 
 test("pins and caps preserve supported Persistent and lower unsupported Persistent", () => {
