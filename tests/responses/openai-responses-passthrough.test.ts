@@ -255,6 +255,39 @@ describe("native routed code-mode result visibility", () => {
     expect(JSON.stringify(body)).toBe(before);
   });
 
+  test("a native compaction trigger keeps the ordinary code-mode prompt prefix", () => {
+    const native = { ...routed, baseUrl: "https://gateway.example/v1", supportsNativeCompactionTrigger: true };
+    const body = {
+      ...raw(),
+      prompt_cache_key: "code-mode-compaction-fixture",
+      reasoning: { effort: "medium" },
+      input: [
+        { type: "additional_tools", role: "developer", tools: [exec] },
+        ...raw().input,
+      ],
+    };
+    const compaction = { ...body, input: [...body.input, { type: "compaction_trigger" }] };
+    const adapter = createResponsesPassthroughAdapter(native);
+    const ordinary = JSON.parse(adapter.buildRequest(parseRequest(body)).body);
+    const compact = JSON.parse(adapter.buildRequest(parseRequest(compaction)).body);
+
+    expect(ordinary.instructions).toContain(CODE_MODE_HOST_CONTRACT_SENTENCE);
+    expect(compact.instructions).toBe(ordinary.instructions);
+    expect(compact.tools).toEqual(ordinary.tools);
+    expect(compact.input).toEqual([...ordinary.input, { type: "compaction_trigger" }]);
+    expect(compact.prompt_cache_key).toBe(body.prompt_cache_key);
+    expect(compact.reasoning).toEqual(ordinary.reasoning);
+  });
+
+  test("a portable override leaves native code-mode guidance out of the summary request", () => {
+    const native = { ...routed, baseUrl: "https://gateway.example/v1", supportsNativeCompactionTrigger: true };
+    const body = { ...raw(), input: [...raw().input, { type: "compaction_trigger" }] };
+    const parsed = parseRequest(body);
+    expect(parsed._compactionRequest).toBe(true);
+    parsed._portableCompaction = true;
+    expect(normalizeResponsesCodeMode(body, parsed, native)).toBe(body);
+  });
+
   test("the advertised first-call example emits a helper result exactly once", async () => {
     const example = CODE_MODE_RESULT_ECHO_SENTENCE.match(/`(text\(JSON\.stringify\(await tools\.exec_command[^`]+)`/)?.[1];
     if (!example) throw new Error("Missing executable result-emission example");
