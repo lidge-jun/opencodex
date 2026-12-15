@@ -410,6 +410,9 @@ export function observeClaudeDiagnosticsFrame(
       if (postTokens !== undefined && postTokens > 0) {
         state.compactionPostTokens = postTokens;
         state.compactedUsageActive = true;
+      } else {
+        state.compactionPostTokens = undefined;
+        state.compactedUsageActive = false;
       }
       if (state.activeMessageId) {
         state.compactedMessageId = state.activeMessageId;

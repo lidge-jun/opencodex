@@ -40,6 +40,7 @@ import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import {
   claimClaudeSession,
   keepClaudeSession,
+  scheduleWorkspaceRemovalOnClose,
   sha256Hex,
   type ClaudeResumeOwner,
   type ClaudeSessionFingerprint,
@@ -249,6 +250,10 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
     } else {
       this.stdoutEnded = true;
     }
+  }
+
+  whenClosed(): Promise<void> {
+    return this.processLifecycle;
   }
 
   getSessionId(): string {
@@ -683,15 +688,21 @@ async function createSessionWorkspace(
   }
 }
 
+type SynthesizedAssistantEntry =
+  | { type: "text"; text: string }
+  | { type: "toolCall"; id: string; name: string; argParts: string[] };
+
 function buildSynthesizedAssistantMessage(
-  text: string,
-  toolCalls: ReadonlyArray<{ id: string; name: string; argParts: string[] }>,
+  entries: ReadonlyArray<SynthesizedAssistantEntry>,
 ): OcxAssistantMessage {
   const content: OcxAssistantContentPart[] = [];
-  if (text.length > 0) content.push({ type: "text", text });
-  for (const call of toolCalls) {
+  for (const entry of entries) {
+    if (entry.type === "text") {
+      if (entry.text.length > 0) content.push({ type: "text", text: entry.text });
+      continue;
+    }
     let args: Record<string, unknown> = {};
-    const raw = call.argParts.join("");
+    const raw = entry.argParts.join("");
     if (raw.length > 0) {
       try {
         const parsed = JSON.parse(raw);
@@ -700,7 +711,7 @@ function buildSynthesizedAssistantMessage(
         }
       } catch { /* fallback empty */ }
     }
-    content.push({ type: "toolCall", id: call.id, name: call.name, arguments: args });
+    content.push({ type: "toolCall", id: entry.id, name: entry.name, arguments: args });
   }
   return { role: "assistant", content, timestamp: 0 };
 }
@@ -796,6 +807,9 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
     try {
       await claimed.reaping;
     } catch {
+      if (claimed.reapingLive) {
+        scheduleWorkspaceRemovalOnClose(claimed.reapingLive, claimed.workspace);
+      }
       claimed = undefined;
     }
   }
@@ -935,6 +949,18 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
             emit({ type: "error", message: `${profile.label} turn was aborted.`, retryable: false });
             return {};
           }
+          const processError = liveProc.getProcessError();
+          if (processError) {
+            emit({
+              type: "error",
+              message: `${profile.label} CLI failed to start: ${redactSecrets(processError.message, profile.tokenEnv, "")}`,
+              status: 500,
+              errorType: "upstream_error",
+              code: "cli_spawn_failed",
+              retryable: false,
+            });
+            return {};
+          }
           if (mode.kind === "resume" && allowResumeFallback) {
             return { retryFresh: true };
           }
@@ -1013,8 +1039,12 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
           if (!keepLive && liveProc) {
             await liveProc.release().catch(() => { reapFailed = true; });
           }
-          if (!keepWorkspace && !reapFailed) {
-            await workspace.remove().catch(() => {});
+          if (!keepWorkspace) {
+            if (reapFailed && liveProc) {
+              scheduleWorkspaceRemovalOnClose(liveProc, workspace);
+            } else if (!reapFailed) {
+              await workspace.remove().catch(() => {});
+            }
           }
         }
       }
@@ -1138,9 +1168,8 @@ async function executeTurnOnProcess(ctx: {
   let timedOut = false;
   let deferredResultDone: Extract<AdapterEvent, { type: "done" }> | undefined;
 
-  const emittedTextParts: string[] = [];
-  const emittedToolCalls: Array<{ id: string; name: string; argParts: string[] }> = [];
-  let activeEmittedCall: { id: string; name: string; argParts: string[] } | undefined;
+  const emittedEntries: SynthesizedAssistantEntry[] = [];
+  let activeEmittedCall: Extract<SynthesizedAssistantEntry, { type: "toolCall" }> | undefined;
 
   const diagnostics = createClaudeTurnDiagnosticsState();
   const state: StreamParseState = {
@@ -1171,13 +1200,15 @@ async function executeTurnOnProcess(ctx: {
       emittedClientOutput = true;
     }
     if (event.type === "text_delta") {
-      emittedTextParts.push(event.text);
+      const last = emittedEntries.at(-1);
+      if (last && last.type === "text") last.text += event.text;
+      else emittedEntries.push({ type: "text", text: event.text });
     } else if (event.type === "tool_call_start") {
-      activeEmittedCall = { id: event.id, name: event.name, argParts: [] };
+      activeEmittedCall = { type: "toolCall", id: event.id, name: event.name, argParts: [] };
     } else if (event.type === "tool_call_delta" && activeEmittedCall) {
       activeEmittedCall.argParts.push(event.arguments);
     } else if (event.type === "tool_call_end" && activeEmittedCall) {
-      emittedToolCalls.push(activeEmittedCall);
+      emittedEntries.push(activeEmittedCall);
       activeEmittedCall = undefined;
     }
     if (event.type === "error" && cliOutputError !== undefined) {
@@ -1555,7 +1586,7 @@ async function executeTurnOnProcess(ctx: {
   // through `session-pool.ts` and awaited before the next `--resume`.
   if (turnOutcome === "done" && !incoming.abortSignal?.aborted) {
     try {
-      const assistantMessage = buildSynthesizedAssistantMessage(emittedTextParts.join(""), emittedToolCalls);
+      const assistantMessage = buildSynthesizedAssistantMessage(emittedEntries);
       const expectedHashes = [
         ...ctx.nonDeveloperMessages.map(hashCanonicalClaudeMessage),
         hashCanonicalClaudeMessage(assistantMessage),
@@ -1584,11 +1615,12 @@ async function executeTurnOnProcess(ctx: {
     let reapFailed = false;
     await liveProc.release().catch(() => { reapFailed = true; });
     if (reapFailed) {
-      // Retain workspace on disk if process tree could not be confirmed reaped.
+      // Retain workspace while the timed-out process may still read it; delete once it closes.
+      scheduleWorkspaceRemovalOnClose(liveProc, workspace);
       return { keepWorkspace: true, keepLive: false };
     }
     try {
-      const assistantMessage = buildSynthesizedAssistantMessage(emittedTextParts.join(""), emittedToolCalls);
+      const assistantMessage = buildSynthesizedAssistantMessage(emittedEntries);
       const expectedHashes = [
         ...ctx.nonDeveloperMessages.map(hashCanonicalClaudeMessage),
         hashCanonicalClaudeMessage(assistantMessage),
@@ -1631,11 +1663,16 @@ async function executeTurnOnProcess(ctx: {
     return { keepWorkspace: true, keepLive: false, retryResume: true };
   }
   if (canRecover && ctx.allowResumeFallback) {
+    if (reapFailed) scheduleWorkspaceRemovalOnClose(liveProc, workspace);
     return { keepWorkspace: reapFailed, keepLive: false, retryFresh: true };
   }
 
   if (!terminalEmitted && deferredSessionError) {
     emitOnce(deferredSessionError.event, deferredSessionError.cliOutputError, deferredSessionError.resetAt);
+  }
+
+  if (reapFailed) {
+    scheduleWorkspaceRemovalOnClose(liveProc, workspace);
   }
 
   if (!terminalEmitted) {

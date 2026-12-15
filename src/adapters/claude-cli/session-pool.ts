@@ -36,6 +36,8 @@ export interface LiveClaudeHandle {
   isAlive(): boolean;
   supportsInterruptCancelQueued(): boolean;
   release(): Promise<void>;
+  /** Resolves once the underlying child process has actually closed (even past reapTimeoutMs). */
+  whenClosed(): Promise<void>;
 }
 
 interface KeptClaudeSession<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
@@ -49,6 +51,7 @@ interface KeptClaudeSession<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
   live?: TLive;
   liveTimer?: ReturnType<typeof setTimeout>;
   reaping?: Promise<void>;
+  reapingLive?: TLive;
   clearTimeoutFn: typeof clearTimeout;
 }
 
@@ -59,6 +62,7 @@ export interface ClaimedClaudeSession<TLive extends LiveClaudeHandle = LiveClaud
   prefixHashes: readonly string[];
   live?: TLive;
   reaping?: Promise<void>;
+  reapingLive?: TLive;
 }
 
 export interface ClaudeSessionPoolOptions {
@@ -79,7 +83,30 @@ export interface KeepClaudeSessionInput<TLive extends LiveClaudeHandle = LiveCla
 }
 
 const keptSessions = new Map<string, KeptClaudeSession>();
+const pendingRetirements = new Set<Promise<void>>();
 const observedLifetimes = new WeakSet<AbortSignal>();
+
+function trackRetirement(promise: Promise<void>): Promise<void> {
+  const tracked = promise.catch(() => {}).finally(() => {
+    pendingRetirements.delete(tracked);
+  });
+  pendingRetirements.add(tracked);
+  return tracked;
+}
+
+/**
+ * Schedule workspace removal after a timed-out child eventually closes so the directory is never
+ * deleted while the process can still read it and never leaked once late closure arrives.
+ */
+export function scheduleWorkspaceRemovalOnClose(
+  live: Pick<LiveClaudeHandle, "whenClosed">,
+  workspace: ClaudeSessionWorkspace,
+): void {
+  void live.whenClosed().then(
+    () => workspace.remove().catch(() => { /* best-effort late cleanup */ }),
+    () => { /* whenClosed never rejects */ },
+  );
+}
 
 export function sha256Hex(text: string): string {
   return createHash("sha256").update(text).digest("hex");
@@ -94,18 +121,18 @@ function fingerprintsEqual(a: ClaudeSessionFingerprint, b: ClaudeSessionFingerpr
     && a.envKey === b.envKey;
 }
 
-function dropLive(entry: KeptClaudeSession): Promise<void> {
+function dropLive(entry: KeptClaudeSession): { reaping: Promise<void>; live?: LiveClaudeHandle } {
   if (entry.liveTimer !== undefined) {
     entry.clearTimeoutFn(entry.liveTimer);
     entry.liveTimer = undefined;
   }
   const live = entry.live;
   entry.live = undefined;
-  if (!live) return entry.reaping ?? Promise.resolve();
+  if (!live) return { reaping: entry.reaping ?? Promise.resolve() };
   const reaping = live.release();
   entry.reaping = reaping;
   reaping.catch(() => { /* observed on claim or shutdown */ });
-  return reaping;
+  return { reaping, live };
 }
 
 function retireKept(entry: KeptClaudeSession, removeWorkspace = true): Promise<void> {
@@ -114,13 +141,23 @@ function retireKept(entry: KeptClaudeSession, removeWorkspace = true): Promise<v
     entry.clearTimeoutFn(entry.liveTimer);
     entry.liveTimer = undefined;
   }
-  return dropLive(entry).then(
-    async () => {
-      if (removeWorkspace) {
-        await entry.workspace.remove().catch(() => { /* best-effort workspace removal */ });
-      }
-    },
-    () => { /* retain workspace if child reap failed */ },
+  const { reaping, live } = dropLive(entry);
+  const cleanupLive = live ?? entry.reapingLive;
+  return trackRetirement(
+    reaping.then(
+      async () => {
+        if (removeWorkspace) {
+          await entry.workspace.remove().catch(() => { /* best-effort workspace removal */ });
+        }
+      },
+      () => {
+        // Keep workspace while the timed-out child may still be reading it, and remove it once
+        // the child's eventual close is confirmed.
+        if (removeWorkspace && cleanupLive) {
+          scheduleWorkspaceRemovalOnClose(cleanupLive, entry.workspace);
+        }
+      },
+    ),
   );
 }
 
@@ -191,6 +228,7 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
       deltaMessages,
       prefixHashes: entry.expectedHashes,
       reaping,
+      reapingLive: live,
     };
   }
 
@@ -200,6 +238,7 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
     deltaMessages,
     prefixHashes: entry.expectedHashes,
     ...(entry.reaping ? { reaping: entry.reaping } : {}),
+    ...(entry.reapingLive ? { reapingLive: entry.reapingLive as TLive } : {}),
   };
 }
 
@@ -222,9 +261,13 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
 
   const immediateRetire = (): void => {
     const released = session.live ? session.live.release() : Promise.resolve();
-    void released.then(
-      () => session.workspace.remove().catch(() => {}),
-      () => { /* retain on failed reap */ },
+    void trackRetirement(
+      released.then(
+        () => session.workspace.remove().catch(() => {}),
+        () => {
+          if (session.live) scheduleWorkspaceRemovalOnClose(session.live, session.workspace);
+        },
+      ),
     );
   };
 
@@ -282,21 +325,29 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
     if (maxLiveSessions === 0) {
       const reaping = session.live.release();
       entry.reaping = reaping;
+      entry.reapingLive = session.live;
       reaping.catch(() => {});
     } else {
       const lives = [...keptSessions.values()].filter(other => other.live);
       for (let i = 0; i <= lives.length - maxLiveSessions; i++) {
-        void dropLive(lives[i]!);
+        const dropped = lives[i]!;
+        const { reaping, live: droppedLive } = dropLive(dropped);
+        if (droppedLive) dropped.reapingLive = droppedLive;
+        void reaping;
       }
       entry.live = session.live;
       entry.liveTimer = setTimeoutFn(() => {
-        if (entry.live) void dropLive(entry);
+        if (entry.live) {
+          const { live: droppedLive } = dropLive(entry);
+          if (droppedLive) entry.reapingLive = droppedLive;
+        }
       }, liveTtlMs);
       (entry.liveTimer as { unref?: () => void }).unref?.();
     }
   } else if (session.live) {
     const reaping = session.live.release();
     entry.reaping = reaping;
+    entry.reapingLive = session.live;
     reaping.catch(() => {});
   }
 
@@ -317,11 +368,23 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
   );
 }
 
-/** Retire every kept persistent session, awaiting live child reaps and workspace cleanup. */
+/** Retire every kept persistent session and await all in-flight retirements. */
 export async function retireAllClaudeSessions(): Promise<void> {
-  const entries = [...keptSessions.values()];
-  keptSessions.clear();
-  await Promise.all(entries.map(entry => retireKept(entry)));
+  while (keptSessions.size > 0 || pendingRetirements.size > 0) {
+    const entries = [...keptSessions.values()];
+    keptSessions.clear();
+    for (const entry of entries) void retireKept(entry);
+    if (pendingRetirements.size > 0) {
+      await Promise.all([...pendingRetirements]);
+    }
+  }
+}
+
+/** Test hook: await all in-flight background retirements without fixed sleeps. */
+export async function waitForPendingClaudeRetirementsForTests(): Promise<void> {
+  while (pendingRetirements.size > 0) {
+    await Promise.all([...pendingRetirements]);
+  }
 }
 
 /** Test hook: clear every kept session and wait for live cleanup. */

@@ -135,8 +135,9 @@ export function buildChildEnv(
   if (autoCompactWindow !== undefined) {
     env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(autoCompactWindow);
   }
-  if (options?.resume && process.env.MCP_CONNECTION_NONBLOCKING === undefined) {
-    env.MCP_CONNECTION_NONBLOCKING = "0";
+  if (options?.resume) {
+    const inherited = process.env.MCP_CONNECTION_NONBLOCKING?.trim();
+    env.MCP_CONNECTION_NONBLOCKING = inherited === "0" || inherited === "1" ? inherited : "0";
   }
   return env;
 }

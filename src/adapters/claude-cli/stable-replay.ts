@@ -219,23 +219,31 @@ export function hashCanonicalClaudeMessage(message: OcxMessage): string {
       content: canonicalContentParts(message.content),
     };
   } else {
-    const textParts: string[] = [];
-    const toolCalls: Array<Record<string, unknown>> = [];
+    const blocks: Array<Record<string, unknown>> = [];
+    let pendingText = "";
+    const flushText = (): void => {
+      if (pendingText.length > 0) {
+        blocks.push({ type: "text", text: pendingText });
+        pendingText = "";
+      }
+    };
     for (const part of message.content) {
       if (part.type === "text") {
-        if (part.text.length > 0) textParts.push(part.text);
+        if (part.text.length > 0) pendingText += part.text;
       } else if (part.type === "toolCall") {
-        toolCalls.push({
+        flushText();
+        blocks.push({
+          type: "toolCall",
           id: part.id,
           name: namespacedToolName(part.namespace, part.name),
           arguments: canonicalClaudeJson(part.arguments ?? {}),
         });
       }
     }
+    flushText();
     payload = {
       role: "assistant",
-      text: textParts.join(""),
-      toolCalls,
+      blocks,
     };
   }
   return sha256Hex(JSON.stringify(payload));

@@ -12,7 +12,11 @@ import {
   type ClaudeCliAdapterDeps,
 } from "../../src/adapters/claude-cli/adapter";
 import { CLAUDE_CLI_PROFILE, clearClaudeCliBinaryCache } from "../../src/adapters/claude-cli/profiles";
-import { getClaudeCliSessionPoolSnapshotForTests } from "../../src/adapters/claude-cli/session-pool";
+import {
+  getClaudeCliSessionPoolSnapshotForTests,
+  waitForPendingClaudeRetirementsForTests,
+} from "../../src/adapters/claude-cli/session-pool";
+import { hashCanonicalClaudeMessage } from "../../src/adapters/claude-cli/stable-replay";
 import { createClaudeProcessRegistry, trackClaudeChild } from "../../src/adapters/claude-cli/shutdown";
 import {
   attachClaudeUsageDiagnostics,
@@ -653,8 +657,7 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
       expect(spawnedArgs[1]!.some(a => a.startsWith("--session-id="))).toBe(true);
       expect(spawnedArgs[1]!.some(a => a.startsWith("--resume="))).toBe(false);
       expect(children[0]!.killed).toBe(true);
-      // Wait a tick for async retirement to remove the stale workspace.
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await waitForPendingClaudeRetirementsForTests();
       expect(existsSync(promptDirs[0]!)).toBe(false);
     }
   });
@@ -1556,7 +1559,7 @@ describe("4. Lifecycle cleanup: optional shutdown hooks, owner abort & process r
     await runTurn(adapter, makeParsed({ _acpResumeOwner: owner }));
     expect(getClaudeCliSessionPoolSnapshotForTests().liveCount).toBe(1);
     controller.abort();
-    await new Promise(resolve => setTimeout(resolve, 25));
+    await waitForPendingClaudeRetirementsForTests();
     expect(childRef.killed).toBe(true);
     expect(existsSync(sessionDir)).toBe(false);
     expect(getClaudeCliSessionPoolSnapshotForTests().keptCount).toBe(0);
@@ -1616,5 +1619,129 @@ describe("4. Lifecycle cleanup: optional shutdown hooks, owner abort & process r
 
     reg.killAll();
     expect(killedPids).toEqual([9002]);
+  });
+
+  test("PR #9702 review fixes: MCP_CONNECTION_NONBLOCKING, async ENOENT, block ordering, compact_boundary reset & late-close cleanup", async () => {
+    // 1. MCP_CONNECTION_NONBLOCKING explicit 0/1/unset on cold resume vs stateless
+    const prevMcp = process.env.MCP_CONNECTION_NONBLOCKING;
+    try {
+      delete process.env.MCP_CONNECTION_NONBLOCKING;
+      expect(buildChildEnv(CLAUDE_CLI_PROFILE, "", { resume: true }).MCP_CONNECTION_NONBLOCKING).toBe("0");
+      expect("MCP_CONNECTION_NONBLOCKING" in buildChildEnv(CLAUDE_CLI_PROFILE, "")).toBe(false);
+      process.env.MCP_CONNECTION_NONBLOCKING = "0";
+      expect(buildChildEnv(CLAUDE_CLI_PROFILE, "", { resume: true }).MCP_CONNECTION_NONBLOCKING).toBe("0");
+      process.env.MCP_CONNECTION_NONBLOCKING = "1";
+      expect(buildChildEnv(CLAUDE_CLI_PROFILE, "", { resume: true }).MCP_CONNECTION_NONBLOCKING).toBe("1");
+    } finally {
+      if (prevMcp === undefined) delete process.env.MCP_CONNECTION_NONBLOCKING;
+      else process.env.MCP_CONNECTION_NONBLOCKING = prevMcp;
+    }
+
+    // 2. Assistant text + toolCall ordering changes canonical prefix hash
+    const msgTextFirst: OcxMessage = {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Checking" },
+        { type: "toolCall", id: "c1", name: "read", arguments: { a: 1 } },
+      ],
+      timestamp: 0,
+    };
+    const msgToolFirst: OcxMessage = {
+      role: "assistant",
+      content: [
+        { type: "toolCall", id: "c1", name: "read", arguments: { a: 1 } },
+        { type: "text", text: "Checking" },
+      ],
+      timestamp: 0,
+    };
+    const msgFragmentedText: OcxMessage = {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Check" },
+        { type: "text", text: "ing" },
+        { type: "thinking", thinking: "internal" },
+        { type: "toolCall", id: "c1", name: "read", arguments: { a: 1 } },
+      ],
+      timestamp: 0,
+    };
+    expect(hashCanonicalClaudeMessage(msgTextFirst)).not.toBe(hashCanonicalClaudeMessage(msgToolFirst));
+    expect(hashCanonicalClaudeMessage(msgTextFirst)).toBe(hashCanonicalClaudeMessage(msgFragmentedText));
+
+    // 3. Second compact_boundary omitting post_tokens clears prior checkpoint
+    const diag = createClaudeTurnDiagnosticsState();
+    observeClaudeDiagnosticsFrame({
+      type: "system",
+      subtype: "compact_boundary",
+      compact_metadata: { post_tokens: 8 },
+    }, diag);
+    expect(diag.compactedUsageActive).toBe(true);
+    observeClaudeDiagnosticsFrame({
+      type: "system",
+      subtype: "compact_boundary",
+      compact_metadata: {},
+    }, diag);
+    expect(diag.compactedUsageActive).toBe(false);
+    expect(diag.compactionPostTokens).toBeUndefined();
+    expect(attachClaudeUsageDiagnostics({ inputTokens: 120, outputTokens: 20, totalTokens: 140 }, diag))
+      .toEqual({ inputTokens: 120, outputTokens: 20, totalTokens: 140 });
+
+    // 4. Async ENOENT spawn error during initialize preserves 500 cli_spawn_failed without fresh retry
+    const { owner: spawnOwner } = makeOwner("conv-async-enoent");
+    let spawnAttempts = 0;
+    const enoentAdapter = createClaudeCliAdapter(
+      makeProvider(),
+      standardDeps(() => {
+        spawnAttempts += 1;
+        const child = createInteractiveChild(() => {});
+        (child as unknown as { pid?: number }).pid = undefined;
+        queueMicrotask(() => {
+          const err = Object.assign(new Error("spawn /usr/local/bin/claude ENOENT"), { code: "ENOENT" });
+          child.emit("error", err);
+        });
+        return child as unknown as ChildProcess;
+      }),
+    );
+    const enoentEvents = await runTurn(enoentAdapter, makeParsed({ _acpResumeOwner: spawnOwner }));
+    expect(spawnAttempts).toBe(1);
+    expect(enoentEvents.at(-1)).toMatchObject({ type: "error", status: 500, code: "cli_spawn_failed" });
+
+    // 5. Pending owner-abort retirement is drained by runOptionalShutdownHooks; late-closing child cleans workspace
+    const { owner: lateOwner, controller: lateCtrl } = makeOwner("conv-late-close");
+    let slowChild!: InteractiveChild;
+    let slowDir = "";
+    const slowAdapter = createClaudeCliAdapter(
+      makeProvider(),
+      standardDeps((_file, args) => {
+        slowDir = dirname(args[args.indexOf("--system-prompt-file") + 1]!);
+        const child = createInteractiveChild(frame => {
+          if (frame.type === "control_request" && (frame.request as Record<string, unknown>).subtype === "initialize") {
+            child.emitFrame({
+              type: "control_response",
+              response: { subtype: "success", request_id: frame.request_id, response: {} },
+            });
+            return;
+          }
+          if (frame.type === "user") {
+            child.emitFrame({ type: "system", subtype: "init", session_id: "sess-late-close" });
+            child.emitFrame({ type: "result", subtype: "success", is_error: false, usage: { input_tokens: 5, output_tokens: 2 } });
+          }
+        }, { autoCloseOnKill: false });
+        slowChild = child;
+        return child as unknown as ChildProcess;
+      }, { killGraceMs: 10, reapTimeoutMs: 25 }),
+    );
+    await runTurn(slowAdapter, makeParsed({ _acpResumeOwner: lateOwner }));
+    expect(existsSync(slowDir)).toBe(true);
+    // Abort owner right before shutdown hook; shutdown must drain the in-flight retirement.
+    lateCtrl.abort();
+    await runOptionalShutdownHooks();
+    // Child still hasn't closed yet -> workspace must stay intact until confirmed close.
+    expect(existsSync(slowDir)).toBe(true);
+    // Now late close arrives -> scheduled cleanup removes the workspace directory.
+    slowChild.closeChild(0);
+    for (let i = 0; i < 40 && existsSync(slowDir); i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    expect(existsSync(slowDir)).toBe(false);
   });
 });
