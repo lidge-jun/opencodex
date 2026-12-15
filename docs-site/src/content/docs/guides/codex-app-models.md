@@ -502,3 +502,36 @@ opencodex rewrites `models_cache.json` with a deliberately stale cache wrapper w
 visibility, priority, or metadata changes, so the next Codex model refresh reads the new catalog.
 
 After a catalog or model-cache write, OpenCodex invalidates its cached app-server observation so the next request checks process freshness again. A configuration sync also invalidates the observation when catalog contents are unchanged. This refresh does not restart Codex processes.
+
+## Experimental Skydive routing on macOS
+
+The Codex model picker and `ocx sync` do not change the Skydive engine.
+**A client must support an external engine URL and a dedicated bearer.** Compatibility
+with the retail Skydive app is unverified. If your build has no external engine setting,
+starting this listener alone will not reroute the app.
+
+With a running OpenCodex proxy, use a checkout containing the media worker. From the
+repository root, install the locked dependencies with Bun and prepare the worker.
+Provide an existing trusted localhost certificate, its private key and a separate random
+engine token file. Never use your ChatGPT or model provider credentials for this token.
+
+```sh
+bun install --frozen-lockfile
+python3 -m venv native/skydive/.venv
+native/skydive/.venv/bin/python -m pip install -r native/skydive/requirements.txt
+bun src/cli/index.ts chatgpt skydive --model 'provider/vision-model' \
+  --cert /path/to/localhost.pem --key /path/to/localhost.key \
+  --token-file /path/to/engine.token
+```
+
+The source command above corresponds to `ocx chatgpt skydive` in a build with this feature.
+Use `--worker-dir` with the absolute path to a trusted checkout's `native/skydive` directory
+if running a compiled build. The listener accepts HTTPS offers at
+`https://localhost:10101/realtime/sd/v1/connect`. Choose a model ID that accepts images.
+Each typed request sends a screen frame and the prompt to the selected provider and may incur
+charges. Only the CLI selects the model. Stop with Ctrl-C before changing it.
+
+The default response is a short label. Optional `--control` allows one move or left click per
+request without a terminal prompt. Use it only with a client that reviews actions before execution.
+Voice input and continuous automation are unavailable. Setup and offline tests are documented
+in the checkout's `native/skydive/README.md`.

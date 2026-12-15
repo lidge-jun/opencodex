@@ -2,6 +2,22 @@ import type { Capability } from "./capability-types";
 
 export const INTEGRATION_CAPABILITIES: readonly Capability[] = [
   {
+    command: ["chatgpt", "skydive"],
+    usage: "ocx chatgpt skydive --model <id> --cert <pem> --key <pem> --token-file <path> [--port <port>] [--worker-dir <absolute-path>] [--control]",
+    summary: "Serve an experimental loopback Skydive engine for a compatible client on macOS.",
+    flags: [
+      { name: "--model", value: "string", required: true, summary: "OpenCodex vision model selector." },
+      { name: "--cert", value: "string", required: true, summary: "Local HTTPS certificate file." },
+      { name: "--key", value: "string", required: true, summary: "Local HTTPS private key file." },
+      { name: "--token-file", value: "string", required: true, summary: "Dedicated random engine bearer file." },
+      { name: "--port", value: "number", summary: "Listener port, default 10101." },
+      { name: "--worker-dir", value: "string", summary: "Absolute path to a trusted native/skydive checkout with its .venv." },
+      { name: "--control", value: "boolean", summary: "Allow one pointer move or click per request." },
+    ],
+    routes: [], mutates: true, json: "none",
+    details: ["Requires a running local proxy. No automatic Skydive registration. The selected provider receives an image for each text request."],
+  },
+  {
     command: ["grok", "status"],
     usage: "ocx grok status [--json]",
     summary: "Read Grok model fence state and catalog.",
