@@ -79,27 +79,13 @@ listing and caller-owned requests do not open native credentials to refresh that
 
 ## Config injection
 
-`ocx sync` removes reasoning efforts unsupported by the selected Codex runtime from the catalog.
-It reports a clamp when its runtime identity, removed efforts or affected models change; unchanged
-syncs preserve the diagnostic timestamp and do not repeat that notice. This compatibility
-projection does not require running `ocx doctor`. If a clamp clears and later returns, it is reported again.
+`ocx sync` removes reasoning efforts unsupported by the selected Codex runtime from the catalog. It reports a clamp when its runtime identity, removed efforts or affected models change; unchanged syncs preserve the diagnostic timestamp and do not repeat that notice. This compatibility projection does not require running `ocx doctor`. If a clamp clears and later returns, it is reported again.
 
-When OpenCodex detects Codex CLI 0.177.0 or later, sync keeps `persistent` on native models
-that offer it, such as GPT-6.3 Astra, even if `codex debug models --bundled` omits the model.
-If the CLI version is unknown, OpenCodex uses the bundled effort list when available.
-Select Persistent in Codex or set `model_reasoning_effort = "persistent"` for a supporting model.
+When OpenCodex detects Codex CLI 0.177.0 or later, sync keeps `persistent` on native models that offer it, such as GPT-6.3 Astra, even if `codex debug models --bundled` omits the model. If the CLI version is unknown, OpenCodex uses the bundled effort list when available. Select Persistent in Codex or set `model_reasoning_effort = "persistent"` for a supporting model.
 
-If an earlier sync removed Persistent from GPT-6.3 Astra, select a Codex runtime that supports
-it (including Codex CLI 0.177.0 or later) and run `ocx sync` again. OpenCodex restores the option
-when the native model has valid Persistent instructions and a time budget, and the other reasoning
-levels match the shipped model. Restart Codex Desktop if it still shows the old list. Your default reasoning level
-stays the same.
+If an earlier sync removed Persistent from GPT-6.3 Astra, select a Codex runtime that supports it (including Codex CLI 0.177.0 or later) and run `ocx sync` again. OpenCodex restores the option when the native model has valid Persistent instructions and a time budget, and the other reasoning levels match the shipped model. Restart Codex Desktop if it still shows the old list. Your default reasoning level stays the same.
 
-For a routed model, add `"persistent"` to that model's `modelReasoningEfforts` provider setting
-to opt in. The model must match a native catalog row with Persistent metadata, Codex must be
-version 0.177.0 or later, and the provider must accept Codex's `"disabled"` wire effort.
-OpenCodex forwards `"disabled"` only for opted-in routes; other routes use their highest standard
-reasoning level instead.
+For a routed model, add `"persistent"` to that model's `modelReasoningEfforts` provider setting to opt in. The model must match a native catalog row with Persistent metadata, Codex must be version 0.177.0 or later, and the provider must accept Codex's `"disabled"` wire effort. OpenCodex forwards `"disabled"` only for opted-in routes; other routes use their highest standard reasoning level instead.
 
 OpenCodex serializes its Codex configuration writes. On Windows, a file temporarily held open
 by another process gets a short, bounded retry. If access stays busy, retry the operation shortly;
