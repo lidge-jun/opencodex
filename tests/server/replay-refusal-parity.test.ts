@@ -646,6 +646,30 @@ test("every HTTP surface answers an ambiguous reset with one send and no client 
   }
 });
 
+test("native Chat logs a replay refusal as a transport failure", async () => {
+  saveConfig(parityConfig());
+  const sends = countingUpstream(preHeaderReset);
+  const server = startServer(0);
+  try {
+    const { response, json } = await sendWithClientRetries(new URL("/v1/chat/completions", server.url), {
+      model: "native/model", ...CHAT_TURN,
+    });
+    expect(sends()).toBe(1);
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(json.error).toMatchObject({ type: "upstream_error", code: UPSTREAM_RESET_REPLAY_REFUSED_CODE });
+    expect(getRequestLogEntries()).toHaveLength(1);
+    // The row says what the wire says: the proxy's own no-replay verdict on a reset it saw,
+    // not a provider rate limit, and a terminal this process wrote.
+    expect(getRequestLogEntries()[0]).toMatchObject({
+      errorCode: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+      failureCause: "transport-ambiguous",
+      terminalSource: "synthetic",
+    });
+  } finally {
+    await server.stop(true);
+  }
+});
+
 test("translated Chat logs a replay refusal as a transport failure", async () => {
   saveConfig(parityConfig());
   const sends = countingUpstream(preHeaderReset);
@@ -698,6 +722,37 @@ test("translated Chat classifies failed Responses replay-refusal envelopes as up
       failureCause: "transport-ambiguous",
       upstreamCondition: "upstream_failed",
     });
+    // The code came from the upstream body, not from a refusal this process wrote: the row
+    // records no synthetic terminal.
+    expect(getRequestLogEntries()[0]?.terminalSource).toBeUndefined();
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("translated Chat keeps the specific replay-refusal code a failed Responses envelope carries", async () => {
+  saveConfig(parityConfig());
+  const sends = countingUpstream(() => Response.json({
+    status: "failed",
+    error: { type: "server_error", code: "upstream_response_refused", message: "The upstream response was refused." },
+  }));
+  const server = startServer(0);
+  try {
+    const { response, attempts, json } = await sendWithClientRetries(
+      new URL("/v1/chat/completions", server.url),
+      { model: "bridged/model", ...CHAT_TURN },
+    );
+    expect({ sends: sends(), attempts }).toEqual({ sends: 1, attempts: 1 });
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(json.error).toMatchObject({ type: "upstream_error", code: "upstream_response_refused" });
+    expect(response.headers.get("Retry-After")).toBeNull();
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe(REPLAY_REFUSAL_NO_RETRY_VALUE);
+    expect(getRequestLogEntries()).toHaveLength(1);
+    expect(getRequestLogEntries()[0]).toMatchObject({
+      errorCode: "upstream_response_refused",
+      failureCause: "transport-ambiguous",
+    });
+    expect(getRequestLogEntries()[0]?.terminalSource).toBeUndefined();
   } finally {
     await server.stop(true);
   }

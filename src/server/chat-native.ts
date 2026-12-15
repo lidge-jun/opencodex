@@ -888,6 +888,12 @@ export async function runNativeChatAttempt(
       // Same verdict as the translated surface: this 429 is the proxy's own no-replay
       // decision, not a provider rate-limit window, so the type names the upstream error.
       classified.type = "upstream_error";
+      // The row says the same thing, keeping the code as received. Only a refusal this
+      // process built from a reset it observed is a synthetic terminal; a code read from
+      // the upstream body stays upstream evidence.
+      logCtx.errorCode = refusalCode;
+      logCtx.causeHint = "transport-ambiguous";
+      if (isReplayRefusalResponse(response)) logCtx.terminalSource = "synthetic";
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);

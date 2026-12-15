@@ -56,6 +56,14 @@ describe("normalizeLogErrorCode", () => {
     expect(normalizeLogErrorCode("http_418", 418)).toBe("http_418");
   });
 
+  test("both replay-refusal codes keep their identity on a 429 row", () => {
+    // Every code isReplayRefusalCode accepts must survive the row vocabulary; otherwise the
+    // status fallback files a proxy no-replay verdict as a provider rate limit.
+    for (const code of ["upstream_reset_replay_refused", "upstream_response_refused"]) {
+      expect(normalizeLogErrorCode(code, 429)).toBe(code);
+    }
+  });
+
   test("anything else collapses to the proxy's code for the status", () => {
     expect(normalizeLogErrorCode(PROVIDER_KEY, 400)).toBe("invalid_request_error");
     expect(normalizeLogErrorCode(PROVIDER_KEY, 401)).toBe("invalid_api_key");

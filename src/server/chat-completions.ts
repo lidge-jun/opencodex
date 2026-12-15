@@ -783,12 +783,12 @@ async function handleChatCompletionsWithBudget(
       // type with a two-second wait for a turn that may already have run.
       classified.type = "upstream_error";
       // The row must say the same thing the wire does. Without these, the final seam
-      // reclassifies the projected 429 as a provider rate limit on both the code and
-      // the derived cause, and the operator is sent to the provider's dashboard to
-      // explain a decision this process made.
+      // reclassifies the projected 429 as a provider rate limit on both the code and the
+      // derived cause. The refusal code is kept as received, and the row does not claim the
+      // terminal was written here: a code read from an upstream body is upstream evidence,
+      // and the deferred logger already marks a refusal this process built as synthetic.
       logCtx.errorCode = refusalCode;
       logCtx.causeHint = "transport-ambiguous";
-      logCtx.terminalSource = "synthetic";
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);
