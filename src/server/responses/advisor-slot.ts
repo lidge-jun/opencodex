@@ -42,11 +42,14 @@ import { clipAdvisorQuestion } from "./advisor-question";
 export const ADVISOR_TOOL_NAME = "advisor";
 
 /** Strip only complete system blocks registered as runtime Advisor policy; preserve caller text. */
-export function removeAdvisorWorkerSystemNotice(parsed: OcxParsedRequest): void {
+export function removeAdvisorWorkerSystemNotice(
+  parsed: OcxParsedRequest,
+  messages: readonly OcxMessage[] = parsed.context.messages,
+): void {
   const { systemPrompt = [], proxySystemPrompt = [] } = parsed.context;
   const removed = new Set(proxySystemPrompt.filter(part => part.advisorToolName !== undefined
     && systemPrompt[part.blockIndex] === part.suffix).map(part => part.blockIndex));
-  if (removed.size === 0 || messagesCarryThinkingReplay(parsed.context.messages)) return;
+  if (removed.size === 0 || messagesCarryThinkingReplay(messages)) return;
   parsed.context.systemPrompt = systemPrompt.filter((_, index) => !removed.has(index));
   parsed.context.proxySystemPrompt = proxySystemPrompt.filter(part => !removed.has(part.blockIndex))
     .map(part => ({ ...part, blockIndex: part.blockIndex - [...removed].filter(index => index < part.blockIndex).length }));

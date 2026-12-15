@@ -18,6 +18,9 @@ export const OPENAI_CHAT_IMAGE_BASE64_BUDGET = 3_670_016; // 3.5MiB
 /** Longest edge an undersized image may be stretched to while reaching the minimum edge. */
 export const OPENAI_CHAT_UPSCALE_MAX_EDGE = 4096;
 
+/** Wire image formats OpenAI Chat destinations accept verbatim without transcoding. */
+const WIRE_PASSTHROUGH_IMAGE_MEDIA_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+
 /** Bounded LRU of Chat image occurrences that have already been normalized (paired with `emittedPositions`). */
 const NORMALIZED_OCCURRENCE_MAX_ENTRIES = 4_096;
 const normalizedOccurrences = new Set<string>();
@@ -275,6 +278,7 @@ export async function normalizeOpenAIChatImages(
   while (prefixCount < tracked.length) {
     const item = tracked[prefixCount]!;
     if (isRecorded(item)) break;
+    if (!WIRE_PASSTHROUGH_IMAGE_MEDIA_TYPES.has(item.mediaType.trim().toLowerCase())) break;
     if (prefixBytes + item.size > OPENAI_CHAT_IMAGE_BASE64_BUDGET) break;
     prefixBytes += item.size;
     prefixCount++;

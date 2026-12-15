@@ -1148,7 +1148,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     messages.push(consulted.message);
     // Signed or redacted thinking binds the declared catalog; further calls are refused instead.
     if (advisor.exhausted() && !messagesCarryThinkingReplay(messages)) {
-      removeAdvisorWorkerSystemNotice(parsed);
+      removeAdvisorWorkerSystemNotice(parsed, messages);
       allTools = allTools.filter(tool => !tool.advisor && tool.name !== ADVISOR_TOOL_NAME);
       activeToolChoice = withoutAdvisorChoice(activeToolChoice, allTools, advisor.coolingDown());
     }

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { parseRequest } from "../../src/responses/parser";
 import { compileGoogleWireBody } from "../../src/adapters/google-wire-compiler";
 import { buildAdvisorTool } from "../../src/advisor/synthetic-tool";
+import { removeAdvisorWorkerSystemNotice } from "../../src/server/responses/advisor-slot";
 import {
   ADVISOR_SYSTEM_INSTRUCTION,
   ADVISOR_TRANSPORT_INSTRUCTION,
@@ -262,6 +263,48 @@ describe("worker notice and external MCP detection", () => {
 
     expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice()]);
     expect(parsed.context.proxySystemPrompt?.[0]?.advisorToolName).toBe("advisor");
+  });
+
+  test("removing a historical legacy notice shifts message-index boundaries without altering _replayPrefixLen", () => {
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "developer", content: buildAdvisorWorkerNotice() },
+        { role: "user", content: "Prior turn" },
+        { role: "user", content: "Current turn" },
+      ],
+    });
+    parsed._currentInputMessageStart = 2;
+    parsed._continuationConversationMessageIndex = 2;
+    parsed._replayPrefixLen = 2;
+
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    expect(parsed.context.messages.map(message => message.content)).toEqual(["Prior turn", "Current turn"]);
+    expect(parsed._currentInputMessageStart).toBe(1);
+    expect(parsed._continuationConversationMessageIndex).toBe(1);
+    expect(parsed._replayPrefixLen).toBe(2);
+    expect(parsed.context.messages[parsed._currentInputMessageStart]!.content).toBe("Current turn");
+  });
+
+  test("removeAdvisorWorkerSystemNotice checks caller-supplied current loop messages over stale parsed replay", () => {
+    const parsed = parseRequest({ model: "deepseek-chat", input: [{ role: "user", content: "hi" }] });
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    // Simulate stale signed thinking in parsed.context.messages after image-context recovery
+    // replaced the active loop's local messages array with a replay-free summary.
+    parsed.context.messages.push({
+      role: "assistant",
+      content: [{ type: "thinking", thinking: "signed", signature: "fixtureSignature1234" }],
+      timestamp: Date.now(),
+    });
+    const recoveredMessages = [{ role: "user" as const, content: "Recovered summary", timestamp: Date.now() }];
+
+    removeAdvisorWorkerSystemNotice(parsed);
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice()]);
+
+    removeAdvisorWorkerSystemNotice(parsed, recoveredMessages);
+
+    expect(parsed.context.systemPrompt).toEqual([]);
+    expect(parsed.context.proxySystemPrompt).toEqual([]);
   });
 
   test("hasAdvisorWorkerNotice detects marker inside content part arrays", () => {

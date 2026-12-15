@@ -309,7 +309,14 @@ function canRemoveLegacyNotice(messages: readonly OcxMessage[], index: number): 
 function removeLegacyWorkerNotices(parsed: OcxParsedRequest): void {
   const messages = parsed.context.messages;
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (canRemoveLegacyNotice(messages, i)) messages.splice(i, 1);
+    if (!canRemoveLegacyNotice(messages, i)) continue;
+    messages.splice(i, 1);
+    if (parsed._currentInputMessageStart !== undefined && parsed._currentInputMessageStart > i) {
+      parsed._currentInputMessageStart--;
+    }
+    if (parsed._continuationConversationMessageIndex !== undefined && parsed._continuationConversationMessageIndex > i) {
+      parsed._continuationConversationMessageIndex--;
+    }
   }
 }
 

@@ -652,6 +652,21 @@ describe("openai-chat inline image normalization", () => {
     expect(total2).toBeLessThanOrEqual(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
   });
 
+  test("a non-wire BMP in the leading prefix is normalized instead of staying raw (#9670)", async () => {
+    const bmp = dataUrl(headerOnlyBmpB64(64, 64), "image/bmp");
+    const pngA = dataUrl(headerOnlyPngB64(1200, 800, 2_000_000));
+    const pngB = dataUrl(headerOnlyPngB64(1200, 801, 2_000_000));
+    const messages = [wireImageMessage(bmp), wireImageMessage(pngA), wireImageMessage(pngB)];
+    await normalizeOpenAIChatImages(messages, {
+      encode: sizedEncoder(maxEdge => (maxEdge >= 2000 ? 300_000 : 80_000)),
+      validate: () => Promise.resolve(),
+    });
+    const sent = imageParts(messages as ChatMsg[]).map(part => part.image_url?.url ?? "");
+    expect(sent[0]).toMatch(/^data:image\/jpeg;base64,/);
+    const total = sent.reduce((sum, url) => sum + (url.split(",")[1]?.length ?? 0), 0);
+    expect(total).toBeLessThanOrEqual(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
+  });
+
 });
 
 
