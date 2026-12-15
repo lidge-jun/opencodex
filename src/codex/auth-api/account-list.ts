@@ -1,3 +1,4 @@
+import { cachedCodexUltraFastModelsByAccount } from "../model-entitlements";
 import { getMainAccountExternalUsageWarning, type MainAccountExternalUsageWarning } from "../main-account-external-usage";
 import { codexCreditsDtoField, hasCodexCreditsObservation, pruneCodexCredits } from "../credits";
 import type { CodexCredits } from "../credits";
@@ -215,6 +216,8 @@ export interface CodexAuthAccountDto {
   /** Live weekly windows this account reported in contradiction (#8574); display only. */
   weeklyQuotaConflicts?: import("../quota-window-conflict").WeeklyWindowConflict[];
   credits?: CodexCredits;
+  /** Cached observed evidence for display, not a dispatch promise. */
+  ultraFast?: { allowed: boolean; models?: string[] };
   needsReauth?: boolean;
   /**
    * Which of the independent causes behind `needsReauth` fired. Present only when the account
@@ -306,6 +309,12 @@ export interface CodexAuthAccountsListOptions {
 export interface CodexAuthAccountsSnapshot {
   accounts: CodexAuthAccountDto[];
   mainIdentityGeneration: number;
+}
+
+export function ultraFastAccountDto(config: OcxConfig, accountId: string, observed: ReadonlyMap<string, readonly string[]>): NonNullable<CodexAuthAccountDto["ultraFast"]> {
+  const models = observed.get(accountId);
+  return { allowed: config.ultraFastAccountIds === undefined || config.ultraFastAccountIds.includes(accountId),
+    ...(models !== undefined ? { models: [...models] } : {}) };
 }
 
 export async function listCodexAuthAccountsSnapshot(
@@ -479,8 +488,9 @@ export async function listCodexAuthAccountsSnapshot(
       ...codexCreditsDtoField(runtimeConfig, MAIN_CODEX_ACCOUNT_ID, getObservedMainCodexCollisionIdentity()?.accountId ?? null),
       ...oauthAccountHealthFields("codex", MAIN_CODEX_ACCOUNT_ID, mainHealth),
     };
+    const observedUltraFast = cachedCodexUltraFastModelsByAccount(runtimeConfig);
     return {
-      accounts: [main, ...withQuota],
+      accounts: [main, ...withQuota].map(account => ({ ...account, ultraFast: ultraFastAccountDto(runtimeConfig, account.id, observedUltraFast) })),
       mainIdentityGeneration: mainSnapshotLive
         ? fetchedMainGeneration
         : captureMainAccountIdentityGeneration(),

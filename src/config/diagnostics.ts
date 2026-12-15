@@ -74,7 +74,7 @@ import {
   inheritedFastWireConflictWarning,
   sanitizeModelDisplayNamesForLoad,
 } from "./load-degrade";
-import { configSchema, protocolConfigSchema, ultraFastAccountIdsSchema } from "./schema/config-schema";
+import { configSchema, protocolConfigSchema, ultraFastAccountIdsSchema, salvageUltraFastAccountIds } from "./schema/config-schema";
 import { multiAgentModeByModelProblem } from "./multi-agent-surface";
 import {
   agentTaskRecoverySchema,
@@ -927,6 +927,11 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
       (warn ?? console.warn)(`⚠️  config.json ${message}`);
     };
     const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+    const rawAllowlist = rawConfigRecord(parsed)?.ultraFastAccountIds;
+    if (!ultraFastAccountIdsSchema.safeParse(rawAllowlist).success
+      || JSON.stringify(rawAllowlist) !== JSON.stringify(salvageUltraFastAccountIds(rawAllowlist))) {
+      repairs.push("ultraFastAccountIds contained invalid or recoverable entries");
+    }
     projectRemovedOpenCodeFreeSnapshot(parsed, file);
     sanitizeOpenCodeOverridesForLoad(parsed);
     sanitizeModelPinsForLoad(parsed, message => {
