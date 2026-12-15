@@ -578,7 +578,7 @@ Opt-in translated Responses text-only token-limit completion follows [the text c
 `src/bridge.ts` is a re-export facade; the implementation lives in `src/bridge/`.
 `src/bridge/sse.ts` (`bridgeToResponsesSSE`) turns adapter events into the Responses SSE stream; its once-only first-output observer includes nonempty `tool_call_delta` arguments (including custom-tool input), but not tool-start scaffolding or empty arguments,
 and `src/bridge/response-json.ts` (`buildResponseJSON`) builds the non-streaming Responses body
-from the same events. Both bridge forms report an undeclared call as `invalid_request_error` in both `type` and `code` so clients can stop retrying the same turn. The bridge and the shared guard omit the upstream tool name from the refusal. Synthetic watchdog/EOF origin follows the [Chat error contract](../data-planes/error-detail.md#client-error-bodies-chat). `buildResponseJSON` records a buffered delivery on the attempt unless the
+from the same events. Direct bridge responses use `invalid_request_error` for both `type` and `code` so clients can stop retrying the same turn. Combo attempts retain the upstream error so routing can try a backup before any output is visible. The bridge and the shared guard omit the upstream tool name from the refusal. Synthetic watchdog/EOF origin follows the [Chat error contract](../data-planes/error-detail.md#client-error-bodies-chat). `buildResponseJSON` records a buffered delivery on the attempt unless the
 caller passes `recordBufferedDelivery: false`, which the direct client encoders do because they
 count their own frames. `src/protocols/encoders/adapter-events.ts` ports the bridge's item state
 machine for those encoders, so a change to item boundaries, tool naming or terminal handling in
