@@ -42,7 +42,7 @@ test.each([0, -1])("Command Code disabled header budget %s keeps pending headers
     return new Promise<Response>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   }) as typeof fetch;
   const adapter = createCommandCodeAdapter({ baseUrl: "http://127.0.0.1:8000", apiKey: "fixture" });
-  const pending = adapter.fetchResponse!({ url: "http://127.0.0.1:8000/alpha/generate", method: "POST", headers: {}, body: "{}" },
+  const pending = adapter.fetchResponse!({ url: "http://127.0.0.1:8000/v1/generate", method: "POST", headers: {}, body: "{}" },
     { timeoutMs, abortSignal: parent.signal, executor }).catch(error => error);
   try {
     const signal = await entered.promise;
@@ -64,7 +64,7 @@ test.each([undefined, 17_011])("Command Code public header budget %s rejects pen
     return new Promise<Response>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   }) as typeof fetch;
   const adapter = createCommandCodeAdapter({ baseUrl: "https://gateway.example", apiKey: "fixture" });
-  const request = { url: "https://gateway.example/alpha/generate", method: "POST", headers: {}, body: "{}" };
+  const request = { url: "https://gateway.example/v1/generate", method: "POST", headers: {}, body: "{}" };
   const pending = adapter.fetchResponse!(request, { timeoutMs, abortSignal: parent.signal, executor }).catch(error => error);
   try {
     await entered.promise;

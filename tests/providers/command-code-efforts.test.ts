@@ -90,7 +90,7 @@ test("the first rejected send for a measured row retries without its effort", as
   const response = await sendingAdapter.fetchResponse(built);
   expect(response.status).toBe(200);
   expect(sends).toHaveLength(2);
-  expect(sends.every(send => send.url.endsWith("/alpha/generate"))).toBe(true);
+  expect(sends.every(send => send.url.endsWith("/v1/generate"))).toBe(true);
   expect(JSON.parse(sends[1]!.body).params).not.toHaveProperty("reasoning_effort");
   expect(commandCodeReasoningEfforts("moonshotai/Kimi-K3")).toEqual(["low", "medium", "high", "xhigh"]);
 });
