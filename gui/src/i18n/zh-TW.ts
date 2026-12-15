@@ -293,6 +293,8 @@ export const zhTW: Record<TKey, string> = {
   "models.autoSpeed.cold": "歷史資料不足",
   "models.autoSpeed.noQuota": "目前管道沒有可用的訂閱額度資料",
   "models.autoSpeed.noTier": "目前管道不允許加速",
+  "models.autoSpeed.nativeStandard": "原生 Chat 和 Messages 請求選擇 Auto 時會使用標準速度",
+  "models.autoSpeed.notSent": "送往上游的請求未包含所選的加速等級",
   "models.autoSpeed.stale": "額度資料缺失或已過期",
   "models.autoSpeed.title": "自動選擇速度",
   "models.autoSpeed.desc": "為支援調速的模型加入 Auto。依訂閱用量選擇預計可用到額度重設的最快速度。資料不足或使用按量計費 API 時採用標準速度。",

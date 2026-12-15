@@ -54,6 +54,8 @@ function speedReason(code: string, t: TFn) {
     case "insufficient_history": return t("models.autoSpeed.cold");
     case "no_subscription_quota": return t("models.autoSpeed.noQuota");
     case "no_permitted_tier": return t("models.autoSpeed.noTier");
+    case "native_wire_standard": return t("models.autoSpeed.nativeStandard");
+    case "accelerated_tier_not_serialized": return t("models.autoSpeed.notSent");
     case "missing_window": case "stale_window": case "window_without_reset":
     case "unknown_account": case "no_current_window": case "account_unusable": return t("models.autoSpeed.stale");
     default: return code;

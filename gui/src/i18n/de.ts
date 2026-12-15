@@ -296,6 +296,8 @@ export const de: Record<TKey, string> = {
   "models.autoSpeed.cold": "Zu wenig Verlaufsdaten",
   "models.autoSpeed.noQuota": "Kein Abokontingent für diese Route",
   "models.autoSpeed.noTier": "Keine Beschleunigung erlaubt",
+  "models.autoSpeed.nativeStandard": "Bei nativen Chat- und Messages-Anfragen verwendet Auto die Standardgeschwindigkeit",
+  "models.autoSpeed.notSent": "Die Anfrage an den Anbieter enthielt die gewählte Geschwindigkeit nicht",
   "models.autoSpeed.stale": "Kontingentdaten fehlen oder sind veraltet",
   "models.autoSpeed.title": "Automatische Geschwindigkeit",
   "models.autoSpeed.desc": "Ergänzt Auto bei Modellen mit Geschwindigkeitswahl. Der Abo-Verbrauch bestimmt die höchste bis zum Zurücksetzen tragbare Geschwindigkeit. Ohne ausreichende Daten und bei nutzungsabhängiger Abrechnung gilt Standard.",

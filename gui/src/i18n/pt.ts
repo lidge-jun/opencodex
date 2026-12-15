@@ -403,6 +403,8 @@ export const pt: Record<TKey, string> = {
   "models.autoSpeed.cold": "Histórico insuficiente",
   "models.autoSpeed.noQuota": "Sem cota de assinatura nesta rota",
   "models.autoSpeed.noTier": "Aceleração não permitida",
+  "models.autoSpeed.nativeStandard": "O modo Auto usa a velocidade padrão nas rotas nativas de Chat e Messages",
+  "models.autoSpeed.notSent": "A solicitação enviada ao provedor não incluía a velocidade selecionada",
   "models.autoSpeed.stale": "Dados de cota indisponíveis ou desatualizados",
   "models.autoSpeed.title": "Velocidade automática",
   "models.autoSpeed.desc": "Adiciona Auto aos modelos com ajuste de velocidade. Pelo histórico da assinatura, escolhe a maior velocidade sustentável até a renovação da cota. Usa a velocidade padrão em APIs cobradas por uso ou se faltarem dados.",

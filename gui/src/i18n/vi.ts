@@ -4648,6 +4648,8 @@ export const vi: Record<TKey, string> = {
   "models.autoSpeed.cold": "Chưa đủ dữ liệu lịch sử",
   "models.autoSpeed.noQuota": "Tuyến này không có hạn mức thuê bao",
   "models.autoSpeed.noTier": "Không được phép tăng tốc",
+  "models.autoSpeed.nativeStandard": "Auto dùng tốc độ tiêu chuẩn cho các yêu cầu Chat và Messages gốc",
+  "models.autoSpeed.notSent": "Yêu cầu gửi đến nhà cung cấp không chứa tốc độ đã chọn",
   "models.autoSpeed.stale": "Dữ liệu hạn mức thiếu hoặc đã cũ",
   "models.autoSpeed.title": "Tự động chọn tốc độ",
   "models.autoSpeed.desc": "Thêm Auto cho các mô hình có thể chỉnh tốc độ. Dựa vào mức dùng gói, Auto chọn tốc độ cao nhất có thể duy trì đến khi đặt lại hạn mức. Khi thiếu dữ liệu hoặc dùng API tính phí theo mức sử dụng, tốc độ sẽ là tiêu chuẩn.",

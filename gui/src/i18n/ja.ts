@@ -295,6 +295,8 @@ export const ja: Record<TKey, string> = {
   "models.autoSpeed.cold": "履歴が不足しています",
   "models.autoSpeed.noQuota": "この経路ではサブスクリプション枠を参照できません",
   "models.autoSpeed.noTier": "高速化は許可されていません",
+  "models.autoSpeed.nativeStandard": "Chat と Messages のネイティブリクエストでは、Auto は標準速度を使います",
+  "models.autoSpeed.notSent": "送信先へのリクエストに選択した速度が含まれていませんでした",
   "models.autoSpeed.stale": "使用枠のデータがないか古くなっています",
   "models.autoSpeed.title": "速度の自動選択",
   "models.autoSpeed.desc": "速度を選べるモデルに Auto を追加します。契約の利用履歴から、リセットまで使える最速の設定を選びます。履歴不足時や従量課金 API では標準速度を使います。",

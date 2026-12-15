@@ -295,6 +295,8 @@ export const ko: Record<TKey, string> = {
   "models.autoSpeed.cold": "기록 부족",
   "models.autoSpeed.noQuota": "이 경로에 구독 할당량 없음",
   "models.autoSpeed.noTier": "가속이 허용되지 않음",
+  "models.autoSpeed.nativeStandard": "네이티브 Chat 및 Messages 요청에서 Auto는 표준 속도를 사용합니다",
+  "models.autoSpeed.notSent": "공급자에게 보낸 요청에 선택한 속도가 포함되지 않았습니다",
   "models.autoSpeed.stale": "할당량 데이터가 없거나 오래됨",
   "models.autoSpeed.title": "자동 속도 선택",
   "models.autoSpeed.desc": "속도를 선택할 수 있는 모델에 Auto를 추가합니다. 구독 사용 기록을 바탕으로 한도 초기화까지 유지할 수 있는 가장 빠른 속도를 선택합니다. 기록이 부족하거나 종량제 API를 쓰면 기본 속도를 사용합니다.",

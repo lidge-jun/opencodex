@@ -295,6 +295,8 @@ export const fr: Record<TKey, string> = {
   "models.autoSpeed.cold": "Historique insuffisant",
   "models.autoSpeed.noQuota": "Aucun quota d’abonnement pour cette route",
   "models.autoSpeed.noTier": "Accélération non autorisée",
+  "models.autoSpeed.nativeStandard": "Auto utilise la vitesse standard pour les requêtes natives Chat et Messages",
+  "models.autoSpeed.notSent": "La requête envoyée au fournisseur ne précisait pas la vitesse sélectionnée",
   "models.autoSpeed.stale": "Quota indisponible ou obsolète",
   "models.autoSpeed.title": "Vitesse automatique",
   "models.autoSpeed.desc": "Ajoute Auto aux modèles à vitesse réglable. Selon l’historique de l’abonnement, Auto choisit la vitesse maximale tenable jusqu’à la réinitialisation. Sans données suffisantes ou avec une API facturée à l’usage, la vitesse reste standard.",

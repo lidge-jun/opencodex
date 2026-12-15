@@ -295,6 +295,8 @@ export const ru: Record<TKey, string> = {
   "models.autoSpeed.cold": "Недостаточно истории",
   "models.autoSpeed.noQuota": "Нет квоты подписки для этого маршрута",
   "models.autoSpeed.noTier": "Ускорение запрещено",
+  "models.autoSpeed.nativeStandard": "Для нативных запросов Chat и Messages в режиме Auto используется стандартная скорость",
+  "models.autoSpeed.notSent": "В запросе к провайдеру не была указана выбранная скорость",
   "models.autoSpeed.stale": "Данные квоты отсутствуют или устарели",
   "models.autoSpeed.title": "Автовыбор скорости",
   "models.autoSpeed.desc": "Добавляет Auto к моделям с выбором скорости. По расходу подписки выбирается максимальная скорость до сброса квоты. Если данных мало или API оплачивается по факту использования, применяется стандартная скорость.",

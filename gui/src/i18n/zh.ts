@@ -295,6 +295,8 @@ export const zh: Record<TKey, string> = {
   "models.autoSpeed.cold": "历史数据不足",
   "models.autoSpeed.noQuota": "当前渠道没有可用的订阅额度数据",
   "models.autoSpeed.noTier": "当前渠道不允许加速",
+  "models.autoSpeed.nativeStandard": "原生 Chat 和 Messages 请求选择 Auto 时使用标准速度",
+  "models.autoSpeed.notSent": "发往上游的请求未包含选中的加速档位",
   "models.autoSpeed.stale": "额度数据缺失或已过期",
   "models.autoSpeed.title": "自动选择速度",
   "models.autoSpeed.desc": "给支持调速的模型增加 Auto 档。根据订阅用量，选择预计能用到额度重置的最快档位。历史不足或使用按量付费 API 时走标准档。",

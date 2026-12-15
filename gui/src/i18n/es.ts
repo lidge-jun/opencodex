@@ -293,6 +293,8 @@ export const es = {
   "models.autoSpeed.cold": "Historial insuficiente",
   "models.autoSpeed.noQuota": "Esta ruta no tiene cuota de suscripción",
   "models.autoSpeed.noTier": "Aceleración no permitida",
+  "models.autoSpeed.nativeStandard": "Auto usa la velocidad estándar en las rutas nativas de Chat y Messages",
+  "models.autoSpeed.notSent": "La solicitud enviada al proveedor no incluía la velocidad seleccionada",
   "models.autoSpeed.stale": "Cuota no disponible o desactualizada",
   "models.autoSpeed.title": "Velocidad automática",
   "models.autoSpeed.desc": "Añade Auto a los modelos con velocidad ajustable. Según el uso de la suscripción, Auto elige la mayor velocidad sostenible hasta el reinicio. Si faltan datos o la API se cobra por uso, emplea la velocidad estándar.",

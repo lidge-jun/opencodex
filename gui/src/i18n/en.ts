@@ -297,6 +297,8 @@ export const en = {
   "models.autoSpeed.cold": "Insufficient history",
   "models.autoSpeed.noQuota": "No subscription quota for this route",
   "models.autoSpeed.noTier": "No permitted acceleration",
+  "models.autoSpeed.nativeStandard": "Auto uses Standard on native Chat and Messages routes",
+  "models.autoSpeed.notSent": "The upstream request did not include the selected speed",
   "models.autoSpeed.stale": "Quota data unavailable or stale",
   "models.autoSpeed.title": "Auto speed",
   "models.autoSpeed.desc": "Adds Auto to models with speed choices. Auto uses subscription history to pick the fastest speed expected to last until reset. With missing data or metered APIs, it uses Standard.",

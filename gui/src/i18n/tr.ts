@@ -296,6 +296,8 @@ export const tr: Record<TKey, string> = {
   "models.autoSpeed.cold": "Geçmiş yetersiz",
   "models.autoSpeed.noQuota": "Bu rota için abonelik kotası yok",
   "models.autoSpeed.noTier": "Hızlandırmaya izin verilmiyor",
+  "models.autoSpeed.nativeStandard": "Auto, yerel Chat ve Messages isteklerinde standart hızı kullanır",
+  "models.autoSpeed.notSent": "Sağlayıcıya gönderilen istekte seçilen hız belirtilmedi",
   "models.autoSpeed.stale": "Kota verileri yok veya eski",
   "models.autoSpeed.title": "Otomatik hız",
   "models.autoSpeed.desc": "Hız seçilebilen modellere Auto ekler. Abonelik kullanımına göre kota sıfırlanana dek sürdürülebilecek en yüksek hızı seçer. Veri yetersizse veya API kullanıma göre ücretlendiriliyorsa standart hız kullanılır.",
