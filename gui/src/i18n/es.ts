@@ -297,7 +297,7 @@ export const es = {
   "models.autoSpeed.notSent": "La solicitud enviada al proveedor no incluía la velocidad seleccionada",
   "models.autoSpeed.stale": "Cuota no disponible o desactualizada",
   "models.autoSpeed.title": "Velocidad automática",
-  "models.autoSpeed.desc": "Añade Auto a los modelos con velocidad ajustable. Según el uso de la suscripción, Auto elige la mayor velocidad sostenible hasta el reinicio. Si faltan datos o la API se cobra por uso, emplea la velocidad estándar.",
+  "models.autoSpeed.desc": "Añade Auto a los modelos con velocidad ajustable. Según el historial de la suscripción, Auto elige la mayor velocidad que estima sostenible hasta que se renueve la cuota. Si faltan datos o la API se cobra por uso, emplea la velocidad estándar.",
   "models.autoSpeed.default": "Usar Auto por defecto",
   "models.autoSpeed.reserve": "Cuota de reserva",
   "models.autoSpeed.saved": "Guardado. La velocidad elegida en el cliente tiene prioridad.",

@@ -200,12 +200,15 @@ y un Combo con ese mismo destino pueden compartir datos. El consumo de un modelo
 para determinar el de otro en Fast.
 
 Para GPT-6.3 Astra, Auto usa el consumo observado en Fast cuando está disponible. En los intervalos
-con velocidad estándar de ese modelo, estima que Fast consumiría el doble. Por ejemplo, supongamos que
-en todos los intervalos de la previsión solo se usó GPT-6.3 Astra a velocidad estándar. Si la cuenta
-ya ha usado el 60 % y al ritmo estándar consumiría otros 16 puntos porcentuales, la previsión con
-Fast es del 92 %, dentro del objetivo inicial del 95 %. El uso de otros modelos puede cambiar esta
-estimación. La lectura de la cuenta ya refleja el coste de cada modelo. Auto nunca divide esa
-lectura por un multiplicador del modelo.
+etiquetados como GPT-6.3 Astra a velocidad estándar, estima que Fast consumiría el doble.
+La lectura de la cuenta ya refleja el coste de cada modelo. Auto nunca divide esa lectura por un
+multiplicador del modelo.
+
+Supongamos que Auto ha etiquetado **todos los intervalos** de la previsión como GPT-6.3 Astra
+a velocidad estándar. Si la cuenta ya ha usado el 60 % y al ritmo estándar consumiría otros
+16 puntos porcentuales, la previsión con Fast es del 92 % (60 + 2 × 16), dentro del objetivo
+predeterminado del 95 %. El uso de otros modelos o un intervalo sin etiqueta, como el primero
+tras un reinicio, pueden cambiar la estimación.
 
 El archivo local conserva las muestras recientes y los identificadores de los modelos en forma de hash
 hasta un máximo de 8 MiB. Cuentan los envíos con esa cuenta en modelos

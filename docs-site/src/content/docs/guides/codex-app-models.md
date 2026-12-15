@@ -346,12 +346,14 @@ and estimates speed from intervals when the proxy sent only the selected model. 
 the model sent upstream, so a direct request and a Combo targeting that model can share
 evidence. A Fast interval on one model cannot establish the Fast rate of another.
 
-For GPT-6.3 Astra, Auto uses measured Fast consumption where available. For an interval
-labelled Standard, it estimates Fast would use twice as much quota. Suppose every interval
-in the forecast used only GPT-6.3 Astra at Standard. If the account has used 60% and would
-use another 16 percentage points at Standard, the Fast forecast is 92%, within the default
-95% target. Traffic on other models can change this estimate. The account reading already
-reflects model costs. Auto never divides that reading by a model multiplier.
+For GPT-6.3 Astra, Auto uses measured Fast consumption where available. For intervals
+labelled as GPT-6.3 Astra at Standard, it estimates Fast would use twice as much quota.
+The account reading already reflects model costs. Auto never divides it by a model multiplier.
+
+Suppose Auto has labelled **every interval** in the forecast as GPT-6.3 Astra at Standard.
+If the account has used 60% and would use another 16 percentage points at Standard, the
+Fast forecast is 92% (60 + 2 × 16), within the default 95% target. Usage on other models
+or an interval with no label, such as the first one after a restart, can change the estimate.
 
 Auto projects usage from the time of the latest reading through reset. Speed history includes
 manual requests and native compaction sent with that account on models that share its quota.
