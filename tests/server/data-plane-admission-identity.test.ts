@@ -21,7 +21,8 @@ import { acpResumeConnectionForFrame, buildResponsesWsData } from "../../src/ser
 import type { WsData } from "../../src/server/ws-bridge";
 import { clearKeptSessionsForTests, keepSessionForTests, takeKeptSession } from "../../src/adapters/agy-acp/adapter";
 import { parsed as acpParsed } from "../fixtures/agy-acp/harness";
-import { acpResumeOwner } from "../../src/server/responses/replay-owner";
+import { acpResumeOwner, httpAcpResumeOwner } from "../../src/server/responses/replay-owner";
+import { notifyLiveConfigObservers } from "../../src/lib/state-store-registrations";
 import { createWebsocketHandler } from "../../src/server/index/websocket-handler";
 import { mintConnectionReplayScope, releaseConnectionReplayScope } from "../../src/responses/state/connection-scope";
 import type { OcxConfig } from "../../src/types";
@@ -47,7 +48,7 @@ function keptAcpSession(owner: NonNullable<ReturnType<typeof acpResumeOwner>>, c
     { role: "assistant", content: [{ type: "toolCall", id: callId, name: "read_fixture", arguments: {} }] },
     { role: "toolResult", toolName: "read_fixture", toolCallId: callId, content: "fixture result", isError: false },
   ];
-  keepSessionForTests(owner, callId, "fixture-session", workspace, followUp.modelId);
+  keepSessionForTests(owner, callId, "fixture-session", workspace, followUp.modelId, followUp.context.messages.slice(0, 1));
   return { workspace, followUp, removed: removed.promise, removals: () => removals };
 }
 
@@ -164,6 +165,28 @@ test("ACP continuation authority requires a verified principal and the same thre
   expect(retained?.signal.aborted).toBe(true);
   expect(acpResumeOwner(a, "fixture-thread", first, config)).toBeUndefined();
   expect(buildResponsesWsData(new Headers(), admission).acpResumeConnection).toBeUndefined();
+});
+
+test("revoking an API key retires its keyed HTTP ACP sessions without another request and keeps other keys", () => {
+  const admission = { kind: "loopback", source: "loopback" } as const;
+  const config = remoteConfig();
+  const principal = (index: number) => resolveContextPrincipal(request({ "x-api-key": config.apiKeys![index]!.key }), config, admission);
+  const revoked = httpAcpResumeOwner(principal(0), "fixture-thread", config)!;
+  const kept = httpAcpResumeOwner(principal(1), "fixture-thread", config)!;
+  expect(httpAcpResumeOwner(principal(0), "fixture-thread", config)?.signal).toBe(revoked.signal);
+  notifyLiveConfigObservers({ ...config, apiKeys: config.apiKeys!.slice(1) });
+  expect(revoked.signal.aborted).toBe(true);
+  expect(kept.signal.aborted).toBe(false);
+});
+
+test("explicit HTTP continuation selectors stay on the fresh ACP session path", () => {
+  const admission = { kind: "loopback", source: "loopback" } as const;
+  const config = remoteConfig();
+  const principal = resolveContextPrincipal(request({ "x-api-key": config.apiKeys![0]!.key }), config, admission);
+  expect(httpAcpResumeOwner(principal, "fixture-thread", config, { model: "antigravity-acp/gemini-3.8-flash", input: [] })).toBeDefined();
+  expect(httpAcpResumeOwner(principal, "fixture-thread", config, { previous_response_id: "resp_1" })).toBeUndefined();
+  expect(httpAcpResumeOwner(principal, "fixture-thread", config, { conversation: "conv_1" })).toBeUndefined();
+  expect(httpAcpResumeOwner(principal, "fixture-thread", config, { stream_id: undefined })).toBeUndefined();
 });
 
 test("keyless ACP uses the live server-issued loopback connection without granting a principal", () => {
