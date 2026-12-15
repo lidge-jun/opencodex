@@ -11,14 +11,27 @@ add `persistent` to arbitrary models; for older or unknown versions, a nonempty 
 `persistent` makes a downloaded catalog using it incompatible, while an absent bundle or one
 listing no efforts keeps client compatibility `unverified`.
 
+On macOS, both full and fast discovery add a probe for the native executable at
+`Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` only when a saved non-app
+CLI with `origin: "discovered"` probes below 0.177.0. Fresh homes keep their normal discovery paths.
+Only a conventional app location that passes the existing identity and execution checks and
+reports 0.177.0 or later can supersede it. The selected CLI supplies both version and bundle.
+An explicit override, a pin, or a deferred probe cannot trigger this handover. Refreshing the
+same pinned command preserves its origin. See `tests/codex-integration/codex-runtime-macos-desktop.test.ts`.
+
 Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the
-selected runtime supports it and the saved `persistent_turn_budget` and remaining reasoning levels
-match the shipped row with only `persistent` removed. The repair leaves the default effort and
-other metadata intact, and leaves routed, alias, budgetless, and customized rows unchanged.
+selected runtime supports it and the saved Persistent instructions and budget are structurally valid
+and the remaining reasoning levels match the shipped row as a set. Account-bound native clones
+receive the same repair. The default effort and other metadata stay intact, and routed, alias,
+budgetless, and customized ladders are not repaired.
 `tests/codex-integration/gpt63-configured-fallback-promotion.test.ts` and
 `tests/codex-integration/codex-convergence-account-selectors.test.ts` cover recovery after a
 runtime upgrade or lagging 0.177.1 bundle, repeated projection, and exclusion of routed and
 customized rows.
+
+Routed rows advertise Persistent only when the provider's per-model ladder explicitly opts in
+and the matching native pin supplies valid Persistent metadata. Only the two Persistent message
+fields are copied, and the runtime compatibility clamp removes the level on older clients.
 
 `persistEffortClamp` in `src/codex/runtime.ts` compares the existing diagnostic's runtime path and
 version and the order-independent sets of removed efforts and affected models before writing.
@@ -31,9 +44,11 @@ The catalog caller emits the clamp notice only for a changed persisted observati
 Injected command-candidate fixtures do not persist diagnostics and keep per-call notifications.
 The sync clamp notice does not suggest doctor: supported-effort projection is not a broken
 installation. Runtime-selection failure and status diagnostics keep their existing behavior.
+On Windows, `src/codex/windows-store-codex.ts` resolves the current user's registered Microsoft Store `OpenAI.Codex` package (`OpenAI.Codex_2p2nqsd0c76g0`, Store publisher, `Status: Ok`, non-development, reparse-free ancestry) and exposes its bundled `app\resources\codex.exe` as an `installed` candidate in `src/codex/runtime.ts` during version-probed sync and async discovery. When an unpinned discovered runtime expires (such as after a Store package update) or when multiple Windows `installed` candidates are probed, a strictly newer verified version is preferred while `CODEX_CLI_PATH` overrides and valid operator pins keep their precedence; deferred exec-free resolution (`probeVersion: false`) performs no Store package subprocess lookup (`tests/codex-integration/codex-runtime-windows-store.test.ts`).
 
 `tests/codex-integration/codex-clamp-notice.test.ts` checks unchanged persistence, changed identity
 fields, order-independent sets, callbacks, repeat notices, and clearing/recurrence with fake CLI
 responses and disposable homes. It does not run the native CLI or verify live client rendering.
 
 > Decision record: [ADR-7004](decisions/ADR-7004-effort-clamp-observation.md)
+> Decision record: [ADR-6973](decisions/ADR-6973-macos-persistent-runtime.md)

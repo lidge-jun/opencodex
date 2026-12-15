@@ -51,7 +51,7 @@ import { isReserveCatalogProjection, type ReserveCatalogProjection } from "./res
 import { deriveEntry, finishUpstreamNativeEntry, isExactComboCatalogEntry } from "./derive-entry";
 import { PICKER_ORDER_PRIORITY_BASE, SPAWN_PRIORITY_FIELD } from "./subagent-roster";
 import { applyConfiguredUltraFast, clearComboServiceTiers, configuredUltraFastSlugs } from "./configured-tiers";
-import { applyNativeUltraFastTier } from "./native-ultrafast";
+import { applyNativeUltraFastTier, nativeUltraFastTierEnabled } from "./native-ultrafast";
 import { applyNativePriority, retainedNativeSourcePriorities, type NativePrioritySource } from "./native-priority";
 import type { RoutedCatalogDefaults } from "../../config/schema/routed-catalog-defaults";
 
@@ -264,10 +264,9 @@ export function buildCatalogEntriesFromObservedState({
     for (const [nativeIndex, native] of accountNativeEntries.entries()) {
       const nativeSlug = String(native.slug);
       if (disabledNativeAccountSlugs.has(nativeSlug)) continue;
-      const e = JSON.parse(JSON.stringify(native)) as RawEntry;
       const catalogSlug = `${selector}/${nativeSlug}`;
       if (nativeSlug === NATIVE_RESERVE_MODEL && disabledNativeAccountSlugs.has(catalogSlug)) continue;
-      e.slug = catalogSlug;
+      const e = cloneForSelector(native, catalogSlug);
       e.display_name = accountBoundNativeDisplayName(selector, native);
       // Codex ignores this OpenCodex extension; preserve the native comp_hash unchanged.
       e.opencodex_catalog_kind = CODEX_ACCOUNT_BOUND_CATALOG_KIND;
@@ -414,6 +413,19 @@ export function isOcxAuthoredRoutedEntry(entry: RawEntry): boolean {
   return slug.includes("/") && hasOcxRoutedAuthorship(entry);
 }
 
+/** Fresh selectors and aligned selectors must both retain the source policy under their own slug. */
+function cloneForSelector(source: RawEntry, slug: string): RawEntry {
+  const entry = JSON.parse(JSON.stringify(source)) as RawEntry;
+  entry.slug = slug;
+  const reduction = entry.opencodex_native_compaction;
+  if (reduction && typeof reduction === "object" && "slug" in reduction && reduction.slug === source.slug) {
+    reduction.slug = slug;
+  } else {
+    delete entry.opencodex_native_compaction;
+  }
+  return entry;
+}
+
 function recoverableNativeSlug(entry: RawEntry): string | null {
   const slug = typeof entry.slug === "string" ? entry.slug : "";
   return SUPPORTED_NATIVE_OPENAI_SLUGS.has(slug)
@@ -505,6 +517,7 @@ export function applyFullModelPickerOrder(entries: RawEntry[], order: readonly s
 export interface ObservedCatalogMergeInput {
   /** Preserve operator-supplied Ultra Fast only from the exact persisted routed row. */
   readonly ultraFastTier?: boolean;
+  readonly observedUltraFastModelsBySelector?: ReadonlyMap<string, readonly string[]>;
   /** Current captured wire declarations; disk rows and templates never populate this set. */
   readonly configuredUltraFastSlugs?: ReadonlySet<string>;
   /** Current config-only verdict for persisted rows (not authority from the old disk tier). */
@@ -557,6 +570,7 @@ export interface ObservedCatalogMergeInput {
  */
 export function mergeCatalogEntriesFromObservedState({
   ultraFastTier = false,
+  observedUltraFastModelsBySelector = new Map(),
   configuredUltraFastSlugs = new Set(),
   retainedFlexPolicyBySlug = new Map(),
   catalogModels,
@@ -774,9 +788,8 @@ export function mergeCatalogEntriesFromObservedState({
     if (isReserveCatalogProjection(entry)) return entry;
     const nativeSlug = trustedAccountBoundNativeCatalogSlug(entry);
     const source = nativeSlug === undefined ? undefined : nativeSourceBySlug.get(nativeSlug);
-    if (!source) return entry;
-    const aligned = JSON.parse(JSON.stringify(source)) as RawEntry;
-    aligned.slug = entry.slug;
+    if (!source || typeof entry.slug !== "string") return entry;
+    const aligned = cloneForSelector(source, entry.slug);
     aligned.display_name = entry.display_name;
     aligned.priority = entry.priority;
     aligned.visibility = "list";
@@ -1000,7 +1013,7 @@ export function mergeCatalogEntriesFromObservedState({
     // Native Astra/Sol rows (bare and account-bound) gain or lose the documented Ultrafast
     // choice with the switch; aliases, combos and reserve projections keep their own tiers.
     if (!reserveProjection && !exactCombo && m.owned_by !== COMBO_NAMESPACE && !isNativeAliasCatalogEntry(e)) {
-      applyNativeUltraFastTier(e, ultraFastTier);
+      applyNativeUltraFastTier(e, nativeUltraFastTierEnabled(e, ultraFastTier, observedUltraFastModelsBySelector));
     }
     if (wsEnabled) e.supports_websockets = true;
     else {

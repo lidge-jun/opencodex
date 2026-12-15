@@ -504,6 +504,8 @@ El encabezado de admisión dedicado nunca se reenvía. También se eliminan los 
 { "input_tokens": 123 }
 ```
 
+En las rutas de OpenAI Responses, la estimación local cuenta el texto visible del razonamiento, pero no las firmas opacas ni los bloques de razonamiento oculto. La misma regla se aplica al recuento provisional de tokens de entrada en `message_start`. Si el flujo termina con un error antes de `message_delta`, es posible que el cliente solo reciba esa estimación y no el recuento del proveedor.
+
 Un ID de escritorio en forma de fecha no resuelto también puede ser un modelo nativo genuino que falta en el descubrimiento. Messages y count-tokens devuelven HTTP 503 con el error `desktop_model_mapping_unavailable` fijo cuando la evidencia disponible no puede resolver ese ID; esto no establece que el modelo no es válido. Los alias de hash heredados desconocidos todavía devuelven HTTP 400. Ninguno de los casos quita la fecha o vuelve a otra ruta. Los ID conocidos, las asignaciones registradas y las coincidencias exactas `modelMap` mantienen su comportamiento existente, incluidos los ID nativos reales reconocidos. Actualizar el descubrimiento del modelo o volver a aplicar el perfil del concentrador conectado antes de volver a intentarlo; reintentar solo no garantiza la resolución.
 
 ## `GET /v1/models`

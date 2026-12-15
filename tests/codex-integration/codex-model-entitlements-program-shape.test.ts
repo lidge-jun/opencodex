@@ -191,7 +191,7 @@ describe("Codex roster access program metadata", () => {
       });
       const row: RawEntry = { slug: DISCOVERED_ASTRA };
       applyNativeAccessPrograms([row], snapshot, new Map());
-      expect(row.available_access_programs).toEqual({ cyber: ["standard"] });
+      expect(row.available_access_programs).toEqual(DISCOVERED_PROGRAMS);
       const qualified: RawEntry = {
         slug: "secondary/" + DISCOVERED_ASTRA,
         opencodex_catalog_kind: CODEX_ACCOUNT_BOUND_CATALOG_KIND,
@@ -199,6 +199,19 @@ describe("Codex roster access program metadata", () => {
       };
       applyNativeAccessPrograms([qualified], snapshot, new Map());
       expect(qualified).not.toHaveProperty("available_access_programs");
+      for (const value of ["available", "enrollment_required", "unavailable_for_model", "default", "invalid", 42, ["available"]]) {
+        setDiscoveredNativeOpenAiModels([{
+          slug: DISCOVERED_ASTRA, available_access_programs: {
+            cyber: ["standard"], daybreak_availability: value, note: true,
+          },
+        }]);
+        const candidate: RawEntry = { slug: DISCOVERED_ASTRA };
+        applyNativeAccessPrograms([candidate], snapshot, new Map());
+        expect(candidate.available_access_programs).toEqual(
+          typeof value === "string" && value !== "invalid"
+            ? { cyber: ["standard"], daybreak_availability: value } : { cyber: ["standard"] },
+        );
+      }
       setDiscoveredNativeOpenAiModels([{
         slug: DISCOVERED_ASTRA, display_name: "GPT-6.3-Astra",
         available_access_programs: { cyber: "standard", note: ["ok"] },

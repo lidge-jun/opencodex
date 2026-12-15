@@ -712,6 +712,11 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 Inspeccione los créditos de reinicio Codex para una cuenta. Consumir un crédito es destructivo y requiere `--consume` y `--yes`.
 
+Para vincular el consumo a la cuenta inspeccionada, ejecuta `ocx account reset-credits main --confirm-account --json`.
+Guarda el valor de `accountReceipt` y pásalo con `--consume --yes --account-receipt <receipt>`.
+También puedes usar el ID de una cuenta del grupo o elegir un crédito concreto. Si cambia la cuenta o el miembro,
+el servidor rechaza el consumo. La inspección falla si el servidor no puede proporcionar el comprobante.
+
 Para gastar un crédito concreto, pasa su ID de la salida de inspección con
 `--consume --yes --credit-id <credit-id> --operation-id <uuid>`. Sin `--credit-id`, el servidor elige qué
 crédito gastar. `--credit-id` solo es válido con un consumo confirmado; un valor vacío o mal formado se
