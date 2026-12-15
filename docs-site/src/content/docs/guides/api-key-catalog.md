@@ -308,7 +308,7 @@ picker, or run `ocx provider add modapi`, and give it the key directly or as the
 `${MODAPI_API_KEY}`. The preset sends every client through Chat Completions at `https://modapi.ai/v1`.
 Live discovery reads the key-gated `GET /v1/models`, which answers 401 without a valid key, so it also
 validates the key. Discovery keeps the rows whose `supported_endpoint_types` include `openai` and leaves
-out image, video, speech, embedding and rerank models. `gpt-6.2-sol` is the default. The preset
+out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default. The preset
 declares no context windows, input modalities or reasoning levels; set them in the provider editor
 if you need them. See the [ModAPI docs](https://modapi.ai/docs/) and [pricing](https://modapi.ai/pricing).
 

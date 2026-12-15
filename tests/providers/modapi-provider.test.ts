@@ -45,12 +45,12 @@ describe("ModAPI provider", () => {
     const preset = deriveProviderPresets().find(row => row.id === "modapi");
     expect(preset).toMatchObject({ auth: "key", dashboardUrl: "https://modapi.ai/keys" });
     expect(preset?.sponsor).toBeUndefined();
-    expect(KEY_LOGIN_PROVIDERS.modapi?.defaultModel).toBe("gpt-6.2-sol");
+    expect(KEY_LOGIN_PROVIDERS.modapi?.defaultModel).toBe("claude-sonnet-5-5");
   });
 
   test("seeds the chat models with live discovery on", () => {
     const seeded = config().providers.modapi!;
-    expect(seeded).toMatchObject({ adapter: "openai-chat", baseUrl, defaultModel: "gpt-6.2-sol", liveModels: true });
+    expect(seeded).toMatchObject({ adapter: "openai-chat", baseUrl, defaultModel: "claude-sonnet-5-5", liveModels: true });
     expect(entry().models).toEqual([...MODELS]);
   });
 

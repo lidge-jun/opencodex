@@ -1608,12 +1608,13 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     dashboardUrl: "https://modapi.ai/keys",
     liveModels: true,
     preserveCustomDestination: true,
-    defaultModel: "gpt-6.2-sol",
+    defaultModel: "claude-sonnet-5-5",
     models: [
       "gpt-6.2-sol", "gpt-6.2-astra", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5",
       "gemini-4-hydrogen", "deepseek-v4.1-flash", "glm-5.3", "kimi-k3", "grok-4.7",
     ],
     modelDiscovery: {
+      path: "models",
       filter: {
         allOf: [{ path: ["supported_endpoint_types"], containsAny: ["openai"] }],
         noneOf: [
@@ -1622,7 +1623,7 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
         ],
       },
     },
-    note: "Pay-as-you-go API gateway with one key for OpenAI, Anthropic, Google, DeepSeek, GLM, Kimi, Grok and other chat models, billed at a discount on each model's official rate. Create an API key at modapi.ai/keys. Live discovery lists the chat models your key can call; image, video, speech, embedding and rerank models are left out. gpt-6.2-sol is the default. Chat Completions only.",
+    note: "Pay-as-you-go API gateway with one key for OpenAI, Anthropic, Google, DeepSeek, GLM, Kimi, Grok and other chat models, billed at a discount on each model's official rate. Create an API key at modapi.ai/keys. Live discovery lists the chat models your key can call; image, video, speech, embedding and rerank models are left out. claude-sonnet-5-5 is the default. Chat Completions only.",
   },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
