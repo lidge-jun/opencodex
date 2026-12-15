@@ -53,21 +53,26 @@ Some adapters share another adapter's routed-tool semantics while retaining inde
 The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMeta.beforePhysicalSend` fence after awaited tool-bridge setup and before spending its dispatch permit or spawning. Cancellation and stale selections produce no child process; cleanup still returns permits and removes temporary tool files.
 
 - `cursor` stays direct because its `runTurn` transport and gated native-file fallback are distinct.
-- ACP session creation and resume carry `disabledTools` for native `schedule` (also `run_workflow` on CLI 1.4.2–1.4.5); metadata coexists with appended system instructions. Live discovery uses the same creation frame. The bounded leading envelope gate maps a whole-turn upstream INVALID_ARGUMENT to a fixed 400 without exposing child text. Opt-in provider debug reports prompt replay clipping as byte and block counts, image count and latest-user preservation flags, and reports fixed failure codes without prompt or child content.
+- ACP session creation and resume carry `disabledTools` for native `schedule` (also `run_workflow` on CLI 1.4.2–1.4.5); when client tools are staged via the `opencodex` MCP server, `disabledTools` also disables built-in local file, command, and subagent tools (`read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, `run_workflow`, `define_subagent`, `invoke_subagent`, `manage_subagents`, `send_message`, `ask_question`, `update_steps`, `swarm`, `list_resources`, `read_resource`) while keeping `search_web` enabled. Metadata coexists with appended system instructions, and live discovery uses the plain creation frame. The bounded leading envelope gate maps a whole-turn upstream INVALID_ARGUMENT to a fixed 400 without exposing child text. Opt-in provider debug reports prompt replay clipping as byte and block counts, image count and latest-user preservation flags, and reports fixed failure codes without prompt or child content.
 - `agy-acp` is direct and `runTurn`-only: it starts the official Antigravity CLI (`agy acp --sandbox`) as a local
   child and drives Agent Client Protocol sessions with CLI 1.5.3 or later (`src/adapters/agy-acp/`; #8480, plan 080 of the
   Google protocol parity unit in lidge-jun/opencodex#8771). When `initialize` advertises `sessionCapabilities.resume`,
   completed `end_turn` and captured client-tool turns keep their ACP session ID and private workspace in a bounded in-memory
-  map (30 min TTL, capped at 64 entries) and keep the initialized child alive for up to 2 minutes (capped at 8 live processes).
+  map (30 min TTL, capped at 64 entries) and keep the initialized child alive for up to 15 minutes (capped at 8 live processes).
   Proxy shutdown reaps retained children and removes their workspaces after successful reaping.
   Retention requires a local Responses WebSocket pinned to its handshake thread. A keyed socket must
   retain its verified admission principal. A keyless loopback socket uses its server-issued connection
   scope for ACP continuation only. Revoking either proof retires the affected generation.
-  A reconnect, HTTP request, unowned turn, or explicit continuation selector starts a fresh session.
+  An HTTP Chat or Responses request retains only when it carries a current API key principal; its scope is that
+  principal plus its `thread-id` header, and revoking the key retires it through a live-config observer that aborts
+  every principal's lifetime once the key is no longer current. A keyless HTTP request, a reconnect, an
+  unowned turn, or an explicit continuation selector starts a fresh session.
   Closing the socket or switching its conversation retires that generation's retained children and workspaces.
   A frame whose metadata names another thread, or forks away from the handshake thread, also retires the generation and
   starts fresh; frames of the handshake thread itself, including a forked thread's own follow-ups, keep it.
-  Within that scope, tool continuations match a proxy-minted random call ID; end-turn continuations match the model,
+  Within that scope, tool continuations match a proxy-minted random call ID and the canonical history before that call,
+  including each tool result's call ID and error flag (a compacted, pruned, edited or reassociated prefix retires the kept
+  session and starts fresh); end-turn continuations match the model,
   system text and canonical visible history. A claim consumes the entry synchronously, so only one concurrent request claims it.
   A follow-up turn reuses the session only when it continues the same conversation with the same model, selected Antigravity
   account, and system text: it sends `session/prompt` directly on the live child when the effective client tool catalog
@@ -116,8 +121,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   confirmed against the current complete selector, including after a reply that reuses an opaque model ID.
   Explicit disallowed or contradictory model-family evidence in the model ID or label invalidates the selection. The adapter checks the model and thinking level again after processing all complete frames in the current stdout batch and before spending the dispatch permit.
   Selection rejects duplicate setting IDs, oversized snapshots and nested groups. The adapter ignores updates
-  until it has a session ID and accepts updates only for that session. Permission requests are answered `cancelled`.
-  Caller-advertised tools use the capture-only CodeBuddy MCP helper. Each leg captures the first matching call and any
+  until it has a session ID and accepts updates only for that session. Permission requests are answered `cancelled`; if a refused non-client permission request causes the prompt to end with `end_turn` and neither assistant text nor a captured client tool call, the adapter fails closed with `agy_acp_cancelled` instead of completing empty.
+  Caller-advertised tools use the capture-only CodeBuddy MCP helper, sorted canonically by tool name so reordered caller catalogs keep the staged catalog, system instruction, and live-child key byte-identical across turns. Each leg captures the first matching call and any
   sibling calls from the same model step received before the prompt reply (or, on the cancel path, before the 3-second
   cancel wait expires), emitting them in order once the cancelled prompt replies (or after child cleanup on the cold path);
   calls that agy reports as failed or cancelled before OpenCodex cancels the prompt are not emitted, and if the first call
@@ -184,10 +189,12 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   A completed Windows version probe can supply its version when the exited leader prevents taskkill from confirming
   cleanup. A POSIX probe requires group cleanup confirmation before supplying a version.
   `mapAcpUsage` and `mapAcpUsageUpdate` in `src/adapters/agy-acp/acp.ts` map ACP prompt usage (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) and mid-turn `usage_update` snapshots (`used`/`usage`) onto `OcxUsage`, folding Antigravity CLI's exclusive `inputTokens` with `cachedReadTokens` and `cachedWriteTokens` into the canonical inclusive `OcxUsage.inputTokens` contract so tool-use turns keep mid-turn context counts, final prompt replies supersede provisional updates, and downstream cache-hit, cost, and Responses accounting stay aligned.
-  Headless browser-unavailable authentication failures map to the fixed login-required response; child error text is discarded. A bounded stderr line scanner detects known harness failures without exposing child output, fails the turn and retires the child; an idle failure forces a cold resume. Prompt errors, timeouts and caller cancellation do not retain the affected child. Caller cancellation waits up to 1.5 seconds for prompt settlement before forced process-tree cleanup. Tracked child process trees also have a synchronous best-effort force-kill fallback (`src/adapters/agy-acp/shutdown.ts`): it is the `agy-acp-sessions` async cleanup's incomplete handler and a process-exit handler, never ahead of that cleanup. A tracked id is forgotten when its leader exits or its reap is confirmed, so the fallback never signals a group or PID number the system could have recycled.
+  Headless browser-unavailable authentication failures map to the fixed login-required response; child error text is discarded. `src/adapters/agy-acp/recovery.ts` classifies mid-turn RPC errors (and error/fatal stderr lines via `src/adapters/agy-acp/stderr.ts`) without exposing child text: transient gRPC/HTTP2/transport drops fail retryably without retaining the wedged child; RPC quota exhaustion maps to fixed HTTP 429 `agy_acp_quota_exhausted` carrying only a strictly validated RFC 3339 reset timestamp when present; corrupted thinking/thought signatures retire the poisoned session ID in a bounded FIFO registry so subsequent turns open `session/new` instead of looping on `session/resume`. `src/adapters/agy-acp/idle-resume.ts` tracks cleanly idle-reclaimed live sessions (`LIVE_TTL_MS` or `MAX_LIVE` eviction) in a bounded in-memory registry so a cold `session/resume` suppresses `agy`'s false `"stopped due to server restart"` notice and prepends a neutral one-shot clarification on that resumed turn only without masking crashes or forced stops. A bounded stderr line scanner detects known harness failures without exposing child output, fails the turn and retires the child; an idle failure forces a cold resume. Prompt errors, timeouts and caller cancellation do not retain the affected child. Caller cancellation waits up to 1.5 seconds for prompt settlement before forced process-tree cleanup. Tracked child process trees also have a synchronous best-effort force-kill fallback (`src/adapters/agy-acp/shutdown.ts`): it is the `agy-acp-sessions` async cleanup's incomplete handler and a process-exit handler, never ahead of that cleanup. A tracked id is forgotten when its leader exits or its reap is confirmed, so the fallback never signals a group or PID number the system could have recycled.
   The terminal event is published after cleanup settles. Coverage:
   `tests/adapters/agy-acp-adapter.test.ts`, `tests/adapters/agy-acp-protocol.test.ts`,
-  `tests/adapters/agy-acp-policy.test.ts`, `tests/config/agy-acp-config.test.ts`,
+  `tests/adapters/agy-acp-policy.test.ts`, `tests/adapters/agy-acp-builtin-permission.test.ts`,
+  `tests/adapters/agy-acp-recovery.test.ts`, `tests/adapters/agy-acp-idle-resume.test.ts`,
+  `tests/config/agy-acp-config.test.ts`,
   `tests/server/server-agy-acp.test.ts` covers all three HTTP surfaces and frame-local automatic compaction.
 - `devin` is direct for a related reason. It streams Cognition's
   `ApiServerService/GetChatMessage` over Connect-RPC from `runTurn` with hand-written protobuf

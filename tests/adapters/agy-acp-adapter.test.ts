@@ -1261,6 +1261,7 @@ describe("host tools and multimodal replay", () => {
     expect(first.sent.find(frame => frame.id === 101)?.result).toEqual({ outcome: { outcome: "cancelled" } });
     const start = first.events.find(event => event.type === "tool_call_start");
     expect(start?.name).toBe(tool.name);
+    expect(start?.id).toMatch(/^call_[A-Za-z0-9]{32}$/);
     expect(first.events.find(event => event.type === "tool_call_delta")).toMatchObject({
       arguments: JSON.stringify({ rows: [{ text: "café", ready: false }, null] }),
     });
@@ -1318,6 +1319,7 @@ describe("host tools and multimodal replay", () => {
       api.request(201, "session/request_permission", { sessionId: "s1", toolCall: { ...call, name: "shell" } });
       api.request(202, "session/request_permission", { sessionId: "another-session", toolCall: call });
       api.notify({ sessionUpdate: "tool_call", ...call, status: "failed" });
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
       api.reply(frame.id, { stopReason: "end_turn" });
       return true;
     }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });

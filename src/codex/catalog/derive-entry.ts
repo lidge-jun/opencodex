@@ -131,6 +131,7 @@ export function deriveEntry(
   if (template || codexForwardNativeCapabilityAlias) {
     const e = JSON.parse(JSON.stringify(codexForwardNativeCapabilityAlias ?? template)) as RawEntry;
     delete e.opencodex_native_display_name;
+    delete e.opencodex_native_compaction;
     // A cached template may carry display-order history; each new row owns its natural rank.
     delete e[SPAWN_PRIORITY_FIELD];
     delete e[OCX_NATIVE_SOURCE_PRIORITY_FIELD];

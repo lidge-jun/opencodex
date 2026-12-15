@@ -250,6 +250,98 @@ test("an active live-self reservation cannot be recovered as abandoned", () => {
   if (first.ok) expect(release(first.handle)).toBe(true);
 });
 
+// Model a Windows directory snapshot, without depending on filesystem or scanner timing.
+function temporaryListing(path: string, view: number, extra: string[] = []) {
+  const original = fs.readdirSync;
+  const target = fs as unknown as { readdirSync: (directory: string) => string[] };
+  let reads = 0;
+  const mock = spyOn(target, "readdirSync").mockImplementation(directory => {
+    const names = original(directory);
+    if (directory === path + ".claims" && ++reads === view) {
+      return [...names, process.pid + "-FEDCBA0123456789.CLAIM.tmp", ...extra];
+    }
+    return names;
+  });
+  restores.push(() => mock.mockRestore());
+}
+
+for (const phase of [1, 2]) {
+  test("a transient Windows claim temp on scan " + phase + " is rechecked under the original reservation", () => {
+    const { path } = setup();
+    temporaryListing(path, phase);
+    const sleep = spyOn(Bun, "sleepSync").mockImplementation(() => {});
+    restores.push(() => sleep.mockRestore());
+    const acquired = tryAcquire(path, deps);
+    expect(acquired.ok).toBe(true);
+    expect(sleep.mock.calls).toEqual([[25]]);
+    if (acquired.ok) expect(release(acquired.handle)).toBe(true);
+  });
+}
+
+test("a persistent Windows claim temp is unsafe and preserved", () => {
+  const { path } = setup();
+  const temp = join(path + ".claims", process.pid + "-FEDCBA0123456789.CLAIM.tmp");
+  fs.mkdirSync(path + ".claims");
+  fs.writeFileSync(temp, "kept");
+  const sleep = spyOn(Bun, "sleepSync").mockImplementation(() => {});
+  restores.push(() => sleep.mockRestore());
+  expect(tryAcquire(path, deps)).toEqual({ ok: false, error: "unsafe", detail: temp });
+  expect(sleep.mock.calls).toEqual([[25]]);
+  expect(fs.readFileSync(temp, "utf8")).toBe("kept");
+  expect(fs.existsSync(path)).toBe(false);
+});
+
+test("a Windows claim temp never defers an unrelated unknown name", () => {
+  const { path } = setup();
+  temporaryListing(path, 1, ["unrelated"]);
+  const sleep = spyOn(Bun, "sleepSync").mockImplementation(() => {});
+  restores.push(() => sleep.mockRestore());
+  expect(tryAcquire(path, deps)).toMatchObject({ ok: false, error: "unsafe" });
+  expect(sleep).not.toHaveBeenCalled();
+});
+
+test("a Windows claim temp rescan checks new peers before proceeding", () => {
+  const { path, peer } = setup();
+  temporaryListing(path, 2);
+  const sleep = spyOn(Bun, "sleepSync").mockImplementation(() => {
+    fs.writeFileSync(peer, JSON.stringify({ pid: 999999999, host, ticket: 0 }));
+  });
+  restores.push(() => sleep.mockRestore());
+  expect(tryAcquire(path, { ...deps, isProcessAlive: () => true })).toEqual({ ok: false, error: "locked" });
+  expect(fs.existsSync(path)).toBe(false);
+  expect(fs.existsSync(peer)).toBe(true);
+});
+
+test("a Windows claim temp rescan refuses changed local evidence", () => {
+  const { path } = setup();
+  temporaryListing(path, 2);
+  let own = "";
+  const sleep = spyOn(Bun, "sleepSync").mockImplementation(() => {
+    const dir = path + ".claims";
+    own = join(dir, fs.readdirSync(dir)[0]!);
+    fs.writeFileSync(own, "changed");
+  });
+  restores.push(() => sleep.mockRestore());
+  expect(tryAcquire(path, deps)).toEqual({ ok: false, error: "locked" });
+  expect(fs.readFileSync(own, "utf8")).toBe("changed");
+  expect(fs.existsSync(path)).toBe(false);
+});
+
+test("a Windows claim temp rescan refuses a changed claims directory", () => {
+  const { path } = setup();
+  temporaryListing(path, 2);
+  const dir = path + ".claims";
+  const sleep = spyOn(Bun, "sleepSync").mockImplementation(() => {
+    fs.renameSync(dir, dir + ".saved");
+    fs.mkdirSync(dir);
+    fs.writeFileSync(join(dir, "replacement"), "kept");
+  });
+  restores.push(() => sleep.mockRestore());
+  expect(tryAcquire(path, deps)).toEqual({ ok: false, error: "locked" });
+  expect(fs.existsSync(path)).toBe(false);
+  expect(fs.readFileSync(join(dir, "replacement"), "utf8")).toBe("kept");
+});
+
 test("a peer released between directory scan and evidence capture is not unsafe", () => {
   const { path, peer } = setup(); fs.mkdirSync(path + ".claims");
   fs.writeFileSync(peer, JSON.stringify({ pid: 999999999, host, ticket: 1 }));

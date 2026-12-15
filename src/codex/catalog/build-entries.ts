@@ -264,10 +264,9 @@ export function buildCatalogEntriesFromObservedState({
     for (const [nativeIndex, native] of accountNativeEntries.entries()) {
       const nativeSlug = String(native.slug);
       if (disabledNativeAccountSlugs.has(nativeSlug)) continue;
-      const e = JSON.parse(JSON.stringify(native)) as RawEntry;
       const catalogSlug = `${selector}/${nativeSlug}`;
       if (nativeSlug === NATIVE_RESERVE_MODEL && disabledNativeAccountSlugs.has(catalogSlug)) continue;
-      e.slug = catalogSlug;
+      const e = cloneForSelector(native, catalogSlug);
       e.display_name = accountBoundNativeDisplayName(selector, native);
       // Codex ignores this OpenCodex extension; preserve the native comp_hash unchanged.
       e.opencodex_catalog_kind = CODEX_ACCOUNT_BOUND_CATALOG_KIND;
@@ -412,6 +411,19 @@ export function isOcxAuthoredRoutedEntry(entry: RawEntry): boolean {
   if (isNativeAliasCatalogEntry(entry)) return true;
   const slug = typeof entry.slug === "string" ? entry.slug : "";
   return slug.includes("/") && hasOcxRoutedAuthorship(entry);
+}
+
+/** Fresh selectors and aligned selectors must both retain the source policy under their own slug. */
+function cloneForSelector(source: RawEntry, slug: string): RawEntry {
+  const entry = JSON.parse(JSON.stringify(source)) as RawEntry;
+  entry.slug = slug;
+  const reduction = entry.opencodex_native_compaction;
+  if (reduction && typeof reduction === "object" && "slug" in reduction && reduction.slug === source.slug) {
+    reduction.slug = slug;
+  } else {
+    delete entry.opencodex_native_compaction;
+  }
+  return entry;
 }
 
 function recoverableNativeSlug(entry: RawEntry): string | null {
@@ -774,9 +786,8 @@ export function mergeCatalogEntriesFromObservedState({
     if (isReserveCatalogProjection(entry)) return entry;
     const nativeSlug = trustedAccountBoundNativeCatalogSlug(entry);
     const source = nativeSlug === undefined ? undefined : nativeSourceBySlug.get(nativeSlug);
-    if (!source) return entry;
-    const aligned = JSON.parse(JSON.stringify(source)) as RawEntry;
-    aligned.slug = entry.slug;
+    if (!source || typeof entry.slug !== "string") return entry;
+    const aligned = cloneForSelector(source, entry.slug);
     aligned.display_name = entry.display_name;
     aligned.priority = entry.priority;
     aligned.visibility = "list";
