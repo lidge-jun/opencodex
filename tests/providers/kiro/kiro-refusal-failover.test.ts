@@ -10,7 +10,7 @@ import { clearGenericFailoverHealth, eligibleFailoverAccounts, refusalAwareIniti
   from "../../../src/oauth/generic-account-failover";
 import { clearAccountQuotaCache } from "../../../src/providers/quota";
 import { cancelPendingAccountQuotaPersist, readPersistedKiroVerdicts } from "../../../src/providers/account-quota-disk";
-import { hydrateKiroAccountState, persistKiroAccountState } from "../../../src/providers/kiro-account-state-disk";
+import { hydrateKiroAccountState, persistKiroAccountState } from "../../../src/providers/kiro-account-state";
 import { kiroAccountEvidence, noteKiroMonthlyRefusal, noteKiroServedSuccess } from "../../../src/providers/kiro-usage";
 import type { OcxConfig } from "../../../src/types";
 import { removeTreeWithRetry } from "../../helpers/remove-tree";
