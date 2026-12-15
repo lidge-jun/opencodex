@@ -40,6 +40,7 @@ import {
   XaiToolSchemaCompatibilityError,
 } from "../xai-tool-schema";
 import {
+  captureServiceTier,
   createAdapterTierMetadata,
   emittedFastWire,
 } from "../../providers/fastwire";
@@ -526,11 +527,6 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         const hint = routingHeaders.get(CODEX_ROUTING_HINT_HEADER);
         if (hint !== null) headers[CODEX_ROUTING_HINT_HEADER] = hint;
       }
-      const tierLog = createAdapterTierMetadata(
-        parsed.options?.tierObservation,
-        parsed.options?.tierDecision,
-        ...emittedFastWire(parsed, finalBody),
-      );
       // The Responses adapter is passthrough: it forwards `parsed._rawBody` rather than
       // rebuilding the body from `parsed.modelId`, and the router writes the routed id into
       // that raw body. So a provider whose upstream rejects bracketed ids has to be honoured
@@ -569,6 +565,11 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         && wireBody.instructions !== undefined) {
         throw new ContinuationReplayRequiredError();
       }
+      const tierLog = createAdapterTierMetadata(
+        parsed.options?.tierObservation,
+        parsed.options?.tierDecision,
+        ...emittedFastWire(parsed, wireBody),
+      );
       if (tierLog?.outcome.wireKind === "service-tier" && tierLog.outcome.wireValue === "flex"
         && isPlainObject(wireBody) && wireBody.service_tier === "flex" && typeof wireBody.model === "string"
         && isOfficialFlexModel(wireBody.model) && (provider.authMode ?? "key") === "key"
@@ -593,6 +594,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         method: "POST",
         headers,
         body,
+        outboundServiceTier: captureServiceTier(body, wireBody),
         hostedToolSubstitutions,
         ...(isPlainObject(wireBody) && typeof wireBody.model === "string" ? { outboundModelId: wireBody.model } : {}),
         ...(outboundPreviousResponseId ? { outboundPreviousResponseId } : {}),

@@ -352,9 +352,6 @@ export function createAdapterTierMetadata(
   const loggedWireValue = wireValue === null ? null : sanitizeLogMetadataString(wireValue);
   const outcome: AttemptTierOutcome = {
     wireKind,
-    ...(context.jevQuotaPacing ? { jevQuotaPacing: wireValue === null && context.jevQuotaPacing.sentTier !== "standard"
-      ? { ...context.jevQuotaPacing, sentTier: "standard", reason: "accelerated_tier_not_serialized" }
-      : context.jevQuotaPacing } : {}),
     ...(context.responseTierAuthoritative !== undefined
       ? { responseTierAuthoritative: context.responseTierAuthoritative }
       : {}),
@@ -470,6 +467,13 @@ export function emittedFastWire(
   }
   const tier = typeof record?.service_tier === "string" ? record.service_tier : null;
   return [tier === null ? null : "service-tier", tier];
+}
+
+/** Bind a scalar to the serialized text. A later rebuild replaces both, an unproven edit returns null. */
+export function captureServiceTier(text: string, body: unknown): (sent: BodyInit | null | undefined) => string | undefined | null {
+  const value = isPlainRecord(body) ? body.service_tier : null;
+  const tier = value === undefined || typeof value === "string" ? value : null;
+  return sent => sent === text ? tier : null;
 }
 
 /** Pure tier state machine. B1 normalizes canonical Fast on classified inherit routes. */

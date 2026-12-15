@@ -338,19 +338,23 @@ target. A change in demand or use by other clients can still exhaust a window.
 The reserve accepts whole percentages from 0 to 99. For example, after enabling Auto,
 `ocx config set autoSpeed.quotaReservePercent 10` sets a 90% usage target. Invalid settings
 in `ocx config set` or `ocx config import` leave the saved configuration unchanged.
+If a window is already full, Auto uses Standard even with a 0% reserve.
 
 The proxy shares local quota history across models using the same Codex subscription account.
 It projects usage from the time of the latest reading through reset. Speed history reflects
 requests sent upstream, including manual requests and native compaction. Local refusals do
 not count. Refreshing the same account's credentials preserves its history. If usage drops
-before reset, Auto starts a new history for that window. The file keeps recent samples within 8 MiB.
+before reset or two readings at the same time disagree, Auto starts a new history for that window.
+The file keeps recent samples within 8 MiB.
 A new history needs three readings in the current period spanning at least 30 minutes for a
 five-hour window or six hours for a weekly or monthly window. Stale or incomplete evidence,
 API-key routes and providers without comparable subscription windows use Standard under Auto.
 Ultrafast also needs an enabled tier and a current grant for the serving credential.
 If the request's policy excludes that account from Ultrafast, Auto uses Fast when allowed
 and sustainable, or Standard otherwise. It checks the policy again when retrying.
-Request details show the selected speed, the tier sent and the reason. When a forecast is available,
+If an Ultrafast grant expires while the request waits in the queue, the proxy refuses that send.
+The Combo target remains available for the next request.
+For sent requests, the details show the selected speed, the tier sent and the reason. When a forecast is available,
 they also show the current percentage and projected use at reset for each permitted speed. A projection
 above 100% means demand would exhaust the window before reset. The upstream tier echo is separate.
 Turning Auto speed off removes the added choices on the next catalog refresh.

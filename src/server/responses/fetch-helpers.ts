@@ -63,6 +63,8 @@ const EGRESS_DECIDED = Symbol.for("opencodex.provider-egress.decided");
 const UPSTREAM_REWRITTEN = Symbol.for("opencodex.plugins.upstream-rewritten");
 // Survives queued credential rebuilds and executor replacement without importing budget owners.
 const PHYSICAL_DISPATCH = Symbol.for("opencodex.physical-dispatch");
+// Independent of the pre-send receipt: a locally failed WS create does not count as a wire send.
+const HTTP_WIRE_SEND = Symbol("http-wire-send");
 // Final destination and headers after plugin rewrites and queued rebuilds, for observers that
 // must attribute a response to the credential that actually reached the wire.
 const PHYSICAL_SEND_OBSERVER = Symbol.for("opencodex.physical-send-observer");
@@ -293,6 +295,7 @@ export function sendWithConnectionPolicy(
   if (signal?.aborted) return Promise.reject(signal.reason);
   (init as Record<symbol, ((body: BodyInit | null | undefined) => void) | undefined> | undefined)?.[PHYSICAL_DISPATCH]?.(body);
   (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_OBSERVER]?.(target, headers);
+  (init as { [HTTP_WIRE_SEND]?: (body: BodyInit | null | undefined) => void } | undefined)?.[HTTP_WIRE_SEND]?.(body);
   return physicalFetch(input, sendInit);
 }
 
@@ -322,6 +325,9 @@ export function codexWsAdmittedCaller(
 ): string | undefined {
   return codexWsCallerKey(replayPrincipal ? replayPrincipal.clientPrincipalId : contextPrincipal());
 }
+
+/** HTTP supplies the JSON before compression. The socket already has the parsed frame tier. */
+export type WireSend = { body: BodyInit | null | undefined } | { serviceTier: unknown };
 
 export interface ProviderFetchOptions {
   /**
@@ -361,6 +367,8 @@ export interface ProviderFetchOptions {
   beforeDispatch?: PhysicalHeaderGuard;
   /** One-shot receipt after final local HTTP admission, immediately before executor entry. */
   onPhysicalDispatch?: (body?: BodyInit | null) => void;
+  /** Observation only. HTTP executor entry or an accepted WS create, including successors and recovery. */
+  onWireSend?: (event: WireSend) => void;
   /** Repeatable admission for native successor creates, after pacing and auth checks. */
   onContinuationDispatch?: (frame: { body: Record<string, unknown>; text: string; explicitReasoningOverride?: boolean }) => void;
   /**
@@ -434,6 +442,23 @@ export function providerFetch(
   ) as typeof globalThis.fetch);
   inheritPassiveKeyProof(dispatch, transport);
   inheritTlsContextProof(dispatch, transport);
+  // A post-admission observer cannot refuse a send or authorize replay, even on a socket.
+  const observe = options.onWireSend && ((event: WireSend) => {
+    try { options.onWireSend!(event); } catch { /* best-effort observation */ }
+  });
+  // Nested HTTP executors carry the same receipt. Slimming only changes input, so preserve
+  // the serializer's proof for that exact replacement. Other body rewrites must prove their own tier.
+  const httpObservation = (original: RequestInit | undefined, slimmed = original) => {
+    // The fallback may already carry a binding for the input slimmed before WS conversion.
+    if (!observe || (original === slimmed && original && HTTP_WIRE_SEND in original)) return {};
+    const before = original?.body, after = slimmed?.body;
+    let sent = false;
+    return { [HTTP_WIRE_SEND]: (body: BodyInit | null | undefined) => {
+      if (sent) return;
+      sent = true;
+      observe({ body: before !== after && body === after ? before : body });
+    } };
+  };
   const httpFetch = Object.assign(
     async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit,
       reacquirePacing?: (provider: OcxProviderConfig, modelId?: string) => Promise<void>,
@@ -456,6 +481,7 @@ export function providerFetch(
       // mutator, and the copy it receives is deliberately not threaded onward. `Connection`
       // is decided inside `dispatch`, which runs after this, so the fresh-connection policy
       // wins regardless of what any caller or hook put in the header.
+      const original = init;
       init = slimOutboundCodexHistory(input, init);
       options.beforeDispatch?.(new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)));
       // No proxy option is attached here: a `dispatchOverride` may rebuild this request against
@@ -464,6 +490,7 @@ export function providerFetch(
       const adapterReceipt = (init as Record<symbol, (() => void) | undefined> | undefined)?.[EXECUTOR_PHYSICAL_SEND_RECEIPT];
       let notified = false;
       const dispatchInit = { ...withUpstreamHttpVersion(input, init, provider), timeout: 0,
+        ...httpObservation(original, init),
         ...(options.beforeDispatch?.finalCredentials && physicalSendGuardInit((target, finalHeaders) => {
           (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_GUARD]?.(target, finalHeaders);
           options.beforeDispatch!.finalCredentials!(finalHeaders);
@@ -533,8 +560,12 @@ export function providerFetch(
         httpFetch(url, { ...fallbackInit, [WS_FALLBACK_RECEIPT]: notifyOnce } as RequestInit, reacquirePacing, null)) as typeof globalThis.fetch;
       // History slimming runs on the final URL and init of every WS send, including an init a
       // dispatchOverride rebuilt, so an override never re-expands the outbound history.
-      const finalWsInit = (url: Parameters<typeof globalThis.fetch>[0], wsInit: RequestInit): RequestInit =>
-        codexWsIncrementalUploadEnabled() ? (slimOutboundCodexHistory(url, wsInit) ?? wsInit) : wsInit;
+      const finalWsInit = (url: Parameters<typeof globalThis.fetch>[0], wsInit: RequestInit): RequestInit => {
+        if (!codexWsIncrementalUploadEnabled()) return wsInit;
+        const slimmed = slimOutboundCodexHistory(url, wsInit);
+        if (!slimmed || slimmed === wsInit) return wsInit;
+        return { ...slimmed, ...httpObservation(wsInit, slimmed) };
+      };
       const wsSend = codexWsExecutor((url: Parameters<typeof globalThis.fetch>[0], wsInit?: RequestInit) => codexWsUpstreamFetch(String(url),
         { ...finalWsInit(url, wsInit ?? init), [TURN_STATE_BINDING_INIT]: turnStateBinding(providerName, sendHeaders(wsInit ?? init)) } as RequestInit,
         fallback, runtime, options.onCodexWsQuota, options.beforeDispatch, options.nativeControl,
@@ -545,16 +576,16 @@ export function providerFetch(
           // is claimed first, then the replay guard records the full frame that left (#8453).
           recoveryDispatch = body => { dispatch(); options.onRecoveryPhysicalDispatch?.(body); };
           try { await send(); } finally { recoveryDispatch = undefined; }
-        }, estimatedInputTokens) : false, options.providerName),
+        }, estimatedInputTokens) : false, options.providerName, observe && (serviceTier => observe({ serviceTier }))),
         { provider, http: markEgressTransparentExecutor(fallback) });
       // A WS frame is a physical send like any other, so it runs the same override: that is where a
       // key-auth send is committed to its attempt row and the send budget is rebound to the
       // credential that left. Without it a key-auth WS turn logged `sendCount: 0`.
       // A reselected provider can bypass wsSend and enter the HTTP physical boundary directly.
       // Share the same one-shot notification with that boundary and the WS/HTTP fallback.
-      return options.dispatchOverride
-        ? options.dispatchOverride(input, { ...init, [PHYSICAL_DISPATCH]: notifyOnce } as RequestInit, wsSend, reacquirePacing)
-        : wsSend(input, init);
+      if (!options.dispatchOverride) return wsSend(input, init);
+      const dispatchInit = { ...init, ...httpObservation(init), [PHYSICAL_DISPATCH]: notifyOnce };
+      return options.dispatchOverride(input, dispatchInit, wsSend, reacquirePacing);
     }
     return httpFetch(input, init, reacquirePacing);
   };
@@ -626,8 +657,8 @@ export function providerFetch(
   inheritTlsContextProof(paceAware as unknown as typeof globalThis.fetch, transport);
   inheritTlsContextProof(paceAware.unpacedFetch, transport);
   if (customExecutor === undefined && transport === base && !options.dispatchOverride) bindProviderSocketRoute(paceAware, providerName, provider);
-  const { onPhysicalDispatch, dispatchOverride, beforeDispatch, accountAutoPause, ...supportOptions } = options;
-  if (onPhysicalDispatch || dispatchOverride || beforeDispatch || accountAutoPause) {
+  const { onPhysicalDispatch, onWireSend, dispatchOverride, beforeDispatch, accountAutoPause, ...supportOptions } = options;
+  if (onPhysicalDispatch || onWireSend || dispatchOverride || beforeDispatch || accountAutoPause) {
     let support: ProviderFetch | undefined;
     const getSupport = () => support ??= providerFetch(provider, runtime, {
       ...supportOptions,

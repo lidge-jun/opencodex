@@ -164,7 +164,8 @@ export function chooseJevPacedTier(input: {
     forecasts.push(forecast);
   }
   for (const tier of ["ultrafast", "fast"] as const) {
-    if (input.permitted.includes(tier) && forecasts.every(forecast => forecast.projected[tier] <= ceilingPercent)) {
+    if (input.permitted.includes(tier) && forecasts.every(forecast =>
+      forecast.usedPercent < 100 && forecast.projected[tier] <= ceilingPercent)) {
       return { tier, reason: "sustainable", forecasts };
     }
   }

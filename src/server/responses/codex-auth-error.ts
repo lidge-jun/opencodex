@@ -3,11 +3,13 @@ import { markProxyError, markProxyQuotaExhaustion } from "../../lib/client-error
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import { formatErrorResponse } from "../../bridge";
 import { formatClientRetryAfter } from "../../lib/client-retry-after";
+import { markLocalRefusalNonReplayable } from "../../lib/upstream-retry";
 import {
   CodexAccountCooldownError, CodexMainAccountHardLockError, CodexMainAccountCreditsOffError, CodexPoolAccountCreditsOffError, CodexReserveUnavailableError, CodexRecoveryWithheldError,
   codexMainProfileDrainingResponse,
   cooldownErrorResponse,
   CodexAuthContextError,
+  CodexAutoSpeedDispatchError,
   CodexDirectAuthenticationError,
   CodexMainProfileDrainingError,
   CodexMainSubstitutionUnavailableError,
@@ -30,7 +32,10 @@ export interface CodexAuthContextErrorResponseOptions {
 
 export function codexModelAvailabilityErrorResponse(error: CodexModelAvailabilityError): Response {
   if (error.reason === "temporarily_unavailable") {
-    return markProxyError(formatErrorResponse(429, "rate_limit_error", error.message), "model_availability");
+    const refusal = markProxyError(formatErrorResponse(429, "rate_limit_error", error.message), "model_availability");
+    // A grant lost while queued concerns this Auto send only. Do not hop or cool the Combo target.
+    if (error instanceof CodexAutoSpeedDispatchError) markLocalRefusalNonReplayable(refusal);
+    return refusal;
   }
   return markProxyError(formatErrorResponse(400, "invalid_request_error", error.message), "model_availability");
 }

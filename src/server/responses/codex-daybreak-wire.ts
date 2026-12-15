@@ -14,9 +14,10 @@ import type { PhysicalHeaderGuard } from "./fetch-helpers";
 const daybreakReceipts = new WeakMap<AdapterRequest, (actual: Headers, current: CodexAuthContext) => boolean>();
 
 export function codexRequestDispatchGuard(request: AdapterRequest, ...args: Parameters<typeof createCodexAuthDispatchGuard>): PhysicalHeaderGuard | undefined {
-  const regular = createCodexAuthDispatchGuard(...args);
+  const regular: PhysicalHeaderGuard | undefined = createCodexAuthDispatchGuard(...args);
   if (!isCodexDaybreakAlias(args[2])) return regular;
   const finalCredentials = (actual: Headers): void => {
+    regular?.finalCredentials?.(actual);
     if (!daybreakReceipts.get(request)?.(actual, args[0])) {
       throw new CodexDaybreakSelectionError("The current Codex credential and model no longer confirm this prepared Daybreak Blue request.");
     }

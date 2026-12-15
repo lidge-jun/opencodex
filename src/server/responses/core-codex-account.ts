@@ -1,4 +1,4 @@
-import { applyJevQuotaPacing, recordJevPacingDispatch } from "./jev-quota-pacing-apply";
+import { applyJevQuotaPacing, createPacingDispatchObserver } from "./jev-quota-pacing-apply";
 import { codexAccountEgressRoute } from "../../codex/account-egress";
 import { conversationStateAccountId, releaseRequestOwnedMainOnOutcome, isKeyedRequestOwnedMain } from "../../codex/request-owned-affinity";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
@@ -1178,8 +1178,9 @@ export async function retryCodexPoolOnAlternateAccount(
                 } else {
                   noteProviderAttemptSend(logCtx, route.providerName, retryProvider, logCtx.usageLogInputTokens, moveRecovery);
                 }
-                recordJevPacingDispatch(config, { provider: retryProvider, modelId: route.modelId }, retryAuthCtx, body, parsed.options.tierObservation);
               },
+              onWireSend: createPacingDispatchObserver(config, { provider: retryProvider, modelId: route.modelId },
+                { authCtx: retryAuthCtx }, parsed, () => request),
               preOutputRefusalHold: args.preOutputRefusalHold,
               accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: retryAuthCtx }, headers),
               onCodexWsQuota: codexWsQuotaObserver(retryAuthCtx, retryProvider, route.modelId),

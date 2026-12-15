@@ -188,12 +188,14 @@ velocidad permitida más rápida que, según la previsión, respeta la reserva e
 La reserva inicial es del 5 %. Admite enteros de 0 a 99. Con la función activa, el comando
 `ocx config set autoSpeed.quotaReservePercent 10` fija un objetivo de consumo del 90 %.
 Si los ajustes de Auto no son válidos, `ocx config set` y `ocx config import` conservan la configuración guardada.
+Si ya se agotó la cuota de alguna ventana, Auto usa la velocidad estándar incluso con una reserva del 0 %.
 
 El historial local se comparte entre modelos que usan la misma cuenta de suscripción. El archivo
 conserva las muestras recientes hasta un máximo de 8 MiB. Se cuentan las solicitudes enviadas,
 incluidas las manuales y las de compactación nativa. La previsión abarca desde la última lectura
 hasta el reinicio de la cuota. Al renovar las credenciales de la misma cuenta se conserva el historial.
-Si el porcentaje de uso baja antes del reinicio, Auto comienza un historial nuevo para esa ventana.
+Si el porcentaje de uso baja antes del reinicio o dos lecturas del mismo instante difieren,
+Auto comienza un historial nuevo para esa ventana.
 Cada ventana requiere tres lecturas del período actual que abarquen
 al menos 30 minutos para una ventana de cinco horas o seis horas para una semanal o mensual.
 Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto
@@ -201,8 +203,10 @@ utiliza la velocidad estándar. Ultrafast también requiere permiso para la cred
 Si la política de la solicitud excluye a esa cuenta de Ultrafast, Auto usa Fast cuando está
 permitido y la cuota alcanza hasta el reinicio. En los demás casos usa la velocidad estándar.
 Auto vuelve a comprobar la política en cada reintento.
+Si el permiso de Ultrafast caduca mientras la solicitud espera en la cola, el proxy rechaza ese envío.
+El destino del Combo sigue disponible para la siguiente solicitud.
 
-Los detalles de la solicitud muestran la velocidad elegida, la enviada y, cuando está disponible,
+Los detalles de las solicitudes enviadas muestran la velocidad elegida, la enviada y, cuando está disponible,
 la previsión de cada ventana. Si supera el 100 %, se prevé que la cuota se agote antes del reinicio.
 La demanda puede variar y otros clientes también pueden consumir cuota.
 

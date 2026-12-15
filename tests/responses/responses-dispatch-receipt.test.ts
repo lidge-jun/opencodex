@@ -8,22 +8,28 @@ import {
   assertSendAdmission, requireSendAdmission, runWithSendAdmission, withSendAdmissionScope,
 } from "../../src/server/responses/send-admission";
 import { streamingInit } from "../helpers/ws-upstream-fixtures";
+import { bindUpstreamHistorySlimConfig } from "../../src/server/responses/history-slim";
+import { setCodexWsIncrementalUpload } from "../../src/server/responses/codex-ws-incremental";
+import { captureServiceTier } from "../../src/providers/fastwire";
 
 const realWebSocket = globalThis.WebSocket;
 afterEach(() => { globalThis.WebSocket = realWebSocket; });
 
 for (const nested of [false, true]) test(`HTTP receipt follows rebuilt executor and fires once (${nested})`, async () => {
   let receipts = 0, sends = 0;
+  const observations: unknown[] = [];
   const physical = (async (input) => {
     sends++;
     expect(String(input)).toBe("https://fixture.invalid/rebuilt");
     expect(receipts).toBe(1);
+    expect(observations).toEqual([{ body: "rebuilt" }]);
     return new Response("fixture");
   }) as typeof fetch;
   const fetcher = providerFetch(Object.assign({ adapter: "openai-responses", baseUrl: "https://fixture.invalid" }, { fetch: physical }), "1.3.14", {
     onPhysicalDispatch: () => { receipts++; },
+    onWireSend: event => { observations.push(event); },
     dispatchOverride: async (_input, init, execute) => sendWithConnectionPolicy(
-      nested ? execute : physical, "https://fixture.invalid/rebuilt", { ...init }),
+      nested ? execute : physical, "https://fixture.invalid/rebuilt", { ...init, body: "rebuilt" }),
   });
   expect((await fetcher("https://fixture.invalid/original", { method: "POST", body: "{}" })).status).toBe(200);
   expect(sends).toBe(1); expect(receipts).toBe(1);
@@ -132,33 +138,73 @@ const wsProvider = (physical: typeof fetch) => Object.assign({ adapter: "openai-
 
 test("providerFetch WS send failure shares one receipt with HTTP fallback", async () => {
   globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+  const observations: unknown[] = [];
   let receipts = 0, httpSends = 0, receiptAtSend = -1;
   FakeSocket.onSend = () => { receiptAtSend = receipts; expect(receipts).toBe(1); throw new Error("fixture socket send failure"); };
   const fetcher = providerFetch(wsProvider((async () => {
     httpSends++;
     expect(receipts).toBe(1);
     return new Response("fallback");
-  }) as typeof fetch), "1.4.0", { onPhysicalDispatch: () => { receipts++; } });
-  expect(await (await fetcher(wsUrl, streamingInit())).text()).toBe("fallback");
+  }) as typeof fetch), "1.4.0", {
+    onPhysicalDispatch: () => { receipts++; },
+    onWireSend: event => { observations.push(event); },
+  });
+  const init = streamingInit({ service_tier: "priority" });
+  expect(await (await fetcher(wsUrl, init)).text()).toBe("fallback");
+  expect(observations).toEqual([{ body: init.body }]);
   expect(httpSends).toBe(1); expect(receipts).toBe(1); expect(receiptAtSend).toBe(1);
+});
+
+test.each([false, true])("input slimming preserves tier evidence for the HTTP send (WS fallback: %s)", async fallback => {
+  globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+  FakeSocket.onSend = () => { throw new Error("fixture socket send failure"); };
+  setCodexWsIncrementalUpload(true);
+  bindUpstreamHistorySlimConfig({ upstreamHistorySlim: "codex" });
+  try {
+    const request = { service_tier: "priority", input: [
+      { role: "user", content: [{ type: "input_image", image_url: "data:image/png;base64," + "a".repeat(8_000) }] },
+      { role: "user", content: "continue" },
+    ] };
+    const init = streamingInit(request);
+    const tier = captureServiceTier(String(init.body), request);
+    const observed: unknown[] = [];
+    const fetcher = providerFetch(wsProvider((async (_input, sent) => {
+      expect(String(sent?.body)).not.toContain("data:image");
+      expect(JSON.parse(String(sent?.body)).service_tier).toBe("priority");
+      return new Response("sent");
+    }) as typeof fetch), "1.4.4", {
+      httpOnly: !fallback,
+      onWireSend: event => observed.push("body" in event ? tier(event.body) : "unexpected socket send"),
+    });
+    expect(await (await fetcher(wsUrl, init)).text()).toBe("sent");
+    expect(observed).toEqual(["priority"]);
+  } finally {
+    setCodexWsIncrementalUpload(false);
+    bindUpstreamHistorySlimConfig(null);
+  }
 });
 
 test("normal WebSocket frame receives exactly one receipt", async () => {
   globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+  const observations: unknown[] = [];
   let receipts = 0, httpSends = 0;
   FakeSocket.onSend = () => {
     expect(receipts).toBe(1);
+    expect(observations).toEqual([]);
     queueMicrotask(() => FakeSocket.latest.emit("message", { data: JSON.stringify({ type: "response.completed", response: { id: "r1", status: "completed" } }) }));
   };
   const fetcher = providerFetch(wsProvider((async () => { httpSends++; return new Response("unexpected"); }) as typeof fetch), "1.4.0", {
     onPhysicalDispatch: () => { receipts++; },
+    onWireSend: event => { observations.push(event); },
   });
-  expect(await (await fetcher(wsUrl, streamingInit())).text()).toContain("response.completed");
+  expect(await (await fetcher(wsUrl, streamingInit({ service_tier: "priority" }))).text()).toContain("response.completed");
+  expect(observations).toEqual([{ serviceTier: "priority" }]);
   expect(receipts).toBe(1); expect(httpSends).toBe(0);
 });
 
 test("D7: accepted WS receipt remains charged if send and local HTTP admission both fail", async () => {
   globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+  const observations: unknown[] = [];
   let receipts = 0, refunds = 0, httpSends = 0, overrides = 0, socketFailed = false;
   const budget = createRequestExecutionBudget(undefined, undefined, {
     charge: () => true, refund: () => { refunds++; },
@@ -171,6 +217,7 @@ test("D7: accepted WS receipt remains charged if send and local HTTP admission b
     return new Response("unexpected");
   }) as typeof fetch), "1.4.0", {
     onPhysicalDispatch: () => { receipts++; expect(booking.permit.use()).toBe(true); },
+    onWireSend: event => { observations.push(event); },
     // The override wraps the WS send once; its HTTP fallback must not re-run it (one logical send).
     dispatchOverride: async (input, init, execute) => { overrides++; return execute(input, init); },
     beforeDispatch: () => { if (socketFailed) throw new Error("fixture local HTTP refusal"); },
@@ -179,6 +226,7 @@ test("D7: accepted WS receipt remains charged if send and local HTTP admission b
   booking.permit.release();
   expect(overrides).toBe(1); expect(httpSends).toBe(0); expect(receipts).toBe(1);
   expect(refunds).toBe(0); expect(budget.used).toBe(1);
+  expect(observations).toEqual([]);
 });
 
 test("a nested request's check stays in its own slot while the enclosing check still applies to its sends", async () => {

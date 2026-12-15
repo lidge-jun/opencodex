@@ -174,6 +174,7 @@ import {
 } from "../../codex/loopback-target";
 import { slugsEquivalent } from "../../providers/slug-codec";
 import { applyCompactFastTier } from "./compact-fast-tier";
+import { captureServiceTier } from "../../providers/fastwire";
 import { recordJevPacingDispatch } from "./jev-quota-pacing-apply";
 import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
@@ -1096,12 +1097,19 @@ async function handleResponsesCompactInTurn(
         if (isCanonicalOpenAiForwardProvider(sendProvider)) applyCodexRoutingHint(wireHeaders, { ...replayBody as Record<string, unknown>, model: route.modelId });
         return replayBody;
       };
+      let compactTier: ReturnType<typeof captureServiceTier>;
+      const serializeCompactBody = () => {
+        const body = { ...buildCompactSendBody() as typeof compactBody, model: route.modelId };
+        const text = JSON.stringify(body);
+        compactTier = captureServiceTier(text, body);
+        return text;
+      };
       const doFetch = (upstreamRecovery?: UpstreamSendRecovery) => fetchWithHeaderTimeout(
         compactUrl,
         applyUpstreamRecoveryInit({
           method: "POST",
           headers: wireHeaders,
-          body: JSON.stringify({ ...buildCompactSendBody() as typeof compactBody, model: route.modelId }),
+          body: serializeCompactBody(),
         }, upstreamRecovery),
         req.signal,
         // Keyed sends can refresh their destination after pacing. Their physical send below
@@ -1156,14 +1164,16 @@ async function handleResponsesCompactInTurn(
                 passiveKeyPhysicalFetch(distributedKeyPhysicalFetch((sendProvider as { fetch?: typeof fetch }).fetch ?? execute, route.providerName, sendProvider, compactUrl), config, route.providerName, sendProvider), String(input),
                 physicalInit, { providerName: route.providerName, provider: sendProvider })) as typeof fetch;
               return fetchWithHeaderTimeout(compactUrl,
-                { ...init, headers: sendHeaders, body: JSON.stringify({ ...buildCompactSendBody() as typeof compactBody, model: route.modelId }) },
+                { ...init, headers: sendHeaders, body: serializeCompactBody() },
                 init.signal ?? req.signal, connectMs(), false, physicalFetch);
             } : undefined,
-          onPhysicalDispatch: body => {
+          onPhysicalDispatch: () => {
             noteCredentialAttemptSend(logCtx, route, sendProvider, receipt?.recovery ?? upstreamRecovery);
             receipt?.onDispatch?.();
-            recordJevPacingDispatch(config, { provider: sendProvider, modelId: route.modelId }, sendAuthCtx, body);
           },
+          onWireSend: config.autoSpeed?.enabled ? event => recordJevPacingDispatch(config,
+            { provider: sendProvider, modelId: route.modelId }, sendAuthCtx,
+            "serviceTier" in event ? event.serviceTier : compactTier(event.body)) : undefined,
         }),
         // Every credential-bearing forward send gets manual redirects, not only
         // pool sends: direct mode carries the caller's credential too (#914).

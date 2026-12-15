@@ -124,18 +124,28 @@ last such combo leaves the rosters and windows intact while Auto remains enabled
 that opts in can immediately use a fresh reading collected for Auto.
 
 Only Auto collects pacing history. `src/combos/jev-quota-pacing-history.ts` keeps samples per
-account lineage and window. A publication without a usable window cannot evict another account.
+account lineage and window. Only a usable sample can evict another account. A send alone cannot.
 Withdrawing a lineage schedules a save even on an idle proxy. On a config root change the
-outgoing history flushes to its own directory. The 8 MiB limit trims older samples on disk.
-A same-period decrease restarts just that window before thinning. Conflicting percentages at
-the current observation time leave the forecast without enough evidence to accelerate.
+outgoing history flushes to its own directory. If directory hardening delays the write, reactivation
+uses that root's newest pending snapshot with the same roster and lineage checks as a disk load.
+The 8 MiB limit trims older samples on disk. A same-period decrease or conflicting percentages
+at the same timestamp restart just that window before thinning. The new anchor has no measured
+tier. Repeated identical readings do not change the series.
 Each interval includes native compaction and sends up to and including 15 minutes before its
 start. It uses the slowest observed tier. Unknown tiers or lost sends leave it unlabelled.
+Both age and capacity pruning advance the last lost send time, including for late windows.
 Physical sends follow the captured account identity across a token refresh. A Pool send without a
 matching writer leaves a timed unknown marker even if the generation changed while queued. A known
 different Pool lineage or main login is excluded. Quota publication still requires a live credential.
 `src/combos/jev-quota-pacing.ts` projects usage from the observation time through reset using
-loaded evidence alone.
+loaded evidence alone. An already full window precludes acceleration even at zero reserve.
+
+The serializer binds the service tier to its exact HTTP body. A rebuild replaces the binding.
+A body with no matching evidence leaves the interval unlabelled. The HTTP observer runs after
+local admission and before the executor, using the JSON before compression. WebSocket observations
+follow accepted create frames, including native successors and cache-miss recovery. A frame that
+fails locally before any response activity adds no observation. An HTTP fallback supplies its own
+if dispatched. The Auto report records a sent tier only with evidence of that send.
 
 `decisionQuotaSignals: true` is the per-Combo opt-in across TypeSafe, System One and model
 backends. `src/combos/jev-quota-config.ts` merges partial `decisionQuotaTiers` over limited 70 /

@@ -1,4 +1,4 @@
-import { applyJevQuotaPacing, createPacingDispatchObserver, recordJevPacingDispatch } from "./jev-quota-pacing-apply";
+import { applyJevQuotaPacing, createPacingDispatchObserver } from "./jev-quota-pacing-apply";
 import { codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
 import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { clientFacingModelText } from "../../lib/error-destination";
@@ -789,8 +789,8 @@ export async function preparePassthroughExchange(
       parsed,
       currentRequest: () => request,
     });
-    const observeDispatch = createPacingDispatchObserver(config, route, admissionState, parsed);
-    const recordPhysicalSend = (next?: () => void) => observeDispatch(replayGuard.sendHandler(next));
+    const onWireSend = createPacingDispatchObserver(config, route, admissionState, parsed, () => request);
+    const recordPhysicalSend = (next?: () => void) => replayGuard.sendHandler(next);
     const dispatchGuard = () => isCanonicalOpenAiForwardProvider(route.provider)
       ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config,
         route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
@@ -855,6 +855,7 @@ export async function preparePassthroughExchange(
         providerName: route.providerName,
         modelId: route.modelId,
         dispatchOverride: oauthDispatch(request, parsed, "passthrough"),
+        onWireSend,
         onPhysicalDispatch: recordPhysicalSend(() => {
           transportState.noteRoutedAttemptSend(passthroughEstimate, "connection-reset");
           if (report.beforeSend?.(reserveRetrySpend()) === false) throw new SendBudgetExhaustedError(errorDestinationLabel(request.url));
@@ -1029,11 +1030,7 @@ export async function preparePassthroughExchange(
       deadline: Date.now() + CODEX_POOL_TRAVERSAL_ADMISSION_MS,
     };
     const preOutputRefusalHold = () => subscriptionPreOutputRefusalHold(admissionState.authCtx, route.provider, connectMs, options.comboAttempt);
-    const admitContinuation = createNativeContinuationDispatch(sendBudgetState, logCtx);
-    const onContinuationDispatch = (frame: Parameters<typeof admitContinuation>[0]) => {
-      admitContinuation(frame);
-      recordJevPacingDispatch(config, route, admissionState.authCtx, frame.text, parsed.options.tierObservation);
-    };
+    const onContinuationDispatch = createNativeContinuationDispatch(sendBudgetState, logCtx);
     try {
       // Transient-5xx pre-stream retry (devlog/_plan/260716_claudecode_hardening/010):
       // the ChatGPT backend emits transient 502/520s that an immediate retry absorbs.
@@ -1060,6 +1057,7 @@ export async function preparePassthroughExchange(
               dispatchOverride: oauthDispatch(request, parsed, "passthrough"),
               providerName: route.providerName,
               modelId: route.modelId,
+              onWireSend,
               onPhysicalDispatch: recordPhysicalSend(initialAccounting.onPhysicalDispatch),
               onContinuationDispatch,
               accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
@@ -1138,6 +1136,7 @@ export async function preparePassthroughExchange(
             nativeControl: nativeResponseControlEligible(route.provider, options.nativeControl) && options.inboundTransport === "websocket" && !options.comboAttempt
               && responseEffects.plaintextV2AgentMessageToolNames.size === 0 ? options.nativeControl : undefined,
             dispatchOverride: oauthDispatch(request, parsed, "passthrough", true),
+            onWireSend,
             onPhysicalDispatch: recordPhysicalSend(() => {
               upstream.signal.throwIfAborted();
               accounting.onPhysicalDispatch?.();
@@ -1233,6 +1232,7 @@ export async function preparePassthroughExchange(
                   && responseEffects.plaintextV2AgentMessageToolNames.size === 0
                   ? options.nativeControl : undefined,
                 dispatchOverride: oauthDispatch(request, parsed, "passthrough", Boolean(replay)),
+                onWireSend,
                 onPhysicalDispatch: recordPhysicalSend(() => {
                   recoveryAccounting.onPhysicalDispatch?.();
                   replay?.(request, retryAdapter.name, innerRecovery);
@@ -1617,6 +1617,7 @@ export async function preparePassthroughExchange(
                   && responseEffects.plaintextV2AgentMessageToolNames.size === 0
                   ? options.nativeControl : undefined,
                 dispatchOverride: oauthDispatch(request, parsed, "passthrough"),
+                onWireSend,
                 onPhysicalDispatch: recordPhysicalSend(failoverAccounting.onPhysicalDispatch),
                 providerName: route.providerName,
                 modelId: route.modelId,

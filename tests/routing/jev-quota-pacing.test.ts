@@ -13,6 +13,9 @@ import {
 } from "../../src/combos/jev-quota-pacing-history";
 import { deactivateJevQuotaActivation, reconcileJevQuotaActivation } from "../../src/combos/jev-quota-activation";
 import { notifyCodexStoreLoaded, notifyMainRosterChanged, publishDecisionAccountQuota } from "../../src/lib/decision-quota-sink";
+import {
+  hardenSecretDirAsync, resetHardenedStateForTests, setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests, setPlatformForTests,
+} from "../../src/lib/windows-secret-acl";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { CodexAccountCredentialRecord, OcxConfig } from "../../src/types";
 
@@ -33,6 +36,16 @@ const reading = (window: string, percent: number, resetAt: number | undefined, o
 
 describe("JEV quota pacing forecast", () => {
   const weeklyReset = NOW + 3 * DAY;
+
+  test("a zero reserve still requires some unused subscription quota", () => {
+    const choose = (percent: number) => chooseJevPacedTier({
+      windows: [reading("weekly", percent, weeklyReset)],
+      series: { weekly: ramp(weeklyReset, NOW, DAY, percent, percent) },
+      permitted: ["fast", "ultrafast"], ceilingPercent: 100, now: NOW,
+    });
+    expect(choose(99)).toMatchObject({ tier: "ultrafast", reason: "sustainable" });
+    expect(choose(100)).toMatchObject({ tier: "standard", reason: "no_sustainable_accelerated_tier" });
+  });
 
   test("picks the fastest permitted tier a light account sustains, and never one outside the permission", () => {
     // 1% over the last day with three days left: 20 + 8 x 3 = 44% even at the Ultrafast planning factor.
@@ -237,7 +250,58 @@ describe("JEV quota pacing history", () => {
     expect(readJevPacingSeries("codex-main", "__main__")?.weekly?.at(-1)?.percent).toBe(83);
   });
 
-  test("a publication without a recordable window cannot evict a full roster's oldest account", () => {
+  test("a root reactivated during ACL admission reads its latest pending snapshot", async () => {
+    const other = mkdtempSync(join(home, "other-"));
+    const account = { id: "a", lineage: "account-a", generation: 1 };
+    const open = (dir: string) => {
+      process.env.OPENCODEX_HOME = dir;
+      loadJevPacingHistory(NOW);
+      replaceJevPacingRoster("codex", [account]);
+    };
+    const record = (percent: number, minutesAgo: number) =>
+      recordJevPacingWindows("codex", "a", 1, weekly(percent, NOW - minutesAgo * MIN), NOW);
+    const current = () => readJevPacingSeries("codex", "a")?.weekly?.at(-1)?.percent;
+    open(home);
+    record(10, 60);
+    flushJevPacingHistory();
+    await settleJevPacingHistoryPersistenceForTests();
+    const started = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const ok = { success: true, exitCode: 0, timedOut: false, stdout: "" };
+    resetHardenedStateForTests();
+    setPlatformForTests("win32");
+    setIcaclsRunnerForTests(() => ok);
+    setAsyncIcaclsRunnerForTests(async () => { started.resolve(); await resume.promise; return ok; });
+    const blocked = hardenSecretDirAsync(home, { required: true });
+    try {
+      await started.promise;
+      record(30, 40);
+      open(other);
+      expect(current()).toBeUndefined();
+      open(home);
+      expect(current()).toBe(30);
+      record(50, 20);
+      open(other);
+      open(home);
+      expect(current()).toBe(50);
+      record(70, 0);
+    } finally {
+      resume.resolve();
+      try { await blocked; await settleJevPacingHistoryPersistenceForTests(); }
+      finally {
+        setAsyncIcaclsRunnerForTests(null);
+        setIcaclsRunnerForTests(null);
+        setPlatformForTests(null);
+        resetHardenedStateForTests();
+      }
+    }
+    expect(current()).toBe(70);
+    expect(JSON.parse(readFileSync(join(home, JEV_PACING_HISTORY_FILENAME), "utf8"))
+      .accounts["codex\0a"].series.weekly.at(-1).percent).toBe(50);
+    replaceJevPacingRoster("codex", [{ ...account, lineage: "different" }]);
+    expect(current()).toBeUndefined();
+  });
+
+  test("neither a send nor a resetless publication can evict a full roster's oldest account", () => {
     const rows = Array.from({ length: JEV_PACING_HISTORY_LIMITS.accounts + 1 }, (_, i) =>
       ({ id: String(i), lineage: `account-${i}`, generation: 1 }));
     replaceJevPacingRoster("codex", rows);
@@ -245,6 +309,7 @@ describe("JEV quota pacing history", () => {
       recordJevPacingWindows("codex", row.id, 1, weekly(10, NOW - HOUR + i), NOW);
     }
     const next = rows.at(-1)!.id;
+    noteJevPacingSend("codex", next, 1, NOW);
     recordJevPacingWindows("codex", next, 1, [reading("weekly", 15, undefined)], NOW);
     expect(readJevPacingSeries("codex", "0")?.weekly).toHaveLength(1);
     expect(readJevPacingSeries("codex", next)).toBeUndefined();
@@ -253,18 +318,40 @@ describe("JEV quota pacing history", () => {
     expect(readJevPacingSeries("codex", next)?.weekly).toHaveLength(1);
   });
 
-  test("a conflicting snapshot at the same millisecond cannot reuse a flat history", () => {
+  test.each([5, 20])("a same-millisecond conflict at %i percent restarts only the affected trend", percent => {
     replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
     for (const ago of [8, 4, 0, 0]) recordJevPacingWindows("codex", "a", 1, weekly(10, NOW - ago * HOUR), NOW);
-    const series = readJevPacingSeries("codex", "a");
-    const decide = (percent: number) => chooseJevPacedTier({ windows: weekly(percent, NOW), series, permitted: ["fast"], now: NOW });
-    expect(series?.weekly).toHaveLength(3);
+    const series = () => readJevPacingSeries("codex", "a");
+    const decide = (used: number, now = NOW) =>
+      chooseJevPacedTier({ windows: weekly(used, now), series: { weekly: series()?.weekly }, permitted: ["fast"], now });
+    expect(series()?.weekly).toHaveLength(3);
     expect(decide(10).tier).toBe("fast");
-    for (const percent of [20, 5]) {
-      recordJevPacingWindows("codex", "a", 1, weekly(percent, NOW), NOW);
-      expect(decide(percent)).toMatchObject({ tier: "standard", reason: "insufficient_history" });
-      expect(series?.weekly).toHaveLength(3);
-    }
+    expect(decide(percent)).toMatchObject({ tier: "standard", reason: "insufficient_history" });
+    const short = reading("5h", 7, NOW + HOUR);
+    recordJevPacingWindows("codex", "a", 1, [short], NOW);
+    noteJevPacingSend("codex", "a", 1, NOW - MIN);
+    recordJevPacingWindows("codex", "a", 1, weekly(percent, NOW), NOW);
+    expect(series()?.weekly).toEqual([{ at: NOW, percent, resetAt: reset }]);
+    expect(series()?.["5h"]).toEqual([{ at: NOW, percent: 7, resetAt: NOW + HOUR }]);
+    const next = NOW + 10 * MIN;
+    recordJevPacingWindows("codex", "a", 1, weekly(21, next), next);
+    expect(decide(21, next)).toMatchObject({ tier: "standard", reason: "insufficient_history" });
+    expect(series()?.weekly).toHaveLength(2);
+  });
+
+  test("a late window crossing a pruned send cannot be labelled Fast-only", () => {
+    const at = (minute: number) => NOW + minute * MIN;
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
+    noteJevPacingSend("codex", "a", 0, at(0));
+    noteJevPacingSend("codex", "a", 0, at(60));
+    recordJevPacingWindows("codex", "a", 1, [reading("5h", 10, at(300), at(100))], at(100));
+    noteJevPacingSend("codex", "a", 1, at(115));
+    recordJevPacingWindows("codex", "a", 1, weekly(10, at(65)), at(115));
+    recordJevPacingWindows("codex", "a", 1, weekly(11, at(130)), at(130));
+    expect(readJevPacingSeries("codex", "a")?.weekly?.map(point => point.tier)).toEqual([undefined, undefined]);
+    noteJevPacingSend("codex", "a", 1, at(145));
+    recordJevPacingWindows("codex", "a", 1, weekly(12, at(160)), at(160));
+    expect(readJevPacingSeries("codex", "a")?.weekly?.at(-1)?.tier).toBe(1);
   });
 
   test.each([

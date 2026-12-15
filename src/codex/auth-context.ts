@@ -42,7 +42,7 @@ import { releaseTransientProbe } from "../routing/probe-lease";
 import { trackBackgroundWork } from "../lib/background-work";
 import { codexConversationIdentity, recordCodexThreadLineage, resolveCodexThreadLineage, type CodexThreadLineage } from "./lineage";
 import {
-  cachedDeniedCodexAccountIdsForModel, repeatsObservedModelRefusal, REPEATED_MODEL_REFUSAL_MESSAGE, ULTRA_FAST_UNAVAILABLE_MESSAGE,
+  cachedDeniedCodexAccountIdsForModel, cachedUltraFastGrant, repeatsObservedModelRefusal, REPEATED_MODEL_REFUSAL_MESSAGE, ULTRA_FAST_UNAVAILABLE_MESSAGE,
   modelGrantRefusalMessage, entitledCodexAccountIdsForModel, isDirectCallerEntitledToCodexModel, resolveCodexModelEntitlements,
 } from "./model-entitlements";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./catalog/native-models";
@@ -211,9 +211,13 @@ export function previewCodexPoolLineage(
     : undefined;
 }
 
-export type CodexAuthContext =
+export type CodexAuthContext = {
+  ultraFast?: true;
+  /** Auto upgrades after selection using a cached grant. Recheck it at the final send. */
+  autoUltraFast?: true;
+} & (
   | {
-      kind: "main"; accountId: null; reserveAuthorization?: MainReserveAuthorization; affinityKey?: string; conversationStateKey?: string; affinityDecision?: CodexAffinityDecision; affinityBindingSnapshot?: RequestOwnedBindingSnapshot; ultraFast?: true;
+      kind: "main"; accountId: null; reserveAuthorization?: MainReserveAuthorization; affinityKey?: string; conversationStateKey?: string; affinityDecision?: CodexAffinityDecision; affinityBindingSnapshot?: RequestOwnedBindingSnapshot;
       /** Captured for the observed main credential actually selected for upstream. */
       mainQuotaDispatch?: MainQuotaDispatch;
     }
@@ -226,7 +230,7 @@ export type CodexAuthContext =
       accessToken: string;
       chatgptAccountId: string;
       /** Bypass Pool selection and suppress quota/transient failover for an exact selector. */
-      fixedAccount?: boolean; ultraFast?: true;
+      fixedAccount?: boolean;
       /** Pool binding key; the Desktop fallback is an opaque process-local HMAC. */
       affinityKey?: string; conversationStateKey?: string;
       /**
@@ -261,7 +265,7 @@ export type CodexAuthContext =
       accessToken: string;
       chatgptAccountId: string;
       /** Bypass Pool selection and suppress quota/transient failover for an exact selector. */
-      fixedAccount?: boolean; ultraFast?: true;
+      fixedAccount?: boolean;
       affinityKey?: string; conversationStateKey?: string; // See `pool.affinityKey`.
       /** See `pool.probeLeaseId`. */
       probeLeaseId?: string;
@@ -270,7 +274,8 @@ export type CodexAuthContext =
       /** See `pool.transientProbe`. */
       transientProbe?: TransientProbeGrant;
       affinityDecision?: CodexAffinityDecision;
-    };
+    }
+);
 
 /** Probe lease carried by this context, when it holds one. */
 export function codexProbeLeaseId(ctx: CodexAuthContext | undefined): string | undefined {
@@ -335,6 +340,11 @@ export class CodexModelAvailabilityError extends CodexPoolAuthenticationError {
     this.name = "CodexModelAvailabilityError";
     this.reason = reason;
   }
+}
+
+/** The prepared Auto upgrade lost permission locally. This is not a target quota refusal. */
+export class CodexAutoSpeedDispatchError extends CodexModelAvailabilityError {
+  constructor() { super("temporarily_unavailable", ULTRA_FAST_UNAVAILABLE_MESSAGE); }
 }
 
 class CodexAccountValidationPendingError extends CodexPoolAuthenticationError {
@@ -687,13 +697,22 @@ export function createCodexAuthDispatchGuard(
 ): ((headers: Headers) => void) | undefined {
   const reserveGuard = createCodexReserveDispatchGuard(ctx, config, modelId, admission, terminalHelper);
   if (ctx.kind !== "pool" && ctx.kind !== "main-pool" && ctx.ultraFast !== true) return reserveGuard;
-  return headers => {
+  const checkSpeed = (headers: Headers) => {
+    if (!codexUltraFastDispatchEligible(ctx, config, headers)
+      || (ctx.autoUltraFast && !cachedUltraFastGrant(ctx.accountId ?? MAIN_CODEX_ACCOUNT_ID, modelId, Date.now(), headers))) {
+      if (ctx.autoUltraFast) throw new CodexAutoSpeedDispatchError();
+      throw new CodexModelAvailabilityError("temporarily_unavailable", ULTRA_FAST_UNAVAILABLE_MESSAGE);
+    }
+  };
+  const guard = (headers: Headers) => {
     if ((ctx.kind === "pool" || ctx.kind === "main-pool") && config.pausedCodexAccountIds?.includes(ctx.accountId)) throw new CodexPoolAuthenticationError("Selected Codex account is paused; resume it in account settings");
-    if (!codexUltraFastDispatchEligible(ctx, config, headers)) throw new CodexModelAvailabilityError("temporarily_unavailable", ULTRA_FAST_UNAVAILABLE_MESSAGE);
+    checkSpeed(headers);
     if (ctx.kind !== "pool") { reserveGuard?.(headers); return; }
     assertPoolAccountCredits(ctx.accountId, poolContextCreditHoldResetAt(ctx, config), poolContextCreditRecoveryNeeded(ctx, config), ctx.quotaScope);
     reserveGuard?.(headers);
   };
+  // HTTP overrides can rebuild the headers between admission and the physical send.
+  return ctx.autoUltraFast ? Object.assign(guard, { finalCredentials: checkSpeed }) : guard;
 }
 
 function assertMainAccountPolicy(

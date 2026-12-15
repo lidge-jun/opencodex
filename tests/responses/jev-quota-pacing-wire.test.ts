@@ -5,14 +5,14 @@
  * reads the outbound `/responses` body. The serving account is the native main account, whose
  * quota evidence arrives through the same publication slot production uses.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { capturePoolQuotaWriter, isPoolQuotaWriterLive, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
-import { clearAccountQuota } from "../../src/codex/quota";
+import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
 import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
@@ -29,6 +29,9 @@ import { readJevPacingSeries, recordJevPacingWindows, resetJevPacingHistoryForTe
 import { notifyCodexStoreLoaded, publishDecisionAccountQuota } from "../../src/lib/decision-quota-sink";
 import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { fastPolicyForModel } from "../../src/providers/service-tier";
+import { captureServiceTier } from "../../src/providers/fastwire";
+import { codexRequestDispatchGuard } from "../../src/server/responses/codex-daybreak-wire";
+import { providerFetch } from "../../src/server/responses/fetch-helpers";
 import { providerRequestPacingStatus, resetProviderRequestPacingForTest, waitForProviderRequestSlot } from "../../src/providers/request-pacing";
 import { applyJevQuotaPacing, createPacingDispatchObserver, planJevQuotaPacing, recordJevPacingDispatch } from "../../src/server/responses/jev-quota-pacing-apply";
 import type { CodexAccountCredentialRecord, OcxParsedRequest } from "../../src/types";
@@ -221,8 +224,8 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
         [{ window: "weekly", percent: 10, observedAt: at, resetAt: now + 72 * HOUR }], at);
       sample(now - 2 * HOUR);
       sample(now - HOUR);
-      recordJevPacingDispatch(config, route, initial, "{}");
-      recordJevPacingDispatch(config, route, current, '{"service_tier":"priority"}');
+      recordJevPacingDispatch(config, route, initial, undefined);
+      recordJevPacingDispatch(config, route, current, "priority");
       sample(Date.now());
       const replaced = change === "account change" || change === "switch away and back";
       expect(readJevPacingSeries("codex-main", "__main__")?.weekly?.at(-1)?.tier).toBe(replaced ? 1 : 0);
@@ -249,8 +252,8 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     if (replaced) {
       for (const at of [Date.now() - 2 * HOUR, Date.now() - HOUR]) recordJevPacingWindows("codex", id, current.generation, weekly(at), at);
     }
-    recordJevPacingDispatch(config, route, initial, "{}");
-    recordJevPacingDispatch(config, route, current, '{"service_tier":"priority"}');
+    recordJevPacingDispatch(config, route, initial, undefined);
+    recordJevPacingDispatch(config, route, current, "priority");
     recordJevPacingWindows("codex", id, current.generation, weekly(Date.now()));
     expect(readJevPacingSeries("codex", id)?.weekly?.at(-1)?.tier).toBe(replaced ? 1 : 0);
   });
@@ -260,7 +263,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     recordJevPacingDispatch(config, { provider: config.providers.openai!, modelId: MODEL }, {
       kind: "pool", accountId: id, generation, writerGeneration: 1,
       accessToken: credential.accessToken, chatgptAccountId: credential.chatgptAccountId,
-    }, '{"service_tier":"priority"}');
+    }, "priority");
     expect(await sendTier(config, "priority", MODEL)).toBe("priority");
     expect(finish()).toBeUndefined();
   });
@@ -272,10 +275,9 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
       accessToken: credential.accessToken, chatgptAccountId: credential.chatgptAccountId,
     };
     const observe = createPacingDispatchObserver(config, { provider: config.providers.openai!, modelId: MODEL },
-      { authCtx }, { options: {} } as OcxParsedRequest);
-    const dispatch = observe(() => {});
+      { authCtx }, { options: {} } as OcxParsedRequest, () => ({ outboundServiceTier: captureServiceTier("{}", {}) }));
     expect(saveCodexAccountCredentialIfGeneration(id, generation, { ...credential, accessToken: "renewed" })).toBe(true);
-    dispatch("{}");
+    observe!({ body: "{}" });
     expect(await sendTier(config, "priority", MODEL)).toBe("priority");
     const now = Date.now();
     const windows = [{ ...weekly(now)[0]!, percent: 15 }];
@@ -286,6 +288,29 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     expect(choice.forecasts[0]!.projected.fast).toBeCloseTo(135, 1);
     expect(series!.weekly!.at(-1)!.tier).toBeUndefined();
     expect(choice.tier).toBe("standard");
+  });
+
+  test.each(["original", "rebuilt", "edited", "missing", "malformed"])("a %s wire body uses only its serializer evidence", async change => {
+    const { config, id, credential, generation, finish } = storedPool();
+    const authCtx: CodexAuthContext = {
+      kind: "pool", accountId: id, generation, writerGeneration: 1,
+      accessToken: credential.accessToken, chatgptAccountId: credential.chatgptAccountId,
+      poolQuotaWriter: capturePoolQuotaWriter(id, { ...credential, generation })!,
+    };
+    const wire = { input: "x".repeat(1024 * 1024), service_tier: change === "malformed" ? null : "priority" };
+    let body = JSON.stringify(wire);
+    let outboundServiceTier = change === "missing" ? undefined : captureServiceTier(body, wire);
+    const observe = createPacingDispatchObserver(config, { provider: config.providers.openai!, modelId: MODEL },
+      { authCtx }, { options: {} } as OcxParsedRequest, () => ({ outboundServiceTier }));
+    if (change === "edited" || change === "rebuilt") body = "{}";
+    if (change === "rebuilt") outboundServiceTier = captureServiceTier(body, {});
+    const parse = spyOn(JSON, "parse");
+    try {
+      observe!({ body });
+      expect(parse.mock.calls.some(([text]) => text === body)).toBe(false);
+    } finally { parse.mockRestore(); }
+    expect(await sendTier(config, "priority", MODEL)).toBe("priority");
+    expect(finish()).toBe(change === "original" ? 1 : change === "rebuilt" ? 0 : undefined);
   });
 
   test("Auto can collect a fresh reading before a Combo opts into JEV quota signals", () => {
@@ -354,7 +379,10 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     }), config, { model: "", provider: "" });
     expect(response.status, await response.text()).toBe(413);
     expect(sent).toHaveLength(0);
-    expect(finish()).toBeUndefined();
+    delete config.maxUpstreamBodyBytes;
+    // An unknown marker would erase the known Fast label just as a Standard send would lower it.
+    expect(await sendTier(config, "priority", MODEL)).toBe("priority");
+    expect(finish()).toBe(1);
   });
 
   test.each(["priority", "auto"])("native compact at %s and a Fast send share the same Pool interval", async service_tier => {
@@ -378,6 +406,33 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     });
   }
 
+  test("Auto revalidates the exact bearer after the final HTTP rewrite", async () => {
+    const { config, id, credential, generation } = storedPool();
+    await grantUltra(config, id, generation, credential);
+    const authCtx: CodexAuthContext = {
+      kind: "pool", accountId: id, generation, writerGeneration: 1, ultraFast: true, autoUltraFast: true,
+      accessToken: credential.accessToken, chatgptAccountId: credential.chatgptAccountId,
+    };
+    const request = { url: "https://fixture.invalid/responses", method: "POST",
+      headers: { authorization: "Bearer " + credential.accessToken, "chatgpt-account-id": credential.chatgptAccountId },
+      body: JSON.stringify({ model: MODEL, service_tier: "ultrafast" }) };
+    const guard = codexRequestDispatchGuard(request, authCtx, config, MODEL);
+    let sends = 0, rewrites = 0;
+    const physical = (async () => { sends++; return Response.json({}); }) as unknown as typeof fetch;
+    const fetcher = providerFetch({ ...config.providers.openai!, fetch: physical }, "1.4.4", {
+      beforeDispatch: guard, httpOnly: true,
+      dispatchOverride: (input, init, execute) => {
+        const headers = new Headers(init.headers);
+        if (++rewrites === 2) headers.set("authorization", "Bearer different-bearer");
+        return execute(input, { ...init, headers });
+      },
+    });
+    expect((await fetcher(request.url, request)).status).toBe(200);
+    await expect(fetcher(request.url, request)).rejects.toThrow();
+    expect(rewrites).toBe(2);
+    expect(sends).toBe(1);
+  });
+
   test("Auto ignores caller-version grants and a trusted roster for another bearer", async () => {
     const { config, id, generation, credential } = storedPool();
     const snapshot = await resolveCodexModelEntitlements(config, {
@@ -393,18 +448,23 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     expect(await sendTier(config, "auto", MODEL)).toBe("priority");
   });
 
-  test.each(["allowed", "excluded", "revoked while queued"])("Auto checks the request's Ultrafast allowlist: %s", async policy => {
+  test.each(["allowed", "excluded", "revoked", "expired", "replaced", "expired combo", "replaced combo"])("Auto checks Ultrafast admission: %s", async policy => {
     const { config, id, credential, generation, finish } = storedPool();
+    const combo = policy.endsWith(" combo");
+    const model = combo ? "combo/queued" : MODEL;
+    if (combo) config.combos!.queued = { strategy: "failover", targets: [{ provider: "openai", model: MODEL, speedTiers: BOTH }] };
     await grantUltra(config, id, generation, credential);
     const codexAuthPolicy = { ...config, ultraFastAccountIds: policy === "excluded" ? [] : [id] };
     const provider = config.providers.openai!;
-    const revoke = policy === "revoked while queued";
-    if (revoke) provider.requestPacing = { enabled: true, maxConcurrentRequests: 1 };
-    const held = revoke ? await waitForProviderRequestSlot("openai", provider, MODEL) : undefined;
+    const refuse = !["allowed", "excluded"].includes(policy);
+    if (refuse) provider.requestPacing = { enabled: true, maxConcurrentRequests: 1 };
+    const held = refuse ? await waitForProviderRequestSlot("openai", provider, MODEL) : undefined;
+    const log: RequestLogContext = { model: "", provider: "" };
+    let restoreClock: (() => void) | undefined;
     const pending = handleResponses(new Request("http://localhost/v1/responses", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: MODEL, input: "ping", stream: false, service_tier: "auto" }),
-    }), config, { model: "", provider: "" }, { codexAuthPolicy });
+      body: JSON.stringify({ model, input: "ping", stream: false, service_tier: "auto" }),
+    }), config, log, { codexAuthPolicy });
     try {
       if (held) {
         const until = Date.now() + 3000;
@@ -413,14 +473,28 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
         }
         expect(providerRequestPacingStatus("openai", provider).queued).toBe(1);
         expect(sent).toHaveLength(0);
-        codexAuthPolicy.ultraFastAccountIds = [];
+        if (policy.startsWith("expired")) {
+          const future = Date.now() + 6 * 60_000;
+          const clock = spyOn(Date, "now").mockReturnValue(future);
+          restoreClock = () => clock.mockRestore();
+        } else if (policy.startsWith("replaced")) {
+          resetCodexModelEntitlementCacheForTests();
+          await grantUltra(config, id, generation, { ...credential, accessToken: "different-bearer" });
+        } else codexAuthPolicy.ultraFastAccountIds = [];
         held.release();
       }
       const response = await pending;
-      expect(response.status, await response.text()).toBe(revoke ? 429 : 200);
-      expect(sent.map(body => body.service_tier)).toEqual(revoke ? [] : [policy === "excluded" ? "priority" : "ultrafast"]);
-      expect(finish()).toBe(revoke ? undefined : policy === "excluded" ? 1 : 2);
+      restoreClock?.();
+      restoreClock = undefined;
+      expect(response.status, await response.text()).toBe(refuse ? 429 : 200);
+      expect(sent.map(body => body.service_tier)).toEqual(refuse ? [] : [policy === "excluded" ? "priority" : "ultrafast"]);
+      const report = (log.attempts?.at(-1)?.tierOutcome ?? log.tierOutcome)?.jevQuotaPacing;
+      expect(report?.sentTier).toBe(refuse ? undefined : policy === "excluded" ? "fast" : "ultrafast");
+      // A locally lost grant cannot cool this target for a later manual request.
+      if (refuse) expect(await sendTier(config, "priority", model)).toBe("priority");
+      expect(finish()).toBe(policy === "allowed" ? 2 : 1);
     } finally {
+      restoreClock?.();
       held?.release();
       await pending.catch(() => {});
       resetProviderRequestPacingForTest();
@@ -428,12 +502,17 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
   });
 
   test.each([
-    { status: 401, allowed: true }, { status: 401, allowed: false },
-    { status: 429, allowed: true }, { status: 429, allowed: false },
-  ])("Auto checks the replay credential after a $status (Ultrafast allowed $allowed)", async ({ status, allowed }) => {
+    { status: 401, allowed: true, full: "none" }, { status: 401, allowed: false, full: "none" },
+    { status: 429, allowed: true, full: "none" }, { status: 429, allowed: false, full: "none" },
+    { status: 429, allowed: true, full: "both" }, { status: 429, allowed: true, full: "dispatch only" },
+  ])("Auto checks the replay credential after a $status (Ultrafast allowed $allowed, full $full)", async ({ status, allowed, full }) => {
     process.env.CODEX_HOME = join(home, "without-native-main");
     const { config, id, credential, generation, weekly } = storedPool();
     const nextId = status === 401 ? id : "other";
+    if (full !== "none") {
+      config.autoSpeed = { enabled: true, quotaReservePercent: 0 };
+      config.creditCodexAccountIds = [nextId];
+    }
     const next = { ...credential, accessToken: "rotated", chatgptAccountId: status === 401 ? credential.chatgptAccountId : "other-account" };
     let nextGeneration = generation + 1;
     if (status === 429) {
@@ -450,7 +529,15 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
       if (status === 401) expect(saveCodexAccountCredentialIfGeneration(id, generation, next)).toBe(true);
       await grantUltra(config, nextId, nextGeneration, next);
       const now = Date.now();
-      for (const ago of [9, 5, 1, 0]) publishDecisionAccountQuota("codex", nextId, nextGeneration, weekly(now - ago * HOUR), false);
+      if (full !== "none") setAccountQuotaFromParsed(nextId, {
+        weeklyPercent: 100, weeklyResetAt: Math.floor(now / 1000) + 72 * 3600,
+        credits: { hasCredits: true, balance: 5, allowed: true, observedAt: now },
+      });
+      for (const ago of [9, 5, 1, 0]) {
+        const windows = weekly(now - ago * HOUR);
+        if (full === "both") windows[0]!.percent = 100;
+        publishDecisionAccountQuota("codex", nextId, nextGeneration, windows, false);
+      }
       return Response.json({ error: { message: status === 401 ? "rejected bearer" : "You have hit your usage limit." } }, { status });
     }) as typeof fetch;
     const response = await handleResponses(new Request("http://localhost/v1/responses", {
@@ -458,7 +545,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
       body: JSON.stringify({ model: MODEL, input: "ping", stream: false, service_tier: "auto" }),
     }), config, { model: "", provider: "" }, { codexAuthPolicy: { ...config, ultraFastAccountIds: allowed ? [nextId] : [] } });
     expect(response.status, await response.text()).toBe(200);
-    expect(attempts).toEqual([[credential.chatgptAccountId, "priority"], [next.chatgptAccountId, allowed ? "ultrafast" : "priority"]]);
+    expect(attempts).toEqual([[credential.chatgptAccountId, "priority"], [next.chatgptAccountId, full !== "none" ? undefined : allowed ? "ultrafast" : "priority"]]);
   });
 
   // Each case runs in its own home: [name, permission, history, global Fast toggle, caller tier, sent tier].

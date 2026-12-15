@@ -380,7 +380,7 @@ export async function prepareAdapterExchange(
   }
   // Keep the narrowed request immutable across fetch callbacks.
   const builtInitialRequest = initialRequest;
-  const observeDispatch = createPacingDispatchObserver(config, route, admissionState, parsed);
+  const observeDispatch = (request: AdapterRequest) => createPacingDispatchObserver(config, route, admissionState, parsed, () => request);
   const dispatchGuard = () => isCanonicalOpenAiForwardProvider(route.provider)
     ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
   type CredentialReplay = ReturnType<typeof transportState.createCredentialReplayAttempt>;
@@ -437,7 +437,8 @@ export async function prepareAdapterExchange(
             pacingSlotAcquired: true,
             pacingSlot,
             dispatchOverride: oauthDispatch(builtInitialRequest, parsed, "adapter", true),
-            onPhysicalDispatch: observeDispatch(publish),
+            onWireSend: observeDispatch(builtInitialRequest),
+            onPhysicalDispatch: publish,
             providerName: route.providerName,
             modelId: route.modelId,
             beforeDispatch: dispatchGuard(),
@@ -514,7 +515,8 @@ export async function prepareAdapterExchange(
               dispatchOverride: oauthDispatch(builtInitialRequest, parsed, "adapter", Boolean(handoffReplay)),
               providerName: route.providerName,
               modelId: route.modelId,
-              onPhysicalDispatch: observeDispatch(() => {
+              onWireSend: observeDispatch(builtInitialRequest),
+              onPhysicalDispatch: () => {
                 if (deferredInitial) {
                   if (!deferredInitial.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(builtInitialRequest.url));
                   if (compactPrepaid && !compactPrepaidUsed) {
@@ -529,7 +531,7 @@ export async function prepareAdapterExchange(
                   compactPrepaidUsed = true;
                 }
                 handoffReplay?.(builtInitialRequest, transportState.activeAdapter.name, recovery);
-              }),
+              },
               beforeDispatch: dispatchGuard(),
             }));
         },
@@ -747,7 +749,8 @@ export async function prepareAdapterExchange(
                   pacingSlotAcquired: true,
                   pacingSlot,
                   dispatchOverride: oauthDispatch(retryRequest, parsed, "adapter", true),
-                  onPhysicalDispatch: observeDispatch(publish),
+                  onWireSend: observeDispatch(retryRequest),
+                  onPhysicalDispatch: publish,
                   providerName: route.providerName,
                   modelId: route.modelId,
                   beforeDispatch: dispatchGuard(),
@@ -804,13 +807,14 @@ export async function prepareAdapterExchange(
                   }, recoveryKind), upstream.signal, sendConnectMs(), parsed.stream,
                   providerFetch(route.provider, options.codexWsRuntimeIdentity, {
                     dispatchOverride: oauthDispatch(retryRequest, parsed, "adapter", Boolean(replay)),
-                    onPhysicalDispatch: observeDispatch(() => {
+                    onWireSend: observeDispatch(retryRequest),
+                    onPhysicalDispatch: () => {
                       if (replay) upstream.signal.throwIfAborted();
                       if (deferredRefetch && !deferredRefetch.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(retryRequest.url));
                       if (queuedScopeRefusal) replacementAdmitted = true;
                       if (deferredRefetch || replay) confirmDispatch();
                       replay?.(retryRequest, transportState.activeAdapter.name, recoveryKind);
-                    }),
+                    },
                     providerName: route.providerName,
                     modelId: route.modelId,
                     beforeDispatch: dispatchGuard(),

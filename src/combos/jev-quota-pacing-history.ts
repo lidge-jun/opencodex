@@ -65,6 +65,9 @@ interface Registration { lineage: string; generation: string | number }
 
 const registrations = new Map<string, Registration>();
 const buckets = new Map<string, Bucket>();
+// At most one snapshot per directory waiting for the hardened writer. A rapid
+// reactivation must see it before the older file, still subject to normal loading checks.
+const pendingSnapshots = new Map<string, { body: string }>();
 let root: string | undefined;
 let dirty = false;
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -168,15 +171,19 @@ export function noteJevPacingSend(
   // An unverified send can overlap confirmed Fast traffic. Keep a timed unknown marker
   // through the normal usage carry, without attributing the stale credential's tier.
   if (owner && "generation" in owner && registration.generation !== owner.generation) tier = null;
-  const bucket = bucketFor(key, true, now);
+  // Sends may warm an unused slot. Only an accepted quota reading may evict a trend.
+  const bucket = bucketFor(key, buckets.size < JEV_PACING_HISTORY_LIMITS.accounts, now);
   if (!bucket) return;
   const last = bucket.sends.at(-1);
   // A send older than one already recorded cannot be ordered; make the affected intervals unlabelled.
   if (last && now < last.at) { bucket.sendsLostBefore = Math.max(bucket.sendsLostBefore, last.at); return; }
   bucket.sends.push({ at: now, tier });
-  while (bucket.sends.length > JEV_PACING_HISTORY_LIMITS.sends) {
-    bucket.sendsLostBefore = Math.max(bucket.sendsLostBefore, bucket.sends.shift()!.at);
-  }
+  while (bucket.sends.length > JEV_PACING_HISTORY_LIMITS.sends) discardOldestSend(bucket);
+}
+
+function discardOldestSend(bucket: Bucket): void {
+  // A late observation for a different window can overlap even a normally pruned send.
+  bucket.sendsLostBefore = Math.max(bucket.sendsLostBefore, bucket.sends.shift()!.at);
 }
 
 /**
@@ -203,14 +210,17 @@ export function recordJevPacingWindows(
     if (!bucket) return;
     const points = bucket.series[row.window] ??= [];
     const last = points.at(-1);
-    if (last && row.observedAt <= last.at) continue;
+    if (last && row.observedAt < last.at) continue;
+    const sameTime = last && row.observedAt === last.at;
+    if (sameTime && row.percent === last.percent && sameJevPacingPeriod(last.resetAt, row.resetAt)) continue;
     const anchor = points.at(-2);
     const point = (from: number | undefined): JevPacingPoint => {
       const tier = from === undefined ? undefined : intervalTier(bucket, from, row.observedAt);
       return { at: row.observedAt, percent: row.percent, resetAt: row.resetAt!, ...(tier !== undefined ? { tier } : {}) };
     };
-    // Check the unthinned tail first: replacing it could hide a drop above the previous anchor.
-    if (last && row.percent < last.percent && sameJevPacingPeriod(last.resetAt, row.resetAt)) {
+    // A conflict at one instant cannot define a rate. Restart without a measured tier,
+    // just as for a same-period drop that thinning would otherwise hide.
+    if (sameTime || (last && row.percent < last.percent && sameJevPacingPeriod(last.resetAt, row.resetAt))) {
       points.splice(0, points.length, point(undefined));
     } else if (last && anchor && row.observedAt - anchor.at < JEV_PACING_HISTORY_LIMITS.resolutionMs
       && sameJevPacingPeriod(anchor.resetAt, last.resetAt) && sameJevPacingPeriod(last.resetAt, row.resetAt)) {
@@ -225,7 +235,7 @@ export function recordJevPacingWindows(
   const anchors = Object.values(updated.series).flatMap(points => points.at(-2)?.at ?? points.at(-1)?.at ?? []);
   if (anchors.length) {
     const keepAfter = Math.min(...anchors) - JEV_PACING_HISTORY_LIMITS.sendCarryMs;
-    while (updated.sends.length && updated.sends[0]!.at < keepAfter) updated.sends.shift();
+    while (updated.sends.length && updated.sends[0]!.at < keepAfter) discardOldestSend(updated);
   }
   scheduleFlush();
 }
@@ -257,9 +267,11 @@ export function loadJevPacingHistory(now = Date.now(), waitForMainIdentity = fal
   buckets.clear();
   dirty = false;
   try {
-    const path = join(getConfigDir(), JEV_PACING_HISTORY_FILENAME);
-    if (!existsSync(path) || statSync(path).size > JEV_PACING_HISTORY_LIMITS.bytes) return;
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const dir = getConfigDir();
+    const path = join(dir, JEV_PACING_HISTORY_FILENAME);
+    const pending = pendingSnapshots.get(dir);
+    if (!pending && (!existsSync(path) || statSync(path).size > JEV_PACING_HISTORY_LIMITS.bytes)) return;
+    const parsed: unknown = JSON.parse(pending?.body ?? readFileSync(path, "utf8"));
     if (!parsed || typeof parsed !== "object" || (parsed as { version?: unknown }).version !== 1) return;
     const accounts = (parsed as { accounts?: unknown }).accounts;
     if (!accounts || typeof accounts !== "object" || Array.isArray(accounts)) return;
@@ -324,8 +336,22 @@ export function flushJevPacingHistory(): void {
   if (!dirty || dir === undefined) return;
   dirty = false;
   const body = serializeHistory();
-  persistWrite = withConfigDirHardeningSettled(dir, () => atomicWriteFile(join(dir, JEV_PACING_HISTORY_FILENAME), body))
-    .catch(() => { /* the in-memory history stays authoritative */ });
+  const pending = pendingSnapshots.get(dir);
+  if (pending) {
+    pending.body = body;
+    return;
+  }
+  const snapshot = { body };
+  pendingSnapshots.set(dir, snapshot);
+  const write = withConfigDirHardeningSettled(dir, () => {
+    // Admission can be delayed, but the write itself is synchronous. A later flush
+    // must get a new writer even if this promise has not yet settled.
+    pendingSnapshots.delete(dir);
+    atomicWriteFile(join(dir, JEV_PACING_HISTORY_FILENAME), snapshot.body);
+  }).catch(() => {
+    if (pendingSnapshots.get(dir) === snapshot) pendingSnapshots.delete(dir);
+  });
+  persistWrite = Promise.all([persistWrite, write]).then(() => {});
 }
 
 /** Flush and forget everything: called when Auto speed is turned off. */
