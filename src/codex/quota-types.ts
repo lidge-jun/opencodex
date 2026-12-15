@@ -203,6 +203,8 @@ export type StoredAccountQuota = {
   shortWindowSeconds?: number;
   /** Runtime projection of identity-bound WHAM evidence that no long windows exist. */
   shortOnlyObservedAt?: number;
+  /** An accepted WHAM topology proves there is no account-level short window. */
+  shortWindowAbsent?: true;
   customWindows?: Array<{ label: string; percent: number; resetAt?: number }>;
   resetCredits?: number;
   /** Spendable usage credits; resetCredits are separate, manually redeemed reset tickets. */

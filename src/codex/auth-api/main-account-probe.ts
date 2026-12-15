@@ -469,7 +469,10 @@ export async function fetchMainAccountInfoWhileOwned(
       // summary can restore the badge without ever crossing an account boundary.
       rememberMainResetCredits(requestAccountId, freshResetCredits);
       if (requestAccountId !== null) rememberCodexCredits(MAIN_CODEX_ACCOUNT_ID, requestAccountId, parseWhamCredits(usage));
-      setMainAccountInfoCache(result);
+      const published = mainQuotaWriter && quota && policyQuota?.shortWindowAbsent === true
+        ? { ...result, quota: { ...quota, shortWindowAbsent: true as const } }
+        : result;
+      setMainAccountInfoCache(published);
       // Only an explicit refresh may retract a reauth quarantine. A 200 from
       // /wham/usage proves the token authenticates to the usage endpoint; it does not
       // prove the account can serve Responses traffic, which is a different backend path
@@ -492,7 +495,7 @@ export async function fetchMainAccountInfoWhileOwned(
       if (hasMainUsageObservation(quota)) publishQuotaDispatch(dispatchSequence);
       readState.usable = quota !== null;
       return {
-        info: result,
+        info: published,
         quotaRefresh: { status: quota ? "ok" : "not_reported" },
         quotaRefreshGeneration,
         credentialChecked: true,

@@ -26,6 +26,14 @@ Meta Muse rows carry a private account and credential incarnation digest and hyd
 
 Muse key-mint quota probes serialize by account: a caller with a replacement credential cannot join the old owner's result or start a parallel mint. A later attempt remains subject to the account's success spacing and failure backoff.
 
+## Codex short-window coverage
+
+An accepted WHAM observation can retain positive short-window absence alongside its quota.
+Pool evidence travels with the credential publication identity. Old snapshots without proof or a
+matching identity, and new observations with unknown topology, do not reduce expected coverage.
+An applicable window without a readable percentage still counts toward expected coverage. The proof
+affects the report cache key, and the provider report keeps its existing JSON shape.
+
 ## Bounded write deferral
 
 Both writers coalesce updates with a 250 ms idle debounce and a one-second maximum

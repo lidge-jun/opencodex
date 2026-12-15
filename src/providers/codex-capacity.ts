@@ -69,6 +69,7 @@ export interface CodexCapacityAccount {
   weight?: number;
   paused: boolean;
   needsReauth?: boolean;
+  shortWindowAbsent?: true;
   quota: CodexCapacityQuota | null;
 }
 
@@ -299,7 +300,11 @@ export function aggregateCodexPoolCapacity(
     };
     return { quota: null, aggregation, ...(currentAccount ? { currentAccount } : {}) };
   }
-  const fiveHour = windows.get("fiveHour") ? finalizeWindow(windows.get("fiveHour")!, accounts.length) : undefined;
+  const subdayExempt = new Set([...included].filter(account =>
+    account.shortWindowAbsent === true && !contributions.get(account)?.has("fiveHour")));
+  const fiveHour = windows.get("fiveHour")
+    ? finalizeWindow(windows.get("fiveHour")!, accounts.length - subdayExempt.size)
+    : undefined;
   const weekly = windows.get("weekly") ? finalizeWindow(windows.get("weekly")!, accounts.length) : undefined;
   const monthly = windows.get("monthly") ? finalizeWindow(windows.get("monthly")!, accounts.length) : undefined;
   const customWindows = [...windows.entries()].flatMap(([key, window]) => key.startsWith("custom:")
@@ -320,7 +325,7 @@ export function aggregateCodexPoolCapacity(
   const visibleWindowKeys = [...windows.keys()];
   const partialWindowAccounts = accounts.filter(account => {
     const keys = contributions.get(account);
-    return !!keys && visibleWindowKeys.some(key => !keys.has(key));
+    return !!keys && visibleWindowKeys.some(key => !keys.has(key) && !(key === "fiveHour" && subdayExempt.has(account)));
   }).length;
   const excludedAccounts = accounts.length - included.size;
   const aggregation: CodexCapacityAggregation = {

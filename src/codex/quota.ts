@@ -35,6 +35,7 @@ const QUOTA_PERSIST_MAX_DEFERRAL_MS = 1_000;
 type QuotaDiskFile = {
   version: 1;
   quotas: Record<string, StoredAccountQuota>;
+  poolShortWindowIdentities?: Record<string, string>;
   mainPolicyQuota?: MainPolicyQuota;
   history?: ReturnType<CodexQuotaHistory["serialize"]>;
 };
@@ -108,6 +109,7 @@ function shortOnlyProofIsLive(accountId: string, proof: ShortOnlyProof): boolean
     ? proof.mainWriter !== undefined && isMainQuotaWriterLive(proof.mainWriter)
     : proof.poolIdentity !== undefined && poolQuotaHistoryIdentity(accountId) === proof.poolIdentity;
 }
+const poolShortWindowIdentities = new WeakMap<StoredAccountQuota, string>();
 const quotaHistory = new CodexQuotaHistory();
 let lastReconciledGeneration = 0;
 let liveAccountIds = new Set<string>();
@@ -484,7 +486,7 @@ export function setAccountQuotaFromParsed(
   // Monthly-window absence (#8067) comes from the same complete topology and needs the same proof.
   const displayQuota: MainPolicyQuotaObservation = {
     ...quota,
-    ...(mayRetireShort && policyQuota?.shortWindowAbsent === true ? { shortWindowAbsent: true as const } : {}),
+    shortWindowAbsent: mayRetireShort ? policyQuota?.shortWindowAbsent : undefined,
     ...(mayRetireShort && policyQuota?.monthlyWindowAbsent === true ? { monthlyWindowAbsent: true as const } : {}),
   };
   const next = mergeAccountQuota(displayQuota, legacyExisting, updatedAt);
@@ -498,6 +500,10 @@ export function setAccountQuotaFromParsed(
       ...(isMain ? { mainWriter } : { poolIdentity: historyEvidence?.writer.historyIdentity ?? poolQuotaHistoryIdentity(accountId) }),
     });
   } else if (proof && !shortOnlyProofIsLive(accountId, proof)) shortOnlyProofs.delete(accountId);
+  if (!isMain && next.shortWindowAbsent === true) {
+    const identity = historyEvidence?.writer.historyIdentity ?? poolQuotaHistoryIdentity(accountId);
+    if (identity !== undefined) poolShortWindowIdentities.set(next, identity);
+  }
   accountQuota.set(accountId, next);
   if (isMain) {
     if (mainWriter && policyQuota && snapshotHasUsage(policyQuota)) {
@@ -664,6 +670,8 @@ function mergeAccountQuota(
     // and carrying it republishes updatedAt, which is exactly what kept a Spark-polluted Pro
     // row alive past the six-hour disk TTL that #4122 expected to expire it.
     assignCarriedShort(next, existing, updatedAt, policyEvidence);
+  } else if (!policyEvidence) {
+    next.shortWindowAbsent = true;
   }
 
   if (snapshotHasCustom(quota)) next.customWindows = quota.customWindows;
@@ -1061,6 +1069,10 @@ function hydrateAccountQuotasFromDisk(): void {
       if (now - quota.updatedAt > QUOTA_DISK_MAX_AGE_MS) continue;
       const retained = withoutInvalidResetTimes(withoutRetiredCodexQuota(quota));
       if (!retained) continue;
+      const identity = parsed.poolShortWindowIdentities?.[accountId];
+      if (retained.shortWindowAbsent === true && typeof identity === "string") {
+        poolShortWindowIdentities.set(retained, identity);
+      }
       if (!accountQuota.has(accountId)) accountQuota.set(accountId, retained);
     }
   } catch {
@@ -1084,12 +1096,16 @@ function schedulePersistAccountQuotas(): void {
     persistWrite = withConfigDirHardeningSettled(dir, () => {
       if (generation !== persistGeneration) return;
       const quotas: Record<string, StoredAccountQuota> = {};
+      const shortWindowIdentities: Record<string, string> = {};
       for (const [accountId, quota] of accountQuota.entries()) {
         quotas[accountId] = quota;
+        const identity = poolShortWindowIdentities.get(quota);
+        if (identity !== undefined) shortWindowIdentities[accountId] = identity;
       }
       const body: QuotaDiskFile = {
         version: 1,
         quotas,
+        ...(Object.keys(shortWindowIdentities).length > 0 ? { poolShortWindowIdentities: shortWindowIdentities } : {}),
         ...(mainPolicyQuota ? { mainPolicyQuota } : {}),
         history: quotaHistory.serialize(),
       };
@@ -1108,6 +1124,11 @@ export function getAccountQuota(accountId: string): StoredAccountQuota | null {
   if (proof && shortOnlyProofIsLive(accountId, proof)) return { ...quota, shortOnlyObservedAt: proof.observedAt };
   // A persisted snapshot alone cannot establish the current credential identity.
   return quota.shortOnlyObservedAt === undefined ? quota : { ...quota, shortOnlyObservedAt: undefined };
+}
+
+export function hasCurrentPoolShortWindowAbsence(quota: StoredAccountQuota, record: CodexAccountCredentialRecord | null): boolean {
+  const identity = poolShortWindowIdentities.get(quota);
+  return quota.shortWindowAbsent === true && identity !== undefined && identity === poolQuotaHistoryIdentityOf(record);
 }
 
 /** No physical-auth reads; unrelated legacy quota consumers cannot mutate this evidence. */
