@@ -437,12 +437,15 @@ The active declaration also controls the Ultra Fast choice when Codex loads its 
 [Fast and Ultrafast for Combos](/guides/combos/#fast-and-ultrafast-in-codex)
 
 For native Codex Pool requests, Ultra Fast uses the existing account selection strategy
-among accounts whose authenticated model list offers Ultra Fast for the requested model.
+among accounts whose live authenticated model roster offers Ultra Fast for the requested model.
+The roster is requested at a trusted client version new enough to list every pinned GPT-6.x row.
 Accounts with a known exhausted usage window are excluded, even when credits are enabled. Set `ultraFastAccountIds`
 in the Home configuration to restrict this pool further (for example, `["work-account"]`).
 Omit the list to allow any eligible account. An empty list disables Ultra Fast Pool dispatch.
 OpenCodex rechecks the active allowlist and usage window before sending a request.
-If a hand-edited list is malformed, OpenCodex treats it as empty and loads the other settings.
+Use the dashboard allowlist editor or `ocx system settings --ultra-fast-accounts <all|none|id[,id...]>` to change it.
+Malformed values with recoverable account IDs are salvaged; unrecoverable values and persisted `null`
+keep Pool Ultra Fast off and are flagged in the dashboard.
 If the stored main account cannot refresh its token, another eligible account can serve the turn.
 When no eligible account is available, the request fails before generation. Normal and Fast use the ordinary pool.
 
@@ -450,7 +453,9 @@ For routed rows, `ultraFastTier` retains independently supplied Ultra Fast tiers
 same exact persisted row; generated routed tiers are not treated as operator-supplied.
 For bare native `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra` and `gpt-6.2-sol` rows and their trusted account-bound clones,
 enabling `ultraFastTier` also generates a missing Ultrafast choice without changing the
-native default tier. Disabling it withdraws only native tier metadata tracked as generated;
+native default tier. For an account-bound row, a confirmed observed roster that lacks the model
+withdraws the generated Ultrafast choice; an unobserved roster leaves the switch-driven choice in place.
+Disabling it withdraws only native tier metadata tracked as generated;
 independently supplied or edited native tier descriptors are preserved.
 
 [OpenAI's speed guide](https://learn.chatgpt.com/docs/agent-configuration/speed#ultrafast-mode) documents

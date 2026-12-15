@@ -1,5 +1,7 @@
 # Codex installation identity
 
+`src/server/ws-bridge.ts` preserves the turn abort callback when it installs the stream pump cancellation callback, so local WebSocket cancellation also ends upstream work and finalizes the turn.
+
 Responses rotation carries request-local visited slot and member-plus-workspace identity sets into authentication.
 Duplicate slots for the same member identity leave candidacy before ranking while distinct Team/Business members sharing a workspace remain eligible. Each selected credential
 passes the existing generation, caller scope, account policy and dispatch checks.
@@ -39,6 +41,11 @@ quota identity.
 `src/codex/forward-transport-headers.ts` also isolates a present installation field inside native
 turn metadata and strips caller attestations from substituted credentials. Its selected-header merge
 prevents removed identity fields from reappearing through provider defaults.
+The forwarded metadata includes root turn, cyber program, memory generation, image turn and trace
+headers. The account routing override is excluded from the shared allowlist; canonical Responses,
+WebSocket, compact and image dispatches accept it only with the caller's own Bearer. Responses
+authentication restores it after materialization under that same rule. Pool and substituted main
+credentials do not carry it, and selected-header merges remove it. Routing hints omit the default tier.
 Its `FORWARD_HEADERS` allowlist also carries Codex's stream-exclusion requests, `x-codex-exclude`
 and `x-codex-exclude-stream-fields`, to the canonical destination only. These requests keep the
 backend from echoing the tool catalog and per-item usage attribution, and from sending delta sequence
@@ -70,6 +77,7 @@ apply the same identity to HTTP headers and a cloned client-metadata map. The se
 `src/server/responses/codex-ws-request.ts`; WebSocket preparation preserves these existence gates.
 The inbound `buildResponsesWsData` contract in `src/server/ws-bridge.ts` keeps the observational usage client separate from the admitted replay principal. `src/server/index/serve-options.ts` passes both; client classification never grants replay authority.
 For an unidentified loopback WebSocket, the upgrade also mints a separate opaque replay scope bound to its own thread. `src/server/index/websocket-handler.ts` retains it only for that socket and releases it before cancelling on close. It grants no credential, history or notes authority; keyed callers retain the durable principal path. The [Responses replay contract](../transports/responses.md) defines its memory-only retention and refusal boundaries.
+An inbound `response.cancel` aborts the active turn locally and invalidates its frame ownership; an idle cancellation is a no-op. Later turns retain the socket and acquire their own cancellation state. `tests/responses/ws-capacity-reclamation.test.ts` exercises cancellation during an upstream stream.
 `src/server/responses/codex-ws-pool.ts` includes immutable outgoing headers and account in its reuse
 identity. `src/server/ws-bridge.ts` isolates explicit Pool header overrides as well.
 Its inbound handshake snapshot also retains caller-supplied `user-agent` and
@@ -91,7 +99,7 @@ failover uses the newly selected account ID. Alternate construction reports iden
 account's completed rejection and quota headers without attributing a send to the alternate.
 The first native compact send and a credential replay each enter the
 [usage attempt log](../usage-client-attribution.md#credential-recovery-attempts) at guarded dispatch.
-`src/server/context-history.ts` applies the same clone
+`src/server/context-history.ts` and `src/server/memories.ts` apply the same clone
 and header contract. `src/server/search.ts`, `src/server/images.ts` and `src/server/live.ts`
 retain the selected context and project cloned client metadata immediately before each physical
 JSON send, including live's converted multipart session. Live inspects JSON content independently

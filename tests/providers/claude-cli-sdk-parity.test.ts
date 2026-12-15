@@ -190,7 +190,7 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
         spawnedArgs.push([...args]);
         const promptPath = args[args.indexOf("--system-prompt-file") + 1]!;
         promptFiles.push(promptPath);
-        expect(statSync(promptPath).mode & 0o777).toBe(0o600);
+        if (process.platform !== "win32") expect(statSync(promptPath).mode & 0o777).toBe(0o600);
 
         const child = createInteractiveChild(frame => {
           if (frame.type === "control_request") {

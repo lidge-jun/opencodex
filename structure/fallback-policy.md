@@ -1,5 +1,7 @@
 # Fallback Policy
 
+`src/combos/failover.ts` stops a structured `daybreak_red_strong_session_required` 403 instead of hopping to another target.
+
 OCX-11. One resolver decides whether a request may be served from a different **model** or a
 different **provider** than the one chosen or requested, and every site that would make such a hop
 asks it first. Absent configuration allows every hop, which is the behavior before this policy existed.
