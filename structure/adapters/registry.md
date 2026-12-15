@@ -64,13 +64,15 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   retain its verified admission principal. A keyless loopback socket uses its server-issued connection
   scope for ACP continuation only. Revoking either proof retires the affected generation.
   An HTTP Chat or Responses request retains only when it carries a current API key principal; its scope is that
-  principal plus its `thread-id` header, and revoking the key retires it. A keyless HTTP request, a reconnect, an
+  principal plus its `thread-id` header, and revoking the key retires it through a live-config observer that aborts
+  every principal's lifetime once the key is no longer current. A keyless HTTP request, a reconnect, an
   unowned turn, or an explicit continuation selector starts a fresh session.
   Closing the socket or switching its conversation retires that generation's retained children and workspaces.
   A frame whose metadata names another thread, or forks away from the handshake thread, also retires the generation and
   starts fresh; frames of the handshake thread itself, including a forked thread's own follow-ups, keep it.
-  Within that scope, tool continuations match a proxy-minted random call ID and the canonical history before that call
-  (a compacted, pruned or edited prefix retires the kept session and starts fresh); end-turn continuations match the model,
+  Within that scope, tool continuations match a proxy-minted random call ID and the canonical history before that call,
+  including each tool result's call ID and error flag (a compacted, pruned, edited or reassociated prefix retires the kept
+  session and starts fresh); end-turn continuations match the model,
   system text and canonical visible history. A claim consumes the entry synchronously, so only one concurrent request claims it.
   A follow-up turn reuses the session only when it continues the same conversation with the same model, selected Antigravity
   account, and system text: it sends `session/prompt` directly on the live child when the effective client tool catalog

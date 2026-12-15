@@ -1179,8 +1179,10 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
   or resumes via `session/resume` with only the new messages; otherwise, or if resume fails or its reply carries no model options,
   the turn falls back to `session/new` with full replay. A tool-result follow-up whose earlier history changed (for example
-  after client-side compaction) retires the kept session and starts fresh. HTTP requests, reconnects, explicit branches, and frames whose
-  metadata names another thread or forks away from the socket's thread start fresh.
+  after client-side compaction) retires the kept session and starts fresh. An HTTP Chat Completions or Responses request that carries a
+  current OpenCodex API key retains the same way, scoped to that key and the request's `thread-id` header, and revoking the key retires
+  its sessions. Keyless HTTP requests, reconnects, explicit branches, and frames whose metadata names another thread or forks away
+  from the socket's thread start fresh.
 - For replay troubleshooting, enable provider debug with `ocx debug provider on`. When history is clipped, the
   `agy-acp:prompt-budget` diagnostic reports pre-clip ingress and post-clip prompt byte counts, block counts, image count, and whether the selected user anchor (the latest substantive user block, or the last nonblank metadata-only user block when no substantive user message exists) was
   preserved or clipped. The byte counts measure the flattened prompt text, where each inline image is a short placeholder; image payloads are sent as separate blocks and are limited by the per-image and total image caps instead. Every nonblank user block newer than the latest substantive request is kept as a priority block too, even when it looks like client metadata. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.

@@ -2,6 +2,7 @@ import { responseReplayOwnerKey } from "../../responses/state/replay-owner";
 import { connectionReplayScopeForThread, connectionReplayScopeOwnerKey } from "../../responses/state/connection-scope";
 import type { HandleResponsesOptions } from "./core-options";
 import { isContextPrincipalCurrent } from "../auth-cors";
+import { registerLiveConfigObserver } from "../../lib/state-store-registrations";
 import type { OcxConfig } from "../../types";
 
 export function acpResumeOwner(
@@ -28,6 +29,15 @@ export function acpResumeOwner(
 }
 
 const httpAcpLifetimes = new Map<string, AbortController>();
+let observingHttpAcpRevocation = false;
+
+function retireRevokedHttpAcpLifetimes(config: Pick<OcxConfig, "apiKeys">): void {
+  for (const [principal, lifetime] of httpAcpLifetimes) {
+    if (isContextPrincipalCurrent(principal, config)) continue;
+    lifetime.abort();
+    httpAcpLifetimes.delete(principal);
+  }
+}
 
 export function httpAcpResumeOwner(
   principal: string | undefined,
@@ -46,6 +56,10 @@ export function httpAcpResumeOwner(
   if (!lifetime || lifetime.signal.aborted) {
     lifetime = new AbortController();
     httpAcpLifetimes.set(principal, lifetime);
+    if (!observingHttpAcpRevocation) {
+      observingHttpAcpRevocation = true;
+      registerLiveConfigObserver("http-acp-resume-lifetimes", retireRevokedHttpAcpLifetimes);
+    }
   }
   return { key, signal: lifetime.signal };
 }
