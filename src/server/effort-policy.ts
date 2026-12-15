@@ -135,9 +135,11 @@ export function supportedLadderFor(route: { provider: OcxProviderConfig; modelId
     return sanitized;
   }
   if (provider.adapter === "openai-responses" && provider.authMode === "forward") {
-    const efforts = catalogModelEfforts([modelId]).get(modelId);
-    if (efforts && efforts.length > 0) return supportsPersistent(route) && !efforts.includes("persistent") ? [...efforts, "persistent"] : efforts;
-    if (supportsPersistent(route)) return ["persistent"];
+    // Catalog rows describe the native destination; another forward endpoint never inherits Persistent.
+    const persistent = supportsPersistent(route);
+    const efforts = catalogModelEfforts([modelId]).get(modelId)?.filter(effort => persistent || effort !== "persistent");
+    if (efforts && efforts.length > 0) return persistent && !efforts.includes("persistent") ? [...efforts, "persistent"] : efforts;
+    if (persistent) return ["persistent"];
   }
   return undefined;
 }

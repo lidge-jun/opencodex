@@ -1,5 +1,5 @@
 import { namespacedToolName, type AdapterEvent, type OcxParsedRequest, type OcxProviderConfig, type OcxUsage, type TierDecision } from "../../types";
-import { catalogModelSupportsReasoningSummaries } from "../../codex/catalog";
+import { catalogModelSupportsReasoningSummaries, nativeEffortClamp } from "../../codex/catalog";
 import { decodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import { configuredReasoningEfforts, isPersistentReasoningEffort, mapReasoningEffort, modelRecordValue } from "../../reasoning-effort";
@@ -397,10 +397,16 @@ export function mapRoutedResponsesReasoningEffort(
   modelId: string,
 ): unknown {
   if (!isPlainObject(body) || !isPlainObject(body.reasoning)) return body;
-  // Forward-auth endpoints keep their effort untouched, except that Codex Persistent reaches only the
-  // canonical ChatGPT destination (clamped by the server) or a routed per-model opt-in.
-  if (provider.authMode === "forward"
-    && (isCanonicalOpenAiForwardProvider(provider) || !isPersistentReasoningEffort(body.reasoning.effort))) return body;
+  // Forward-auth endpoints keep their effort untouched, except Codex Persistent. On the canonical
+  // ChatGPT destination it takes the native clamp here too, because a provider entry under another
+  // name skips the server's native clamp; elsewhere only a routed per-model opt-in receives it.
+  if (provider.authMode === "forward") {
+    if (!isPersistentReasoningEffort(body.reasoning.effort)) return body;
+    if (isCanonicalOpenAiForwardProvider(provider)) {
+      const clamped = nativeEffortClamp(modelId, body.reasoning.effort);
+      return clamped ? { ...body, reasoning: { ...body.reasoning, effort: clamped } } : body;
+    }
+  }
   const declaredEfforts = modelRecordValue(provider.modelReasoningEfforts, modelId) ?? provider.reasoningEfforts;
   // An explicitly empty ladder means no effort control, not no reasoning output.
   // Omit only effort so the upstream default applies; unknown/non-rankable ladders stay untouched.

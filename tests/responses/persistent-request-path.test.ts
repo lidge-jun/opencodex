@@ -52,6 +52,12 @@ test("only the canonical ChatGPT forward destination counts as native Persistent
   expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled" } }, relay, "gpt-6.3-astra")).toEqual({ reasoning: { effort: "max" } });
   expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "high" } }, relay, "gpt-6.3-astra")).toEqual({ reasoning: { effort: "high" } });
   expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled" } }, native, "gpt-6.3-astra")).toEqual({ reasoning: { effort: "disabled" } });
+  // A provider entry under another name on the canonical destination skips the server's native
+  // clamp, so the adapter applies it to Persistent spellings itself.
+  expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "persistent" } }, native, "gpt-6.3-astra")).toEqual({ reasoning: { effort: "disabled" } });
+  expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled" } }, native, "gpt-6.1-terra"))
+    .toEqual({ reasoning: { effort: nativeEffortClamp("gpt-6.1-terra", "max") ?? "max" } });
+  expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "high" } }, native, "gpt-6.1-terra")).toEqual({ reasoning: { effort: "high" } });
 });
 
 test("pins and caps preserve supported Persistent and lower unsupported Persistent", () => {
