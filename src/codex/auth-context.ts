@@ -1,7 +1,7 @@
 import { formatClientRetryAfter } from "../lib/client-retry-after";
 import { requestOwnedAffinityKey, honestAffinityDecision, callerOwnedFallbackAffinityDecision, captureRequestOwnedAffinityBindings, type RequestOwnedBindingSnapshot } from "./request-owned-affinity";
-import { requestOwnedMainPinState, mainCreditsHoldResetAt, callerMatchesObservedMain, callerOwnedUltraFastEligibility, callerCodexWorkspaceAccountId } from "./request-owned-main-pin";
-export { requestOwnedMainPinState, callerCodexWorkspaceAccountId } from "./request-owned-main-pin";
+import { requestOwnedMainPinState, mainCreditsHoldResetAt, callerMatchesObservedMain, callerOwnedUltraFastEligibility, callerCodexCollisionIdentity } from "./request-owned-main-pin";
+export { requestOwnedMainPinState, callerCodexWorkspaceAccountId, callerCodexCollisionIdentity } from "./request-owned-main-pin";
 import type { OcxRuntimeProviderConfig } from "./auth-context-provider";
 export type { OcxRuntimeProviderConfig } from "./auth-context-provider";
 export { stripCodexRuntimeProviderFields } from "./auth-context-provider";
@@ -75,7 +75,7 @@ import { CODEX_RESERVE_HELPER_UNSUPPORTED_MESSAGE, isCodexReserveHelperUnsupport
 import type { DataPlaneAdmission } from "../server/auth-cors";
 import { getMainReserveAuthorization, isMainReserveAuthorizationLive, nativeUserIdClaims, type MainReserveAuthorization } from "./reserve-availability";
 import { UpstreamRetryEvidenceError } from "../lib/upstream-retry";
-import { CODEX_MAIN_DUPLICATE_ACTION, configuredCodexMainDuplicate } from "./collision-identity";
+import { CODEX_MAIN_DUPLICATE_ACTION, codexCollisionIdentityMatchesAny, configuredCodexMainDuplicate, type CodexCollisionIdentity } from "./collision-identity";
 import { AgentAssertionUnsupportedError, authorizationCredential, hasAgentAssertionAuthorization } from "../lib/authorization-scheme";
 
 /**
@@ -915,7 +915,7 @@ export interface ResolveCodexAuthContextOptions {
   excludeAccountId?: string;
   /** Request-local visited accounts, applied before candidate ranking and auth. */
   excludeAccountIds?: ReadonlySet<string>;
-  excludeWorkspaceIds?: ReadonlySet<string>;
+  excludeIdentities?: readonly CodexCollisionIdentity[];
   /** Resolve exactly this account without consulting or mutating Pool selection. */
   accountId?: string;
   /** Final native model selected for this request, used to select its quota group. */
@@ -1368,13 +1368,12 @@ async function resolveCodexAuthContextUnannotated(
     const observedDeniedModelAccountIds = cachedDeniedCodexAccountIdsForModel(options.modelId, undefined, { excludeAccountIds, observedOnly: true });
     eligibility.deniedModelAccountIds = deniedModelAccountIds;
     let excludedForModelRefusal = false;
-    const callerWorkspace = requestScopedMainCredential ? callerCodexWorkspaceAccountId(headers) : undefined;
-    const callerWorkspaceAlreadyAttempted = callerWorkspace !== undefined
-      && options.excludeWorkspaceIds?.has(callerWorkspace) === true;
+    const callerIdentityAlreadyAttempted = requestScopedMainCredential
+      && codexCollisionIdentityMatchesAny(callerCodexCollisionIdentity(headers), options.excludeIdentities);
     const selectionOptions = {
-      excludeAccountIds: callerWorkspaceAlreadyAttempted
+      excludeAccountIds: callerIdentityAlreadyAttempted
         ? new Set([...(options.excludeAccountIds ?? []), MAIN_CODEX_ACCOUNT_ID]) : options.excludeAccountIds,
-      excludeWorkspaceIds: options.excludeWorkspaceIds,
+      excludeIdentities: options.excludeIdentities,
       onCandidateExcluded: () => { excludedForModelRefusal = true; },
       // A fixed selector (exact account, Reserve) is outside the pool-only policy (#7410).
       explicitAccountSelector: fixedAccountId !== undefined,
@@ -1475,7 +1474,7 @@ async function resolveCodexAuthContextUnannotated(
         && !(callerMatchesObservedMain(headers) && policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID))
         && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
         && !options.excludeAccountIds?.has(MAIN_CODEX_ACCOUNT_ID)
-        && !callerWorkspaceAlreadyAttempted
+        && !callerIdentityAlreadyAttempted
       ) {
         try {
           const context = await resolveKeyedCallerMain("unusable");

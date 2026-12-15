@@ -310,8 +310,44 @@ describe("Windows Store Codex Desktop CLI discovery (#9669)", () => {
     };
     expect(resolveCodexRuntime(envDeps).runtime.command).toBe(override);
     expect((await resolveCodexRuntimeAsync(envDeps)).runtime.command).toBe(override);
+
+    // Valid CODEX_CLI_PATH also skips lazy Store discovery when the persisted record is unpinned ("discovered").
+    const unpinnedDir = tempConfigDir();
+    persistCodexRuntime({ command: OLD_STORE_EXE, version: "0.177.2", source: "installed" }, { configDir: unpinnedDir }, "discovered");
+    const envWithUnpinned: ResolveCodexRuntimeDeps = { ...envDeps, configDir: unpinnedDir };
+    expect(resolveCodexRuntime(envWithUnpinned).runtime.command).toBe(override);
+    expect((await resolveCodexRuntimeAsync(envWithUnpinned)).runtime.command).toBe(override);
     expect(syncCalls).toBe(0);
     expect(asyncCalls).toBe(0);
+
+    // A failing CODEX_CLI_PATH still falls back to lazy Store discovery.
+    const failingOverrideDeps: ResolveCodexRuntimeDeps = {
+      ...envWithUnpinned,
+      existsSync: path => path === NEW_STORE_EXE,
+      ...versionMap({ [NEW_STORE_EXE]: "0.177.4" }),
+    };
+    expect(resolveCodexRuntime(failingOverrideDeps).runtime.command).toBe(NEW_STORE_EXE);
+    expect(syncCalls).toBe(1);
+  });
+
+  test("a skipped Store candidate earlier in PATH does not block forced Store discovery with discoverAlternatives=false", () => {
+    const configDir = tempConfigDir();
+    persistCodexRuntime({ command: OLD_STORE_EXE, version: "0.177.2", source: "installed" }, { configDir }, "discovered");
+    const npmDir = "/opt/npm-codex";
+    const storeResourcesDir = "/opt/store-resources";
+    const npmExe = join(npmDir, "codex.exe");
+    const storeExe = join(storeResourcesDir, "codex.exe");
+    const { execFileSync } = versionMap({ [npmExe]: "0.156.1", [storeExe]: "0.177.4" });
+    const result = resolveCodexRuntime({
+      configDir,
+      env: { PATH: `${npmDir}${process.platform === "win32" ? ";" : ":"}${storeResourcesDir}` },
+      platform: "win32",
+      existsSync: path => path === npmExe || path === storeExe,
+      discoverWindowsStoreCodex: () => storeExe,
+      execFileSync,
+      discoverAlternatives: false,
+    });
+    expect(result.runtime).toEqual({ command: storeExe, version: "0.177.4", source: "installed" });
   });
 
   test("default Store discovery returns null without spawning host PowerShell when FS/exec seams are mocked", async () => {

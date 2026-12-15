@@ -14,6 +14,11 @@ import {
 import { claimMainQuotaDispatchForWs, isMainQuotaDispatchLive, renewMainQuotaDispatchForAttempt, type MainQuotaDispatch } from "../../codex/main-account-cache";
 import type { CodexWsQuotaObserver } from "./codex-ws-metadata";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
+import {
+  codexCollisionIdentityMatchesAny,
+  codexPoolAccountCollisionIdentity,
+  type CodexCollisionIdentity,
+} from "../../codex/collision-identity";
 import { isCodexAccountGenerationLive } from "../../codex/account-store";
 import { codexQuotaRotationScope, containsCodexResponseOutput } from "../../codex/quota-rejection";
 import { codexFailureWindowOutcomeMeta } from "../../codex/routing/failure-window";
@@ -63,6 +68,7 @@ import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
 import { bindCodexDaybreakWire, codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
 import { CodexDaybreakSelectionError, daybreakEligibleAccounts } from "../../codex/daybreak-model-choice";
 import {
+  callerCodexCollisionIdentity,
   callerCodexWorkspaceAccountId,
   codexProbeLeaseId,
   codexTransientProbeGrant,
@@ -522,7 +528,7 @@ export const CODEX_POOL_TRAVERSAL_ADMISSION_MS = 30_000;
 
 export interface CodexPoolAccountRetryArgs {
   /** One traversal per Responses request, shared across pre-output refusals. */
-  traversal?: { visited: Set<string>; workspaces: Set<string>; deadline: number; accountRejected: boolean };
+  traversal?: { visited: Set<string>; identities: CodexCollisionIdentity[]; deadline: number; accountRejected: boolean };
   /** Sanitized caller input, before any selected Pool credential was materialized. */
   callerAuthHeaders: Headers;
   config: OcxConfig;
@@ -661,6 +667,26 @@ export function shouldDeferCodexResetDerivedCooldown(response: Response, enabled
 }
 
 
+function recordWrappedCodexQuotaOutcome(
+  config: OcxConfig,
+  authCtx: Extract<CodexAuthContext, { kind: "pool" | "main-pool" }>,
+  firstResponse: Response,
+  outcomeStatus: number,
+  modelId: string,
+): void {
+  if (outcomeStatus === firstResponse.status || (outcomeStatus !== 429 && outcomeStatus !== 402)) return;
+  recordCodexUpstreamOutcome(config, authCtx.accountId, outcomeStatus, {
+    ...codexQuotaOutcomeMeta(firstResponse),
+    ...codexFailureWindowOutcomeMeta(authCtx),
+    threadId: authCtx.affinityKey,
+    modelId,
+    probeLeaseId: codexProbeLeaseId(authCtx),
+    probeQuotaScope: codexProbeQuotaScope(authCtx),
+    transientProbe: codexTransientProbeGrant(authCtx),
+    writerGeneration: authCtx.writerGeneration,
+  });
+}
+
 /**
  * One account move in a bounded Responses traversal after a pre-output refusal.
  * The same-account entitlement ladder retains its independent bounds.
@@ -677,8 +703,10 @@ export async function retryCodexPoolOnAlternateAccount(
   const traversal = args.traversal;
   if (traversal) {
     traversal.visited.add(firstAuthCtx.accountId);
-    const workspace = firstAuthCtx.chatgptAccountId;
-    if (workspace) traversal.workspaces.add(workspace);
+    const firstIdentity = codexPoolAccountCollisionIdentity(config, firstAuthCtx.accountId, firstAuthCtx);
+    if (firstIdentity && !codexCollisionIdentityMatchesAny(firstIdentity, traversal.identities)) {
+      traversal.identities.push(firstIdentity);
+    }
   }
   let retryAuthCtx: CodexAuthContext | undefined;
   // A transient 5xx must record even when this request cannot move: the ordinary terminal
@@ -707,17 +735,7 @@ export async function retryCodexPoolOnAlternateAccount(
   // terminal recorder sees only that wire status and would misclassify it as transient,
   // leaving the exhausted account immediately selectable next turn.
   const recordWrappedQuotaOutcome = (): void => {
-    if (outcomeStatus === firstResponse.status || (outcomeStatus !== 429 && outcomeStatus !== 402)) return;
-    recordCodexUpstreamOutcome(config, firstAuthCtx.accountId, outcomeStatus, {
-      ...codexQuotaOutcomeMeta(firstResponse),
-      ...codexFailureWindowOutcomeMeta(firstAuthCtx),
-      threadId: firstAuthCtx.affinityKey,
-      modelId: route.modelId,
-      probeLeaseId: codexProbeLeaseId(firstAuthCtx),
-      probeQuotaScope: codexProbeQuotaScope(firstAuthCtx),
-      transientProbe: codexTransientProbeGrant(firstAuthCtx),
-      writerGeneration: firstAuthCtx.writerGeneration,
-    });
+    recordWrappedCodexQuotaOutcome(config, firstAuthCtx, firstResponse, outcomeStatus, route.modelId);
   };
   if (args.configuredSendsRemaining === 0 || (traversal && (traversal.visited.size >= CODEX_POOL_TRAVERSAL_MAX_ACCOUNTS || Date.now() >= traversal.deadline))) {
     recordWrappedQuotaOutcome();
@@ -799,7 +817,7 @@ export async function retryCodexPoolOnAlternateAccount(
           serviceTier: parsed.options.serviceTier,
           excludeAccountId: firstAuthCtx.accountId,
           excludeAccountIds: traversal?.visited,
-          excludeWorkspaceIds: traversal?.workspaces,
+          excludeIdentities: traversal?.identities,
           signal: options.abortSignal,
           admission: options.admission,
           codexAuthPolicy: options.codexAuthPolicy,
@@ -852,10 +870,12 @@ export async function retryCodexPoolOnAlternateAccount(
     return { kind: "no-alternate" };
   }
 
+  const retryIdentity = retryAuthCtx.kind === "main"
+    ? callerCodexCollisionIdentity(callerAuthHeaders)
+    : codexPoolAccountCollisionIdentity(config, retryAuthCtx.accountId, retryAuthCtx);
   if (retryAuthCtx !== firstAuthCtx && traversal
     && ((retryAuthCtx.accountId && traversal.visited.has(retryAuthCtx.accountId))
-      || traversal.workspaces.has(retryAuthCtx.kind === "main"
-        ? callerCodexWorkspaceAccountId(callerAuthHeaders) ?? "" : retryAuthCtx.chatgptAccountId))) {
+      || codexCollisionIdentityMatchesAny(retryIdentity, traversal.identities))) {
     recordWrappedQuotaOutcome();
     recordUnmovedTransientOutcome();
     accountMovePermit?.release();
@@ -1329,7 +1349,7 @@ export function codexForwardTerminalOutcomeRecorder(
 
 export interface CodexPoolTraversalState {
   visited: Set<string>;
-  workspaces: Set<string>;
+  identities: CodexCollisionIdentity[];
   deadline: number;
 }
 
@@ -1416,6 +1436,11 @@ export async function rotateCodexPoolOnRefusals(args: {
           && (await shouldRetryCodexPoolAccountModel400(upstreamResponse, args.route.modelId, args.options.abortSignal, args.parsed.modelId)
             || (await codexQuotaRotationScope(upstreamResponse, args.options.abortSignal)) === "account")) continue;
       }
+    } else if (poolRetryOutcome !== undefined) {
+      // A 5xx-wrapped quota refusal whose rotation is vetoed (e.g. non_account or
+      // replay-blocked) must still record the normalized quota outcome before delivery
+      // observes only the raw 5xx wire status.
+      recordWrappedCodexQuotaOutcome(args.config, authCtx, upstreamResponse, poolRetryOutcome, args.route.modelId);
     }
     break;
   }

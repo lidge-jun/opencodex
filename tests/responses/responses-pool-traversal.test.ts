@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { beginCodexAccountGenerationLiveCheck, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { setObservedDenialGenerationCheck } from "../../src/codex/observed-model-denials";
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
-import { clearCodexUpstreamHealth, clearThreadAccountMap, recordCodexUpstreamOutcome } from "../../src/codex/routing";
+import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexQuotaHealthSnapshot, recordCodexUpstreamOutcome } from "../../src/codex/routing";
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
 import { recordCodexModelDenialEvidence, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { markResponseNonReplayable } from "../../src/lib/upstream-retry";
@@ -187,6 +187,21 @@ test("duplicate workspace slots are skipped before ranking", async () => {
   expect(harness.sends).toEqual(["Bearer access-a", "Bearer access-c"]);
 });
 
+test("distinct Team/Business workspace members sharing chatgptAccountId remain eligible during rotation", async () => {
+  const cfg = config();
+  cfg.codexAccounts = [
+    { id: "a", email: "alice@example.com", plan: "team", isMain: false },
+    { id: "b", email: "bob@example.com", plan: "team", isMain: false },
+  ];
+  saveCodexAccountCredential("a", { accessToken: "access-a", refreshToken: "refresh-a",
+    expiresAt: Date.now() + 3_600_000, chatgptAccountId: "team-ws-1" });
+  saveCodexAccountCredential("b", { accessToken: "access-b", refreshToken: "refresh-b",
+    expiresAt: Date.now() + 3_600_000, chatgptAccountId: "team-ws-1" });
+  const harness = installHarness({ responseForSend(auth) { if (auth === "Bearer access-a") return quotaDenial(); } });
+  expect((await call(cfg)).status).toBe(200);
+  expect(harness.sends).toEqual(["Bearer access-a", "Bearer access-b"]);
+});
+
 test.each([1, 2, 3])("an explicit shared send ceiling of %s is never exceeded", async limit => {
   const budget = createRequestExecutionBudget({ ...CODEX_TEXT_GUARDED_BUDGET_POLICY,
     maxTotalModelSends: limit, baseSendAllowance: limit, finalRecoveryAllowance: 0,
@@ -256,6 +271,32 @@ test("ingress accounts every physical send within its shared spend allowance", a
   } finally { tracker.settle(undefined); }
 });
 
+test("spend-ledger ceiling stops account-rejection traversal before C when only two sends fit", async () => {
+  const tightLines: string[] = [];
+  const tightLedger = createSpendReservationLedger({
+    journal: { read: () => [...tightLines], append: line => { tightLines.push(line); }, rewrite: next => { tightLines.splice(0, tightLines.length, ...next); } },
+    policy: { ...DEFAULT_SPEND_RESERVATION_POLICY, root: { maxTokens: 1_000 } },
+  });
+  const tightTracker = createRequestSpendTracker(
+    { model, provider: "openai", spendInputEstimateTokens: 100, spendOutputCeilingTokens: 400 },
+    "fixture-root-tight",
+    tightLedger,
+  );
+  const tightBudget = createRequestExecutionBudget(
+    { ...CODEX_TEXT_GUARDED_BUDGET_POLICY, accountRejectionTraversal: true },
+    undefined,
+    tightTracker,
+  );
+  const tightHarness = installHarness({ responseForSend(auth) {
+    if (auth === "Bearer access-a") return modelDenial();
+    if (auth === "Bearer access-b") return quotaDenial();
+  } });
+  try {
+    expect((await call(config(), model, { sendBudget: tightBudget })).status).toBe(429);
+    expect(tightHarness.sends).toEqual(["Bearer access-a", "Bearer access-b"]);
+  } finally { tightTracker.settle(undefined); }
+});
+
 test("the traversal deadline stops a later send", async () => {
   const originalNow = Date.now;
   const clock = spyOn(Date, "now").mockImplementation(() => originalNow());
@@ -294,10 +335,33 @@ test.each([
   '{"error":{"code":"usage_limit_reached","code":"organization_usage_limit_exceeded"}}',
   '{"code":"organization_usage_limit_exceeded","error":{"code":"usage_limit_reached"}}',
   '{"error":{"code":"usage_limit_reached"},"output":[{"type":"function_call"}]}',
+  '{"error":{"code":"usage_limit_reached","output":[{"type":"function_call"}]}}',
   '{"error":{"code":"insufficient_quota"}}',
   '{"error":{"message":"usage_limit_reached"}}',
 ])("ambiguous quota evidence cannot authorize traversal (%s)", async body => {
   expect(await codexQuotaRotationScope(new Response(body, { status: 429 }))).not.toBe("account");
+});
+
+test("output inside the error envelope on B vetoes further traversal", async () => {
+  const harness = installHarness({ responseForSend(auth) {
+    if (auth === "Bearer access-a") return modelDenial();
+    if (auth === "Bearer access-b") {
+      return Response.json({
+        error: { code: "usage_limit_reached", output: [{ type: "function_call", call_id: "fixture-call" }] },
+      }, { status: 429 });
+    }
+  } });
+  expect((await call()).status).toBe(429);
+  expect(harness.sends).toEqual(["Bearer access-a", "Bearer access-b"]);
+});
+
+test("5xx-wrapped organization quota denial vetoes rotation while still recording the normalized quota cooldown", async () => {
+  const harness = installHarness({ responseForSend: () => Response.json({
+    error: { code: "organization_usage_limit_exceeded", message: "usage limit reached" },
+  }, { status: 502 }) });
+  expect((await call()).status).toBe(502);
+  expect([...new Set(harness.sends)]).toEqual(["Bearer access-a"]);
+  expect(getCodexQuotaHealthSnapshot("a")?.cooldownUntil).toBeGreaterThan(Date.now());
 });
 
 test("5xx-wrapped quota payloads with scoped errors or output are classified as non_account without authorizing traversal", async () => {

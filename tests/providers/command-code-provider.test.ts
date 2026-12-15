@@ -9,6 +9,7 @@ import { handleResponses } from "../../src/server/responses";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { budgetOwner } from "../helpers/send-budget-owner";
 import type { OcxConfig } from "../../src/types";
+import { isRateLimitOrQuotaFailureMessage } from "../../src/lib/errors";
 import { commandCodeSessionId, createCommandCodeAdapter } from "../../src/adapters/command-code";
 import { COMMAND_CODE_WHOAMI_URL, DEFAULT_COMMAND_CODE_VERSION } from "../../src/providers/command-code-client";
 import { projectContextCache } from "../../src/adapters/command-code-project-context";
@@ -1423,7 +1424,27 @@ describe("Command Code provider", () => {
     } as OcxProviderConfig);
     const req = await builtRequest({ ...parsed(), options: { maxOutputTokens: 100 } });
 
-    for (const minVersion of [undefined, "1.96.0; injected", "not-semver", "1.2.3-" + "a".repeat(40)]) {
+    for (const validPrerelease of ["1.96.0-rc.1", "1.96.0-beta.2"]) {
+      const res = await adapterWith(() => Response.json({
+        success: false,
+        error: { code: "upgrade_required", minVersion: validPrerelease },
+      }, { status: 403 })).fetchResponse!(req);
+      expect(res.status).toBe(400);
+      const body = await res.json() as { error: { message: string } };
+      expect(body.error.message).toContain(validPrerelease);
+      expect(isRateLimitOrQuotaFailureMessage(body.error.message)).toBe(false);
+    }
+
+    for (const minVersion of [
+      undefined,
+      "1.96.0; injected",
+      "not-semver",
+      "1.96.0-..",
+      "01.96.0",
+      "1.96.0-01",
+      "1.96.0-throttling",
+      "1.2.3-" + "a".repeat(40),
+    ]) {
       const res = await adapterWith(() => Response.json({
         success: false,
         error: { code: "upgrade_required", ...(minVersion !== undefined ? { minVersion } : {}) },
@@ -1433,6 +1454,11 @@ describe("Command Code provider", () => {
       expect(body.error.message).toContain("commandCodeVersion");
       expect(body.error.message).not.toContain("injected");
       expect(body.error.message).not.toContain("not-semver");
+      expect(body.error.message).not.toContain("1.96.0-..");
+      expect(body.error.message).not.toContain("01.96.0");
+      expect(body.error.message).not.toContain("1.96.0-01");
+      expect(body.error.message).not.toContain("throttling");
+      expect(isRateLimitOrQuotaFailureMessage(body.error.message)).toBe(false);
     }
 
     // Other statuses, other 403 codes, malformed JSON, oversized (>8 KiB), and invalid UTF-8 stay untouched.

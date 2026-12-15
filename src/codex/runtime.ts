@@ -1306,7 +1306,6 @@ function* resolveCodexRuntimeSteps(
     if (candidate.source === "fallback" && deps.probeVersion === false && appCandidates.length > 0) return;
     const key = candidate.command.toLowerCase();
     if (seen.has(key)) return;
-    seen.add(key);
     if (
       !forceProbe
       && deps.discoverAlternatives === false
@@ -1315,6 +1314,7 @@ function* resolveCodexRuntimeSteps(
     ) {
       return;
     }
+    seen.add(key);
     const probed = (yield { kind: "probe", candidate }) as VersionProbeResult;
     if (!probed.ok) {
       failures.push({ command: candidate.command, source: candidate.source, reason: probed.reason });
@@ -1331,9 +1331,15 @@ function* resolveCodexRuntimeSteps(
   // Lazy Windows Store discovery (#9669): skip spawning PowerShell on fast-path hits
   // (valid CODEX_CLI_PATH, pinned selection, or PATH when discoverAlternatives is false)
   // and on deferred exec-free probes.
+  const envOverrideValid = Boolean(
+    envPath && valid.some(item => sameRuntimeCommand(item.command, envPath) && item.source === "environment"),
+  );
   const shouldDiscoverWindowsStore = (deps.platform ?? process.platform) === "win32"
     && deps.probeVersion !== false
-    && (deps.discoverAlternatives !== false || valid.length === 0 || persistedIsUnpinned || valid[0]?.source === "installed");
+    && (
+      deps.discoverAlternatives !== false
+      || (!envOverrideValid && (valid.length === 0 || persistedIsUnpinned || valid[0]?.source === "installed"))
+    );
   if (shouldDiscoverWindowsStore) {
     const storeCommand = (yield { kind: "discover-windows-store" }) as string | null;
     if (storeCommand) {

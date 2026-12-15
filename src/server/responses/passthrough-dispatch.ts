@@ -1024,7 +1024,7 @@ export async function preparePassthroughExchange(
     const preOutputRefusals = new PoolPreOutputRefusals();
     const poolTraversal = {
       visited: new Set<string>(),
-      workspaces: new Set<string>(),
+      identities: [],
       deadline: Date.now() + CODEX_POOL_TRAVERSAL_ADMISSION_MS,
     };
     const preOutputRefusalHold = () => subscriptionPreOutputRefusalHold(admissionState.authCtx, route.provider, connectMs, options.comboAttempt);

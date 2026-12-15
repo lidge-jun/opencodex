@@ -805,7 +805,8 @@ function createRequestExecutionBudgetWithLedger(
       // an earlier seed to turn a request-total exception into a token-ceiling exception.
       const spendTargetKey = recovery
         ? `${recovery.reservationPrefix}:${++recovery.reservationSequence}`
-        : intent.incrementalRecovery ? `fresh-spend:${++logicalRequestSeq}` : intent.targetKey;
+        : (intent.incrementalRecovery || intent.sendClass === "account-rejection")
+          ? `fresh-spend:${++logicalRequestSeq}` : intent.targetKey;
       const spendTarget = { ...intent.spendScopes, targetKey: spendTargetKey,
         ...(auxiliary ? { estimate: intent.spendEstimate, auxiliary: true } : {}) };
       budget.startRequest?.(spendTarget);

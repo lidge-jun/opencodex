@@ -612,7 +612,10 @@ async function normalizeCommandCodePlanRefusal(
 }
 
 const COMMAND_CODE_UPGRADE_REFUSAL_MARKER = "upgrade-required";
-const COMMAND_CODE_SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+// Strict SemVer core + standard release-channel prereleases only (no leading zeros,
+// no empty identifiers, and no arbitrary prose tags that could steer downstream
+// rate-limit/retry classifiers).
+const COMMAND_CODE_SEMVER_PATTERN = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:alpha|beta|rc|canary|dev|nightly|preview)(?:\.(?:0|[1-9]\d*))*)?$/i;
 const verifiedUpgradeRefusals = new WeakSet<Response>();
 
 function commandCodeUpgradeRefusalMessage(minVersion: string | undefined): string {

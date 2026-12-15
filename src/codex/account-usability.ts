@@ -9,13 +9,18 @@ import { hasLegacyMainCodexPoolAccount, isSelectableCodexPoolAccount } from "./a
 import type { OcxConfig } from "../types";
 import { isNativeMainTrafficBlocked } from "./native-profile-startup";
 import { isMainAccountHardLocked } from "./main-account-hard-lock";
-import { configuredCodexMainDuplicate } from "./collision-identity";
+import {
+  codexCollisionIdentityMatchesAny,
+  codexPoolAccountCollisionIdentity,
+  configuredCodexMainDuplicate,
+  type CodexCollisionIdentity,
+} from "./collision-identity";
 
 export interface CodexAccountUsabilityOptions {
   /** Accounts already attempted by this request. Never restored by ordering fallbacks. */
   excludeAccountIds?: ReadonlySet<string>;
-  /** Duplicate slots for an already attempted workspace do not buy another send. */
-  excludeWorkspaceIds?: ReadonlySet<string>;
+  /** Duplicate slots for an already attempted member-plus-workspace identity do not buy another send. */
+  excludeIdentities?: readonly CodexCollisionIdentity[];
   /** Route using cached runtime state only; the caller must reject selected main before auth. */
   nativeMainSelectionOnly?: boolean;
   /** Liveness override; ownership/read fences independently control physical credential reads. */
@@ -135,7 +140,10 @@ export function codexAccountUnusableReason(
   if (isAccountNeedsReauth(accountId)) return "needs_reauth";
   const record = readCodexAccountRecord(accountId);
   if (!record?.credential) return "missing_credential";
-  if (options.excludeWorkspaceIds?.has(record.credential.chatgptAccountId)) return "already_attempted";
+  if (codexCollisionIdentityMatchesAny(
+    codexPoolAccountCollisionIdentity(config, accountId, record.credential),
+    options.excludeIdentities,
+  )) return "already_attempted";
   if (record.deletedAt != null) return "deleted";
   if (record.codexValidationPending) return "validation_pending";
   if (configuredCodexMainDuplicate(config, accountId)) return "duplicate_main";

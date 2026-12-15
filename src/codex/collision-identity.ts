@@ -29,6 +29,28 @@ export function sameCodexCollisionIdentity(a: CodexCollisionIdentity, b: CodexCo
   return !aEmail || !bEmail || aEmail === bEmail;
 }
 
+export function codexCollisionIdentityMatchesAny(
+  candidate: CodexCollisionIdentity | undefined,
+  excluded: readonly CodexCollisionIdentity[] | undefined,
+): boolean {
+  return Boolean(candidate && excluded?.some(item => sameCodexCollisionIdentity(item, candidate)));
+}
+
+export function codexPoolAccountCollisionIdentity(
+  config: Pick<OcxConfig, "codexAccounts">,
+  accountId: string,
+  credential: { chatgptAccountId?: string; accessToken?: string },
+): CodexCollisionIdentity | undefined {
+  if (!credential.chatgptAccountId) return undefined;
+  const account = config.codexAccounts?.find(row => row.id === accountId);
+  const storedEmail = account ? normalizedEmail(account.email) : undefined;
+  const email = storedEmail && storedEmail !== normalizedEmail(accountId)
+    ? storedEmail : (credential.accessToken ? extractEmail(undefined, credential.accessToken) : undefined);
+  const plan = account && codexPlanKey(account.plan)
+    ? account.plan : (credential.accessToken ? extractChatgptPlanType(undefined, credential.accessToken) : undefined);
+  return { accountId: credential.chatgptAccountId, email, plan };
+}
+
 // Ambient scope comparison is memory-only, including when the default-home resolver would probe WSL.
 function homeScope(): string {
   return JSON.stringify([process.env.CODEX_HOME, process.env.HOME, process.env.USERPROFILE, process.env.OPENCODEX_HOME]);
@@ -87,11 +109,8 @@ export function isStoredCodexMainDuplicate(account: CodexAccount): boolean {
   if (account.isMain || !main) return false;
   const credential = getCodexAccountCredential(account.id);
   if (!credential?.chatgptAccountId) return false;
-  const storedEmail = normalizedEmail(account.email);
-  const email = storedEmail && storedEmail !== normalizedEmail(account.id)
-    ? storedEmail : extractEmail(undefined, credential.accessToken);
-  return sameCodexCollisionIdentity({ accountId: credential.chatgptAccountId, email,
-    plan: codexPlanKey(account.plan) ? account.plan : extractChatgptPlanType(undefined, credential.accessToken) }, main);
+  const identity = codexPoolAccountCollisionIdentity({ codexAccounts: [account] }, account.id, credential);
+  return identity !== undefined && sameCodexCollisionIdentity(identity, main);
 }
 
 export const CODEX_MAIN_DUPLICATE_ACTION =

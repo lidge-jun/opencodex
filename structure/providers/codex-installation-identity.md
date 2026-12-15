@@ -1,7 +1,7 @@
 # Codex installation identity
 
-Responses rotation carries request-local visited slot and workspace sets into authentication.
-Duplicate slots and attempted workspaces leave candidacy before ranking. Each selected credential
+Responses rotation carries request-local visited slot and member-plus-workspace identity sets into authentication.
+Duplicate slots for the same member identity leave candidacy before ranking while distinct Team/Business members sharing a workspace remain eligible. Each selected credential
 passes the existing generation, caller scope, account policy and dispatch checks.
 
 `src/codex/installation-id.ts` derives a stable UUIDv4-layout identity from the canonical

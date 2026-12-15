@@ -322,7 +322,10 @@ async function exhaustionCodeFromResponse(
     if (isUnsafeJsonDocument(body.text)) return {};
     const record = payload && typeof payload === "object" && !Array.isArray(payload)
       ? payload as Record<string, unknown> : undefined;
-    const hasOutput = record !== undefined && containsCodexResponseOutput(record);
+    const nestedError = record?.error && typeof record.error === "object" && !Array.isArray(record.error)
+      ? record.error as Record<string, unknown> : undefined;
+    const hasOutput = (record !== undefined && containsCodexResponseOutput(record))
+      || (nestedError !== undefined && containsCodexResponseOutput(nestedError));
     const accountScoped = !hasOutput
       && structuredAllowedCode(payload, ACCOUNT_EXHAUSTION_CODES) !== undefined;
     const resetEligible = structuredAllowedCode(payload, RESET_ELIGIBLE_CODES);
