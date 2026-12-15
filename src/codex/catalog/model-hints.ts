@@ -1,4 +1,5 @@
 import { projectThoughtLevels } from "../../adapters/agy-acp/options";
+import { configuredPersistentReasoning } from "../../reasoning-effort";
 import { canInferVendorContext, vendorContextInference } from "./vendor-context";
 import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
 import { initialModelSelectionPending } from "../../providers/initial-model-selection";
@@ -392,6 +393,7 @@ export function applyProviderConfigHints(
     supportsReasoningEffort: _staleReasoningEffort,
     defaultThinkingEnabled: _staleDefaultThinking,
     reasoningEfforts: _staleReasoningEfforts,
+    configuredPersistentReasoning: _stalePersistentReasoning,
     defaultReasoningEffort: _staleDefaultEffort,
     ...modelWithoutServiceTier
   } = model;
@@ -419,6 +421,7 @@ export function applyProviderConfigHints(
     ...(hintedWindow !== undefined ? { contextWindow: hintedWindow } : {}),
     ...(inputModalities ? { inputModalities } : {}),
     ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
+    ...(configuredPersistentReasoning(prov, model.id) ? { configuredPersistentReasoning: true } : {}),
     ...(suppressSyntheticMax ? { suppressSyntheticMax: true } : {}),
     ...(configuredMaxInput !== undefined
       ? {

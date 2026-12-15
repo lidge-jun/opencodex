@@ -111,6 +111,7 @@ export interface CatalogModel {
   owned_by?: string;
   agyThoughtLevels?: import("../../adapters/agy-acp/options").AgyThoughtLevels;
   reasoningEfforts?: string[];
+  configuredPersistentReasoning?: boolean;
   supportsReasoning?: boolean;
   supportsThinkingToggle?: boolean;
   supportsReasoningEffort?: boolean;

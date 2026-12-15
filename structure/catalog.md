@@ -510,7 +510,7 @@ main cap. Injection-effort input remains a separate contract.
 Operator-owned `pinnedReasoningEffort`, `modelPinnedReasoningEfforts`, and root
 `modelPinnedEfforts` resolve before applicable effort caps at the final destination.
 Provider model pins precede provider-wide pins, then global selector/destination pins.
-A pin can raise the effective caller effort; the later cap can still lower or omit it.
+A pin can raise the effective caller effort; the later cap can still lower or omit it. Persistent requests bypass pins and non-empty effort caps on models that support Persistent. Unsupported destinations resolve them to a standard rung, subject to the cap; an empty ladder strips effort. Routed support requires a per-model Persistent declaration, while native support comes from the shipped catalog row.
 On legacy effort paths, `none` means explicit-effort omission (provider default), not guaranteed reasoning disablement. For a declared thinking toggle, the client compatibility decoder resolves `none` to thinking off before strength policy; an independent `thinkingEnabled` boolean takes precedence. Effort caps do not clear that switch, and a destination change restores the original thinking choice alongside effort before normalization.
 Compaction maintenance is exempt. Pins are user overlays and do not alter registry seeds, model discovery or advertised ladders.
 Native Chat applies qualifying caps even without a pin, and normalizes pinned values and values rewritten by a cap through provider wire
