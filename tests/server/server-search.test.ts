@@ -430,11 +430,16 @@ test.each([
   ["rate_limit_exceeded", "an output field", "gpt-test", ["pool-a"], { output: [] }, ["acct-main", "acct-main"]],
   ["usage_limit_reached", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"]],
   ["usage_limit_reached", "an output field", "gpt-test", ["pool-a"], { output: [] }, ["acct-main", "acct-pool-a"]],
+  ["usage_limit_reached", "a 65535-byte body", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"], 65_535],
+  ["usage_limit_reached", "a 65537-byte body", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"], 65_537],
+  ["rate_limit_exceeded", "a 65537-byte body", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-main"], 65_537],
   ["insufficient_quota", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"]],
   ["organization_usage_limit_exceeded", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"]],
-])("a search 429 %s with %s cools the account only for a usage limit", async (type, _setup, model, pool, extra, accounts) => {
+])("a search 429 %s with %s cools the account only for a usage limit", async (type, _setup, model, pool, extra, accounts, bytes = 0) => {
   const captured: CapturedRequest[] = [];
-  const upstream = fakeSearchUpstream(captured, 429, { error: { type, message: "refused" }, ...extra });
+  const body = { error: { type, message: "" }, ...extra };
+  body.error.message = bytes ? "x".repeat(bytes - JSON.stringify(body).length) : "refused";
+  const upstream = fakeSearchUpstream(captured, 429, body);
   const exact = exactSearchConfig();
   const config = {
     ...exact,

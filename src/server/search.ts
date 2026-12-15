@@ -241,7 +241,7 @@ export async function handleSearch(
 
     // Search has its own rate limit. Only a named usage limit may cool the account down for model turns.
     if (upstreamResponse.status === 429 &&
-        (observed.oversized || !await codexUsageLimitNamed(new Response(observed.bytes)))) {
+        (observed.oversized || !await codexUsageLimitNamed(new Response(observed.bytes), SEARCH_RESPONSE_MAX_BYTES))) {
       upstream.releaseProbeLease?.();
     } else {
       upstream.recordOutcome?.(upstreamResponse.status);

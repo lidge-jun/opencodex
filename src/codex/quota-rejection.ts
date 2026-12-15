@@ -310,6 +310,7 @@ function structuredAllowedCode(payload: unknown, allowed: ReadonlySet<string>): 
 async function exhaustionCodeFromResponse(
   response: Response,
   signal?: AbortSignal,
+  maxBytes?: number,
 ): Promise<{
   resetEligible?: CodexResetEligibleExhaustionCode;
   scoped?: CodexScopedExhaustionCode;
@@ -318,7 +319,7 @@ async function exhaustionCodeFromResponse(
   usageLimitNamed?: boolean;
 }> {
   try {
-    const body = await readBoundedResponseBody(response.clone(), { signal, fatalUtf8: true });
+    const body = await readBoundedResponseBody(response.clone(), { signal, fatalUtf8: true, maxBytes });
     if (!body.displaySafe || body.truncated || !body.text.trim()) return {};
     const payload = JSON.parse(body.text) as unknown;
     // JSON.parse silently keeps the last duplicate key, making contradictory
@@ -358,8 +359,8 @@ export async function codexQuotaRotationScope(
 }
 
 /** Whether the body names an account, organization or project usage limit. Grants no retry or reset authority. */
-export async function codexUsageLimitNamed(response: Response): Promise<boolean> {
-  return (await exhaustionCodeFromResponse(response)).usageLimitNamed === true;
+export async function codexUsageLimitNamed(response: Response, maxBytes?: number): Promise<boolean> {
+  return (await exhaustionCodeFromResponse(response, undefined, maxBytes)).usageLimitNamed === true;
 }
 
 /**
