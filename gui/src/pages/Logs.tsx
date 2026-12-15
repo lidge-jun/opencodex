@@ -1163,7 +1163,11 @@ function LogDetailDialog({
 
         <section className="log-detail-section" aria-labelledby="log-detail-basic">
           <h4 id="log-detail-basic" className="log-detail-section-title">{t("logs.detail.section.basic")}</h4>
-          <div className="log-detail-grid">
+          <div className={cn(
+            "log-detail-grid",
+            detail.tierOutcome?.jevQuotaPacing &&
+              "grid-cols-[fit-content(40%)_minmax(0,1fr)] [overflow-wrap:anywhere] [&_button]:max-w-full [&_button]:whitespace-normal",
+          )}>
             <span className="muted">{t("logs.col.time")}</span><span className="mono">{formatLogDateTime(detail.timestamp, localeTag, serverTimeZone)}</span>
             <span className="muted">{t("logs.detail.outcome.label")}</span>
             <span>{t(outcomeKey(detail))}</span>
