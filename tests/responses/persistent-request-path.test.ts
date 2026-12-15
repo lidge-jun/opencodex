@@ -60,6 +60,21 @@ test("only the canonical ChatGPT forward destination counts as native Persistent
   expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "high" } }, native, "gpt-6.1-terra")).toEqual({ reasoning: { effort: "high" } });
 });
 
+test("a canonical forward provider under another name keeps Persistent through normalization and caps", () => {
+  const route = { provider: native, modelId: "gpt-6.3-astra" };
+  const parsed = request();
+  normalizeThinkingOptions(native, "gpt-6.3-astra", parsed.options);
+  expect(parsed.options.reasoning).toBe("disabled");
+  expect(applyEffortCap(parsed, new Headers(), config, supportedLadderFor(route))).toBeNull();
+  expect(parsed._rawBody?.reasoning?.effort).toBe("disabled");
+  const persistent = parseRequest({ model: "gpt-6.3-astra", input: "hello", reasoning: { effort: "persistent" } });
+  normalizeThinkingOptions(native, "gpt-6.3-astra", persistent.options);
+  expect(persistent.options.reasoning).toBe("disabled");
+  const unsupported = request();
+  normalizeThinkingOptions(native, "gpt-6.1-terra", unsupported.options);
+  expect(unsupported.options.reasoning).toBe(nativeEffortClamp("gpt-6.1-terra", "max") ?? "max");
+});
+
 test("pins and caps preserve supported Persistent and lower unsupported Persistent", () => {
   const supportedRoute = { provider: native, modelId: "gpt-6.3-astra" };
   const unsupportedRoute = { provider: native, modelId: "gpt-6.1-terra" };
