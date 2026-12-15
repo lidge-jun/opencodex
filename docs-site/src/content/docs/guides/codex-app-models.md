@@ -346,10 +346,11 @@ and estimates speed from intervals when the proxy sent only the selected model. 
 the model sent upstream, so a direct request and a Combo targeting that model can share
 evidence. A Fast interval on one model cannot establish the Fast rate of another.
 
-For GPT-6.3 Astra, Auto uses observed Fast usage where available. For intervals at Standard
-on that model it estimates twice the consumption at Fast. For example, suppose the account
-has used 60% and the current pace at Standard would use another 16 percentage points.
-The Fast projection is 92%, within the default 95% target. The account reading already
+For GPT-6.3 Astra, Auto uses measured Fast consumption where available. For an interval
+labelled Standard, it estimates Fast would use twice as much quota. Suppose every interval
+in the forecast used only GPT-6.3 Astra at Standard. If the account has used 60% and would
+use another 16 percentage points at Standard, the Fast forecast is 92%, within the default
+95% target. Traffic on other models can change this estimate. The account reading already
 reflects model costs. Auto never divides that reading by a model multiplier.
 
 Auto projects usage from the time of the latest reading through reset. Speed history includes
@@ -369,8 +370,12 @@ models, including older history without model identifiers, still count toward ac
 but cannot satisfy that minimum. When recent usage has risen, Auto needs to see some of
 that increase in an interval with only the selected model. For example, after several days
 using only GPT-6.3 Astra, switching back to GPT-6.2 Astra can start at Standard until Auto
-sees fresh usage on that model. Time with no recorded sends and no change in quota adds
-no consumption to the forecast.
+sees fresh usage on that model.
+
+An interval adds no consumption to the forecast if the quota reading stays flat and the
+interval has no speed label. A send up to 15 minutes before the interval can still affect
+its label. If that send used another model, Auto can still budget for the selected model's
+usage during the interval.
 
 Stale or incomplete evidence, API-key routes and providers without comparable subscription
 windows use Standard under Auto.

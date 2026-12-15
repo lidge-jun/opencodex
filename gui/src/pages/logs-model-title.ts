@@ -1,4 +1,5 @@
 import type { TFn } from "../i18n/shared";
+import { autoSpeedName } from "./logs-speed-label";
 
 export interface ModelTitleTierOutcome {
   confirmation?: "confirmed" | "assumed" | "downgraded" | "unknown";
@@ -63,7 +64,12 @@ function speedReason(code: string, t: TFn) {
 }
 
 export function quotaPacingLabel(pacing: ModelTitleTierOutcome["jevQuotaPacing"], t: TFn): string | undefined {
-  return pacing ? t("logs.modelTooltip.quotaPacing", { requested: pacing.requestedTier ?? "—", sent: pacing.sentTier, reason: speedReason(pacing.reason, t) }) : undefined;
+  if (!pacing) return undefined;
+  return t("logs.modelTooltip.quotaPacing", {
+    requested: autoSpeedName(pacing.requestedTier ?? "—", t),
+    sent: autoSpeedName(pacing.sentTier, t),
+    reason: speedReason(pacing.reason, t),
+  });
 }
 
 export function modelTitle(log: ModelTitleEntry, t: TFn): string {

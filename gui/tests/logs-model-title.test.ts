@@ -36,6 +36,18 @@ test("model diagnostics localize every label and use one Unicode middle dot betw
   );
 });
 
+test("Auto translates the request and sent speed while the upstream echo stays verbatim", () => {
+  const t: TFn = (key, vars) => interpolate(DICTS.ja[key], vars);
+  for (const [sentTier, label] of [["standard", "標準"], ["fast", "高速"], ["ultrafast", "超高速"]]) {
+    const pacing = { requestedTier: "auto", plannedTier: "ultrafast", sentTier, reason: "sustainable" };
+    const text = quotaPacingLabel(pacing, t)!;
+    expect(text).toContain(`要求 自動、送信 ${label}`);
+    const title = modelTitle(entry({ responseServiceTier: "priority", tierOutcome: { jevQuotaPacing: pacing } }), t);
+    expect(title).toContain(text);
+    expect(title).toContain("=priority");
+  }
+});
+
 for (const [reason, key] of [
   ["native_wire_standard", "models.autoSpeed.nativeStandard"],
   ["accelerated_tier_not_serialized", "models.autoSpeed.notSent"],

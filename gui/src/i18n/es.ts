@@ -2973,7 +2973,7 @@ export const es = {
   "integrations.lazycodexRoles.auto.proposalFor": "Propuesta para {role}",
   "integrations.lazycodexRoles.auto.tierEffort": "Nivel {tier}, esfuerzo {effort}",
   "integrations.lazycodexRoles.auto.tierFast": "Rápido",
-  "integrations.lazycodexRoles.auto.tierStandard": "Norma",
+  "integrations.lazycodexRoles.auto.tierStandard": "Estándar",
   "integrations.lazycodexRoles.auto.tierFrontier": "Frontera",
   "integrations.lazycodexRoles.auto.effortGlance": "Mirar",
   "integrations.lazycodexRoles.auto.effortMeasured": "medido",

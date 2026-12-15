@@ -28,7 +28,7 @@ import { DEFAULT_LOG_FILTER_STATE, extractLogFilterOptions, filterLogs, hasActiv
 import type { LogsTab } from "./logs-tab-keydown";
 import { logsTabKeyDown, readTabFromHash, selectLogsTab } from "./logs-tab-keydown";
 import { isModelRerouted, modelTitle, quotaPacingLabel, type ModelTitleTierOutcome } from "./logs-model-title";
-import { speedLabel } from "./logs-speed-label";
+import { autoSpeedName, speedLabel } from "./logs-speed-label";
 import { decodeRateLabelKeys } from "./logs-decode-rate";
 import { failureAttributionLabels, failureDetailLabel, failureSummary, isInterruptedWebSocketDelivery, upstreamConditionLabel } from "./logs-failure-summary";
 import "./logs-decode-rate.css";
@@ -939,6 +939,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
                 const decodeRate = log.displayMetrics?.decodeTokPerSecond;
                 const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
                 const when = formatLogDateParts(log.timestamp, localeTag, serverTimeZone);
+                const speed = speedLabel(log, t);
                 const detailLabel = `${t("logs.details")}: ${log.requestId ?? log.status}`;
                 return (
                <tr
@@ -974,7 +975,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
                            {t("logs.badge.interceptedHelper", { model: log.shadowCallRewrittenFrom })}
                          </span>
                        )}
-                       {speedLabel(log) && <span className="badge badge-amber">{speedLabel(log)}</span>}
+                       {speed && <span className="badge badge-amber">{speed}</span>}
                        <ProtocolBadge trace={log.protocolTrace} t={t} />
                      </span>
                      {isInterruptedWebSocketDelivery(log) && (
@@ -1235,7 +1236,7 @@ function LogDetailDialog({
                 <span>{quotaPacingLabel(detail.tierOutcome.jevQuotaPacing, t)}</span>
                 {detail.tierOutcome.jevQuotaPacing.plannedTier && <>
                   <span className="muted">{t("models.autoSpeed.picked")}</span>
-                  <span>{detail.tierOutcome.jevQuotaPacing.plannedTier}
+                  <span>{autoSpeedName(detail.tierOutcome.jevQuotaPacing.plannedTier, t)}
                     {detail.responseServiceTier && <> · {t("logs.modelTooltip.responseTier")} {detail.responseServiceTier}</>}
                   </span>
                 </>}
@@ -1244,9 +1245,9 @@ function LogDetailDialog({
                   <div>{detail.tierOutcome.jevQuotaPacing.forecast.windows.map(row => (
                     <div key={row.window}>
                       <strong>{t(row.window === "5h" ? "codexAuth.fiveHour" : row.window === "weekly" ? "hardLockBanner.weekly" : "hardLockBanner.monthly")}</strong>
-                      {" "}{row.used}% → {t("integrations.lazycodexRoles.auto.tierStandard")} {row.standard}%
-                      {row.fast !== undefined && <> · {t("cws.target.speedTier.fast")} {row.fast}%</>}
-                      {row.ultrafast !== undefined && <> · {t("cws.target.speedTier.ultrafast")} {row.ultrafast}%</>}
+                      {" "}{row.used}% → {autoSpeedName("standard", t)} {row.standard}%
+                      {row.fast !== undefined && <> · {autoSpeedName("fast", t)} {row.fast}%</>}
+                      {row.ultrafast !== undefined && <> · {autoSpeedName("ultrafast", t)} {row.ultrafast}%</>}
                     </div>
                   ))}</div>
                 </>}

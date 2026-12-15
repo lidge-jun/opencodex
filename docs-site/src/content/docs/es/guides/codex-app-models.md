@@ -200,10 +200,12 @@ y un Combo con ese mismo destino pueden compartir datos. El consumo de un modelo
 para determinar el de otro en Fast.
 
 Para GPT-6.3 Astra, Auto usa el consumo observado en Fast cuando está disponible. En los intervalos
-con velocidad estándar de ese modelo, estima que Fast consumiría el doble. Por ejemplo, si la cuenta
+con velocidad estándar de ese modelo, estima que Fast consumiría el doble. Por ejemplo, supongamos que
+en todos los intervalos de la previsión solo se usó GPT-6.3 Astra a velocidad estándar. Si la cuenta
 ya ha usado el 60 % y al ritmo estándar consumiría otros 16 puntos porcentuales, la previsión con
-Fast es del 92 %, dentro del objetivo inicial del 95 %. La lectura de la cuenta ya refleja el coste
-de cada modelo. Auto nunca divide esa lectura por un multiplicador del modelo.
+Fast es del 92 %, dentro del objetivo inicial del 95 %. El uso de otros modelos puede cambiar esta
+estimación. La lectura de la cuenta ya refleja el coste de cada modelo. Auto nunca divide esa
+lectura por un multiplicador del modelo.
 
 El archivo local conserva las muestras recientes y los identificadores de los modelos en forma de hash
 hasta un máximo de 8 MiB. Cuentan los envíos con esa cuenta en modelos
@@ -224,7 +226,11 @@ no sirven para alcanzar el mínimo. Si el consumo ha aumentado últimamente, Aut
 parte del aumento corresponda a un intervalo en el que solo se haya usado el modelo elegido.
 Por ejemplo, tras varios días de usar solo GPT-6.3 Astra, al volver a GPT-6.2 Astra, Auto
 puede empezar a velocidad estándar hasta que detecte consumo reciente de ese modelo.
-Los períodos sin envíos registrados ni cambios en la cuota no suman consumo a la previsión.
+
+Si la lectura de la cuota no cambia y el intervalo no tiene una velocidad asignada, el intervalo
+no suma consumo a la previsión. Un envío realizado hasta 15 minutos antes de su inicio puede
+influir en la velocidad asignada. Si se usó otro modelo en ese envío, Auto puede incluir en la
+previsión el consumo estimado del modelo elegido durante ese intervalo.
 
 Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto
 utiliza la velocidad estándar. Esto incluye las solicitudes directas y de Combo que usan Chat
