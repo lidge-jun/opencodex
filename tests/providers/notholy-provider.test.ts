@@ -12,9 +12,9 @@ import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 
 const originalFetch = globalThis.fetch;
 const baseUrl = "https://api.notholy.com/v1";
-// The models the public GET https://api.notholy.com/v1/models listed on 2026-12-12.
+// The active models the public GET https://api.notholy.com/v1/models listed on 2026-12-15.
 const MODELS = [
-  "notholy-specter", "notholy-pulse", "notholy-vector", "notholy-wisp", "notholy-wraith", "notholy-shade",
+  "notholy-specter", "notholy-pulse", "notholy-vector-1214", "notholy-vector", "notholy-wraith", "notholy-shade",
 ] as const;
 const TEXT_ONLY: readonly string[] = ["notholy-specter"];
 
@@ -45,12 +45,12 @@ describe("NotHoly provider", () => {
     const preset = deriveProviderPresets().find(row => row.id === "notholy");
     expect(preset).toMatchObject({ auth: "key", dashboardUrl: "https://notholy.com/console/api-keys" });
     expect(preset?.sponsor).toBeUndefined();
-    expect(KEY_LOGIN_PROVIDERS.notholy?.defaultModel).toBe("notholy-wisp");
+    expect(KEY_LOGIN_PROVIDERS.notholy?.defaultModel).toBe("notholy-vector");
   });
 
   test("seeds the catalog models with their windows and output limits, and notholy-specter as text-only", () => {
     const seeded = config().providers.notholy!;
-    expect(seeded).toMatchObject({ adapter: "openai-chat", baseUrl, defaultModel: "notholy-wisp", liveModels: false });
+    expect(seeded).toMatchObject({ adapter: "openai-chat", baseUrl, defaultModel: "notholy-vector", liveModels: false });
     expect(entry().models).toEqual([...MODELS]);
     expect(seeded.modelContextWindows).toEqual(Object.fromEntries(MODELS.map(model => [model, 1_048_576])));
     expect(seeded.modelMaxOutputTokens).toEqual(Object.fromEntries(MODELS.map(model => [model, 131_072])));

@@ -308,10 +308,10 @@ pentest, bug bounty, red team and malware analysis work, prepaid in USD. Create 
 reference `${NOTHOLY_API_KEY}`. The preset sends every client through
 [Chat Completions](https://docs.notholy.com/en/api/chat-completions) at `https://api.notholy.com/v1`
 and uses a seeded model list: the public [`GET /v1/models`](https://docs.notholy.com/en/api/models)
-answers without a key and cannot validate one, so live discovery is off. `notholy-wisp` is the default.
+answers without a key and cannot validate one, so live discovery is off. `notholy-vector` is the default.
 `notholy-specter` is text only, so images for it go to the vision sidecar. `reasoning_effort` is sent
-as `low`, `high` or `max` (`low` or `max` on `notholy-wisp`); the API runs any standard level at the
-nearest one the model lists ([Reasoning](https://docs.notholy.com/en/guides/reasoning)). NotHoly's
+as `low`, `high` or `max`; the API runs any standard level at the nearest one the model lists
+([Reasoning](https://docs.notholy.com/en/guides/reasoning)). NotHoly's
 [terms](https://notholy.com/en/terms) apply to requests sent to this service.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
