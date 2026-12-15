@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addRequestLog, clearRequestLogsForTests, getRequestLogEntries, requestLogEntryFromPersistedUsage } from "../../src/server/request-log";
 import { requestLogDto } from "../../src/server/management/shared";
-import { normalizeUsageEntryForTest, readUsageEntries, resetUsageReadCacheForTests } from "../../src/usage/log";
+import {
+  normalizeUsageEntryForTest,
+  readRecentUsageEntries,
+  readUsageEntries,
+  readUsageEntriesForManagement,
+  resetUsageReadCacheForTests,
+} from "../../src/usage/log";
 import { failureSummary } from "../../gui/src/pages/logs-failure-summary";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { log } from "../helpers/request-log-entry";
@@ -211,7 +217,7 @@ describe("request log metadata", () => {
     }
   });
 
-  for (const mixed of [false, true]) test(`direct ingress marks ${mixed ? "mixed" : "single partial"} attempts without changing the live roster`, () => {
+  for (const mixed of [false, true]) test(`direct ingress marks ${mixed ? "mixed" : "single partial"} attempts without changing the live roster`, async () => {
     const attempt = { ordinal: 1, provider: "openai", model: "model", adapter: "openai-chat",
       status: 500, durationMs: 100, sendCount: 3, recoveryKinds: [], usageStatus: "unreported",
       liveOnlyMetadata: "retained" } as const;
@@ -233,7 +239,12 @@ describe("request log metadata", () => {
       attempts.forEach((item, index) => expect(liveEntry.attempts![index]).toBe(item));
       expect(liveEntry.attempts).toEqual(attempts);
       const { liveOnlyMetadata: _, ...persistedAttempt } = attempt;
-      for (const row of [persisted, hydratedEntry]) {
+      const recent = readRecentUsageEntries(1);
+      const management = await readUsageEntriesForManagement();
+      expect(recent.map(row => row.requestId)).toEqual(["lossy-normalization"]);
+      expect(management.map(row => row.requestId)).toEqual(["lossy-normalization"]);
+      // All readers must preserve the sentinel and valid sibling after the log split.
+      for (const row of [persisted, hydratedEntry, recent[0]!, management[0]!]) {
         expect(row.attempts).toEqual(mixed ? [persistedAttempt] : []);
         expect(row.attemptNormalizationDropped).toBe(true);
       }
