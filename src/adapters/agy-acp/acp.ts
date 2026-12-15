@@ -14,6 +14,7 @@
  */
 import { parseDataUrl } from "../image";
 import { parseAgyVersion, versionAtLeast } from "./binary";
+import { classifyAgyPromptError, type AgyRecoveryPlan } from "./recovery";
 import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxUsage } from "../../types";
 
 /** Hard ceiling on a single buffered stdout line. */
@@ -52,10 +53,43 @@ export function initializeFrame(id: JsonRpcId, clientVersion: string): Frame {
 
 export type AcpSystemPromptMode = "session" | "antigravity_meta";
 
-export function agyDisabledTools(version?: string): string[] {
+/**
+ * Built-in `agy` tools disabled whenever client tools are staged via the `opencodex` MCP server.
+ * Prevents the model from invoking `agy`'s local file/command/subagent tools against its empty
+ * private workspace (which triggers refused `session/request_permission` asks, #9683), while
+ * keeping `search_web` available when the client does not supply its own web search tool.
+ */
+export const AGY_CLIENT_TOOL_DISABLED_BUILTINS = [
+  "read_file",
+  "write_file",
+  "edit_file",
+  "run_command",
+  "manage_task",
+  "run_workflow",
+  "define_subagent",
+  "invoke_subagent",
+  "manage_subagents",
+  "send_message",
+  "ask_question",
+  "update_steps",
+  "swarm",
+  "list_resources",
+  "read_resource",
+] as const;
+
+export function agyDisabledTools(version?: string, hasClientTools = false): string[] {
   const parsed = version === undefined ? undefined : parseAgyVersion(version);
-  return parsed && versionAtLeast(parsed, [1, 4, 2]) && !versionAtLeast(parsed, [1, 4, 6])
-    ? ["run_workflow", "schedule"] : ["schedule"];
+  const disabled: string[] = [];
+  if (parsed && versionAtLeast(parsed, [1, 4, 2]) && !versionAtLeast(parsed, [1, 4, 6])) {
+    disabled.push("run_workflow");
+  }
+  disabled.push("schedule");
+  if (hasClientTools) {
+    for (const tool of AGY_CLIENT_TOOL_DISABLED_BUILTINS) {
+      if (!disabled.includes(tool)) disabled.push(tool);
+    }
+  }
+  return disabled;
 }
 
 /** Detect whether the ACP server accepts session-level system instructions on `session/new`. */
@@ -82,7 +116,7 @@ export function sessionNewFrame(
   systemPromptMode: AcpSystemPromptMode = "session",
   version?: string,
 ): Frame {
-  const antigravity: Frame = { disabledTools: agyDisabledTools(version) };
+  const antigravity: Frame = { disabledTools: agyDisabledTools(version, mcpServers.length > 0) };
   const params: Frame = { cwd, mcpServers, _meta: { antigravity } };
   if (systemPrompt) {
     if (systemPromptMode === "antigravity_meta") {
@@ -95,7 +129,7 @@ export function sessionNewFrame(
 }
 
 export function sessionResumeFrame(id: JsonRpcId, sessionId: string, cwd: string, mcpServers: readonly object[] = [], version?: string): Frame {
-  return { jsonrpc: "2.0", id, method: "session/resume", params: { sessionId, cwd, mcpServers, _meta: { antigravity: { disabledTools: agyDisabledTools(version) } } } };
+  return { jsonrpc: "2.0", id, method: "session/resume", params: { sessionId, cwd, mcpServers, _meta: { antigravity: { disabledTools: agyDisabledTools(version, mcpServers.length > 0) } } } };
 }
 
 export function setConfigOptionFrame(id: JsonRpcId, sessionId: string, configId: string, value: string): Frame {
@@ -127,7 +161,7 @@ export function methodNotFoundFrame(id: JsonRpcId): Frame {
 export type ClassifiedFrame =
   | { kind: "request"; id: JsonRpcId; method: string; params: unknown }
   | { kind: "notification"; method: string; params: unknown }
-  | { kind: "response"; id: JsonRpcId; result?: unknown; error?: { code?: unknown; signInRequired?: boolean } }
+  | { kind: "response"; id: JsonRpcId; result?: unknown; error?: { code?: unknown; signInRequired?: boolean; recovery?: AgyRecoveryPlan } }
   | { kind: "invalid" };
 
 const isId = (value: unknown): value is JsonRpcId =>
@@ -142,8 +176,16 @@ export function classifyFrame(frame: unknown): ClassifiedFrame {
     return isId(f.id) ? { kind: "request", id: f.id, method: f.method, params: f.params } : { kind: "invalid" };
   }
   if (isId(f.id) && ("result" in f || "error" in f)) {
-    const rawError = f.error && typeof f.error === "object" ? f.error as { code?: unknown; message?: unknown } : undefined;
-    const error = rawError ? { code: rawError.code, ...(rawError.code === -32603 && typeof rawError.message === "string" && rawError.message.startsWith("No browser is available here") ? { signInRequired: true } : {}) } : undefined;
+    const rawError = f.error && typeof f.error === "object" ? f.error as { code?: unknown; message?: unknown; data?: unknown } : undefined;
+    const signInRequired = rawError?.code === -32603 && typeof rawError.message === "string" && rawError.message.startsWith("No browser is available here");
+    const recovery = rawError ? classifyAgyPromptError({ ...rawError, signInRequired }) : undefined;
+    const error = rawError
+      ? {
+          code: rawError.code,
+          ...(signInRequired ? { signInRequired: true } : {}),
+          ...(recovery ? { recovery } : {}),
+        }
+      : undefined;
     return { kind: "response", id: f.id, ...(error ? { error } : { result: f.result }) };
   }
   return { kind: "invalid" };

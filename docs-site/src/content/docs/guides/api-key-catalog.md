@@ -1047,8 +1047,9 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
 - **Quota errors and CLI conversation history:** When Antigravity CLI reports an upstream quota-exhausted error as a
   standalone `⚠` warning banner on `end_turn`, OpenCodex returns HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`)
   with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.
-  A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active.
-  HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,
+  A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active, or, over HTTP,
+  when the request carries a current OpenCodex API key and the same `thread-id` header as the earlier turn.
+  Keyless HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,
   subject to the text limit. `agy` stores session databases under its own CLI data
   directory (`~/.gemini/antigravity-cli/conversations/` for the default login or
   `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` for a named profile). OpenCodex does not
