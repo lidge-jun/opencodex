@@ -853,8 +853,10 @@ OpenCodex provides official adapter support for Qoder through the `qoder` (Globa
 ## Claude Code CLI (subscription)
 
 OpenCodex can spend a Claude subscription through Anthropic's own harness instead of replaying a
-Claude Code identity against the Messages API. The `claude-cli` preset runs the official Claude Code
-CLI headlessly (`claude -p`, `stream-json`) once per turn:
+Claude Code identity against the Messages API. The `claude-cli` preset drives the official Claude
+Code CLI headlessly over `stream-json` (stateless `claude -p --no-session-persistence` for turns
+without an active conversation owner, and persistent/resumable sessions with `--session-id` /
+`--resume` for verified owned conversations):
 
 ```json
 {
@@ -904,22 +906,36 @@ CLI headlessly (`claude -p`, `stream-json`) once per turn:
   sidecar is not needed. An untouched v2.94.0 text-only roster is migrated; edited lists and explicit
   per-model capability overrides remain authoritative. Live verification used Claude Code 2.1.312
   and Fable 5.1; other model/CLI combinations still depend on their upstream image support.
-- **Isolation:** every turn runs in a scoped child environment with no inherited `ANTHROPIC_*`
+- **Isolation & session persistence:** every turn runs in a scoped child environment with no inherited `ANTHROPIC_*`
   variable (a `claude` already pointed at this proxy therefore cannot loop back into it), telemetry,
   feedback and the auto-updater disabled, and `--tools ""`, `--strict-mcp-config` plus
   `--setting-sources ""`. The harness loads no CLAUDE.md, skill, hook, plugin or MCP server from the
-  machine and can neither read, write, exec nor browse. No session is persisted between turns. The
-  official CLI is found on `PATH`, or at the native install location (`~/.local/bin/claude`) when
-  a service starts OpenCodex with an older `PATH`.
+  machine and can neither read, write, exec nor browse. Turns without an active conversation resume
+  owner run statelessly (`--no-session-persistence`) so no session is persisted between turns.
+  Verified owned conversations — including authenticated or admitted keyless loopback WebSocket
+  threads carrying a `thread-id` — start without `--no-session-persistence` (`--session-id` /
+  `--resume`) so follow-up turns can reuse a live CLI child (up to 15 minutes idle, capped at 8 live
+  processes) or cold-resume by `session_id` (up to 30 minutes, capped at 64 entries). On those owned
+  turns, Claude Code persists session transcripts on the host under `<CLAUDE_CONFIG_DIR>/projects/`
+  (default `~/.claude/projects/`); operators can inspect or delete those transcripts there directly.
+  OpenCodex's pool retention, eviction, and proxy shutdown terminate retained CLI processes and
+  delete OpenCodex's temporary `0600` prompt/MCP staging directories, but do not delete Claude CLI's
+  own transcript files. The official CLI is found on `PATH`, or at the native install location
+  (`~/.local/bin/claude`) when a service starts OpenCodex with an older `PATH`.
 - **System prompt:** the caller's system and developer prompts replace the Claude Code preset
   (`--system-prompt-file`), so the turn answers the client's contract rather than the harness
   persona. The folded prompt is staged in a private per-turn file (mode `0600`) and passed by path,
   because process arguments are world-readable through process listing; a request that carries
   neither a system nor a developer prompt gets only the fixed conversation-replay instructions.
-- **Conversation caching:** each message is replayed as a separate stable text block, with the
-  current message formatted identically to its later history representation. Long history is cut
-  only at whole-message checkpoints. Tool catalogs serialize deterministically. Claude Code
-  controls cache breakpoints, so this makes prompt-cache reuse possible without guaranteeing it.
+- **Conversation caching:** on owned persistent sessions, follow-up turns validate the full canonical
+  history prefix (including tool-call order, IDs, arguments, and tool-result `isError`), model,
+  effort, thinking settings, system prompt, and canonical MCP tool catalog, then send only the new
+  delta turn over the live process or `--resume` so Anthropic's prompt-cache prefix stays intact;
+  any history edit, compaction, or configuration change retires the old session and starts fresh. On
+  stateless turns, each message is replayed as a separate stable text block, with the current
+  message formatted identically to its later history representation, long history cut only at
+  whole-message checkpoints, and deterministic tool catalog serialization. Claude Code controls
+  cache breakpoints, so stable replay makes prompt-cache reuse possible without guaranteeing it.
 - **Tool ownership:** when the request carries tools, an isolated capture-only MCP catalog exposes
   only the client's selected tools (the same bridge CodeBuddy uses). The CLI captures the call and
   the turn ends there; approval, sandboxing, execution and the returned result stay with Codex,
