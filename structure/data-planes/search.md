@@ -64,6 +64,10 @@ clears stale ordinary Pool affinities so they cannot reappear after reauthentica
 transient outcomes from an exact request leave Pool affinities untouched. Ordinary search requests
 keep the normal Direct/Pool sidecar behavior.
 
+Search has its own rate limit. On both paths a 429 cools the account down only when its body names an
+account, organization or project usage limit. Any other search 429 is relayed and leaves the account
+available for model turns.
+
 Standalone Images and Live requests currently carry neither the account-qualified model selector
 nor a trustworthy thread correlation from the Codex client. They therefore retain normal provider
 routing. Do not infer an exact account from caller-supplied account headers, process-global last

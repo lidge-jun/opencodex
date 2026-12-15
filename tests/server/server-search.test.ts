@@ -6,10 +6,11 @@
  * spend a different paid backend than the one the operator named.
  */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync} from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { encodeMessage, encodeString } from "../../src/adapters/devin/cloud-direct/wire";
 import { clearComboSelectionState } from "../../src/combos";
+import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth, clearAccountQuota } from "../../src/codex/auth-api";
 import { setCodexAccountPaused } from "../../src/codex/account-pause";
@@ -19,6 +20,7 @@ import {
   getCodexUpstreamHealth,
   recordCodexUpstreamOutcome,
 } from "../../src/codex/routing";
+import { forgetRuntimeActiveCodexAccount } from "../../src/codex/routing/active-account";
 import { loadConfig, saveConfig } from "../../src/config";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { saveCredential } from "../../src/oauth/store";
@@ -381,7 +383,7 @@ test("search uses the selected account or provider network route and refuses an 
 
 test("an exact search 429 never switches to the active Pool account and reports only its public selector", async () => {
   const captured: CapturedRequest[] = [];
-  const upstream = fakeSearchUpstream(captured, 429, { error: { message: "rate limited" } });
+  const upstream = fakeSearchUpstream(captured, 429, { error: { type: "usage_limit_reached", message: "rate limited" } });
   const config = exactSearchConfig();
   saveConfig(config);
   saveExactSearchCredentials();
@@ -418,6 +420,47 @@ test("an exact search 429 never switches to the active Pool account and reports 
     expect(JSON.stringify(logCtx)).not.toContain("pool-a");
   } finally {
     await upstream.stop(true);
+  }
+});
+
+test.each([
+  ["rate_limit_exceeded", "a pool", "gpt-test", ["pool-a"], ["acct-main", "acct-main"]],
+  ["rate_limit_exceeded", "a single account", "gpt-test", [], ["acct-main", "acct-main"]],
+  ["rate_limit_exceeded", "an exact selector", "side/gpt-test", ["pool-a"], ["acct-pool-a", "acct-pool-a"]],
+  ["usage_limit_reached", "a pool", "gpt-test", ["pool-a"], ["acct-main", "acct-pool-a"]],
+  ["organization_usage_limit_exceeded", "a pool", "gpt-test", ["pool-a"], ["acct-main", "acct-pool-a"]],
+])("a search 429 %s with %s cools the account only for a usage limit", async (type, _setup, model, pool, accounts) => {
+  const captured: CapturedRequest[] = [];
+  const upstream = fakeSearchUpstream(captured, 429, { error: { type, message: "refused" } });
+  const exact = exactSearchConfig();
+  const config = {
+    ...exact,
+    codexMainAccountHardLock: false,
+    providers: { openai: { ...exact.providers.openai, codexAccountMode: "pool" } },
+    codexAccounts: exact.codexAccounts?.filter(account => account.isMain || pool.includes(account.id)),
+    activeCodexAccountId: MAIN_CODEX_ACCOUNT_ID,
+    activeCodexAccountPinned: MAIN_CODEX_ACCOUNT_ID,
+    accountPoolStrategy: "reset-first",
+  } as OcxConfig;
+  saveConfig(config);
+  saveExactSearchCredentials();
+  writeFileSync(join(isolatedCodexHome!.path, "auth.json"), JSON.stringify({
+    tokens: { access_token: fakeChatGptJwt({ chatgpt_account_id: "acct-main" }), account_id: "acct-main" },
+  }));
+
+  try {
+    for (let request = 0; request < 2; request++) {
+      const response = await handleSearch(
+        alphaSearchRequest({ id: "search-session", model }),
+        config,
+        { model: "", provider: "" },
+      );
+      expect(response.status).toBe(429);
+    }
+    expect(captured.map(request => request.headers.get("chatgpt-account-id"))).toEqual(accounts);
+  } finally {
+    await upstream.stop(true);
+    forgetRuntimeActiveCodexAccount();
   }
 });
 
