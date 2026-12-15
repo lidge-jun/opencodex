@@ -160,13 +160,19 @@ export function sendUpstreamFrame(upstream: WebSocket, frame: string | Buffer, c
  * characters, so a multibyte reason cannot overrun the frame.
  */
 export function clientCloseForUpstream(code: number, reason?: string): { code: number; reason: string } {
-  const sendable = code === 1000
-    || code === 1001
-    || code === 1003
+  const sendable = Number.isInteger(code) && (
+    (code >= 1000 && code <= 1003)
     || (code >= 1007 && code <= 1011)
-    || (code >= 3000 && code <= 4999);
-  let text = reason ?? "";
-  while (Buffer.byteLength(text) > 123) text = text.slice(0, -1);
+    || (code >= 3000 && code <= 4999)
+  );
+  let text = "";
+  let bytes = 0;
+  for (const ch of reason ?? "") {
+    const chBytes = Buffer.byteLength(ch);
+    if (bytes + chBytes > 123) break;
+    text += ch;
+    bytes += chBytes;
+  }
   return { code: sendable ? code : 1000, reason: text };
 }
 

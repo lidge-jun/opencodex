@@ -21,7 +21,7 @@ const USAGE = `Usage:
       [--show-codex-credits <on|off>] [--account-picker <on|off>] [--main-account-hard-lock <on|off>]
       [--main-account-hard-lock-short <80-100>] [--main-account-hard-lock-long <80-100>]
       [--main-account-hard-lock-unlock <short|long|both> | --main-account-hard-lock-resume <short|long|both>]
-      [--ultra-fast-tier <on|off>] [--fast-rows <on|off>] [--reserve <on|off>] [--json]
+      [--ultra-fast-tier <on|off>] [--ultra-fast-accounts <all|none|id[,id...]>] [--fast-rows <on|off>] [--reserve <on|off>] [--json]
   ocx system startup <health|install-service|install-shim> [--json]
   ocx system diagnostics [--json]
   ocx system sync [--json]

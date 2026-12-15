@@ -88,8 +88,39 @@ test("renders recheck, remaining quota, credits, and suspended override", async 
   await interact([{ ...long, state: "unlocked", unlockedBy: "use-remaining" }], async ({ host }) => { expect(host.textContent).toContain("Use remaining quota is on"); });
 });
 test("parses window and override data without invalid values", () => {
-  expect(parseHardLockWindows([short, { ...long, threshold: NaN }])).toEqual([short]);
-  expect(parseHardLockOverrides([{ window: "short", expiresAt: 123, suspended: true }, { window: "bad", expiresAt: 123 }])).toEqual([{ window: "short", expiresAt: 123, suspended: true }]);
+  const outOfRange = 8_640_000_000_000_001;
+  expect(parseHardLockWindows([short, { ...long, threshold: NaN }, { ...long, resetAt: outOfRange }])).toEqual([
+    short,
+    { kind: long.kind, period: long.period, state: long.state, threshold: long.threshold, percent: long.percent },
+  ]);
+  expect(parseHardLockOverrides([
+    { window: "short", expiresAt: 123, suspended: true },
+    { window: "long", expiresAt: outOfRange },
+    { window: "bad", expiresAt: 123 },
+  ])).toEqual([{ window: "short", expiresAt: 123, suspended: true }]);
+});
+
+test("treats an out-of-range reset date as unknown and asks confirmation before unlocking", async () => {
+  const outOfRange = 8_640_000_000_000_001;
+  await interact([{ ...short, resetAt: outOfRange }], async ({ host, click, writes }) => {
+    expect(host.textContent).toContain("reset time unknown");
+    await click("Use until 100% for this window");
+    expect(writes).toEqual([]);
+    expect(host.textContent).toContain("Lasts until the next observed reset, at most one window length.");
+  });
+});
+
+test("renders a known override expiry when the policy has no reset date", async () => {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const shortOverride = { ...short, state: "unlocked" as const, unlockedBy: "override" as const, resetAt: undefined };
+  const longOverride = { ...long, state: "unlocked" as const, unlockedBy: "override" as const, resetAt: undefined };
+  const date = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(tomorrow);
+  await interact([shortOverride, longOverride], async ({ host }) => {
+    expect(host.textContent).toContain("5-hour: Using this window to 100% until");
+    expect(host.textContent).toContain(date);
+    expect(host.textContent).toContain("Weekly: Waiting for a usage reading");
+  }, { overrides: [{ window: "short", expiresAt: tomorrow.getTime() }] });
 });
 
 test("resumes both active overrides together", async () => {

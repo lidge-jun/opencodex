@@ -230,7 +230,7 @@ A caller-owned main request (caller-owned Direct, or a request-scoped main beare
 physical credential: it reads with its own bearer and publishes only while that bearer still HMAC-matches the
 observed main credential and its `MainQuotaDispatch` proof is still live, which also fences credential commits
 that advance the mutation epoch before the observed credential changes, and it takes a quota dispatch sequence so a response
-older than a published dispatch never overwrites it. An explicit stored-account selection is proxy-owned whatever bearer
+older than a published dispatch never overwrites it. Publishing an older sequence does not move that fence backwards. A Team response that reports credits without an amount uses the same workspace-balance fill as the main probe, then rechecks those fences before publishing. If that response omits its plan, the fill uses the plan on this bearer or the plan already published in this process, and does not read the login file. That fallback plan is not copied into the object quota parsing reads. An explicit plan in the response is left unchanged. An explicit stored-account selection is proxy-owned whatever bearer
 arrived. Coverage:
 `tests/codex-integration/main-account-hard-lock-refusal-read.test.ts` and the startup restore cases in
 `tests/codex-integration/main-account-hard-lock-auth.test.ts`.
@@ -294,3 +294,5 @@ Coverage: `tests/codex-integration/main-account-hard-lock-release.test.ts`, `mai
 
 The main-account hard-lock refusal reports the blocking windows and their observed usage, thresholds and reset times without account identifiers. A missing reset receives a 60-second retry hint without a predicted reset. The request mode determines the available remedies, and a fresh refusal-time usage read updates the reported windows. Messages clients receive the same local guidance as an Anthropic `rate_limit_error`; Responses clients receive `usage_limit_reached`. An in-process marker identifies the final refusal in request logs; the Responses body logger records it on EOF, leaving cancellation and read failures to their own outcomes.
 
+
+The account snapshot in `src/codex/auth-api/account-list.ts` exposes `ultraFast.allowed` from the configured allowlist and optional `ultraFast.models` from cached, confirmed account roster evidence. An absent models field means unobserved; this display projection never grants dispatch and performs no roster fetch or token refresh.

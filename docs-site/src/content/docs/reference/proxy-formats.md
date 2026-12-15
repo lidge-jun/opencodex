@@ -584,7 +584,8 @@ These rules belong to the upstream WebSocket transport, independently of the sel
 adapter. HTTP fetch-based Responses requests, including SSE fallback, use the
 [configured outbound fetch](/reference/configuration/server/#server-fields). A server SOCKS5 proxy — set
 with `config.proxy` or inherited from a SOCKS5 `ALL_PROXY` — uses OpenCodex's built-in tunnel when
-`NO_PROXY`/`no_proxy` does not exempt the target. Scheme-specific
+`NO_PROXY`/`no_proxy` does not exempt the target; streamed chunked uploads skip zero-length request-body
+chunks so an empty chunk does not prematurely terminate the upload. Scheme-specific
 `HTTP_PROXY`/`HTTPS_PROXY` values retain Bun's native HTTP(S) handling, while a non-SOCKS
 `ALL_PROXY` is not a native HTTP fetch route. `config.proxy` fills missing
 `HTTP_PROXY`/`HTTPS_PROXY` values; the resulting scheme-specific value also takes precedence over
@@ -875,6 +876,11 @@ documented estimate over system content, messages, and tools and return:
 ```json
 { "input_tokens": 123 }
 ```
+
+For OpenAI Responses routes, the local estimate counts visible thinking text but not opaque
+signatures or redacted reasoning. The same rule applies to the provisional input count in
+`message_start`. If the stream ends with an error before `message_delta`, the client may see
+only that estimate, not a provider-reported token count.
 
 An unresolved date-shaped Desktop ID can also be a genuine native model missing from discovery.
 Messages and count-tokens return HTTP 503 with the fixed `desktop_model_mapping_unavailable` error when the available

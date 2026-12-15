@@ -1,7 +1,9 @@
 import { isProjectedNativeTerminalResponse } from "./non-replayable-error";
-import { recordUpstreamProviderErrorDetail, recordUpstreamValidationDetail, type FailureDetail } from "../request-log-failure-detail";
+import type { RequestLogContext } from "../request-log";
+import { attributeFinalRequest } from "../request-log-failure-attribution";
+import { carryLocalFailureState, recordUpstreamProviderErrorDetail, recordUpstreamValidationDetail, type FailureDetail } from "../request-log-failure-detail";
 import { carryPolicyCandidateRefusal } from "./policy-request-scope";
-import { comboFailureEvidence, carryProxyError, carryProxyErrorPresentation, isProxyError, isProxyQuotaExhaustion, proxyErrorPresentation } from "../../lib/client-error-body";
+import { comboFailureEvidence, carryProxyError, carryProxyErrorContext, carryProxyErrorPresentation, isProxyError, isProxyQuotaExhaustion, proxyErrorPresentation } from "../../lib/client-error-body";
 import { carryWorkflowRefusal } from "../workflow-refusal";
 import {
   codexAccountModelRefusal,
@@ -75,6 +77,41 @@ import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
 import { providerCodexAccountMode } from "../../providers/registry";
 import { baseProviderLabel } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
+
+export function adoptComboFailureLog(
+  logCtx: RequestLogContext,
+  childLog: RequestLogContext,
+  comboId: string,
+  responseModel: string,
+): void {
+  // Attempts remain the complete physical history; the logical row mirrors the failed
+  // target whose response is returned, including an earlier quota refusal on exhaustion.
+  // The ingress finalizer cannot stamp this child once activeAttempt is cleared below.
+  if (childLog.activeAttempt) {
+    attributeFinalRequest({
+      status: childLog.activeAttempt.status,
+      terminalSource: childLog.terminalSource,
+      transportPhase: childLog.transportPhase,
+      causeHint: childLog.causeHint,
+      outputObserved: childLog.firstOutputMs !== undefined,
+      locallyAnswered: childLog.localTerminalReason !== undefined,
+      attempt: childLog.activeAttempt,
+    });
+  }
+  carryProxyErrorContext(childLog, logCtx);
+  Object.assign(logCtx, childLog, {
+    client: logCtx.client,
+    requestedModel: responseModel,
+    model: responseModel,
+    provider: "combo",
+    comboId,
+    routeDecision: logCtx.routeDecision,
+    attempts: logCtx.attempts,
+    activeAttempt: undefined,
+    activeAttemptStartedAt: undefined,
+  });
+  carryLocalFailureState(childLog, logCtx);
+}
 
 export function cooledPoolAccountLabel(config: OcxConfig, providerName: string, modelId: string, label: string | undefined): string | undefined {
   if (!label) return undefined;

@@ -161,11 +161,8 @@ import {
 import { clearableDeadline } from "../../lib/abort";
 import { handleSearch } from "../search";
 import { handleContextHistory } from "../context-history";
-import {
-  codexCompatibleUrl,
-  contextEndpoint,
-  contextRelayActivated,
-} from "../../codex/context-compat";
+import { handleMemories } from "../memories";
+import { codexCompatibleUrl, contextEndpoint, contextRelayActivated } from "../../codex/context-compat";
 import {
   fetchAllModels,
   handleManagementAPI,
@@ -1388,7 +1385,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }), req, policy);
       }
 
-      if (contextEndpoint(url.pathname) !== undefined && req.method === "POST" && contextRelayActivated()) {
+      if ((url.pathname === "/v1/memories/trace_summarize" || (contextEndpoint(url.pathname) !== undefined && contextRelayActivated())) && req.method === "POST") {
         // No timeout disable here. The relay is a bounded JSON round trip that owns one deadline
         // from entry; removing the idle timeout first would let an unfinished body hold an
         // admitted turn slot indefinitely, before that deadline ever starts.
@@ -1403,14 +1400,16 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const start = Date.now();
         const requestId = nextRequestLogId(start);
         const logCtx: RequestLogContext = {
-          model: "context_history",
+          model: url.pathname === "/v1/memories/trace_summarize" ? "memories" : "context_history",
           provider: "unknown",
           ...requestMetricsLogContext, ...usageClientLogContext(req.headers),
           ...admissionFields(admission),
         };
         return runAdmittedHttpTurn(req, policy, async turnAdmissionLease => {
-          const response = await handleContextHistory(req, config, logCtx, contextEndpoint(url.pathname)!,
-            turnAdmissionLease, admission, () => resolveApiAuth(req, ingress === "hub-link" ? linkPolicy() : policy));
+          const revalidate = () => resolveApiAuth(req, ingress === "hub-link" ? linkPolicy() : policy);
+          const response = url.pathname === "/v1/memories/trace_summarize"
+            ? await handleMemories(req, config, logCtx, turnAdmissionLease, admission, revalidate)
+            : await handleContextHistory(req, config, logCtx, contextEndpoint(url.pathname)!, turnAdmissionLease, admission, revalidate);
           logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
           addFinalRequestLog(requestId, start, logCtx, response.status,
             response.status === 499 ? { closeReason: "client_cancel" } : undefined);

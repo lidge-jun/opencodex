@@ -335,6 +335,28 @@ async function fetchProviderModelsUncached(
     }
     return observed(configured, "authoritative");
   }
+  if (prov.adapter === "cursor-acp") {
+    const project = (rows: CatalogModel[]) => withConfiguredRetention(applyConfigHintsToCachedModels(
+      name, prov, rows, contextCap, metadataModelIdCaseFold, captured.effectiveAlias, metadataConfigDir, false,
+    ));
+    const fresh = getFreshCached(name, ttlMs);
+    if (fresh) return observed(project(fresh), "authoritative");
+    if (!isModelsFetchCoolingDown(name)) {
+      const { discoverCursorAcpModels } = await import("../../adapters/cursor-acp/probe");
+      const live = await discoverCursorAcpModels({ proxy: prov.proxy, noProxy: prov.noProxy, apiKey: prov.apiKey });
+      if (live.ok) {
+        const rows = live.models.map(model => ({ id: model.id, provider: name }));
+        if (!publishCache(rows)) return supersededSuccess(project(rows));
+        markProviderDiscoveryOk(name, rows.length);
+        return observed(project(rows), "authoritative");
+      }
+      if (claimPublication()) {
+        markModelsFetchFailure(name);
+        markProviderDiscoveryFailed(name, { reason: live.reason });
+      }
+    }
+    return observed(project(getStaleCached(name) ?? configured), "degraded");
+  }
   if (prov.adapter === "agy-acp") {
     const { agyCatalogSelection } = await import("../../adapters/agy-acp/profiles");
     const selection = agyCatalogSelection(metadataConfigDir);
