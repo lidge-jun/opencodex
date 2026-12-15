@@ -100,14 +100,15 @@ export function forecastJevPacingWindow(
   const tail: JevPacingPoint[] = [{ at: current.observedAt, percent: current.percent, resetAt: current.resetAt }];
   const stored = series ?? [];
   for (let index = stored.length - 1; index >= 0; index--) {
-    const point = stored[index]!, next = tail[0]!;
+    const point = stored[index]!, next = tail.at(-1)!;
     if (point.at > current.observedAt) return undefined; // history newer than the reading it is judged against
     if (point.at === next.at && point.percent !== next.percent) return undefined; // conflicting observations at one instant
     if (point.at < now - lookback || !sameJevPacingPeriod(point.resetAt, current.resetAt) || point.percent > next.percent) break;
     // The stored point that IS the current reading keeps its label; the bare reading has none.
-    if (point.at === next.at) tail[0] = point;
-    else tail.unshift(point);
+    if (point.at === next.at) tail[tail.length - 1] = point;
+    else tail.push(point);
   }
+  tail.reverse();
   const spanMs = tail.at(-1)!.at - tail[0]!.at;
   if (tail.length < JEV_PACING_MIN_POINTS || spanMs < JEV_PACING_MIN_SPAN_MS[window]) return undefined;
   const resetsInMs = current.resetAt - now;

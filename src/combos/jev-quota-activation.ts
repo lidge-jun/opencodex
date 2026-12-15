@@ -90,8 +90,8 @@ const snapshotSink: DecisionQuotaSink = {
   invalidateKeyQuotas: invalidateDecisionKeyQuotas,
   publishKeyQuota: publishDecisionKeyQuota,
   publishAccountQuota: (provider, id, generation, windows, partial) => {
-    publishDecisionAccountQuota(provider, id, generation, windows, partial);
-    if (active?.pacing && (provider === "codex" || provider === "codex-main")) recordJevPacingWindows(provider, id, generation, windows);
+    const accepted = publishDecisionAccountQuota(provider, id, generation, windows, partial);
+    if (active?.pacing && (provider === "codex" || provider === "codex-main")) recordJevPacingWindows(provider, id, generation, accepted);
   },
   setAccountUsable: setDecisionAccountUsable,
   clearAccountQuotas: clearDecisionAccountQuotas,

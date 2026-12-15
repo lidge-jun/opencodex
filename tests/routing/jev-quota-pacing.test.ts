@@ -301,7 +301,7 @@ describe("JEV quota pacing history", () => {
     expect(current()).toBeUndefined();
   });
 
-  test("neither a send nor a resetless publication can evict a full roster's oldest account", () => {
+  test("only a usable window can evict a full roster's oldest account", () => {
     const rows = Array.from({ length: JEV_PACING_HISTORY_LIMITS.accounts + 1 }, (_, i) =>
       ({ id: String(i), lineage: `account-${i}`, generation: 1 }));
     replaceJevPacingRoster("codex", rows);
@@ -311,11 +311,36 @@ describe("JEV quota pacing history", () => {
     const next = rows.at(-1)!.id;
     noteJevPacingSend("codex", next, 1, NOW);
     recordJevPacingWindows("codex", next, 1, [reading("weekly", 15, undefined)], NOW);
+    recordJevPacingWindows("codex", next, 1, weekly(15, NOW, NOW - 1), NOW);
+    recordJevPacingWindows("codex", next, 1, weekly(15, NOW, NOW), NOW);
+    recordJevPacingWindows("codex", next, 1, weekly(15, NOW - 2 * MIN, NOW - MIN), NOW);
     expect(readJevPacingSeries("codex", "0")?.weekly).toHaveLength(1);
     expect(readJevPacingSeries("codex", next)).toBeUndefined();
     recordJevPacingWindows("codex", next, 1, weekly(15, NOW), NOW);
     expect(readJevPacingSeries("codex", "0")).toBeUndefined();
     expect(readJevPacingSeries("codex", next)?.weekly).toHaveLength(1);
+  });
+
+  test("a resetless drop breaks only its own trend, including after a restart", async () => {
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
+    const record = (row: JevPacingCurrentWindow) => recordJevPacingWindows("codex", "a", 1, [row], NOW);
+    const series = () => readJevPacingSeries("codex", "a");
+    for (const hours of [8, 4]) record(reading("weekly", 40, reset, NOW - hours * HOUR));
+    record(reading("5h", 10, NOW + HOUR));
+    record(reading("weekly", 35, undefined, NOW - 5 * HOUR));
+    record(reading("weekly", 40, undefined, NOW - HOUR));
+    expect(series()?.weekly).toHaveLength(2);
+    flushJevPacingHistory();
+    await settleJevPacingHistoryPersistenceForTests();
+    record(reading("weekly", 35, undefined, NOW - 20 * MIN));
+    flushJevPacingHistory();
+    await settleJevPacingHistoryPersistenceForTests();
+    loadJevPacingHistory(NOW);
+    expect(series()?.["5h"]).toHaveLength(1);
+    record(reading("weekly", 41, reset));
+    expect(series()?.weekly).toEqual([{ at: NOW, percent: 41, resetAt: reset }]);
+    expect(chooseJevPacedTier({ windows: weekly(41, NOW), series: { weekly: series()?.weekly }, permitted: ["fast"], now: NOW }))
+      .toMatchObject({ tier: "standard", reason: "insufficient_history" });
   });
 
   test.each([5, 20])("a same-millisecond conflict at %i percent restarts only the affected trend", percent => {

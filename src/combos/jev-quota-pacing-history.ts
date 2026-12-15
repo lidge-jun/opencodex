@@ -16,10 +16,10 @@
  *
  * A request reads memory only. The file is loaded once at activation and written on a debounce.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
+import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 
 export type JevPacingProvider = "codex" | "codex-main";
 export const JEV_PACING_WINDOWS = ["5h", "weekly", "monthly"] as const;
@@ -188,7 +188,7 @@ function discardOldestSend(bucket: Bucket): void {
 
 /**
  * Append one observation of an account's windows. Rejected unless the account is registered at
- * this credential generation. Windows without a reset instant carry no pacing information.
+ * this credential generation. A resetless drop can invalidate a trend but cannot start one.
  */
 export function recordJevPacingWindows(
   provider: JevPacingProvider,
@@ -203,11 +203,21 @@ export function recordJevPacingWindows(
   let updated: Bucket | undefined;
   for (const row of windows) {
     if (!isWindow(row.window) || row.family !== undefined || !finite(row.percent) || row.percent > 100
-      || !finite(row.observedAt) || row.observedAt > now || row.observedAt < now - JEV_PACING_HISTORY_LIMITS.ageMs
-      || !finite(row.resetAt)) continue;
-    // Allocating a bucket can evict another account. Only a usable sample may do that.
-    const bucket: Bucket | undefined = updated ?? bucketFor(key, true, now);
-    if (!bucket) return;
+      || !finite(row.observedAt) || row.observedAt > now || row.observedAt < now - JEV_PACING_HISTORY_LIMITS.ageMs) continue;
+    if (!finite(row.resetAt)) {
+      const existing: Bucket | undefined = updated ?? bucketFor(key, false);
+      const last = existing?.series[row.window]?.at(-1);
+      if (existing && last && row.observedAt >= last.at && row.percent < last.percent) {
+        delete existing.series[row.window];
+        updated = existing;
+      }
+      continue;
+    }
+    if (row.resetAt <= row.observedAt) continue;
+    // A period that ended in transit is valid history, but cannot evict a live account.
+    const bucket: Bucket | undefined = updated ?? bucketFor(key,
+      row.resetAt > now || buckets.size < JEV_PACING_HISTORY_LIMITS.accounts, now);
+    if (!bucket) continue;
     const points = bucket.series[row.window] ??= [];
     const last = points.at(-1);
     if (last && row.observedAt < last.at) continue;
@@ -270,8 +280,8 @@ export function loadJevPacingHistory(now = Date.now(), waitForMainIdentity = fal
     const dir = getConfigDir();
     const path = join(dir, JEV_PACING_HISTORY_FILENAME);
     const pending = pendingSnapshots.get(dir);
-    if (!pending && (!existsSync(path) || statSync(path).size > JEV_PACING_HISTORY_LIMITS.bytes)) return;
-    const parsed: unknown = JSON.parse(pending?.body ?? readFileSync(path, "utf8"));
+    const body = pending?.body ?? readBoundedRegularFileSync(path, JEV_PACING_HISTORY_LIMITS.bytes).toString("utf8");
+    const parsed: unknown = JSON.parse(body);
     if (!parsed || typeof parsed !== "object" || (parsed as { version?: unknown }).version !== 1) return;
     const accounts = (parsed as { accounts?: unknown }).accounts;
     if (!accounts || typeof accounts !== "object" || Array.isArray(accounts)) return;

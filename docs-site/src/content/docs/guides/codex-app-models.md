@@ -328,8 +328,9 @@ account or provider accepts the tier, and for older native models whose real lad
 Open **Models → Model settings → Auto speed** to add **Auto** to rows that already offer
 Fast or Ultrafast. Refresh the client's model list after changing the setting. **Use Auto by default**
 sets the catalog default for clients that honor it. A saved client choice can take precedence.
-Select **Auto** in the speed picker to request it explicitly. Standard (including an omitted
-`service_tier`), Fast and Ultrafast keep their ordinary meaning.
+Select **Auto** in the speed picker to request it explicitly. Omitting `service_tier` leaves
+the existing Fast policy in effect. For example, forced Fast can still send `priority` on an
+eligible route. Manual speed choices keep their usual behavior.
 
 For each Auto request the proxy picks the route and account as usual. It then selects the fastest
 permitted tier whose projected consumption stays within every observed quota window until reset.
@@ -341,10 +342,11 @@ in `ocx config set` or `ocx config import` leave the saved configuration unchang
 If a window is already full, Auto uses Standard even with a 0% reserve.
 
 The proxy shares local quota history across models using the same Codex subscription account.
-It projects usage from the time of the latest reading through reset. Speed history reflects
-requests sent upstream, including manual requests and native compaction. Local refusals do
-not count. Refreshing the same account's credentials preserves its history. If usage drops
-before reset or two readings at the same time disagree, Auto starts a new history for that window.
+It projects usage from the time of the latest reading through reset. Speed history includes
+manual requests and native compaction sent with that account on models that share its quota.
+Local refusals and metered gateways do not contribute. Refreshing the same account's credentials
+preserves its history. A drop in usage breaks the trend even when the reset time is missing.
+Conflicting readings at the same time also restart the history for that window.
 The file keeps recent samples within 8 MiB.
 A new history needs three readings in the current period spanning at least 30 minutes for a
 five-hour window or six hours for a weekly or monthly window. Stale or incomplete evidence,

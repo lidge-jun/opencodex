@@ -11,6 +11,7 @@ import { streamingInit } from "../helpers/ws-upstream-fixtures";
 import { bindUpstreamHistorySlimConfig } from "../../src/server/responses/history-slim";
 import { setCodexWsIncrementalUpload } from "../../src/server/responses/codex-ws-incremental";
 import { captureServiceTier } from "../../src/providers/fastwire";
+import { issueTurnStateHandle, resetTurnStateHandlesForTests, turnStateBinding, TURN_STATE_HEADER } from "../../src/server/turn-state-handles";
 
 const realWebSocket = globalThis.WebSocket;
 afterEach(() => { globalThis.WebSocket = realWebSocket; });
@@ -155,13 +156,44 @@ test("providerFetch WS send failure shares one receipt with HTTP fallback", asyn
   expect(httpSends).toBe(1); expect(receipts).toBe(1); expect(receiptAtSend).toBe(1);
 });
 
-test.each([false, true])("input slimming preserves tier evidence for the HTTP send (WS fallback: %s)", async fallback => {
+test.each(["header", "body", "rewritten"])("HTTP turn-state redemption preserves only trusted tier evidence (%s)", async mode => {
+  const init = streamingInit({ service_tier: "priority" });
+  const headers = new Headers(init.headers);
+  const handle = issueTurnStateHandle("fixture-state", turnStateBinding("openai", headers));
+  if (mode === "header") headers.set(TURN_STATE_HEADER, handle);
+  const body = JSON.parse(String(init.body));
+  if (mode !== "header") body.client_metadata = { [TURN_STATE_HEADER]: handle };
+  init.headers = headers;
+  init.body = JSON.stringify(body);
+  const tier = captureServiceTier(init.body, body);
+  const observed: unknown[] = [];
+  const fetcher = providerFetch(wsProvider((async (_input, sent) => {
+    const wire = JSON.parse(String(sent?.body));
+    expect(mode === "header" ? new Headers(sent?.headers).get(TURN_STATE_HEADER) : wire.client_metadata[TURN_STATE_HEADER]).toBe("fixture-state");
+    expect(wire.service_tier).toBe(mode === "rewritten" ? "flex" : "priority");
+    return new Response("sent");
+  }) as typeof fetch), "1.4.4", {
+    providerName: "openai", httpOnly: true,
+    onWireSend: event => observed.push("body" in event ? tier(event.body) : "unexpected socket send"),
+    dispatchOverride: mode !== "rewritten" ? undefined : (input, redeemed, execute) => execute(input, {
+      ...redeemed, body: JSON.stringify({ ...JSON.parse(String(redeemed.body)), service_tier: "flex" }),
+    }),
+  });
+  try {
+    expect(await (await fetcher(wsUrl, init)).text()).toBe("sent");
+    expect(observed).toEqual([mode === "rewritten" ? null : "priority"]);
+  } finally { resetTurnStateHandlesForTests(); }
+});
+
+for (const fallback of [false, true]) test(`turn-state redemption and input slimming preserve HTTP tier evidence (WS fallback: ${fallback})`, async () => {
   globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
-  FakeSocket.onSend = () => { throw new Error("fixture socket send failure"); };
+  let socketAttempts = 0;
+  FakeSocket.onSend = () => { socketAttempts++; throw new Error("fixture socket send failure"); };
   setCodexWsIncrementalUpload(true);
   bindUpstreamHistorySlimConfig({ upstreamHistorySlim: "codex" });
   try {
-    const request = { service_tier: "priority", input: [
+    const binding = turnStateBinding("openai", new Headers(streamingInit().headers));
+    const request = { service_tier: "priority", client_metadata: { [TURN_STATE_HEADER]: issueTurnStateHandle("fixture-state", binding) }, input: [
       { role: "user", content: [{ type: "input_image", image_url: "data:image/png;base64," + "a".repeat(8_000) }] },
       { role: "user", content: "continue" },
     ] };
@@ -171,14 +203,17 @@ test.each([false, true])("input slimming preserves tier evidence for the HTTP se
     const fetcher = providerFetch(wsProvider((async (_input, sent) => {
       expect(String(sent?.body)).not.toContain("data:image");
       expect(JSON.parse(String(sent?.body)).service_tier).toBe("priority");
+      expect(JSON.parse(String(sent?.body)).client_metadata[TURN_STATE_HEADER]).toBe("fixture-state");
       return new Response("sent");
     }) as typeof fetch), "1.4.4", {
-      httpOnly: !fallback,
+      providerName: "openai", httpOnly: !fallback,
       onWireSend: event => observed.push("body" in event ? tier(event.body) : "unexpected socket send"),
     });
     expect(await (await fetcher(wsUrl, init)).text()).toBe("sent");
+    expect(socketAttempts).toBe(fallback ? 1 : 0);
     expect(observed).toEqual(["priority"]);
   } finally {
+    resetTurnStateHandlesForTests();
     setCodexWsIncrementalUpload(false);
     bindUpstreamHistorySlimConfig(null);
   }

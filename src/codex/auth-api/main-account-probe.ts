@@ -10,7 +10,7 @@ import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../.
 import { providerCodexAccountMode } from "../../providers/registry";
 import { isSelectableCodexPoolAccount } from "../account-id";
 import type { OcxConfig } from "../../types";
-import { isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseMainPolicyUsageQuota, parseUsageQuota, parseWhamCredits, setAccountQuotaFromParsed } from "../quota";
+import { isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseMainPolicyUsageQuota, parseObservedUsageQuota, parseWhamCredits, setAccountQuotaFromParsed } from "../quota";
 import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
 import { reconcileMainCodexAccountRuntimeState } from "../account-lifecycle";
 import { getMainChatgptAccountId, readCodexTokensResult } from "../auth-collision";
@@ -388,6 +388,7 @@ export async function fetchMainAccountInfoWhileOwned(
       }
       quotaPhase = "body";
       const data = (await resp.json()) as WhamUsageResponse;
+      const observedAt = Date.now();
       quotaPhase = "publish";
       const retried = await retryMainAccountInfoIfIdentityChanged(requestAccountId, retriesRemaining, nativeMainLease, explicitRefresh, paced, options);
       if (retried) return retried;
@@ -436,7 +437,7 @@ export async function fetchMainAccountInfoWhileOwned(
           ? { ...whamUsage, credits: resolved.credits }
           : whamUsage;
       }
-      const quota = parseUsageQuota(usage);
+      const quota = parseObservedUsageQuota(usage, observedAt);
       const policyQuota = parseMainPolicyUsageQuota(usage);
       quotaPhase = "publish";
       const result = {

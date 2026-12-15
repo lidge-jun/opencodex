@@ -128,9 +128,11 @@ account lineage and window. Only a usable sample can evict another account. A se
 Withdrawing a lineage schedules a save even on an idle proxy. On a config root change the
 outgoing history flushes to its own directory. If directory hardening delays the write, reactivation
 uses that root's newest pending snapshot with the same roster and lineage checks as a disk load.
-The 8 MiB limit trims older samples on disk. A same-period decrease or conflicting percentages
-at the same timestamp restart just that window before thinning. The new anchor has no measured
-tier. Repeated identical readings do not change the series.
+The 8 MiB limit trims older samples on disk. Loading uses the bounded regular-file reader.
+A same-period decrease or conflicting percentages at the same timestamp restart just that
+window before thinning. A drop without a reset time clears the trend without adding a point.
+An expired period cannot evict another account. The new anchor has no measured tier.
+Repeated identical readings do not change the series.
 Each interval includes native compaction and sends up to and including 15 minutes before its
 start. It uses the slowest observed tier. Unknown tiers or lost sends leave it unlabelled.
 Both age and capacity pruning advance the last lost send time, including for late windows.
@@ -141,6 +143,7 @@ different Pool lineage or main login is excluded. Quota publication still requir
 loaded evidence alone. An already full window precludes acceleration even at zero reserve.
 
 The serializer binds the service tier to its exact HTTP body. A rebuild replaces the binding.
+Turn-state redemption and history slimming preserve it across their exact replacements.
 A body with no matching evidence leaves the interval unlabelled. The HTTP observer runs after
 local admission and before the executor, using the JSON before compression. WebSocket observations
 follow accepted create frames, including native successors and cache-miss recovery. A frame that
@@ -181,6 +184,11 @@ reads, account selectors or network work. Normal decision-backend credential res
 The sole-key policy fingerprint stays private; multiple-key/current-account reports do not supply
 pool evidence. Root/generation changes and account deletion retire rows. No timer or refresher is
 activated by evidence reads. Credential changes become visible through existing owners.
+
+Codex Pool and main probes timestamp WHAM windows before the optional Team balance lookup.
+Within one credential generation, a later header wins for its window even if an older
+probe finishes last. Other windows from the probe keep their original observation time.
+Only the accepted rows feed Auto history. Anthropic retains its separate replacement rules.
 
 `src/providers/quota-decision-publication.ts` projects measured quota windows. Anthropic raw
 usage/header projections and Codex raw reset validity/producer clocks stay separate from unchanged display and hard-policy parsing; scoped family

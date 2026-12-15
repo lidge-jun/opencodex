@@ -31,6 +31,10 @@ even without `x-should-retry: false`. Native Messages and native Responses apply
 before same-key 429 recovery, including when Messages uses the reset-only helper. These paths
 retain the original response for quota observation.
 
+[Auto speed](providers/jev-decision.md#loaded-advisory-quota) changes only the tier for the selected account.
+An unavailable speed cannot enable a paid fallback. If a queued Auto upgrade loses its grant,
+the local refusal stops that send without cooling the Combo target or authorizing a hop.
+
 ## Configuration and precedence
 
 `fallback` in config.json (`src/types/fallback.ts`, read schema `src/config/schema/fallback-policy.ts`):

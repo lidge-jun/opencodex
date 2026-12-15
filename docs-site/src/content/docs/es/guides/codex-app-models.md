@@ -178,9 +178,11 @@ La publicidad del catálogo de los dos niveles superiores es incondicional: `ocx
 
 ## Velocidad automática
 
-Activa **Velocidad automática** en **Modelos → Ajustes del modelo** y actualiza la lista de modelos
+Activa **Velocidad automática** en **Modelos → Configuración del modelo** y actualiza la lista de modelos
 del cliente. Los modelos con Fast o Ultrafast ofrecen la opción **Auto**. **Usar Auto por defecto**
 cambia la selección inicial del catálogo. El cliente puede conservar su propia elección.
+Si la solicitud omite `service_tier`, se sigue aplicando la política de Fast. Por ejemplo,
+si se fuerza Fast, una ruta compatible puede enviar `priority`. Las opciones manuales mantienen su comportamiento habitual.
 Al desactivar la función, solo se recupera la velocidad anterior si el modelo aún la admite.
 
 Al elegir **Auto**, OpenCodex selecciona primero la ruta y la cuenta habituales. Después elige la
@@ -191,11 +193,12 @@ Si los ajustes de Auto no son válidos, `ocx config set` y `ocx config import` c
 Si ya se agotó la cuota de alguna ventana, Auto usa la velocidad estándar incluso con una reserva del 0 %.
 
 El historial local se comparte entre modelos que usan la misma cuenta de suscripción. El archivo
-conserva las muestras recientes hasta un máximo de 8 MiB. Se cuentan las solicitudes enviadas,
-incluidas las manuales y las de compactación nativa. La previsión abarca desde la última lectura
+conserva las muestras recientes hasta un máximo de 8 MiB. Cuentan los envíos con esa cuenta en modelos
+que comparten su cuota, incluidas las solicitudes manuales y las de compactación nativa. Se excluyen
+los rechazos locales y las pasarelas de pago por uso. La previsión abarca desde la última lectura
 hasta el reinicio de la cuota. Al renovar las credenciales de la misma cuenta se conserva el historial.
-Si el porcentaje de uso baja antes del reinicio o dos lecturas del mismo instante difieren,
-Auto comienza un historial nuevo para esa ventana.
+Si baja el porcentaje de uso, Auto inicia un historial nuevo para esa ventana aunque falte la hora
+de reinicio. Ocurre lo mismo si dos lecturas del mismo instante difieren.
 Cada ventana requiere tres lecturas del período actual que abarquen
 al menos 30 minutos para una ventana de cinco horas o seis horas para una semanal o mensual.
 Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto

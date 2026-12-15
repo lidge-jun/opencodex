@@ -6,6 +6,7 @@ import { handleClaudeMessages } from "../../src/server/claude-messages";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { clearComboRecallForTests } from "../../src/server/responses/combo-session-recall";
 import { clearKeyCooldowns } from "../../src/providers/key-failover";
+import { resetProviderRequestPacingForTest, setProviderRequestPacingLimitsForTest } from "../../src/providers/request-pacing";
 import { getRequestLogEntries } from "../../src/server/request-log";
 import { activeRegistryMetrics, getActiveTurnCount, tryAdmitTurn } from "../../src/server/lifecycle";
 import { saveCredential } from "../../src/oauth/store";
@@ -208,6 +209,23 @@ describe("native Messages candidates in a combo", () => {
       expect(seen.map(entry => new URL(entry.url).hostname)).toEqual(["api.anthropic.com", "backup.fixture.invalid"]);
     });
   }
+
+  for (const full of [false, true]) test(`native Messages reports Auto only after dispatch (queue full: ${full})`, async () => {
+    const settings = config();
+    settings.autoSpeed = { enabled: true };
+    settings.combos!.waterfall!.targets.length = 1;
+    settings.providers.anth!.requestPacing = { enabled: true, maxConcurrentRequests: 1 };
+    if (full) setProviderRequestPacingLimitsForTest({ maxQueueDepth: 0 });
+    try {
+      const { response, rows } = await send({ config: settings, extra: { service_tier: "auto" } });
+      expect(response.status).toBe(full ? 429 : 200);
+      expect(seen).toHaveLength(full ? 0 : 1);
+      expect(rows[0]?.attempts).toHaveLength(1);
+      expect(rows[0]!.attempts![0]!.tierOutcome?.jevQuotaPacing?.sentTier).toBe(full ? undefined : "standard");
+      if (!full) expect(seen[0]!.body.service_tier).toBeUndefined();
+    } finally { resetProviderRequestPacingForTest(); }
+  });
+
   test("canonical child preserves source system/messages/tools/cache prefix and managed auth", async () => {
     const { response, text, rows } = await send();
     expect(response.status).toBe(200);

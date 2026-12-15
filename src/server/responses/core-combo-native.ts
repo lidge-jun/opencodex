@@ -103,6 +103,7 @@ export interface NativeComboChildRun {
   comboDispatchPermit?: SingleUseDispatchPermit;
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
   turnAdmissionLease?: AdmissionLease;
+  onWireSend?: () => void;
   onFirstOutput: () => void;
   /** Reports to the combo's child callbacks; it never writes the parent's final row itself. */
   finishLog: NativeChatFinishLog;
@@ -429,9 +430,7 @@ export async function dispatchNativeComboChild(input: {
   const { plan, logCtx, childLog, attempt, startedAt, callbacks } = input;
   const inbound = input.source.inbound;
   childLog.providerAdapter = plan.route.provider.adapter;
-  if (plan.quotaPacing) attempt.tierOutcome = {
-    wireKind: null, wireValue: null, fastOutcome: "not-requested", confirmation: "unknown", jevQuotaPacing: plan.quotaPacing,
-  };
+  const { quotaPacing } = plan;
   markAttemptProtocolPath(attempt, {
     mode: deliveryModeForLane(inbound, "native", inbound),
     requestPath: requestPathForLane(inbound, "native", inbound),
@@ -470,6 +469,12 @@ export async function dispatchNativeComboChild(input: {
     sendBudget: plan.sendBudget,
     comboDispatchPermit: input.comboDispatchPermit,
     comboSpeedTiers: plan.comboSpeedTiers,
+    // A local pacing or transport refusal never sent the planned Standard request.
+    onWireSend: quotaPacing ? () => {
+      attempt.tierOutcome = {
+        wireKind: null, wireValue: null, fastOutcome: "not-requested", confirmation: "unknown", jevQuotaPacing: quotaPacing,
+      };
+    } : undefined,
     ...(input.turnAdmissionLease ? { turnAdmissionLease: input.turnAdmissionLease } : {}),
     onFirstOutput: () => {
       outputSeen = true;

@@ -446,17 +446,20 @@ export function providerFetch(
   const observe = options.onWireSend && ((event: WireSend) => {
     try { options.onWireSend!(event); } catch { /* best-effort observation */ }
   });
-  // Nested HTTP executors carry the same receipt. Slimming only changes input, so preserve
-  // the serializer's proof for that exact replacement. Other body rewrites must prove their own tier.
-  const httpObservation = (original: RequestInit | undefined, slimmed = original) => {
-    // The fallback may already carry a binding for the input slimmed before WS conversion.
-    if (!observe || (original === slimmed && original && HTTP_WIRE_SEND in original)) return {};
-    const before = original?.body, after = slimmed?.body;
+  // Only turn-state redemption and input slimming preserve the serialized tier by construction.
+  // Chain their exact replacements so a later rewrite still has to prove its own tier.
+  const httpObservation = (original: RequestInit | undefined, rewritten = original) => {
+    if (!observe) return {};
+    const prior = (original as { [HTTP_WIRE_SEND]?: (body: BodyInit | null | undefined) => void } | undefined)?.[HTTP_WIRE_SEND];
+    if (prior && original === rewritten) return {};
+    const before = original?.body, after = rewritten?.body;
     let sent = false;
     return { [HTTP_WIRE_SEND]: (body: BodyInit | null | undefined) => {
       if (sent) return;
       sent = true;
-      observe({ body: before !== after && body === after ? before : body });
+      const evidence = before !== after && body === after ? before : body;
+      if (prior) prior(evidence);
+      else observe({ body: evidence });
     } };
   };
   const httpFetch = Object.assign(
@@ -518,7 +521,9 @@ export function providerFetch(
     // Turn-state handles are redeemed here, at the send, where the admitted caller, the provider and
     // the outbound account are all settled; a handle bound to anything else is not forwarded.
     const sendHeaders = (sent?: RequestInit) => new Headers(sent?.headers ?? (input instanceof Request ? input.headers : undefined));
+    const original = init;
     init = redeemOutboundTurnState(init, turnStateBinding(providerName, sendHeaders(init)));
+    if (observe && init && original?.body !== init.body) init = { ...init, ...httpObservation(original, init) };
     const upstreamWebsocket = provider.upstreamWebsocket;
     if (!options.httpOnly && typeof input === "string" && init
       && shouldUseCodexWsUpstream(input, init, runtime, upstreamWebsocket)) {

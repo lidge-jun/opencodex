@@ -235,6 +235,7 @@ export interface NativeChatExecution extends HandleNativeChatOptions {
   comboDispatchPermit?: SingleUseDispatchPermit;
   /** The shared observer records a Combo child's refusal on its parent's context. */
   workflowRefusalContext?: Pick<RequestLogContext, "localTerminalReason">;
+  onWireSend?: () => void;
   /** Replaces the request-relative first-output mark; a combo child records its own. */
   onFirstOutput?: () => void;
   /** The lease a streamed body holds; defaults to `logIds.turnAdmissionLease`. */
@@ -308,6 +309,7 @@ export function createNativeChatComboSource(input: {
       comboDispatchPermit: child.comboDispatchPermit,
       comboSpeedTiers: child.comboSpeedTiers,
       workflowRefusalContext: input.workflowRefusalContext,
+      onWireSend: child.onWireSend,
       onFirstOutput: child.onFirstOutput,
       ...(child.turnAdmissionLease ? { turnAdmissionLease: child.turnAdmissionLease } : {}),
       ...(input.admission ? { admission: input.admission } : {}),
@@ -552,6 +554,7 @@ export async function runNativeChatAttempt(
           providerFetch(activeProvider, undefined, {
             providerName: route.providerName,
             modelId: route.modelId,
+            onWireSend: execution.onWireSend,
             onPhysicalDispatch: comboReceipt
               ? () => { if (!physicalBudget.spendEnforced) settleNonEnforcedSend(request.url); }
               : undefined,

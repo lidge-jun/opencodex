@@ -124,7 +124,7 @@ A recorded response service tier is a member of `RESPONSE_SERVICE_TIERS` in
 `ultrafast`, case-folded); any other value is omitted. `boundedServiceTier` applies at capture (the
 Responses payload in `src/server/request-log.ts`, both FastWire observers in `src/providers/fastwire.ts`), in
 the live projection for the row and every nested `tierOutcome`, and in `normalizeUsageEntry`. Fast
-confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast without being recorded.
+confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast without being recorded. Native Chat and Messages Combo attempts report [Auto at Standard](../transports/responses.md#routed-service-tier-capability) only when the physical send begins. A local queue refusal has no sent tier.
 
 For a canonical Daybreak alias that explicitly requests the Blue program, `daybreakProgramOutcome` records a separate verdict from the response’s `access_programs.cyber`. Missing evidence stays `unconfirmed`; an explicit Blue or standard value gives `confirmed_blue` or `reported_standard`. Contradictory observations give `conflicting`. The log and persisted usage carry only these four values. Each policy fallback candidate starts with a fresh verdict. A locally skipped candidate leaves the retained response’s verdict intact. Program observation does not change HTTP completion or cause replay. Covered by `tests/usage/request-log-identity-bounds.test.ts` and `tests/routing/routing-policy-fallback.test.ts`.
 

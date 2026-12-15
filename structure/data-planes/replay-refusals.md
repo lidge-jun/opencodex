@@ -96,6 +96,10 @@ other rewraps still need client projection. An upstream wire code selects the fi
 message and allowlisted headers. A wire directive blocks automatic resends when headers
 arrive. Both signals preserve genuine upstream quota evidence.
 
+The [Auto speed observer](../transports/responses.md#routed-service-tier-capability) records an
+admitted send separately from replay evidence. Neither a speed decision nor an input rewrite
+authorizes a resend.
+
 The shared envelope walker gates retries, credential recovery, same-request fallbacks and
 terminal delivery. It checks the root and response records, their error and last_error records,
 and their incomplete_details records. It follows cause records and details records or array entries
