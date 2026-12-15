@@ -76,25 +76,27 @@ describe("/api/settings autoSpeed", () => {
     saveConfig(config);
     expect(await (await settingsRequest(config))!.json()).toMatchObject({
       autoSpeed: { enabled: false, defaultSpeed: "inherit", quotaReservePercent: 5 },
+      ultraFastAccountIds: null,
     });
     let refreshes = 0;
     const deps = { createManagementConvergeCodex: catalogConvergenceFactory(() => { refreshes++; }) };
     const autoSpeed = { enabled: true, defaultSpeed: "auto", quotaReservePercent: 9 };
-    const put = await settingsRequest(config, { autoSpeed }, deps);
-    expect(await put!.json()).toMatchObject({ ok: true, autoSpeed });
+    const ultraFastAccountIds = ["__main__"];
+    const put = await settingsRequest(config, { autoSpeed, ultraFastAccountIds }, deps);
+    expect(await put!.json()).toMatchObject({ ok: true, autoSpeed, ultraFastAccountIds });
     expect(refreshes).toBe(1);
-    expect(loadConfig().autoSpeed).toEqual(autoSpeed);
+    expect(loadConfig()).toMatchObject({ autoSpeed, ultraFastAccountIds });
     for (const invalid of [null, true, {}, { enabled: "true" }, { ...autoSpeed, quotaReservePercent: 100 },
       { ...autoSpeed, defaultSpeed: "fast" }, { ...autoSpeed, allowPaid: true }]) {
       expect((await settingsRequest(config, { autoSpeed: invalid }, deps))!.status).toBe(400);
     }
     expect(refreshes).toBe(1);
-    await expect(settingsRequest(config, { autoSpeed: { enabled: false } }, {
+    await expect(settingsRequest(config, { autoSpeed: { enabled: false }, ultraFastAccountIds: null }, {
       ...deps, saveConfigPreservingClaudeCode: () => { throw new Error("write failed"); },
     })).rejects.toThrow("write failed");
-    expect(config.autoSpeed).toEqual(autoSpeed);
+    expect(config).toMatchObject({ autoSpeed, ultraFastAccountIds });
     await settingsRequest(config, { autoSpeed: { enabled: false } }, deps);
-    expect(loadConfig().autoSpeed).toEqual({ ...autoSpeed, enabled: false });
+    expect(loadConfig()).toMatchObject({ autoSpeed: { ...autoSpeed, enabled: false }, ultraFastAccountIds });
     expect(refreshes).toBe(2);
   });
 });

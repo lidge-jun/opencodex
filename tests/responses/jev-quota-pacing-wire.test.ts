@@ -370,12 +370,28 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
   });
 
   async function grantUltra(config: OcxConfig, id: string, generation: number, credential: ReturnType<typeof storedPool>["credential"]) {
-    await resolveCodexModelEntitlements(config, {
+    return resolveCodexModelEntitlements(config, {
+      ultraFast: true,
       credentials: [{ ...credential, accountId: id, credentialIdentity: `pool:${generation}:${credential.chatgptAccountId}` }],
       fetcher: (async () => Response.json({ models: [{ slug: MODEL, visibility: "list", supported_in_api: true,
         service_tiers: [{ id: "ultrafast" }] }] })) as unknown as typeof fetch,
     });
   }
+
+  test("Auto ignores caller-version grants and a trusted roster for another bearer", async () => {
+    const { config, id, generation, credential } = storedPool();
+    const snapshot = await resolveCodexModelEntitlements(config, {
+      clientVersion: "0.999.0",
+      credentials: [{ ...credential, accountId: id, credentialIdentity: `pool:${generation}:${credential.chatgptAccountId}` }],
+      fetcher: (async () => Response.json({ models: [{ slug: MODEL, supported_in_api: true,
+        service_tiers: [{ id: "ultrafast" }] }] })) as unknown as typeof fetch,
+    });
+    expect(snapshot.ultraFastModelsByAccount.get(id)?.has(MODEL)).toBe(true);
+    expect(await sendTier(config, "auto", MODEL)).toBe("priority");
+    const other = await grantUltra(config, id, generation, { ...credential, accessToken: "different-bearer" });
+    expect(other.ultraFastModelsByAccount.get(id)?.has(MODEL)).toBe(true);
+    expect(await sendTier(config, "auto", MODEL)).toBe("priority");
+  });
 
   test.each(["allowed", "excluded", "revoked while queued"])("Auto checks the request's Ultrafast allowlist: %s", async policy => {
     const { config, id, credential, generation, finish } = storedPool();
@@ -457,7 +473,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     ["forced Fast does not override an unsustainable account", BOTH, busy, true, "auto", undefined],
     // A manual choice still follows the usual tier policy.
     ["a caller choosing Ultrafast gets it even when Auto would not", BOTH, busy, undefined, "ultrafast", "ultrafast"],
-    ["a caller choosing Standard gets standard on a calm account", BOTH, calm, undefined, "default", "default"],
+    ["explicit Standard drops the local default sentinel on a calm Codex account", BOTH, calm, undefined, "default", undefined],
     ["a request without a tier is Standard", BOTH, calm, undefined, undefined, undefined],
     ["Fast on a standard-only target falls back to standard", [], calm, undefined, "priority", undefined],
   ];
@@ -481,6 +497,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     publishWeekly(calm);
     expect(await sendTier(config, "auto", MODEL)).toBe("priority");
     await resolveCodexModelEntitlements(config, {
+      ultraFast: true,
       credentials: [{ accountId: "__main__", accessToken: token, chatgptAccountId: "pacing-main", credentialIdentity: "main:pacing-main" }],
       fetcher: (async () => Response.json({ models: [{ slug: MODEL, visibility: "list", supported_in_api: true,
         service_tiers: [{ id: "ultrafast" }] }] })) as unknown as typeof fetch,
