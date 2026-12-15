@@ -1,5 +1,9 @@
 # Codex installation identity
 
+Responses rotation carries request-local visited slot and workspace sets into authentication.
+Duplicate slots and attempted workspaces leave candidacy before ranking. Each selected credential
+passes the existing generation, caller scope, account policy and dispatch checks.
+
 `src/codex/installation-id.ts` derives a stable UUIDv4-layout identity from the canonical
 ChatGPT account ID using HMAC-SHA256 with a private, persistent 32-byte
 `codex-installation-secret` under the OpenCodex config home and the domain

@@ -80,6 +80,14 @@ the other account is returned as before.
 
 ## Local account recovery admission
 
+Automatic Codex Pool routing can try an eligible third account when the first account refuses
+the requested model and the second reports account quota exhaustion before output. It skips
+accounts already tried by the request and accounts with current exact model-denial evidence.
+The default traversal admits at most four accounts within 30 seconds, with existing send and
+spend limits able to stop it earlier. Explicit account selections, manual pins, uploaded files,
+organization or project quota refusals, ambiguous execution and output or tool effects prevent
+further account rotation. This recovery does not redeem reset credits or enable paid-credit use.
+
 When every candidate account is held after upstream failures and no recovery probe is available,
 OCX refuses the request before sending inference. The Responses endpoint reports HTTP 503 with
 `server_is_overloaded` and the recovery limiter's `Retry-After` delay. This is temporary

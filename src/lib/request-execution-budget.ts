@@ -25,6 +25,8 @@ export type SendClass =
   | "auth-recovery"
   | "repair"
   | "account-failover"
+  /** A proven account-scoped pre-output refusal. Still pays every shared send/spend ceiling. */
+  | "account-rejection"
   | "combo-failover"
   | "auxiliary"
   | "prewarm";
@@ -36,6 +38,8 @@ export type AuxiliaryModelSend = <T>(
 ) => Promise<T>;
 
 export interface RequestExecutionBudgetPolicy {
+  /** Ingress may traverse proven account refusals within the existing total send ceiling. */
+  readonly accountRejectionTraversal?: boolean;
   /** Every model send of one logical request, including the reserve. */
   readonly maxTotalModelSends: number;
   /** Shared by the initial send, same-target transient retries, and refresh/repair legs. */
@@ -262,6 +266,7 @@ export interface RequestExecutionBudget extends TransientSendBudget {
 
 const RESERVE_FUNDED_CLASSES: ReadonlySet<SendClass> = new Set<SendClass>([
   "account-failover",
+  "account-rejection",
   "combo-failover",
   "repair",
   "auth-recovery",
@@ -753,6 +758,9 @@ function createRequestExecutionBudgetWithLedger(
       const countedExternally = !auxiliary && intent.countedExternally === true;
       const changesTarget = !auxiliary && lastTargetKey !== undefined && lastTargetKey !== intent.targetKey;
       const isAlternateTarget = changesTarget || intent.sendClass === "account-failover"
+        // Only the shipped profile opts into bounded rejection traversal. A caller's
+        // custom policy keeps its explicit alternate-account allowance.
+        || (intent.sendClass === "account-rejection" && policy.accountRejectionTraversal !== true)
         || intent.sendClass === "combo-failover";
       const chargesTransition = changesTarget && intent.rebasedTarget !== true;
       const chargesAlternateTarget = isAlternateTarget && intent.rebasedTarget !== true;
