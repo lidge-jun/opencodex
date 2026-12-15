@@ -655,9 +655,10 @@ El despachador de administración raíz delega cada solicitud `/api/codex-auth/*
 | `PUT /api/codex-auth/failover` | Establecer el umbral de conmutación por error de la cuenta | 400 umbral inválido |
 | `GET /api/codex-auth/quota` | Leer el estado de la cuota en caché por cuenta | — |
 | `GET /api/codex-auth/low-quota-events?limit=20` | Lea solo los últimos eventos de registro/aviso y pausa-guardar de 0-100 cuotas bajas de este servidor (por defecto 20); incluye el ID de cuenta y el estado (`logged` para la alerta de solo registro predeterminada o un host sin un notificador compatible); `delivered` cuando el notificador del sistema operativo aceptado aceptó la notificación; `failed` cuando falló o se agotó el tiempo; `cancelled` cuando su episodio terminó primero; `succeeded` para una reserva de pausa completada) | 400 límite no válido; se requiere autenticación de administración |
-| `GET /api/codex-auth/reset-credits` | Inspeccione la elegibilidad de reset-credit para una cuenta | 400 ID de cuenta faltante; paso de estado ascendente; Fallo de búsqueda 500 |
+| `GET /api/codex-auth/reset-credits` | Consulta los créditos de una cuenta. Añade `confirmAccount=1` para solicitar un `accountReceipt` opaco correspondiente a ese inventario. | 400 si falta el ID de cuenta; se propagan los errores del servicio de origen; 500 si falla la consulta |
 | `POST /api/codex-auth/reset-credits/consume` | Consume un crédito de reinicio elegible; el servidor elige cuál. Opcional `operationId` (UUIDv4) hace que la redención sea idempotente: el mismo id reproduce un resultado duradero en lugar de gastar un segundo crédito. | 400 identificación de cuenta faltante o inválida `operationId`; 409 `identity_mismatch` cuando el id pertenece a otra cuenta; 409 `target_mismatch` o `target_conflict` (ver abajo); paso de estado ascendente; 503 `server_busy`, `capacity`, o `unavailable`; 500 consumen fracaso |
 | `POST /api/codex-auth/reset-credits/consume-selected` | Consume el crédito indicado por el `creditId` obligatorio, con el `operationId` UUIDv4 obligatorio para los reintentos. | 400 identificación de cuenta faltante, `creditId` u `operationId` ausente o inválido; 409 `target_mismatch` o `target_conflict` (ver abajo); un servidor anterior a esta ruta responde 404 y no gasta nada; otros fallos como en `/consume` |
+| `POST /api/codex-auth/reset-credits/consume-confirmed` | Confirma la cuenta consultada. Envía `{ accountId, accountReceipt }` para que el servidor elija el crédito o añade tanto `creditId` como `operationId` para canjear el crédito seleccionado. | 409 `account_changed` si el servidor ya no puede confirmar la cuenta; los demás fallos son los indicados arriba |
 | `POST /api/codex-auth/login` | Iniciar inicio de sesión o reautenticación Codex | 400 solicitudes no válidas; estados de inicio de sesión conflictivos/ocupados |
 | `POST /api/codex-auth/login/code` | Envíe un código manual para un flujo de inicio de sesión Codex | 400 flujo/código no válido |
 | `POST /api/codex-auth/login/cancel` | Cancele solo el inicio de sesión pendiente Codex identificado por `{ "flowId": "..." }` | 400 ID de flujo faltante, desconocido o no pendiente |
@@ -667,9 +668,15 @@ El despachador de administración raíz delega cada solicitud `/api/codex-auth/*
 
 Para el consumo de crédito de reposición, se suministra un `operationId` diferente mientras que la misma cuenta física tiene una operación inconclusa que se une a esa operación como un alias. Su reintento utiliza el ID de solicitud de flujo ascendente original y registra el resultado bajo esa misma identidad, por lo que las solicitudes posteriores con el ID original o un alias conocido reproducen el resultado almacenado sin otra solicitud de consumo. Una identificación nunca antes vista proporcionada después de la liquidación inicia un nuevo canje explícito; los clientes que reintententan una acción existente deben mantener su identificación.
 
+Si cambias de servidor en el panel antes de confirmar, vuelve a abrir el selector de créditos en el servidor deseado y revisa la cuenta y el crédito. Si el relé no puede verificar el servidor, actualiza el relé o abre el panel directamente en el servidor deseado.
+
+El panel comprueba que el comprobante del inventario corresponde a la cuenta mostrada y lo envía al mismo servidor al confirmar. Si falta la identidad o no coincide, el canje queda bloqueado. Si la cuenta cambia después de abrir el selector, el panel actualiza la lista de cuentas al recibir `account_changed`. Vuelve a abrir el selector para revisar el inventario de esa cuenta. Los servidores antiguos pueden necesitar una actualización. El comprobante solo se usa en la conexión de administración.
+
+Si una solicitud anterior sigue pendiente y el panel no puede verificar su servidor o cuenta original, [consulta el resultado registrado](#consultar-un-canje-anterior).
+
 `creditId` y `operationId` son independientes: `creditId` elige qué crédito se gasta,
 `operationId` identifica los reintentos, y ninguno sustituye al otro. Envía un crédito elegido
-solo a `/consume-selected`: un servidor anterior a esa ruta ignora `creditId` en
+a `/consume-confirmed` con el comprobante de cuenta o a `/consume-selected` si usas la API de selección anterior. Un servidor anterior a esas rutas ignora `creditId` en
 `/consume` y gasta un crédito elegido por él. Los clientes no deben reintentar un 404 de
 `/consume-selected` en `/consume`.
 
@@ -683,11 +690,10 @@ En todos estos casos no se gasta nada y ni el resultado registrado ni el ID de l
 a la nueva solicitud. Para terminar el intento anterior, reinténtalo con su `operationId` original en su
 ruta y destino originales; no cambies a un consumo genérico.
 
-Antes de volver a una versión sin canje seleccionado, resuelve cualquier canje seleccionado incierto reintentándolo con su `operationId` original hasta que termine: las versiones anteriores no consultan el ledger para canjes genéricos.
+Antes de volver a una versión sin selección de crédito, comprueba en el servidor original el resultado de los canjes pendientes. Las versiones anteriores no consultan el registro para los canjes genéricos.
 
 El diálogo **Reset Credits** del panel ordena los créditos por vencimiento, primero el más próximo, con
-los créditos sin vencimiento al final, y preselecciona el primero apto. Si la inspección no devuelve IDs
-de crédito, el diálogo no ofrece elección individual y solo confirma un `/consume` genérico.
+los créditos sin vencimiento al final, y preselecciona el primero apto. Si el inventario verificado no incluye IDs de crédito, el diálogo confirma un crédito elegido por el servidor mediante `/consume-confirmed`.
 `ocx account reset-credits main --consume --yes --credit-id <credit-id> --operation-id <uuid>` (o un ID de
 cuenta en lugar de `main`) es el equivalente en terminal de elegir un crédito y llama a `/consume-selected`.
 Conserva el mismo UUIDv4 y el mismo ID de crédito al reintentar un resultado incierto.
@@ -701,6 +707,27 @@ Si se guarda una nueva fila de configuración de cuenta pero la configuración d
 Tiempos de espera de bloqueo de escritura de configuración o actualización de credenciales bajo esta declaración de familia delegada HTTP 503 con código `CONFIG_MUTATION_LOCK_UNAVAILABLE`. Los clientes deben volver a intentarlo en breve en lugar de tratar esa respuesta como un fracaso permanente de la cuenta.
 
 Creación y eliminación de credenciales/configuración de confirmación de cuenta antes de la convergencia del catálogo. Un intento de catálogo fallido o diferido nunca hace retroceder la mutación de la cuenta duradera y nunca refleja los detalles internos del proveedor, la cuenta, la ruta o la credencial; los clientes reciben solo el booleano de finalización. La eliminación de una cuenta conserva su enlace selector para rutas exactas fallan cerrado mientras la cuenta está ausente y el mismo selector se restaura si se agrega esa cuenta id nuevo.
+
+#### Consultar un canje anterior
+
+El cuadro de recuperación muestra el `operationId` y el `creditId` guardados. Mantén abierta esa pestaña. En la máquina que recibió la solicitud original, identifica el directorio `OPENCODEX_HOME` de ese proceso (por defecto, `.opencodex` en el directorio personal del usuario del servicio). Abre el registro existente con la CLI de SQLite en modo de solo lectura, sustituyendo la ruta del ejemplo por la ruta absoluta real:
+
+```sh
+sqlite3 -readonly "/path/to/config-mutation.sqlite"
+```
+
+En la consola de SQLite, sustituye `OPERATION_UUID` por el `operationId` que muestra el panel. La consulta funciona con el UUID original y con sus alias registrados. Solo requiere el ID de operación.
+
+```sql
+SELECT coalesce((
+  SELECT terminal_code FROM reset_credit_manual_operation_ids
+  WHERE operation_id = 'OPERATION_UUID'
+), 'unknown') AS outcome;
+```
+
+`reset` indica que se completó el restablecimiento. `already_redeemed` indica que el crédito ya se había canjeado. `nothing_to_reset` y `no_credit` indican que el intento se detuvo. Una vez conocido el resultado definitivo, abre el panel del servidor original en una pestaña nueva y revisa la cuenta y los créditos actuales antes de iniciar otro canje.
+
+Si obtienes `unknown`, falta la base de datos o la tabla, se produce un error de lectura o no puedes identificar el servidor original, el resultado sigue siendo incierto. Conserva la solicitud pendiente y evita enviar otro canje. Una variación en el saldo de créditos no permite saber qué ocurrió con esta operación.
 
 <a id="desktop-authorization"></a>
 
