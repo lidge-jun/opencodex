@@ -223,10 +223,15 @@ buffered JSON returns HTTP 502 with the same code. The refusal runs before the r
 enter continuation state, and it stands down only for `authMode: "forward"` providers or a
 request with no declared catalog.
 
-On a direct translated Responses request, an undeclared tool call sets both
-`error.type` and `error.code` to `invalid_request_error` in streamed and buffered
-replies. Clients can stop retrying the same request. In a combo, the refusal stays
-an upstream error so the router can try a backup before any output reaches the client.
+When the Responses bridge rejects an undeclared tool call on a direct request, both
+`error.type` and `error.code` are `invalid_request_error` in streamed and buffered
+replies. Clients can stop retrying the same request. In a combo, the bridge keeps
+the upstream error so the router can try a backup before any output reaches the client.
+
+On translated routes other than `authMode: "forward"`, the proxy checks tool calls
+before the bridge runs if the catalog is explicitly empty (`tools: []`) or the request
+replays history through `previous_response_id`. Calls rejected at this step keep
+`upstream_error` as the type and `undeclared_tool_call` as the code.
 
 The Chat Completions and Messages endpoints honor deferred tool catalogs: those clients may
 declare a partial catalog and discover the rest at runtime through their own tool registry,
