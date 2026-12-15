@@ -47,3 +47,15 @@ Single work-phase: the five fixes share one verification surface and one PR.
 - AC5: Malformed `ultraFastAccountIds` salvages valid IDs or reads as unset (explicit `[]` still disables); diagnostics still flag it.
 - AC6: Account list exposes cached live Ultra Fast models + allowlist membership; `GET/PUT /api/settings` and `ocx system settings --ultra-fast-accounts` read/write the allowlist; GUI Codex Auth card shows and edits it; all locales updated.
 - AC7: `bun run typecheck`, focused tests, `bun run structure:check`, `bun run privacy:scan`, `git diff --check`, `bun run lint:i18n`, `cd gui && bun run build` green.
+
+## Outcome (D)
+
+Implemented on branch `fix/codex-ultrafast-pro200-parity` in one work-phase. All accept criteria met (AC1-AC7).
+AC1 regression proven against `origin/dev`: a pool roster fixture that lists the `ultrafast` tier only for
+`client_version >= 0.166.0` yields no Ultra Fast model on the base (asked at 0.144.0) and `gpt-6.2-sol` on this branch.
+Retry miss (B) needed no source change: `CodexModelAvailabilityError` already extends the accepted
+`CodexPoolAuthenticationError`; regression tests now pin the no-alternate path for Ultra Fast and gated models.
+Final review approved after three rounds (removed-account pruning in the GUI allowlist, docs command name).
+
+Did not improve / open: `bun run test:changed` exceeded its 900 s budget on a loaded host; the failures it printed and
+the credential-watcher and Link-stop failures reproduce identically on `origin/dev`, so the full suite is left to CI.
