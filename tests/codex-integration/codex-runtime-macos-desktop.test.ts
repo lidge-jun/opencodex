@@ -161,8 +161,14 @@ describe.skipIf(process.platform === "win32")("macOS Codex app runtime discovery
   for (const discoverAlternatives of [false, true]) for (const spelling of ["ChatGPT.app", "chatgpt.app"]) {
     test(`nested CLI on PATH as ${spelling} can repair an old discovery (alternatives=${discoverAlternatives})`, async () => {
       const f = fixture(), stale = "/fixture/bin/codex";
-      // A case-insensitive volume resolves either spelling to the same signed executable.
+      // A case-insensitive volume resolves either spelling to the same signed executable. On a
+      // case-sensitive one (Linux CI) an alias models that; on default APFS the name already exists.
       const onPath = f.binary.replace("/ChatGPT.app/", `/${spelling}/`);
+      if (spelling !== "ChatGPT.app") {
+        try { symlinkSync(f.bundle, posix.join(posix.dirname(f.bundle), spelling)); } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+      }
       f.pin(stale, "discovered");
       f.versions.set(stale, "0.156.0");
       f.versions.set(f.binary, "0.177.0");
