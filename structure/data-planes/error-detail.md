@@ -164,10 +164,10 @@ retry advice through `formatClientRetryAfter`; models through `boundedModelIdent
 as non-negative integers (fractions round down, clamped to 10^12); rate-limit resets as integer seconds
 (rounded up, clamped to eight days) or Go-style durations rebuilt from whole seconds (whole milliseconds
 below one second); booleans, credit balances and quota percentages, windows and reset times as numbers
-this proxy formats. Codex quota windows are relayed for the ordinary family and the metered
-`bengalfox` family only (`CODEX_QUOTA_FAMILIES`): a header name is upstream text too, so any other family
-is dropped. Request ids, the models etag (the client reads this proxy's own catalog, which carries no
-validator), quota limit labels and free-text headers such as the promo message are not relayed.
+this proxy formats; the active limit as a known limit family, the reached type as a bounded snake-case token,
+the WebSocket maximum message size as a bounded integer. Quota windows are relayed for the ordinary and metered
+`bengalfox` families only (`CODEX_QUOTA_FAMILIES`); a header name is upstream text too, so others drop. Request
+ids, the models etag (the client reads this proxy's own catalog), quota labels and free text (promo) never relay.
 
 The turn-state token is the one value a client must send back: Codex replays `x-codex-turn-state` on
 later requests of the turn, and on the WebSocket upgrade, to keep the turn on one backend.
