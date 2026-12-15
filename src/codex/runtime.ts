@@ -10,7 +10,7 @@ import {
   validatedCodexExecTarget,
   validatedCodexExecTargetAsync,
 } from "./exec-boundary";
-import { macCodexAppBundleFor, macCodexAppCommands } from "./mac-app-bundle";
+import { macCodexAppBundleFor, macCodexAppBundles, macCodexAppCommands } from "./mac-app-bundle";
 import { discoverWindowsStoreCodexAsync, discoverWindowsStoreCodexSync } from "./windows-store-codex";
 import {
   beginCodexCliSelectionParentWrite,
@@ -354,6 +354,11 @@ export function compareCodexVersions(a: string | null, b: string | null): number
     if (lp > rp) return 1;
   }
   return 0;
+}
+
+/** Codex understands persistent_turn_budget from 0.177, even with an older bundled catalog. */
+export function codexVersionSupportsPersistent(version: string | null): boolean {
+  return compareCodexVersions(version, "0.177.0") >= 0;
 }
 
 /** Parse already-observed runtime-selection bytes without consulting the filesystem. */
@@ -1300,6 +1305,8 @@ function* resolveCodexRuntimeSteps(
   // record skips even that: the operator's choice is not up for revision, and
   // there is then nothing to compare it against.
   const persistedIsUnpinned = Boolean(persisted?.command) && !persistedCodexRuntimeIsPinned(persisted);
+  // Lowercase keys, like `seen`: a case-only PATH spelling must match the conventional one.
+  const persistentUpgrades = new Set<string>();
   function* probeCandidate(candidate: RankedCandidate, forceProbe = false): Generator<ResolveStep, void, VersionProbeResult | string | null> {
     // Deferred resolution accepts the bare fallback without proving it exists; when a verified
     // app CLI is present it must not preempt that app. Other platforms keep the old behaviour.
@@ -1311,6 +1318,7 @@ function* resolveCodexRuntimeSteps(
       && deps.discoverAlternatives === false
       && valid.length > 0
       && !(persistedIsUnpinned && candidate.source === "installed" && !macCodexAppBundleFor(candidate.command, deps))
+      && !persistentUpgrades.has(key)
     ) {
       return;
     }
@@ -1324,6 +1332,21 @@ function* resolveCodexRuntimeSteps(
     // Keep the actual executed target's classification, including a bare PATH alias.
     // Deferred candidates have no version and cannot trigger a version-based takeover.
     if (probed.macAppBundle) probedAppCommands.add(candidate.command);
+
+    // A stale non-app discovery can strip Persistent from Desktop's shared catalog.
+    // Only in that case, extend this scan with the nested executable: the usual shell
+    // launcher may lack its own signature. Leave first-time discovery and bare fallback
+    // untouched. The same target may already be queued on PATH ahead of the added entry.
+    if ((deps.platform ?? process.platform) === "darwin" && valid.length === 1
+      && candidate.source === "configured" && persisted?.origin === "discovered"
+      && !probed.macAppBundle && probed.version !== null && !codexVersionSupportsPersistent(probed.version)) {
+      for (const bundle of macCodexAppBundles(deps)) {
+        const command = bundle + "/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+        if (!(deps.existsSync ?? existsSync)(command)) continue;
+        persistentUpgrades.add(command.toLowerCase());
+        afterStore.push({ command, source: "installed" });
+      }
+    }
   }
 
   for (const candidate of beforeFallback) yield* probeCandidate(candidate);
@@ -1372,7 +1395,9 @@ function* resolveCodexRuntimeSteps(
   ): ResolvedCodexRuntime | undefined => pool
     .filter(item =>
       !sameRuntimeCommand(item.command, current.command)
-      && !probedAppCommands.has(item.command)
+      // Only a stale discovery that probed valid fills persistentUpgrades (see above).
+      && (!probedAppCommands.has(item.command)
+        || (persistentUpgrades.has(item.command.toLowerCase()) && codexVersionSupportsPersistent(item.version)))
       && typeof item.version === "string"
       && typeof current.version === "string"
       && compareCodexVersions(item.version, current.version) > 0)
@@ -1548,7 +1573,9 @@ function persistResolvedCodexRuntime(
     && (persistedRuntime.selectedVersion ?? null) === (result.runtime.version ?? null);
   if (result.runtime.command && result.runtime.source !== "fallback" && !selectionUnchanged) {
     try {
-      persistCodexRuntime(result.runtime, deps, "discovered");
+      // Refreshing a version or source for the same command must not turn a pin into a discovery.
+      const keepPin = persistedRuntime?.origin === "pinned" && persistedRuntime.command === result.runtime.command;
+      persistCodexRuntime(result.runtime, deps, keepPin ? "pinned" : "discovered");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const persistError = redactUserPath(redactSecretString(message)).slice(0, 200);
