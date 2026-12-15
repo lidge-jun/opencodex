@@ -11,6 +11,7 @@ import { readBoundedResponseBody } from "../lib/bounded-body";
 import { clearableDeadline } from "../lib/abort";
 import { debugDroppedFrame } from "../lib/debug";
 import { configuredReasoningEfforts, modelRecordValue } from "../reasoning-effort";
+import { COMMAND_CODE_GENERATE_PATH, commandCodeClientHeaders } from "../providers/command-code-client";
 import { commandCodeReasoningEfforts, refreshCommandCodeReasoningEfforts } from "../providers/command-code-efforts";
 import { identifyRoutedModel } from "./identity";
 import { buildNonOpenAIToolCatalogNudgeForTools } from "./tool-catalog-nudge";
@@ -69,7 +70,7 @@ function mediaTypeFromUrl(url: string): string | undefined {
   return known[ext];
 }
 
-/** Wire image part: `{ type, image, mediaType? }` per the /alpha/generate ModelMessage schema. */
+/** Wire image part: `{ type, image, mediaType? }` per the /v1/generate ModelMessage schema. */
 function wireImagePart(imageUrl: string): Record<string, unknown> {
   const parsed = parseDataUrl(imageUrl);
   const mediaType = parsed?.mediaType ?? mediaTypeFromUrl(imageUrl);
@@ -77,7 +78,7 @@ function wireImagePart(imageUrl: string): Record<string, unknown> {
 }
 
 /**
- * The /alpha/generate wire pairs every assistant `tool-call` with a following `tool` message
+ * The /v1/generate wire pairs every assistant `tool-call` with a following `tool` message
  * whose `tool-result.toolCallId` matches it. Codex history is not guaranteed to carry that
  * pairing (interrupted turns, compacted threads, and multi-step tool rounds all can leave an
  * assistant call with no recorded result), and the upstream rejects an unpaired call with
@@ -98,7 +99,7 @@ function wireMessages(messages: OcxMessage[]): Array<Record<string, unknown>> {
   // adjacency of the assistant turn's tool results, so carriers are buffered and flushed
   // only after every declared call has its native or synthesized result.
   const pendingImageCarriers: Array<Record<string, unknown>> = [];
-  // The /alpha/generate wire requires every assistant tool-call to be closed by a matching
+  // The /v1/generate wire requires every assistant tool-call to be closed by a matching
   // `tool-result` immediately after the declaring assistant message. Close any declared call
   // that never received a result before a non-toolResult message moves the turn forward, so a
   // synthesized `tool` message never lands after a user message or a new assistant turn.
@@ -736,16 +737,17 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
         : EMPTY_COMMAND_CODE_PROJECT_CONTEXT;
       const config = await commandCodeConfig(cwd);
       const preparedTools = prepareTools(tools);
+      const sessionId = commandCodeSessionId(parsed);
       const body = {
         config, ...projectContext,
-        permissionMode: "standard", mode: "agent",
+        permissionMode: "standard", threadId: sessionId, mode: "agent",
         params: {
           model: canonicalCommandCodeModelId(parsed.modelId),
           messages: wireMessages(parsed.context.messages),
           tools: preparedTools.wire,
           system,
           max_tokens: parsed.options.maxOutputTokens ?? provider.defaultMaxOutputTokens ?? 64_000,
-          // The proprietary /alpha/generate endpoint is NDJSON-stream-only; the proxy converts
+          // The proprietary /v1/generate endpoint is NDJSON-stream-only; the proxy converts
           // the buffered/streamed events to the client's requested shape (parsed.stream).
           stream: true,
           ...(parsed.options.temperature !== undefined ? { temperature: parsed.options.temperature } : {}),
@@ -755,17 +757,14 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
       const headers: Record<string, string> = {
         Authorization: `Bearer ${provider.apiKey}`,
         "Content-Type": "application/json",
-        "User-Agent": "cli",
-        "x-command-code-version": provider.commandCodeVersion ?? "0.52.1",
-        "x-cli-environment": "production",
+        ...commandCodeClientHeaders(provider.commandCodeVersion),
         "x-taste-learning": "false",
-        "x-co-flag": "false",
-        "x-session-id": commandCodeSessionId(parsed),
+        "x-session-id": sessionId,
       };
       if (cwd) headers["x-project-slug"] = projectSlug(cwd);
       lastDeclaredTools = preparedTools.declared;
       return {
-        url: `${provider.baseUrl.replace(/\/$/, "")}/alpha/generate`, method: "POST",
+        url: `${provider.baseUrl.replace(/\/$/, "")}${COMMAND_CODE_GENERATE_PATH}`, method: "POST",
         headers,
         body: JSON.stringify(body),
         ...(reasoningEffort ? { reasoningLog: { effectiveEffort: reasoningEffort, wireField: "reasoning_effort" as const, wireValue: reasoningEffort } } : {}),

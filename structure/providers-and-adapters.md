@@ -291,8 +291,8 @@ An explicit `modelReasoningEffortsAuthoritative` model row overrides the shipped
 rows without that flag do not. `tests/providers/command-code-efforts.test.ts` covers the measured
 rows and wire values; `tests/providers/command-code-provider.test.ts` covers operator overrides.
 
-The native Command Code adapter in `src/adapters/command-code.ts` gates its
-`/alpha/generate` project envelope on the provider's literal `projectContext: "on"`.
+The native Command Code adapter in `src/adapters/command-code.ts` shares `/v1/generate`, `/v1/whoami`, `/v1/billing/*`, `/v1/usage/summary`, and CLI client headers (`x-command-code-version` defaulting to `1.96.2`, `x-cli-surface: cli`, `x-cli-environment: production`, `User-Agent: cli`, and `threadId` matching `x-session-id`) via `src/providers/command-code-client.ts` with `src/oauth/command-code.ts` and `src/providers/quota/vendor-probes-key.ts`, and gates its
+`/v1/generate` project envelope on the provider's literal `projectContext: "on"`.
 Absent or `"off"` reads or sends no project files, keeps empty `memory`, `taste`,
 and `skills`, and leaves existing `config` metadata unchanged without invoking
 `src/adapters/command-code-project-context.ts`. The loader reads only the proxy process
