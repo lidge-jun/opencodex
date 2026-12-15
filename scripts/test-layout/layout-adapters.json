@@ -69,5 +69,7 @@
   "zai-input.test.ts": "adapters/openai",
   "openai-reasoning-sampling.test.ts": "adapters/openai",
   "openai-chat-google-thought-signature.test.ts": "adapters/openai",
-  "antigravity-claude-tool-ids.test.ts": "adapters/google"
+  "antigravity-claude-tool-ids.test.ts": "adapters/google",
+  "cursor-acp-protocol.test.ts": "adapters",
+  "cursor-acp-adapter.test.ts": "adapters"
 }
