@@ -27,6 +27,29 @@ export function acpResumeOwner(
   return key ? { key, signal: connection.lifetime.signal } : undefined;
 }
 
+const httpAcpLifetimes = new Map<string, AbortController>();
+
+export function httpAcpResumeOwner(
+  principal: string | undefined,
+  ownThread: string | undefined,
+  config: Pick<OcxConfig, "apiKeys">,
+) {
+  if (!principal) return undefined;
+  if (!isContextPrincipalCurrent(principal, config)) {
+    httpAcpLifetimes.get(principal)?.abort();
+    httpAcpLifetimes.delete(principal);
+    return undefined;
+  }
+  const key = responseReplayOwnerKey(principal, JSON.stringify(["http", ownThread ?? ""]));
+  if (!key) return undefined;
+  let lifetime = httpAcpLifetimes.get(principal);
+  if (!lifetime || lifetime.signal.aborted) {
+    lifetime = new AbortController();
+    httpAcpLifetimes.set(principal, lifetime);
+  }
+  return { key, signal: lifetime.signal };
+}
+
 /** Direct and combo ingress use the same credential-first, connection-local replay authority. */
 export function selectResponseReplayOwner(
   strict: boolean,

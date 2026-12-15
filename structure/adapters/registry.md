@@ -58,16 +58,19 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   child and drives Agent Client Protocol sessions with CLI 1.5.3 or later (`src/adapters/agy-acp/`; #8480, plan 080 of the
   Google protocol parity unit in lidge-jun/opencodex#8771). When `initialize` advertises `sessionCapabilities.resume`,
   completed `end_turn` and captured client-tool turns keep their ACP session ID and private workspace in a bounded in-memory
-  map (30 min TTL, capped at 64 entries) and keep the initialized child alive for up to 2 minutes (capped at 8 live processes).
+  map (30 min TTL, capped at 64 entries) and keep the initialized child alive for up to 15 minutes (capped at 8 live processes).
   Proxy shutdown reaps retained children and removes their workspaces after successful reaping.
   Retention requires a local Responses WebSocket pinned to its handshake thread. A keyed socket must
   retain its verified admission principal. A keyless loopback socket uses its server-issued connection
   scope for ACP continuation only. Revoking either proof retires the affected generation.
-  A reconnect, HTTP request, unowned turn, or explicit continuation selector starts a fresh session.
+  An HTTP Chat or Responses request retains only when it carries a current API key principal; its scope is that
+  principal plus its `thread-id` header, and revoking the key retires it. A keyless HTTP request, a reconnect, an
+  unowned turn, or an explicit continuation selector starts a fresh session.
   Closing the socket or switching its conversation retires that generation's retained children and workspaces.
   A frame whose metadata names another thread, or forks away from the handshake thread, also retires the generation and
   starts fresh; frames of the handshake thread itself, including a forked thread's own follow-ups, keep it.
-  Within that scope, tool continuations match a proxy-minted random call ID; end-turn continuations match the model,
+  Within that scope, tool continuations match a proxy-minted random call ID and the canonical history before that call
+  (a compacted, pruned or edited prefix retires the kept session and starts fresh); end-turn continuations match the model,
   system text and canonical visible history. A claim consumes the entry synchronously, so only one concurrent request claims it.
   A follow-up turn reuses the session only when it continues the same conversation with the same model, selected Antigravity
   account, and system text: it sends `session/prompt` directly on the live child when the effective client tool catalog
