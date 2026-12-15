@@ -771,6 +771,7 @@ export async function fetchWithHeaderTimeout(
       if (init.method?.toUpperCase() === "POST" && dispatched && ownDeadlineError && timeout.signal.aborted
         && dispatchInit.signal.reason === ownDeadlineError
         && (error === ownDeadlineError || (error instanceof Error && error.cause === ownDeadlineError))) {
+        console.warn(`[upstream-retry] no response headers within ${timeoutMs}ms (${safeHostLabel(url)}); request not replaced`);
         return replayRefusalResponse();
       }
       throw error;
