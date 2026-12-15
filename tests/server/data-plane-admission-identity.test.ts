@@ -179,6 +179,16 @@ test("revoking an API key retires its keyed HTTP ACP sessions without another re
   expect(kept.signal.aborted).toBe(false);
 });
 
+test("explicit HTTP continuation selectors stay on the fresh ACP session path", () => {
+  const admission = { kind: "loopback", source: "loopback" } as const;
+  const config = remoteConfig();
+  const principal = resolveContextPrincipal(request({ "x-api-key": config.apiKeys![0]!.key }), config, admission);
+  expect(httpAcpResumeOwner(principal, "fixture-thread", config, { model: "antigravity-acp/gemini-3.8-flash", input: [] })).toBeDefined();
+  expect(httpAcpResumeOwner(principal, "fixture-thread", config, { previous_response_id: "resp_1" })).toBeUndefined();
+  expect(httpAcpResumeOwner(principal, "fixture-thread", config, { conversation: "conv_1" })).toBeUndefined();
+  expect(httpAcpResumeOwner(principal, "fixture-thread", config, { stream_id: undefined })).toBeUndefined();
+});
+
 test("keyless ACP uses the live server-issued loopback connection without granting a principal", () => {
   const headers = new Headers({ "thread-id": "fixture-thread" });
   const admission = { kind: "loopback", source: "loopback" } as const;

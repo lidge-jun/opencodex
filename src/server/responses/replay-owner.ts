@@ -39,12 +39,19 @@ function retireRevokedHttpAcpLifetimes(config: Pick<OcxConfig, "apiKeys">): void
   }
 }
 
+function hasExplicitAcpContinuationSelector(body: unknown): boolean {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const record = body as Record<string, unknown>;
+  return record.conversation != null || record.previous_response_id != null || Object.hasOwn(record, "stream_id");
+}
+
 export function httpAcpResumeOwner(
   principal: string | undefined,
   ownThread: string | undefined,
   config: Pick<OcxConfig, "apiKeys">,
+  body?: unknown,
 ) {
-  if (!principal) return undefined;
+  if (!principal || hasExplicitAcpContinuationSelector(body)) return undefined;
   if (!isContextPrincipalCurrent(principal, config)) {
     httpAcpLifetimes.get(principal)?.abort();
     httpAcpLifetimes.delete(principal);

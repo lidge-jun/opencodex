@@ -119,10 +119,13 @@ describe("Antigravity ACP recovery classifier (GOAT2 parity)", () => {
     expect(JSON.stringify(classified)).not.toContain("SECRET_TOKEN_LEAK");
   });
 
-  test("classifies stderr lines by error severity and ignores INFO/WARN/DEBUG and quota lines", () => {
+  test("classifies stderr lines by error severity and ignores INFO/WARN/DEBUG, benign signature mentions, and quota lines", () => {
     expect(classifyAgyStderrLine("ERROR: grpc unavailable: transport closing")).toBe("fail");
+    expect(classifyAgyStderrLine("ERROR: stream closed: connection reset")).toBe("fail");
     expect(classifyAgyStderrLine("E1215 10:00:00.000000 123 rpc.cc:42] Invalid thought_signature in history")).toBe("fail_and_retire");
+    expect(classifyAgyStderrLine("ERROR: attached thought_signature to turn request")).toBe("ignore");
     expect(classifyAgyStderrLine("ERROR: RESOURCE_EXHAUSTED: 429 Too Many Requests")).toBe("ignore");
+    expect(classifyAgyStderrLine("ERROR: RESOURCE_EXHAUSTED: stream closed")).toBe("ignore");
     expect(classifyAgyStderrLine("I1215 10:00:00.000000 429 foo.rs:429] sent 429 bytes")).toBe("ignore");
     expect(classifyAgyStderrLine("WARN: HTTP/2 GOAWAY received, reconnecting")).toBe("ignore");
     expect(classifyAgyStderrLine("DEBUG: attached thought_signature to turn request")).toBe("ignore");

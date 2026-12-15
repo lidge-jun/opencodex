@@ -1190,11 +1190,13 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   errors carry fixed text: the CLI's stderr and its error messages are never returned. When client tools are staged via
   the `opencodex` MCP server, `session/new` and `session/resume` disable `agy`'s built-in local file, command, and
   subagent tools (while keeping `search_web` enabled) and order staged tools canonically for prompt-cache stability. If
-  a refused built-in tool permission still ends the turn with empty output, OpenCodex returns `502 agy_acp_cancelled`
-  instead of an empty `200`. Mid-turn RPC quota errors map to fixed `429 agy_acp_quota_exhausted` (with any strictly
-  validated RFC 3339 reset timestamp), transient transport drops fail retryably without keeping the wedged child, and
-  corrupted thinking signatures retire the session ID so the next turn starts fresh via `session/new`. Cleanly
-  idle-reclaimed sessions suppress `agy`'s false `"server restart"` notice on the first cold-resumed turn.
+  a refused built-in tool permission ends with `end_turn` and empty output, OpenCodex returns `502 agy_acp_cancelled`
+  instead of an empty `200` (`max_tokens` still returns a truncated result). Mid-turn RPC quota errors map to fixed
+  `agy_acp_quota_exhausted` (`rate_limit_error`, with any strictly validated RFC 3339 reset timestamp), returned as HTTP
+  `429` before output streams or as a `response.failed` event on an already-started HTTP `200` Responses stream;
+  transient transport drops fail retryably without keeping the wedged child, and corrupted thinking signatures retire
+  the session ID so the next turn starts fresh via `session/new`. Cleanly idle-reclaimed sessions suppress `agy`'s false
+  `"server restart"` notice on the first cold-resumed turn.
 - OpenCodex scans answer and reasoning text for supported credential patterns, including values split across ACP frames.
   For quoted JSON OAuth fields, whitespace and line breaks around the colon can also span frames.
 - A private workspace starts empty when created (containing only its own empty temp directory) and may persist across matched follow-ups of the same session.

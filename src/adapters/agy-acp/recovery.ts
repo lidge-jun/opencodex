@@ -102,6 +102,26 @@ const SIGNATURE_FAILURE_CONTEXT = [
   "verification",
 ] as const;
 
+/**
+ * Tighter failure-context phrases for stderr lines, where generic log-level prefixes
+ * (`ERROR:`, `failed`) must not retire a healthy session merely for mentioning a signature field.
+ */
+const STDERR_SIGNATURE_CORRUPTION_CONTEXT = [
+  "invalid",
+  "corrupt",
+  "mismatch",
+  "missing",
+  "malformed",
+  "rejected",
+  "bad",
+  "expired",
+  "unexpected",
+  "cannot verify",
+  "verification failed",
+  "failed to verify",
+  "failed to validate",
+] as const;
+
 const QUOTA_MARKERS = [
   "resource_exhausted",
   "quota_exhausted",
@@ -201,10 +221,11 @@ function isSignInRequiredError(error: { code?: unknown; message?: unknown; signI
     || lower.includes("login required");
 }
 
-function isCorruptedThinkingSignature(lower: string): boolean {
+function isCorruptedThinkingSignature(lower: string, strictStderr = false): boolean {
+  const contexts = strictStderr ? STDERR_SIGNATURE_CORRUPTION_CONTEXT : SIGNATURE_FAILURE_CONTEXT;
   if (
     SIGNATURE_MARKERS.some(marker => lower.includes(marker))
-    && SIGNATURE_FAILURE_CONTEXT.some(ctx => lower.includes(ctx))
+    && contexts.some(ctx => lower.includes(ctx))
   ) {
     return true;
   }
@@ -445,7 +466,7 @@ export function classifyAgyPromptError(
 
 /** True when `text` reports a corrupted/mismatched thinking or thought signature error. */
 export function isCorruptedThinkingSignatureText(text: string): boolean {
-  return isCorruptedThinkingSignature(boundedSlice(text, MAX_SCAN_BYTES).toLowerCase());
+  return isCorruptedThinkingSignature(boundedSlice(text, MAX_SCAN_BYTES).toLowerCase(), true);
 }
 
 /**
@@ -457,7 +478,8 @@ export function classifyAgyStderrLine(line: string): AgyStderrDirective {
   const bounded = boundedSlice(line, MAX_SCAN_BYTES);
   if (!bounded.trim() || !isErrorSeverityStderrLine(bounded)) return "ignore";
   const lower = bounded.toLowerCase();
-  if (isCorruptedThinkingSignature(lower)) return "fail_and_retire";
+  if (isCorruptedThinkingSignature(lower, true)) return "fail_and_retire";
+  if (isQuotaExhausted(lower)) return "ignore";
   if (isTransientTransportDrop(lower, false)) return "fail";
   return "ignore";
 }
