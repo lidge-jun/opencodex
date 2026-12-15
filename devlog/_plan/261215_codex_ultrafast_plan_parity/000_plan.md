@@ -22,7 +22,7 @@ ineligible. Related defects in the same surface:
 ## Loop-spec
 
 - Archetype: verifier-defined (focused Bun tests + typecheck + structure/privacy gates + GUI build).
-- Write scope: files named in 010; out of scope (parallel owners): `src/codex/runtime.ts`, `src/codex/mac-app-bundle.ts`,
+- Write scope: files named in 010; out of scope (owned by other changes): `src/codex/runtime.ts`, `src/codex/mac-app-bundle.ts`,
   `src/codex/catalog/effort.ts`, `src/codex/catalog/parsing.ts`, `src/responses/parser.ts`, `src/reasoning-effort.ts`,
   `src/server/effort-policy.ts`, `src/server/responses/configuration-update-effort.ts`, `src/codex/forward-transport-headers.ts`,
   `src/server/index/serve-options.ts`, `src/server/index/websocket-handler.ts`, `src/server/memories.ts`.

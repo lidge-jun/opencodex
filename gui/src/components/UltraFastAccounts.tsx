@@ -13,6 +13,9 @@ export default function UltraFastAccounts({ ids, invalid, disabled, controller, 
   // Entering Selected mode starts from every listed account, so dispatch is unchanged until the
   // operator unchecks one; an empty list would switch Pool Ultra Fast off in a single click.
   const listedIds = controller.accounts.map(account => (account.isMain ? "__main__" : account.id));
+  // An explicit edit keeps only accounts that still exist: the server rejects unknown ids, so a
+  // removed account left in the list would make every later edit fail.
+  const current = (ids ?? []).filter(id => controller.loadState !== "ready" || listedIds.includes(id));
   return <section className="codex-ultrafast-accounts" aria-label={t("codexAuth.ultraFastAccounts")}>
     <strong>{t("codexAuth.ultraFastAccounts")}</strong>
     {invalid && <p className="codex-ultrafast-warning" role="alert">{t("codexAuth.ultraFastInvalid")}</p>}
@@ -29,7 +32,7 @@ export default function UltraFastAccounts({ ids, invalid, disabled, controller, 
           const id = account.isMain ? "__main__" : account.id;
           const label = account.alias || account.email || t("pws.accountOrdinal", { count: String(index + 1) });
           return <label className="codex-ultrafast-account" key={id}>
-            <input className="codex-ultrafast-checkbox" type="checkbox" checked={ids.includes(id)} disabled={disabled} onChange={event => onChange(event.target.checked ? [...ids, id] : ids.filter(value => value !== id))} />
+            <input className="codex-ultrafast-checkbox" type="checkbox" checked={ids.includes(id)} disabled={disabled} onChange={event => onChange(event.target.checked ? [...current.filter(value => value !== id), id] : current.filter(value => value !== id))} />
             <span className="codex-ultrafast-account-copy"><span>{label}{account.plan ? ` · ${account.plan}` : ""}</span>
               <span className="card-sub">{account.ultraFast?.models !== undefined ? account.ultraFast.models.join(", ") || t("codexAuth.ultraFastNoModels") : t("codexAuth.ultraFastNotObserved")}</span></span>
           </label>;

@@ -47,3 +47,9 @@ test("warns about invalid settings and retries a failed save", async () => {
   await mount((async (_url, init) => { if (init?.method === "PUT") { attempts++; if (attempts === 1) return response({}, 500); return response({ ultraFastAccountIds: ["__main__", "two"], ultraFastAccountIdsInvalid: false }); } return response({ ultraFastTier: true, ultraFastAccountIds: null, ultraFastAccountIdsInvalid: true }); }) as typeof fetch);
   expect(host.textContent).toContain("saved account selection was invalid"); await click(button("Selected accounts")); expect(host.textContent).toContain("Could not change"); await click(button("Retry")); expect(attempts).toBe(2); expect(host.textContent).toContain("Observed models are evidence"); expect(host.textContent).not.toContain("saved account selection was invalid");
 });
+test("an explicit edit drops ids of accounts that no longer exist", async () => {
+  const writes: unknown[] = [];
+  await mount((async (_url, init) => { if (init?.method === "PUT") { const body = JSON.parse(String(init.body)); writes.push(body); return response({ ultraFastAccountIds: body.ultraFastAccountIds, ultraFastAccountIdsInvalid: false }); } return response({ ultraFastTier: true, ultraFastAccountIds: ["__main__", "removed-account"], ultraFastAccountIdsInvalid: false }); }) as typeof fetch);
+  await click([...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')][1]!);
+  expect(writes).toEqual([{ ultraFastAccountIds: ["__main__", "two"] }]);
+});

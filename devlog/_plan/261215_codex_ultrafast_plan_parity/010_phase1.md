@@ -2,7 +2,7 @@
 
 ## A. Ultra Fast entitlement client version (AC1)
 
-NEW `src/codex/entitlement-client-version.ts` (lead, mechanical move): move the client-version block from
+NEW `src/codex/entitlement-client-version.ts` (mechanical move): move the client-version block from
 `src/codex/model-entitlements.ts` (`isUsableCodexClientVersion`, `deriveGatedClientVersionFloor`,
 `ACCOUNT_GATED_NATIVE_MODEL_MINIMUM_CLIENT_VERSIONS`, measured minimum, fallback, `composeGatedClientVersionFloor`,
 `GATED_MODEL_CLIENT_VERSION_FLOOR`, test seams, `compareClientVersions`) without behavior change; model-entitlements
