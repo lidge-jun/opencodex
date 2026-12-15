@@ -503,23 +503,41 @@ visibility, priority, or metadata changes, so the next Codex model refresh reads
 
 After a catalog or model-cache write, OpenCodex invalidates its cached app-server observation so the next request checks process freshness again. A configuration sync also invalidates the observation when catalog contents are unchanged. This refresh does not restart Codex processes.
 
-## Experimental Skydive routing on macOS
+## Experimental Skydive routing on macOS and Linux
 
 The Codex model picker and `ocx sync` do not change the Skydive engine.
 **A client must support an external engine URL and a dedicated bearer.** Compatibility
 with the retail Skydive app is unverified. If your build has no external engine setting,
 starting this listener alone will not reroute the app.
 
-With a running OpenCodex proxy, use a checkout containing the media worker. From the
-repository root, install the locked dependencies with Bun and prepare the worker.
-Provide an existing trusted localhost certificate, its private key and a separate random
-engine token file. Never use your ChatGPT or model provider credentials for this token.
+### Select a vision model and try a saved image
+
+Start a local OpenCodex proxy that accepts loopback model discovery and Responses
+requests. From this version's checkout root, prepare the worker, list models and
+replace the sample ID with an ID that advertises image input. The selected provider
+receives the prompt and image and may charge for them.
 
 ```sh
 bun install --frozen-lockfile
 python3 -m venv native/skydive/.venv
 native/skydive/.venv/bin/python -m pip install -r native/skydive/requirements.txt
-bun src/cli/index.ts chatgpt skydive --model 'provider/vision-model' \
+bun src/cli/index.ts chatgpt skydive list
+bun src/cli/index.ts chatgpt skydive set 'provider/vision-model'
+bun src/cli/index.ts chatgpt skydive ask --image ./example.png 'Describe the toolbar'
+```
+
+The saved choice belongs to this OpenCodex home. To override it just once, pass
+`--model <id>` before the question. On macOS, `--screen` in place of `--image <file>`
+captures your entire primary display and requires Screen Recording permission.
+Close sensitive windows first. Neither operation requires an external engine setting.
+
+### Switch models on a connected peer
+
+For this optional listener, provide a trusted localhost certificate, its private key
+and a separate random engine token file. Never reuse account or provider credentials.
+
+```sh
+bun src/cli/index.ts chatgpt skydive --follow-model \
   --cert /path/to/localhost.pem --key /path/to/localhost.key \
   --token-file /path/to/engine.token
 ```
@@ -529,7 +547,11 @@ Use `--worker-dir` with the absolute path to a trusted checkout's `native/skydiv
 if running a compiled build. The listener accepts HTTPS offers at
 `https://localhost:10101/realtime/sd/v1/connect`. Choose a model ID that accepts images.
 Each typed request sends a screen frame and the prompt to the selected provider and may incur
-charges. Only the CLI selects the model. Stop with Ctrl-C before changing it.
+charges. To change the destination for the next prompt, run
+`ocx chatgpt skydive set <id>` in another terminal using the same OpenCodex home.
+An active request keeps its original model. Replace `--follow-model` with
+`--model <id>` at startup to pin one model for the listener's lifetime. Ctrl-C
+stops the listener. These choices leave regular Codex conversations unchanged.
 
 The default response is a short label. Optional `--control` allows one move or left click per
 request without a terminal prompt. Use it only with a client that reviews actions before execution.

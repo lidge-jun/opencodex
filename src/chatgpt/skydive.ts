@@ -1,9 +1,10 @@
 import { timingSafeEqual } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { findLiveProxy, proxyIdentityAt } from "../server/proxy-liveness";
+import { chooseModel, localProxy, modelFile, savedModel, validSelector } from "./skydive-model";
+import { askSkydive } from "./skydive-ask";
 
-export const SKYDIVE_USAGE = "ocx chatgpt skydive --model <id> --cert <pem> --key <pem> --token-file <path> [--port <port>] [--worker-dir <absolute-path>] [--control]";
+export const SKYDIVE_USAGE = "ocx chatgpt skydive (--model <id> | --follow-model) --cert <pem> --key <pem> --token-file <path> [--port <port>] [--worker-dir <absolute-path>] [--control]";
 const paths = new Set(["/realtime/sd", "/realtime/sd/v1/connect", "/v1/connect"]);
 const MAX_OFFER = 10 * 1024 * 1024;
 
@@ -13,7 +14,7 @@ export function parseSkydiveArgs(args: string[]) {
   for (let i = 0; i < args.length; i++) {
     const key = args[i]!;
     if (values.has(key)) return null;
-    if (key === "--control") {
+    if (key === "--control" || key === "--follow-model") {
       values.set(key, "true");
       continue;
     }
@@ -27,9 +28,10 @@ export function parseSkydiveArgs(args: string[]) {
   const tokenFile = values.get("--token-file");
   const workerDir = values.get("--worker-dir") ?? join(import.meta.dir, "../../native/skydive");
   const port = values.get("--port") ?? "10101";
-  if (!model || model.length > 256 || !cert || !key || !tokenFile || !isAbsolute(workerDir)
+  const follow = values.has("--follow-model");
+  if ((follow ? model !== undefined : !validSelector(model)) || !cert || !key || !tokenFile || !isAbsolute(workerDir)
     || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) return null;
-  return { model, cert, key, tokenFile, port: Number(port), workerDir, control: values.has("--control") };
+  return { model, follow, cert, key, tokenFile, port: Number(port), workerDir, control: values.has("--control") };
 }
 
 // Only the JSON offer crosses into the private media worker. In particular no
@@ -70,6 +72,10 @@ type Options = NonNullable<ReturnType<typeof parseSkydiveArgs>>;
 export async function serveSkydive(options: Options, proxy: { port: number; pid: number }, stop: AbortSignal,
   ready: (port: number) => void) {
   const { model, workerDir, port, control } = options;
+  if (options.follow && !savedModel()) {
+    console.error("First run ocx chatgpt skydive set <id>.");
+    return 1;
+  }
   const python = join(workerDir, ".venv/bin/python");
   const script = join(workerDir, "engine.py");
   if (!existsSync(python) || !existsSync(script) || !existsSync(join(workerDir, "protocol.py"))) {
@@ -89,7 +95,7 @@ export async function serveSkydive(options: Options, proxy: { port: number; pid:
     const tls = { cert: readFileSync(options.cert), key: readFileSync(options.key) };
     if (stop.aborted) return 0;
     child = Bun.spawn([python, "-B", "-E", "-s", script, "--socket", socket,
-      "--model", model, "--proxy-port", String(proxy.port), "--proxy-pid", String(proxy.pid),
+      ...(options.follow ? ["--model-file", modelFile()] : ["--model", model!]), "--proxy-port", String(proxy.port), "--proxy-pid", String(proxy.pid),
       ...(control ? ["--control"] : [])], {
       cwd: workerDir, stdin: "pipe", stdout: "ignore", stderr: "ignore",
       env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir },
@@ -123,7 +129,22 @@ export async function serveSkydive(options: Options, proxy: { port: number; pid:
   }
 }
 
-export async function runSkydive(args: string[]): Promise<number> {
+export async function runSkydive(args: string[], platform: NodeJS.Platform = process.platform): Promise<number> {
+  try {
+    if (args[0] === "ask") return await askSkydive(args.slice(1), platform);
+    if (args[0] === "list" || args[0] === "set") {
+      if (args[0] === "list" ? args.length !== 1 : args.length !== 2 || !validSelector(args[1])) {
+        console.error("Usage: ocx chatgpt skydive list | set <id>");
+        return 64;
+      }
+      const proxy = await localProxy();
+      if (!proxy) { console.error("Skydive requires a running OpenCodex IPv4 loopback proxy."); return 1; }
+      return await chooseModel(proxy.port, args[1]);
+    }
+  } catch {
+    console.error("Skydive command failed. Check local proxy access, worker installation and file permissions.");
+    return 1;
+  }
   const options = parseSkydiveArgs(args);
   if (!options) {
     console.error(SKYDIVE_USAGE);
@@ -134,15 +155,15 @@ export async function runSkydive(args: string[]): Promise<number> {
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
   try {
-    const live = await findLiveProxy();
-    const identity = live && await proxyIdentityAt(live.port, { hostname: "127.0.0.1", expectedPid: live.pid ?? undefined });
-    if (!live || !identity?.pid || identity.packageTreeFenced || live.port === options.port) {
+    const live = await localProxy();
+    if (!live || live.port === options.port) {
       console.error("Skydive requires a running OpenCodex IPv4 loopback proxy on a different port.");
       return 1;
     }
-    return await serveSkydive(options, { port: live.port, pid: identity.pid }, stop.signal, port => {
+    return await serveSkydive(options, live, stop.signal, port => {
       console.log(`OpenCodex Skydive listener ready at https://localhost:${port}/realtime/sd`);
       console.log("Requires a compatible external engine setting. No app has been reconfigured. Ctrl-C stops the listener.");
+      console.log(options.follow ? "Following the saved Skydive model for each request." : `Pinned model: ${options.model}`);
       if (options.control) console.log("Control enabled. The peer may receive a move or left click per request.");
     });
   } catch {

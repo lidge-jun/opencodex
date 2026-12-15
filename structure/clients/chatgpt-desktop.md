@@ -137,9 +137,9 @@ shell tests do not establish native macOS signature or real Desktop respawn acce
 
 ## Experimental Skydive engine
 
-The macOS `ocx chatgpt skydive` branch in `src/cli/chatgpt-command.ts` dispatches before
+The macOS and Linux `ocx chatgpt skydive` branch in `src/cli/chatgpt-command.ts` dispatches before
 app discovery. `src/chatgpt/skydive.ts` runs an explicit foreground loopback HTTPS listener.
-It authenticates a dedicated bearer, rejects browser origins, fixes the model to the operator's
+It authenticates a dedicated bearer, rejects browser origins, restricts model choice to the operator's
 selector and discovers the current OpenCodex proxy using the runtime liveness checks.
 The listener passes offer bodies to `native/skydive/engine.py` on a private Unix socket.
 The worker receives no signaling headers or TLS keys. Parent shutdown stops the worker.
@@ -156,3 +156,17 @@ The CLI and simulated WebRTC tests cover the proposed protocol subset. Retail Sk
 interoperability remains unverified.
 
 > Decision record: [ADR-9667](../decisions/ADR-9667-skydive-engine.md)
+
+### Model selection across requests
+
+> Decision record: [ADR-9713](../decisions/ADR-9713-skydive-selection.md)
+
+`src/chatgpt/skydive-model.ts` projects public IDs with declared image support
+from the running proxy's OpenAI model list. An explicit set atomically replaces
+only the Skydive preference under the selected OpenCodex home. The worker
+snapshots a followed selection on submission, before waiting for a frame.
+A missing selection fails the turn. Pinned listeners ignore preference writes.
+The peer never chooses the route. `src/chatgpt/skydive-ask.ts` invokes
+`native/skydive/desktop.py` with the verified proxy identity and one image
+source, with no control mode. Its explicit model override lasts one request.
+The CLI tests and `native/skydive/test_engine.py` exercise both routing modes.

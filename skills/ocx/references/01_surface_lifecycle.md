@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 15.
+Declared capabilities: 18.
 
 ### `ocx codex-provider`
 
@@ -28,7 +28,7 @@ Drives no management route.
 
 ### `ocx chatgpt`
 
-Manage the experimental ChatGPT shim or Skydive listener on macOS.
+Manage the macOS ChatGPT shim or the experimental Skydive engine on macOS and Linux.
 
 State-changing: yes. JSON mode: `none`.
 
@@ -119,9 +119,9 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx chatgpt skydive`
 
-Usage: `ocx chatgpt skydive --model <id> --cert <pem> --key <pem> --token-file <path> [--port <port>] [--worker-dir <absolute-path>] [--control]`
+Usage: `ocx chatgpt skydive (--model <id> | --follow-model) --cert <pem> --key <pem> --token-file <path> [--port <port>] [--worker-dir <absolute-path>] [--control]`
 
-Serve an experimental loopback Skydive engine for a compatible client on macOS.
+Serve an experimental loopback Skydive engine for a compatible client on macOS or Linux.
 
 State-changing: yes. JSON mode: `none`.
 
@@ -129,7 +129,8 @@ Drives no management route.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--model` | string | OpenCodex vision model selector. |
+| `--model` | string | Pin a vision model instead of following the saved selection. |
+| `--follow-model` | boolean | Read the saved Skydive model for each new request. |
 | `--cert` | string | Local HTTPS certificate file. |
 | `--key` | string | Local HTTPS private key file. |
 | `--token-file` | string | Dedicated random engine bearer file. |
@@ -138,6 +139,45 @@ Drives no management route.
 | `--control` | boolean | Allow one pointer move or click per request. |
 
 - Requires a running local proxy. No automatic Skydive registration. The selected provider receives an image for each text request.
+
+### `ocx chatgpt skydive list`
+
+Usage: `ocx chatgpt skydive list`
+
+List public OpenCodex IDs advertising image input and the saved selection.
+
+State-changing: no. JSON mode: `none`.
+
+Drives no management route.
+
+### `ocx chatgpt skydive set`
+
+Usage: `ocx chatgpt skydive set <id>`
+
+Save a listed vision model for Skydive in this OpenCodex home.
+
+State-changing: yes. JSON mode: `none`.
+
+Drives no management route.
+
+### `ocx chatgpt skydive ask`
+
+Usage: `ocx chatgpt skydive ask (--image <file> | --screen) [--model <id>] [--worker-dir <absolute-path>] <prompt>`
+
+Send one image and prompt through OpenCodex without a WebRTC client.
+
+State-changing: yes. JSON mode: `none`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--image` | string | Send one saved image. |
+| `--screen` | boolean | Send one primary screen capture on macOS. |
+| `--model` | string | Override the saved choice for this request only. |
+| `--worker-dir` | string | Absolute path to a trusted native/skydive worker. |
+
+- The selected provider receives the image and prompt and may charge for them.
 
 ### `ocx stop`
 

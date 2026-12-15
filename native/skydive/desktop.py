@@ -95,7 +95,7 @@ async def run(args):
     started = time.monotonic()
     picture = protocol.screenshot(frame)
     body = protocol.request_body(args.model, protocol.validate_text(args.prompt), picture, args.control)
-    reply = await infer(args.proxy_port, body)
+    reply = await infer(args.proxy_port, body, args.proxy_pid)
     event = protocol.reply_event(reply, picture[0], frame.size, protocol.ntp_ms(), args.control, 1)
     if event["type"] == "computer.label.updated":
         print("".join(c for c in event["title"] if c.isprintable()))
@@ -108,6 +108,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="OpenCodex vision model selector")
     parser.add_argument("--proxy-port", type=int, default=10100)
+    parser.add_argument("--proxy-pid", type=int, help="Expected local OpenCodex process")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--image", type=Path, help="Send only this saved image")
     group.add_argument("--screen", action="store_true", help="Send one primary-display screenshot")

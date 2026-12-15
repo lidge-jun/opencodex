@@ -30,7 +30,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   {
     name: "chatgpt",
     usage: "ocx chatgpt <launch|restore|status|skydive>",
-    summary: "Experimental ChatGPT app-server shim and Skydive listener (macOS only, default off).",
+    summary: "Manage the macOS ChatGPT shim or select a Skydive vision model on macOS and Linux.",
     details: ["Experimental launch requires chatgptDesktop.appServerShim: true; restore removes its launcher."],
   },
   {

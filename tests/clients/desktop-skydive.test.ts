@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parseSkydiveArgs, skydiveHandler, SKYDIVE_USAGE } from "../../src/chatgpt/skydive";
+import { visionIds } from "../../src/chatgpt/skydive-model";
+import { ASK_USAGE, parseAsk } from "../../src/chatgpt/skydive-ask";
+import { skipsCodexShimAutoRestore } from "../../src/cli/preflight-exemptions";
 import { CAPABILITIES } from "../../src/cli/capabilities";
 import { handleChatgptCommand } from "../../src/cli/chatgpt-command";
 
@@ -18,7 +21,34 @@ describe("OpenCodex Skydive listener", () => {
       expect(parseSkydiveArgs(invalid)).toBeNull();
     }
     expect(await handleChatgptCommand(["skydive"], "darwin")).toBe(64);
-    expect(await handleChatgptCommand(["skydive", ...args], "linux")).toBe(1);
+    expect(await handleChatgptCommand(["skydive", ...args], "win32")).toBe(1);
+  });
+
+  test("selection follows the public vision capabilities and never a client hint", () => {
+    const supported = { id: "public-name", native_id: "other/native", capabilities: { input_modalities: ["image"] } };
+    expect(visionIds({ data: [
+      supported, supported, null, { id: "unknown" },
+      { id: "provider/vision", capabilities: { supports_vision: true } },
+      { id: "text", capabilities: { input_modalities: ["text"] } },
+      { id: "disabled", capabilities: { input_modalities: ["image"], supports_vision: false } },
+      { ...supported, id: "bad\nname" },
+    ] })).toEqual(["provider/vision", "public-name"]);
+    expect(visionIds({ data: null })).toEqual([]);
+    expect(parseSkydiveArgs(["--follow-model", ...args.slice(2)])?.follow).toBe(true);
+    expect(parseSkydiveArgs([...args, "--follow-model"])).toBeNull();
+    expect(skipsCodexShimAutoRestore("chatgpt", ["chatgpt", "skydive", "set"])).toBe(true);
+  });
+
+  test("one-shot requests require an explicit image source, and cannot enable control", async () => {
+    expect(CAPABILITIES.find(c => c.command.join(" ") === "chatgpt skydive ask")?.usage).toBe(ASK_USAGE);
+    expect(parseAsk(["--image", "a.png", "describe"])).toMatchObject({ screen: false, prompt: "describe" });
+    for (const invalid of [["question"], ["--image", "a.png"], ["--image", "a.png", "--screen", "question"],
+      ["--screen", "--control", "question"], ["--screen", "--screen", "question"]]) {
+      expect(parseAsk(invalid)).toBeNull();
+    }
+    expect(await handleChatgptCommand(["skydive", "ask", "--screen", "question"], "linux")).toBe(1);
+    expect(await handleChatgptCommand(["skydive", "set"], "linux")).toBe(64);
+    expect(await handleChatgptCommand(["skydive", "list", "--extra"], "darwin")).toBe(64);
   });
 
   test("rejects wrong paths, browser origins and unauthorized offers before worker contact", async () => {

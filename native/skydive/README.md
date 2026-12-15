@@ -1,16 +1,17 @@
 # Experimental Skydive adapter for OpenCodex
 
-The OpenCodex command `ocx chatgpt skydive` starts a foreground HTTPS listener on macOS.
+The OpenCodex command `ocx chatgpt skydive` starts a foreground HTTPS listener on macOS and Linux.
 OpenCodex chooses the vision model and discovers the running proxy. It starts and stops
-the WebRTC worker itself. Neither the app-server shim nor an app restart is required.
+the WebRTC worker itself. The engine runs independently of the app-server shim.
 
 | Entry point | Input | Output |
 | --- | --- | --- |
+| `ocx chatgpt skydive ask` | One image or one Mac primary-display screenshot and a prompt | Short terminal answer |
 | `desktop.py` | One file or a macOS primary-display screenshot and a typed request | Terminal answer or one confirmed pointer action |
 | `ocx chatgpt skydive` | A compatible WebRTC peer with typed input and screen video | A label or one pointer command per request |
 
 **Retail Skydive compatibility is unverified.** Some builds have no external engine setting.
-In that case only the separate desktop client is usable. Changing the Codex model picker or
+Use `ask` or the separate desktop client when no external engine setting is available. Changing the Codex model picker or
 restarting the proxy does not connect Skydive. There is no app patch, automatic provisioning,
 microphone forwarding, task restoration, or continuous action loop.
 
@@ -51,6 +52,31 @@ and scales accepted coordinates to Quartz display points. Posting events require
 Accessibility permission. A screen can still change after the check. Never use this on a
 sensitive or irreversible operation.
 
+## Choose a model without restarting the engine
+
+Use the CLI from this branch. From the checkout root, substitute `bun src/cli/index.ts`
+for `ocx` in these examples. Set up the Python environment above and start your local
+OpenCodex proxy. The proxy must accept local requests to its OpenAI-compatible endpoints.
+
+```sh
+ocx chatgpt skydive list
+ocx chatgpt skydive set provider/vision-model
+ocx chatgpt skydive ask --image ./example.png 'Where is the toolbar?'
+```
+
+Use the exact public ID from the list. A star marks the saved choice. Discovery uses
+the proxy's image capability metadata and cannot prove that a provider will accept
+a request. A known model missing metadata can still be pinned with `--model`.
+For a one-off override, add `--model provider/other-model` before the question.
+On macOS, replace `--image ./example.png` with `--screen` to send the primary display.
+The CLI checks the proxy identity before sending. The selected provider sees the
+image and prompt and may charge for them. No TLS listener or pointer action is needed
+for `ask`.
+
+The npm package includes the scripts and requirements. Use a trusted writable copy
+of those files and its own virtual environment for a read-only or compiled install.
+Pass its absolute directory via `--worker-dir` to either `ask` or the listener.
+
 ## OpenCodex WebRTC listener
 
 Start with an existing local OpenCodex proxy and install the worker environment above.
@@ -83,7 +109,13 @@ Use it only with a controlled client that reviews the commands before execution.
 The worker uses a private Unix socket. Before every inference it checks the original
 proxy port and process identity on 127.0.0.1. Restart the command after restarting the proxy.
 The client cannot redirect requests or select a different model. No setting is written
-to another app. Stop and start the command with another `--model` to change providers.
+to another app. The example pins the model for the lifetime of that process.
+For live switching, replace `--model provider/vision-model` with `--follow-model`
+after saving a choice. Run `ocx chatgpt skydive set provider/other-model` in a second
+terminal with the same OpenCodex home. All following listeners for that home read
+`skydive-model.json` for each new prompt. An in-flight request keeps its original
+destination. Missing or malformed state prevents a new frame from being sent.
+To switch back, select the previous ID again.
 
 The proposed v1 subset accepts `session.type=skydive`, optional `session.input` user
 messages, and a `transport` containing `type=webrtc`, offer SDP and optional negotiated
@@ -97,9 +129,9 @@ cancel outstanding work. The listener admits one peer, at most 128 new text even
 ## Verification
 
 `test_engine.py` uses two real local aiortc peers, generated H.264 frames and a mock
-Responses server. On macOS with Bun on PATH, the CLI test also starts the source
+Responses server. On macOS or Linux with Bun on PATH, the CLI test also starts the source
 command in a temporary home, verifies TLS with an ephemeral local certificate, sends a
-WebRTC offer and checks the chosen model, image and reply. It checks both data-channel modes, cancellation, model selection,
+WebRTC offer and checks the chosen model, image and reply. It checks both data-channel modes, cancellation, switching the model on an open connection, pinned routing, one-shot images,
 duplicate suppression, input validation, resizing and local pointer approval with mocked
 capture and input. A passing run establishes the tested subset. It cannot establish that
 a particular Skydive release accepts the offer, events or command coordinates.

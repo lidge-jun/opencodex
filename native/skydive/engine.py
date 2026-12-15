@@ -4,6 +4,9 @@ import argparse
 import asyncio
 import json
 import logging
+import os
+import stat
+import unicodedata
 import sys
 import time
 
@@ -39,6 +42,22 @@ async def infer(port, request, expected_pid=None):
                     raise ValueError("response too large")
                 data.extend(chunk)
             return protocol.read_reply(json.loads(data))
+
+
+def selected_model(path):
+    # Read the exact file atomically published by the CLI. No fallback destination
+    # for screen data when a selection disappears or cannot be read.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o022 or info.st_size > 4096):
+            raise ValueError("invalid model file")
+        model = json.loads(source.read(4097))["model"]
+    if (not isinstance(model, str) or not 0 < len(model) <= 256 or model.startswith("-")
+            or any(c.isspace() or unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in model)):
+        raise ValueError("invalid model")
+    return model
 
 
 class Peer:
@@ -152,9 +171,17 @@ class Peer:
     def submit(self, prompt):
         # A correction supersedes the old turn, including any pending pointer action.
         self.cancel()
-        self.turn = asyncio.create_task(self.respond(prompt))
+        # Pin the destination on submission, before waiting for a video frame.
+        try:
+            model = self.model() if callable(self.model) else self.model
+        except (OSError, ValueError, TypeError, KeyError):
+            self.emit({"type": "error", "error": {
+                "code": "model_unavailable", "message": "Check the saved Skydive model."
+            }})
+            return
+        self.turn = asyncio.create_task(self.respond(prompt, model))
 
-    async def respond(self, prompt):
+    async def respond(self, prompt, model):
         try:
             await asyncio.wait_for(self.video_ready.wait(), 8)
             frame, received, capture = self.latest
@@ -163,7 +190,7 @@ class Peer:
             if frame.width * frame.height > 16_777_216:
                 raise ValueError("video too large")
             picture = await asyncio.to_thread(lambda: protocol.screenshot(frame.to_image()))
-            body = protocol.request_body(self.model, prompt, picture, self.control)
+            body = protocol.request_body(model, prompt, picture, self.control)
             text = await infer(self.port, body, self.proxy_pid)
             size = frame.width, frame.height
             event = protocol.reply_event(text, picture[0], size, capture, self.control, self.batch + 1)
@@ -251,7 +278,8 @@ async def worker(args):
     loop = asyncio.get_running_loop()
     done = asyncio.Event()
     loop.add_reader(sys.stdin.fileno(), done.set)
-    runner = web.AppRunner(application(args.model, args.proxy_port, args.control, args.proxy_pid),
+    selector = (lambda: selected_model(args.model_file)) if args.model_file else args.model
+    runner = web.AppRunner(application(selector, args.proxy_port, args.control, args.proxy_pid),
                            access_log=None, handle_signals=False, handler_cancellation=True)
     await runner.setup()
     try:
@@ -264,7 +292,9 @@ async def worker(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--model")
+    selection.add_argument("--model-file")
     parser.add_argument("--proxy-port", type=int, required=True)
     parser.add_argument("--proxy-pid", type=int, required=True)
     parser.add_argument("--socket", required=True)

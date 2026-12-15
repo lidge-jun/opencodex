@@ -42,6 +42,21 @@ class ProtocolTests(unittest.TestCase):
             reply(click, False)
         self.assertEqual(reply(dict(answer=" hello\nthere "), False)["title"], "hello there")
 
+    def test_invalid_saved_selection_never_falls_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "model.json")
+            for data in ("", "{}", '{"model":false}', '{"model":"x y"}', " " * 4097):
+                path.write_text(data)
+                with self.assertRaises((ValueError, KeyError)):
+                    engine.selected_model(path)
+            path.write_text('{"model":"other/vision"}')
+            path.chmod(0o600)
+            self.assertEqual(engine.selected_model(path), "other/vision")
+            alias = Path(directory, "alias")
+            alias.symlink_to(path)
+            with self.assertRaises(OSError):
+                engine.selected_model(alias)
+
     def test_no_context_or_failed_output(self):
         self.assertIsNone(protocol.user_text([{"role": "system", "content": "private"}]))
         with self.assertRaises(ValueError):
@@ -101,6 +116,14 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
         async def health(_):
             return web.json_response(dict(service="opencodex", pid=self.pid, port=self.proxy.port, status="ok"))
 
+        async def models(_):
+            return web.json_response({"data": [
+                {"id": "other/vision", "capabilities": {"supports_vision": True}},
+                {"id": "next/eyes", "capabilities": {"input_modalities": ["text", "image"]}},
+                {"id": "other/text", "capabilities": {"input_modalities": ["text"]}},
+            ]})
+
+        app.router.add_get("/v1/models", models)
         app.router.add_get("/healthz", health)
         app.router.add_post("/v1/responses", proxy)
         self.proxy = TestServer(app, host="127.0.0.1")
@@ -154,12 +177,12 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(welcome["type"], "session.created")
         self.assertEqual(welcome["session"], dict(answer["session"], state_revision=0))
 
-    async def verify_reply(self):
+    async def verify_reply(self, model="other/vision"):
         event = await asyncio.wait_for(self.messages.get(), 10)
         self.assertEqual(event["type"], "computer.label.updated", event)
         self.assertEqual(event["title"], "green")
         body = self.calls.get_nowait()
-        self.assertEqual(body["model"], "other/vision")
+        self.assertEqual(body["model"], model)
         self.assertFalse(body["store"])
         self.assertNotIn("private", json.dumps(body))
         text, image = body["input"][0]["content"]
@@ -219,8 +242,15 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.messages.get_nowait()["type"], "input.accepted")
         self.assertTrue(self.messages.empty())
 
-    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("bun"), "needs macOS and Bun")
+    @unittest.skipUnless(sys.platform in ("linux", "darwin") and shutil.which("bun"), "needs Unix and Bun")
     async def test_ocx_tls_to_private_worker(self):
+        await self.cli_round_trip(follow=False)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin") and shutil.which("bun"), "needs Unix and Bun")
+    async def test_ocx_live_switch_and_image(self):
+        await self.cli_round_trip(follow=True)
+
+    async def cli_round_trip(self, follow):
         # Use only the test's synthetic peer, local certificate and mock Responses server.
         root = Path(__file__).resolve().parents[2]
         directory = tempfile.TemporaryDirectory()
@@ -235,6 +265,41 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
             "providers": {"other": {"adapter": "openai-chat", "baseUrl": f"http://127.0.0.1:{self.proxy.port}/v1",
                                       "models": ["vision"], "liveModels": False, "allowPrivateNetwork": True}},
         }))
+        env = {"HOME": str(home), "PATH": os.environ["PATH"], "OPENCODEX_HOME": str(config),
+               "CODEX_HOME": str(home / "codex"), "TMPDIR": str(home), "CI": "1"}
+        command = [shutil.which("bun"), "--no-env-file", "src/cli/index.ts", "chatgpt", "skydive"]
+
+        async def run(*args, expected=0):
+            task = await asyncio.create_subprocess_exec(
+                *command, *args, cwd=root, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            try:
+                out, _ = await asyncio.wait_for(task.communicate(), 30)
+                self.assertEqual(task.returncode, expected)
+                return out.decode()
+            finally:
+                if task.returncode is None:
+                    task.kill()
+                    await task.wait()
+
+        if follow:
+            choices = await run("list")
+            self.assertIn("other/vision", choices)
+            self.assertIn("next/eyes", choices)
+            self.assertNotIn("other/text", choices)
+            await run("set", "other/vision")
+            await run("set", "other/text", expected=1)
+            selection = config / "skydive-model.json"
+            self.assertEqual(selection.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(selection.read_text()), {"model": "other/vision"})
+            image = home / "sample.png"
+            Image.new("RGB", (80, 60), "green").save(image)
+            out = await run("ask", "--image", str(image), "color?")
+            self.assertEqual(out.strip(), "green")
+            self.assertEqual(self.calls.get_nowait()["model"], "other/vision")
+            await run("ask", "--image", str(image), "--model", "next/eyes", "color?")
+            self.assertEqual(self.calls.get_nowait()["model"], "next/eyes")
+            self.assertEqual(json.loads(selection.read_text()), {"model": "other/vision"})
+
         key, cert, token = home / "key", home / "cert", home / "token"
         token.write_text(protocol.identifier() * 2)
         openssl_config = home / "openssl.cnf"
@@ -248,11 +313,9 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         proc = await asyncio.create_subprocess_exec(
-            shutil.which("bun"), "--no-env-file", "src/cli/index.ts", "chatgpt", "skydive",
-            "--model", "other/vision", "--port", str(port), "--token-file", str(token),
-            "--key", str(key), "--cert", str(cert), cwd=root,
-            env={"HOME": str(home), "PATH": os.environ["PATH"], "OPENCODEX_HOME": str(config),
-                 "CODEX_HOME": str(home / "codex"), "TMPDIR": str(home), "CI": "1"},
+            *command, *(["--follow-model"] if follow else ["--model", "other/vision"]),
+            "--port", str(port), "--token-file", str(token),
+            "--key", str(key), "--cert", str(cert), cwd=root, env=env,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
 
         async def stop():
@@ -280,6 +343,19 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(denied.status, 401)
         await self.negotiate(True, True, base + "/realtime/sd")
         await self.verify_reply()
+        # Same peer, channel and listener. A peer-supplied model must never win.
+        await run("set", "next/eyes")
+        self.channel.send(json.dumps({"type": "input.text.append", "event_id": "2",
+                                      "model": "wrong", "text": "color?"}))
+        self.assertEqual((await asyncio.wait_for(self.messages.get(), 3))["type"], "input.accepted")
+        await self.verify_reply("next/eyes" if follow else "other/vision")
+        if follow:
+            selection.unlink()
+            self.channel.send(json.dumps({"type": "input.text.append", "event_id": "3", "text": "color?"}))
+            self.assertEqual((await asyncio.wait_for(self.messages.get(), 3))["type"], "input.accepted")
+            failure = await asyncio.wait_for(self.messages.get(), 3)
+            self.assertEqual(failure["error"]["code"], "model_unavailable")
+            self.assertTrue(self.calls.empty())
         await self.client.close()
         await self.pc.close()
         await stop()
