@@ -185,7 +185,7 @@ function wireModelId(modelId: string): string {
 const RESUME_TTL_MS = 30 * 60 * 1000;
 const CANCEL_SETTLE_MS = 3_000;
 const MAX_KEPT_SESSIONS = 64;
-const LIVE_TTL_MS = 2 * 60 * 1000;
+const LIVE_TTL_MS = 15 * 60 * 1000;
 const MAX_LIVE = 8;
 type LiveAgy = {
   child: AgyAcpChild;
@@ -211,6 +211,7 @@ type KeptSession = {
   model: string;
   systemKey: string;
   profileKey: string;
+  prefixHash?: string;
   timer: ReturnType<typeof setTimeout>;
   live?: LiveAgy;
   reaping?: Promise<void>;
@@ -275,6 +276,15 @@ function canonicalMessages(messages: readonly OcxParsedRequest["context"]["messa
   return messages.map(message => ({ role: message.role, text: extractMessageText(message) }));
 }
 
+function prefixHashOf(messages: readonly OcxParsedRequest["context"]["messages"][number][]): string {
+  const stable = messages.map(message => message.role === "assistant" && typeof message.content !== "string"
+    ? { ...message, content: message.content.map(part => part.type === "toolCall"
+      ? { type: part.type, id: part.id, name: part.name, arguments: part.arguments }
+      : part) }
+    : message);
+  return sha256(JSON.stringify(canonicalMessages(stable).map(entry => [entry.role, entry.text.trim()])));
+}
+
 function endTurnSessionKey(model: string, history: readonly CanonicalMessage[]): string | undefined {
   const last = history.at(-1);
   if (!last || last.role !== "assistant" || !last.text.trim()) return undefined;
@@ -291,6 +301,7 @@ function keepSession(
   systemKey: string,
   profileKey: string,
   live?: LiveAgy,
+  prefixHash?: string,
 ): void {
   if (owner.signal.aborted) {
     const released = live?.release() ?? Promise.resolve();
@@ -328,7 +339,7 @@ function keepSession(
     else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
   }, RESUME_TTL_MS);
   timer.unref?.();
-  const entry: KeptSession = { lifetime: owner.signal, sessionId, workspace, model, systemKey, profileKey, timer };
+  const entry: KeptSession = { lifetime: owner.signal, sessionId, workspace, model, systemKey, profileKey, prefixHash, timer };
   if (live) {
     const lives = [...keptSessions.values()].filter(other => other.live);
     for (let i = 0; i <= lives.length - MAX_LIVE; i++) void dropLive(lives[i]!);
@@ -391,6 +402,10 @@ export function takeKeptSession(
       const kept = keptSessions.get(key);
       if (!kept || kept.model !== model || kept.systemKey !== systemKey) continue;
       keptSessions.delete(key);
+      if (kept.prefixHash !== prefixHashOf(messages.slice(0, at))) {
+        retireKept(kept);
+        return undefined;
+      }
       const calls = { ...last, content: last.content.filter(p => p.type === "toolCall") };
       const delta = { ...parsed, context: { ...parsed.context, messages: [calls, ...messages.slice(at + 1)] } };
       return { sessionId: kept.sessionId, profileKey: kept.profileKey, workspace: kept.workspace, delta, ...claimKept(kept) };
@@ -417,10 +432,11 @@ export function keepSessionForTests(
   sessionId: string,
   workspace: TurnWorkspace,
   model: string,
+  prefix: readonly OcxParsedRequest["context"]["messages"][number][] = [],
   systemKey = DEFAULT_SYSTEM_KEY,
   profileKey = DEFAULT_PROFILE_KEY,
 ): void {
-  keepSession(owner, callId, sessionId, workspace, model, systemKey, profileKey);
+  keepSession(owner, callId, sessionId, workspace, model, systemKey, profileKey, undefined, prefixHashOf(prefix));
 }
 
 /** Test hook: drop all kept sessions and cancel their expiry timers. */
@@ -932,13 +948,14 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       // Only a process that answered the cancelled prompt is in a known state for the next one.
       if (!owner || owner.signal.aborted) return cleanup(workspace, child);
       const lv = replied ? goLive(tail) : undefined;
-      if (lv) return keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, lv);
+      const prefixHash = prefixHashOf(parsed.context.messages);
+      if (lv) return keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, lv, prefixHash);
       try { stdout?.destroy(); } catch { /* already closed */ }
       try { await reap(child); } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => { /* best-effort workspace removal */ });
         throw error;
       }
-      keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey);
+      keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, undefined, prefixHash);
     }
 
     function emitOutput(type: "text_delta" | "thinking_delta", text: string): void {
