@@ -1221,8 +1221,8 @@ export function bridgeToResponsesSSE(
                 && !options?.declaredToolNames?.has(effectiveName)
               ) {
                 const failure = responseError(
-                  502,
-                  "upstream_error",
+                  400,
+                  "invalid_request_error",
                   UNDECLARED_TOOL_CALL_MESSAGE,
                 );
                 emit("response.failed", {

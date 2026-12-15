@@ -521,8 +521,8 @@ function buildResponseJSONWithBudget(
           errorEvent = {
             type: "error",
             message: UNDECLARED_TOOL_CALL_MESSAGE,
-            status: 502,
-            errorType: "upstream_error",
+            status: 400,
+            errorType: "invalid_request_error",
           };
           break;
         }
