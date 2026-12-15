@@ -429,9 +429,10 @@ export interface OcxProviderConfig {
    */
   chatCompletionsPath?: string;
   /**
-   * Command Code protocol version sent as `x-command-code-version` on /alpha/generate requests.
-   * The internal endpoint's schema drifts with the CLI version; operators can pin a known-good
-   * version here instead of waiting for a code change. Absent uses the adapter's current default.
+   * Command Code protocol version sent as `x-command-code-version` on `/v1/generate`
+   * and `/v1/*` quota/billing requests. The internal endpoint's schema and version gate
+   * drift with the CLI version; operators can pin a known-good version here instead of
+   * waiting for a code change. Absent uses the adapter's current default (`1.96.2`).
    */
   commandCodeVersion?: string;
   /** Include bounded repository context in Command Code envelopes. Default omitted/off sends empty memory/taste/skills. */

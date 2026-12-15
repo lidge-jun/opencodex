@@ -111,9 +111,8 @@ import {
   upstreamHostCircuitOpenResponse,
   usesCodexForwardPoolAuth,
   codexWsQuotaObserver,
-  shouldRetryCodexPoolAccountQuota,
-  shouldRetryCodexPoolAccountTransient,
-  retryCodexPoolOnAlternateAccount,
+  CODEX_POOL_TRAVERSAL_ADMISSION_MS,
+  rotateCodexPoolOnRefusals,
   PoolPreOutputRefusals,
   subscriptionPreOutputRefusalHold,
   codexPoolAccountEgressRoute,
@@ -1023,6 +1022,11 @@ export async function preparePassthroughExchange(
       : sendAccounting();
     // #6969: Subscription sends hold empty lifecycle frames so a pre-output refusal reaches the ladder below.
     const preOutputRefusals = new PoolPreOutputRefusals();
+    const poolTraversal = {
+      visited: new Set<string>(),
+      identities: [],
+      deadline: Date.now() + CODEX_POOL_TRAVERSAL_ADMISSION_MS,
+    };
     const preOutputRefusalHold = () => subscriptionPreOutputRefusalHold(admissionState.authCtx, route.provider, connectMs, options.comboAttempt);
     const onContinuationDispatch = createNativeContinuationDispatch(sendBudgetState, logCtx);
     try {
@@ -1647,81 +1651,45 @@ export async function preparePassthroughExchange(
     };
     recordDistributedResponseFailure(lastDistributedResponse ?? upstreamResponse, config, route.providerName, options.abortSignal);
     captureAffinityResponse(upstreamResponse);
-    if (!isReplayRefusalResponse(upstreamResponse) && usesCodexForwardPoolAuth(admissionState.authCtx, route.provider)) {
-      let poolRetryOutcome: number | undefined;
-      const model400Denial = await observePassthroughCodexModelDenial(upstreamResponse,
-        admissionState.authCtx, route.modelId, parsed.modelId, options.abortSignal);
-      if (wasAccountAutoPaused(upstreamResponse)) {
-        poolRetryOutcome = upstreamResponse.status;
-      } else if (model400Denial !== undefined) {
-        poolRetryOutcome = 400;
-      } else if (!admissionState.authCtx.fixedAccount && await shouldRetryCodexPoolAccountQuota(
-        upstreamResponse,
-        options.abortSignal,
-      )) {
-        // Pre-stream only: once SSE has begun, mid-stream quota stays terminal.
-        // ChatGPT sometimes wraps quota exhaustion in a generic 5xx. Normalize only
-        // body-confirmed cases to quota evidence so cooldown and rotation both apply.
-        poolRetryOutcome = upstreamResponse.status >= 500 ? 429 : upstreamResponse.status;
-      } else if (!admissionState.authCtx.fixedAccount && shouldRetryCodexPoolAccountTransient(upstreamResponse)) {
-        // A plain transient 5xx the same-account retry layer could not absorb. Keep the real
-        // status so it records as transient rather than quota.
-        poolRetryOutcome = upstreamResponse.status;
-      }
-
-      if (poolRetryOutcome !== undefined && !isAutomaticReplayBlocked(upstreamResponse)) {
-        // A stored Pool replay precludes an account move. The gated-model ladder may continue
-        // on the same confirmed account.
-        const storedReplaySpent = codex401ReplayKind === "stored" && !wasAccountAutoPaused(upstreamResponse);
-        const retry = await retryCodexPoolOnAlternateAccount({
-          callerAuthHeaders,
-          config,
-          route,
-          parsed,
-          logCtx,
-          options: { ...options, workflowRootId },
-          firstAuthCtx: admissionState.authCtx,
-          firstResponse: upstreamResponse,
-          outcomeStatus: poolRetryOutcome,
-          configuredSendsRemaining: transientSendPolicy() ? transientSendAttempts()
-            : compactHandoffSendCeiling === undefined ? undefined : Math.max(0, compactHandoffSendCeiling - sendBudgetState.sendsUsed),
-          sameAccountOnly: storedReplaySpent,
-          upstream,
-          connectMs,
-          stream: upstreamRequestsStream,
-          httpOnly: canonicalBufferedJson,
-          preOutputRefusalHold: preOutputRefusalHold(),
-          onPhysicalSend: (retryRequest, body) => {
-            sendBudgetState.noteTargetSends(1);
-            replayGuard.record(retryRequest, body);
-          },
-          onResponse: (response, retryAuthCtx, retryRequest) => {
-            adoptCodexWsStage(response, logCtx);
-            captureAffinityResponse(
-              response,
-              retryAuthCtx,
-              retryRequest,
-              retryAuthCtx.kind !== "main",
-            );
-          },
-        });
-        if (retry.kind === "no-alternate" && retry.upstreamResponse) upstreamResponse = retry.upstreamResponse;
-        if (retry.kind === "transport") {
-          admissionState.authCtx = retry.authCtx;
-          return transportFailureResponse(retry.error);
-        }
-        if (retry.kind === "retried") {
-          admissionState.authCtx = retry.authCtx;
-          request = retry.request;
-          refreshRequestToolAliases(request);
-          refreshUndeclaredToolGuard(request);
-          upstreamResponse = retry.upstreamResponse;
-          requestState.selectedForwardHeaders = retry.selectedForwardHeaders;
-          // Keep subagent quota-failure health keyed to the account that actually served.
-          requestState.subagentFallbackAccountId = retry.authCtx.accountId;
-        }
-      }
+    const poolRotation = await rotateCodexPoolOnRefusals({
+      traversal: poolTraversal,
+      upstreamResponse,
+      authCtx: admissionState.authCtx,
+      callerAuthHeaders,
+      config,
+      route,
+      parsed,
+      logCtx,
+      options: { ...options, workflowRootId },
+      codex401ReplayKind,
+      configuredSendsRemaining: () => transientSendPolicy() ? transientSendAttempts()
+        : compactHandoffSendCeiling === undefined ? undefined : Math.max(0, compactHandoffSendCeiling - sendBudgetState.sendsUsed),
+      upstream,
+      connectMs,
+      stream: upstreamRequestsStream,
+      httpOnly: canonicalBufferedJson,
+      preOutputRefusalHold,
+      observeModelDenial: (response, authCtx) => observePassthroughCodexModelDenial(response, authCtx, route.modelId, parsed.modelId, options.abortSignal),
+      onPhysicalSend: (retryRequest, body) => { sendBudgetState.noteTargetSends(1); replayGuard.record(retryRequest, body); },
+      onResponse: (response, retryAuthCtx, retryRequest) => {
+        adoptCodexWsStage(response, logCtx);
+        captureAffinityResponse(response, retryAuthCtx, retryRequest, retryAuthCtx.kind !== "main");
+      },
+      onRetried: retry => {
+        admissionState.authCtx = retry.authCtx;
+        request = retry.request;
+        refreshRequestToolAliases(request);
+        refreshUndeclaredToolGuard(request);
+        requestState.selectedForwardHeaders = retry.selectedForwardHeaders;
+        // Keep subagent quota-failure health keyed to the account that actually served.
+        requestState.subagentFallbackAccountId = retry.authCtx.accountId;
+      },
+    });
+    if (poolRotation.kind === "transport") {
+      admissionState.authCtx = poolRotation.authCtx;
+      return transportFailureResponse(poolRotation.error);
     }
+    upstreamResponse = poolRotation.upstreamResponse;
     // #6969: a projection nothing above recovered goes on as the original stream, before any reader.
     upstreamResponse = preOutputRefusals.restore(upstreamResponse);
     // The deterministic route record cannot classify history it never observed (restart, expiry,
