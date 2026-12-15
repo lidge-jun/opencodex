@@ -1319,6 +1319,7 @@ describe("host tools and multimodal replay", () => {
       api.request(201, "session/request_permission", { sessionId: "s1", toolCall: { ...call, name: "shell" } });
       api.request(202, "session/request_permission", { sessionId: "another-session", toolCall: call });
       api.notify({ sessionUpdate: "tool_call", ...call, status: "failed" });
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
       api.reply(frame.id, { stopReason: "end_turn" });
       return true;
     }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });

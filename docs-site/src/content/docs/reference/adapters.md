@@ -1187,7 +1187,14 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   `agy-acp:prompt-budget` diagnostic reports pre-clip ingress and post-clip prompt byte counts, block counts, image count, and whether the selected user anchor (the latest substantive user block, or the last nonblank metadata-only user block when no substantive user message exists) was
   preserved or clipped. The byte counts measure the flattened prompt text, where each inline image is a short placeholder; image payloads are sent as separate blocks and are limited by the per-image and total image caps instead. Every nonblank user block newer than the latest substantive request is kept as a priority block too, even when it looks like client metadata. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
-  errors carry fixed text: the CLI's stderr and its error messages are never returned.
+  errors carry fixed text: the CLI's stderr and its error messages are never returned. When client tools are staged via
+  the `opencodex` MCP server, `session/new` and `session/resume` disable `agy`'s built-in local file, command, and
+  subagent tools (while keeping `search_web` enabled) and order staged tools canonically for prompt-cache stability. If
+  a refused built-in tool permission still ends the turn with empty output, OpenCodex returns `502 agy_acp_cancelled`
+  instead of an empty `200`. Mid-turn RPC quota errors map to fixed `429 agy_acp_quota_exhausted` (with any strictly
+  validated RFC 3339 reset timestamp), transient transport drops fail retryably without keeping the wedged child, and
+  corrupted thinking signatures retire the session ID so the next turn starts fresh via `session/new`. Cleanly
+  idle-reclaimed sessions suppress `agy`'s false `"server restart"` notice on the first cold-resumed turn.
 - OpenCodex scans answer and reasoning text for supported credential patterns, including values split across ACP frames.
   For quoted JSON OAuth fields, whitespace and line breaks around the colon can also span frames.
 - A private workspace starts empty when created (containing only its own empty temp directory) and may persist across matched follow-ups of the same session.
