@@ -1928,5 +1928,7 @@
   "openai-chat-google-thought-signature.test.ts": "adapters/openai",
   "antigravity-claude-tool-ids.test.ts": "adapters/google",
   "concurrent-limit-classification.test.ts": "routing",
-  "concurrent-limit-dispatch.test.ts": "server"
+  "concurrent-limit-dispatch.test.ts": "server",
+  "cursor-acp-protocol.test.ts": "adapters",
+  "cursor-acp-adapter.test.ts": "adapters"
 }
