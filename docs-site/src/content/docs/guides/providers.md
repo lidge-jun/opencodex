@@ -686,6 +686,8 @@ so recovery can be detected without flooding the provider. Reset-derived native-
 keep shared native quota (including GPT-5.6 Terra/Luna) separate from `gpt-reserve`.
 Models in the shared group still protect one another; an ordinary success cannot clear a Reserve cooldown.
 Explicit `Retry-After` and default cooldowns always remain account-wide.
+Codex web search has its own rate limit: a search `429` cools the account down only when the
+response names a usage limit.
 
 **Session affinity.** Codex thread→account affinity is process-local (in-memory only; not persisted
 across proxy restarts). On credential failures (`401` / `403`) the account is quarantined for

@@ -1,7 +1,7 @@
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { CodexAccountRouteUnavailableError, codexAccountFetch } from "../codex/account-egress-runtime";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
-import { codexQuotaRotationScope } from "../codex/quota-rejection";
+import { codexUsageLimitNamed } from "../codex/quota-rejection";
 /**
  * /v1/alpha/search relay.
  *
@@ -247,8 +247,7 @@ export async function handleSearch(
       );
     }
     // Search has its own rate limit. Only a named usage limit may cool the account down for model turns.
-    if (upstreamResponse.status === 429
-      && await codexQuotaRotationScope(new Response(observed.bytes, { status: 429 })) === undefined) {
+    if (upstreamResponse.status === 429 && !await codexUsageLimitNamed(new Response(observed.bytes))) {
       upstream.releaseProbeLease?.();
     } else {
       upstream.recordOutcome?.(upstreamResponse.status);

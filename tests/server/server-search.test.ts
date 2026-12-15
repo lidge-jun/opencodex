@@ -424,14 +424,17 @@ test("an exact search 429 never switches to the active Pool account and reports 
 });
 
 test.each([
-  ["rate_limit_exceeded", "a pool", "gpt-test", ["pool-a"], ["acct-main", "acct-main"]],
-  ["rate_limit_exceeded", "a single account", "gpt-test", [], ["acct-main", "acct-main"]],
-  ["rate_limit_exceeded", "an exact selector", "side/gpt-test", ["pool-a"], ["acct-pool-a", "acct-pool-a"]],
-  ["usage_limit_reached", "a pool", "gpt-test", ["pool-a"], ["acct-main", "acct-pool-a"]],
-  ["organization_usage_limit_exceeded", "a pool", "gpt-test", ["pool-a"], ["acct-main", "acct-pool-a"]],
-])("a search 429 %s with %s cools the account only for a usage limit", async (type, _setup, model, pool, accounts) => {
+  ["rate_limit_exceeded", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-main"]],
+  ["rate_limit_exceeded", "a single account", "gpt-test", [], {}, ["acct-main", "acct-main"]],
+  ["rate_limit_exceeded", "an exact selector", "side/gpt-test", ["pool-a"], {}, ["acct-pool-a", "acct-pool-a"]],
+  ["rate_limit_exceeded", "an output field", "gpt-test", ["pool-a"], { output: [] }, ["acct-main", "acct-main"]],
+  ["usage_limit_reached", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"]],
+  ["usage_limit_reached", "an output field", "gpt-test", ["pool-a"], { output: [] }, ["acct-main", "acct-pool-a"]],
+  ["insufficient_quota", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"]],
+  ["organization_usage_limit_exceeded", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"]],
+])("a search 429 %s with %s cools the account only for a usage limit", async (type, _setup, model, pool, extra, accounts) => {
   const captured: CapturedRequest[] = [];
-  const upstream = fakeSearchUpstream(captured, 429, { error: { type, message: "refused" } });
+  const upstream = fakeSearchUpstream(captured, 429, { error: { type, message: "refused" }, ...extra });
   const exact = exactSearchConfig();
   const config = {
     ...exact,
