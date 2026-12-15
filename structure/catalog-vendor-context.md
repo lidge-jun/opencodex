@@ -48,8 +48,14 @@ window overrides the provider window, then the provider context cap bounds eithe
 share validation and precedence through `nativeOpenAiConfiguredContextLimit` in
 `src/codex/catalog/metadata.ts`. Strict normalization preserves the maximum for trusted
 account-selector native rows too; ordinary routed rows remain bounded by their effective window.
-Compaction and max input still follow the effective default
-window, including retained lower soft budgets. Native capacity remains defined by the
+Compaction and max input still follow the effective default window. When a per-model setting
+lowers a native threshold, `src/codex/catalog/native-compaction.ts` records the original and
+applied values with the slug and window. On sync the parser and `src/codex/catalog/access-programs.ts`
+restore that original only for a matching, unedited threshold, then apply the current ceilings
+and soft budget. Unmarked lower thresholds survive. `src/codex/catalog/derive-entry.ts`
+discards the record when cloning a template. `src/codex/catalog/build-entries.ts` binds each
+native selector clone's record to its qualified slug. `src/codex/catalog/reserve.ts` removes
+the source model's record from Reserve. Native capacity remains defined by the
 [native passthrough contract](catalog.md#native-passthrough). Covered by
 `tests/codex-integration/catalog-native-max-context.test.ts`.
 
