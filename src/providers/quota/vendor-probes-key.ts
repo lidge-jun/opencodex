@@ -1434,7 +1434,7 @@ export async function fetchKimiQuota(provider: string, config: OcxProviderConfig
 }
 
 /**
- * Command Code rolling window: `{ cap, used, resetAt }` off /alpha/billing/credits,
+ * Command Code rolling window: `{ cap, used, resetAt }` off /v1/billing/credits,
  * normalized to a percent with an optional reset timestamp.
  */
 function parseCommandCodeWindow(value: unknown): { percent: number; resetAt?: number } | null {

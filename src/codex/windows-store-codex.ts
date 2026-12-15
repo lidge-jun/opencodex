@@ -18,6 +18,21 @@ export interface WindowsStoreCodexDiscoveryDeps {
   signal?: AbortSignal;
   discoverWindowsStoreCodex?: () => string | null;
   discoverWindowsStoreCodexAsync?: (signal?: AbortSignal) => Promise<string | null>;
+  execFileSync?: unknown;
+  execFile?: unknown;
+  existsSync?: unknown;
+  readdirSync?: unknown;
+  statSync?: unknown;
+}
+
+function hasMockedDiscoverySeams(deps: WindowsStoreCodexDiscoveryDeps): boolean {
+  return Boolean(
+    deps.execFileSync
+    || deps.execFile
+    || deps.existsSync
+    || deps.readdirSync
+    || deps.statSync,
+  );
 }
 
 export type WindowsStoreCodexExecAsync = (
@@ -105,7 +120,8 @@ export function discoverWindowsStoreCodexSync(deps: WindowsStoreCodexDiscoveryDe
   if (deps.discoverWindowsStoreCodex) {
     try { return deps.discoverWindowsStoreCodex(); } catch { return null; }
   }
-  if (process.platform !== "win32") return null;
+  // Never spawn host PowerShell or leak a real Windows Store install into mocked FS/exec tests.
+  if (process.platform !== "win32" || hasMockedDiscoverySeams(deps)) return null;
   try {
     const stdout = execFileSync(
       resolveTrustedWindowsPowerShellExe(),
@@ -139,7 +155,8 @@ export async function discoverWindowsStoreCodexAsync(
   if (deps.discoverWindowsStoreCodex) {
     try { return deps.discoverWindowsStoreCodex(); } catch { return null; }
   }
-  if (process.platform !== "win32") return null;
+  // Never spawn host PowerShell or leak a real Windows Store install into mocked FS/exec tests.
+  if (process.platform !== "win32" || hasMockedDiscoverySeams(deps)) return null;
   try {
     const stdout = await execAsync(
       resolveTrustedWindowsPowerShellExe(),

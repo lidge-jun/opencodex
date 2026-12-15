@@ -300,6 +300,24 @@ test.each([
   expect(await codexQuotaRotationScope(new Response(body, { status: 429 }))).not.toBe("account");
 });
 
+test("5xx-wrapped quota payloads with scoped errors or output are classified as non_account without authorizing traversal", async () => {
+  expect(await codexQuotaRotationScope(
+    Response.json({ error: { code: "organization_usage_limit_exceeded" } }, { status: 502 }),
+    undefined,
+    429,
+  )).toBe("non_account");
+  expect(await codexQuotaRotationScope(
+    Response.json({ error: { code: "usage_limit_reached" }, output: [{ type: "function_call" }] }, { status: 502 }),
+    undefined,
+    429,
+  )).toBe("non_account");
+  expect(await codexQuotaRotationScope(
+    Response.json({ error: { code: "usage_limit_reached" } }, { status: 502 }),
+    undefined,
+    429,
+  )).toBeUndefined();
+});
+
 test("an unclassified first rate limit cannot open multi-account traversal", async () => {
   const harness = installHarness({ responseForSend(auth) {
     if (auth === "Bearer access-a") return Response.json({ error: { message: "retry later" } }, { status: 429 });

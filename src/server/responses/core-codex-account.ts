@@ -856,6 +856,8 @@ export async function retryCodexPoolOnAlternateAccount(
     && ((retryAuthCtx.accountId && traversal.visited.has(retryAuthCtx.accountId))
       || traversal.workspaces.has(retryAuthCtx.kind === "main"
         ? callerCodexWorkspaceAccountId(callerAuthHeaders) ?? "" : retryAuthCtx.chatgptAccountId))) {
+    recordWrappedQuotaOutcome();
+    recordUnmovedTransientOutcome();
     accountMovePermit?.release();
     releaseCodexAuthContextProbeLease(retryAuthCtx);
     return { kind: "no-alternate" };
@@ -1374,7 +1376,7 @@ export async function rotateCodexPoolOnRefusals(args: {
     }
 
     const quotaRotationScope = poolRetryOutcome !== undefined
-      ? await codexQuotaRotationScope(upstreamResponse, args.options.abortSignal) : undefined;
+      ? await codexQuotaRotationScope(upstreamResponse, args.options.abortSignal, poolRetryOutcome) : undefined;
     if (poolRetryOutcome !== undefined && quotaRotationScope !== "non_account" && !isAutomaticReplayBlocked(upstreamResponse)) {
       // A stored Pool replay precludes an account move. The gated-model ladder may continue
       // on the same confirmed account.

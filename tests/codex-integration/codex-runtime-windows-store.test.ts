@@ -14,7 +14,11 @@ import {
   CODEX_PACKAGE_FAMILY,
   CODEX_STORE_PUBLISHER,
 } from "../../src/codex/desktop-compatibility/windows-package-proof";
-import { parseWindowsStoreCodexDiscovery } from "../../src/codex/windows-store-codex";
+import {
+  discoverWindowsStoreCodexAsync,
+  discoverWindowsStoreCodexSync,
+  parseWindowsStoreCodexDiscovery,
+} from "../../src/codex/windows-store-codex";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const roots: string[] = [];
@@ -274,6 +278,51 @@ describe("Windows Store Codex Desktop CLI discovery (#9669)", () => {
     });
     expect(calls).toBe(0);
     expect(result.runtime).toEqual({ command: LOCAL_LEFTOVER_EXE, version: null, source: "installed" });
+  });
+
+  test("fast-path CODEX_CLI_PATH and valid operator pins skip lazy Store discovery when discoverAlternatives is false", async () => {
+    const configDir = tempConfigDir();
+    const pinned = "C:\\operator\\codex.exe";
+    const override = "C:\\override\\codex.exe";
+    persistCodexRuntime({ command: pinned, version: "0.160.0", source: "configured" }, { configDir }, "pinned");
+    const { execFileSync, execFile } = versionMap({ [pinned]: "0.160.0", [override]: "0.150.0" });
+    let syncCalls = 0;
+    let asyncCalls = 0;
+
+    const pinnedDeps: ResolveCodexRuntimeDeps = {
+      configDir,
+      env: { LOCALAPPDATA: LOCAL_APP_DATA, PATH: "" },
+      platform: "win32",
+      existsSync: path => path === pinned,
+      discoverWindowsStoreCodex: () => { syncCalls += 1; return NEW_STORE_EXE; },
+      discoverWindowsStoreCodexAsync: async () => { asyncCalls += 1; return NEW_STORE_EXE; },
+      execFileSync,
+      execFile,
+      discoverAlternatives: false,
+    };
+    expect(resolveCodexRuntime(pinnedDeps).runtime.command).toBe(pinned);
+    expect((await resolveCodexRuntimeAsync(pinnedDeps)).runtime.command).toBe(pinned);
+
+    const envDeps: ResolveCodexRuntimeDeps = {
+      ...pinnedDeps,
+      env: { CODEX_CLI_PATH: override, LOCALAPPDATA: LOCAL_APP_DATA, PATH: "" },
+      existsSync: path => path === override,
+    };
+    expect(resolveCodexRuntime(envDeps).runtime.command).toBe(override);
+    expect((await resolveCodexRuntimeAsync(envDeps)).runtime.command).toBe(override);
+    expect(syncCalls).toBe(0);
+    expect(asyncCalls).toBe(0);
+  });
+
+  test("default Store discovery returns null without spawning host PowerShell when FS/exec seams are mocked", async () => {
+    let execCalled = 0;
+    const mockedDeps = { platform: "win32" as const, existsSync: () => true };
+    expect(discoverWindowsStoreCodexSync(mockedDeps)).toBeNull();
+    expect(await discoverWindowsStoreCodexAsync(mockedDeps, async () => {
+      execCalled += 1;
+      return "";
+    })).toBeNull();
+    expect(execCalled).toBe(0);
   });
 
   test("injected Store discovery hooks cannot populate the process memo", () => {

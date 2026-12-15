@@ -340,12 +340,13 @@ async function exhaustionCodeFromResponse(
 
 /** Quota evidence for automatic routing. This grants no reset-credit authority. */
 export async function codexQuotaRotationScope(
-  response: Response, signal?: AbortSignal,
+  response: Response, signal?: AbortSignal, effectiveStatus: number = response.status,
 ): Promise<"account" | "non_account" | undefined> {
-  if (response.status !== 429 && response.status !== 402) return undefined;
+  const directQuotaStatus = response.status === 429 || response.status === 402;
+  if (!directQuotaStatus && effectiveStatus !== 429 && effectiveStatus !== 402) return undefined;
   const { accountScoped, scoped, hasOutput } = await exhaustionCodeFromResponse(response, signal);
   if (scoped || hasOutput) return "non_account";
-  return accountScoped ? "account" : undefined;
+  return directQuotaStatus && accountScoped ? "account" : undefined;
 }
 
 /**
