@@ -31,6 +31,7 @@ The catalog caller emits the clamp notice only for a changed persisted observati
 Injected command-candidate fixtures do not persist diagnostics and keep per-call notifications.
 The sync clamp notice does not suggest doctor: supported-effort projection is not a broken
 installation. Runtime-selection failure and status diagnostics keep their existing behavior.
+On Windows, `src/codex/windows-store-codex.ts` resolves the current user's registered Microsoft Store `OpenAI.Codex` package (`OpenAI.Codex_2p2nqsd0c76g0`, Store publisher, `Status: Ok`, non-development, reparse-free ancestry) and exposes its bundled `app\resources\codex.exe` as an `installed` candidate in `src/codex/runtime.ts` during version-probed sync and async discovery. When an unpinned discovered runtime expires (such as after a Store package update) or when multiple Windows `installed` candidates are probed, a strictly newer verified version is preferred while `CODEX_CLI_PATH` overrides and valid operator pins keep their precedence; deferred exec-free resolution (`probeVersion: false`) performs no Store package subprocess lookup (`tests/codex-integration/codex-runtime-windows-store.test.ts`).
 
 `tests/codex-integration/codex-clamp-notice.test.ts` checks unchanged persistence, changed identity
 fields, order-independent sets, callbacks, repeat notices, and clearing/recurrence with fake CLI

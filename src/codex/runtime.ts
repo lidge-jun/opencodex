@@ -11,6 +11,7 @@ import {
   validatedCodexExecTargetAsync,
 } from "./exec-boundary";
 import { macCodexAppBundleFor, macCodexAppCommands } from "./mac-app-bundle";
+import { discoverWindowsStoreCodexAsync, discoverWindowsStoreCodexSync } from "./windows-store-codex";
 import {
   beginCodexCliSelectionParentWrite,
   withCodexCliSelectionParentWriteAsync,
@@ -151,6 +152,10 @@ export interface ResolveCodexRuntimeDeps {
    * memo.
    */
   statSync?: (path: string) => { mtimeMs: number; isDirectory(): boolean };
+  /** Windows Store OpenAI.Codex bundled CLI discovery; injected impls bypass the process memo. */
+  discoverWindowsStoreCodex?: () => string | null;
+  /** Async twin used by resolveCodexRuntimeAsync; injected impls bypass the process memo. */
+  discoverWindowsStoreCodexAsync?: (signal?: AbortSignal) => Promise<string | null>;
 }
 
 /**
@@ -1076,6 +1081,8 @@ function resolveCacheKey(deps: ResolveCodexRuntimeDeps): string | null {
     || deps.realpath
     || deps.readdirSync
     || deps.statSync
+    || deps.discoverWindowsStoreCodex
+    || deps.discoverWindowsStoreCodexAsync
     || deps.configDir
     || deps.now
   ) {
@@ -1230,31 +1237,35 @@ export function setCodexRuntimeResolveCacheForTests(
   publishResolveCache(key, Date.now(), value);
 }
 
+type ResolveStep =
+  | { kind: "probe"; candidate: RankedCandidate }
+  | { kind: "discover-windows-store" };
+
 /**
- * Candidate ranking and selection, written once for both drivers: each yield hands a candidate to
- * the caller, which sends back its `--version` outcome. The sync driver keeps CLI behavior; the
- * async one lets a server path resolve without blocking every other request on the probes.
+ * Candidate ranking and selection, written once for both drivers: each yield hands a probe or
+ * lazy Windows Store lookup to the caller, which sends back its outcome. The sync driver keeps
+ * CLI behavior; the async one lets a server path resolve without blocking the event loop.
  */
 function* resolveCodexRuntimeSteps(
   deps: ResolveCodexRuntimeDeps,
-): Generator<RankedCandidate, ResolveCodexRuntimeResult, VersionProbeResult> {
+): Generator<ResolveStep, ResolveCodexRuntimeResult, VersionProbeResult | string | null> {
   const env = deps.env ?? process.env;
   const failures: RuntimeProbeFailure[] = [];
-  const ordered: RankedCandidate[] = [];
+  const beforeFallback: RankedCandidate[] = [];
 
   const envPath = env.CODEX_CLI_PATH?.trim();
-  if (envPath) ordered.push({ command: envPath, source: "environment" });
+  if (envPath) beforeFallback.push({ command: envPath, source: "environment" });
 
   const persisted = loadPersistedCodexRuntime(deps);
   if (persisted?.command) {
-    ordered.push({ command: persisted.command, source: "configured" });
+    beforeFallback.push({ command: persisted.command, source: "configured" });
   }
 
   for (const command of shimCandidates(deps)) {
-    ordered.push({ command, source: "shim" });
+    beforeFallback.push({ command, source: "shim" });
   }
   for (const command of pathCandidates(deps)) {
-    ordered.push({ command, source: "path" });
+    beforeFallback.push({ command, source: "path" });
   }
   const installed = installedCodexCandidates(deps);
   // Order by the generated app commands only: an established install path that links into the
@@ -1262,12 +1273,12 @@ function* resolveCodexRuntimeSteps(
   const appCommands = new Set(macCodexAppCommands(deps));
   const appCandidates = installed.filter(command => appCommands.has(command));
   for (const command of installed.filter(command => !appCommands.has(command))) {
-    ordered.push({ command, source: "installed" });
+    beforeFallback.push({ command, source: "installed" });
   }
-  ordered.push({ command: "codex", source: "fallback" });
-  for (const command of appCandidates) {
-    ordered.push({ command, source: "installed" });
-  }
+  const afterStore: RankedCandidate[] = [
+    { command: "codex", source: "fallback" },
+    ...appCandidates.map(command => ({ command, source: "installed" as const })),
+  ];
 
   const seen = new Set<string>();
   const valid: ResolvedCodexRuntime[] = [];
@@ -1289,30 +1300,54 @@ function* resolveCodexRuntimeSteps(
   // record skips even that: the operator's choice is not up for revision, and
   // there is then nothing to compare it against.
   const persistedIsUnpinned = Boolean(persisted?.command) && !persistedCodexRuntimeIsPinned(persisted);
-  for (const candidate of ordered) {
+  function* probeCandidate(candidate: RankedCandidate, forceProbe = false): Generator<ResolveStep, void, VersionProbeResult | string | null> {
     // Deferred resolution accepts the bare fallback without proving it exists; when a verified
     // app CLI is present it must not preempt that app. Other platforms keep the old behaviour.
-    if (candidate.source === "fallback" && deps.probeVersion === false && appCandidates.length > 0) continue;
+    if (candidate.source === "fallback" && deps.probeVersion === false && appCandidates.length > 0) return;
     const key = candidate.command.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seen.has(key)) return;
     if (
-      deps.discoverAlternatives === false
+      !forceProbe
+      && deps.discoverAlternatives === false
       && valid.length > 0
       && !(persistedIsUnpinned && candidate.source === "installed" && !macCodexAppBundleFor(candidate.command, deps))
     ) {
-      continue;
+      return;
     }
-    const probed: VersionProbeResult = yield candidate;
+    seen.add(key);
+    const probed = (yield { kind: "probe", candidate }) as VersionProbeResult;
     if (!probed.ok) {
       failures.push({ command: candidate.command, source: candidate.source, reason: probed.reason });
-      continue;
+      return;
     }
     valid.push({ command: candidate.command, version: probed.version, source: candidate.source });
     // Keep the actual executed target's classification, including a bare PATH alias.
     // Deferred candidates have no version and cannot trigger a version-based takeover.
     if (probed.macAppBundle) probedAppCommands.add(candidate.command);
   }
+
+  for (const candidate of beforeFallback) yield* probeCandidate(candidate);
+
+  // Lazy Windows Store discovery (#9669): skip spawning PowerShell on fast-path hits
+  // (valid CODEX_CLI_PATH, pinned selection, or PATH when discoverAlternatives is false)
+  // and on deferred exec-free probes.
+  const envOverrideValid = Boolean(
+    envPath && valid.some(item => sameRuntimeCommand(item.command, envPath) && item.source === "environment"),
+  );
+  const shouldDiscoverWindowsStore = (deps.platform ?? process.platform) === "win32"
+    && deps.probeVersion !== false
+    && (
+      deps.discoverAlternatives !== false
+      || (!envOverrideValid && (valid.length === 0 || persistedIsUnpinned || valid[0]?.source === "installed"))
+    );
+  if (shouldDiscoverWindowsStore) {
+    const storeCommand = (yield { kind: "discover-windows-store" }) as string | null;
+    if (storeCommand) {
+      yield* probeCandidate({ command: storeCommand, source: "installed" }, true);
+    }
+  }
+
+  for (const candidate of afterStore) yield* probeCandidate(candidate);
 
   if (valid.length === 0) {
     return {
@@ -1331,6 +1366,18 @@ function* resolveCodexRuntimeSteps(
     : undefined;
   if (envValid) selected = envValid;
 
+  const strictlyNewerCandidate = (
+    current: ResolvedCodexRuntime,
+    pool: readonly ResolvedCodexRuntime[],
+  ): ResolvedCodexRuntime | undefined => pool
+    .filter(item =>
+      !sameRuntimeCommand(item.command, current.command)
+      && !probedAppCommands.has(item.command)
+      && typeof item.version === "string"
+      && typeof current.version === "string"
+      && compareCodexVersions(item.version, current.version) > 0)
+    .sort((a, b) => compareCodexVersions(b.version, a.version))[0];
+
   if (persisted?.command) {
     const configuredStillValid = valid.some(item => sameRuntimeCommand(item.command, persisted.command));
     // Only emit replacement diagnostics when we actually searched alternatives or
@@ -1346,7 +1393,13 @@ function* resolveCodexRuntimeSteps(
         reason: failures.find(item => sameRuntimeCommand(item.command, persisted.command))?.reason
           ?? "configured runtime is no longer valid",
       };
-      // Keep priority-selected replacement (already in `selected`).
+      // When an unpinned discovered path expires (e.g. a Microsoft Store package
+      // update removing the old versioned directory, #9669), prefer a strictly
+      // newer probed candidate over an older leftover PATH/LocalAppData binary.
+      if (!persistedCodexRuntimeIsPinned(persisted)) {
+        const newerReplacement = strictlyNewerCandidate(selected, valid);
+        if (newerReplacement) selected = newerReplacement;
+      }
     } else if (!envValid && configuredStillValid) {
       // Stick to configured even when a later PATH entry is also valid.
       selected = valid.find(item => sameRuntimeCommand(item.command, persisted.command)) ?? selected;
@@ -1359,14 +1412,7 @@ function* resolveCodexRuntimeSteps(
       // look newer than a deferred probe. probeVersion === false yields null
       // everywhere, so the comparison cannot fire there; equal versions stick.
       if (!persistedCodexRuntimeIsPinned(persisted)) {
-        const newerDiscovered = valid
-          .filter(item =>
-            !sameRuntimeCommand(item.command, selected.command)
-            && !probedAppCommands.has(item.command)
-            && typeof item.version === "string"
-            && typeof selected.version === "string"
-            && compareCodexVersions(item.version, selected.version) > 0)
-          .sort((a, b) => compareCodexVersions(b.version, a.version))[0];
+        const newerDiscovered = strictlyNewerCandidate(selected, valid);
         if (newerDiscovered) {
           supersededDiscovered = {
             from: selected,
@@ -1377,6 +1423,14 @@ function* resolveCodexRuntimeSteps(
         }
       }
     }
+  }
+
+  if (!envValid && selected.source === "installed" && (deps.platform ?? process.platform) === "win32") {
+    const newerInstalled = strictlyNewerCandidate(
+      selected,
+      valid.filter(item => item.source === "installed"),
+    );
+    if (newerInstalled) selected = newerInstalled;
   }
 
   const newerAvailable = valid
@@ -1399,7 +1453,12 @@ function* resolveCodexRuntimeSteps(
 function resolveCodexRuntimeUncached(deps: ResolveCodexRuntimeDeps = {}): ResolveCodexRuntimeResult {
   const steps = resolveCodexRuntimeSteps(deps);
   let step = steps.next();
-  while (!step.done) step = steps.next(probeVersion(step.value.command, deps));
+  while (!step.done) {
+    const answer = step.value.kind === "discover-windows-store"
+      ? discoverWindowsStoreCodexSync(deps)
+      : probeVersion(step.value.candidate.command, deps);
+    step = steps.next(answer);
+  }
   return step.value;
 }
 
@@ -1408,7 +1467,11 @@ async function resolveCodexRuntimeUncachedAsync(deps: ResolveCodexRuntimeDeps): 
   let step = steps.next();
   while (!step.done) {
     if (deps.signal?.aborted) throw new Error("Codex runtime resolution aborted");
-    step = steps.next(await probeVersionAsync(step.value.command, deps));
+    const answer = step.value.kind === "discover-windows-store"
+      ? await discoverWindowsStoreCodexAsync(deps, execCodexFileAsync)
+      : await probeVersionAsync(step.value.candidate.command, deps);
+    if (deps.signal?.aborted) throw new Error("Codex runtime resolution aborted");
+    step = steps.next(answer);
   }
   return step.value;
 }
