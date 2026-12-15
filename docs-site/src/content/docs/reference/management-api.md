@@ -1075,9 +1075,10 @@ manager. Its routes are:
 | `PUT /api/codex-auth/failover` | Set the account failover threshold | 400 invalid threshold |
 | `GET /api/codex-auth/quota` | Read cached quota state by account | — |
 | `GET /api/codex-auth/low-quota-events?limit=20` | Read only this server’s last 0–100 low-quota log/notice and pause-save events (default 20); includes account id and status (`logged` for the default log-only alert or a host without a supported notifier; `delivered` when the opted-in OS notifier accepted the notice; `failed` when it failed or timed out; `cancelled` when its episode ended first; `succeeded` for a completed pause save) | 400 invalid limit; management authentication required |
-| `GET /api/codex-auth/reset-credits` | Inspect reset-credit eligibility for an account | 400 missing account id; upstream status passthrough; 500 lookup failure |
+| `GET /api/codex-auth/reset-credits` | Inspect an account's credit inventory. Add `confirmAccount=1` to request an opaque `accountReceipt` for that inventory. | 400 missing account id; upstream status passthrough; 500 lookup failure |
 | `POST /api/codex-auth/reset-credits/consume` | Consume an eligible reset credit; the server chooses which one. Optional `operationId` (UUIDv4) makes the redemption idempotent: the same id replays one durable outcome instead of spending a second credit. | 400 missing account id or invalid `operationId`; 409 `identity_mismatch` when the id belongs to another account; 409 `target_mismatch` or `target_conflict` (see below); upstream status passthrough; 503 `server_busy`, `capacity`, or `unavailable`; 500 consume failure |
 | `POST /api/codex-auth/reset-credits/consume-selected` | Consume the one credit named by the required `creditId`, using the required UUIDv4 `operationId` for retries. | 400 missing account id, missing or invalid `creditId` or `operationId`; 409 `target_mismatch` or `target_conflict` (see below); a server that predates this route answers 404 and spends nothing; other failures as on `/consume` |
+| `POST /api/codex-auth/reset-credits/consume-confirmed` | Confirm the account from the inventory read. Send `{ accountId, accountReceipt }` for server choice, or include both `creditId` and `operationId` to redeem the selected credit. | 409 `account_changed` if the server can no longer confirm the account; other spend failures as above |
 | `POST /api/codex-auth/login` | Start Codex login or reauthentication | 400 invalid request; conflict/busy login states |
 | `POST /api/codex-auth/login/code` | Submit a manual code for a Codex login flow | 400 invalid flow/code |
 | `POST /api/codex-auth/login/cancel` | Cancel only the pending Codex login identified by `{ "flowId": "..." }` | 400 missing, unknown, or non-pending flow ID |
@@ -1098,9 +1099,15 @@ requests with the original ID or a known alias replay the stored result without 
 consume request. A previously unseen ID supplied after settlement starts a new explicit
 redemption; clients retrying an existing action should keep its ID.
 
+If you switch servers in the dashboard before confirming, reopen the credit picker on the intended server and review the account and credit again. If a relay cannot verify the server, update the relay or open the intended server's dashboard directly.
+
+The dashboard compares the inventory receipt with the displayed account and submits it to the same server on confirmation. A missing or mismatched identity blocks the spend. If the account changes after the picker opens, the dashboard refreshes the account list on `account_changed`. Reopen the picker to review that account's inventory. Older servers may need an update. The receipt stays on the management connection.
+
+If an earlier attempt is awaiting an answer and the dashboard cannot verify its original server or account, [check the recorded outcome](#check-a-previous-credit-redemption).
+
 `creditId` and `operationId` are independent: `creditId` selects which credit to spend,
 `operationId` identifies retries, and neither stands in for the other. Send a chosen credit
-only to `/consume-selected`: a server from before that route ignores `creditId` on
+to `/consume-confirmed` with the account receipt, or to `/consume-selected` for clients using the existing selected-credit API. A server from before those routes ignores `creditId` on
 `/consume` and spends a credit of its own choosing. Clients must not retry a
 `/consume-selected` 404 on `/consume`.
 
@@ -1115,12 +1122,11 @@ neither the recorded outcome nor the earlier operation's ID answers the new requ
 finish the earlier attempt, retry it with its original `operationId` on its original
 route and target; do not switch to a generic consume.
 
-Before downgrading to a release without selected redemption, resolve any uncertain selected redemption by retrying its original operation ID until it settles: older releases do not consult the ledger for generic redemptions.
+Before downgrading to a release without selected redemption, verify the outcome of any earlier uncertain redemption on its original server. Older releases do not consult the ledger for generic redemptions.
 
 The dashboard's **Reset Credits** dialog lists
 credits by expiry, soonest first, with credits that have no expiry last, and preselects the
-earliest eligible one. When the inspection returns no credit IDs, the dialog offers no
-individual choice and only confirms a generic `/consume`.
+earliest eligible one. With a verified inventory that has no credit IDs, the dialog confirms a server-chosen credit on `/consume-confirmed`.
 `ocx account reset-credits main --consume --yes --credit-id <credit-id> --operation-id <uuid>` (or an account ID in
 place of `main`) is the terminal equivalent of choosing a credit and calls `/consume-selected`.
 Keep the same UUIDv4 and credit ID when retrying an uncertain result.
@@ -1158,6 +1164,27 @@ deferred catalog attempt never rolls back the durable account mutation and never
 provider, account, path, or credential details; clients receive only the completion boolean. Deleting
 an account retains its selector binding so exact routes fail closed while the account is absent and the
 same selector is restored if that account id is added again.
+
+#### Check a previous credit redemption
+
+The recovery dialog shows the saved `operationId` and `creditId`. Keep the tab open. On the machine that handled the original request, identify that server process's `OPENCODEX_HOME` (default `.opencodex` in the service user's home). Open its existing ledger with the SQLite CLI in read-only mode, substituting the actual absolute path:
+
+```sh
+sqlite3 -readonly "/path/to/config-mutation.sqlite"
+```
+
+At the SQLite prompt, replace `OPERATION_UUID` with the displayed `operationId`. This lookup works for the original UUID and recorded aliases. It needs no credit ID or account credentials.
+
+```sql
+SELECT coalesce((
+  SELECT terminal_code FROM reset_credit_manual_operation_ids
+  WHERE operation_id = 'OPERATION_UUID'
+), 'unknown') AS outcome;
+```
+
+`reset` records a successful reset. `already_redeemed` records a credit that had already been redeemed. `nothing_to_reset` and `no_credit` record an attempt that stopped. Once a terminal result is known, open the original server's dashboard in a fresh tab and review the current account and inventory before any new redemption.
+
+`unknown`, a missing database or table, a read error, or uncertainty about the original server leaves the outcome unresolved. Keep the hold and avoid sending another redemption. A change in the current credit count cannot establish the outcome of this operation.
 
 ## Desktop authorization
 

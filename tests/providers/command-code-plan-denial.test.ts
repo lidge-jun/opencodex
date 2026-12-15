@@ -27,7 +27,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 // Combo and policy routes each make two loopback-free sends; suite load can push past 5s.
 setDefaultTimeout(30_000);
 
-const GENERATE_URL = "https://api.commandcode.ai/alpha/generate";
+const GENERATE_URL = "https://api.commandcode.ai/v1/generate";
 const REFUSED_MODEL = "google/gemini-4-argon";
 const SERVED_MODEL = "deepseek/deepseek-v4-flash";
 // Synthetic canaries: none of these may reach a client body or a log line. The key canary is

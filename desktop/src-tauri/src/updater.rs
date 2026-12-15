@@ -15,6 +15,7 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub enum UiProjection {
     Available(String),
+    Retry(String, &'static str),
     Current,
     Installing(String),
 }
@@ -119,6 +120,18 @@ impl CheckGeneration {
 
     // Call only inside application/inspect. This is an in-memory send, never a Tauri setter.
     fn queue_ui(&self, projection: UiProjection) {
+        // Reapply even an unchanged retry label: the last native setter may have
+        // missed the menu. Drop the watch borrow before sending the new revision.
+        let projection = {
+            let last = self.ui.borrow();
+            match (&projection, last.as_ref().map(|u| &u.projection)) {
+                (
+                    UiProjection::Available(version),
+                    Some(retry @ UiProjection::Retry(failed, _)),
+                ) if failed == version => retry.clone(),
+                _ => projection,
+            }
+        };
         let revision = self.latest_ui_revision.fetch_add(1, Ordering::AcqRel) + 1;
         self.ui.send_replace(Some(UiUpdate {
             revision,
@@ -148,7 +161,12 @@ pub fn start_ui_projection_worker(app: AppHandle) {
             };
             app.state::<CheckGeneration>()
                 .apply_ui_projection_if_current(update, |projection| match projection {
-                    UiProjection::Available(version) => tray::show_update_available(&app, &version),
+                    UiProjection::Available(version) => {
+                        tray::show_update_available(&app, update_label(&version))
+                    }
+                    UiProjection::Retry(version, reason) => {
+                        tray::show_update_available(&app, retry_label(&version, reason))
+                    }
                     UiProjection::Current => tray::show_up_to_date(&app),
                     UiProjection::Installing(version) => tray::show_installing(&app, &version),
                 });
@@ -294,6 +312,8 @@ pub struct InstallFailure {
     message: String,
     manual_download: bool,
     #[serde(skip)]
+    retry_reason: &'static str,
+    #[serde(skip)]
     diagnostic: Option<String>,
 }
 
@@ -303,17 +323,28 @@ enum PackageStep {
 }
 
 impl InstallFailure {
-    fn new(message: impl Into<String>) -> Self {
+    fn new(message: &'static str) -> Self {
         Self {
             message: message.into(),
             manual_download: false,
+            retry_reason: message,
             diagnostic: None,
+        }
+    }
+
+    fn restart(readiness: RestartReadiness) -> Self {
+        let reason = readiness.describe();
+        Self {
+            message: format!(
+                "The update was downloaded and verified, but {reason}. Installation has not started."
+            ),
+            ..Self::new(reason)
         }
     }
 
     fn package(step: PackageStep, error: tauri_plugin_updater::Error) -> Self {
         use tauri_plugin_updater::Error;
-        let (message, manual_download) = match (step, &error) {
+        let (message, manual_download, retry_reason) = match (step, &error) {
             (
                 _,
                 Error::Minisign(_)
@@ -324,21 +355,28 @@ impl InstallFailure {
             ) => (
                 "The update package failed signature verification. Installation was blocked.",
                 false,
+                "signature check failed",
             ),
-            (PackageStep::Download, Error::Network(_) | Error::Reqwest(_)) => {
-                ("The update package could not be downloaded.", true)
-            }
-            (PackageStep::Download, _) => {
-                ("The updater could not acquire the update package.", false)
-            }
+            (PackageStep::Download, Error::Network(_) | Error::Reqwest(_)) => (
+                "The update package could not be downloaded.",
+                true,
+                "download failed",
+            ),
+            (PackageStep::Download, _) => (
+                "The updater could not acquire the update package.",
+                false,
+                "package unavailable",
+            ),
             (PackageStep::Install, _) => (
                 "The platform installer could not install the verified update package.",
                 false,
+                "installer failed",
             ),
         };
         Self {
             message: message.into(),
             manual_download,
+            retry_reason,
             diagnostic: Some(error.to_string()),
         }
     }
@@ -400,7 +438,7 @@ pub async fn install_pending(app: &AppHandle) -> Result<PageUpdateStatus, Instal
             state.update_pending.store(true, Ordering::Release);
             app.state::<DesktopUpdateState>()
                 .retain_phase("install-failed");
-            gate.queue_ui(UiProjection::Available(version));
+            gate.queue_ui(UiProjection::Retry(version, error.retry_reason));
         });
         return Err(error);
     }
@@ -469,10 +507,7 @@ pub async fn install(app: &AppHandle, update: Update) -> Result<(), InstallFailu
         // Not an ending after all: the app goes back to running, so a close hides again, Quit
         // works and Install can be retried. A drain somebody else owns is left alone.
         recover_after_failed_install(app);
-        return Err(InstallFailure::new(format!(
-            "The update was downloaded and verified, but {}. Installation has not started.",
-            readiness.describe()
-        )));
+        return Err(InstallFailure::restart(readiness));
     }
 
     if let Err(error) = crate::process_spawn::with_spawn(|| update.install(package)) {
@@ -508,6 +543,10 @@ fn recover_after_failed_install(app: &AppHandle) {
 
 pub fn update_label(version: &str) -> String {
     format!("Install update v{version}")
+}
+
+fn retry_label(version: &str, reason: &'static str) -> String {
+    format!("Retry update v{version} ({reason})")
 }
 
 pub fn start_background_checks(app: AppHandle) {
@@ -587,33 +626,49 @@ mod tests {
         use super::{InstallFailure, PackageStep};
         use tauri_plugin_updater::Error;
         let private = "private-updater-detail";
-        for (step, error, stage, manual) in [
+        for (step, error, stage, manual, reason) in [
             (
                 PackageStep::Download,
                 Error::Network(private.into()),
                 "downloaded",
                 true,
+                "download failed",
+            ),
+            (
+                PackageStep::Download,
+                Error::Io(std::io::Error::other(private)),
+                "acquire",
+                false,
+                "package unavailable",
             ),
             (
                 PackageStep::Download,
                 Error::SignatureUtf8(private.into()),
                 "signature",
                 false,
+                "signature check failed",
             ),
             (
                 PackageStep::Install,
                 Error::MissingSignedVersion,
                 "signature",
                 false,
+                "signature check failed",
             ),
             (
                 PackageStep::Install,
                 Error::Io(std::io::Error::other(private)),
                 "installer",
                 false,
+                "installer failed",
             ),
         ] {
-            let value = serde_json::to_value(InstallFailure::package(step, error)).unwrap();
+            let failure = InstallFailure::package(step, error);
+            assert_eq!(
+                super::retry_label("2.66.0", failure.retry_reason),
+                format!("Retry update v2.66.0 ({reason})")
+            );
+            let value = serde_json::to_value(failure).unwrap();
             assert!(value["message"].as_str().unwrap().contains(stage));
             assert_eq!(value["manualDownload"], manual);
             assert_eq!(value.as_object().unwrap().len(), 2);
@@ -982,6 +1037,76 @@ mod tests {
         let mut applied = false;
         assert!(gate.apply_ui_projection_if_current(newest, |_| applied = true));
         assert!(applied);
+    }
+
+    #[test]
+    fn service_preparation_failure_keeps_the_installer_blocked_without_claiming_a_live_runtime() {
+        let failure =
+            super::InstallFailure::restart(super::RestartReadiness::ServicePreparationFailed);
+        assert_eq!(
+            failure.retry_reason,
+            "background service preparation failed"
+        );
+        let page = serde_json::to_value(failure).unwrap();
+        assert_eq!(page["manualDownload"], false);
+        assert_eq!(page["message"], "The update was downloaded and verified, but background service preparation failed. Installation has not started.");
+        assert_eq!(page.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn rediscovering_the_failed_version_keeps_its_reason_until_retry() {
+        let gate = CheckGeneration::default();
+        let installing = AtomicBool::new(false);
+        let failure = super::InstallFailure::restart(super::RestartReadiness::DrainFailed);
+        assert_eq!(failure.retry_reason, "the runtime did not stop");
+        assert!(!failure.manual_download);
+        gate.inspect(|| gate.queue_ui(UiProjection::Retry("2.66.0".into(), failure.retry_reason)));
+        // The worker consumed this update while the native menu was unavailable.
+        let mut receiver = gate.ui.subscribe();
+        let missed = receiver.borrow_and_update().clone().unwrap();
+        gate.inspect(|| gate.queue_ui(UiProjection::Available("2.66.0".into())));
+        assert!(
+            receiver.has_changed().unwrap(),
+            "recheck must refresh the tray"
+        );
+        let retry = receiver.borrow_and_update().clone().unwrap();
+        assert!(!gate.apply_ui_projection_if_current(missed, |_| panic!("stale retry")));
+        assert!(gate.apply_ui_projection_if_current(retry.clone(), |view| {
+            assert!(matches!(
+                view,
+                UiProjection::Retry(_, "the runtime did not stop")
+            ));
+        }));
+        assert_eq!(
+            gate.claim_install(&installing, || Some("2.66.0".into()), || {}),
+            InstallClaim::Claimed
+        );
+        assert!(!gate.apply_ui_projection_if_current(retry, |_| panic!("stale retry")));
+        assert!(matches!(
+            gate.ui.borrow().as_ref().unwrap().projection,
+            UiProjection::Installing(_)
+        ));
+    }
+
+    #[test]
+    fn a_new_version_or_no_update_replaces_the_failed_install() {
+        let gate = CheckGeneration::default();
+        for next in [
+            UiProjection::Available("2.67.0".into()),
+            UiProjection::Current,
+        ] {
+            gate.inspect(|| gate.queue_ui(UiProjection::Retry("2.66.0".into(), "download failed")));
+            let retry = gate.ui.borrow().clone().unwrap();
+            gate.inspect(|| gate.queue_ui(next));
+            assert!(!gate.apply_ui_projection_if_current(retry, |_| panic!("stale retry")));
+            let newest = gate.ui.borrow().clone().unwrap();
+            assert!(gate.apply_ui_projection_if_current(newest, |view| {
+                assert!(matches!(
+                    view,
+                    UiProjection::Available(_) | UiProjection::Current
+                ));
+            }));
+        }
     }
 
     #[test]

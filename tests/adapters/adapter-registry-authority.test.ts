@@ -23,6 +23,7 @@ const EXPECTED_ADAPTER_NAMES = {
   azure: "azure-openai",
   "azure-openai": "azure-openai",
   cursor: "cursor",
+  "cursor-acp": "cursor-acp",
   devin: "devin",
   zed: "zed",
   "mimo-free": "mimo-free",

@@ -418,7 +418,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
     if (path === "/v1/messages/count_tokens") return req.method === "POST";
     if (path === "/v1/audio/transcriptions") return req.method === "POST";
     if (path === "/v1/audio/transcriptions/stream") return req.headers.get("upgrade")?.toLowerCase() === "websocket";
-    if (path === "/v1/alpha/search") return req.method === "POST";
+    if (path === "/v1/alpha/search" || path === "/v1/memories/trace_summarize") return req.method === "POST";
     if (contextEndpoint(path)) return req.method === "POST";
     if (path === "/v1/images/generations" || path === "/v1/images/edits") {
       return req.method === "POST";

@@ -593,3 +593,5 @@ affinities and reconciles selection. `src/codex/account-pause.ts` changes the re
 on resume. The physical guard in `src/codex/auth-context.ts` also rejects newly paused
 queued sends. Confirmed permanent refusals preserve credentials instead of forcing token
 refresh; threshold-triggered retries retain fixed-selector, file and send-budget guards.
+
+Ultra Fast roster resolution uses a locally selected version raised to the Ultra Fast floor, independent of caller headers and exempt from caller-version miss limits. The per-account cache keeps both locally trusted version keys when evicting caller-selected versions. Cached Ultra Fast models are display evidence only; dispatch resolves the current credential again. When no eligible retry account remains, the original upstream response is retained.
