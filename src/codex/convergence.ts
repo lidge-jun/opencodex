@@ -121,6 +121,7 @@ import type {
   CatalogSourceRole,
   ConvergeRequest,
 } from "./convergence-types";
+import { observedUltraFastModelsBySelector } from "./catalog/native-ultrafast";
 
 export interface CatalogWriteReceipt {
   readonly keyedBackup: "written" | "preserved" | "not-requested";
@@ -386,6 +387,7 @@ function prepareCatalog(
   );
   const mergedModels = mergeCatalogEntriesFromObservedState({
     ultraFastTier: ultraFastTierEnabled(config),
+    observedUltraFastModelsBySelector: observedUltraFastModelsBySelector(config),
     configuredUltraFastSlugs: configuredUltraFastSlugs(ordered),
     retainedFlexPolicyBySlug: retainedFlexPolicyBySlug(config.providers ?? {}, catalogModels, ordered),
     modelPickerOrder,

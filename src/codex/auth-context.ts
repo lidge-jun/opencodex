@@ -1333,9 +1333,8 @@ async function resolveCodexAuthContextUnannotated(
     const mainModelGrantUnobserved = excludeAccountIds?.has(MAIN_CODEX_ACCOUNT_ID) === true;
     const entitlementSnapshot = options.modelId && (ultraFastPool || ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId))
       ? await (options.resolveCodexModelEntitlements ?? resolveCodexModelEntitlements)(config, {
-        excludeAccountIds,
-        signal: options.signal,
-        nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
+        excludeAccountIds, signal: options.signal,
+        nativeMainRefreshDependencies: options.nativeMainRefreshDependencies, ...(ultraFastPool ? { ultraFast: true as const } : {}),
       })
       : undefined;
     const daybreakRanks = entitlementSnapshot && options.daybreakSelection

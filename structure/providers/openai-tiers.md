@@ -597,4 +597,4 @@ openai/gpt-daybreak-blue-latest     # Codex forward; explicit Daybreak row with 
 openai-apikey/gpt-5.6-sol           # OpenAI API key
 openai-apikey/daybreak-blue-latest  # API Daybreak alias; separate approval/provisioning
 openai-apikey/gpt-5.6-sol-pro       # API Pro virtual model
-```
+``` For an OpenAI-operated Responses destination, a caller's `default` service tier is omitted unless the operator forces Fast mode; other destinations retain their own tier policy.
