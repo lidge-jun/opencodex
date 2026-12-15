@@ -320,6 +320,8 @@ export function selectForwardHeaders(
     // Kept for the WS turn pipeline, which drops it again everywhere except first-party Direct.
     const assertion = headers.get(AGENT_ASSERTION_HEADER);
     if (assertion) selected.set(AGENT_ASSERTION_HEADER, assertion);
+    const routing = headers.get("x-openai-account-routing-override");
+    if (routing) selected.set("x-openai-account-routing-override", routing);
   }
   return selected;
 }
@@ -435,6 +437,7 @@ export async function pumpResponsesSseToWebSocket(
   const isCurrent = options.isCurrent ?? (() => true);
   let clientCancelled = false;
   let terminalReported = false;
+  const previousCancel = ws.data.cancel;
   const reportTerminal = (status: ResponsesTerminalStatus) => {
     if (terminalReported || clientCancelled || !isCurrent()) return;
     terminalReported = true;
@@ -442,6 +445,7 @@ export async function pumpResponsesSseToWebSocket(
   };
   const cancel = () => {
     clientCancelled = true;
+    previousCancel?.();
     wakeLinkWait?.();
     void reader.cancel().catch(() => {});
   };
@@ -588,7 +592,7 @@ export async function pumpResponsesSseToWebSocket(
     // Framing errors can occur while the upstream body is still live. Always
     // release the reader, even when terminal/send paths already cancelled it.
     void reader.cancel().catch(() => {});
-    if (ws.data.cancel === cancel) ws.data.cancel = undefined;
+    if (ws.data.cancel === cancel) ws.data.cancel = previousCancel;
   }
 }
 
