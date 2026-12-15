@@ -366,8 +366,14 @@ Each window needs at least three readings in the current period. At least two in
 with the selected model must total 30 minutes for a five-hour window or six hours for a
 weekly or monthly window. They need not be consecutive. Intervals with mixed or unknown
 models, including older history without model identifiers, still count toward account usage
-but cannot satisfy that minimum. Stale or incomplete evidence,
-API-key routes and providers without comparable subscription windows use Standard under Auto.
+but cannot satisfy that minimum. When recent usage has risen, Auto needs to see some of
+that increase in an interval with only the selected model. For example, after several days
+using only GPT-6.3 Astra, switching back to GPT-6.2 Astra can start at Standard until Auto
+sees fresh usage on that model. Time with no recorded sends and no change in quota adds
+no consumption to the forecast.
+
+Stale or incomplete evidence, API-key routes and providers without comparable subscription
+windows use Standard under Auto.
 This includes direct and Combo requests sent over native Chat or Messages. The proxy removes
 the Auto setting before sending them and records Standard only when the send starts.
 Ultrafast also needs an enabled tier and a current grant for the serving credential.

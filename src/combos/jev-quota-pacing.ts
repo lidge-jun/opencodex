@@ -10,7 +10,8 @@
  *
  *  - only matching wire-model intervals can establish the requested model's rate;
  *  - a matching interval at that tier or faster counts as measured. A slower one needs a factor;
- *  - other traffic uses the generic factors and cannot dilute the model's own rate.
+ *  - other traffic uses the generic factors and cannot dilute the model's own rate;
+ *  - a growing recent trend needs some measured consumption on this model too.
  *
  * The observed rate is never reduced: the standard forecast is the plain observed rate, and no past
  * consumption is discounted on the guess that it ran at a faster tier.
@@ -99,6 +100,8 @@ function tierRate(points: readonly JevPacingPoint[], tier: JevPacedTier, demand?
   for (let index = 1; index < points.length; index++) {
     const point = points[index]!, previous = points[index - 1]!;
     const delta = point.percent - previous.percent;
+    // An unlabelled, flat interval contributes elapsed time only.
+    if (delta === 0 && point.tier === undefined) continue;
     if (tier === "standard") consumed += delta;
     else if (demand && (point.modelKey !== demand.key || point.tier === undefined)) {
       // A cheaper model cannot lower the target rate. A busier account can still raise it.
@@ -151,6 +154,10 @@ export function forecastJevPacingWindow(
   let recentFrom = tail.length - 2;
   while (recentFrom > 0 && tail.at(-1)!.at - tail[recentFrom]!.at < recentMs) recentFrom--;
   const recent = tail.slice(recentFrom);
+  // A label describes the interval ending at that reading, so the anchor is outside the trend.
+  // After a model switch, old samples alone cannot explain a rise on the shared account.
+  if (demand && current.percent > recent[0]!.percent && !recent.some((point, index) =>
+    index > 0 && point.modelKey === demand.key && point.tier !== undefined && point.percent > recent[index - 1]!.percent)) return undefined;
   const projected = {} as Record<JevPacedTier, number>;
   for (const tier of TIERS) {
     projected[tier] = current.percent + Math.max(tierRate(tail, tier, demand), tierRate(recent, tier, demand)) * forecastMs;

@@ -256,6 +256,38 @@ describe("JEV quota pacing history", () => {
     expect(choose(astra63).forecasts[0]!.projected.fast).toBeGreaterThanOrEqual(choose(astra63).forecasts[0]!.projected.standard);
   });
 
+  function weeklyChoice(modelId: string, samples: [hoursAgo: number, percent: number, model?: string][]) {
+    const resetAt = NOW + 3 * DAY;
+    const points: JevPacingPoint[] = samples.map(([hoursAgo, percent, model]) => ({
+      at: NOW - hoursAgo * HOUR, percent, resetAt,
+      ...(model ? { tier: 0 as const, modelKey: jevPacingModelKey(model) } : {}),
+    }));
+    return chooseJevPacedTier({ now: NOW, modelId, permitted: ["fast"], series: { weekly: points },
+      windows: weekly(points.at(-1)!.percent, NOW, resetAt) });
+  }
+
+  test("unchanged readings without sends add no usage to the model forecast", () => {
+    // 4 points over a day at Standard, then 3 days left at twice the rate for Fast.
+    const choice = weeklyChoice(astra63, [[24, 36], [20, 38, astra63], [16, 40, astra63], [10, 40], [4, 40], [0, 40]]);
+    expect(choice.tier).toBe("fast");
+    expect(choice.forecasts[0]!.projected).toMatchObject({ standard: 52, fast: 64 });
+    const quiet = weeklyChoice(astra63, [[32, 36], [28, 38, astra63], [24, 40, astra63], [18, 40], [0, 40]]);
+    expect(quiet.tier).toBe("fast");
+    expect(quiet.forecasts[0]!.projected.fast).toBeCloseTo(58);
+  });
+
+  test("older matching activity does not authorize Fast when recent consumption is all on another model", () => {
+    const older: [number, number, string?][] = [[95, 17.45], [92, 17.6, astra62], [89, 17.75, astra62],
+      [72, 22, astra63], [48, 28, astra63], [24, 34, astra63]];
+    expect(weeklyChoice(astra62, [...older, [0, 40, astra63]]))
+      .toMatchObject({ tier: "standard", reason: "insufficient_history" });
+    // The label on the first point of the recent slice describes the preceding interval.
+    const anchor: [number, number, string] = [18, 34.3, astra62];
+    expect(weeklyChoice(astra62, [...older, anchor, [0, 38.8, astra63]]).reason).toBe("insufficient_history");
+    expect(weeklyChoice(astra62, [...older, anchor, [3, 38.05, astra63], [0, 38.05, astra62]]).reason).toBe("insufficient_history");
+    expect(weeklyChoice(astra62, [...older, anchor, [3, 38.05, astra63], [0, 38.2, astra62]]).tier).toBe("fast");
+  });
+
   test("mixed, unscoped and unverified sends cannot complete a model's minimum span", () => {
     const choose = modelHistory([
       { model: astra63, tier: 1, delta: 1 }, { model: astra63, other: astra62, tier: 1, delta: 1 },

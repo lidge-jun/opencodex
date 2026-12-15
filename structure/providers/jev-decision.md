@@ -150,14 +150,20 @@ different Pool lineage or main login is excluded. Quota publication still requir
 `src/combos/jev-quota-pacing.ts` projects usage from the observation time through reset using
 loaded evidence alone. An already full window precludes acceleration even at zero reserve.
 Each current-period tail needs two or more matching intervals totalling at least 30 minutes
-for a five-hour window or six hours for weekly and monthly windows. Gaps do not count toward
-that span. A missing model trend in any window keeps Auto at Standard. The Standard forecast
-uses all observed consumption. For an accelerated forecast, matching intervals at that tier
-or faster count at their measured rate. Slower intervals use the planning factors of 3 for
+for a five-hour window or six hours for weekly and monthly windows. Count the time between
+the readings that bound each matching interval. Exclude gaps between those intervals.
+The forecast uses the higher of the full and recent rates. The recent slice covers a quarter
+of the time from observation to reset, at least the minimum span, back to the nearest
+reading at or before that boundary. If usage rose in this slice, some of the increase must
+fall in a matching interval. The first reading anchors the slice and its label belongs to
+the preceding interval. Missing evidence in any window keeps Auto at Standard.
+The Standard forecast uses all observed consumption. For an accelerated forecast, matching
+intervals at that tier or faster count at their measured rate. Slower intervals use the planning factors of 3 for
 Fast and 8 for Ultrafast, except that GPT-6.3 Astra Standard to Fast uses 2. Other intervals
 use the larger of their consumption scaled by the generic factor and the selected model's
-estimated consumption over the same duration. Neither the observed percentage nor the
-usage delta gets a cross-model discount.
+estimated consumption over the same duration. An unlabelled interval with no increase
+adds elapsed time and zero consumption. Neither the observed percentage nor the usage
+delta gets a cross-model discount.
 
 The serializer binds the model and service tier to the exact HTTP body. A rebuild replaces the binding.
 Turn-state redemption and history slimming preserve it across their exact replacements.

@@ -220,7 +220,12 @@ Cada ventana requiere al menos tres lecturas del período actual. Se necesitan a
 con el modelo elegido que sumen 30 minutos para una ventana de cinco horas o seis horas para una
 semanal o mensual. Pueden ser intervalos separados. Si se mezclan modelos o se desconoce su identidad,
 como en historiales antiguos, el consumo cuenta para la cuota de la cuenta, pero esos intervalos
-no sirven para alcanzar el mínimo.
+no sirven para alcanzar el mínimo. Si el consumo ha aumentado últimamente, Auto necesita que
+parte del aumento corresponda a un intervalo en el que solo se haya usado el modelo elegido.
+Por ejemplo, tras varios días de usar solo GPT-6.3 Astra, al volver a GPT-6.2 Astra, Auto
+puede empezar a velocidad estándar hasta que detecte consumo reciente de ese modelo.
+Los períodos sin envíos registrados ni cambios en la cuota no suman consumo a la previsión.
+
 Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto
 utiliza la velocidad estándar. Esto incluye las solicitudes directas y de Combo que usan Chat
 o Messages de forma nativa. El proxy quita la opción Auto antes de enviarlas y solo registra
