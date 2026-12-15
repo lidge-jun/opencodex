@@ -65,8 +65,9 @@ transient outcomes from an exact request leave Pool affinities untouched. Ordina
 keep the normal Direct/Pool sidecar behavior.
 
 Search has its own rate limit. On both paths a 429 cools the account down only when its body names an
-account, organization or project usage limit. Any other search 429 is relayed and leaves the account
-available for model turns.
+account, organization or project usage limit. Other search 429s leave the account available for model
+turns. The proxy relays them unless the response exceeds 16 MiB, in which case it returns 502
+without inferring a usage limit from the status alone.
 
 Standalone Images and Live requests currently carry neither the account-qualified model selector
 nor a trustworthy thread correlation from the Codex client. They therefore retain normal provider

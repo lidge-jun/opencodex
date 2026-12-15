@@ -238,19 +238,21 @@ export async function handleSearch(
       maxBytes: SEARCH_RESPONSE_MAX_BYTES,
       signal: linkedSignal.signal,
     });
-    if (observed.oversized) {
+
+    // Search has its own rate limit. Only a named usage limit may cool the account down for model turns.
+    if (upstreamResponse.status === 429 &&
+        (observed.oversized || !await codexUsageLimitNamed(new Response(observed.bytes)))) {
+      upstream.releaseProbeLease?.();
+    } else {
       upstream.recordOutcome?.(upstreamResponse.status);
+    }
+
+    if (observed.oversized) {
       return formatErrorResponse(
         502,
         "upstream_error",
         `search response too large (exceeded ${SEARCH_RESPONSE_MAX_BYTES} bytes)`,
       );
-    }
-    // Search has its own rate limit. Only a named usage limit may cool the account down for model turns.
-    if (upstreamResponse.status === 429 && !await codexUsageLimitNamed(new Response(observed.bytes))) {
-      upstream.releaseProbeLease?.();
-    } else {
-      upstream.recordOutcome?.(upstreamResponse.status);
     }
     const relayHeaders: Record<string, string> = {};
     const contentType = upstreamResponse.headers.get("content-type");

@@ -467,6 +467,30 @@ test.each([
   }
 });
 
+test("an oversized search 429 returns 502 without cooling down the selected account", async () => {
+  const captured: CapturedRequest[] = [];
+  const upstream = fakeSearchUpstream(captured, 429, { message: "x".repeat(SEARCH_RESPONSE_MAX_BYTES) });
+  const config = exactSearchConfig();
+  saveConfig(config);
+  saveExactSearchCredentials();
+
+  try {
+    for (let request = 0; request < 2; request++) {
+      const response = await handleSearch(
+        alphaSearchRequest({ id: "search-session", model: "side/gpt-test" }),
+        config,
+        { model: "", provider: "" },
+      );
+
+      expect(response.status).toBe(502);
+    }
+
+    expect(captured.map(request => request.headers.get("chatgpt-account-id"))).toEqual(["acct-pool-a", "acct-pool-a"]);
+  } finally {
+    await upstream.stop(true);
+  }
+});
+
 test("an unavailable exact search account fails closed without dispatching the active Pool account", async () => {
   const captured: CapturedRequest[] = [];
   const upstream = fakeSearchUpstream(captured);
