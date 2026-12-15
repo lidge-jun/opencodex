@@ -33,6 +33,20 @@ export function isReasoningEffortOmitted(wireEffort: string | undefined): boolea
   return wireEffort === REASONING_EFFORT_OMIT_SENTINEL;
 }
 
+/**
+ * Codex Persistent mode. The catalog and Codex config call it `persistent`; Codex sends it to the
+ * Responses API as `reasoning.effort: "disabled"`, both at the top level and inside
+ * `configuration_update` input items. Neither value is a ladder rung: Persistent has no rank and
+ * never takes part in ladder ordering, defaults, or at-or-below clamping.
+ */
+export const PERSISTENT_REASONING_EFFORT = "persistent";
+export const PERSISTENT_WIRE_EFFORT = "disabled";
+
+/** True for either spelling of Codex Persistent mode (`persistent` or its wire value `disabled`). */
+export function isPersistentReasoningEffort(effort: unknown): effort is "persistent" | "disabled" {
+  return effort === PERSISTENT_REASONING_EFFORT || effort === PERSISTENT_WIRE_EFFORT;
+}
+
 /** True when `effort` is a member of the Codex reasoning ladder (low..ultra). */
 export function isCodexReasoningEffort(effort: string): boolean {
   return CODEX_REASONING_SET.has(effort);
