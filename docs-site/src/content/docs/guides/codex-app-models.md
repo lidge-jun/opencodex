@@ -443,7 +443,7 @@ Accounts with a known exhausted usage window are excluded, even when credits are
 in the Home configuration to restrict this pool further (for example, `["work-account"]`).
 Omit the list to allow any eligible account. An empty list disables Ultra Fast Pool dispatch.
 OpenCodex rechecks the active allowlist and usage window before sending a request.
-Use the dashboard allowlist editor or `ocx settings --ultra-fast-accounts <all|none|id[,id...]>` to change it.
+Use the dashboard allowlist editor or `ocx system settings --ultra-fast-accounts <all|none|id[,id...]>` to change it.
 Malformed values with recoverable account IDs are salvaged; unrecoverable values and persisted `null`
 keep Pool Ultra Fast off and are flagged in the dashboard.
 If the stored main account cannot refresh its token, another eligible account can serve the turn.

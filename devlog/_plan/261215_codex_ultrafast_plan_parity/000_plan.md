@@ -45,5 +45,5 @@ Single work-phase: the five fixes share one verification surface and one PR.
 - AC3: WS rate-limit frames keep `plan_type` for every known ChatGPT plan; desktop identity accepts paid personal and workspace plans; unknown strings still dropped/rejected.
 - AC4: Caller `service_tier: "default"` on canonical OpenAI/ChatGPT Responses routes is omitted upstream and counts as Standard; GitHub Copilot and other non-OpenAI `default` semantics unchanged; echoed `response.completed.service_tier: "default"` changes no account eligibility state.
 - AC5: Malformed `ultraFastAccountIds` salvages valid IDs or reads as unset (explicit `[]` still disables); diagnostics still flag it.
-- AC6: Account list exposes cached live Ultra Fast models + allowlist membership; `GET/PUT /api/settings` and `ocx settings --ultra-fast-accounts` read/write the allowlist; GUI Codex Auth card shows and edits it; all locales updated.
+- AC6: Account list exposes cached live Ultra Fast models + allowlist membership; `GET/PUT /api/settings` and `ocx system settings --ultra-fast-accounts` read/write the allowlist; GUI Codex Auth card shows and edits it; all locales updated.
 - AC7: `bun run typecheck`, focused tests, `bun run structure:check`, `bun run privacy:scan`, `git diff --check`, `bun run lint:i18n`, `cd gui && bun run build` green.
