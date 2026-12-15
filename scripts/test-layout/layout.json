@@ -939,7 +939,6 @@
     "dsh-rc6-compat-script.test.ts": "ci-workflows",
     "dsh-writer-lock.test.ts": "ci-workflows",
     "effort-policy.test.ts": "codex-integration",
-    "persistent-request-path.test.ts": "responses", "native-chat-persistent-effort.test.ts": "codex-integration", "catalog-persistent-routed.test.ts": "codex-integration",
     "empty-completion-core.test.ts": "responses",
     "empty-completion-guard.test.ts": "responses",
     "empty-completion-hardening.test.ts": "responses",

@@ -51,5 +51,6 @@
   "responses-chatgpt-model-switch.test.ts": "responses",
   "responses-configuration-update-effort-log.test.ts": "responses",
   "responses-compaction-preturn-429-fallback.test.ts": "responses",
-  "responses-pool-traversal.test.ts": "responses"
+  "responses-pool-traversal.test.ts": "responses",
+  "persistent-request-path.test.ts": "responses"
 }
