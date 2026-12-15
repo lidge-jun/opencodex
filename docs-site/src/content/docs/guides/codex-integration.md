@@ -84,6 +84,17 @@ It reports a clamp when its runtime identity, removed efforts or affected models
 syncs preserve the diagnostic timestamp and do not repeat that notice. This compatibility
 projection does not require running `ocx doctor`. If a clamp clears and later returns, it is reported again.
 
+When OpenCodex detects Codex CLI 0.177.0 or later, sync keeps `persistent` on native models
+that offer it, such as GPT-6.3 Astra, even if `codex debug models --bundled` omits the model.
+If the CLI version is unknown, OpenCodex uses the bundled effort list when available.
+Select Persistent in Codex or set `model_reasoning_effort = "persistent"` for a supporting model.
+
+If an earlier sync removed Persistent from GPT-6.3 Astra, select a Codex runtime that supports
+it (including Codex CLI 0.177.0 or later) and run `ocx sync` again. OpenCodex restores the option
+when the native model still has its original time budget and the other reasoning levels are
+unchanged. Restart Codex Desktop if it still shows the old list. Your default reasoning level
+stays the same.
+
 OpenCodex serializes its Codex configuration writes. On Windows, a file temporarily held open
 by another process gets a short, bounded retry. If access stays busy, retry the operation shortly;
 OpenCodex preserves the existing lock evidence and does not use that access failure to take over
@@ -1482,7 +1493,7 @@ opencodex removes the old five-hour reading from both request admission and acco
 An allowed response with primary and secondary windows can omit the optional tertiary window.
 This recovery uses your included plan allowance and does not require enabling **Allow overage**.
 
-For stored ChatGPT Team accounts, OpenCodex checks the workspace balance when the usage API reports credits but leaves the balance blank. This check does not enable spending or redeem a reset.
+For a stored ChatGPT Team account and the main Team login, OpenCodex checks the workspace balance when the usage API reports credits but leaves the balance blank. This check does not enable spending or redeem a reset.
 Partial or invalid usage data retains the previous block until recovery is confirmed.
 
 Stored accounts with **Use credits after limit** enabled renew their credit evidence on the existing background cycle once an included usage window is exhausted and the credit observation is at least three minutes old. In **Direct** mode this also covers stored accounts explicitly bound in `codexAccountNamespaces`, such as a sub-account selector. You can keep Direct mode and separate main/sub identities; this does not enable Pool routing or refresh unbound accounts. Paused and reauthentication-required accounts are skipped. Metadata reads do not validate pending accounts or send model requests. Failed reads retain backoff and requests still need fresh spendable credits; ordinary response usage headers do not renew the credit balance timestamp.

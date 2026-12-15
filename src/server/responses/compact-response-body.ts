@@ -69,33 +69,60 @@ function compactResponseHeaders(upstream: Response): Headers {
   return headers;
 }
 
+export type BufferedCompactResult = {
+  response: Response;
+  bytes?: Uint8Array<ArrayBuffer>;
+};
+
 export async function bufferCompactResponse(
   upstream: Response,
   signal: AbortSignal,
   stallTimeoutSec?: number,
   localUpstream?: boolean,
 ): Promise<Response> {
+  return (await bufferCompactResponseWithBytes(upstream, signal, stallTimeoutSec, localUpstream)).response;
+}
+
+export async function bufferCompactResponseWithBytes(
+  upstream: Response,
+  signal: AbortSignal,
+  stallTimeoutSec?: number,
+  localUpstream?: boolean,
+): Promise<BufferedCompactResult> {
   const headers = compactResponseHeaders(upstream);
   try {
     if (signal.aborted) {
       // No reader is attached yet. Cancellation must not wait for a broken source's cleanup.
       void upstream.body?.cancel(signal.reason).catch(() => undefined);
-      return formatErrorResponse(499, "client_cancelled", "Client cancelled compact request");
+      return { response: formatErrorResponse(499, "client_cancelled", "Client cancelled compact request") };
     }
-    if (!upstream.body) return carryReplayRefusal(upstream, new Response(null, { status: upstream.status, statusText: upstream.statusText, headers }));
+    if (!upstream.body) {
+      return {
+        response: carryReplayRefusal(upstream, new Response(null, { status: upstream.status, statusText: upstream.statusText, headers })),
+      };
+    }
     const bytes = await readCompactResponseBytes(upstream, signal, stallTimeoutSec);
-    if (signal.aborted) return formatErrorResponse(499, "client_cancelled", "Client cancelled compact request");
-    return carryReplayRefusal(upstream, new Response(bytes, { status: upstream.status, statusText: upstream.statusText, headers }));
+    if (signal.aborted) return { response: formatErrorResponse(499, "client_cancelled", "Client cancelled compact request") };
+    return {
+      response: carryReplayRefusal(upstream, new Response(bytes, { status: upstream.status, statusText: upstream.statusText, headers })),
+      bytes,
+    };
   } catch (error) {
-    if (signal.aborted) return formatErrorResponse(499, "client_cancelled", "Client cancelled compact request");
-    if (error instanceof CompactResponseTooLargeError) return carryReplayRefusal(upstream, compactResponseTooLargeError());
-    if (error instanceof DOMException && error.name === "TimeoutError") {
-      return carryReplayRefusal(upstream, Response.json({ error: {
-        message: "Compact response body stalled",
-        type: "upstream_stall_timeout",
-        code: "upstream_stall_timeout",
-      } }, { status: 504 }));
+    if (signal.aborted) return { response: formatErrorResponse(499, "client_cancelled", "Client cancelled compact request") };
+    if (error instanceof CompactResponseTooLargeError) {
+      return { response: carryReplayRefusal(upstream, compactResponseTooLargeError()) };
     }
-    return carryReplayRefusal(upstream, formatErrorResponse(502, "upstream_error", "Failed to read compact response"));
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      return {
+        response: carryReplayRefusal(upstream, Response.json({ error: {
+          message: "Compact response body stalled",
+          type: "upstream_stall_timeout",
+          code: "upstream_stall_timeout",
+        } }, { status: 504 })),
+      };
+    }
+    return {
+      response: carryReplayRefusal(upstream, formatErrorResponse(502, "upstream_error", "Failed to read compact response")),
+    };
   }
 }

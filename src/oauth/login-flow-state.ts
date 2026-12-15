@@ -410,15 +410,16 @@ export function waitForManualLoginCode(flowKey: string, signal: AbortSignal, exp
   }
   return new Promise<string>((resolve, reject) => {
     const onAbort = () => {
-      if (slot.resolve === resolve) slot.resolve = undefined;
+      if (slot.resolve === deliver) slot.resolve = undefined;
       reject(new Error(`OAuth callback cancelled: ${signal.reason}`));
     };
-    signal.addEventListener("abort", onAbort, { once: true });
-    slot.resolve = (value: string) => {
+    const deliver = (value: string) => {
       signal.removeEventListener("abort", onAbort);
-      if (slot.resolve === resolve) slot.resolve = undefined;
+      if (slot.resolve === deliver) slot.resolve = undefined;
       resolve(value);
     };
+    signal.addEventListener("abort", onAbort, { once: true });
+    slot.resolve = deliver;
   });
 }
 
