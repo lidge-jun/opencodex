@@ -18,7 +18,7 @@ import { CodexQuotaHistory, QUOTA_HISTORY_LIMITS, type QuotaHistoryWindow } from
 import { isPoolQuotaWriterLive, poolQuotaHistoryIdentity, poolQuotaHistoryIdentityOf } from "./account-store";
 import type { CodexAccountCredentialRecord } from "../types";
 import { detectWeeklyWindowConflicts, type WeeklyWindowConflict } from "./quota-window-conflict";
-import { CODEX_EXHAUSTED_USAGE_PERCENT, MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT, hasSpendableCodexCredits, resetAtToMs, validResetAtToMs } from "./quota-types";
+import { CODEX_CAPACITY_MAX_QUOTA_AGE_MS, CODEX_EXHAUSTED_USAGE_PERCENT, MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT, hasSpendableCodexCredits, resetAtToMs, validResetAtToMs } from "./quota-types";
 import type { PoolQuotaWriter, StoredAccountQuota, WhamUsageResponse, WhamUsageWindow } from "./quota-types";
 
 export type { StoredAccountQuota, WhamUsageResponse } from "./quota-types";
@@ -35,12 +35,13 @@ const QUOTA_PERSIST_MAX_DEFERRAL_MS = 1_000;
 type QuotaDiskFile = {
   version: 1;
   quotas: Record<string, StoredAccountQuota>;
-  poolShortWindowIdentities?: Record<string, string>;
+  poolShortWindowEvidence?: Record<string, PoolShortWindowEvidence>;
   mainPolicyQuota?: MainPolicyQuota;
   history?: ReturnType<CodexQuotaHistory["serialize"]>;
 };
 
 type MainPolicyQuota = { identityKey: string; quota: StoredAccountQuota };
+type PoolShortWindowEvidence = { identity: string; observedAt: number };
 /** Fresh WHAM topology proof is consumed by the merge, never retained in a cache or DTO. */
 type MainPolicyQuotaObservation = Omit<StoredAccountQuota, "updatedAt"> & { shortWindowAbsent?: true; monthlyWindowAbsent?: true };
 // Keep topology metadata out of the public policy-observation shape.
@@ -109,7 +110,7 @@ function shortOnlyProofIsLive(accountId: string, proof: ShortOnlyProof): boolean
     ? proof.mainWriter !== undefined && isMainQuotaWriterLive(proof.mainWriter)
     : proof.poolIdentity !== undefined && poolQuotaHistoryIdentity(accountId) === proof.poolIdentity;
 }
-const poolShortWindowIdentities = new WeakMap<StoredAccountQuota, string>();
+const poolShortWindowEvidence = new WeakMap<StoredAccountQuota, PoolShortWindowEvidence>();
 const quotaHistory = new CodexQuotaHistory();
 let lastReconciledGeneration = 0;
 let liveAccountIds = new Set<string>();
@@ -502,7 +503,15 @@ export function setAccountQuotaFromParsed(
   } else if (proof && !shortOnlyProofIsLive(accountId, proof)) shortOnlyProofs.delete(accountId);
   if (!isMain && next.shortWindowAbsent === true) {
     const identity = historyEvidence?.writer.historyIdentity ?? poolQuotaHistoryIdentity(accountId);
-    if (identity !== undefined) poolShortWindowIdentities.set(next, identity);
+    if (identity !== undefined) poolShortWindowEvidence.set(next, { identity, observedAt: historyEvidence?.observedAt ?? updatedAt });
+  } else if (!isMain && legacyExisting && historyEvidence?.source === "response-header" && livePoolEvidence && !snapshotHasShort(quota)) {
+    // A header can update usage without saying anything about absent windows. Keep the original
+    // WHAM evidence clock, and never feed this carried display flag back into tuple retirement.
+    const evidence = poolShortWindowEvidence.get(legacyExisting);
+    if (evidence?.identity === historyEvidence.writer.historyIdentity) {
+      next.shortWindowAbsent = true;
+      poolShortWindowEvidence.set(next, evidence);
+    }
   }
   accountQuota.set(accountId, next);
   if (isMain) {
@@ -1069,9 +1078,9 @@ function hydrateAccountQuotasFromDisk(): void {
       if (now - quota.updatedAt > QUOTA_DISK_MAX_AGE_MS) continue;
       const retained = withoutInvalidResetTimes(withoutRetiredCodexQuota(quota));
       if (!retained) continue;
-      const identity = parsed.poolShortWindowIdentities?.[accountId];
-      if (retained.shortWindowAbsent === true && typeof identity === "string") {
-        poolShortWindowIdentities.set(retained, identity);
+      const evidence = parsed.poolShortWindowEvidence?.[accountId];
+      if (retained.shortWindowAbsent === true && typeof evidence?.identity === "string" && Number.isFinite(evidence.observedAt)) {
+        poolShortWindowEvidence.set(retained, evidence);
       }
       if (!accountQuota.has(accountId)) accountQuota.set(accountId, retained);
     }
@@ -1096,16 +1105,16 @@ function schedulePersistAccountQuotas(): void {
     persistWrite = withConfigDirHardeningSettled(dir, () => {
       if (generation !== persistGeneration) return;
       const quotas: Record<string, StoredAccountQuota> = {};
-      const shortWindowIdentities: Record<string, string> = {};
+      const shortEvidence: Record<string, PoolShortWindowEvidence> = {};
       for (const [accountId, quota] of accountQuota.entries()) {
         quotas[accountId] = quota;
-        const identity = poolShortWindowIdentities.get(quota);
-        if (identity !== undefined) shortWindowIdentities[accountId] = identity;
+        const evidence = poolShortWindowEvidence.get(quota);
+        if (evidence !== undefined) shortEvidence[accountId] = evidence;
       }
       const body: QuotaDiskFile = {
         version: 1,
         quotas,
-        ...(Object.keys(shortWindowIdentities).length > 0 ? { poolShortWindowIdentities: shortWindowIdentities } : {}),
+        ...(Object.keys(shortEvidence).length > 0 ? { poolShortWindowEvidence: shortEvidence } : {}),
         ...(mainPolicyQuota ? { mainPolicyQuota } : {}),
         history: quotaHistory.serialize(),
       };
@@ -1127,8 +1136,10 @@ export function getAccountQuota(accountId: string): StoredAccountQuota | null {
 }
 
 export function hasCurrentPoolShortWindowAbsence(quota: StoredAccountQuota, record: CodexAccountCredentialRecord | null): boolean {
-  const identity = poolShortWindowIdentities.get(quota);
-  return quota.shortWindowAbsent === true && identity !== undefined && identity === poolQuotaHistoryIdentityOf(record);
+  const evidence = poolShortWindowEvidence.get(quota);
+  if (quota.shortWindowAbsent !== true || !evidence || evidence.identity !== poolQuotaHistoryIdentityOf(record)) return false;
+  const age = Date.now() - evidence.observedAt;
+  return age >= 0 && age <= CODEX_CAPACITY_MAX_QUOTA_AGE_MS;
 }
 
 /** No physical-auth reads; unrelated legacy quota consumers cannot mutate this evidence. */

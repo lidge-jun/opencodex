@@ -1,4 +1,7 @@
 import { codexPlanKey, codexPlanValue } from "../codex/plan";
+import { CODEX_CAPACITY_MAX_QUOTA_AGE_MS } from "../codex/quota-types";
+
+export { CODEX_CAPACITY_MAX_QUOTA_AGE_MS } from "../codex/quota-types";
 
 export const CODEX_CONFIGURED_CAPACITY_WEIGHTS = {
   plus: 1,
@@ -33,9 +36,6 @@ export const CODEX_CONFIGURED_CAPACITY_WEIGHTS = {
  * uncertainty stays on screen.
  */
 export const CODEX_DEFAULT_CAPACITY_WEIGHT = 1;
-
-/** Match the provider-report last-good freshness bound. */
-export const CODEX_CAPACITY_MAX_QUOTA_AGE_MS = 30 * 60_000;
 
 export type CodexCapacityQuota = {
   fiveHourPercent?: number;

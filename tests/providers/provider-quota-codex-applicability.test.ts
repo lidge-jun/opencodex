@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
-import { clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
+import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
 import type { WhamUsageResponse } from "../../src/codex/quota-types";
 import { handleProviderRuntimeCommand } from "../../src/cli/provider-runtime";
 import { getDefaultConfig } from "../../src/config";
@@ -38,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setSystemTime();
   clearAccountQuota();
   clearMainAccountInfoCache();
   clearProviderQuotaCache();
@@ -146,3 +147,51 @@ test.each(["unknown observation", "credential replacement"])("a stored pool seat
     upstream.mockRestore();
   }
 });
+
+test.each(["weekly header", "short declared without usage", "WHAM proof expired"])(
+  "weekly-only pool seat after %s",
+  async change => {
+    const config = configForPool();
+    const upstream = wham({ ...dual, secondary_window: mainWeek }, {
+      ...weeklyOnly, primary_window: teamWeek,
+    });
+    try {
+      const start = Date.now();
+      setSystemTime(start);
+      await fetchProviderQuotaReports(config, true);
+      const record = readCodexAccountRecord("team-seat");
+      if (!record?.credential) throw new Error("missing fixture credential");
+      const writer = capturePoolQuotaWriter("team-seat", { ...record.credential, generation: record.generation });
+      if (!writer) throw new Error("fixture writer not captured");
+      const headers = new Headers(change === "short declared without usage" ? {
+        "x-codex-primary-window-minutes": "300",
+        "x-codex-secondary-window-minutes": "10080",
+        "x-codex-secondary-used-percent": "61",
+      } : {
+        "x-codex-primary-window-minutes": "10080",
+        "x-codex-primary-used-percent": "61",
+      });
+      const apply = () => applyAccountQuotaFromUpstreamHeaders("team-seat", headers, undefined, undefined, { poolWriter: writer, poolResponse: true });
+      if (change === "WHAM proof expired") {
+        setSystemTime(start + 25 * 60_000);
+        apply();
+        setSystemTime(start + 31 * 60_000);
+      }
+      apply();
+      const before = upstream.mock.calls.length;
+      const report = (await fetchProviderQuotaReports(config)).reports[0];
+      const complete = change === "weekly header";
+      expect(report?.aggregation).toMatchObject({
+        fiveHour: { includedAccounts: 1, excludedAccounts: complete ? 0 : 1, incomplete: !complete },
+        weekly: { includedAccounts: 2, excludedAccounts: 0, incomplete: false },
+        partialWindowAccounts: complete ? 0 : 1, incomplete: !complete,
+      });
+      expect(report?.quota.weeklyPercent).toBeCloseTo((5 * 30 + 61) / 6, 10);
+      const calls = upstream.mock.calls.slice(before);
+      expect(calls).toHaveLength(change === "WHAM proof expired" ? 1 : 0);
+      if (calls.length > 0) expect(new Headers(calls[0]?.[1]?.headers).get("ChatGPT-Account-Id")).toBe("main-wham");
+    } finally {
+      upstream.mockRestore();
+    }
+  },
+);

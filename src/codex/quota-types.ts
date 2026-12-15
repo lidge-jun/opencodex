@@ -190,6 +190,9 @@ export function isTerminalShortWindow(
   return resetAtToMs(resetAt) > now;
 }
 
+/** Match the provider-report last-good freshness bound. */
+export const CODEX_CAPACITY_MAX_QUOTA_AGE_MS = 30 * 60_000;
+
 export type StoredAccountQuota = {
   weeklyPercent?: number;
   monthlyPercent?: number;
