@@ -11,6 +11,7 @@ import {
   validatedCodexExecTargetAsync,
 } from "./exec-boundary";
 import { macCodexAppBundleFor, macCodexAppCommands } from "./mac-app-bundle";
+import { discoverWindowsStoreCodexAsync, discoverWindowsStoreCodexSync } from "./windows-store-codex";
 import {
   beginCodexCliSelectionParentWrite,
   withCodexCliSelectionParentWriteAsync,
@@ -151,6 +152,10 @@ export interface ResolveCodexRuntimeDeps {
    * memo.
    */
   statSync?: (path: string) => { mtimeMs: number; isDirectory(): boolean };
+  /** Windows Store OpenAI.Codex bundled CLI discovery; injected impls bypass the process memo. */
+  discoverWindowsStoreCodex?: () => string | null;
+  /** Async twin used by resolveCodexRuntimeAsync; injected impls bypass the process memo. */
+  discoverWindowsStoreCodexAsync?: (signal?: AbortSignal) => Promise<string | null>;
 }
 
 /**
@@ -835,7 +840,10 @@ function readBoundedBundleIdentifier(path: string): string | null {
  * POSIX keeps those four paths so an install that resolved before this source
  * existed still resolves.
  */
-function installedCodexCandidates(deps: ResolveCodexRuntimeDeps): string[] {
+function installedCodexCandidates(
+  deps: ResolveCodexRuntimeDeps,
+  windowsStoreCommand: string | null = null,
+): string[] {
   const platform = deps.platform ?? process.platform;
   const env = deps.env ?? process.env;
   const readDir = deps.readdirSync ?? ((path: string) => readdirSync(path));
@@ -862,9 +870,13 @@ function installedCodexCandidates(deps: ResolveCodexRuntimeDeps): string[] {
   };
   if (platform === "win32") {
     const localAppData = env.LOCALAPPDATA?.trim();
-    if (!localAppData) return [];
-    return versionDirectories(join(localAppData, "OpenAI", "Codex", "bin"))
-      .map(directory => join(directory, "codex.exe"));
+    const localCandidates = localAppData
+      ? versionDirectories(join(localAppData, "OpenAI", "Codex", "bin"))
+        .map(directory => join(directory, "codex.exe"))
+      : [];
+    return windowsStoreCommand
+      ? [...localCandidates, windowsStoreCommand]
+      : localCandidates;
   }
   const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
   const posix = [
@@ -1076,6 +1088,8 @@ function resolveCacheKey(deps: ResolveCodexRuntimeDeps): string | null {
     || deps.realpath
     || deps.readdirSync
     || deps.statSync
+    || deps.discoverWindowsStoreCodex
+    || deps.discoverWindowsStoreCodexAsync
     || deps.configDir
     || deps.now
   ) {
@@ -1237,6 +1251,7 @@ export function setCodexRuntimeResolveCacheForTests(
  */
 function* resolveCodexRuntimeSteps(
   deps: ResolveCodexRuntimeDeps,
+  windowsStoreCommand: string | null = null,
 ): Generator<RankedCandidate, ResolveCodexRuntimeResult, VersionProbeResult> {
   const env = deps.env ?? process.env;
   const failures: RuntimeProbeFailure[] = [];
@@ -1256,7 +1271,7 @@ function* resolveCodexRuntimeSteps(
   for (const command of pathCandidates(deps)) {
     ordered.push({ command, source: "path" });
   }
-  const installed = installedCodexCandidates(deps);
+  const installed = installedCodexCandidates(deps, windowsStoreCommand);
   // Order by the generated app commands only: an established install path that links into the
   // app keeps its precedence, while identity and handover use the canonical classification.
   const appCommands = new Set(macCodexAppCommands(deps));
@@ -1296,10 +1311,16 @@ function* resolveCodexRuntimeSteps(
     const key = candidate.command.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
+    const probeWindowsStoreCandidate = Boolean(
+      windowsStoreCommand
+      && sameRuntimeCommand(candidate.command, windowsStoreCommand)
+      && valid[0]?.source === "installed",
+    );
     if (
       deps.discoverAlternatives === false
       && valid.length > 0
       && !(persistedIsUnpinned && candidate.source === "installed" && !macCodexAppBundleFor(candidate.command, deps))
+      && !probeWindowsStoreCandidate
     ) {
       continue;
     }
@@ -1331,6 +1352,18 @@ function* resolveCodexRuntimeSteps(
     : undefined;
   if (envValid) selected = envValid;
 
+  const strictlyNewerCandidate = (
+    current: ResolvedCodexRuntime,
+    pool: readonly ResolvedCodexRuntime[],
+  ): ResolvedCodexRuntime | undefined => pool
+    .filter(item =>
+      !sameRuntimeCommand(item.command, current.command)
+      && !probedAppCommands.has(item.command)
+      && typeof item.version === "string"
+      && typeof current.version === "string"
+      && compareCodexVersions(item.version, current.version) > 0)
+    .sort((a, b) => compareCodexVersions(b.version, a.version))[0];
+
   if (persisted?.command) {
     const configuredStillValid = valid.some(item => sameRuntimeCommand(item.command, persisted.command));
     // Only emit replacement diagnostics when we actually searched alternatives or
@@ -1346,7 +1379,13 @@ function* resolveCodexRuntimeSteps(
         reason: failures.find(item => sameRuntimeCommand(item.command, persisted.command))?.reason
           ?? "configured runtime is no longer valid",
       };
-      // Keep priority-selected replacement (already in `selected`).
+      // When an unpinned discovered path expires (e.g. a Microsoft Store package
+      // update removing the old versioned directory, #9669), prefer a strictly
+      // newer probed candidate over an older leftover PATH/LocalAppData binary.
+      if (!persistedCodexRuntimeIsPinned(persisted)) {
+        const newerReplacement = strictlyNewerCandidate(selected, valid);
+        if (newerReplacement) selected = newerReplacement;
+      }
     } else if (!envValid && configuredStillValid) {
       // Stick to configured even when a later PATH entry is also valid.
       selected = valid.find(item => sameRuntimeCommand(item.command, persisted.command)) ?? selected;
@@ -1359,14 +1398,7 @@ function* resolveCodexRuntimeSteps(
       // look newer than a deferred probe. probeVersion === false yields null
       // everywhere, so the comparison cannot fire there; equal versions stick.
       if (!persistedCodexRuntimeIsPinned(persisted)) {
-        const newerDiscovered = valid
-          .filter(item =>
-            !sameRuntimeCommand(item.command, selected.command)
-            && !probedAppCommands.has(item.command)
-            && typeof item.version === "string"
-            && typeof selected.version === "string"
-            && compareCodexVersions(item.version, selected.version) > 0)
-          .sort((a, b) => compareCodexVersions(b.version, a.version))[0];
+        const newerDiscovered = strictlyNewerCandidate(selected, valid);
         if (newerDiscovered) {
           supersededDiscovered = {
             from: selected,
@@ -1377,6 +1409,14 @@ function* resolveCodexRuntimeSteps(
         }
       }
     }
+  }
+
+  if (!envValid && selected.source === "installed" && (deps.platform ?? process.platform) === "win32") {
+    const newerInstalled = strictlyNewerCandidate(
+      selected,
+      valid.filter(item => item.source === "installed"),
+    );
+    if (newerInstalled) selected = newerInstalled;
   }
 
   const newerAvailable = valid
@@ -1397,14 +1437,21 @@ function* resolveCodexRuntimeSteps(
 }
 
 function resolveCodexRuntimeUncached(deps: ResolveCodexRuntimeDeps = {}): ResolveCodexRuntimeResult {
-  const steps = resolveCodexRuntimeSteps(deps);
+  const windowsStoreCommand = deps.probeVersion === false
+    ? null
+    : discoverWindowsStoreCodexSync(deps);
+  const steps = resolveCodexRuntimeSteps(deps, windowsStoreCommand);
   let step = steps.next();
   while (!step.done) step = steps.next(probeVersion(step.value.command, deps));
   return step.value;
 }
 
 async function resolveCodexRuntimeUncachedAsync(deps: ResolveCodexRuntimeDeps): Promise<ResolveCodexRuntimeResult> {
-  const steps = resolveCodexRuntimeSteps(deps);
+  const windowsStoreCommand = deps.probeVersion === false
+    ? null
+    : await discoverWindowsStoreCodexAsync(deps, execCodexFileAsync);
+  if (deps.signal?.aborted) throw new Error("Codex runtime resolution aborted");
+  const steps = resolveCodexRuntimeSteps(deps, windowsStoreCommand);
   let step = steps.next();
   while (!step.done) {
     if (deps.signal?.aborted) throw new Error("Codex runtime resolution aborted");
