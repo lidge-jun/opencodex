@@ -51,10 +51,12 @@ import {
   resetReplayPolicyFor,
   rateLimitRetryPolicyFor,
   hasKeyPoolFailover,
+  QueuedMistralKeysExhaustedError,
   rotateProviderTransportOn401,
   rateLimitRetryDelayMs,
-  rotateProviderTransportOn429, rotateProviderTransportOnConcurrentLimit,
+  rotateProviderTransportOn429, rotateProviderTransportOnConcurrentLimit, rotateProviderTransportOnMistralKeyScope,
 } from "../../providers/key-failover";
+import { applyMistralKeyScopeComboFailure, mistralKeyScopeRefusalResponse } from "../../providers/mistral-key-scope-refusal";
 import {
   fetchWithTransientRetry,
   fetchWithResetRetry,
@@ -152,7 +154,7 @@ export async function prepareAdapterExchange(
     | "sameTargetParsed"
     | "sameTargetToken"
     | "transportToken"
-    | "oauthDispatch"
+    | "oauthDispatch" | "triedKeyPoolKeys"
     | "recoverAutoPausedSelection"
     | "imageTierBias"
     | "oauth401ReplayAttempted"
@@ -642,6 +644,7 @@ export async function prepareAdapterExchange(
       onDispatch?: () => void,
       preserveFailureResponse?: Response,
       staged?: CredentialReplay,
+      queuedScopeRefusal?: Response,
     ): Promise<Response | { failed: Response }> => {
       const replay = staged ?? (!logCtx.activeAttempt?.sendCount || credentialRecoveryStatus(recovery) === undefined ? undefined
         : transportState.createCredentialReplayAttempt(upstreamResponse.status, recovery));
@@ -778,7 +781,7 @@ export async function prepareAdapterExchange(
             : undefined;
           let refetchPermitUsed = false;
           const refetchReporter = refetchAllowance ? transientSendReporter(refetchAllowance.permit) : undefined;
-          const deferredRefetch = refetchReporter && (shouldDeferGenericSend(retryRequest) || options.comboAttempt) ? deferPhysicalSendReporter(refetchReporter) : undefined;
+          const deferredRefetch = refetchReporter && (queuedScopeRefusal || shouldDeferGenericSend(retryRequest) || options.comboAttempt) ? deferPhysicalSendReporter(refetchReporter) : undefined;
           const pendingKeyMetadata = !replay && deferredRefetch && transportState.attemptSendDeferred();
           try {
             const response = await refetchWithPolicy(
@@ -805,6 +808,7 @@ export async function prepareAdapterExchange(
                     onPhysicalDispatch: () => {
                       if (replay) upstream.signal.throwIfAborted();
                       if (deferredRefetch && !deferredRefetch.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(retryRequest.url));
+                      if (queuedScopeRefusal) replacementAdmitted = true;
                       if (deferredRefetch || replay) confirmDispatch();
                       replay?.(retryRequest, transportState.activeAdapter.name, recoveryKind);
                     },
@@ -848,6 +852,8 @@ export async function prepareAdapterExchange(
           return { failed: storageRefusal };
         }
         const scopeRefusal = unwrapUpstreamRetryEvidenceError(err);
+        if (queuedScopeRefusal && !replacementAdmitted && scopeRefusal instanceof QueuedMistralKeysExhaustedError
+          && !options.abortSignal?.aborted && !upstream.signal.aborted && !req.signal.aborted) return { failed: queuedScopeRefusal };
         if (!options.abortSignal?.aborted && (scopeRefusal instanceof AdmissionModelDeniedError || scopeRefusal instanceof HostedAdvisorSpendRefusal)) {
           cleanupUpstreamAbort();
           upstream.abort();
@@ -928,8 +934,53 @@ export async function prepareAdapterExchange(
         },
       });
     };
+    const retryPoolKey = async (rotated: typeof route.provider, recovery: "key-401" | "key-429") => {
+      if (billingRecoveryActive && (options.abortSignal?.aborted || upstream.signal.aborted)) {
+        cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse();
+      }
+      const billingHop = (billingPoolRequest || billingRecoveryActive)
+        ? reserveCredentialHop("auth-recovery", `${route.providerName}|${route.modelId}|${recovery}`,
+          transportState.activeAdapter.fetchResponse === undefined)
+        : undefined;
+      if (billingHop && !billingHop.allowed) return "stop";
+      const refusedProvider = route.provider, refusedAdapter = transportState.activeAdapter;
+      // Drain the failed body before acquiring another pacing lease. Only billing
+      // recovery preserves general admission failures. Scope recovery requires exhaustion.
+      const scope = rotated._apiKeyAttempt?.requestLocal;
+      const failedResponse = billingPoolRequest || billingRecoveryActive || scope ? await retainFailureResponse() : undefined;
+      try {
+        if (!failedResponse) try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
+        route.provider = rotated;
+        const selectionFailure = await resolveRotatedCopilotSelection();
+        if (selectionFailure) return selectionFailure;
+        invalidateSameTargetRequest();
+        transportState.activeAdapter = resolveSelectionAdapter(
+          resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy),
+          config.cacheRetention,
+        );
+        bindRouteReasoningReplayScope({
+          parsed, providerName: route.providerName, provider: route.provider, adapterName: transportState.activeAdapter.name,
+        });
+        if (billingHop) sendBudgetState.pendingHopPermit = billingHop.permit;
+        const result = await rebuildAndRefetch(recovery,
+          billingHop ? () => { if (billingHop.permit?.use() === false) throw new SendBudgetExhaustedError(); } : undefined,
+          scope ? undefined : failedResponse, undefined, scope ? failedResponse : undefined);
+        if ("failed" in result) {
+          if (result.failed !== failedResponse) return result.failed;
+          if (!scope) return "stop";
+          route.provider = refusedProvider;
+          transportState.activeAdapter = refusedAdapter;
+          return "exhausted";
+        }
+        if (failedResponse) try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* closed */ }
+        upstreamResponse = result;
+        return "sent";
+      } finally {
+        if (billingHop) { sendBudgetState.pendingHopPermit = undefined; billingHop.permit?.release(); }
+      }
+    };
    // Keep recovery kinds in sync with the native Responses `passthroughRecovery:` loop above.
-   const triedKeyPoolKeys = new Set<string>();
+   const { triedKeyPoolKeys } = transportState;
    recovery: for (;;) {
       await observeResponsesRecoveryResponse(upstreamResponse, upstream.signal);
       await rejectAnthropicPerMessageEffort(parsed, upstreamResponse, upstream.signal);
@@ -1125,61 +1176,22 @@ export async function prepareAdapterExchange(
         if (rotated) { upstreamResponse = rotated; continue recovery; }
       }
 
-      // Static API-key pools can recover a credential-scoped 401 without abandoning the
-      // provider: one revoked or mistyped key says nothing about its siblings. OAuth providers
-      // refresh above and never enter here — `hasKeyPoolFailover` rejects oauth/forward modes.
-      // Runs after the OAuth replay so a refreshable token is never treated as a dead key.
+      // Static pools recover a credential-scoped 401 after OAuth replay. A request-local
+      // scope hop retains its exclusions across status changes and recovery iterations.
       while (upstreamResponse.status === 401 && hasKeyPoolFailover(route.provider)) {
+        if (route.provider._apiKeyAttempt?.requestLocal && route.provider.apiKey) triedKeyPoolKeys.add(route.provider.apiKey);
         const rotated = rotateProviderTransportOn401(config, route.providerName, route.provider, {
           now: Date.now(),
           attemptedKey: route.provider.apiKey,
+          excludedKeys: triedKeyPoolKeys,
           promptCacheKey: parsed.options.promptCacheKey,
         });
         if (!rotated) break;
-        if (billingRecoveryActive && (options.abortSignal?.aborted || upstream.signal.aborted)) {
-          cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse();
-        }
-        const billingHop = (billingPoolRequest || billingRecoveryActive)
-          ? reserveCredentialHop("auth-recovery", `${route.providerName}|${route.modelId}|key-401`,
-            transportState.activeAdapter.fetchResponse === undefined)
-          : undefined;
-        if (billingHop && !billingHop.allowed) break;
-        const failedResponse = billingPoolRequest || billingRecoveryActive ? await retainFailureResponse() : undefined;
-        try {
-          // Release the failed response's socket before retrying; unread bodies otherwise linger
-          // until runtime cleanup (one per rotated key).
-          if (!failedResponse) try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
-          route.provider = rotated;
-          const selectionFailure = await resolveRotatedCopilotSelection();
-          if (selectionFailure) return selectionFailure;
-          invalidateSameTargetRequest();
-          transportState.activeAdapter = resolveSelectionAdapter(
-            resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy),
-            config.cacheRetention,
-          );
-          bindRouteReasoningReplayScope({
-            parsed,
-            providerName: route.providerName,
-            provider: route.provider,
-            adapterName: transportState.activeAdapter.name,
-          });
-          if (billingHop) sendBudgetState.pendingHopPermit = billingHop.permit;
-          const result = await rebuildAndRefetch("key-401",
-            billingHop ? () => { if (billingHop.permit?.use() === false) throw new SendBudgetExhaustedError(); } : undefined, failedResponse);
-          if ("failed" in result) {
-            if (result.failed !== failedResponse) return result.failed;
-            break;
-          }
-          if (failedResponse) {
-            try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* closed */ }
-          }
-          upstreamResponse = result;
-          // A replacement can carry a refusal at either the same status or a different one.
-          // Re-enter the recovery guard before this loop or a later arm can send again.
-          if (isAutomaticReplayBlocked(upstreamResponse)) continue recovery;
-        } finally {
-          if (billingHop) { sendBudgetState.pendingHopPermit = undefined; billingHop.permit?.release(); }
-        }
+        const outcome = await retryPoolKey(rotated, "key-401");
+        if (outcome instanceof Response) return outcome;
+        if (outcome === "exhausted") break recovery;
+        if (outcome === "stop") break;
+        if (isAutomaticReplayBlocked(upstreamResponse)) continue recovery;
       }
 
       while ((upstreamResponse.status === 400 || upstreamResponse.status === 402) && hasKeyPoolFailover(route.provider)) {
@@ -1312,59 +1324,21 @@ export async function prepareAdapterExchange(
         if (!peeked || options.abortSignal?.aborted) { cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse(); }
         upstreamResponse = peeked.response;
         if (route.provider.apiKey) triedKeyPoolKeys.add(route.provider.apiKey);
-        const keyOpts = { retryAfter: upstreamResponse.headers.get("retry-after"), now: Date.now(), attemptedKey: route.provider.apiKey, promptCacheKey: parsed.options.promptCacheKey };
+        const keyOpts = { retryAfter: upstreamResponse.headers.get("retry-after"), now: Date.now(), attemptedKey: route.provider.apiKey, promptCacheKey: parsed.options.promptCacheKey, excludedKeys: triedKeyPoolKeys };
         const rotated = upstreamResponse.status === 403
           ? rotateProviderTransportOnConcurrentLimit(config, route.providerName, route.provider, 403, peeked.text, keyOpts)
+            ?? rotateProviderTransportOnMistralKeyScope(config, route.providerName, route.provider, 403, peeked.text, keyOpts)
           : rotateProviderTransportOn429(config, route.providerName, route.provider, {
             ...keyOpts, quotaResetAt: peeked.at, quotaExhausted: peeked.quotaExhausted, errorBody: peeked.text,
           });
         if (!rotated || (rotated.apiKey && triedKeyPoolKeys.has(rotated.apiKey))) break;
-        if (billingRecoveryActive && (options.abortSignal?.aborted || upstream.signal.aborted)) {
-          cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse();
-        }
-        const billingHop = (billingPoolRequest || billingRecoveryActive)
-          ? reserveCredentialHop("auth-recovery", `${route.providerName}|${route.modelId}|key-429`,
-            transportState.activeAdapter.fetchResponse === undefined)
-          : undefined;
-        if (billingHop && !billingHop.allowed) break;
-        const failedResponse = billingPoolRequest || billingRecoveryActive ? await retainFailureResponse() : undefined;
-        try {
-          // Release the failed response's socket before retrying; unread bodies otherwise linger
-          // until runtime cleanup (one per rotated key under a rate-limit storm).
-          if (!failedResponse) try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
-          route.provider = rotated;
-          const selectionFailure = await resolveRotatedCopilotSelection();
-          if (selectionFailure) return selectionFailure;
-          invalidateSameTargetRequest();
-          transportState.activeAdapter = resolveSelectionAdapter(
-            resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy),
-            config.cacheRetention,
-          );
-          bindRouteReasoningReplayScope({
-            parsed,
-            providerName: route.providerName,
-            provider: route.provider,
-            adapterName: transportState.activeAdapter.name,
-          });
-          if (billingHop) sendBudgetState.pendingHopPermit = billingHop.permit;
-          const result = await rebuildAndRefetch("key-429",
-            billingHop ? () => { if (billingHop.permit?.use() === false) throw new SendBudgetExhaustedError(); } : undefined, failedResponse);
-          if ("failed" in result) {
-            if (result.failed !== failedResponse) return result.failed;
-            break;
-          }
-          if (failedResponse) {
-            try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* closed */ }
-          }
-          upstreamResponse = result;
-          // Rotating on the refusal would also write a cooldown against a key that rate-limited
-          // nothing, which outlives the request.
-          if (isAutomaticReplayBlocked(upstreamResponse)
-            || upstreamResponse.status === 401
-            || (route.provider.adapter === "anthropic" && [400, 402].includes(upstreamResponse.status))) continue recovery;
-        } finally {
-          if (billingHop) { sendBudgetState.pendingHopPermit = undefined; billingHop.permit?.release(); }
-        }
+        const outcome = await retryPoolKey(rotated, "key-429");
+        if (outcome instanceof Response) return outcome;
+        if (outcome === "exhausted") break recovery;
+        if (outcome === "stop") break;
+        if (isAutomaticReplayBlocked(upstreamResponse)
+          || upstreamResponse.status === 401
+          || (route.provider.adapter === "anthropic" && [400, 402].includes(upstreamResponse.status))) continue recovery;
       }
 
       // Anthropic OAuth: recover a rate limit or proven account entitlement refusal
@@ -1877,6 +1851,8 @@ export async function prepareAdapterExchange(
         // The combo's abort-aware bounded reader owns the single response.body access.
         const failure = await consumeComboFailure(upstreamResponse, options.abortSignal, Date.now(), logCtx, !isProxyError(upstreamResponse), grokOAuth)
           .finally(cleanupUpstreamAbort);
+        const scoped = applyMistralKeyScopeComboFailure(route.provider, failure, logCtx);
+        if (scoped) failure.response = carryPolicyCandidateRefusal(upstreamResponse, scoped);
         options.onConsumedComboFailure?.(failure);
         return failure.response;
       }
@@ -1896,6 +1872,8 @@ export async function prepareAdapterExchange(
       }
       const refusal = projectResponsesUpstreamRefusal(upstreamResponse, errorText, grokOAuth ? logCtx : undefined);
       if (refusal) return refusal;
+      const mistralScopeRefusal = mistralKeyScopeRefusalResponse(route.provider, upstreamResponse.status, errorText, logCtx);
+      if (mistralScopeRefusal) return carryPolicyCandidateRefusal(upstreamResponse, carryReplayRefusal(upstreamResponse, mistralScopeRefusal.response));
       // The provider's own body (not a proxy-normalized one) may name its closed error class (#8446).
       if (!isProxyError(upstreamResponse)) recordUpstreamProviderErrorDetail(logCtx, upstreamResponse.status, errorText, upstreamResponse);
       if (upstreamResponse.status === 413) {

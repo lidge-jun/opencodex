@@ -166,6 +166,14 @@ describe("Reserve catalog metadata is not permission", () => {
     expect(createReserveCatalogProjection(config(), [], null, luna())).toBeUndefined();
   });
 
+  test("Reserve never inherits a native soft budget restoration record from Luna", () => {
+    const source = { ...luna(), opencodex_native_compaction: { slug: RESERVE_LUNA_METADATA_SOURCE } };
+    const projection = createReserveCatalogProjection(config(), ["personal"], null, source);
+    expect(projection).toBeDefined();
+    expect(projection!.source).not.toHaveProperty("opencodex_native_compaction");
+    expect(source).toHaveProperty("opencodex_native_compaction");
+  });
+
   test("a real hidden Reserve source wins without mutating its metadata", () => {
     const original = actualReserve();
     const before = structuredClone(original);

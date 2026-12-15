@@ -135,7 +135,12 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   already fit stay byte-identical; oversized ones are re-encoded with the shared image codec behind the normalizer's
   pre-decode guards (never its shared emitted-position store), the oldest are demoted until the total fits, and a valid
   image that still cannot fit becomes a text note. An image that needs fitting but cannot be decoded safely leaves the
-  request unchanged, so the existing cap error applies. Session keys keep using the raw request.
+  request unchanged, so the existing cap error applies. A prompt admits at most 100 image parts before parsing or codec
+  work, aggregate accounting is incremental, and one request shares a fixed codec-work budget across its delta and a
+  possible full replay. A retained session fits its delta first; full history is fitted only if resume actually falls
+  back to `session/new`. Pending full-replay fitting is cancelled when its continuation settles, including while it
+  waits for a shared codec slot. An in-flight codec attempt may finish, then fitting stops before another quality
+  or tier attempt. Session keys keep using the raw request.
   Inline user and tool-result images require ACP image capability and enforce per-image and aggregate
   encoded byte limits before sending `session/prompt`. System and client-tool instructions travel on
   `session/new` when the server advertises either `sessionCapabilities.systemPrompt` or
