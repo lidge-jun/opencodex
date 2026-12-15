@@ -124,10 +124,13 @@ last such combo leaves the rosters and windows intact while Auto remains enabled
 that opts in can immediately use a fresh reading collected for Auto.
 
 Only Auto collects pacing history. `src/combos/jev-quota-pacing-history.ts` keeps samples per
-account lineage and window. A same-period decrease restarts just that window before thinning.
-The 8 MiB disk budget trims older samples from the saved copy.
-Each interval uses the slowest observed dispatch, including native compaction and the 15-minute
-carry for delayed usage. Unknown tiers and incomplete send history leave the interval unlabelled.
+account lineage and window. A publication without a usable window cannot evict another account.
+Withdrawing a lineage schedules a save even on an idle proxy. On a config root change the
+outgoing history flushes to its own directory. The 8 MiB limit trims older samples on disk.
+A same-period decrease restarts just that window before thinning. Conflicting percentages at
+the current observation time leave the forecast without enough evidence to accelerate.
+Each interval includes native compaction and sends up to and including 15 minutes before its
+start. It uses the slowest observed tier. Unknown tiers or lost sends leave it unlabelled.
 Physical sends follow the captured account identity across a token refresh. A Pool send without a
 matching writer leaves a timed unknown marker even if the generation changed while queued. A known
 different Pool lineage or main login is excluded. Quota publication still requires a live credential.

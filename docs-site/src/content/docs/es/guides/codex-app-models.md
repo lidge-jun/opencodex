@@ -198,6 +198,9 @@ Cada ventana requiere tres lecturas del período actual que abarquen
 al menos 30 minutos para una ventana de cinco horas o seis horas para una semanal o mensual.
 Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto
 utiliza la velocidad estándar. Ultrafast también requiere permiso para la credencial en uso.
+Si la política de la solicitud excluye a esa cuenta de Ultrafast, Auto usa Fast cuando está
+permitido y la cuota alcanza hasta el reinicio. En los demás casos usa la velocidad estándar.
+Auto vuelve a comprobar la política en cada reintento.
 
 Los detalles de la solicitud muestran la velocidad elegida, la enviada y, cuando está disponible,
 la previsión de cada ventana. Si supera el 100 %, se prevé que la cuota se agote antes del reinicio.

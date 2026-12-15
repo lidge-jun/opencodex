@@ -1010,7 +1010,7 @@ export async function retryCodexPoolOnAlternateAccount(
   try {
     bindCodexDaybreakWire(retryAdapter, retryProvider, route.modelId, retryAuthCtx, options.admission?.source === "bearer", logCtx);
     // A moved account has its own quota history: choose the tier again before rebuilding.
-    applyJevQuotaPacing(parsed, { provider: retryProvider, modelId: route.modelId }, retryAuthCtx, Date.now(), config, retryHeaders);
+    applyJevQuotaPacing(parsed, { provider: retryProvider, modelId: route.modelId }, retryAuthCtx, Date.now(), config, retryHeaders, options.codexAuthPolicy);
     request = await retryAdapter.buildRequest(parsed, {
       headers: retryHeaders,
       providerName: route.providerName,

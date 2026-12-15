@@ -1348,7 +1348,7 @@ export async function preparePassthroughExchange(
         forwardHeaders: requestState.selectedForwardHeaders,
       });
       try {
-        applyJevQuotaPacing(parsed, route, admissionState.authCtx, Date.now(), config, requestState.selectedForwardHeaders);
+        applyJevQuotaPacing(parsed, route, admissionState.authCtx, Date.now(), config, requestState.selectedForwardHeaders, options.codexAuthPolicy);
         request = await replayAdapter.buildRequest(parsed, {
           headers: requestState.selectedForwardHeaders,
           providerName: route.providerName,

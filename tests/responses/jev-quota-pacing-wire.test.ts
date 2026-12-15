@@ -20,7 +20,7 @@ import { resetCodexAccountEgressConfigForTests } from "../../src/codex/account-e
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { resolveCodexModelEntitlements, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { normalizeJevQuotaPacingReport } from "../../src/lib/jev-quota-pacing-report";
-import { captureMainQuotaDispatch, isMainQuotaDispatchLive, observeMainQuotaCredential, observeMainQuotaIdentity, peekMainDecisionRow } from "../../src/codex/main-account-cache";
+import { captureMainQuotaDispatch, clearMainAccountCredentialPresence, isMainQuotaDispatchLive, observeMainQuotaCredential, observeMainQuotaIdentity, peekMainDecisionRow } from "../../src/codex/main-account-cache";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { deactivateJevQuotaActivation, reconcileJevQuotaActivation } from "../../src/combos/jev-quota-activation";
 import { jevQuotaCandidates } from "../../src/combos/jev-quota-route";
@@ -29,6 +29,7 @@ import { readJevPacingSeries, recordJevPacingWindows, resetJevPacingHistoryForTe
 import { notifyCodexStoreLoaded, publishDecisionAccountQuota } from "../../src/lib/decision-quota-sink";
 import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { fastPolicyForModel } from "../../src/providers/service-tier";
+import { providerRequestPacingStatus, resetProviderRequestPacingForTest, waitForProviderRequestSlot } from "../../src/providers/request-pacing";
 import { applyJevQuotaPacing, createPacingDispatchObserver, planJevQuotaPacing, recordJevPacingDispatch } from "../../src/server/responses/jev-quota-pacing-apply";
 import type { CodexAccountCredentialRecord, OcxParsedRequest } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
@@ -53,6 +54,8 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     process.env.CODEX_HOME = home;
     releaseSpendHome = acquireOwnedSpendHome();
     clearComboSelectionState(); clearComboTargetCooldowns();
+    // A Pool-only home can leave the previous login marked unusable. This home has a new login.
+    observeMainQuotaIdentity("fixture-unobserved");
     resetJevPacingHistoryForTests();
     sent = [];
     responseHeaders = undefined;
@@ -66,6 +69,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
   });
   afterEach(async () => {
     deactivateJevQuotaActivation();
+    clearMainAccountCredentialPresence();
     resetCodexModelEntitlementCacheForTests();
     clearAccountQuota(); clearCodexUpstreamHealth(); clearThreadAccountMap();
     clearPoolRotationState(); clearPoolRecoveryState(); resetCodexAccountEgressConfigForTests();
@@ -365,20 +369,80 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     expect(finish()).toBe(service_tier === "auto" ? 0 : 1);
   });
 
-  test("Auto Ultrafast rechecks the current Pool allowlist at dispatch", async () => {
-    const { config, id, credential, generation, finish } = storedPool();
+  async function grantUltra(config: OcxConfig, id: string, generation: number, credential: ReturnType<typeof storedPool>["credential"]) {
     await resolveCodexModelEntitlements(config, {
       credentials: [{ ...credential, accountId: id, credentialIdentity: `pool:${generation}:${credential.chatgptAccountId}` }],
       fetcher: (async () => Response.json({ models: [{ slug: MODEL, visibility: "list", supported_in_api: true,
         service_tiers: [{ id: "ultrafast" }] }] })) as unknown as typeof fetch,
     });
+  }
+
+  test.each(["allowed", "excluded", "revoked while queued"])("Auto checks the request's Ultrafast allowlist: %s", async policy => {
+    const { config, id, credential, generation, finish } = storedPool();
+    await grantUltra(config, id, generation, credential);
+    const codexAuthPolicy = { ...config, ultraFastAccountIds: policy === "excluded" ? [] : [id] };
+    const provider = config.providers.openai!;
+    const revoke = policy === "revoked while queued";
+    if (revoke) provider.requestPacing = { enabled: true, maxConcurrentRequests: 1 };
+    const held = revoke ? await waitForProviderRequestSlot("openai", provider, MODEL) : undefined;
+    const pending = handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: MODEL, input: "ping", stream: false, service_tier: "auto" }),
+    }), config, { model: "", provider: "" }, { codexAuthPolicy });
+    try {
+      if (held) {
+        const until = Date.now() + 3000;
+        while (!providerRequestPacingStatus("openai", provider).queued && Date.now() < until) {
+          await new Promise<void>(resolve => setImmediate(resolve));
+        }
+        expect(providerRequestPacingStatus("openai", provider).queued).toBe(1);
+        expect(sent).toHaveLength(0);
+        codexAuthPolicy.ultraFastAccountIds = [];
+        held.release();
+      }
+      const response = await pending;
+      expect(response.status, await response.text()).toBe(revoke ? 429 : 200);
+      expect(sent.map(body => body.service_tier)).toEqual(revoke ? [] : [policy === "excluded" ? "priority" : "ultrafast"]);
+      expect(finish()).toBe(revoke ? undefined : policy === "excluded" ? 1 : 2);
+    } finally {
+      held?.release();
+      await pending.catch(() => {});
+      resetProviderRequestPacingForTest();
+    }
+  });
+
+  test.each([
+    { status: 401, allowed: true }, { status: 401, allowed: false },
+    { status: 429, allowed: true }, { status: 429, allowed: false },
+  ])("Auto checks the replay credential after a $status (Ultrafast allowed $allowed)", async ({ status, allowed }) => {
+    process.env.CODEX_HOME = join(home, "without-native-main");
+    const { config, id, credential, generation, weekly } = storedPool();
+    const nextId = status === 401 ? id : "other";
+    const next = { ...credential, accessToken: "rotated", chatgptAccountId: status === 401 ? credential.chatgptAccountId : "other-account" };
+    let nextGeneration = generation + 1;
+    if (status === 429) {
+      config.accountPoolStrategy = "round-robin";
+      config.codexAccounts!.push({ id: nextId, email: "other@example.test", isMain: false });
+      nextGeneration = saveCodexAccountCredential(nextId, next);
+    }
+    const attempts: unknown[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input instanceof Request ? input.url : input).endsWith("/responses")) return Response.json({});
+      attempts.push([new Headers(init?.headers).get("chatgpt-account-id"), JSON.parse(String(init?.body)).service_tier]);
+      if (attempts.length > 1) return Response.json({ id: "resp_retry", object: "response", status: "completed", model: MODEL, output: [] });
+      // By the time the refusal arrives, the replay has a fresh grant and enough calm history.
+      if (status === 401) expect(saveCodexAccountCredentialIfGeneration(id, generation, next)).toBe(true);
+      await grantUltra(config, nextId, nextGeneration, next);
+      const now = Date.now();
+      for (const ago of [9, 5, 1, 0]) publishDecisionAccountQuota("codex", nextId, nextGeneration, weekly(now - ago * HOUR), false);
+      return Response.json({ error: { message: status === 401 ? "rejected bearer" : "You have hit your usage limit." } }, { status });
+    }) as typeof fetch;
     const response = await handleResponses(new Request("http://localhost/v1/responses", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: MODEL, input: "ping", stream: false, service_tier: "auto" }),
-    }), config, { model: "", provider: "" }, { codexAuthPolicy: { ...config, ultraFastAccountIds: [] } });
-    expect(response.status, await response.text()).toBe(429);
-    expect(sent).toHaveLength(0);
-    expect(finish()).toBeUndefined();
+    }), config, { model: "", provider: "" }, { codexAuthPolicy: { ...config, ultraFastAccountIds: allowed ? [nextId] : [] } });
+    expect(response.status, await response.text()).toBe(200);
+    expect(attempts).toEqual([[credential.chatgptAccountId, "priority"], [next.chatgptAccountId, allowed ? "ultrafast" : "priority"]]);
   });
 
   // Each case runs in its own home: [name, permission, history, global Fast toggle, caller tier, sent tier].

@@ -348,6 +348,8 @@ A new history needs three readings in the current period spanning at least 30 mi
 five-hour window or six hours for a weekly or monthly window. Stale or incomplete evidence,
 API-key routes and providers without comparable subscription windows use Standard under Auto.
 Ultrafast also needs an enabled tier and a current grant for the serving credential.
+If the request's policy excludes that account from Ultrafast, Auto uses Fast when allowed
+and sustainable, or Standard otherwise. It checks the policy again when retrying.
 Request details show the selected speed, the tier sent and the reason. When a forecast is available,
 they also show the current percentage and projected use at reset for each permitted speed. A projection
 above 100% means demand would exhaust the window before reset. The upstream tier echo is separate.

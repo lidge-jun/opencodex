@@ -83,6 +83,7 @@ export function sameJevPacingPeriod(a: number, b: number): boolean {
 function ownRoot(): void {
   const current = getConfigDir();
   if (root === current) return;
+  flushJevPacingHistory();
   registrations.clear();
   buckets.clear();
   dirty = false;
@@ -117,7 +118,7 @@ export function replaceJevPacingRoster(
     const registration = live.get(key);
     if (!registration && bucket.awaitingMainIdentity) continue;
     delete bucket.awaitingMainIdentity;
-    if (registration?.lineage !== bucket.lineage) { buckets.delete(key); dirty = true; }
+    if (registration?.lineage !== bucket.lineage) { buckets.delete(key); scheduleFlush(); }
   }
   for (const [key, registration] of live) registrations.set(key, registration);
 }
@@ -140,13 +141,13 @@ function bucketFor(key: string, create: boolean, now = 0): Bucket | undefined {
   return bucket;
 }
 
-/** The slowest tier sent while (from, to] accumulated, or undefined when that is not known. */
+/** Include the full carry before the interval, even a send exactly at the cutoff. */
 function intervalTier(bucket: Bucket, from: number, to: number): JevPacingTierRank | undefined {
   const start = from - JEV_PACING_HISTORY_LIMITS.sendCarryMs;
-  if (start < bucket.sendsLostBefore) return undefined;
+  if (start <= bucket.sendsLostBefore) return undefined;
   let slowest: JevPacingTierRank | undefined;
   for (const send of bucket.sends) {
-    if (send.at <= start || send.at > to) continue;
+    if (send.at < start || send.at > to) continue;
     if (send.tier === null) return undefined;
     if (slowest === undefined || send.tier < slowest) slowest = send.tier;
   }
@@ -192,12 +193,14 @@ export function recordJevPacingWindows(
   ownRoot();
   const key = keyOf(provider, id);
   if (registrations.get(key)?.generation !== generation) return;
-  const bucket = bucketFor(key, true, now);
-  if (!bucket) return;
-  let changed = false;
+  let updated: Bucket | undefined;
   for (const row of windows) {
     if (!isWindow(row.window) || row.family !== undefined || !finite(row.percent) || row.percent > 100
-      || !finite(row.observedAt) || row.observedAt > now || !finite(row.resetAt)) continue;
+      || !finite(row.observedAt) || row.observedAt > now || row.observedAt < now - JEV_PACING_HISTORY_LIMITS.ageMs
+      || !finite(row.resetAt)) continue;
+    // Allocating a bucket can evict another account. Only a usable sample may do that.
+    const bucket: Bucket | undefined = updated ?? bucketFor(key, true, now);
+    if (!bucket) return;
     const points = bucket.series[row.window] ??= [];
     const last = points.at(-1);
     if (last && row.observedAt <= last.at) continue;
@@ -215,14 +218,14 @@ export function recordJevPacingWindows(
     } else points.push(point(last?.at));
     while (points.length > JEV_PACING_HISTORY_LIMITS.pointsPerWindow
       || points.length && points[0]!.at < now - JEV_PACING_HISTORY_LIMITS.ageMs) points.shift();
-    changed = true;
+    updated = bucket;
   }
-  if (!changed) return;
+  if (!updated) return;
   // The first reading after a restart already anchors that window's next interval.
-  const anchors = Object.values(bucket.series).flatMap(points => points.at(-2)?.at ?? points.at(-1)?.at ?? []);
+  const anchors = Object.values(updated.series).flatMap(points => points.at(-2)?.at ?? points.at(-1)?.at ?? []);
   if (anchors.length) {
     const keepAfter = Math.min(...anchors) - JEV_PACING_HISTORY_LIMITS.sendCarryMs;
-    while (bucket.sends.length && bucket.sends[0]!.at <= keepAfter) bucket.sends.shift();
+    while (updated.sends.length && updated.sends[0]!.at < keepAfter) updated.sends.shift();
   }
   scheduleFlush();
 }
@@ -315,8 +318,10 @@ function serializeHistory(): string {
  */
 export function flushJevPacingHistory(): void {
   if (flushTimer) { clearTimeout(flushTimer); flushTimer = undefined; }
+  // During handoff getConfigDir() already points to the incoming root. Only the
+  // directory that owns these buckets may receive their final snapshot.
   const dir = root;
-  if (!dirty || dir === undefined || dir !== getConfigDir()) return;
+  if (!dirty || dir === undefined) return;
   dirty = false;
   const body = serializeHistory();
   persistWrite = withConfigDirHardeningSettled(dir, () => atomicWriteFile(join(dir, JEV_PACING_HISTORY_FILENAME), body))

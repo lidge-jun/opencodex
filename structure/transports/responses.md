@@ -270,7 +270,7 @@ stream, and every timeout, read failure, or cancellation cancels the reader and 
 cancellation terminates dispatch before rotation can persist another key.
 
 ### Routed service-tier capability
-When enabled, global Auto consumes an explicit `service_tier: auto` in `core-normalize.ts`. `jev-quota-pacing-apply.ts` settles it after each account selection and credential replay, keeping the Ultrafast dispatch check aligned with the chosen tier. Native compaction and native Chat or Messages children consume Auto at Standard.
+When enabled, global Auto consumes an explicit `service_tier: auto` in `core-normalize.ts`. After each account selection and credential replay, `jev-quota-pacing-apply.ts` applies the request's effective Ultrafast allowlist before choosing a tier. The dispatch guard rechecks the choice if permissions change while queued. Native compaction and native Chat or Messages children consume Auto at Standard.
 Ordinary and compact requests contribute the serialized tier to [Auto speed history](../providers/jev-decision.md#loaded-advisory-quota) only at physical dispatch, after local admission. A retry contributes to the account that sends it.
 OpenAI-compatible service-tier support is resolved only after the final provider/model wire is known. `supportsServiceTier` remains the provider fallback, while the exact `modelSupportsServiceTier` map can override it per upstream model, including an explicit `false`.
 The same eligibility check gates catalog `service_tiers` and the normalized request's `service_tier`.

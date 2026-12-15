@@ -1804,7 +1804,7 @@ export async function prepareResponsesRequest(
     );
     if (!finalAuth.ok) return finalAuth.response;
     admissionState.authCtx = finalAuth.authCtx;
-    applyJevQuotaPacing(parsed, route, finalAuth.authCtx, Date.now(), config, finalAuth.headers);
+    applyJevQuotaPacing(parsed, route, finalAuth.authCtx, Date.now(), config, finalAuth.headers, options.codexAuthPolicy);
     selectedForwardHeaders = withClaudeNativeSession(finalAuth.headers, route.provider, options.claudeNativeSessionId);
     callerAuthHeaders = withClaudeNativeSession(finalAuth.callerAuthHeaders, route.provider, options.claudeNativeSessionId);
     substituteMainCredential = finalAuth.substituteMainCredential;

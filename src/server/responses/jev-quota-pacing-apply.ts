@@ -154,6 +154,7 @@ export function applyJevQuotaPacing(
   now: number,
   config: Pick<OcxConfig, "autoSpeed" | "ultraFastAccountIds">,
   headers?: Headers,
+  authPolicy: Pick<OcxConfig, "ultraFastAccountIds"> = config,
 ): void {
   const plan = parsed.options.jevQuotaPacing;
   if (!plan && !config.autoSpeed?.enabled) return;
@@ -171,7 +172,7 @@ export function applyJevQuotaPacing(
   const permitted = plan.candidates.map(candidate => candidate.tier).filter(tier => {
     if (tier !== "ultrafast") return true;
     if (!account) return false;
-    if (config.ultraFastAccountIds && !config.ultraFastAccountIds.includes(account.id)) return false;
+    if (authPolicy.ultraFastAccountIds && !authPolicy.ultraFastAccountIds.includes(account.id)) return false;
     return !!route.modelId && !!headers && cachedUltraFastGrant(account.id, route.modelId, now, headers);
   });
   const choice = jevPacedTierForAccount(account, permitted, now, plan.ceilingPercent);

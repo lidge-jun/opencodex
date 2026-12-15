@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -191,6 +191,106 @@ describe("JEV quota pacing history", () => {
   });
   const reset = NOW + 3 * DAY;
   const weekly = (percent: number, observedAt: number, resetAt = reset) => [{ window: "weekly" as const, percent, observedAt, resetAt }];
+
+  test("a roster withdrawal persists on the next debounce even without another sample", async () => {
+    const account = { id: "a", lineage: "lineage-a", generation: 1 };
+    replaceJevPacingRoster("codex", [account]);
+    recordJevPacingWindows("codex", "a", 1, weekly(10, NOW), NOW);
+    flushJevPacingHistory();
+    const firstWrite = settleJevPacingHistoryPersistenceForTests();
+    await firstWrite;
+    const accounts = () => Object.keys(JSON.parse(readFileSync(join(home, JEV_PACING_HISTORY_FILENAME), "utf8")).accounts);
+    expect(accounts()).toHaveLength(1);
+    jest.useFakeTimers();
+    try {
+      replaceJevPacingRoster("codex", [{ ...account, generation: 2 }]);
+      jest.advanceTimersByTime(JEV_PACING_HISTORY_LIMITS.flushDelayMs);
+      expect(settleJevPacingHistoryPersistenceForTests()).toBe(firstWrite);
+      replaceJevPacingRoster("codex", []);
+      jest.advanceTimersByTime(JEV_PACING_HISTORY_LIMITS.flushDelayMs);
+    } finally { jest.useRealTimers(); }
+    await settleJevPacingHistoryPersistenceForTests();
+    expect(accounts()).toEqual([]);
+  });
+
+  test("switching config roots flushes pending history only to its original directory", async () => {
+    const other = mkdtempSync(join(home, "other-"));
+    const config = { autoSpeed: { enabled: true } } as OcxConfig;
+    const activate = (dir: string) => {
+      process.env.OPENCODEX_HOME = dir;
+      reconcileJevQuotaActivation(config);
+      notifyMainRosterChanged(() => ({ generation: 1, usable: true, lineage: "main-lineage" }));
+    };
+    const now = Date.now();
+    activate(home);
+    publishDecisionAccountQuota("codex-main", "__main__", 1, weekly(17, now, now + DAY), false);
+    activate(other);
+    await settleJevPacingHistoryPersistenceForTests();
+    expect(existsSync(join(other, JEV_PACING_HISTORY_FILENAME))).toBe(false);
+    expect(readJevPacingSeries("codex-main", "__main__")).toBeUndefined();
+    expect(existsSync(join(home, JEV_PACING_HISTORY_FILENAME))).toBe(true);
+    publishDecisionAccountQuota("codex-main", "__main__", 1, weekly(83, now, now + DAY), false);
+    activate(home);
+    await settleJevPacingHistoryPersistenceForTests();
+    expect(readJevPacingSeries("codex-main", "__main__")?.weekly?.at(-1)?.percent).toBe(17);
+    activate(other);
+    expect(readJevPacingSeries("codex-main", "__main__")?.weekly?.at(-1)?.percent).toBe(83);
+  });
+
+  test("a publication without a recordable window cannot evict a full roster's oldest account", () => {
+    const rows = Array.from({ length: JEV_PACING_HISTORY_LIMITS.accounts + 1 }, (_, i) =>
+      ({ id: String(i), lineage: `account-${i}`, generation: 1 }));
+    replaceJevPacingRoster("codex", rows);
+    for (const [i, row] of rows.slice(0, -1).entries()) {
+      recordJevPacingWindows("codex", row.id, 1, weekly(10, NOW - HOUR + i), NOW);
+    }
+    const next = rows.at(-1)!.id;
+    recordJevPacingWindows("codex", next, 1, [reading("weekly", 15, undefined)], NOW);
+    expect(readJevPacingSeries("codex", "0")?.weekly).toHaveLength(1);
+    expect(readJevPacingSeries("codex", next)).toBeUndefined();
+    recordJevPacingWindows("codex", next, 1, weekly(15, NOW), NOW);
+    expect(readJevPacingSeries("codex", "0")).toBeUndefined();
+    expect(readJevPacingSeries("codex", next)?.weekly).toHaveLength(1);
+  });
+
+  test("a conflicting snapshot at the same millisecond cannot reuse a flat history", () => {
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
+    for (const ago of [8, 4, 0, 0]) recordJevPacingWindows("codex", "a", 1, weekly(10, NOW - ago * HOUR), NOW);
+    const series = readJevPacingSeries("codex", "a");
+    const decide = (percent: number) => chooseJevPacedTier({ windows: weekly(percent, NOW), series, permitted: ["fast"], now: NOW });
+    expect(series?.weekly).toHaveLength(3);
+    expect(decide(10).tier).toBe("fast");
+    for (const percent of [20, 5]) {
+      recordJevPacingWindows("codex", "a", 1, weekly(percent, NOW), NOW);
+      expect(decide(percent)).toMatchObject({ tier: "standard", reason: "insufficient_history" });
+      expect(series?.weekly).toHaveLength(3);
+    }
+  });
+
+  test.each([
+    { earlier: 0, overflow: false, tier: 0 },
+    { earlier: 1, overflow: false, tier: 1 },
+    { earlier: 0, overflow: true, tier: undefined },
+    { earlier: 1, overflow: true, tier: 1 },
+  ])("the 15-minute carry includes its boundary after pruning ($earlier ms earlier, overflow $overflow)", ({ earlier, overflow, tier }) => {
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
+    const from = NOW - 4 * HOUR, end = NOW + DAY;
+    const record = (at: number, percent: number) => recordJevPacingWindows("codex", "a", 1, weekly(percent, at, end), at);
+    record(NOW - 8 * HOUR, 10);
+    noteJevPacingSend("codex", "a", 0, from - 15 * MIN - earlier);
+    record(from, 10);
+    for (let i = 0; i < (overflow ? JEV_PACING_HISTORY_LIMITS.sends : 1); i++) {
+      noteJevPacingSend("codex", "a", 1, from + 30_000);
+    }
+    record(from + MIN, 15);
+    record(from + 2 * MIN, 20); // Replace the thinned tail after pruning its send list.
+    record(NOW, 20);
+    const series = readJevPacingSeries("codex", "a");
+    expect(series?.weekly?.at(-2)?.tier).toBe(tier);
+    const choice = chooseJevPacedTier({ windows: weekly(20, NOW, end), series, permitted: ["fast"], now: NOW });
+    expect(choice.forecasts[0]?.projected.fast).toBeCloseTo(earlier ? 50 : 110, 5);
+    expect(choice.tier).toBe(earlier ? "fast" : "standard");
+  });
 
   test("accounts are isolated, and a sample needs a registered account at the listed generation", () => {
     replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }, { id: "b", lineage: "lineage-b", generation: 7 }]);
