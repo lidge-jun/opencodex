@@ -49,17 +49,33 @@ export function mintCursorToolCallId(): string {
   return `call_${randomBytes(16).toString("hex")}`;
 }
 
-function canonicalJson(value: unknown): string {
+const TOOL_CATALOG_KEY_MAX_DEPTH = 64;
+const TOOL_CATALOG_KEY_MAX_NODES = 100_000;
+
+function canonicalJsonBounded(value: unknown, depth: number, budget: { nodes: number }): string {
+  if (depth > TOOL_CATALOG_KEY_MAX_DEPTH) {
+    throw new CursorToolCatalogError("The client tool catalog schema exceeds maximum nesting depth.");
+  }
+  if (++budget.nodes > TOOL_CATALOG_KEY_MAX_NODES) {
+    throw new CursorToolCatalogError("The client tool catalog schema exceeds maximum node count.");
+  }
   if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (Array.isArray(value)) return `[${value.map(v => canonicalJsonBounded(v, depth + 1, budget)).join(",")}]`;
   const entries = Object.entries(value as Record<string, unknown>)
     .filter(([, v]) => v !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJsonBounded(v, depth + 1, budget)}`).join(",")}}`;
 }
 
-/** Deterministic SHA-256 digest of the canonical tool catalog + toolChoice for session cache validation. */
+/**
+ * Deterministic SHA-256 digest of the canonical tool catalog + toolChoice for session cache validation.
+ * Short-circuits when `toolChoice === "none"` (no tools exposed) and bounds recursion depth/nodes.
+ */
 export function canonicalToolsKey(parsed: OcxParsedRequest): string {
+  const choice = parsed.options.toolChoice ?? null;
+  if (choice === "none") {
+    return createHash("sha256").update('{"toolChoice":"none","tools":[]}').digest("hex");
+  }
   const tools = (parsed.context.tools ?? []).map(tool => ({
     name: tool.name,
     namespace: tool.namespace ?? null,
@@ -68,7 +84,7 @@ export function canonicalToolsKey(parsed: OcxParsedRequest): string {
     parameters: tool.parameters ?? {},
   }));
   return createHash("sha256")
-    .update(canonicalJson({ tools, toolChoice: parsed.options.toolChoice ?? null }))
+    .update(canonicalJsonBounded({ tools, toolChoice: choice }, 0, { nodes: 0 }))
     .digest("hex");
 }
 
@@ -128,7 +144,11 @@ export interface StagedCursorTools {
   capture(raw: unknown, sibling?: boolean): { id: string; callId: string; wireName: string; args: Record<string, unknown>; events: AdapterEvent[] } | undefined;
 }
 
-export async function stageCursorClientTools(parsed: OcxParsedRequest, tmpDir: string): Promise<StagedCursorTools> {
+export async function stageCursorClientTools(
+  parsed: OcxParsedRequest,
+  tmpDir: string,
+  options: { writeCatalog?: boolean } = {},
+): Promise<StagedCursorTools> {
   const { request, declared } = boundedCatalog(parsed);
   const bridge = buildCodeBuddyToolBridge(request);
 
@@ -144,7 +164,7 @@ export async function stageCursorClientTools(parsed: OcxParsedRequest, tmpDir: s
   }
 
   const servers: StagedCursorTools["servers"] = [];
-  if (byAlias.size > 0) {
+  if (byAlias.size > 0 && options.writeCatalog !== false) {
     const catalog = join(tmpDir, "client-tools.json");
     const text = JSON.stringify(bridge.tools);
     parseToolCatalog(text);
@@ -193,7 +213,9 @@ export async function stageCursorClientTools(parsed: OcxParsedRequest, tmpDir: s
     if (!entry || !callArgs || typeof callArgs !== "object" || Array.isArray(callArgs)) return undefined;
     const args = { ...(callArgs as Record<string, unknown>) };
     const props = entry.schema.properties;
-    if (!(props && typeof props === "object" && Object.hasOwn(props, "toolSummary"))) {
+    const restrictsExtraProps = entry.schema.additionalProperties === false
+      && !(entry.schema.patternProperties && typeof entry.schema.patternProperties === "object");
+    if (restrictsExtraProps && !(props && typeof props === "object" && Object.hasOwn(props, "toolSummary"))) {
       delete args.toolSummary;
     }
     jsonUtf8Bytes(args, TRANSLATOR_MAX_CALL_ARGUMENT_BYTES, TOOL_ARGUMENT_SHAPE);

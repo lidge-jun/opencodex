@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   acpTerminal,
   buildCursorAcpPromptBlocks,
+  classifyFrame,
   initializeFrame,
   mapCursorAcpUsage,
   mapCursorAcpUsageUpdate,
@@ -25,12 +26,20 @@ import {
   resolveCursorBinary,
   sharesGrokBuildBinary,
 } from "../../src/adapters/cursor-acp/binary";
-import { mintCursorToolCallId } from "../../src/adapters/cursor-acp/client-tools";
+import {
+  CursorToolCatalogError,
+  canonicalToolsKey,
+  mintCursorToolCallId,
+  stageCursorClientTools,
+} from "../../src/adapters/cursor-acp/client-tools";
 import {
   CursorConfigDirError,
+  CursorCredentialReferenceError,
   cursorAcpProbeEnv,
   prepareCursorConfigDir,
+  resolveCursorConfiguredApiKey,
 } from "../../src/adapters/cursor-acp/env";
+import { setProviderKeychainEntryFactoryForTests } from "../../src/providers/api-key-resolve";
 import {
   CursorTodoTracker,
   buildCursorAskQuestionAnswer,
@@ -111,6 +120,25 @@ describe("cursor-acp binary & Grok Build refusal", () => {
         message: GROK_REFUSAL_MESSAGE,
         version: "2026.12.01",
       });
+
+      // Adding or removing a byte-identical `grok` binary must override any cached version verdict immediately.
+      clearCursorVersionCacheForTests();
+      let unifiedPresent = false;
+      expect(await probeCursorVersion(cursorBin, async () => "cursor-agent 2026.12.01", () => unifiedPresent)).toEqual({
+        ok: true,
+        version: "2026.12.01",
+      });
+      unifiedPresent = true;
+      expect(await probeCursorVersion(cursorBin, async () => "cursor-agent 2026.12.01", () => unifiedPresent)).toEqual({
+        ok: false,
+        reason: "grok_unified",
+        message: UNIFIED_GROK_REFUSAL_MESSAGE,
+      });
+      unifiedPresent = false;
+      expect(await probeCursorVersion(cursorBin, async () => "cursor-agent 2026.12.01", () => unifiedPresent)).toEqual({
+        ok: true,
+        version: "2026.12.01",
+      });
     } finally {
       clearCursorVersionCacheForTests();
       rmSync(dir, { recursive: true, force: true });
@@ -160,6 +188,21 @@ describe("cursor-acp env hygiene & private CURSOR_CONFIG_DIR", () => {
     );
     expect(explicitEnv.CURSOR_API_KEY).toBe("explicit-provider-key");
     expect(explicitEnv.CURSOR_AUTH_TOKEN).toBeUndefined();
+
+    // Resolves keychain:<id> references and refuses unresolved references instead of passing literals.
+    const secrets = new Map<string, string>([["cursor-acp", "cur-keychain-secret"]]);
+    setProviderKeychainEntryFactoryForTests((_service, account) => ({
+      getPassword: () => secrets.get(account) ?? null,
+      setPassword: v => { secrets.set(account, v); },
+      deletePassword: () => secrets.delete(account),
+    }));
+    try {
+      expect(resolveCursorConfiguredApiKey("keychain:cursor-acp")).toBe("cur-keychain-secret");
+      expect(() => resolveCursorConfiguredApiKey("keychain:cursor-acp-missing")).toThrow(CursorCredentialReferenceError);
+      expect(resolveCursorConfiguredApiKey(undefined)).toBeUndefined();
+    } finally {
+      setProviderKeychainEntryFactoryForTests(null);
+    }
   });
 
   test("creates private 0700 CURSOR_CONFIG_DIR and refuses symlinked config dir", async () => {
@@ -358,7 +401,7 @@ describe("cursor-acp protocol framing, modes, extensions, mcp_identity, usage, a
     expect(callId.length).toBe(37);
   });
 
-  test("canonicalHistoryPrefixHash distinguishes toolCall IDs and toolResult isError", () => {
+  test("canonicalHistoryPrefixHash distinguishes toolCall IDs, toolResult isError, and significant whitespace", () => {
     const base: OcxMessage[] = [
       { role: "user", content: "run check", timestamp: 0 },
       { role: "assistant", content: [{ type: "toolCall", id: "call_11111111111111111111111111111111", name: "run", arguments: { cmd: "ls" } }], timestamp: 0 },
@@ -374,8 +417,40 @@ describe("cursor-acp protocol framing, modes, extensions, mcp_identity, usage, a
       base[1]!,
       { role: "toolResult", toolCallId: "call_11111111111111111111111111111111", content: "ok", isError: true, timestamp: 0 },
     ];
+    const diffWhitespace: OcxMessage[] = [
+      { role: "user", content: "  run check  ", timestamp: 0 },
+      base[1]!,
+      base[2]!,
+    ];
+    const diffToolResultWhitespace: OcxMessage[] = [
+      base[0]!,
+      base[1]!,
+      { role: "toolResult", toolCallId: "call_11111111111111111111111111111111", content: "ok\n", isError: false, timestamp: 0 },
+    ];
     expect(canonicalHistoryPrefixHash(base)).not.toBe(canonicalHistoryPrefixHash(diffId));
     expect(canonicalHistoryPrefixHash(base)).not.toBe(canonicalHistoryPrefixHash(diffError));
+    expect(canonicalHistoryPrefixHash(base)).not.toBe(canonicalHistoryPrefixHash(diffWhitespace));
+    expect(canonicalHistoryPrefixHash(base)).not.toBe(canonicalHistoryPrefixHash(diffToolResultWhitespace));
+
+    // classifyFrame rejects malformed string error or dual result+error, preserves valid result: {}
+    expect(classifyFrame({ jsonrpc: "2.0", id: 1, error: "bad-string-error" })).toEqual({ kind: "invalid" });
+    expect(classifyFrame({ jsonrpc: "2.0", id: 1, result: {}, error: { code: -1 } })).toEqual({ kind: "invalid" });
+    expect(classifyFrame({ jsonrpc: "2.0", id: 1, result: {} })).toEqual({ kind: "response", id: 1, result: {} });
+
+    // canonicalToolsKey short-circuits toolChoice: "none" and bounds schema depth
+    let deep: Record<string, unknown> = { type: "string" };
+    for (let i = 0; i < 80; i++) deep = { type: "object", properties: { nested: deep } };
+    const deepParsed = {
+      modelId: "cursor-acp/auto",
+      stream: true,
+      options: { toolChoice: "none" as const },
+      context: {
+        tools: [{ name: "deep", description: "deep", parameters: deep }],
+        messages: [{ role: "user" as const, content: "hi", timestamp: 0 }],
+      },
+    };
+    expect(canonicalToolsKey(deepParsed)).toMatch(/^[0-9a-f]{64}$/);
+    expect(() => canonicalToolsKey({ ...deepParsed, options: {} })).toThrow(CursorToolCatalogError);
 
     // Config options proof + stop reasons
     const state = parseConfigOptions([
@@ -414,8 +489,55 @@ describe("cursor-acp protocol framing, modes, extensions, mcp_identity, usage, a
       360,
     );
     expect(blocks.some(b => b.type === "image" && b.data === pngBase64)).toBe(true);
-    for (const block of blocks) {
-      if (block.type === "text") expect(block.text).not.toContain("\uFFFD");
+    const textBlocks = blocks.filter((b): b is { type: "text"; text: string } => b.type === "text");
+    const totalTextBytes = textBlocks.reduce((sum, b) => sum + Buffer.byteLength(b.text, "utf8"), 0);
+    expect(totalTextBytes).toBeLessThanOrEqual(360);
+    expect(textBlocks.map(b => b.text).join("")).toContain("[...truncated...]");
+    for (const block of textBlocks) {
+      expect(block.text).not.toContain("\uFFFD");
+    }
+  });
+
+  test("stageCursorClientTools strips toolSummary only when additionalProperties is false and skips catalog writes when writeCatalog is false", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cursor-acp-tools-"));
+    try {
+      const staged = await stageCursorClientTools(
+        {
+          modelId: "cursor-acp/auto",
+          stream: true,
+          options: {},
+          context: {
+            tools: [
+              {
+                name: "strict_tool",
+                description: "Strict schema",
+                parameters: { type: "object", properties: { path: { type: "string" } }, additionalProperties: false },
+              },
+              {
+                name: "open_tool",
+                description: "Open schema",
+                parameters: { type: "object", properties: { path: { type: "string" } }, additionalProperties: { type: "string" } },
+              },
+            ],
+            messages: [{ role: "user", content: "hi", timestamp: 0 }],
+          },
+        },
+        dir,
+        { writeCatalog: false },
+      );
+      expect(staged.servers).toEqual([]);
+      const strictCap = staged.capture({
+        toolCallId: "tc-strict",
+        rawInput: { providerIdentifier: "opencodex", toolName: "strict_tool", args: { path: "a.ts", toolSummary: "Read a" } },
+      });
+      expect(strictCap?.args).toEqual({ path: "a.ts" });
+      const openCap = staged.capture({
+        toolCallId: "tc-open",
+        rawInput: { providerIdentifier: "opencodex", toolName: "open_tool", args: { path: "a.ts", toolSummary: "Read a" } },
+      });
+      expect(openCap?.args).toEqual({ path: "a.ts", toolSummary: "Read a" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

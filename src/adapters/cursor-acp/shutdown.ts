@@ -56,7 +56,14 @@ export function killTrackedCursorProcesses(): void {
 
 type TrackedChild = { pid?: number; once(event: "exit", listener: () => void): unknown };
 
-/** Track a spawned child's tree until its leader exits; returns the release callback for confirmed reaps. */
+/**
+ * Track a spawned child's tree until its leader exits; returns the release callback for confirmed reaps.
+ *
+ * Note: An entry is intentionally released when the leader exits (matching `agy-acp/shutdown.ts`)
+ * because synchronously signalling `-pid` at host exit after the leader has already been reaped
+ * could hit a recycled PGID. Normal asynchronous cleanup (`reapCursorProcessTree`) still reaps
+ * remaining group descendants safely.
+ */
 export function trackCursorChild(
   child: TrackedChild,
   registryOverride?: CursorProcessRegistry,

@@ -15,6 +15,7 @@ import { chmod, mkdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { OcxProviderConfig } from "../../types";
 import { InvalidProviderEgressError, resolveProviderEgress } from "../../lib/provider-egress";
+import { resolveProviderApiKey } from "../../providers/api-key-resolve";
 import { hardenSecretDirAsync, windowsSecretAclApplies } from "../../lib/windows-secret-acl";
 import { baseScopedEnv } from "../coding-agent/turn";
 import type { CursorTurnWorkspace } from "./process";
@@ -72,6 +73,25 @@ const SYSTEM_CA_FILES = [
 const LOOPBACK_NO_PROXY = ["127.0.0.1", "localhost", "::1"] as const;
 
 export class CursorConfigDirError extends Error {}
+export class CursorCredentialReferenceError extends Error {}
+
+/**
+ * Resolve a configured provider `apiKey` (literal, `$ENV` / `${ENV}` reference, or `keychain:<id>`).
+ * Returns `undefined` when no key is configured (CLI-owned sign-in). Throws
+ * {@link CursorCredentialReferenceError} if an explicit reference cannot be resolved so a raw
+ * reference string is never passed to `cursor-agent` as `CURSOR_API_KEY`.
+ */
+export function resolveCursorConfiguredApiKey(rawKey: string | undefined): string | undefined {
+  const trimmed = rawKey?.trim();
+  if (!trimmed) return undefined;
+  const resolved = resolveProviderApiKey(trimmed)?.trim();
+  if (!resolved) {
+    throw new CursorCredentialReferenceError(
+      "Configured Cursor ACP API key reference could not be resolved. Check your OS keychain or environment variable.",
+    );
+  }
+  return resolved;
+}
 
 function isAllowedCursorCredential(key: string): boolean {
   return key === "CURSOR_API_KEY" || key === "CURSOR_AUTH_TOKEN";
@@ -220,10 +240,11 @@ export function cursorAcpNetworkEnv(
   caProbe: CaProbe = defaultCaProbe,
 ): Record<string, string> {
   const hostEnv = options.hostEnv ?? process.env;
+  const resolvedApiKey = resolveCursorConfiguredApiKey(options.apiKey ?? provider?.apiKey);
   const env = cursorAcpProbeEnv(workspace, {
     ...options,
     hostEnv,
-    apiKey: options.apiKey ?? provider?.apiKey,
+    apiKey: resolvedApiKey,
   });
 
   for (const key of CA_CERT_KEYS) {

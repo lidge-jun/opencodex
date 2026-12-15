@@ -51,9 +51,10 @@ over the Agent Client Protocol (ACP v1) as the separate `cursor-acp` provider pr
   `toolResult` `toolCallId`/`isError`), requested model, system prompt hash, canonical tool catalog
   hash, executable identity, and profile key. Any compaction, edit, or drift retires the stale
   session and starts a fresh `session/new`.
-- `process.ts` and `shutdown.ts` isolate each turn in a private `0o700` workspace outside the
-  OpenCodex home, reap detached POSIX process groups (`-pid`) and Windows process trees
-  (`taskkill /PID <pid> /T /F`), and register async teardown plus synchronous fallback in
-  `src/lib/optional-shutdown-hooks.ts`.
+- `process.ts` and `shutdown.ts` isolate each session in a private `0o700` workspace outside the
+  OpenCodex home (reused across resumed turns of that session, with per-turn tool-catalog
+  subdirectories only when a fresh process stages client tools), reap detached POSIX process groups
+  (`-pid`) and Windows process trees (`taskkill /PID <pid> /T /F`), and register async teardown plus
+  synchronous fallback in `src/lib/optional-shutdown-hooks.ts`.
 
 Tests: `tests/adapters/cursor-acp-protocol.test.ts`, `tests/adapters/cursor-acp-adapter.test.ts`.

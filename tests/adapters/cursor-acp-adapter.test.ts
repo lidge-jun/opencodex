@@ -36,7 +36,18 @@ interface FakeCursorRecord {
 }
 
 interface FakeCursorOptions {
-  scenario?: "normal" | "grok-init" | "grok-version" | "auth-401" | "extensions" | "mcp-tool" | "mcp-permission" | "subagent" | "midturn-switch";
+  scenario?:
+    | "normal"
+    | "grok-init"
+    | "grok-version"
+    | "auth-401"
+    | "extensions"
+    | "mcp-tool"
+    | "mcp-tool-failed-sibling"
+    | "mcp-permission"
+    | "subagent"
+    | "midturn-switch"
+    | "no-model-selector";
   supportsResume?: boolean;
   loadSession?: boolean;
   currentMode?: string;
@@ -193,20 +204,24 @@ function createFakeCursorHarness(opts: FakeCursorOptions = {}) {
                   { id: "plan", name: "Plan" },
                 ],
               },
-              configOptions: [
-                {
-                  id: "model",
-                  name: "Model",
-                  category: "model",
-                  type: "select",
-                  currentValue: "claude-4.5-sonnet",
-                  options: [
-                    { value: "auto", name: "Auto" },
-                    { value: "claude-4.5-sonnet", name: "Claude 4.5 Sonnet" },
-                    { value: "gpt-5", name: "GPT 5" },
+              ...(opts.scenario === "no-model-selector"
+                ? { configOptions: [] }
+                : {
+                  configOptions: [
+                    {
+                      id: "model",
+                      name: "Model",
+                      category: "model",
+                      type: "select",
+                      currentValue: "claude-4.5-sonnet",
+                      options: [
+                        { value: "auto", name: "Auto" },
+                        { value: "claude-4.5-sonnet", name: "Claude 4.5 Sonnet" },
+                        { value: "gpt-5", name: "GPT 5" },
+                      ],
+                    },
                   ],
-                },
-              ],
+                }),
             },
           });
           continue;
@@ -221,6 +236,27 @@ function createFakeCursorHarness(opts: FakeCursorOptions = {}) {
           if (pendingPromptId !== undefined) {
             const replyId = pendingPromptId;
             pendingPromptId = undefined;
+            if (opts.scenario === "mcp-tool-failed-sibling") {
+              sendFrame({
+                jsonrpc: "2.0",
+                method: "session/update",
+                params: {
+                  sessionId: `cur-sess-${spawnIndex}`,
+                  update: {
+                    sessionUpdate: "tool_call",
+                    toolCallId: "cursor-mcp-failed-sib",
+                    kind: "other",
+                    title: "opencodex: read_file",
+                    status: "failed",
+                    rawInput: {
+                      providerIdentifier: "opencodex",
+                      toolName: "read_file",
+                      args: { path: "should-not-emit.ts" },
+                    },
+                  },
+                },
+              });
+            }
             sendFrame({
               jsonrpc: "2.0",
               id: replyId,
@@ -259,7 +295,7 @@ function createFakeCursorHarness(opts: FakeCursorOptions = {}) {
             continue;
           }
 
-          if (opts.scenario === "mcp-tool" && promptCount === 1) {
+          if ((opts.scenario === "mcp-tool" || opts.scenario === "mcp-tool-failed-sibling") && promptCount === 1) {
             pendingPromptId = id;
             sendFrame({
               jsonrpc: "2.0",
@@ -405,6 +441,7 @@ function createFakeCursorHarness(opts: FakeCursorOptions = {}) {
     spawn,
     reap,
     resolveBinary: () => fakeBin,
+    hostEnv: {},
     clientVersion: "2.100.0",
   };
 
@@ -462,6 +499,7 @@ describe("cursor-acp adapter end-to-end", () => {
           cachedInputTokens: 350,
           cacheReadInputTokens: 350,
           cacheCreationInputTokens: 20,
+          contextTotalTokens: 500,
         },
       });
     } finally {
@@ -769,6 +807,29 @@ describe("cursor-acp adapter end-to-end", () => {
     } finally {
       authHarness.cleanup();
     }
+
+    clearCursorVersionCacheForTests();
+    const grokHarness = createFakeCursorHarness({ scenario: "grok-version" });
+    try {
+      const grokRes = await discoverCursorAcpModels(PROVIDER, grokHarness.deps);
+      expect(grokRes).toEqual({ ok: false, reason: "provider", error: GROK_REFUSAL_MESSAGE });
+      expect(grokHarness.record.spawnArgs).toEqual([["--version"]]);
+    } finally {
+      grokHarness.cleanup();
+    }
+
+    clearCursorVersionCacheForTests();
+    const wsFailHarness = createFakeCursorHarness({ scenario: "normal" });
+    try {
+      const wsFail = await discoverCursorAcpModels(PROVIDER, {
+        ...wsFailHarness.deps,
+        createWorkspace: async () => { throw new Error("ENOENT tmpdir"); },
+      });
+      expect(wsFail.ok).toBe(false);
+      if (!wsFail.ok) expect(wsFail.reason).toBe("provider");
+    } finally {
+      wsFailHarness.cleanup();
+    }
   });
 
   test("reaps POSIX PGID and Windows process tree and tracks synchronous shutdown fallback", async () => {
@@ -809,6 +870,25 @@ describe("cursor-acp adapter end-to-end", () => {
     expect(killedPids).toEqual([77777]);
     release();
     expect(reg.size()).toBe(0);
+
+    // Windows tree cleanup must not resolve until BOTH killWindowsTree succeeds AND child emits close.
+    const winEmitter = new EventEmitter();
+    const winChild = Object.assign(winEmitter, {
+      stdin: null, stdout: null, stderr: null, pid: 88888, exitCode: null, signalCode: null,
+      kill: () => true,
+    }) as unknown as CursorAcpChild;
+    let winResolved = false;
+    const winPromise = reapCursorProcessTree(winChild, {
+      graceMs: 10,
+      reapTimeoutMs: 500,
+      platform: "win32",
+      killWindowsTree: (_pid, done) => done(true),
+    }).then(() => { winResolved = true; });
+    await new Promise(resolve => setTimeout(resolve, 15));
+    expect(winResolved).toBe(false);
+    winEmitter.emit("close", 0, null);
+    await winPromise;
+    expect(winResolved).toBe(true);
   });
 
   test("registers cursor-acp preset while leaving legacy cursor preset intact", () => {
@@ -876,9 +956,10 @@ describe("cursor-acp adapter end-to-end", () => {
         () => {},
       );
       expect(h.record.spawnCount).toBe(2);
+      expect(h.liveChildren[1]!.killed).toBe(false);
       expect(h.record.framesBySpawn[1]!.filter(f => f.method === "session/set_config_option")).toHaveLength(1);
 
-      // Turn 3 with rotated provider.apiKey: retires stale child and spawns fresh ACP child with new key!
+      // Turn 3 with rotated provider.apiKey: retires & kills stale child and spawns fresh ACP child with new key!
       const adapterB = createCursorAcpAdapter({ ...PROVIDER, apiKey: "key-b" }, h.deps);
       await adapterB.runTurn!(
         makeParsed({
@@ -899,9 +980,121 @@ describe("cursor-acp adapter end-to-end", () => {
         () => {},
       );
       expect(h.record.spawnCount).toBe(3);
+      expect(h.liveChildren[1]!.killed).toBe(true);
       expect(h.record.spawnEnvs[2]!.CURSOR_API_KEY).toBe("key-b");
     } finally {
       h.cleanup();
+    }
+  });
+
+  test("review regressions: whitespace prefix edit resets session, toolChoice none disables MCP, failed cancel-wait sibling dropped, cold workspace failure handled, explicit model requires selector", async () => {
+    // 1. Whitespace-only edit to prior user message retires cached session and starts session/new (Codex P2)
+    const hWs = createFakeCursorHarness({ scenario: "normal" });
+    const owner = { key: "owner-ws-edit", signal: new AbortController().signal };
+    try {
+      const adapter = createCursorAcpAdapter(PROVIDER, hWs.deps);
+      await adapter.runTurn!(
+        makeParsed({ _acpResumeOwner: owner, context: { systemPrompt: ["sys"], messages: [{ role: "user", content: "  indent", timestamp: 0 }] } }),
+        {},
+        () => {},
+      );
+      await adapter.runTurn!(
+        makeParsed({
+          _acpResumeOwner: owner,
+          context: {
+            systemPrompt: ["sys"],
+            messages: [
+              { role: "user", content: "indent", timestamp: 0 },
+              { role: "assistant", content: [{ type: "text", text: "reply #1" }], timestamp: 0 },
+              { role: "user", content: "next", timestamp: 0 },
+            ],
+          },
+        }),
+        {},
+        () => {},
+      );
+      expect(hWs.record.spawnCount).toBe(3);
+      expect(hWs.record.framesBySpawn[2]!.some(f => f.method === "session/new")).toBe(true);
+    } finally {
+      hWs.cleanup();
+    }
+
+    // 2. toolChoice: "none" advertises no MCP servers and emits no tool calls
+    clearCursorVersionCacheForTests();
+    const hNone = createFakeCursorHarness({ scenario: "normal" });
+    try {
+      const adapter = createCursorAcpAdapter(PROVIDER, hNone.deps);
+      const events: AdapterEvent[] = [];
+      await adapter.runTurn!(
+        makeParsed({
+          options: { toolChoice: "none" },
+          context: {
+            tools: [{ name: "read_file", description: "Read", parameters: { type: "object" } }],
+            messages: [{ role: "user", content: "no tools", timestamp: 0 }],
+          },
+        }),
+        {},
+        e => events.push(e),
+      );
+      const sessionNew = hNone.record.framesBySpawn[1]!.find(f => f.method === "session/new") as { params: { mcpServers: unknown[] } };
+      expect(sessionNew.params.mcpServers).toEqual([]);
+      expect(events.some(e => e.type === "tool_call_start")).toBe(false);
+    } finally {
+      hNone.cleanup();
+    }
+
+    // 3. Failed sibling arriving during cancel-wait is ignored
+    clearCursorVersionCacheForTests();
+    const hSib = createFakeCursorHarness({ scenario: "mcp-tool-failed-sibling" });
+    try {
+      const adapter = createCursorAcpAdapter(PROVIDER, hSib.deps);
+      const events: AdapterEvent[] = [];
+      await adapter.runTurn!(
+        makeParsed({
+          _acpResumeOwner: { key: "owner-sib", signal: new AbortController().signal },
+          context: {
+            tools: [{ name: "read_file", description: "Read", parameters: { type: "object", properties: { path: { type: "string" } } } }],
+            messages: [{ role: "user", content: "read", timestamp: 0 }],
+          },
+        }),
+        {},
+        e => events.push(e),
+      );
+      const starts = events.filter(e => e.type === "tool_call_start");
+      expect(starts).toHaveLength(1);
+    } finally {
+      hSib.cleanup();
+    }
+
+    // 4. Cold workspace failure during runVersion emits cursor_acp_unavailable instead of rejecting
+    clearCursorVersionCacheForTests();
+    const hCold = createFakeCursorHarness({ scenario: "normal" });
+    try {
+      const adapter = createCursorAcpAdapter(PROVIDER, {
+        ...hCold.deps,
+        createWorkspace: async () => { throw new Error("ENOENT tmp"); },
+      });
+      const events: AdapterEvent[] = [];
+      await adapter.runTurn!(makeParsed(), {}, e => events.push(e));
+      expect(events[0]).toMatchObject({ type: "error", status: 503, code: "cursor_acp_unavailable" });
+    } finally {
+      hCold.cleanup();
+    }
+
+    // 5. Explicit model fails closed when session/new omits model selector, while auto succeeds
+    clearCursorVersionCacheForTests();
+    const hNoSel = createFakeCursorHarness({ scenario: "no-model-selector" });
+    try {
+      const adapter = createCursorAcpAdapter(PROVIDER, hNoSel.deps);
+      const explicitEvents: AdapterEvent[] = [];
+      await adapter.runTurn!(makeParsed({ modelId: "cursor-acp/gpt-5" }), {}, e => explicitEvents.push(e));
+      expect(explicitEvents.some(e => e.type === "error" && e.code === "cursor_acp_model_unproven")).toBe(true);
+
+      const autoEvents: AdapterEvent[] = [];
+      await adapter.runTurn!(makeParsed({ modelId: "cursor-acp/auto" }), {}, e => autoEvents.push(e));
+      expect(autoEvents.some(e => e.type === "done")).toBe(true);
+    } finally {
+      hNoSel.cleanup();
     }
   });
 });

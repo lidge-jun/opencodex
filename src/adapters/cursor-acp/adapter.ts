@@ -73,10 +73,12 @@ import {
 } from "./client-tools";
 import {
   CursorConfigDirError,
+  CursorCredentialReferenceError,
   InvalidProviderEgressError,
   cursorAcpNetworkEnv,
   cursorAcpProbeEnv,
   prepareCursorConfigDir,
+  resolveCursorConfiguredApiKey,
 } from "./env";
 import { CursorTodoTracker, handleCursorExtNotification, handleCursorExtRequest } from "./ext";
 import {
@@ -235,10 +237,16 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
       }
 
       // Probe `--version` (cached per executable identity) to reject Grok Build unified binaries early.
+      let probeWorkspaceFailed = false;
       const runVersion = async (path: string): Promise<string | undefined> => {
         let probeWs: CursorTurnWorkspace | undefined;
         try {
-          probeWs = await makeWorkspace();
+          try {
+            probeWs = await makeWorkspace();
+          } catch {
+            probeWorkspaceFailed = true;
+            return undefined;
+          }
           const probeEnv = cursorAcpProbeEnv(probeWs, { hostEnv: deps.hostEnv, configDir });
           const res = await runCursorCliCommand(path, ["--version"], {
             cwd: probeWs.dir,
@@ -249,7 +257,7 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
             spawn: spawnChild,
             reap: child => reap(child),
           });
-          return res?.stdout;
+          return res?.ok ? res.stdout : undefined;
         } finally {
           await probeWs?.remove().catch(() => {});
         }
@@ -259,7 +267,9 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
         : await probeCursorVersion(executable.path, runVersion, path => sharesGrokBuildBinary(path, deps.hostEnv));
       if (incoming.abortSignal?.aborted) return;
       if (!version.ok) {
-        if (version.reason === "grok_unified" || version.reason === "grok_binary") {
+        if (probeWorkspaceFailed) {
+          emit(failure("cursor_acp_unavailable", "no private workspace could be created"));
+        } else if (version.reason === "grok_unified" || version.reason === "grok_binary") {
           emit(failure("cursor_acp_grok_binary", version.message));
         } else {
           emit(failure("cursor_acp_unavailable", version.message));
@@ -267,16 +277,38 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
         return;
       }
 
-      const toolsKey = canonicalToolsKey(parsed);
-      const systemKey = systemPromptKey(parsed);
-      const effectiveCred = provider.apiKey?.trim()
-        || deps.hostEnv?.CURSOR_API_KEY?.trim()
-        || deps.hostEnv?.CURSOR_AUTH_TOKEN?.trim()
-        || (!deps.hostEnv ? (process.env.CURSOR_API_KEY?.trim() || process.env.CURSOR_AUTH_TOKEN?.trim() || "") : "");
-      const credDigest = createHash("sha256").update(effectiveCred).digest("hex");
-      const profileKey = JSON.stringify([configDir ?? null, desiredMode, provider.proxy ?? null, provider.noProxy ?? null, credDigest]);
+      let resolvedApiKey: string | undefined;
+      try {
+        resolvedApiKey = resolveCursorConfiguredApiKey(provider.apiKey);
+      } catch (error) {
+        emit(failure(
+          "cursor_acp_auth_required",
+          error instanceof CursorCredentialReferenceError ? error.message : CURSOR_SIGN_IN_HINT,
+        ));
+        return;
+      }
 
-      let kept = takeKeptCursorSession(parsed, requested, profileKey);
+      let toolsKey: string;
+      try {
+        toolsKey = canonicalToolsKey(parsed);
+      } catch (error) {
+        emit(invalidRequest(
+          "cursor_acp_tool_catalog",
+          error instanceof CursorToolCatalogError ? error.message : "The client tool catalog could not be prepared.",
+        ));
+        return;
+      }
+      const systemKey = systemPromptKey(parsed);
+      const effectiveHostEnv = deps.hostEnv ?? process.env;
+      const effectiveConfigDir = configDir ?? effectiveHostEnv.CURSOR_CONFIG_DIR?.trim() ?? null;
+      const effectiveCred = resolvedApiKey
+        || effectiveHostEnv.CURSOR_API_KEY?.trim()
+        || effectiveHostEnv.CURSOR_AUTH_TOKEN?.trim()
+        || "";
+      const credDigest = createHash("sha256").update(effectiveCred).digest("hex");
+      const profileKey = JSON.stringify([effectiveConfigDir, desiredMode, provider.proxy ?? null, provider.noProxy ?? null, credDigest]);
+
+      let kept = takeKeptCursorSession(parsed, requested, profileKey, executable.identity);
       if (kept?.reaping) {
         try { await kept.reaping; } catch { kept = undefined; }
       }
@@ -297,7 +329,7 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
 
       let networkEnv: Record<string, string>;
       try {
-        networkEnv = cursorAcpNetworkEnv(workspace, provider, { hostEnv: deps.hostEnv, configDir });
+        networkEnv = cursorAcpNetworkEnv(workspace, provider, { hostEnv: deps.hostEnv, configDir, apiKey: resolvedApiKey });
       } catch (error) {
         if (kept?.live) await kept.live.release().catch(() => {});
         await cleanup(workspace);
@@ -310,10 +342,13 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
 
       let tools: StagedCursorTools;
       try {
-        const toolDir = kept && parsed.context.tools?.length
+        // Live child reuse never sends session/new or session/resume, so build only the in-memory
+        // capture map without leaving an unused `turn-*/client-tools.json` copy on disk.
+        const writeCatalog = !kept?.live;
+        const toolDir = writeCatalog && kept && parsed.context.tools?.length
           ? await mkdtemp(join(workspace.tmp, "turn-"))
           : workspace.tmp;
-        tools = await stageCursorClientTools(parsed, toolDir);
+        tools = await stageCursorClientTools(parsed, toolDir, { writeCatalog });
       } catch (error) {
         if (kept?.live) await kept.live.release().catch(() => {});
         await cleanup(workspace);
@@ -402,6 +437,17 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
     let emittedText = "";
     let provisionalUsage: OcxUsage | undefined;
     let promptReplyUsage: OcxUsage | undefined;
+    let contextCheckpoint: number | undefined;
+    const withContextCheckpoint = (usage: OcxUsage | undefined): OcxUsage | undefined => {
+      if (usage) {
+        return contextCheckpoint !== undefined && usage.contextTotalTokens === undefined
+          ? { ...usage, contextTotalTokens: contextCheckpoint }
+          : usage;
+      }
+      return contextCheckpoint !== undefined
+        ? { inputTokens: contextCheckpoint, outputTokens: 0, contextTotalTokens: contextCheckpoint }
+        : undefined;
+    };
     const todos = new CursorTodoTracker();
 
     type CapturedTool = NonNullable<ReturnType<StagedCursorTools["capture"]>>;
@@ -597,20 +643,52 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
             try {
               const frame = JSON.parse(line) as {
                 id?: unknown;
+                method?: unknown;
                 result?: unknown;
-                params?: { sessionId?: unknown; update?: Record<string, unknown> };
+                params?: { sessionId?: unknown; toolCall?: Record<string, unknown>; update?: Record<string, unknown> };
               };
+              // Apply the same active tool-status & dedup rules during cancel-wait so failed
+              // siblings never sneak in, while permission-cancelled siblings remain eligible.
+              if (frame.method === "session/request_permission" && frame.id !== undefined) {
+                send(permissionCancelledFrame(frame.id as JsonRpcId));
+                const permCall = frame.params?.toolCall;
+                const permId = typeof permCall?.toolCallId === "string" ? permCall.toolCallId : undefined;
+                if (permId && !rejectedToolCalls.has(permId) && permId !== pendingTool?.id) {
+                  permissionCancelledCalls.add(permId);
+                  if (!batchIds.has(permId)) {
+                    const sib = tools.capture(permCall, true);
+                    if (sib) {
+                      batchIds.add(permId);
+                      batchTools.push(sib);
+                    }
+                  }
+                }
+                continue;
+              }
               const u = frame.params?.sessionId === sessionId ? frame.params?.update : undefined;
-              if (u?.sessionUpdate === "config_option_update") lastConfigOptions = u.configOptions;
+              if (u?.sessionUpdate === "config_option_update" && parseConfigOptions(u.configOptions)) {
+                lastConfigOptions = u.configOptions;
+              }
               if (
                 u && (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update")
                 && typeof u.toolCallId === "string"
-                && u.toolCallId !== pendingTool?.id && !batchIds.has(u.toolCallId) && !rejectedToolCalls.has(u.toolCallId)
+                && u.toolCallId !== pendingTool?.id
               ) {
-                const sib = tools.capture(u, true);
-                if (sib) {
-                  batchIds.add(u.toolCallId);
-                  batchTools.push(sib);
+                const callId = u.toolCallId;
+                const status = u.status;
+                if (status === "failed" || (status === "cancelled" && !permissionCancelledCalls.has(callId))) {
+                  rejectedToolCalls.add(callId);
+                  permissionCancelledCalls.delete(callId);
+                  if (batchIds.delete(callId)) {
+                    const idx = batchTools.findIndex(item => item.id === callId);
+                    if (idx >= 0) batchTools.splice(idx, 1);
+                  }
+                } else if (!batchIds.has(callId) && !rejectedToolCalls.has(callId)) {
+                  const sib = tools.capture(u, true);
+                  if (sib) {
+                    batchIds.add(callId);
+                    batchTools.push(sib);
+                  }
                 }
               }
               if (frame.id === promptIdSent && frame.result && typeof frame.result === "object") {
@@ -625,7 +703,7 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
         stdout?.once("close", onEnd);
         send(sessionCancelFrame(sessionId!));
       });
-      const replyUsage = reply ? mapCursorAcpUsage(reply.usage) : undefined;
+      const replyUsage = withContextCheckpoint(reply ? mapCursorAcpUsage(reply.usage) : undefined);
       if (replyUsage && terminal.type === "done") terminal.usage = replyUsage;
       if (incoming.abortSignal?.aborted || !owner || owner.signal.aborted) {
         try { stdout?.destroy(); } catch { /* ignore */ }
@@ -645,6 +723,7 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
           systemKey,
           toolsKey,
           profileKey,
+          executableIdentity: turn.executableIdentity,
           prefixMessages,
           lastToolCallIds: allEmitted.map(t => t.callId),
           supportsResume,
@@ -666,6 +745,7 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
           systemKey,
           toolsKey,
           profileKey,
+          executableIdentity: turn.executableIdentity,
           prefixMessages,
           lastToolCallIds: allEmitted.map(t => t.callId),
           supportsResume,
@@ -726,6 +806,7 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
               systemKey,
               toolsKey,
               profileKey,
+              executableIdentity: turn.executableIdentity,
               prefixMessages,
               supportsResume,
               supportsLoad,
@@ -757,7 +838,12 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
     let startNewSession = (): void => {};
 
     function checkModelBeforePrompt(): boolean {
-      if (!hasModelSelector) return true;
+      if (!hasModelSelector) {
+        if (requested === "auto") return true;
+        if (prompting && sessionId) send(sessionCancelFrame(sessionId));
+        fail(prompting ? "cursor_acp_model_switched" : "cursor_acp_model_unproven");
+        return false;
+      }
       if (requested === "auto") {
         const autoProof = proveCursorModel(state, "selected", "auto");
         if (autoProof.ok) return true;
@@ -823,7 +909,11 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
 
     function selectModelAndPrompt(): void {
       if (!hasModelSelector) {
-        sendPrompt();
+        if (requested === "auto") {
+          sendPrompt();
+          return;
+        }
+        fail("cursor_acp_model_unproven");
         return;
       }
       const proof = proveCursorModel(state, "initial", requested);
@@ -853,7 +943,7 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
         pendingToolSettleScheduled = false;
         if (settled || incoming.abortSignal?.aborted) return;
         if (pendingTool) {
-          const toolUsage = provisionalUsage ?? promptReplyUsage;
+          const toolUsage = withContextCheckpoint(promptReplyUsage ?? provisionalUsage);
           finish({ type: "done", stopReason: "tool_use", endTurn: false, ...(toolUsage ? { usage: toolUsage } : {}) });
           return;
         }
@@ -862,7 +952,7 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
         if (!deferred) return;
         if (deferred.kind === "cancelled") return fail("cursor_acp_cancelled");
         if (tools.required) return fail("cursor_acp_protocol", "required client tool was not called");
-        const finalUsage = deferred.usage ?? provisionalUsage;
+        const finalUsage = withContextCheckpoint(deferred.usage ?? provisionalUsage);
         finish({
           type: "done",
           ...(finalUsage ? { usage: finalUsage } : {}),
@@ -1033,7 +1123,7 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
       // prompt reply
       promptReplied = true;
       promptReplyUsage = mapCursorAcpUsage(r.usage) ?? promptReplyUsage;
-      const finalUsage = promptReplyUsage ?? provisionalUsage;
+      const finalUsage = withContextCheckpoint(promptReplyUsage ?? provisionalUsage);
       const terminal = acpTerminal(r.stopReason, incoming.abortSignal?.aborted === true);
       if (terminal.kind === "aborted") return finish(undefined, true);
       if (terminal.kind === "error") {
@@ -1118,7 +1208,10 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
       if (!prompting) return;
       if (update.sessionUpdate === "usage_update") {
         const nextUsage = mapCursorAcpUsageUpdate(update, provisionalUsage);
-        if (nextUsage) provisionalUsage = nextUsage;
+        if (nextUsage) {
+          provisionalUsage = nextUsage;
+          if (nextUsage.contextTotalTokens !== undefined) contextCheckpoint = nextUsage.contextTotalTokens;
+        }
         emit({ type: "heartbeat" });
         return;
       }

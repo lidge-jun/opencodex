@@ -55,6 +55,7 @@ export interface KeptCursorSession {
   systemKey: string;
   toolsKey: string;
   profileKey: string;
+  executableIdentity: string;
   prefixHash: string;
   prefixMessageCount: number;
   /** Emitted Responses tool call IDs from the assistant turn at `prefixMessageCount - 1`, if any. */
@@ -104,12 +105,14 @@ function canonicalJson(value: unknown): string {
  */
 function canonicalizeMessage(message: OcxMessage): unknown {
   if (message.role === "toolResult") {
+    // Preserve exact significant whitespace (leading/trailing spaces, indentation, newlines) so
+    // whitespace-only edits to earlier messages or tool outputs always retire the cached session.
     const parts: unknown[] = typeof message.content === "string"
-      ? (message.content.trim() ? [["text", message.content.trim()]] : [])
+      ? (message.content.length > 0 ? [["text", message.content]] : [])
       : Array.isArray(message.content)
         ? message.content.flatMap(part =>
             part.type === "text"
-              ? (part.text.trim() ? [["text", part.text.trim()]] : [])
+              ? (part.text.length > 0 ? [["text", part.text]] : [])
               : [[part.type, sha256(canonicalJson(part))]],
           )
         : [["raw", canonicalJson(message.content ?? "")]];
@@ -121,14 +124,13 @@ function canonicalizeMessage(message: OcxMessage): unknown {
     };
   }
   if (typeof message.content === "string") {
-    const trimmed = message.content.trim();
-    return { role: message.role, parts: trimmed ? [["text", trimmed]] : [] };
+    return { role: message.role, parts: message.content.length > 0 ? [["text", message.content]] : [] };
   }
   const parts: unknown[] = [];
   for (const part of message.content) {
     if (part.type === "thinking") continue;
     if (part.type === "text") {
-      if (part.text.trim()) parts.push(["text", part.text.trim()]);
+      if (part.text.length > 0) parts.push(["text", part.text]);
     } else if (part.type === "toolCall") {
       parts.push(["toolCall", part.id, part.name, canonicalJson(part.arguments ?? {})]);
     } else {
@@ -184,6 +186,7 @@ export function keepCursorSession(params: {
   systemKey: string;
   toolsKey: string;
   profileKey: string;
+  executableIdentity: string;
   prefixMessages: readonly OcxMessage[];
   lastToolCallIds?: readonly string[];
   supportsResume: boolean;
@@ -245,6 +248,7 @@ export function keepCursorSession(params: {
     systemKey,
     toolsKey,
     profileKey,
+    executableIdentity: params.executableIdentity,
     prefixHash,
     prefixMessageCount: params.prefixMessages.length,
     lastToolCallIds: params.lastToolCallIds ?? [],
@@ -315,6 +319,7 @@ export function takeKeptCursorSession(
   parsed: OcxParsedRequest,
   model: string,
   profileKey?: string,
+  executableIdentity?: string,
 ): CursorResumeCandidate | undefined {
   const owner = parsed._acpResumeOwner;
   if (!owner || owner.signal.aborted) return undefined;
@@ -332,7 +337,8 @@ export function takeKeptCursorSession(
   const metaMatches = kept.model === model
     && kept.systemKey === systemKey
     && kept.toolsKey === toolsKey
-    && (profileKey === undefined || kept.profileKey === profileKey);
+    && (profileKey === undefined || kept.profileKey === profileKey)
+    && (executableIdentity === undefined || kept.executableIdentity === executableIdentity);
 
   // Remove from map regardless: either claimed for this turn or retired because prefix/settings drifted.
   keptByOwner.delete(owner.key);

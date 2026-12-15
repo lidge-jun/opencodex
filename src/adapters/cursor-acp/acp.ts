@@ -129,14 +129,19 @@ export function classifyFrame(frame: unknown): ClassifiedFrame {
     if (f.id === undefined) return { kind: "notification", method: f.method, params: f.params };
     return isId(f.id) ? { kind: "request", id: f.id, method: f.method, params: f.params } : { kind: "invalid" };
   }
-  if (isId(f.id) && ("result" in f || "error" in f)) {
-    const rawError = f.error && typeof f.error === "object" && !Array.isArray(f.error)
-      ? f.error as { code?: unknown; message?: unknown }
-      : undefined;
-    const error = rawError
-      ? { code: rawError.code, ...(typeof rawError.message === "string" ? { message: rawError.message } : {}) }
-      : undefined;
-    return { kind: "response", id: f.id, ...(error ? { error } : { result: f.result }) };
+  const hasResult = Object.hasOwn(f, "result");
+  const hasError = Object.hasOwn(f, "error");
+  if (isId(f.id) && hasResult !== hasError) {
+    if (hasError) {
+      if (!f.error || typeof f.error !== "object" || Array.isArray(f.error)) return { kind: "invalid" };
+      const rawError = f.error as { code?: unknown; message?: unknown };
+      const error = {
+        code: rawError.code,
+        ...(typeof rawError.message === "string" ? { message: rawError.message } : {}),
+      };
+      return { kind: "response", id: f.id, error };
+    }
+    return { kind: "response", id: f.id, result: f.result };
   }
   return { kind: "invalid" };
 }

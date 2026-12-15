@@ -232,7 +232,6 @@ export function handleCursorExtRequest(
     return { handled: true, response: {}, ...(updated ? { todos: updated } : {}) };
   }
   if (method === "cursor/ask_question") {
-    parseCursorQuestions(params);
     return { handled: true, response: buildCursorAskQuestionAnswer([], undefined) };
   }
   if (method === "cursor/create_plan") {

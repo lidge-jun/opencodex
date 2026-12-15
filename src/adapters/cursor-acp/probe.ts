@@ -23,6 +23,7 @@ import {
   type CursorAcpSpawn,
   type CursorTurnWorkspace,
 } from "./process";
+import { trackCursorChild } from "./shutdown";
 
 export const CURSOR_SIGN_IN_HINT =
   "Sign in with Cursor (`cursor-agent login`) or add CURSOR_API_KEY in provider settings.";
@@ -85,22 +86,29 @@ export function parseCursorListModels(output: string): CursorCliModel[] {
     const sep = trimmed.indexOf(" - ");
     if (sep < 0) continue;
     const id = trimmed.slice(0, sep).trim();
-    let label = trimmed.slice(sep + 3).trim();
-    if (!id || /\s/.test(id) || !label) continue;
+    const rawLabel = trimmed.slice(sep + 3).trim();
+    if (!id || /\s/.test(id) || !rawLabel) continue;
     let isDefault = false;
     let isCurrent = false;
-    while (true) {
-      const lower = label.toLowerCase();
-      if (lower.endsWith("(default)")) {
-        isDefault = true;
-        label = label.slice(0, -"(default)".length).trimEnd();
-      } else if (lower.endsWith("(current)")) {
-        isCurrent = true;
-        label = label.slice(0, -"(current)".length).trimEnd();
-      } else {
-        break;
+    let end = rawLabel.length;
+    while (end > 0) {
+      while (end > 0 && /\s/.test(rawLabel[end - 1]!)) end--;
+      if (end >= 9) {
+        const suffix = rawLabel.slice(end - 9, end).toLowerCase();
+        if (suffix === "(default)") {
+          isDefault = true;
+          end -= 9;
+          continue;
+        }
+        if (suffix === "(current)") {
+          isCurrent = true;
+          end -= 9;
+          continue;
+        }
       }
+      break;
     }
+    const label = rawLabel.slice(0, end);
     if (!label || seen.has(id)) continue;
     seen.add(id);
     models.push({ id, name: label, isDefault, isCurrent });
@@ -146,11 +154,15 @@ export async function runCursorCliCommand(
   const spawnChild = options.spawn ?? defaultCursorAcpSpawn;
   const maxBytes = options.maxBytes ?? MAX_PROBE_STDOUT_BYTES;
   let child: CursorAcpChild | undefined;
+  let releaseTracking: (() => void) | undefined;
   let spawnFailed = false;
   let stdout = "";
   let overflowed = false;
   try {
     child = spawnChild(binary, args, { cwd: options.cwd, env: options.env });
+    if (!options.spawn && child.pid !== undefined) {
+      releaseTracking = trackCursorChild(child);
+    }
     const exitCode = await new Promise<number | null | undefined>(resolve => {
       const finish = (code?: number | null): void => {
         clearTimeout(timer);
@@ -188,6 +200,7 @@ export async function runCursorCliCommand(
       try {
         if (options.reap) await options.reap(child);
         else await reapCursorProcessTree(child, { graceMs: 500, reapTimeoutMs: REAP_TIMEOUT_MS });
+        releaseTracking?.();
       } catch (error) {
         if (!(error instanceof CursorAcpTreeCleanupError) || error.platform !== "win32") return undefined;
       } finally {
@@ -229,20 +242,21 @@ export async function discoverCursorAcpModels(
   if (!executable) {
     return { ok: false, reason: "provider", error: CURSOR_ACP_INSTALL_HINT };
   }
-  const workspace = await (deps.createWorkspace ?? (() => createCursorTurnWorkspace(getConfigDir())))();
+  let workspace: CursorTurnWorkspace | undefined;
   try {
+    workspace = await (deps.createWorkspace ?? (() => createCursorTurnWorkspace(getConfigDir())))();
     const configDir = await prepareCursorConfigDir(deps.profileHome);
     const probeEnv = cursorAcpProbeEnv(workspace, { hostEnv: deps.hostEnv, configDir });
     const runVersion = async (path: string): Promise<string | undefined> => {
       const res = await runCursorCliCommand(path, ["--version"], {
-        cwd: workspace.dir,
+        cwd: workspace!.dir,
         env: probeEnv,
         timeoutMs: VERSION_TIMEOUT_MS,
         maxBytes: 4096,
         spawn: deps.spawn,
         reap: deps.reap,
       });
-      return res?.stdout;
+      return res?.ok ? res.stdout : undefined;
     };
     const version = deps.probeVersion
       ? await deps.probeVersion(executable.path, runVersion)
@@ -284,7 +298,7 @@ export async function discoverCursorAcpModels(
       error: error instanceof Error ? error.message : "Cursor CLI probe failed.",
     };
   } finally {
-    await workspace.remove().catch(() => {});
+    await workspace?.remove().catch(() => {});
   }
 }
 

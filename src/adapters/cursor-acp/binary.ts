@@ -203,19 +203,18 @@ export async function probeCursorVersion(
   if (!executable) {
     return { ok: false, reason: "unreadable", message: CURSOR_ACP_INSTALL_HINT };
   }
-  const cached = versionCache.get(executable.path);
-  if (cached?.identity === executable.identity) return cached.verdict;
-  // Check canonical path / SHA-256 against local `grok` binaries BEFORE spawning `--version`,
-  // so a unified Grok Build binary cannot slip past even if its `--version` omits the word "grok".
+  // Always evaluate canonical path / SHA-256 against current local `grok` binaries BEFORE
+  // returning any cached verdict or spawning `--version`, so adding or removing a unified Grok
+  // Build binary takes effect immediately without requiring a server restart.
   if (checkUnifiedGrok(executable.path)) {
-    const verdict: CursorVersionProbe = {
+    return {
       ok: false,
       reason: "grok_unified",
       message: UNIFIED_GROK_REFUSAL_MESSAGE,
     };
-    versionCache.set(executable.path, { identity: executable.identity, verdict });
-    return verdict;
   }
+  const cached = versionCache.get(executable.path);
+  if (cached?.identity === executable.identity) return cached.verdict;
   const output = await run(executable.path);
   if (readCursorExecutable(binary)?.identity !== executable.identity) {
     return { ok: false, reason: "unreadable", message: "Cursor CLI binary changed during startup." };
