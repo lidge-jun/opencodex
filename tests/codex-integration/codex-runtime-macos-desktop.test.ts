@@ -57,7 +57,7 @@ function fixture() {
 
 // These real XML fixtures use POSIX bundle paths; Windows cannot materialize them.
 describe.skipIf(process.platform === "win32")("macOS Codex app runtime discovery (#6973)", () => {
-  for (const layout of [BACKING, CURRENT, OLDER]) test(`discovers ${layout} with matching XML identity`, () => {
+  for (const layout of [CURRENT, OLDER]) test(`discovers ${layout} with matching XML identity`, () => {
     const f = fixture(), command = `${f.bundle}/${layout}`;
     f.versions.set(command, "0.162.0");
     expect(resolveCodexRuntime(f.deps).runtime).toEqual({ command, source: "installed", version: "0.162.0" });
@@ -122,6 +122,14 @@ describe.skipIf(process.platform === "win32")("macOS Codex app runtime discovery
       else { expect(f.probed).not.toContain(f.current); expect(result.newerAvailable).toBeUndefined(); }
     });
   }
+
+  test("a nested CLI alone does not start a new Desktop integration in a fresh home", async () => {
+    const f = fixture();
+    f.versions.set(f.binary, "0.177.4");
+    expect(resolveCodexRuntime(f.deps).runtime.source).toBe("fallback");
+    expect(await loadBundledCodexCatalogAsync(f.deps)).toBeNull();
+    expect(f.probed).not.toContain(f.binary);
+  });
 
   test("catalog sync restores Astra Persistent from the signed nested CLI with a stale discovered runtime", () => {
     const f = fixture(), stale = "/fixture/bin/codex";

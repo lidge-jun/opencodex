@@ -10,7 +10,7 @@ import {
   validatedCodexExecTarget,
   validatedCodexExecTargetAsync,
 } from "./exec-boundary";
-import { MAC_CODEX_NESTED_CLI, macCodexAppBundleFor, macCodexAppCommands } from "./mac-app-bundle";
+import { macCodexAppBundleFor, macCodexAppBundles, macCodexAppCommands } from "./mac-app-bundle";
 import {
   beginCodexCliSelectionParentWrite,
   withCodexCliSelectionParentWriteAsync,
@@ -1294,17 +1294,7 @@ function* resolveCodexRuntimeSteps(
   // record skips even that: the operator's choice is not up for revision, and
   // there is then nothing to compare it against.
   const persistedIsUnpinned = Boolean(persisted?.command) && !persistedCodexRuntimeIsPinned(persisted);
-  // On macOS a stale discovery can strip Persistent from the catalog shared with Desktop.
-  // Only consider the conventional nested binary, even if PATH lists that same file first.
-  // A pin, an environment override, or a runtime already supporting Persistent stays put.
-  const nestedAppCommands = new Set(appCandidates.filter(command => command.endsWith(MAC_CODEX_NESTED_CLI)));
-  const canUpgradeForPersistent = (command: string) => {
-    if (!nestedAppCommands.has(command)) return false;
-    const current = valid[0];
-    return persisted?.origin === "discovered" && current?.source === "configured"
-      && current.version !== null && !codexVersionSupportsPersistent(current.version)
-      && !probedAppCommands.has(current.command);
-  };
+  const persistentUpgrades = new Set<string>();
   for (const candidate of ordered) {
     // Deferred resolution accepts the bare fallback without proving it exists; when a verified
     // app CLI is present it must not preempt that app. Other platforms keep the old behaviour.
@@ -1316,7 +1306,7 @@ function* resolveCodexRuntimeSteps(
       deps.discoverAlternatives === false
       && valid.length > 0
       && !(persistedIsUnpinned && candidate.source === "installed" && !macCodexAppBundleFor(candidate.command, deps))
-      && !canUpgradeForPersistent(candidate.command)
+      && !persistentUpgrades.has(candidate.command)
     ) {
       continue;
     }
@@ -1329,6 +1319,21 @@ function* resolveCodexRuntimeSteps(
     // Keep the actual executed target's classification, including a bare PATH alias.
     // Deferred candidates have no version and cannot trigger a version-based takeover.
     if (probed.macAppBundle) probedAppCommands.add(candidate.command);
+
+    // A stale non-app discovery can strip Persistent from Desktop's shared catalog.
+    // Only in that case, extend this scan with the nested executable: the usual shell
+    // launcher may lack its own signature. Leave first-time discovery and bare fallback
+    // untouched. The same target may already be queued on PATH ahead of the added entry.
+    if ((deps.platform ?? process.platform) === "darwin" && valid.length === 1
+      && candidate.source === "configured" && persisted?.origin === "discovered"
+      && !probed.macAppBundle && probed.version !== null && !codexVersionSupportsPersistent(probed.version)) {
+      for (const bundle of macCodexAppBundles(deps)) {
+        const command = bundle + "/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+        if (!(deps.existsSync ?? existsSync)(command)) continue;
+        persistentUpgrades.add(command);
+        ordered.push({ command, source: "installed" });
+      }
+    }
   }
 
   if (valid.length === 0) {
@@ -1380,7 +1385,7 @@ function* resolveCodexRuntimeSteps(
           .filter(item =>
             !sameRuntimeCommand(item.command, selected.command)
             && (!probedAppCommands.has(item.command)
-              || (canUpgradeForPersistent(item.command) && codexVersionSupportsPersistent(item.version)))
+              || (persistentUpgrades.has(item.command) && codexVersionSupportsPersistent(item.version)))
             && typeof item.version === "string"
             && typeof selected.version === "string"
             && compareCodexVersions(item.version, selected.version) > 0)

@@ -11,8 +11,9 @@ add `persistent` to arbitrary models; for older or unknown versions, a nonempty 
 `persistent` makes a downloaded catalog using it incompatible, while an absent bundle or one
 listing no efforts keeps client compatibility `unverified`.
 
-On macOS, both full and fast discovery consider the native executable inside
-`CodexCLI.app` when a saved non-app CLI with `origin: "discovered"` probes below 0.177.0.
+On macOS, both full and fast discovery add a probe for the native executable at
+`Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` only when a saved non-app
+CLI with `origin: "discovered"` probes below 0.177.0. Fresh homes keep their normal discovery paths.
 Only a conventional app location that passes the existing identity and execution checks and
 reports 0.177.0 or later can supersede it. The selected CLI supplies both version and bundle.
 An explicit override, a pin, or a deferred probe cannot trigger this handover. Refreshing the

@@ -495,9 +495,9 @@ $CODEX_HOME/opencodex-catalog.json
 $CODEX_HOME/models_cache.json
 ```
 
-On macOS, OpenCodex checks `/Applications/ChatGPT.app` and then `~/Applications/ChatGPT.app` after explicit selections, shims, PATH, established installs and the bare `codex` fallback. Discovery checks the bundle’s XML `Info.plist` for `com.openai.codex` and tries the native executable inside `CodexCLI.app` before the shell launcher and older layouts. If discovery finds no CLI, the catalog probe for `ocx connect status` also tries the bundled locations. Each execution still passes the checks below.
+On macOS, OpenCodex checks `/Applications/ChatGPT.app` and then `~/Applications/ChatGPT.app` after explicit selections, shims, PATH, established installs and the bare `codex` fallback. Discovery checks the bundle’s XML `Info.plist` for `com.openai.codex`. If discovery finds no CLI, the catalog probe for `ocx connect status` also tries the bundled locations. Each execution still passes the checks below.
 
-If a previously discovered standalone CLI is older than 0.177.0, OpenCodex can switch to the verified nested CLI at 0.177.0 or later so GPT-6.3 Astra retains Persistent. A manual pin or a valid `CODEX_CLI_PATH` takes priority. Run `ocx status` to check the selected version and `ocx sync` to refresh the catalog.
+If a previously discovered standalone CLI is older than 0.177.0, OpenCodex can switch to the verified native executable inside `CodexCLI.app` at 0.177.0 or later so GPT-6.3 Astra retains Persistent. A manual pin or a valid `CODEX_CLI_PATH` takes priority. Run `ocx status` to check the selected version and `ocx sync` to refresh the catalog.
 
 Execution checks also recognize `Codex.app` and `ChatGPT.app` at any location, including relocated
 bundles, explicit `CODEX_CLI_PATH` or configured runtime commands, and symlink aliases. A recognized

@@ -224,8 +224,7 @@ $CODEX_HOME/models_cache.json
 En macOS, OpenCodex comprueba `/Applications/ChatGPT.app` y luego `~/Applications/ChatGPT.app`
 tras las selecciones explícitas, los shims, PATH, las instalaciones conocidas y el comando
 `codex` sin ruta. Comprueba que el identificador en el archivo XML `Info.plist` sea
-`com.openai.codex` y prueba el ejecutable nativo de `CodexCLI.app` antes que el script
-de inicio y las rutas antiguas.
+`com.openai.codex` para identificar la aplicación.
 
 Si la CLI independiente detectada previamente es anterior a 0.177.0, OpenCodex puede pasar
 a la CLI verificada de `CodexCLI.app` de la versión 0.177.0 o posterior para que GPT-6.3 Astra
