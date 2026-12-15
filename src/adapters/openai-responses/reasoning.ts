@@ -396,7 +396,6 @@ export function mapRoutedResponsesReasoningEffort(
   modelId: string,
 ): unknown {
   if (provider.authMode === "forward") return body;
-  if (configuredReasoningEfforts(provider, modelId) === undefined) return body;
   if (!isPlainObject(body) || !isPlainObject(body.reasoning)) return body;
   const declaredEfforts = modelRecordValue(provider.modelReasoningEfforts, modelId) ?? provider.reasoningEfforts;
   // An explicitly empty ladder means no effort control, not no reasoning output.
@@ -407,8 +406,13 @@ export function mapRoutedResponsesReasoningEffort(
   }
   const requested = body.reasoning.effort;
   if (typeof requested !== "string") return body;
+  if (configuredReasoningEfforts(provider, modelId) === undefined && requested !== "disabled" && requested !== "persistent") return body;
 
   const mapped = mapReasoningEffort(provider, modelId, requested);
+  if (!mapped && (requested === "disabled" || requested === "persistent")) {
+    const { effort: _effort, ...reasoning } = body.reasoning;
+    return { ...body, reasoning: Object.keys(reasoning).length > 0 ? reasoning : undefined };
+  }
   if (!mapped || mapped === requested) return body;
   return { ...body, reasoning: { ...body.reasoning, effort: mapped } };
 }

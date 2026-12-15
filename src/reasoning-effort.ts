@@ -272,12 +272,16 @@ export function mapReasoningEffort(provider: OcxProviderConfig, modelId: string,
   // Upstream codex-rs converts ultra -> max before ANY provider request (core/src/client.rs
   // `reasoning_effort_for_request`), so "ultra" must never influence the provider wire — not even
   // through a raw alias. Apply the boundary before alias/clamp resolution.
-  const boundary = requested === "ultra" ? "max" : requested;
+  let boundary = requested === "ultra" ? "max" : requested;
 
   const wireMap = reasoningEffortMapFor(provider, modelId);
   if (wireMap && Object.prototype.hasOwnProperty.call(wireMap, boundary)) {
     const mapped = wireMap[boundary];
     return mapped === REASONING_EFFORT_OMIT_SENTINEL ? undefined : mapped;
+  }
+  if (isPersistentReasoningEffort(boundary)) {
+    if (configuredPersistentReasoning(provider, modelId)) return PERSISTENT_WIRE_EFFORT;
+    boundary = "max";
   }
 
   const supported = configuredReasoningEfforts(provider, modelId);

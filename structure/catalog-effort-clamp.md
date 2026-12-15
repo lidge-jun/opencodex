@@ -12,13 +12,18 @@ add `persistent` to arbitrary models; for older or unknown versions, a nonempty 
 listing no efforts keeps client compatibility `unverified`.
 
 Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the
-selected runtime supports it and the saved `persistent_turn_budget` and remaining reasoning levels
-match the shipped row with only `persistent` removed. The repair leaves the default effort and
-other metadata intact, and leaves routed, alias, budgetless, and customized rows unchanged.
+selected runtime supports it and the saved Persistent instructions and budget are structurally valid
+and the remaining reasoning levels match the shipped row as a set. Account-bound native clones
+receive the same repair. The default effort and other metadata stay intact, and routed, alias,
+budgetless, and customized ladders are not repaired.
 `tests/codex-integration/gpt63-configured-fallback-promotion.test.ts` and
 `tests/codex-integration/codex-convergence-account-selectors.test.ts` cover recovery after a
 runtime upgrade or lagging 0.177.1 bundle, repeated projection, and exclusion of routed and
 customized rows.
+
+Routed rows advertise Persistent only when the provider's per-model ladder explicitly opts in
+and the matching native pin supplies valid Persistent metadata. Only the two Persistent message
+fields are copied, and the runtime compatibility clamp removes the level on older clients.
 
 `persistEffortClamp` in `src/codex/runtime.ts` compares the existing diagnostic's runtime path and
 version and the order-independent sets of removed efforts and affected models before writing.

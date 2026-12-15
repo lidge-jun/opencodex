@@ -1,5 +1,5 @@
 import type { OcxProviderConfig } from "../types";
-import { isDeclaredReasoningEffort, isReasoningEffortOmitted, modelRecordValue, reasoningEffortMapFor } from "../reasoning-effort";
+import { configuredPersistentReasoning, configuredReasoningEfforts, isPersistentReasoningEffort, resolveEffortAtOrBelow, isDeclaredReasoningEffort, isReasoningEffortOmitted, modelRecordValue, reasoningEffortMapFor } from "../reasoning-effort";
 import { resolveReasoningCapabilities } from "../providers/reasoning-capabilities";
 
 function mappedClientEffort(provider: OcxProviderConfig, modelId: string, requested: string | undefined): string | undefined {
@@ -38,6 +38,10 @@ export function normalizeThinkingOptions(provider: OcxProviderConfig, modelId: s
     delete options.thinkingEnabled;
     delete options.reasoning;
     return;
+  }
+  if (isPersistentReasoningEffort(options.reasoning)) {
+    options.reasoning = configuredPersistentReasoning(provider, modelId)
+      ? "disabled" : resolveEffortAtOrBelow("max", configuredReasoningEfforts(provider, modelId) ?? []) ?? "max";
   }
   const enabled = resolveThinkingEnabled(provider, modelId, options);
   if (enabled !== undefined) options.thinkingEnabled = enabled;

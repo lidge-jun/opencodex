@@ -12,6 +12,8 @@
 import { PERSISTENT_REASONING_EFFORT } from "../../reasoning-effort";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
 import type { RawEntry } from "./parsing";
+import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
+import { COMBO_NAMESPACE } from "../../combos";
 
 export interface PersistentModelMessages {
   persistent_instructions: string;
@@ -78,4 +80,29 @@ export function persistentNativePin(slug: string): RawEntry | undefined {
 /** True when the shipped native row for `slug` offers Persistent. */
 export function nativeModelSupportsPersistent(slug: string): boolean {
   return persistentNativePin(slug) !== undefined;
+}
+
+export function repairPersistentLevel(entry: RawEntry, supported: ReadonlySet<string>, kept: Array<{ effort?: string }>): void {
+  if (!supported.has(PERSISTENT_REASONING_EFFORT) || entry.owned_by === COMBO_NAMESPACE) return;
+  const slug = trustedAccountBoundNativeCatalogSlug(entry)
+    ?? (!entry.opencodex_catalog_kind && typeof entry.slug === "string" && !entry.slug.includes("/") ? entry.slug : undefined);
+  const pin = slug ? persistentNativePin(slug) : undefined;
+  if (!pin || !validPersistentModelMessages(entry.model_messages)) return;
+  const actual = entryReasoningEfforts(entry);
+  if (actual.includes(PERSISTENT_REASONING_EFFORT)) return;
+  const expected = entryReasoningEfforts(pin).filter(effort => effort !== PERSISTENT_REASONING_EFFORT);
+  if (new Set(actual).size !== new Set(expected).size || !actual.every(effort => expected.includes(effort))) return;
+  const levels = Array.isArray(pin.supported_reasoning_levels) ? pin.supported_reasoning_levels : [];
+  const level = levels.find(item => item.effort === PERSISTENT_REASONING_EFFORT);
+  if (level) kept.push({ ...level });
+}
+
+export function applyRoutedPersistentLevel(entry: RawEntry, modelId: string): void {
+  const pin = persistentNativePin(modelId);
+  const messages = validPersistentModelMessages(pin?.model_messages);
+  if (!messages || !Array.isArray(entry.supported_reasoning_levels)) return;
+  if (!entry.supported_reasoning_levels.some(level => level.effort === PERSISTENT_REASONING_EFFORT)) {
+    entry.supported_reasoning_levels.push({ ...PERSISTENT_REASONING_LEVEL });
+  }
+  entry.model_messages = structuredClone(messages);
 }
