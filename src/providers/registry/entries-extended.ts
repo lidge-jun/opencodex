@@ -1589,6 +1589,41 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     reasoningEfforts: ["low", "medium", "high"],
     note: "Pay-per-token API for abliterated (refusal-removed) and stock open-weight models, prepaid in USD by card or crypto. Create an API key at abliteratedllm.dev/dashboard/keys. glm-5.3-flash-abliterated is the default. On 2026-11-15 the public model list showed 15 models: glm-5.3-flash-abliterated, the only abliterated one, and 14 labelled Stock model, the vendors' original weights. None was labelled Official DeepSeek API, the privacy policy's label for requests forwarded to DeepSeek's own API; the listed models, the DeepSeek ones included, run on Fireworks AI with zero data retention. The preset uses this seeded model list: the public model list answers without a key and cannot validate one, so live discovery is off. The preset sends every client through Chat Completions.",
   },
+  {
+    // ModAPI. Contract checked 2026-12-15: https://modapi.ai/docs/. GET /v1/models answers 401 with no
+    // key and with an invalid key, so the default discovery URL doubles as key validation. The list
+    // also carries image, video, speech, embedding and rerank models; every row has
+    // supported_endpoint_types, so discovery keeps rows that list "openai" and drops embedding,
+    // rerank and image-generation rows plus the image and speech variants of chat model ids.
+    // Chat Completions serves every chat model in the list, so every inbound stays on Chat. Each
+    // seeded model answered a Chat Completions request on 2026-12-15. No context windows,
+    // modalities or reasoning ladders are declared: live discovery replaces the seed, and those
+    // values are left to the provider editor until they are checked per model.
+    // The env reference derived from the id is ${MODAPI_API_KEY}.
+    id: "modapi",
+    label: "ModAPI",
+    adapter: "openai-chat",
+    baseUrl: "https://modapi.ai/v1",
+    authKind: "key",
+    dashboardUrl: "https://modapi.ai/keys",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "gpt-6.2-sol",
+    models: [
+      "gpt-6.2-sol", "gpt-6.2-astra", "claude-haiku-5-5", "gemini-4-hydrogen", "deepseek-v4.1-flash",
+      "glm-5.3", "kimi-k3", "grok-4.7",
+    ],
+    modelDiscovery: {
+      filter: {
+        allOf: [{ path: ["supported_endpoint_types"], containsAny: ["openai"] }],
+        noneOf: [
+          { path: ["supported_endpoint_types"], containsAny: ["embedding", "rerank", "image-generation"] },
+          { path: ["id"], containsAny: ["-image", "-tts"] },
+        ],
+      },
+    },
+    note: "Pay-as-you-go API gateway with one key for OpenAI, Anthropic, Google, DeepSeek, GLM, Kimi, Grok and other chat models, billed at a discount on each model's official rate. Create an API key at modapi.ai/keys. Live discovery lists the chat models your key can call; image, video, speech, embedding and rerank models are left out. gpt-6.2-sol is the default. Chat Completions only.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
