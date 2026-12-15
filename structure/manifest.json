@@ -1985,14 +1985,8 @@
   "grace": {
     "undocumentedSourceAreas": [],
     "unboundInvariants": [
-      {
-        "id": "INV-HOME-01",
-        "reason": "no test asserts CODEX_HOME precedence over ~/.codex directly; the closest coverage is WSL home discovery"
-      },
-      {
-        "id": "INV-SLUG-01",
-        "reason": "no test constrains routed slug shape; the ten files that mention provider/model consume slugs rather than enforcing the form"
-      }
+      { "id": "INV-HOME-01", "reason": "no test asserts CODEX_HOME precedence over ~/.codex directly; the closest coverage is WSL home discovery" },
+      { "id": "INV-SLUG-01", "reason": "no test constrains routed slug shape; the ten files that mention provider/model consume slugs rather than enforcing the form" }
     ],
     "oversizeDocs": [],
     "staleRefs": []
