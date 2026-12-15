@@ -13,6 +13,7 @@ import { jevPacedTierForAccount, type JevPacedTier, type JevPacingReason } from 
 import { noteJevPacingSend, type JevPacingProvider, type JevPacingTierRank } from "../../combos/jev-quota-pacing-history";
 import { comboBlocksSpeedTier } from "../../combos/speed";
 import { normalizeSpeedForecast } from "../../lib/jev-quota-pacing-report";
+import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
 import { decideTier, tierObservationContext, type ResolvedFastPolicy } from "../../providers/fastwire";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-destination";
 import type { OcxComboSpeedTier, OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
@@ -110,7 +111,7 @@ function dispatchedTierRank(tier: unknown, observation?: OcxParsedRequest["optio
 /** Call only after all local admission and budget checks for this physical attempt have passed. */
 export function recordJevPacingDispatch(
   config: Pick<OcxConfig, "autoSpeed">,
-  route: PacingRoute,
+  route: PacingRoute & { sentModel?: unknown },
   ctx: CodexAuthContext | undefined,
   tier: unknown,
   observation?: OcxParsedRequest["options"]["tierObservation"],
@@ -126,8 +127,10 @@ export function recordJevPacingDispatch(
     tierLog.outcome.jevQuotaPacing = { ...plan, sentTier,
       reason: rank === 0 && plan.plannedTier !== "standard" ? "accelerated_tier_not_serialized" : plan.reason };
   }
-  if (!ctx || !isCanonicalOpenAiForwardProvider(route.provider)
-    || codexQuotaScopeForModel(route.modelId) !== "shared") return;
+  // An unknown send can still contaminate a shared window. Never credit it to the route alias.
+  const modelId = typeof route.sentModel === "string" && route.sentModel.trim() ? route.sentModel : undefined;
+  if (!ctx || !isCanonicalOpenAiForwardProvider(route.provider) || codexQuotaScopeForModel(route.modelId) !== "shared"
+    || (modelId && codexQuotaScopeForModel(modelId) !== "shared")) return;
   // A token refresh invalidates a quota writer, but cannot undo a physical send on the same account.
   if (ctx.kind === "pool") {
     const writer = ctx.poolQuotaWriter;
@@ -135,25 +138,27 @@ export function recordJevPacingDispatch(
       noteJevPacingSend("codex", ctx.accountId, null, Date.now(), { generation: ctx.generation });
       return;
     }
-    noteJevPacingSend("codex", ctx.accountId, rank, Date.now(), { lineage: writer.historyIdentity });
+    noteJevPacingSend("codex", ctx.accountId, rank, Date.now(), { lineage: writer.historyIdentity }, modelId);
     return;
   }
   const writer = ctx.mainQuotaDispatch?.writer;
   if (!writer || !isMainQuotaWriterLive(writer)) return;
-  noteJevPacingSend("codex-main", MAIN_CODEX_ACCOUNT_ID, rank, Date.now(), { lineage: writer.identityKey });
+  noteJevPacingSend("codex-main", MAIN_CODEX_ACCOUNT_ID, rank, Date.now(), { lineage: writer.identityKey }, modelId);
 }
 
 /** Read the current credential and serializer proof on each physical send, including rebuilt requests. */
 export function createPacingDispatchObserver(
   config: Pick<OcxConfig, "autoSpeed">, route: PacingRoute, admission: { authCtx: CodexAuthContext }, parsed: OcxParsedRequest,
-  currentRequest: () => Pick<AdapterRequest, "outboundServiceTier" | "tierLog">,
+  currentRequest: () => Pick<AdapterRequest, "outboundServiceTier" | "outboundModelId" | "tierLog">,
 ): ((event: WireSend) => void) | undefined {
   if (!config.autoSpeed?.enabled) return;
   return event => {
     const request = currentRequest();
     const tier = "serviceTier" in event ? event.serviceTier
       : request.outboundServiceTier ? request.outboundServiceTier(event.body) : null;
-    recordJevPacingDispatch(config, route, admission.authCtx, tier, parsed.options.tierObservation, request.tierLog);
+    const sentModel = "serviceTier" in event ? event.model : tier === null ? undefined : request.outboundModelId;
+    recordJevPacingDispatch(config, { provider: route.provider, modelId: route.modelId, sentModel },
+      admission.authCtx, tier, parsed.options.tierObservation, request.tierLog);
   };
 }
 
@@ -223,7 +228,9 @@ export function applyJevQuotaPacing(
     if (authPolicy.ultraFastAccountIds && !authPolicy.ultraFastAccountIds.includes(account.id)) return false;
     return !!route.modelId && !!headers && cachedUltraFastGrant(account.id, route.modelId, now, headers);
   });
-  const choice = jevPacedTierForAccount(account, permitted, now, plan.ceilingPercent);
+  const selected = parsed._wireModelOverride ?? parsed.modelId ?? route.modelId ?? "";
+  const modelId = route.provider.modelSuffixBracketStrip ? modelIdWithoutBracketSuffix(selected, selected.trimEnd().length) : selected;
+  const choice = jevPacedTierForAccount(account, permitted, now, plan.ceilingPercent, modelId);
   // The dispatch policy may have a newer full-window reading than the advisory snapshot.
   if (choice.tier !== "standard" && ctx && headers && codexDispatchQuotaFull(ctx, authPolicy, headers, now)) {
     choice.tier = "standard";

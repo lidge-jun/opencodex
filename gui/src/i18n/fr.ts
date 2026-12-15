@@ -292,7 +292,7 @@ export const fr: Record<TKey, string> = {
   "models.autoSpeed.forecast": "Utilisation prévue à la réinitialisation · cible ≤ {limit}%",
   "models.autoSpeed.within": "Objectif de quota respecté",
   "models.autoSpeed.exceed": "Une vitesse supérieure dépasserait la cible",
-  "models.autoSpeed.cold": "Historique insuffisant",
+  "models.autoSpeed.cold": "Historique insuffisant pour ce modèle",
   "models.autoSpeed.noQuota": "Aucun quota d’abonnement pour cette route",
   "models.autoSpeed.noTier": "Accélération non autorisée",
   "models.autoSpeed.nativeStandard": "Auto utilise la vitesse standard pour les requêtes natives Chat et Messages",

@@ -233,7 +233,7 @@ test("normal WebSocket frame receives exactly one receipt", async () => {
     onWireSend: event => { observations.push(event); },
   });
   expect(await (await fetcher(wsUrl, streamingInit({ service_tier: "priority" }))).text()).toContain("response.completed");
-  expect(observations).toEqual([{ serviceTier: "priority" }]);
+  expect(observations).toEqual([{ serviceTier: "priority", model: "gpt-5.5" }]);
   expect(receipts).toBe(1); expect(httpSends).toBe(0);
 });
 

@@ -1123,6 +1123,11 @@ function LogDetailDialog({
   const reasoningWire = reasoningWireLabel(detail);
   const detailFailure = failureAttributionLabels(detail, t);
   const summary = failureSummary(detail, detailInfo, t);
+  const modelDetailGrid = cn(
+    "log-detail-grid",
+    detail.tierOutcome?.jevQuotaPacing &&
+      "grid-cols-[fit-content(40%)_minmax(0,1fr)] [overflow-wrap:anywhere] [&_button]:max-w-full [&_button]:whitespace-normal",
+  );
   // A row seeded by an older build or served by an older proxy can still carry token-price
   // reasons beside a credit basis. Filter them at the one place that renders them, so the list
   // never contradicts the basis printed above it.
@@ -1163,11 +1168,7 @@ function LogDetailDialog({
 
         <section className="log-detail-section" aria-labelledby="log-detail-basic">
           <h4 id="log-detail-basic" className="log-detail-section-title">{t("logs.detail.section.basic")}</h4>
-          <div className={cn(
-            "log-detail-grid",
-            detail.tierOutcome?.jevQuotaPacing &&
-              "grid-cols-[fit-content(40%)_minmax(0,1fr)] [overflow-wrap:anywhere] [&_button]:max-w-full [&_button]:whitespace-normal",
-          )}>
+          <div className={modelDetailGrid}>
             <span className="muted">{t("logs.col.time")}</span><span className="mono">{formatLogDateTime(detail.timestamp, localeTag, serverTimeZone)}</span>
             <span className="muted">{t("logs.detail.outcome.label")}</span>
             <span>{t(outcomeKey(detail))}</span>
@@ -1263,7 +1264,7 @@ function LogDetailDialog({
         <section className="log-detail-section" aria-labelledby="log-detail-route">
           <h4 id="log-detail-route" className="log-detail-section-title">{t("logs.detail.route.section")}</h4>
           {detail.routeDecision ? (
-            <div className="log-detail-grid">
+            <div className={modelDetailGrid}>
               <span className="muted">{t("logs.detail.route.kind")}</span><span className="mono">{detail.routeDecision.routeKind ?? "–"}</span>
               {detail.routeDecision.profile?.id && (
                 <><span className="muted">{t("logs.detail.route.profile")}</span>

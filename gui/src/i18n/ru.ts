@@ -292,7 +292,7 @@ export const ru: Record<TKey, string> = {
   "models.autoSpeed.forecast": "Прогноз к сбросу квоты · цель ≤ {limit}%",
   "models.autoSpeed.within": "В пределах целевой квоты",
   "models.autoSpeed.exceed": "Ускорение превысит целевую квоту",
-  "models.autoSpeed.cold": "Недостаточно истории",
+  "models.autoSpeed.cold": "Недостаточно данных по этой модели",
   "models.autoSpeed.noQuota": "Нет квоты подписки для этого маршрута",
   "models.autoSpeed.noTier": "Ускорение запрещено",
   "models.autoSpeed.nativeStandard": "Для нативных запросов Chat и Messages в режиме Auto используется стандартная скорость",

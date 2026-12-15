@@ -292,7 +292,7 @@ export const ko: Record<TKey, string> = {
   "models.autoSpeed.forecast": "초기화 시 예상 사용량 · 목표 ≤ {limit}%",
   "models.autoSpeed.within": "할당량 목표 이내",
   "models.autoSpeed.exceed": "더 빠른 속도는 목표를 초과합니다",
-  "models.autoSpeed.cold": "기록 부족",
+  "models.autoSpeed.cold": "이 모델의 사용 기록이 부족합니다",
   "models.autoSpeed.noQuota": "이 경로에 구독 할당량 없음",
   "models.autoSpeed.noTier": "가속이 허용되지 않음",
   "models.autoSpeed.nativeStandard": "네이티브 Chat 및 Messages 요청에서 Auto는 표준 속도를 사용합니다",

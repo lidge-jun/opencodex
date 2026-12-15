@@ -400,7 +400,7 @@ export const pt: Record<TKey, string> = {
   "models.autoSpeed.forecast": "Uso previsto na redefinição · meta ≤ {limit}%",
   "models.autoSpeed.within": "Dentro da meta de cota",
   "models.autoSpeed.exceed": "Velocidades maiores excederiam a meta",
-  "models.autoSpeed.cold": "Histórico insuficiente",
+  "models.autoSpeed.cold": "Histórico insuficiente para este modelo",
   "models.autoSpeed.noQuota": "Sem cota de assinatura nesta rota",
   "models.autoSpeed.noTier": "Aceleração não permitida",
   "models.autoSpeed.nativeStandard": "O modo Auto usa a velocidade padrão nas rotas nativas de Chat e Messages",

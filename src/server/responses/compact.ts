@@ -1098,9 +1098,11 @@ async function handleResponsesCompactInTurn(
         return replayBody;
       };
       let compactTier: ReturnType<typeof captureServiceTier>;
+      let serializedCompactModel: string;
       const serializeCompactBody = () => {
         const body = { ...buildCompactSendBody() as typeof compactBody, model: route.modelId };
         const text = JSON.stringify(body);
+        serializedCompactModel = body.model;
         compactTier = captureServiceTier(text, body);
         return text;
       };
@@ -1172,7 +1174,7 @@ async function handleResponsesCompactInTurn(
             receipt?.onDispatch?.();
           },
           onWireSend: config.autoSpeed?.enabled ? event => recordJevPacingDispatch(config,
-            { provider: sendProvider, modelId: route.modelId }, sendAuthCtx,
+            { provider: sendProvider, modelId: route.modelId, sentModel: "serviceTier" in event ? event.model : serializedCompactModel }, sendAuthCtx,
             "serviceTier" in event ? event.serviceTier : compactTier(event.body)) : undefined,
         }),
         // Every credential-bearing forward send gets manual redirects, not only

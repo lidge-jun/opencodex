@@ -290,7 +290,7 @@ export const zhTW: Record<TKey, string> = {
   "models.autoSpeed.forecast": "預計重設時用量 · 目標 ≤ {limit}%",
   "models.autoSpeed.within": "預計用量在目標內",
   "models.autoSpeed.exceed": "再加速預計會超出目標",
-  "models.autoSpeed.cold": "歷史資料不足",
+  "models.autoSpeed.cold": "此模型的歷史資料不足",
   "models.autoSpeed.noQuota": "目前管道沒有可用的訂閱額度資料",
   "models.autoSpeed.noTier": "目前管道不允許加速",
   "models.autoSpeed.nativeStandard": "原生 Chat 和 Messages 請求選擇 Auto 時會使用標準速度",

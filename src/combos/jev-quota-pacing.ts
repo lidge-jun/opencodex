@@ -8,9 +8,9 @@
  * when every window stays at or under the ceiling. The rate for a tier comes from the account's own
  * observed consumption in the current reset period:
  *
- *  - consumption observed while this proxy sent only at that tier or a faster one counts as measured;
- *  - every other observed interval (standard sends, slower tiers or unlabelled traffic)
- *    is scaled by the tier's planning factor, because it shows what that demand cost at a slower tier.
+ *  - only matching wire-model intervals can establish the requested model's rate;
+ *  - a matching interval at that tier or faster counts as measured. A slower one needs a factor;
+ *  - other traffic uses the generic factors and cannot dilute the model's own rate.
  *
  * The observed rate is never reduced: the standard forecast is the plain observed rate, and no past
  * consumption is discounted on the guess that it ran at a faster tier.
@@ -18,10 +18,11 @@
  * Unknown evidence always resolves to standard: no usable account row, a stale or missing window,
  * a window without a future reset, or a current-period history shorter than the minimum span.
  */
+import { NATIVE_GPT63_ASTRA_MODEL } from "../codex/catalog/native-models";
 import { readLoadedDecisionQuotaPool } from "../lib/decision-quota-sink";
 import type { OcxComboSpeedTier } from "../types";
 import {
-  JEV_PACING_WINDOWS, readJevPacingHistory, sameJevPacingPeriod,
+  JEV_PACING_WINDOWS, jevPacingModelKey, readJevPacingHistory, sameJevPacingPeriod,
   type JevPacingPeriods, type JevPacingPoint, type JevPacingProvider, type JevPacingSeries, type JevPacingTierRank, type JevPacingWindowName,
 } from "./jev-quota-pacing-history";
 
@@ -33,7 +34,7 @@ export const JEV_PACING_TIER_RANK: Readonly<Record<JevPacedTier, JevPacingTierRa
  * tier than at standard, wherever this account has no measured consumption at that tier.
  *
  * 3 and 8 are conservative default planning parameters. They are not measured subscription burn
- * rates and not a billing statement. Measured same-account intervals replace them as they accumulate.
+ * rates and not a billing statement. Same-model measurements replace them as they accumulate.
  */
 export const JEV_PACING_PLANNING_FACTOR: Readonly<Record<OcxComboSpeedTier, number>> = { fast: 3, ultrafast: 8 };
 /** A tier is sustainable only if every window is forecast at or under this used percentage at reset. */
@@ -67,13 +68,42 @@ export interface JevPacingCurrentWindow { window: string; percent: number; obser
 
 const TIERS = ["standard", "fast", "ultrafast"] as const;
 
+function planningFactor(point: JevPacingPoint, tier: OcxComboSpeedTier, modelId?: string): number {
+  if (point.tier !== undefined && point.tier >= JEV_PACING_TIER_RANK[tier]) return 1;
+  // The account percentage already reflects the model's cost. Estimate only the change of speed.
+  if (modelId === NATIVE_GPT63_ASTRA_MODEL && tier === "fast" && point.tier === 0) return 2;
+  return JEV_PACING_PLANNING_FACTOR[tier];
+}
+
+/** Disjoint intervals count toward the same minimum, without charging the intervening time to this model. */
+function modelDemand(points: readonly JevPacingPoint[], modelId: string, minSpanMs: number) {
+  const key = jevPacingModelKey(modelId);
+  if (!key) return undefined;
+  let span = 0, intervals = 0, fast = 0, ultrafast = 0;
+  for (let index = 1; index < points.length; index++) {
+    const point = points[index]!, previous = points[index - 1]!;
+    if (point.modelKey !== key || point.tier === undefined) continue;
+    intervals++;
+    span += point.at - previous.at;
+    const delta = point.percent - previous.percent;
+    fast += delta * planningFactor(point, "fast", modelId);
+    ultrafast += delta * planningFactor(point, "ultrafast", modelId);
+  }
+  if (intervals < JEV_PACING_MIN_POINTS - 1 || span < minSpanMs) return undefined;
+  return { key, modelId, fast: fast / span, ultrafast: ultrafast / span };
+}
+
 /** Quota per millisecond a tier is forecast to consume, from consecutive points of one period. */
-function tierRate(points: readonly JevPacingPoint[], tier: JevPacedTier): number {
+function tierRate(points: readonly JevPacingPoint[], tier: JevPacedTier, demand?: ReturnType<typeof modelDemand>): number {
   let consumed = 0;
   for (let index = 1; index < points.length; index++) {
-    const delta = points[index]!.percent - points[index - 1]!.percent;
-    const measured = tier === "standard" || (points[index]!.tier !== undefined && points[index]!.tier! >= JEV_PACING_TIER_RANK[tier]);
-    consumed += measured ? delta : delta * JEV_PACING_PLANNING_FACTOR[tier];
+    const point = points[index]!, previous = points[index - 1]!;
+    const delta = point.percent - previous.percent;
+    if (tier === "standard") consumed += delta;
+    else if (demand && (point.modelKey !== demand.key || point.tier === undefined)) {
+      // A cheaper model cannot lower the target rate. A busier account can still raise it.
+      consumed += Math.max(delta * JEV_PACING_PLANNING_FACTOR[tier], demand[tier] * (point.at - previous.at));
+    } else consumed += delta * planningFactor(point, tier, demand?.modelId);
   }
   const spanMs = points.at(-1)!.at - points[0]!.at;
   return spanMs > 0 ? consumed / spanMs : Number.POSITIVE_INFINITY;
@@ -95,6 +125,7 @@ export function forecastJevPacingWindow(
   current: { percent: number; resetAt: number; observedAt: number },
   series: readonly JevPacingPoint[] | undefined,
   now: number,
+  modelId?: string,
 ): JevPacingWindowForecast | undefined {
   const lookback = Math.min(WINDOW_LENGTH_MS[window], JEV_PACING_MAX_LOOKBACK_MS);
   const tail: JevPacingPoint[] = [{ at: current.observedAt, percent: current.percent, resetAt: current.resetAt }];
@@ -111,6 +142,8 @@ export function forecastJevPacingWindow(
   tail.reverse();
   const spanMs = tail.at(-1)!.at - tail[0]!.at;
   if (tail.length < JEV_PACING_MIN_POINTS || spanMs < JEV_PACING_MIN_SPAN_MS[window]) return undefined;
+  const demand = modelId === undefined ? undefined : modelDemand(tail, modelId, JEV_PACING_MIN_SPAN_MS[window]);
+  if (modelId !== undefined && !demand) return undefined;
   const resetsInMs = current.resetAt - now;
   // A cached percentage still describes the observation instant, even close to reset.
   const forecastMs = current.resetAt - current.observedAt;
@@ -120,7 +153,7 @@ export function forecastJevPacingWindow(
   const recent = tail.slice(recentFrom);
   const projected = {} as Record<JevPacedTier, number>;
   for (const tier of TIERS) {
-    projected[tier] = current.percent + Math.max(tierRate(tail, tier), tierRate(recent, tier)) * forecastMs;
+    projected[tier] = current.percent + Math.max(tierRate(tail, tier, demand), tierRate(recent, tier, demand)) * forecastMs;
   }
   return { window, usedPercent: current.percent, resetsInMs, spanMs, points: tail.length, projected };
 }
@@ -137,6 +170,7 @@ export function chooseJevPacedTier(input: {
   windows: readonly JevPacingCurrentWindow[] | undefined;
   series: JevPacingSeries | undefined;
   periods?: JevPacingPeriods;
+  modelId?: string;
   permitted: readonly OcxComboSpeedTier[];
   ceilingPercent?: number;
   now: number;
@@ -161,7 +195,8 @@ export function chooseJevPacedTier(input: {
   }
   const forecasts: JevPacingWindowForecast[] = [];
   for (const [name, row] of current) {
-    const forecast = forecastJevPacingWindow(name, { percent: row.percent, resetAt: row.resetAt!, observedAt: row.observedAt }, input.series?.[name], now);
+    const forecast = forecastJevPacingWindow(name, { percent: row.percent, resetAt: row.resetAt!, observedAt: row.observedAt },
+      input.series?.[name], now, input.modelId);
     if (!forecast) return standard("insufficient_history");
     forecasts.push(forecast);
   }
@@ -180,6 +215,7 @@ export function jevPacedTierForAccount(
   permitted: readonly OcxComboSpeedTier[],
   now = Date.now(),
   ceilingPercent = JEV_PACING_CEILING_PERCENT,
+  modelId?: string,
 ): JevPacingChoice {
   if (!account || !permitted.length) return chooseJevPacedTier({ windows: undefined, series: undefined, permitted, now });
   const row = readLoadedDecisionQuotaPool(account.provider)?.find(candidate => candidate.id === account.id);
@@ -190,6 +226,6 @@ export function jevPacedTierForAccount(
   return chooseJevPacedTier({
     windows: row.windows,
     series: history?.series, periods: history?.periods,
-    permitted, now, ceilingPercent,
+    permitted, now, ceilingPercent, modelId,
   });
 }

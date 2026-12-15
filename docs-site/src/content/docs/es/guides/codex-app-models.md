@@ -193,8 +193,20 @@ La reserva inicial es del 5 %. Admite enteros de 0 a 99. Con la función activa,
 Si los ajustes de Auto no son válidos, `ocx config set` y `ocx config import` conservan la configuración guardada.
 Si ya se agotó la cuota de alguna ventana, Auto usa la velocidad estándar incluso con una reserva del 0 %.
 
-El historial local se comparte entre modelos que usan la misma cuenta de suscripción. El archivo
-conserva las muestras recientes hasta un máximo de 8 MiB. Cuentan los envíos con esa cuenta en modelos
+Los modelos de una misma cuenta de suscripción de Codex comparten la cuota. Auto conserva el consumo
+total de la cuenta y estima la velocidad a partir de los intervalos en que el proxy solo envió
+solicitudes al modelo elegido. Usa el modelo enviado al proveedor, de modo que una solicitud directa
+y un Combo con ese mismo destino pueden compartir datos. El consumo de un modelo en Fast no sirve
+para determinar el de otro en Fast.
+
+Para GPT-6.3 Astra, Auto usa el consumo observado en Fast cuando está disponible. En los intervalos
+con velocidad estándar de ese modelo, estima que Fast consumiría el doble. Por ejemplo, si la cuenta
+ya ha usado el 60 % y al ritmo estándar consumiría otros 16 puntos porcentuales, la previsión con
+Fast es del 92 %, dentro del objetivo inicial del 95 %. La lectura de la cuenta ya refleja el coste
+de cada modelo. Auto nunca divide esa lectura por un multiplicador del modelo.
+
+El archivo local conserva las muestras recientes y los identificadores de los modelos en forma de hash
+hasta un máximo de 8 MiB. Cuentan los envíos con esa cuenta en modelos
 que comparten su cuota, incluidas las solicitudes manuales y las de compactación nativa. Se excluyen
 los rechazos locales y las pasarelas de pago por uso. La previsión abarca desde la última lectura
 hasta el reinicio de la cuota. Al renovar las credenciales de la misma cuenta se conserva el historial.
@@ -203,8 +215,12 @@ reinicio. Si dos lecturas del mismo instante incluyen horas de reinicio válidas
 porcentajes distintos, también se reinicia la tendencia. Un aumento sin hora de reinicio no modifica el historial.
 Si una ventana deja de aparecer antes del reinicio previsto, Auto usa la velocidad estándar
 hasta que vuelva a tener datos suficientes o termine ese período.
-Cada ventana requiere tres lecturas del período actual que abarquen
-al menos 30 minutos para una ventana de cinco horas o seis horas para una semanal o mensual.
+
+Cada ventana requiere al menos tres lecturas del período actual. Se necesitan al menos dos intervalos
+con el modelo elegido que sumen 30 minutos para una ventana de cinco horas o seis horas para una
+semanal o mensual. Pueden ser intervalos separados. Si se mezclan modelos o se desconoce su identidad,
+como en historiales antiguos, el consumo cuenta para la cuota de la cuenta, pero esos intervalos
+no sirven para alcanzar el mínimo.
 Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto
 utiliza la velocidad estándar. Esto incluye las solicitudes directas y de Combo que usan Chat
 o Messages de forma nativa. El proxy quita la opción Auto antes de enviarlas y solo registra

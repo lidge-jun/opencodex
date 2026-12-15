@@ -293,7 +293,7 @@ export const tr: Record<TKey, string> = {
   "models.autoSpeed.forecast": "Sıfırlamada tahmini kullanım · hedef ≤ {limit}%",
   "models.autoSpeed.within": "Kota hedefi içinde",
   "models.autoSpeed.exceed": "Daha yüksek hızlar hedefi aşar",
-  "models.autoSpeed.cold": "Geçmiş yetersiz",
+  "models.autoSpeed.cold": "Bu model için yeterli geçmiş yok",
   "models.autoSpeed.noQuota": "Bu rota için abonelik kotası yok",
   "models.autoSpeed.noTier": "Hızlandırmaya izin verilmiyor",
   "models.autoSpeed.nativeStandard": "Auto, yerel Chat ve Messages isteklerinde standart hızı kullanır",

@@ -4645,7 +4645,7 @@ export const vi: Record<TKey, string> = {
   "models.autoSpeed.forecast": "Mức dùng dự kiến khi đặt lại · mục tiêu ≤ {limit}%",
   "models.autoSpeed.within": "Trong mục tiêu hạn mức",
   "models.autoSpeed.exceed": "Tốc độ cao hơn sẽ vượt mục tiêu",
-  "models.autoSpeed.cold": "Chưa đủ dữ liệu lịch sử",
+  "models.autoSpeed.cold": "Chưa đủ lịch sử sử dụng mô hình này",
   "models.autoSpeed.noQuota": "Tuyến này không có hạn mức thuê bao",
   "models.autoSpeed.noTier": "Không được phép tăng tốc",
   "models.autoSpeed.nativeStandard": "Auto dùng tốc độ tiêu chuẩn cho các yêu cầu Chat và Messages gốc",

@@ -113,7 +113,7 @@ test('providerFetch books a delta once and hands the recovery frame to its own o
   expect(initialBodies).toEqual([texts[1]]);
   expect(permits).toBe(1);
   expect(recoveryBodies).toEqual([texts[2]]);
-  expect(wireSends).toEqual(Array.from({ length: 3 }, () => ({ serviceTier: undefined })));
+  expect(wireSends).toEqual(Array.from({ length: 3 }, () => ({ serviceTier: undefined, model: 'fixture-model' })));
   expect(JSON.parse(recoveryBodies[0] as string).previous_response_id).toBeUndefined();
 });
 

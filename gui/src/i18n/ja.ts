@@ -292,7 +292,7 @@ export const ja: Record<TKey, string> = {
   "models.autoSpeed.forecast": "リセット時の予測使用率 · 目標 ≤ {limit}%",
   "models.autoSpeed.within": "使用率の目標範囲内",
   "models.autoSpeed.exceed": "これ以上の高速化は目標を超過",
-  "models.autoSpeed.cold": "履歴が不足しています",
+  "models.autoSpeed.cold": "このモデルの履歴が不足しています",
   "models.autoSpeed.noQuota": "この経路ではサブスクリプション枠を参照できません",
   "models.autoSpeed.noTier": "高速化は許可されていません",
   "models.autoSpeed.nativeStandard": "Chat と Messages のネイティブリクエストでは、Auto は標準速度を使います",

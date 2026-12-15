@@ -294,7 +294,7 @@ export const en = {
   "models.autoSpeed.forecast": "Projected use at reset · target ≤ {limit}%",
   "models.autoSpeed.within": "Within the quota target",
   "models.autoSpeed.exceed": "Faster tiers would exceed the target",
-  "models.autoSpeed.cold": "Insufficient history",
+  "models.autoSpeed.cold": "Not enough history for this model",
   "models.autoSpeed.noQuota": "No subscription quota for this route",
   "models.autoSpeed.noTier": "No permitted acceleration",
   "models.autoSpeed.nativeStandard": "Auto uses Standard on native Chat and Messages routes",

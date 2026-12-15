@@ -139,14 +139,27 @@ An expired period cannot evict another account. The new anchor has no measured t
 Repeated identical readings do not change the series.
 Each interval includes native compaction and sends up to and including 15 minutes before its
 start. It uses the slowest observed tier. Unknown tiers or lost sends leave it unlabelled.
+An interval can establish a model's rate only when every send names the same wire model.
+The store keeps a 96-bit SHA-256 prefix of that exact identifier alongside the tier.
+No raw model names or individual sends are persisted. A v1 sample without this key, including
+older Fast traffic, retains its contribution to account usage but cannot attest a model.
 Both age and capacity pruning advance the last lost send time, including for late windows.
 Physical sends follow the captured account identity across a token refresh. A Pool send without a
 matching writer leaves a timed unknown marker even if the generation changed while queued. A known
 different Pool lineage or main login is excluded. Quota publication still requires a live credential.
 `src/combos/jev-quota-pacing.ts` projects usage from the observation time through reset using
 loaded evidence alone. An already full window precludes acceleration even at zero reserve.
+Each current-period tail needs two or more matching intervals totalling at least 30 minutes
+for a five-hour window or six hours for weekly and monthly windows. Gaps do not count toward
+that span. A missing model trend in any window keeps Auto at Standard. The Standard forecast
+uses all observed consumption. For an accelerated forecast, matching intervals at that tier
+or faster count at their measured rate. Slower intervals use the planning factors of 3 for
+Fast and 8 for Ultrafast, except that GPT-6.3 Astra Standard to Fast uses 2. Other intervals
+use the larger of their consumption scaled by the generic factor and the selected model's
+estimated consumption over the same duration. Neither the observed percentage nor the
+usage delta gets a cross-model discount.
 
-The serializer binds the service tier to its exact HTTP body. A rebuild replaces the binding.
+The serializer binds the model and service tier to the exact HTTP body. A rebuild replaces the binding.
 Turn-state redemption and history slimming preserve it across their exact replacements.
 A body with no matching evidence leaves the interval unlabelled. The HTTP observer runs after
 local admission and before the executor, using the JSON before compression. WebSocket observations

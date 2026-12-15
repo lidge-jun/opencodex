@@ -290,7 +290,7 @@ export const es = {
   "models.autoSpeed.forecast": "Uso previsto al reiniciar · objetivo ≤ {limit}%",
   "models.autoSpeed.within": "Dentro del objetivo de cuota",
   "models.autoSpeed.exceed": "Una velocidad superior superaría el objetivo",
-  "models.autoSpeed.cold": "Historial insuficiente",
+  "models.autoSpeed.cold": "Falta historial de este modelo",
   "models.autoSpeed.noQuota": "Esta ruta no tiene cuota de suscripción",
   "models.autoSpeed.noTier": "Aceleración no permitida",
   "models.autoSpeed.nativeStandard": "Auto usa la velocidad estándar en las rutas nativas de Chat y Messages",

@@ -293,7 +293,7 @@ export const de: Record<TKey, string> = {
   "models.autoSpeed.forecast": "Nutzung bis zum Zurücksetzen · Ziel ≤ {limit}%",
   "models.autoSpeed.within": "Innerhalb des Kontingentziels",
   "models.autoSpeed.exceed": "Höhere Stufen würden das Ziel überschreiten",
-  "models.autoSpeed.cold": "Zu wenig Verlaufsdaten",
+  "models.autoSpeed.cold": "Zu wenig Verlaufsdaten für dieses Modell",
   "models.autoSpeed.noQuota": "Kein Abokontingent für diese Route",
   "models.autoSpeed.noTier": "Keine Beschleunigung erlaubt",
   "models.autoSpeed.nativeStandard": "Bei nativen Chat- und Messages-Anfragen verwendet Auto die Standardgeschwindigkeit",

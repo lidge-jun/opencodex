@@ -341,8 +341,18 @@ The reserve accepts whole percentages from 0 to 99. For example, after enabling 
 in `ocx config set` or `ocx config import` leave the saved configuration unchanged.
 If a window is already full, Auto uses Standard even with a 0% reserve.
 
-The proxy shares local quota history across models using the same Codex subscription account.
-It projects usage from the time of the latest reading through reset. Speed history includes
+Models on the same Codex subscription share a quota. Auto keeps the account's full usage
+and estimates speed from intervals when the proxy sent only the selected model. It uses
+the model sent upstream, so a direct request and a Combo targeting that model can share
+evidence. A Fast interval on one model cannot establish the Fast rate of another.
+
+For GPT-6.3 Astra, Auto uses observed Fast usage where available. For intervals at Standard
+on that model it estimates twice the consumption at Fast. For example, suppose the account
+has used 60% and the current pace at Standard would use another 16 percentage points.
+The Fast projection is 92%, within the default 95% target. The account reading already
+reflects model costs. Auto never divides that reading by a model multiplier.
+
+Auto projects usage from the time of the latest reading through reset. Speed history includes
 manual requests and native compaction sent with that account on models that share its quota.
 Local refusals and metered gateways do not contribute. Refreshing the same account's credentials
 preserves its history. A drop in usage breaks the trend even when the reset time is missing.
@@ -350,9 +360,13 @@ If two readings at the same instant both include valid reset times but disagree 
 Auto restarts that window's trend. An increase without a reset time leaves the history unchanged.
 If a window disappears before its known reset, Auto stays at Standard until it has enough
 fresh evidence for that window or the period ends.
-The file keeps recent samples within 8 MiB.
-A new history needs three readings in the current period spanning at least 30 minutes for a
-five-hour window or six hours for a weekly or monthly window. Stale or incomplete evidence,
+The local file keeps recent samples and hashed model identifiers within 8 MiB.
+
+Each window needs at least three readings in the current period. At least two intervals
+with the selected model must total 30 minutes for a five-hour window or six hours for a
+weekly or monthly window. They need not be consecutive. Intervals with mixed or unknown
+models, including older history without model identifiers, still count toward account usage
+but cannot satisfy that minimum. Stale or incomplete evidence,
 API-key routes and providers without comparable subscription windows use Standard under Auto.
 This includes direct and Combo requests sent over native Chat or Messages. The proxy removes
 the Auto setting before sending them and records Standard only when the send starts.

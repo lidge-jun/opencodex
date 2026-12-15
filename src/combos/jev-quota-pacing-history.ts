@@ -10,12 +10,12 @@
  * under the same id drops the bucket, and a sample is accepted only at the credential generation
  * the roster currently lists. Each quota window keeps its own series.
  *
- * Each interval between two retained points also records the slowest speed tier this proxy sent on
- * that account while the interval was accumulating. An interval with no recorded send, or with a
- * send whose tier is not known, stays unlabelled, and the predictor treats it as standard traffic.
+ * Each interval records the slowest tier sent. Only sends with one confirmed wire model and
+ * known tiers can establish a model's rate. Usage itself always belongs to the account.
  *
  * A request reads memory only. The file is loaded once at activation and written on a debounce.
  */
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
@@ -32,6 +32,8 @@ export interface JevPacingPoint {
   resetAt: number;
   /** Slowest tier this proxy sent while the interval ending here accumulated; absent when unknown. */
   tier?: JevPacingTierRank;
+  /** Opaque identity of the single wire model seen throughout this interval, if known. */
+  modelKey?: string;
 }
 export type JevPacingSeries = Partial<Record<JevPacingWindowName, readonly JevPacingPoint[]>>;
 /** A known period can outlive the samples that once measured its rate. No usage or tier here. */
@@ -62,7 +64,7 @@ interface Bucket {
   series: Partial<Record<JevPacingWindowName, JevPacingPoint[]>>;
   periods: JevPacingPeriods;
   /** Sends in time order; `null` is a send whose tier this proxy cannot name. */
-  sends: { at: number; tier: JevPacingTierRank | null }[];
+  sends: { at: number; tier: JevPacingTierRank | null; modelKey?: string }[];
   /** Sends at or before this instant were dropped or never recorded (restart). */
   sendsLostBefore: number;
 }
@@ -150,23 +152,33 @@ function bucketFor(key: string, create: boolean, now = 0): Bucket | undefined {
   return bucket;
 }
 
+/** Keep arbitrary wire strings out of the history file. Only exact model ids compare equal. */
+export function jevPacingModelKey(modelId: unknown): string | undefined {
+  if (typeof modelId !== "string" || modelId.length > 1024 || !modelId.trim()) return undefined;
+  return createHash("sha256").update(modelId).digest("hex").slice(0, 24);
+}
+
 /** Include the full carry before the interval, even a send exactly at the cutoff. */
-function intervalTier(bucket: Bucket, from: number, to: number): JevPacingTierRank | undefined {
+function intervalLabel(bucket: Bucket, from: number, to: number): Pick<JevPacingPoint, "tier" | "modelKey"> {
   const start = from - JEV_PACING_HISTORY_LIMITS.sendCarryMs;
-  if (start <= bucket.sendsLostBefore) return undefined;
+  if (start <= bucket.sendsLostBefore) return {};
   let slowest: JevPacingTierRank | undefined;
+  let modelKey: string | undefined;
   for (const send of bucket.sends) {
     if (send.at < start || send.at > to) continue;
-    if (send.tier === null) return undefined;
+    if (send.tier === null) return {};
+    if (slowest === undefined) modelKey = send.modelKey;
+    else if (send.modelKey !== modelKey) modelKey = undefined;
     if (slowest === undefined || send.tier < slowest) slowest = send.tier;
   }
-  return slowest;
+  return slowest === undefined ? {} : { tier: slowest, ...(modelKey && { modelKey }) };
 }
 
 /** A captured lineage survives refresh. Without one, only the exact generation can attest a tier. */
 export function noteJevPacingSend(
   provider: JevPacingProvider, id: string, tier: JevPacingTierRank | null, now = Date.now(),
   owner?: { lineage: string } | { generation: number },
+  modelId?: string,
 ): void {
   ownRoot();
   if (!finite(now)) return;
@@ -183,7 +195,7 @@ export function noteJevPacingSend(
   const last = bucket.sends.at(-1);
   // A send older than one already recorded cannot be ordered; make the affected intervals unlabelled.
   if (last && now < last.at) { bucket.sendsLostBefore = Math.max(bucket.sendsLostBefore, last.at); return; }
-  bucket.sends.push({ at: now, tier });
+  bucket.sends.push({ at: now, tier, modelKey: tier === null ? undefined : jevPacingModelKey(modelId) });
   while (bucket.sends.length > JEV_PACING_HISTORY_LIMITS.sends) discardOldestSend(bucket);
 }
 
@@ -235,10 +247,10 @@ export function recordJevPacingWindows(
     if (sameTime && row.percent === last.percent && sameJevPacingPeriod(last.resetAt, row.resetAt)) continue;
     rememberPeriod(bucket.periods, row.window, row.observedAt, row.resetAt, now);
     const anchor = points.at(-2);
-    const point = (from: number | undefined): JevPacingPoint => {
-      const tier = from === undefined ? undefined : intervalTier(bucket, from, row.observedAt);
-      return { at: row.observedAt, percent: row.percent, resetAt: row.resetAt!, ...(tier !== undefined ? { tier } : {}) };
-    };
+    const point = (from: number | undefined): JevPacingPoint => ({
+      at: row.observedAt, percent: row.percent, resetAt: row.resetAt!,
+      ...(from !== undefined && intervalLabel(bucket, from, row.observedAt)),
+    });
     // A conflict at one instant cannot define a rate. Restart without a measured tier,
     // just as for a same-period drop that thinning would otherwise hide.
     if (sameTime || (last && row.percent < last.percent && sameJevPacingPeriod(last.resetAt, row.resetAt))) {
@@ -291,6 +303,8 @@ function parsePoints(value: unknown, now: number) {
       || row.at > now || row.resetAt <= row.at || (last && row.at <= last.at)
       || (row.tier !== undefined && row.tier !== 0 && row.tier !== 1 && row.tier !== 2)) return undefined;
     last = { at: row.at, percent: row.percent, resetAt: row.resetAt, ...(row.tier !== undefined ? { tier: row.tier } : {}) };
+    // Older v1 histories retain account usage but cannot attest a model.
+    if (row.tier !== undefined && typeof row.modelKey === "string" && /^[0-9a-f]{24}$/.test(row.modelKey)) last.modelKey = row.modelKey;
     if (row.at >= now - JEV_PACING_HISTORY_LIMITS.ageMs) points.push(last);
   }
   // A legacy monthly sample can still identify the current period after it ages out.

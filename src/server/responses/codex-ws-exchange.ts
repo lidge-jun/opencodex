@@ -45,7 +45,7 @@ interface ExchangeOptions {
    */
   onPhysicalDispatch?: (frameText: string) => void;
   /** A separate post-send signal. A local send failure may still fall back to HTTP. */
-  onFrameSent?: (serviceTier: unknown) => void;
+  onFrameSent?: (serviceTier: unknown, model?: unknown) => void;
   recoverPhysicalSend?: (send: () => Promise<void>) => Promise<boolean>;
   onContinuationDispatch?: (frame: { body: Record<string, unknown>; text: string; explicitReasoningOverride?: boolean }) => void;
   /** Bun version string the caller gated on; stamped onto the stage record. */
@@ -635,7 +635,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
                 failStream("Native steering send failed; delivery is unknown");
                 throw new Error("Native steering send failed; delivery is unknown");
               }
-              if (frame.type === "response.create") options.onFrameSent?.(prepared.outgoing.service_tier);
+              if (frame.type === "response.create") options.onFrameSent?.(prepared.outgoing.service_tier, prepared.outgoing.model);
             };
             if (frame.type === "response.create") {
               // Explicit tool-result continuations are physical request starts;
@@ -679,7 +679,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         ws.send(frameText);
       } catch {
         if (received || responseCommitted) {
-          options.onFrameSent?.(prepared.serviceTier);
+          options.onFrameSent?.(prepared.serviceTier, prepared.model);
           if (terminal) session.dispose();
           failStream("codex websocket send failed after response activity");
           return;
@@ -695,7 +695,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         resolve(sseFallback(url, init));
         return;
       }
-      options.onFrameSent?.(prepared.serviceTier);
+      options.onFrameSent?.(prepared.serviceTier, prepared.model);
       if (incrementalPlan) recordIncrementalDispatch(incrementalPlan);
       sentAt = Date.now();
       if (!metadata) commitResponse();
@@ -843,7 +843,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               if (terminal || signal?.aborted) return;
               recoveryAdmissionPending = false;
               ws.send(frameText);
-              options.onFrameSent?.(prepared.serviceTier);
+              options.onFrameSent?.(prepared.serviceTier, prepared.model);
               recordIncrementalDispatch(incrementalPlan!);
               sentAt = Date.now();
             };

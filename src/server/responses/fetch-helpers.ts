@@ -327,7 +327,7 @@ export function codexWsAdmittedCaller(
 }
 
 /** HTTP supplies the JSON before compression. The socket already has the parsed frame tier. */
-export type WireSend = { body: BodyInit | null | undefined } | { serviceTier: unknown };
+export type WireSend = { body: BodyInit | null | undefined } | { serviceTier: unknown; model?: unknown };
 
 export interface ProviderFetchOptions {
   /**
@@ -581,7 +581,7 @@ export function providerFetch(
           // is claimed first, then the replay guard records the full frame that left (#8453).
           recoveryDispatch = body => { dispatch(); options.onRecoveryPhysicalDispatch?.(body); };
           try { await send(); } finally { recoveryDispatch = undefined; }
-        }, estimatedInputTokens) : false, options.providerName, observe && (serviceTier => observe({ serviceTier }))),
+        }, estimatedInputTokens) : false, options.providerName, observe && ((serviceTier, model) => observe({ serviceTier, model }))),
         { provider, http: markEgressTransparentExecutor(fallback) });
       // A WS frame is a physical send like any other, so it runs the same override: that is where a
       // key-auth send is committed to its attempt row and the send budget is rebound to the

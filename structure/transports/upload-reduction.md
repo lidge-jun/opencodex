@@ -65,7 +65,8 @@ socket lifetime and retention limits;
 `src/server/responses/fetch-helpers.ts` keeps the explicit-proxy WS path and history slimming;
 `src/server/responses/codex-ws-send-accounting.ts` keeps observe-only combo bookings at the physical
 receipt. The selected WebSocket executor captures recovery admission for a proxy delta.
-On HTTP fallback the [sent tier](../providers/jev-decision.md#loaded-advisory-quota) stays bound
+Auto observes the model and tier on each accepted create, including continuations and recovery.
+On HTTP fallback the [sent model and tier](../providers/jev-decision.md#loaded-advisory-quota) stay bound
 through turn-state redemption and input slimming only when each replacement matches the outgoing body.
 
 `src/server/management/system-routes.ts` exposes content-free send/reference byte counters.

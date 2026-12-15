@@ -8,7 +8,7 @@ import {
 } from "../../src/combos/jev-quota-pacing";
 import {
   flushJevPacingHistory, JEV_PACING_HISTORY_FILENAME, JEV_PACING_HISTORY_LIMITS, loadJevPacingHistory, noteJevPacingSend,
-  readJevPacingHistory, readJevPacingSeries,
+  jevPacingModelKey, readJevPacingHistory, readJevPacingSeries,
   recordJevPacingWindows, replaceJevPacingRoster, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests,
   type JevPacingPoint, type JevPacingTierRank,
 } from "../../src/combos/jev-quota-pacing-history";
@@ -205,6 +205,82 @@ describe("JEV quota pacing history", () => {
   });
   const reset = NOW + 3 * DAY;
   const weekly = (percent: number, observedAt: number, resetAt = reset) => [{ window: "weekly" as const, percent, observedAt, resetAt }];
+
+  const astra62 = "gpt-6.2-astra", astra63 = "gpt-6.3-astra";
+  const end = NOW + 8 * HOUR;
+  function modelHistory(intervals: { model?: string; tier: JevPacingTierRank; delta: number; other?: string }[]) {
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
+    let at = NOW - 3 * intervals.length * HOUR;
+    let used = 60 - intervals.reduce((sum, row) => sum + row.delta, 0);
+    const sample = () => recordJevPacingWindows("codex", "a", 1, weekly(used, at, end), at);
+    recordJevPacingWindows("codex", "a", 1, weekly(used, at - HOUR, end), at - HOUR);
+    sample();
+    for (const { model, tier, delta, other } of intervals) {
+      noteJevPacingSend("codex", "a", tier, at + HOUR, { generation: 1 }, model);
+      if (other) noteJevPacingSend("codex", "a", tier, at + 2 * HOUR, { generation: 1 }, other);
+      used += delta;
+      at += 3 * HOUR;
+      sample();
+    }
+    return (modelId: string) => chooseJevPacedTier({ now: NOW, modelId, windows: weekly(60, NOW, end),
+      series: readJevPacingSeries("codex", "a"), permitted: ["fast"] });
+  }
+
+  test.each([
+    [astra63, 0, "fast", 92], [astra63, 1, "fast", 76],
+    [astra62, 0, "standard", 108], [astra62, 1, "fast", 76],
+    [astra63 + "-custom", 0, "standard", 108],
+  ] as const)("uses %s tier %i only for the matching model across reload", async (model, tier, expected, fast) => {
+    const choose = modelHistory(Array.from({ length: 3 }, () => ({ model, tier, delta: 6 })));
+    const check = () => {
+      const same = choose(model);
+      expect(same.tier).toBe(expected);
+      expect(same.forecasts[0]!.projected).toMatchObject({ standard: 76, fast });
+      expect(choose(model === astra63 ? astra62 : astra63)).toMatchObject({ tier: "standard", reason: "insufficient_history" });
+    };
+    check();
+    flushJevPacingHistory();
+    await settleJevPacingHistoryPersistenceForTests();
+    expect(readFileSync(join(home, JEV_PACING_HISTORY_FILENAME), "utf8")).not.toContain(model);
+    loadJevPacingHistory(NOW);
+    check();
+  });
+
+  test("separated matching intervals count without diluting a costlier model on a quiet account", () => {
+    const choose = modelHistory([
+      { model: astra62, tier: 0, delta: 9 }, { model: astra63, tier: 1, delta: 0.6 },
+      { model: astra62, tier: 0, delta: 9 }, { model: astra63, tier: 1, delta: 0.6 },
+    ]);
+    expect(choose(astra62).forecasts[0]!.projected.fast).toBeCloseTo(132);
+    expect(choose(astra62).tier).toBe("standard");
+    expect(choose(astra63).forecasts[0]!.projected.fast).toBeGreaterThanOrEqual(choose(astra63).forecasts[0]!.projected.standard);
+  });
+
+  test("mixed, unscoped and unverified sends cannot complete a model's minimum span", () => {
+    const choose = modelHistory([
+      { model: astra63, tier: 1, delta: 1 }, { model: astra63, other: astra62, tier: 1, delta: 1 },
+      { tier: 1, delta: 1 }, { model: astra63, other: " ", tier: 1, delta: 1 },
+    ]);
+    for (const model of [astra62, astra63]) {
+      expect(choose(model)).toMatchObject({ tier: "standard", reason: "insufficient_history" });
+    }
+  });
+
+  test("a matching weekly trend cannot cover a short window with legacy or other-model Fast labels", () => {
+    modelHistory([{ model: astra63, tier: 0, delta: 6 }, { model: astra63, tier: 0, delta: 6 }]);
+    const resetAt = NOW + HOUR;
+    const choose = (model?: string, minutes = 30) => {
+      const short = ramp(resetAt, NOW, minutes * MIN, 10, 12, 3, 1)
+        .map(point => ({ ...point, modelKey: jevPacingModelKey(model) }));
+      return chooseJevPacedTier({ now: NOW, modelId: astra63, permitted: ["fast"],
+        windows: [...weekly(60, NOW, end), reading("5h", 12, resetAt)],
+        series: { ...readJevPacingSeries("codex", "a"), "5h": short } });
+    };
+    for (const result of [choose(), choose(astra62), choose(astra63, 29)]) {
+      expect(result).toMatchObject({ tier: "standard", reason: "insufficient_history" });
+    }
+    expect(choose(astra63)).toMatchObject({ tier: "fast", reason: "sustainable" });
+  });
 
   test("a roster withdrawal persists on the next debounce even without another sample", async () => {
     const account = { id: "a", lineage: "lineage-a", generation: 1 };
@@ -586,7 +662,10 @@ describe("JEV quota pacing history", () => {
     for (let i = count - 1; i >= 0; i--) {
       const at = NOW - i * resolutionMs;
       const windows = [...weekly(10, at), { window: "5h", percent: 5, observedAt: at, resetAt: NOW + HOUR }];
-      for (const row of rows) recordJevPacingWindows("codex", row.id, 1, windows, NOW);
+      for (const row of rows) {
+        noteJevPacingSend("codex", row.id, 1, at - MIN, { generation: 1 }, astra63);
+        recordJevPacingWindows("codex", row.id, 1, windows, at);
+      }
     }
     flushJevPacingHistory();
     await settleJevPacingHistoryPersistenceForTests();
@@ -599,6 +678,7 @@ describe("JEV quota pacing history", () => {
       const history = readJevPacingHistory("codex", row.id);
       for (const name of ["5h", "weekly"] as const) {
         expect(history?.series[name]?.at(-1)?.at).toBe(NOW);
+        expect(history?.series[name]?.at(-1)?.modelKey).toBe(jevPacingModelKey(astra63));
         expect(history?.series[name]?.at(-3)?.at).toBe(NOW - 2 * resolutionMs);
         expect(history?.periods[name]).toEqual({ at: NOW, resetAt: name === "5h" ? NOW + HOUR : reset });
       }

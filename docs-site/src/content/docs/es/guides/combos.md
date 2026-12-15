@@ -157,7 +157,9 @@ Un alias nativo se hace cargo intencionalmente de un ID de modelo de primera per
 
 Al activar la [velocidad automática](/es/guides/codex-app-models/#auto-speed), los combos con opciones
 de velocidad también ofrecen Auto. Se mantienen el destino y la cuenta elegidos. Auto respeta las
-velocidades permitidas para ese destino y usa la estándar si falta historial de suscripción.
+velocidades permitidas para ese destino y usa la estándar hasta que la cuenta elegida tenga
+suficiente historial del modelo enviado al proveedor. Se cuentan tanto las solicitudes directas
+como las de Combo a ese modelo.
 
 En el panel actual, abre **Modelos → Combos**, activa **Configurar velocidades por destino** y marca
 **Rápido** o **Ultrarrápido** en cada destino donde quieras permitir esos modos. Deja ambas casillas
