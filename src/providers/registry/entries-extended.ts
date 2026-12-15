@@ -1610,8 +1610,8 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     preserveCustomDestination: true,
     defaultModel: "gpt-6.2-sol",
     models: [
-      "gpt-6.2-sol", "gpt-6.2-astra", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "gemini-4-hydrogen", "deepseek-v4.1-flash",
-      "glm-5.3", "kimi-k3", "grok-4.7",
+      "gpt-6.2-sol", "gpt-6.2-astra", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5",
+      "gemini-4-hydrogen", "deepseek-v4.1-flash", "glm-5.3", "kimi-k3", "grok-4.7",
     ],
     modelDiscovery: {
       filter: {
