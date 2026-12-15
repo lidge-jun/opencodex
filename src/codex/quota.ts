@@ -1135,11 +1135,24 @@ export function getAccountQuota(accountId: string): StoredAccountQuota | null {
   return quota.shortOnlyObservedAt === undefined ? quota : { ...quota, shortOnlyObservedAt: undefined };
 }
 
-export function hasCurrentPoolShortWindowAbsence(quota: StoredAccountQuota, record: CodexAccountCredentialRecord | null): boolean {
+function poolShortWindowObservedAt(quota: StoredAccountQuota, record: CodexAccountCredentialRecord | null): number | undefined {
   const evidence = poolShortWindowEvidence.get(quota);
-  if (quota.shortWindowAbsent !== true || !evidence || evidence.identity !== poolQuotaHistoryIdentityOf(record)) return false;
-  const age = Date.now() - evidence.observedAt;
+  return quota.shortWindowAbsent === true && evidence && evidence.identity === poolQuotaHistoryIdentityOf(record)
+    ? evidence.observedAt
+    : undefined;
+}
+
+export function hasCurrentPoolShortWindowAbsence(quota: StoredAccountQuota, record: CodexAccountCredentialRecord | null): boolean {
+  const observedAt = poolShortWindowObservedAt(quota, record);
+  if (observedAt === undefined) return false;
+  const age = Date.now() - observedAt;
   return age >= 0 && age <= CODEX_CAPACITY_MAX_QUOTA_AGE_MS;
+}
+
+/** Partial headers can renew usage, but cannot postpone the next topology read. */
+export function poolQuotaRefreshObservedAt(quota: StoredAccountQuota, record: CodexAccountCredentialRecord | null): number {
+  const observedAt = poolShortWindowObservedAt(quota, record);
+  return observedAt === undefined ? quota.updatedAt : Math.min(quota.updatedAt, observedAt);
 }
 
 /** No physical-auth reads; unrelated legacy quota consumers cannot mutate this evidence. */

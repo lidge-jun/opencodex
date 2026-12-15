@@ -13,6 +13,8 @@ are skipped. A credit observation younger than three minutes is retained; due or
 uses the existing bounded-concurrency quota reader with cache bypass, because traffic headers can
 keep aggregate usage fresh while the independent credit clock expires.
 
+Ordinary pool priming uses the [same topology freshness rule as normal pool reads](../quota-snapshots.md#codex-short-window-coverage).
+
 The existing per-credential attempt map bounds retries to at least three minutes. Query backoff,
 request admission and generation/configuration publication fences remain owned by the quota reader.
 Only actual WHAM evidence advances the credit clock. A failed read leaves stale evidence unusable;

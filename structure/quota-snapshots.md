@@ -33,6 +33,8 @@ Pool evidence travels with the credential publication identity and original WHAM
 pool response header without a short-window reading can update usage without replacing or renewing
 that evidence. A declared short window or a new WHAM observation with unknown topology drops the
 proof. Old snapshots without proof or a matching identity do not reduce expected coverage.
+Ordinary pool reads and background priming use the older of the usage and current topology
+observations for the existing five-minute probe interval. Headers cannot postpone WHAM renewal.
 An applicable window without a readable percentage still counts toward expected coverage. The proof
 affects the report cache key, and the provider report keeps its existing JSON shape.
 

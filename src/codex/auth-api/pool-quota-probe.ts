@@ -4,7 +4,7 @@ import { fetchCodexUsage } from "../quota-query-backoff";
 import type { CodexUsageOwner } from "../quota-query-backoff";
 import { capturePoolQuotaWriter, getValidCodexToken, isCodexAccountGenerationLive, forceRefreshCodexPoolToken, markCodexAccountValidated, markCodexAccountValidationFailed, readCodexAccountRecord, isTerminalCodexPoolRefreshFailure, CodexCredentialGenerationConflictError, CodexCredentialRefreshLockTimeoutError, CodexCredentialRefreshBusyError, CodexCredentialRefreshStaleError, TokenRefreshError } from "../account-store";
 import type { PoolQuotaWriter } from "../quota-types";
-import { isValidWhamHistoryObservation, getAccountQuota, isCompleteCodexQuotaRecoverySnapshot, parseObservedUsageQuota, parseWhamCredits, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../quota";
+import { isValidWhamHistoryObservation, getAccountQuota, isCompleteCodexQuotaRecoverySnapshot, parseObservedUsageQuota, parseWhamCredits, poolQuotaRefreshObservedAt, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../quota";
 import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
 import type { ManualResetRefreshLineage } from "../routing";
 import { clearAccountNeedsReauth, markAccountNeedsReauth } from "../account-runtime-state";
@@ -537,14 +537,15 @@ export async function fetchPoolAccountQuota(
   mayDispatch?: PoolQuotaProbeEvidence["mayDispatch"],
 ): Promise<PoolQuotaResult> {
   const existing = getAccountQuota(accountId);
-  if (afterDispatchSequence === undefined && !forceRefresh && existing && Date.now() - existing.updatedAt < POOL_CACHE_TTL) {
+  const record = readCodexAccountRecord(accountId);
+  if (afterDispatchSequence === undefined && !forceRefresh && existing
+    && Date.now() - poolQuotaRefreshObservedAt(existing, record) < POOL_CACHE_TTL) {
     return {
       quota: existing,
       needsReauth: false,
-      credentialGeneration: readCodexAccountRecord(accountId)?.generation,
+      credentialGeneration: record?.generation,
     };
   }
-  const record = readCodexAccountRecord(accountId);
   // The token endpoint already called this grant revoked or expired. Only a re-login or a
   // completed validation rewrites the record and drops the marker, so until then a passive read
   // (dashboard poll, listing, priming, recovery probe) would only POST the dead refresh token again

@@ -148,7 +148,7 @@ test.each(["unknown observation", "credential replacement"])("a stored pool seat
   }
 });
 
-test.each(["weekly header", "short declared without usage", "WHAM proof expired"])(
+test.each(["weekly header", "short declared without usage", "WHAM proof due for renewal"])(
   "weekly-only pool seat after %s",
   async change => {
     const config = configForPool();
@@ -172,7 +172,8 @@ test.each(["weekly header", "short declared without usage", "WHAM proof expired"
         "x-codex-primary-used-percent": "61",
       });
       const apply = () => applyAccountQuotaFromUpstreamHeaders("team-seat", headers, undefined, undefined, { poolWriter: writer, poolResponse: true });
-      if (change === "WHAM proof expired") {
+      const renewalDue = change === "WHAM proof due for renewal";
+      if (renewalDue) {
         setSystemTime(start + 25 * 60_000);
         apply();
         setSystemTime(start + 31 * 60_000);
@@ -180,16 +181,18 @@ test.each(["weekly header", "short declared without usage", "WHAM proof expired"
       apply();
       const before = upstream.mock.calls.length;
       const report = (await fetchProviderQuotaReports(config)).reports[0];
-      const complete = change === "weekly header";
+      const complete = change !== "short declared without usage";
       expect(report?.aggregation).toMatchObject({
         fiveHour: { includedAccounts: 1, excludedAccounts: complete ? 0 : 1, incomplete: !complete },
         weekly: { includedAccounts: 2, excludedAccounts: 0, incomplete: false },
         partialWindowAccounts: complete ? 0 : 1, incomplete: !complete,
       });
-      expect(report?.quota.weeklyPercent).toBeCloseTo((5 * 30 + 61) / 6, 10);
-      const calls = upstream.mock.calls.slice(before);
-      expect(calls).toHaveLength(change === "WHAM proof expired" ? 1 : 0);
-      if (calls.length > 0) expect(new Headers(calls[0]?.[1]?.headers).get("ChatGPT-Account-Id")).toBe("main-wham");
+      expect(report?.quota.weeklyPercent).toBeCloseTo((5 * 30 + (renewalDue ? 60 : 61)) / 6, 10);
+      const calledAccounts = upstream.mock.calls.slice(before)
+        .map(([, init]) => new Headers(init?.headers).get("ChatGPT-Account-Id")).sort();
+      expect(calledAccounts).toEqual(renewalDue ? ["main-wham", "team-wham"] : []);
+      await fetchProviderQuotaReports(config);
+      expect(upstream).toHaveBeenCalledTimes(before + calledAccounts.length);
     } finally {
       upstream.mockRestore();
     }
