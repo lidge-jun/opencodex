@@ -221,7 +221,7 @@ describe("advice formatting", () => {
 });
 
 describe("worker notice and external MCP detection", () => {
-  test("injectAdvisorWorkerNotice inserts developer notice before the latest user turn once", () => {
+  test("injectAdvisorWorkerNotice adds a single stable runtime system block", () => {
     const parsed = parseRequest({
       model: "deepseek-chat",
       stream: false,
@@ -231,14 +231,37 @@ describe("worker notice and external MCP detection", () => {
         { role: "user", content: [{ type: "input_text", text: "Latest task" }] },
       ],
     });
+    const before = structuredClone(parsed.context.messages);
     expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
-    const devIdx = parsed.context.messages.findIndex(
-      m => m.role === "developer" && typeof m.content === "string" && m.content.includes(ADVISOR_WORKER_NOTICE_MARKER),
-    );
-    const lastUserIdx = parsed.context.messages.findLastIndex(m => m.role === "user");
-    expect(devIdx).toBe(lastUserIdx - 1);
+    expect(parsed.context.messages).toEqual(before);
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice()]);
+    expect(parsed.context.proxySystemPrompt).toEqual([{ blockIndex: 0, suffix: buildAdvisorWorkerNotice(), advisorToolName: "advisor" }]);
     expect(hasAdvisorWorkerNotice(parsed)).toBe(true);
     expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
+    expect(injectAdvisorWorkerNotice(parsed, "consult_advisor")).toBe(true);
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice("consult_advisor")]);
+    // Removing runtime policy preserves other owned system blocks and their indexes.
+    parsed.context.systemPrompt!.push("Other runtime note");
+    parsed.context.proxySystemPrompt!.push({ blockIndex: 1, suffix: "Other runtime note" });
+    removeAdvisorWorkerNotice(parsed);
+    expect(parsed.context.systemPrompt).toEqual(["Other runtime note"]);
+    expect(parsed.context.proxySystemPrompt).toEqual([{ blockIndex: 0, suffix: "Other runtime note" }]);
+    expect(parsed.context.messages).toEqual(before);
+  });
+
+  test("keeps the runtime system block when replaying redacted thinking", () => {
+    const parsed = parseRequest({ model: "deepseek-chat", input: [{ role: "user", content: "hi" }] });
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    parsed.context.messages.push({
+      role: "assistant",
+      content: [{ type: "thinking", thinking: "", redacted: ["opaque-replay"] }],
+      timestamp: Date.now(),
+    });
+
+    removeAdvisorWorkerNotice(parsed);
+
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice()]);
+    expect(parsed.context.proxySystemPrompt?.[0]?.advisorToolName).toBe("advisor");
   });
 
   test("hasAdvisorWorkerNotice detects marker inside content part arrays", () => {
@@ -264,8 +287,7 @@ describe("worker notice and external MCP detection", () => {
     expect(hasExternalAdvisorMcpTool(parsed)).toBe(true);
     expect(findExternalAdvisorMcpToolName(parsed)).toBe("mcp__opencodex-advisor__consult_advisor");
     expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
-    const notice = parsed.context.messages.find(m => m.role === "developer");
-    expect(String(notice?.content)).toContain("mcp__opencodex-advisor__consult_advisor");
+    expect(parsed.context.systemPrompt?.join("\n")).toContain("mcp__opencodex-advisor__consult_advisor");
   });
 });
 
@@ -306,7 +328,7 @@ describe("full contextMode and system-reminder stripping", () => {
     expect(fullPrompt).not.toContain("[truncated");
   });
 
-  test("re-anchors advisor notice without duplication after a long tool loop", () => {
+  test("replaces legacy runtime message with stable system guidance without altering tool pairs", () => {
     const input: Array<Record<string, unknown>> = [
       { role: "user", content: "Investigate intermittent failure" },
     ];
@@ -325,16 +347,16 @@ describe("full contextMode and system-reminder stripping", () => {
     expect(hasAdvisorWorkerNotice(parsed)).toBe(false);
     expect(injectAdvisorWorkerNotice(parsed, "mcp__opencodex-advisor__consult_advisor")).toBe(true);
 
-    const notices = parsed.context.messages.filter(
-      message => message.role === "developer"
-        && typeof message.content === "string"
-        && message.content.includes(ADVISOR_WORKER_NOTICE_MARKER),
-    );
-    expect(notices).toHaveLength(1);
-    expect(notices[0]!.content).toContain("mcp__opencodex-advisor__consult_advisor");
-    expect(notices[0]!.content).toContain("URGENT:");
-    // Placed after the final tool_result so tool_call -> tool_result pairs are never split.
-    expect(parsed.context.messages.at(-1)?.role).toBe("developer");
+    expect(parsed.context.messages.some(message => message.role === "developer")).toBe(false);
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice("mcp__opencodex-advisor__consult_advisor")]);
+    expect(parsed.context.systemPrompt![0]).toContain("After two recent tool errors");
+    expect(parsed.context.messages.map(message => message.role)).toEqual(["user", "assistant", "toolResult", "assistant", "toolResult", "assistant", "toolResult", "assistant", "toolResult"]);
+    // Runtime error state does not change the policy on the next freshly parsed request.
+    for (const message of parsed.context.messages) if (message.role === "toolResult") message.isError = true;
+    const newTurn = parseRequest({ model: "deepseek-chat", stream: false, input });
+    for (const message of newTurn.context.messages) if (message.role === "toolResult") message.isError = true;
+    expect(injectAdvisorWorkerNotice(newTurn, "mcp__opencodex-advisor__consult_advisor")).toBe(true);
+    expect(newTurn.context.systemPrompt).toEqual(parsed.context.systemPrompt);
     expect(hasAdvisorWorkerNotice(parsed)).toBe(true);
     expect(injectAdvisorWorkerNotice(parsed, "mcp__opencodex-advisor__consult_advisor")).toBe(false);
   });
@@ -350,8 +372,8 @@ describe("full contextMode and system-reminder stripping", () => {
     });
     expect(hasAdvisorWorkerNotice(parsed)).toBe(false);
     expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
-    const tailDev = parsed.context.messages.filter(m => m.role === "developer");
-    expect(tailDev).toHaveLength(1);
+    expect(parsed.context.messages.filter(m => m.role === "developer")).toHaveLength(0);
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice()]);
   });
 
   test("preserves application-owned developer messages headed ## Advisor across long tool loops", () => {
@@ -371,14 +393,15 @@ describe("full contextMode and system-reminder stripping", () => {
       content: appNotice,
       timestamp: Date.now(),
     });
-    expect(hasAdvisorWorkerNotice(parsed)).toBe(false);
-    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    expect(hasAdvisorWorkerNotice(parsed)).toBe(true);
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
 
     const devTexts = parsed.context.messages
       .filter(m => m.role === "developer")
       .map(m => String(m.content));
     expect(devTexts).toContain(appNotice);
-    expect(devTexts.length).toBe(2);
+    expect(devTexts.length).toBe(1);
+    expect(parsed.context.systemPrompt ?? []).toHaveLength(0);
   });
 
   test("findExternalAdvisorMcpToolName and hasExternalAdvisorMcpTool respect tool_choice", () => {
@@ -423,7 +446,8 @@ describe("full contextMode and system-reminder stripping", () => {
       tools: [{ type: "custom", name: "exec", description: "Run JavaScript code to orchestrate tool calls" }],
     });
     expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
-    const notice = String(parsed.context.messages.find(message => message.role === "developer")?.content);
+    const notice = parsed.context.systemPrompt?.find(part => part.includes("## Advisor"));
+    expect(parsed.context.messages.some(message => message.role === "developer")).toBe(false);
     expect(notice).toContain("Call `advisor` as its own tool.");
     expect(notice).toContain("Inside `exec`, `tools.advisor` is not defined");
     expect(notice).not.toContain("URGENT:");
