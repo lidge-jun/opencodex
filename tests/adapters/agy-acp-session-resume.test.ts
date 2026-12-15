@@ -133,6 +133,24 @@ describe("session resume", () => {
       expect(takeKeptSession(replay, replay.modelId)).toBeUndefined();
     });
 
+    test("an earlier history whose tool results swapped calls starts fresh and retires the kept session", async () => {
+      const pair = (firstCall: string, secondCall: string) => [
+        { role: "assistant" as const, content: [
+          { type: "toolCall" as const, id: "call_a", name: "read_fixture", arguments: {} },
+          { type: "toolCall" as const, id: "call_b", name: "read_fixture", arguments: {} },
+        ] },
+        { ...toolResult, toolCallId: firstCall, content: "one" },
+        { ...toolResult, toolCallId: secondCall, content: "two" },
+      ];
+      const removed = Promise.withResolvers<void>();
+      const workspace = { dir: "fixture", tmp: "fixture", remove: async () => { removed.resolve(); } };
+      keepSessionForTests(fixtureResumeOwner, callId, "associated-session", workspace, "gemini-3.8-flash",
+        [...originalHistory, ...pair("call_a", "call_b")]);
+      const swapped = followUp([...structuredClone(originalHistory), ...pair("call_b", "call_a"), toolCall, toolResult]);
+      expect(takeKeptSession(swapped, swapped.modelId)).toBeUndefined();
+      await removed.promise;
+    });
+
     test("a compacted history that starts with the kept tool call starts fresh and retires the pre-compaction session", async () => {
       const { removed } = keptWithRemovalSignal();
       const compacted = followUp([toolCall, toolResult]);

@@ -260,7 +260,8 @@ function retireKept(entry: KeptSession, removeWorkspace = true): void {
 function extractMessageText(message: OcxParsedRequest["context"]["messages"][number] | undefined): string {
   if (!message) return "";
   if (message.role === "toolResult") {
-    return typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
+    const output = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
+    return JSON.stringify([message.toolCallId, message.isError, output]);
   }
   if (typeof message.content === "string") return message.content;
   return message.content
