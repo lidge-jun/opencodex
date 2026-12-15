@@ -44,7 +44,7 @@ import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
 import {
-  compareCodexVersions,
+  codexVersionSupportsPersistent,
   formatClampLogLines,
   formatRuntimeLogLine,
   displayCodexRuntimePath,
@@ -436,8 +436,7 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
     if (typeof model.default_reasoning_level === "string") efforts.add(model.default_reasoning_level);
   }
   if (!efforts.size) return null;
-  // Codex 0.177 supports persistent_turn_budget before its bundle lists GPT-6.3 Astra.
-  if (compareCodexVersions(version, "0.177.0") >= 0) efforts.add("persistent");
+  if (codexVersionSupportsPersistent(version)) efforts.add("persistent");
   return efforts;
 }
 
