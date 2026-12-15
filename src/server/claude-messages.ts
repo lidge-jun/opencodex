@@ -1843,7 +1843,8 @@ async function handleClaudeCountTokensInner(
       model = countFastRow.baseId;
       raw.model = model;
     }
-    captureClaudeInbound("count_tokens", raw, resolveInboundModel(model, cc), req.headers.get("anthropic-beta") ?? undefined);
+    const resolvedModel = resolveInboundModel(model, cc);
+    captureClaudeInbound("count_tokens", raw, resolvedModel, req.headers.get("anthropic-beta") ?? undefined);
     if (wantsNativePassthrough(req, config, requestPolicy, model, cc)) {
       return await anthropicNativePassthrough(req, config, { model, provider: "anthropic-native", surface: "claude" }, undefined, raw, "/v1/messages/count_tokens");
     }
@@ -1858,7 +1859,7 @@ async function handleClaudeCountTokensInner(
     const inputTokens = estimateClaudeRequestTokens(
       nativeCountBody ?? raw,
       model,
-      thinkingProjectionForPreview(config, model),
+      thinkingProjectionForPreview(config, resolvedModel),
     );
     return new Response(JSON.stringify({ input_tokens: inputTokens }), {
       status: 200,

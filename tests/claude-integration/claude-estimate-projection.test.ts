@@ -207,9 +207,10 @@ test("count_tokens prices the wire the modelAdapters override selects, in both d
     ] }],
   };
   const chatWire = estimateClaudeRequestTokens({ messages: [user, { role: "assistant", content: [text] }] }, body.model);
-  const responsesWire = estimateClaudeRequestTokens({ messages: [user, { role: "assistant", content: [thinking, text] }] }, body.model);
+  const responsesBody = { messages: [user, { role: "assistant", content: [thinking, text] }] };
+  const responsesWire = estimateClaudeRequestTokens(responsesBody, body.model);
   const nativeWire = estimateClaudeRequestTokens(body, body.model);
-  const countFor = async (providerAdapter: string, override?: string): Promise<number> => {
+  const countFor = async (providerAdapter: string, override?: string, model = body.model): Promise<number> => {
     const config = {
       port: 0,
       defaultProvider: "mock",
@@ -222,11 +223,12 @@ test("count_tokens prices the wire the modelAdapters override selects, in both d
           ...(override ? { modelAdapters: { "test-model": override } } : {}),
         },
       },
+      claudeCode: { modelMap: { "claude-mapped": body.model } },
     } as unknown as OcxConfig;
     const response = await handleClaudeCountTokens(new Request("http://localhost/v1/messages/count_tokens", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, model }),
     }), config);
     expect(response.status).toBe(200);
     return ((await response.json()) as { input_tokens: number }).input_tokens;
@@ -236,6 +238,10 @@ test("count_tokens prices the wire the modelAdapters override selects, in both d
   // Responses keeps visible reasoning in the estimate, regardless of how its wire was selected.
   expect(await countFor("openai-chat", "openai-responses")).toBe(responsesWire);
   expect(await countFor("openai-responses")).toBe(responsesWire);
+  // modelMap chooses the wire, but the client label still selects the token estimate ratio.
+  const mappedWire = estimateClaudeRequestTokens(responsesBody, "claude-mapped");
+  expect(mappedWire).not.toBe(responsesWire);
+  expect(await countFor("openai-chat", "openai-responses", "claude-mapped")).toBe(mappedWire);
   expect(await countFor("anthropic")).toBe(nativeWire);
   expect(chatWire).toBeLessThan(responsesWire);
   expect(responsesWire).toBeLessThan(nativeWire);
