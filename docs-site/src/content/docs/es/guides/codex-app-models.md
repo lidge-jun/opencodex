@@ -179,8 +179,9 @@ La publicidad del catálogo de los dos niveles superiores es incondicional: `ocx
 ## Velocidad automática
 
 Activa **Velocidad automática** en **Modelos → Configuración del modelo** y actualiza la lista de modelos
-del cliente. Los modelos con Fast o Ultrafast ofrecen la opción **Auto**. **Usar Auto por defecto**
-cambia la selección inicial del catálogo. El cliente puede conservar su propia elección.
+del cliente. En los modelos con Fast o Ultrafast, elige **Auto** en el selector de velocidad
+del cliente. **Usar Auto por defecto** cambia la selección inicial del catálogo.
+El cliente puede conservar su propia elección.
 Si la solicitud omite `service_tier`, se sigue aplicando la política de Fast. Por ejemplo,
 si se fuerza Fast, una ruta compatible puede enviar `priority`. Las opciones manuales mantienen su comportamiento habitual.
 Al desactivar la función, solo se recupera la velocidad anterior si el modelo aún la admite.
@@ -197,12 +198,18 @@ conserva las muestras recientes hasta un máximo de 8 MiB. Cuentan los envíos c
 que comparten su cuota, incluidas las solicitudes manuales y las de compactación nativa. Se excluyen
 los rechazos locales y las pasarelas de pago por uso. La previsión abarca desde la última lectura
 hasta el reinicio de la cuota. Al renovar las credenciales de la misma cuenta se conserva el historial.
-Si baja el porcentaje de uso, Auto inicia un historial nuevo para esa ventana aunque falte la hora
-de reinicio. Ocurre lo mismo si dos lecturas del mismo instante difieren.
+Si baja el porcentaje de uso, Auto descarta la tendencia de esa ventana aunque falte la hora de
+reinicio. Si dos lecturas del mismo instante incluyen horas de reinicio válidas pero indican
+porcentajes distintos, también se reinicia la tendencia. Un aumento sin hora de reinicio no modifica el historial.
+Si una ventana deja de aparecer antes del reinicio previsto, Auto usa la velocidad estándar
+hasta que vuelva a tener datos suficientes o termine ese período.
 Cada ventana requiere tres lecturas del período actual que abarquen
 al menos 30 minutos para una ventana de cinco horas o seis horas para una semanal o mensual.
 Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto
-utiliza la velocidad estándar. Ultrafast también requiere permiso para la credencial en uso.
+utiliza la velocidad estándar. Esto incluye las solicitudes directas y de Combo que usan Chat
+o Messages de forma nativa. El proxy quita la opción Auto antes de enviarlas y solo registra
+la velocidad estándar cuando comienza el envío.
+Ultrafast también requiere permiso para la credencial en uso.
 Si la política de la solicitud excluye a esa cuenta de Ultrafast, Auto usa Fast cuando está
 permitido y la cuota alcanza hasta el reinicio. En los demás casos usa la velocidad estándar.
 Auto vuelve a comprobar la política en cada reintento.

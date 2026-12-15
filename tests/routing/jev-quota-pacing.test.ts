@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,7 +7,8 @@ import {
   type JevPacingCurrentWindow,
 } from "../../src/combos/jev-quota-pacing";
 import {
-  flushJevPacingHistory, JEV_PACING_HISTORY_FILENAME, JEV_PACING_HISTORY_LIMITS, loadJevPacingHistory, noteJevPacingSend, readJevPacingSeries,
+  flushJevPacingHistory, JEV_PACING_HISTORY_FILENAME, JEV_PACING_HISTORY_LIMITS, loadJevPacingHistory, noteJevPacingSend,
+  readJevPacingHistory, readJevPacingSeries,
   recordJevPacingWindows, replaceJevPacingRoster, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests,
   type JevPacingPoint, type JevPacingTierRank,
 } from "../../src/combos/jev-quota-pacing-history";
@@ -343,6 +344,35 @@ describe("JEV quota pacing history", () => {
       .toMatchObject({ tier: "standard", reason: "insufficient_history" });
   });
 
+  for (const dropAgo of [15, 20]) test(`a resetless drop ${dropAgo} minutes ago preserves a missing window until reset`, async () => {
+    const now = Date.now(), weeklyReset = now + 10 * MIN, shortReset = now + HOUR;
+    const account = { provider: "codex-main" as const, id: "__main__" };
+    reconcileJevQuotaActivation({ port: 0, defaultProvider: "openai", providers: {}, autoSpeed: { enabled: true } });
+    notifyMainRosterChanged(() => ({ generation: 1, usable: true, lineage: "main-lineage" }));
+    const publish = (row: Parameters<typeof publishDecisionAccountQuota>[3][number], partial = true) =>
+      publishDecisionAccountQuota(account.provider, account.id, 1, [row], partial);
+    const choose = (at = now) => jevPacedTierForAccount(account, ["fast"], at);
+    const series = () => readJevPacingSeries(account.provider, account.id);
+    for (const ago of [480, 240, 20]) publish({ window: "weekly", percent: 40, resetAt: weeklyReset, observedAt: now - ago * MIN });
+    for (const ago of [120, 60]) publish({ window: "5h", percent: 10, resetAt: shortReset, observedAt: now - ago * MIN });
+    publish({ window: "weekly", percent: 35, observedAt: now - dropAgo * MIN });
+    expect(series()?.weekly).toBeUndefined();
+    publish({ window: "5h", percent: 10, resetAt: shortReset, observedAt: now }, false);
+    expect(choose()).toMatchObject({ tier: "standard", reason: "missing_window" });
+    flushJevPacingHistory();
+    await settleJevPacingHistoryPersistenceForTests();
+    loadJevPacingHistory(now);
+    expect(series()?.weekly).toBeUndefined();
+    expect(choose()).toMatchObject({ tier: "standard", reason: "missing_window" });
+    expect(choose(weeklyReset).tier).toBe("fast");
+    // A delayed pre-break point cannot re-anchor the window, even after the snapshot omitted it.
+    publish({ window: "weekly", percent: 40, resetAt: weeklyReset, observedAt: now - 25 * MIN });
+    expect(series()?.weekly).toBeUndefined();
+    publish({ window: "weekly", percent: 46, resetAt: weeklyReset, observedAt: now });
+    expect(series()?.weekly).toEqual([{ at: now, percent: 46, resetAt: weeklyReset }]);
+    expect(choose()).toMatchObject({ tier: "standard", reason: "insufficient_history" });
+  });
+
   test.each([5, 20])("a same-millisecond conflict at %i percent restarts only the affected trend", percent => {
     replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
     for (const ago of [8, 4, 0, 0]) recordJevPacingWindows("codex", "a", 1, weekly(10, NOW - ago * HOUR), NOW);
@@ -514,6 +544,40 @@ describe("JEV quota pacing history", () => {
       .toEqual([1, undefined, undefined, 1]);
   });
 
+  test("a monthly deadline outlives its rate samples, but not the reset or account", async () => {
+    const account = { id: "a", lineage: "lineage-a", generation: 1 };
+    const resetAt = NOW + 30 * DAY;
+    const history = () => readJevPacingHistory("codex", "a");
+    replaceJevPacingRoster("codex", [account]);
+    recordJevPacingWindows("codex", "a", 1, [{ window: "monthly", observedAt: NOW, percent: 45, resetAt }], NOW);
+    flushJevPacingHistory();
+    await settleJevPacingHistoryPersistenceForTests();
+    loadJevPacingHistory(NOW + 9 * DAY);
+    expect(history()?.series.monthly).toBeUndefined();
+    expect(history()?.periods.monthly).toEqual({ at: NOW, resetAt });
+    loadJevPacingHistory(resetAt);
+    expect(history()?.periods.monthly).toBeUndefined();
+    loadJevPacingHistory(NOW + 9 * DAY);
+    replaceJevPacingRoster("codex", [{ ...account, lineage: "other-account" }]);
+    expect(history()).toBeUndefined();
+  });
+
+  test("version 1 samples supply missing period metadata and invalid deadlines are ignored", () => {
+    const original = { at: NOW, percent: 10, resetAt: reset };
+    const old = { at: NOW - 9 * DAY, percent: 25, resetAt: NOW + 10 * DAY };
+    const account = { lineage: "lineage-a", series: { weekly: [original], monthly: [old] } };
+    const path = join(home, JEV_PACING_HISTORY_FILENAME);
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: account.lineage, generation: 1 }]);
+    for (const periods of [undefined, { monthly: { at: NOW, resetAt: NOW + 365 * DAY }, "5h": { at: NOW + 1, resetAt: reset } }]) {
+      writeFileSync(path, JSON.stringify({ version: 1, accounts: { ["codex\0a"]: { ...account, periods } } }));
+      loadJevPacingHistory(NOW);
+      expect(readJevPacingHistory("codex", "a")).toEqual({
+        series: { weekly: [original] },
+        periods: { weekly: { at: NOW, resetAt: reset }, monthly: { at: old.at, resetAt: old.resetAt } },
+      });
+    }
+  });
+
   test("a full roster persists within the loader's UTF-8 limit and keeps recent samples after restart", async () => {
     const { accounts, bytes, resolutionMs, ageMs } = JEV_PACING_HISTORY_LIMITS;
     const rows = Array.from({ length: accounts }, (_, i) => ({ id: `账号-${i}`, lineage: `lineage-${i}`, generation: 1 }));
@@ -532,10 +596,11 @@ describe("JEV quota pacing history", () => {
     loadJevPacingHistory(NOW);
     replaceJevPacingRoster("codex", rows);
     for (const row of rows) {
-      const series = readJevPacingSeries("codex", row.id);
+      const history = readJevPacingHistory("codex", row.id);
       for (const name of ["5h", "weekly"] as const) {
-        expect(series?.[name]?.at(-1)?.at).toBe(NOW);
-        expect(series?.[name]?.at(-3)?.at).toBe(NOW - 2 * resolutionMs);
+        expect(history?.series[name]?.at(-1)?.at).toBe(NOW);
+        expect(history?.series[name]?.at(-3)?.at).toBe(NOW - 2 * resolutionMs);
+        expect(history?.periods[name]).toEqual({ at: NOW, resetAt: name === "5h" ? NOW + HOUR : reset });
       }
     }
   });

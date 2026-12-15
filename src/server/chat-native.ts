@@ -108,6 +108,7 @@ import { registerTurn, unregisterTurn } from "./lifecycle";
 import { attachRequestSpendTracker } from "./responses/request-spend";
 import { workflowRefusalResponse, workflowSendCeilingRefusalResponse } from "./workflow-refusal";
 import type { ComboProtocolSource } from "./responses/core-combo-native";
+import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
 import type { ProtocolEnvelope } from "../protocols/envelope";
 import { protocolTraceSuppressed } from "../protocols/trace";
 import { nativeChatReplayScope, bindNativeChatReplayScope, nativeChatReasoningCapture } from "./chat-native-reasoning";
@@ -357,6 +358,8 @@ export async function runNativeChatAttempt(
   logCtx.requestedServiceTier = typeof execution.chatBody.service_tier === "string"
     ? execution.chatBody.service_tier
     : undefined;
+  const auto = prepareNativeAutoSpeed(config, execution.chatBody);
+  const onWireSend = execution.onWireSend ?? nativeAutoSendObserver(attempt, auto?.report);
 
   const upstream = new AbortController();
   const cleanupAbort = linkAbortSignal(upstream, req.signal);
@@ -428,7 +431,7 @@ export async function runNativeChatAttempt(
     const allowed = execution.comboSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
     const callerTier = typeof execution.chatBody.service_tier === "string" ? execution.chatBody.service_tier : undefined;
     const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy);
-    const chatBody = blocked ? { ...execution.chatBody } : execution.chatBody;
+    const chatBody = auto?.body ?? (blocked ? { ...execution.chatBody } : execution.chatBody);
     if (blocked) delete chatBody.service_tier;
     const request = buildOpenAIChatPassthroughRequest(
       activeProvider,
@@ -436,7 +439,7 @@ export async function runNativeChatAttempt(
       route.modelId,
       requestedStream,
       fastPolicy,
-      blocked ? false : config.fastMode,
+      blocked || auto ? false : config.fastMode,
       route.providerName,
       replayScope,
       undefined,
@@ -554,7 +557,7 @@ export async function runNativeChatAttempt(
           providerFetch(activeProvider, undefined, {
             providerName: route.providerName,
             modelId: route.modelId,
-            onWireSend: execution.onWireSend,
+            onWireSend,
             onPhysicalDispatch: comboReceipt
               ? () => { if (!physicalBudget.spendEnforced) settleNonEnforcedSend(request.url); }
               : undefined,

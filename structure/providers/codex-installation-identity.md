@@ -134,6 +134,8 @@ lease follows the active turn through terminal output and cancellation; an admis
 framed as the same local 429, including its workflow-refusal header.
 The optional availability probe in `src/server/claude-messages.ts` treats an installation-identity
 failure as helper unavailability, allowing an independent native Messages route to continue.
+Caller-forward Messages applies [Auto at Standard](../transports/responses.md#routed-service-tier-capability)
+to a copy of the request body. The caller's authentication and identity headers remain unchanged.
 `src/codex/affinity-debug.ts` reports only process-local keyed equality tags, never raw identities.
 The regression contracts are in `tests/codex-integration/codex-installation-id.test.ts`,
 `tests/codex-integration/codex-installation-wire.test.ts`,

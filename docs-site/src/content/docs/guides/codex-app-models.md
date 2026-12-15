@@ -346,11 +346,16 @@ It projects usage from the time of the latest reading through reset. Speed histo
 manual requests and native compaction sent with that account on models that share its quota.
 Local refusals and metered gateways do not contribute. Refreshing the same account's credentials
 preserves its history. A drop in usage breaks the trend even when the reset time is missing.
-Conflicting readings at the same time also restart the history for that window.
+If two readings at the same instant both include valid reset times but disagree on usage,
+Auto restarts that window's trend. An increase without a reset time leaves the history unchanged.
+If a window disappears before its known reset, Auto stays at Standard until it has enough
+fresh evidence for that window or the period ends.
 The file keeps recent samples within 8 MiB.
 A new history needs three readings in the current period spanning at least 30 minutes for a
 five-hour window or six hours for a weekly or monthly window. Stale or incomplete evidence,
 API-key routes and providers without comparable subscription windows use Standard under Auto.
+This includes direct and Combo requests sent over native Chat or Messages. The proxy removes
+the Auto setting before sending them and records Standard only when the send starts.
 Ultrafast also needs an enabled tier and a current grant for the serving credential.
 If the request's policy excludes that account from Ultrafast, Auto uses Fast when allowed
 and sustainable, or Standard otherwise. It checks the policy again when retrying.

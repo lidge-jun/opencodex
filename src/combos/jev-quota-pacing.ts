@@ -21,8 +21,8 @@
 import { readLoadedDecisionQuotaPool } from "../lib/decision-quota-sink";
 import type { OcxComboSpeedTier } from "../types";
 import {
-  JEV_PACING_WINDOWS, readJevPacingSeries, sameJevPacingPeriod,
-  type JevPacingPoint, type JevPacingProvider, type JevPacingSeries, type JevPacingTierRank, type JevPacingWindowName,
+  JEV_PACING_WINDOWS, readJevPacingHistory, sameJevPacingPeriod,
+  type JevPacingPeriods, type JevPacingPoint, type JevPacingProvider, type JevPacingSeries, type JevPacingTierRank, type JevPacingWindowName,
 } from "./jev-quota-pacing-history";
 
 export type JevPacedTier = "standard" | OcxComboSpeedTier;
@@ -136,6 +136,7 @@ export function forecastJevPacingWindow(
 export function chooseJevPacedTier(input: {
   windows: readonly JevPacingCurrentWindow[] | undefined;
   series: JevPacingSeries | undefined;
+  periods?: JevPacingPeriods;
   permitted: readonly OcxComboSpeedTier[];
   ceilingPercent?: number;
   now: number;
@@ -155,8 +156,8 @@ export function chooseJevPacedTier(input: {
   }
   if (!current.size) return standard("no_current_window");
   for (const name of JEV_PACING_WINDOWS) {
-    const last = input.series?.[name]?.at(-1);
-    if (last && last.resetAt > now && !current.has(name)) return standard("missing_window");
+    const resetAt = input.periods?.[name]?.resetAt ?? input.series?.[name]?.at(-1)?.resetAt;
+    if (resetAt !== undefined && resetAt > now && !current.has(name)) return standard("missing_window");
   }
   const forecasts: JevPacingWindowForecast[] = [];
   for (const [name, row] of current) {
@@ -185,9 +186,10 @@ export function jevPacedTierForAccount(
   if (!row?.usable || !row.windows?.length) {
     return { tier: "standard", reason: row?.usable === false ? "account_unusable" : "no_current_window", forecasts: [] };
   }
+  const history = readJevPacingHistory(account.provider, account.id);
   return chooseJevPacedTier({
-    windows: row?.usable ? row.windows : undefined,
-    series: readJevPacingSeries(account.provider, account.id),
+    windows: row.windows,
+    series: history?.series, periods: history?.periods,
     permitted, now, ceilingPercent,
   });
 }

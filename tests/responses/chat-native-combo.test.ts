@@ -508,6 +508,25 @@ describe("native Chat candidates in a combo", () => {
     });
   });
 
+  for (const model of ["a/m1", "combo/pair"]) test(`explicit Auto on native Chat stays Standard under forced Fast (${model})`, async () => {
+    const server = upstream(() => twoChoiceCompletion());
+    const config = comboConfig({
+      a: provider("openai-chat", server.baseUrl, { supportsServiceTier: true, chatServiceTier: true }),
+    }, [{ provider: "a", model: "m1" }], NATIVE_ON);
+    config.fastMode = true;
+    config.combos!.pair!.targets[0]!.speedTiers = ["fast"];
+    for (const enabled of [false, true]) {
+      config.autoSpeed = { enabled };
+      const { response, text, rows } = await send(config, { model, stream: false, service_tier: " AuTo " });
+      expect(response.status, text).toBe(200);
+      expect(JSON.parse(text).choices).toHaveLength(2);
+      expect(server.bodies.at(-1)?.service_tier).toBe(enabled ? undefined : "priority");
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.attempts?.[0]?.tierOutcome?.jevQuotaPacing?.sentTier).toBe(enabled ? "standard" : undefined);
+      expect(rows[0]!.tierOutcome?.jevQuotaPacing?.sentTier).toBe(enabled ? "standard" : undefined);
+    }
+  });
+
   test("Chat's native Combo lane sends its approved tier on the primary and standard on fallback", async () => {
     const primary = upstream(() => Response.json({ error: { message: "fixture rate limit", code: "rate_limit_exceeded" } }, { status: 429 }));
     const backup = upstream(() => twoChoiceCompletion());

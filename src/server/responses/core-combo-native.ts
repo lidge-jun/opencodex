@@ -1,4 +1,5 @@
 import type { JevQuotaPacingReport } from "../../lib/jev-quota-pacing-report";
+import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "../native-auto-speed";
 import { clientFacingModelLabel } from "../../lib/error-destination";
 /**
  * Native Chat and Messages candidates inside the combo loop.
@@ -303,16 +304,12 @@ export function createComboProtocolLanes(input: {
       if (!isRequestExecutionBudget(targetSendBudget)) return undefined;
       const route = settle(target, targetRoute);
       if (!nativeEligible(target, route)) return undefined;
-      const body = envelope.freshBody();
+      const source = envelope.freshBody();
+      const auto = prepareNativeAutoSpeed(config, source);
+      const body = auto?.body ?? source;
       body.model = selector(target);
-      // Native Chat and Messages have no observed subscription account.
-      let quotaPacing: JevQuotaPacingReport | undefined;
-      if (config.autoSpeed?.enabled && typeof body.service_tier === "string" && body.service_tier.trim().toLowerCase() === "auto") {
-        delete body.service_tier;
-        if (body.speed === "fast") delete body.speed;
-        comboSpeedTiers = [];
-        quotaPacing = { requestedTier: "auto", sentTier: "standard", reason: "native_wire_standard" };
-      }
+      const quotaPacing = auto?.report;
+      if (auto) comboSpeedTiers = [];
       if (inbound === "messages") {
         if (initialDecision) return undefined;
         const callerTier = typeof body.service_tier === "string" ? body.service_tier : undefined;
@@ -430,7 +427,6 @@ export async function dispatchNativeComboChild(input: {
   const { plan, logCtx, childLog, attempt, startedAt, callbacks } = input;
   const inbound = input.source.inbound;
   childLog.providerAdapter = plan.route.provider.adapter;
-  const { quotaPacing } = plan;
   markAttemptProtocolPath(attempt, {
     mode: deliveryModeForLane(inbound, "native", inbound),
     requestPath: requestPathForLane(inbound, "native", inbound),
@@ -469,12 +465,7 @@ export async function dispatchNativeComboChild(input: {
     sendBudget: plan.sendBudget,
     comboDispatchPermit: input.comboDispatchPermit,
     comboSpeedTiers: plan.comboSpeedTiers,
-    // A local pacing or transport refusal never sent the planned Standard request.
-    onWireSend: quotaPacing ? () => {
-      attempt.tierOutcome = {
-        wireKind: null, wireValue: null, fastOutcome: "not-requested", confirmation: "unknown", jevQuotaPacing: quotaPacing,
-      };
-    } : undefined,
+    onWireSend: nativeAutoSendObserver(attempt, plan.quotaPacing),
     ...(input.turnAdmissionLease ? { turnAdmissionLease: input.turnAdmissionLease } : {}),
     onFirstOutput: () => {
       outputSeen = true;

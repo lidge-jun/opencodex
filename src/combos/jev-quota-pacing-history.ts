@@ -34,12 +34,16 @@ export interface JevPacingPoint {
   tier?: JevPacingTierRank;
 }
 export type JevPacingSeries = Partial<Record<JevPacingWindowName, readonly JevPacingPoint[]>>;
+/** A known period can outlive the samples that once measured its rate. No usage or tier here. */
+export type JevPacingPeriods = Partial<Record<JevPacingWindowName, { at: number; resetAt: number }>>;
 
 export const JEV_PACING_HISTORY_FILENAME = "jev-quota-pacing-history.json";
 export const JEV_PACING_HISTORY_LIMITS = {
   /** Retained points are at least this far apart, apart from the newest one. */
   resolutionMs: 10 * 60_000,
   ageMs: 8 * 86_400_000,
+  /** Allow a calendar month plus clock skew, but never keep a corrupt far-future reset indefinitely. */
+  maxPeriodMs: 32 * 86_400_000,
   pointsPerWindow: 1500,
   accounts: 64,
   sends: 2048,
@@ -56,6 +60,7 @@ interface Bucket {
   awaitingMainIdentity?: true;
   lineage: string;
   series: Partial<Record<JevPacingWindowName, JevPacingPoint[]>>;
+  periods: JevPacingPeriods;
   /** Sends in time order; `null` is a send whose tier this proxy cannot name. */
   sends: { at: number; tier: JevPacingTierRank | null }[];
   /** Sends at or before this instant were dropped or never recorded (restart). */
@@ -134,11 +139,12 @@ function bucketFor(key: string, create: boolean, now = 0): Bucket | undefined {
   if (bucket && bucket.lineage !== registration.lineage) { buckets.delete(key); bucket = undefined; }
   if (!bucket && create) {
     if (buckets.size >= JEV_PACING_HISTORY_LIMITS.accounts) {
-      const newest = (row: Bucket) => Math.max(0, ...Object.values(row.series).map(points => points?.at(-1)?.at ?? 0));
+      const newest = (row: Bucket) => Math.max(0, ...JEV_PACING_WINDOWS.map(name =>
+        row.periods[name]?.at ?? row.series[name]?.at(-1)?.at ?? 0));
       const oldest = [...buckets].sort(([, a], [, b]) => newest(a) - newest(b))[0];
       if (oldest) buckets.delete(oldest[0]);
     }
-    bucket = { lineage: registration.lineage, series: {}, sends: [], sendsLostBefore: now };
+    bucket = { lineage: registration.lineage, series: {}, periods: {}, sends: [], sendsLostBefore: now };
     buckets.set(key, bucket);
   }
   return bucket;
@@ -209,6 +215,8 @@ export function recordJevPacingWindows(
       const last = existing?.series[row.window]?.at(-1);
       if (existing && last && row.observedAt >= last.at && row.percent < last.percent) {
         delete existing.series[row.window];
+        // Keep the prior reset and the break time, never a fabricated rate sample.
+        rememberPeriod(existing.periods, row.window, row.observedAt, last.resetAt, now);
         updated = existing;
       }
       continue;
@@ -218,11 +226,14 @@ export function recordJevPacingWindows(
     const bucket: Bucket | undefined = updated ?? bucketFor(key,
       row.resetAt > now || buckets.size < JEV_PACING_HISTORY_LIMITS.accounts, now);
     if (!bucket) continue;
+    const period = bucket.periods[row.window];
+    if (period && row.observedAt < period.at) continue;
     const points = bucket.series[row.window] ??= [];
     const last = points.at(-1);
     if (last && row.observedAt < last.at) continue;
     const sameTime = last && row.observedAt === last.at;
     if (sameTime && row.percent === last.percent && sameJevPacingPeriod(last.resetAt, row.resetAt)) continue;
+    rememberPeriod(bucket.periods, row.window, row.observedAt, row.resetAt, now);
     const anchor = points.at(-2);
     const point = (from: number | undefined): JevPacingPoint => {
       const tier = from === undefined ? undefined : intervalTier(bucket, from, row.observedAt);
@@ -250,25 +261,52 @@ export function recordJevPacingWindows(
   scheduleFlush();
 }
 
-/** An account's stored series, or undefined when it is unregistered or has no history. Memory only. */
-export function readJevPacingSeries(provider: JevPacingProvider, id: string): JevPacingSeries | undefined {
-  if (root !== getConfigDir()) return undefined;
-  return bucketFor(keyOf(provider, id), false)?.series;
+/** Remember at most one current reset per window, independently of sample retention and thinning. */
+function rememberPeriod(periods: JevPacingPeriods, name: JevPacingWindowName, at: number, resetAt: number, now: number): void {
+  if (resetAt > now && resetAt - at <= JEV_PACING_HISTORY_LIMITS.maxPeriodMs) periods[name] = { at, resetAt };
+  else delete periods[name];
 }
 
-function parsePoints(value: unknown, now: number): JevPacingPoint[] | undefined {
+/** Both pieces of evidence belong to the same registered account and config root. Memory only. */
+export function readJevPacingHistory(provider: JevPacingProvider, id: string):
+  { series: JevPacingSeries; periods: Readonly<JevPacingPeriods> } | undefined {
+  if (root !== getConfigDir()) return undefined;
+  const bucket = bucketFor(keyOf(provider, id), false);
+  return bucket && { series: bucket.series, periods: bucket.periods };
+}
+
+/** An account's stored samples, or undefined when it is unregistered or has no history. */
+export function readJevPacingSeries(provider: JevPacingProvider, id: string): JevPacingSeries | undefined {
+  return readJevPacingHistory(provider, id)?.series;
+}
+
+function parsePoints(value: unknown, now: number) {
   if (!Array.isArray(value) || value.length > JEV_PACING_HISTORY_LIMITS.pointsPerWindow) return undefined;
   const points: JevPacingPoint[] = [];
+  let last: JevPacingPoint | undefined;
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
     const row = item as Record<string, unknown>;
     if (!finite(row.at) || !finite(row.percent) || row.percent > 100 || !finite(row.resetAt)
-      || row.at > now || (points.length && row.at <= points.at(-1)!.at)
+      || row.at > now || row.resetAt <= row.at || (last && row.at <= last.at)
       || (row.tier !== undefined && row.tier !== 0 && row.tier !== 1 && row.tier !== 2)) return undefined;
-    if (row.at < now - JEV_PACING_HISTORY_LIMITS.ageMs) continue;
-    points.push({ at: row.at, percent: row.percent, resetAt: row.resetAt, ...(row.tier !== undefined ? { tier: row.tier } : {}) });
+    last = { at: row.at, percent: row.percent, resetAt: row.resetAt, ...(row.tier !== undefined ? { tier: row.tier } : {}) };
+    if (row.at >= now - JEV_PACING_HISTORY_LIMITS.ageMs) points.push(last);
   }
-  return points;
+  // A legacy monthly sample can still identify the current period after it ages out.
+  return { points, last };
+}
+
+function parsePeriods(value: unknown, now: number): JevPacingPeriods {
+  const periods: JevPacingPeriods = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return periods;
+  for (const name of JEV_PACING_WINDOWS) {
+    const period = (value as Record<string, unknown>)[name];
+    if (!period || typeof period !== "object" || Array.isArray(period)) continue;
+    const { at, resetAt } = period as Record<string, unknown>;
+    if (finite(at) && at <= now && finite(resetAt)) rememberPeriod(periods, name, at, resetAt, now);
+  }
+  return periods;
 }
 
 /** Load the persisted history for the current config root. A missing, oversized or malformed file is an empty history. */
@@ -289,17 +327,22 @@ export function loadJevPacingHistory(now = Date.now(), waitForMainIdentity = fal
     if (entries.length > JEV_PACING_HISTORY_LIMITS.accounts) return;
     for (const [key, raw] of entries) {
       if (!raw || typeof raw !== "object" || !/^codex(-main)?\0.{1,1024}$/s.test(key)) continue;
-      const envelope = raw as { lineage?: unknown; series?: unknown };
+      const envelope = raw as { lineage?: unknown; series?: unknown; periods?: unknown };
       if (!validLineage(envelope.lineage) || !envelope.series || typeof envelope.series !== "object") continue;
       const series: Bucket["series"] = {};
+      const periods = parsePeriods(envelope.periods, now);
       let valid = true;
       for (const [name, value] of Object.entries(envelope.series as Record<string, unknown>)) {
-        const points = isWindow(name) ? parsePoints(value, now) : undefined;
-        if (!points) { valid = false; break; }
-        if (points.length) series[name as JevPacingWindowName] = points;
+        if (!isWindow(name)) { valid = false; break; }
+        const parsed = parsePoints(value, now);
+        if (!parsed) { valid = false; break; }
+        const { points, last } = parsed;
+        if (!last || (periods[name]?.at ?? 0) > last.at) continue;
+        if (points.length) series[name] = points;
+        rememberPeriod(periods, name, last.at, last.resetAt, now);
       }
       // Sends are not persisted, so the first interval after a restart is unlabelled.
-      if (valid) buckets.set(key, { lineage: envelope.lineage, series, sends: [], sendsLostBefore: now,
+      if (valid) buckets.set(key, { lineage: envelope.lineage, series, periods, sends: [], sendsLostBefore: now,
         ...(waitForMainIdentity && key === keyOf("codex-main", "__main__") ? { awaitingMainIdentity: true as const } : {}) });
     }
   } catch {
@@ -313,7 +356,8 @@ export function settleJevPacingHistoryPersistenceForTests(): Promise<void> { ret
 
 /** Keep the newest samples of every window on disk without trimming the live forecast. */
 function serializeHistory(): string {
-  const accounts = Object.fromEntries([...buckets].map(([key, { lineage, series }]) => [key, { lineage, series: { ...series } }]));
+  const accounts = Object.fromEntries([...buckets].map(([key, { lineage, series, periods }]) =>
+    [key, { lineage, series: { ...series }, periods }]));
   const limit = JEV_PACING_HISTORY_LIMITS.bytes;
   for (;;) {
     const body = JSON.stringify({ version: 1, accounts }) + "\n";

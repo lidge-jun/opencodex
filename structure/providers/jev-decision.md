@@ -129,8 +129,12 @@ Withdrawing a lineage schedules a save even on an idle proxy. On a config root c
 outgoing history flushes to its own directory. If directory hardening delays the write, reactivation
 uses that root's newest pending snapshot with the same roster and lineage checks as a disk load.
 The 8 MiB limit trims older samples on disk. Loading uses the bounded regular-file reader.
-A same-period decrease or conflicting percentages at the same timestamp restart just that
-window before thinning. A drop without a reset time clears the trend without adding a point.
+A same-period decrease or two reset-bearing samples with different percentages at the same
+timestamp restart just that window before thinning. Without a reset time, only a decrease
+clears the trend, and no new rate sample is added. The account keeps the last known reset
+and observation or break time separately per window, even across restarts. An omitted window
+blocks acceleration until that reset. Older samples cannot re-anchor a broken trend.
+Rate samples expire after eight days. A period can outlive them, up to 32 days for a calendar month.
 An expired period cannot evict another account. The new anchor has no measured tier.
 Repeated identical readings do not change the series.
 Each interval includes native compaction and sends up to and including 15 minutes before its
