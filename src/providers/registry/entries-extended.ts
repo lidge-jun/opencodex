@@ -29,6 +29,7 @@ import {
 import { QODER_CN_MODELS, QODER_GLOBAL_MODELS, QODER_REASONING_EFFORTS } from "../qoder-models";
 import type { ProviderRegistryEntry } from "./types";
 import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "./agy-acp-models";
+import { CURSOR_ACP_REGISTRY_ENTRY } from "./cursor-acp-models";
 import {
   ZAI_GLM_53_MODELS,
   ZAI_GLM_53_CONTRACT_MODELS,
@@ -1994,5 +1995,5 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     inputModalities: ["text", "image"],
     reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
     note: "Drives the official Antigravity CLI (`agy acp`, 1.5.3 or newer) as a local child process over the Agent Client Protocol. The CLI owns its Google sign-in (`agy acp --login`); OpenCodex never reads or stores it, so no key or account belongs on this row. Google permits the unmodified CLI through supported interfaces, including ACP clients and calls to the CLI as a tool or subagent. This OpenCodex preset limits use to local, interactive, user-directed turns and refuses subagent, spawned-thread and Codex memory turns, combo members and decision calls, subagent-fallback routing and requests classified as remote from the observed connection. An undeclared loopback relay that forwards no recognized forwarding headers can appear local. On the public listener, declare a reverse proxy in dashboardTrustedProxy or keep this port out of the relay. OpenCodex serves Gemini and Claude models only. Use a Gemini API key or Gemini Enterprise Agent Platform for programmatic or shared workloads. Each turn runs in an empty private workspace with `--sandbox` and refuses every CLI permission request; host client tools are relayed through the capture-only MCP helper, inline image attachments require ACP image capability, and allow rules in your own agy settings still apply.",
-  },
+  }, CURSOR_ACP_REGISTRY_ENTRY,
 ];

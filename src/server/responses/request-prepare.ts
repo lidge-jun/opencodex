@@ -1,6 +1,6 @@
 import { isCodexDaybreakAlias, prepareCodexDaybreakWire } from "./codex-daybreak-wire";
 import { reconcileMainCodexAccountRuntimeState } from "../../codex/account-lifecycle";
-import { acpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
+import { acpResumeOwner, httpAcpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
 import { attributePhysicalAttempt } from "../request-log-failure-attribution";
 import { failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
@@ -543,7 +543,9 @@ export async function prepareResponsesRequest(
     if (options.directRequest) parsed = options.directRequest.decode(parsed);
     parsed._nativeReasoningRetention = resolveNativeReasoningRetention(config);
     parsed._admissionPrincipalId = replayPrincipal;
-    parsed._acpResumeOwner = acpResumeOwner(replayPrincipal, inboundOwnThreadId, options.acpResumeConnection, config);
+    parsed._acpResumeOwner = options.inboundTransport === "websocket"
+      ? acpResumeOwner(replayPrincipal, inboundOwnThreadId, options.acpResumeConnection, config)
+      : httpAcpResumeOwner(replayPrincipal, inboundOwnThreadId, config, originalBody);
     // Capture before route rewrites or hosted sidecars can add tools; replayed catalogs are history.
     // Direct decoders already own current function names (including legacy Chat functions).
     // Project only those names; bridging the conversation would retain its reasoning twice.

@@ -877,6 +877,11 @@ documented estimate over system content, messages, and tools and return:
 { "input_tokens": 123 }
 ```
 
+For OpenAI Responses routes, the local estimate counts visible thinking text but not opaque
+signatures or redacted reasoning. The same rule applies to the provisional input count in
+`message_start`. If the stream ends with an error before `message_delta`, the client may see
+only that estimate, not a provider-reported token count.
+
 An unresolved date-shaped Desktop ID can also be a genuine native model missing from discovery.
 Messages and count-tokens return HTTP 503 with the fixed `desktop_model_mapping_unavailable` error when the available
 evidence cannot resolve that ID; this does not establish that the model is invalid. Unknown legacy

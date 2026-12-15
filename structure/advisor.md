@@ -247,13 +247,12 @@ admission. The proxy chose that key, so its budgets stay out (`budgets: false`, 
 too). A non-loopback bind admits the key and leaves them out of a hop with a caller policy too, while a
 hop without one keeps them and is [charged to that key](api-key-policies.md#internal-hops).
 `tests/advisor/advisor-caller-policy-host-key.test.ts` drives both loopback ingress shapes.
-Senders pick that credential with `selfFetchAdmissionToken` (`src/lib/local-destinations.ts`): the
-unchanged ladder where the destination requires admission, otherwise only the first ladder credential
-this data plane recognizes, so a hub client key a loopback bind left out of its admission credentials
-is not sent. Neither branch offers a disabled or expired key, taking the first active one. When a loopback listener
-admitted the hop, `selfFetchHostPolicy` takes paid-combo consent from the validated key instead of the loopback default
-a public bind always refuses; the combo's own opt-in and the caller's consent still bind, and the hop keeps loopback
-transport identity. `tests/advisor/advisor-caller-policy-self-fetch.test.ts` covers both on the real listener.
+Senders pick that credential with `selfFetchAdmissionToken` (`src/lib/local-destinations.ts`): the full ladder where the
+destination requires admission, otherwise only the first ladder credential this data plane recognizes, so a hub client key
+a loopback bind left out of its admission credentials is not sent. Disabled and expired keys are skipped. When a
+loopback listener admitted the hop, `selfFetchHostPolicy` takes paid-combo consent from the validated key instead of
+the loopback default a public bind always refuses; the combo's own opt-in and the caller's consent still bind, and
+the hop keeps loopback transport identity. `tests/advisor/advisor-caller-policy-self-fetch.test.ts` covers both on the real listener.
 
 The host keeps its admission identity and adds the captured caller constraints. Usage rows follow the policy's
 `usageAttribution` (originating admission kind and key id, kept through nested hops), charging the caller's key. Shared scope,
@@ -516,19 +515,20 @@ Translated union combos check the selected hosted Advisor against each candidate
 native wire fidelity) decline direct native Chat / Messages forwarding when `config.advisor.enabled`
 is true with an independent effective Advisor model, including a usable fallback for a same-model primary,
 so worker turns enter the Responses sidecar pipeline. Otherwise they retain the native lane; Advisor's internal Chat hops never recurse.
-`advisorPlan.injectWorkerNotice` places a runtime-marked `developer` worker notice (`ADVISOR_RUNTIME_NOTICE_START` / `ADVISOR_RUNTIME_NOTICE_END`) ahead of the latest user
-turn only on paths where an advisor tool is actually callable (external `consult_advisor` MCP tool
+`advisorPlan.injectWorkerNotice` adds a fixed runtime-owned system block (`ADVISOR_RUNTIME_NOTICE_START` / `ADVISOR_RUNTIME_NOTICE_END`)
+only on paths where an advisor tool is actually callable (external `consult_advisor` MCP tool
 when permitted by `tool_choice` and `explicitClientToolChoices`, `webSearchAdvisor`, or normal
 translated exchange after attaching the synthetic `advisor` tool — excluding run-turn and
 image/video paths without an allowed external advisor tool, and skipping duplicate synthetic
 attachment on both normal and web-search paths only when `advisorPlan.hasExternalMcpTool` is true
 for the effective `tool_choice`).
-When long tool loops or repeated errors push an older runtime notice beyond `ADVISOR_TAIL_NOTICE_WINDOW`,
-only validated runtime-marked copies are stripped and re-anchored at the tail (`urgentRepair` wording
-after `>= 2` errors or long loops) without touching application-owned `## Advisor` developer messages
-or splitting `tool_call`/`tool_result` pairs.
-When the callable catalog contains code-mode `exec`, that notice says to call the advisor tool directly (`tools.<name>` inside `exec` is not a consultation). After two such calls since the latest user message, re-anchoring stops until the next user turn so urgent wording cannot sustain a loop.
-The bounded source scan never executes JavaScript; it skips literals and member paths (`obj.tools`), caps template interpolation depth and regex steps, and counts only recognized Code Mode `tools` lookups.
+The system block includes the repair reminder and stays byte-identical as history grows. Anthropic
+uses the catalog's actual tool name. A legacy developer notice preceding signed or redacted thinking
+stays in place and suppresses system injection. The synthetic tool keeps its pre-migration description
+so the replayed request retains the same catalog. Cleanup preserves caller policy and tool pairs.
+With Code Mode, the notice explains direct calls. Two advisor lookups inside `exec` suspend new notices
+until the next real user turn. Preflight messages do not reset this count. The bounded source scan
+skips literals and unrelated member paths, limits template depth and regex steps, and never runs code.
 `src/advisor/state.ts` keeps in-flight preflight ledger claims alive for the full duration of an
 active consultation (`isAlive` liveness predicate settled in `finally`) while retaining
 `ADVISOR_INFLIGHT_TTL_MS` for untracked/abandoned claims.

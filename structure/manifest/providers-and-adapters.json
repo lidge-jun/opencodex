@@ -38,6 +38,16 @@
     ]
   },
   {
+    "path": "providers/cursor-acp.md",
+    "tier": 4,
+    "title": "Cursor CLI (ACP)",
+    "scope": "Official cursor-agent ACP transport, Grok Build refusal, capture-only client tools, and prefix-guarded live session cache.",
+    "documents": [
+      "src/adapters/cursor-acp/",
+      "src/providers/registry/cursor-acp-models.ts"
+    ]
+  },
+  {
     "path": "codex-reserve-capability.md",
     "tier": 4,
     "title": "Luna Reserve Capability",

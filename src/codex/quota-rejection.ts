@@ -136,6 +136,11 @@ function structuredDenialCode(payload: unknown): string | undefined {
 
 const RESET_ELIGIBLE_CODES: ReadonlySet<string> = new Set(RESET_ELIGIBLE_CODE_VALUES);
 const SCOPED_EXHAUSTION_CODES: ReadonlySet<string> = new Set(SCOPED_EXHAUSTION_CODE_VALUES);
+const ACCOUNT_EXHAUSTION_CODES: ReadonlySet<string> = new Set(["usage_limit_reached", "usage_limit_exceeded"]);
+
+export function containsCodexResponseOutput(record: Record<string, unknown>): boolean {
+  return ["output", "response", "tool_calls", "choices"].some(key => Object.hasOwn(record, key));
+}
 
 const TRANSIENT_SERVER_STATUSES = new Set([500, 502, 503, 504, 520, 521, 522]);
 const JSON_NUMBER_PATTERN = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
@@ -305,6 +310,8 @@ async function exhaustionCodeFromResponse(
 ): Promise<{
   resetEligible?: CodexResetEligibleExhaustionCode;
   scoped?: CodexScopedExhaustionCode;
+  hasOutput?: boolean;
+  accountScoped?: boolean;
 }> {
   try {
     const body = await readBoundedResponseBody(response.clone(), { signal, fatalUtf8: true });
@@ -313,17 +320,36 @@ async function exhaustionCodeFromResponse(
     // JSON.parse silently keeps the last duplicate key, making contradictory
     // payloads order-dependent. Reject any duplicate at any object depth.
     if (isUnsafeJsonDocument(body.text)) return {};
+    const record = payload && typeof payload === "object" && !Array.isArray(payload)
+      ? payload as Record<string, unknown> : undefined;
+    const nestedError = record?.error && typeof record.error === "object" && !Array.isArray(record.error)
+      ? record.error as Record<string, unknown> : undefined;
+    const hasOutput = (record !== undefined && containsCodexResponseOutput(record))
+      || (nestedError !== undefined && containsCodexResponseOutput(nestedError));
+    const accountScoped = !hasOutput
+      && structuredAllowedCode(payload, ACCOUNT_EXHAUSTION_CODES) !== undefined;
     const resetEligible = structuredAllowedCode(payload, RESET_ELIGIBLE_CODES);
     if (resetEligible !== undefined) {
-      return { resetEligible: resetEligible as CodexResetEligibleExhaustionCode };
+      return { resetEligible: resetEligible as CodexResetEligibleExhaustionCode, accountScoped, hasOutput };
     }
     const scoped = structuredAllowedCode(payload, SCOPED_EXHAUSTION_CODES);
-    return scoped === undefined ? {} : { scoped: scoped as CodexScopedExhaustionCode };
+    return { ...(scoped ? { scoped: scoped as CodexScopedExhaustionCode } : {}), accountScoped, hasOutput };
   } catch {
     // Classification must fail closed. A malformed, oversized, consumed, or
     // cancelled body cannot authorize an irreversible reset-credit operation.
     return {};
   }
+}
+
+/** Quota evidence for automatic routing. This grants no reset-credit authority. */
+export async function codexQuotaRotationScope(
+  response: Response, signal?: AbortSignal, effectiveStatus: number = response.status,
+): Promise<"account" | "non_account" | undefined> {
+  const directQuotaStatus = response.status === 429 || response.status === 402;
+  if (!directQuotaStatus && effectiveStatus !== 429 && effectiveStatus !== 402) return undefined;
+  const { accountScoped, scoped, hasOutput } = await exhaustionCodeFromResponse(response, signal);
+  if (scoped || hasOutput) return "non_account";
+  return directQuotaStatus && accountScoped ? "account" : undefined;
 }
 
 /**
