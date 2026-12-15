@@ -4,10 +4,10 @@
  * Manual choices keep the normal path and contribute observations to the same history.
  */
 import { cachedUltraFastGrant } from "../../codex/model-entitlements";
-import { codexDispatchQuotaFull } from "../../codex/ultra-fast-dispatch";
+import { codexDispatchQuotaFull, codexUltraFastDispatchEligible } from "../../codex/ultra-fast-dispatch";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
 import { isMainQuotaDispatchLive, isMainQuotaWriterLive } from "../../codex/main-account-cache";
-import type { CodexAuthContext } from "../../codex/auth-context";
+import { CodexModelAvailabilityError, createCodexAuthDispatchGuard, type CodexAuthContext } from "../../codex/auth-context";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
 import { jevPacedTierForAccount, type JevPacedTier, type JevPacingReason } from "../../combos/jev-quota-pacing";
 import { noteJevPacingSend, type JevPacingProvider, type JevPacingTierRank } from "../../combos/jev-quota-pacing-history";
@@ -18,7 +18,9 @@ import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-d
 import type { OcxComboSpeedTier, OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { OcxJevQuotaPacingPlan } from "../../types/request";
 import type { AdapterRequest } from "../../adapters/base";
-import type { WireSend } from "./fetch-helpers";
+import type { PhysicalHeaderGuard, WireSend } from "./fetch-helpers";
+import { CodexAutoSpeedDispatchError } from "./codex-auth-error";
+import { codexRequestDispatchGuard } from "./codex-daybreak-wire";
 
 type JevQuotaPacingPlan = OcxJevQuotaPacingPlan;
 type JevQuotaPacingCandidate = JevQuotaPacingPlan["candidates"][number];
@@ -155,6 +157,40 @@ export function createPacingDispatchObserver(
   };
 }
 
+/** Auto can only narrow admission. Keep the existing account and Daybreak guards intact. */
+export function createPacedDispatchGuard(
+  parsed: OcxParsedRequest, request: AdapterRequest | undefined, ...args: Parameters<typeof createCodexAuthDispatchGuard>
+): PhysicalHeaderGuard | undefined {
+  const guard: PhysicalHeaderGuard | undefined = request
+    ? codexRequestDispatchGuard(request, ...args) : createCodexAuthDispatchGuard(...args);
+  const plan = parsed.options.jevQuotaPacing;
+  if (!plan) return guard;
+  const selectedUltra = plan.applied === "ultrafast";
+  const [ctx, policy, modelId] = args;
+  const checkGrant = (headers: Headers) => {
+    // A replan cannot relax the proof for an already prepared Ultrafast send.
+    if (!selectedUltra && plan.applied !== "ultrafast") return;
+    if (!ctx.ultraFast || !codexUltraFastDispatchEligible(ctx, policy, headers)
+      || !cachedUltraFastGrant(ctx.accountId ?? MAIN_CODEX_ACCOUNT_ID, modelId, Date.now(), headers)) {
+      throw new CodexAutoSpeedDispatchError();
+    }
+  };
+  const admit = (headers: Headers) => {
+    try { guard?.(headers); } catch (error) {
+      // Only a refusal of this upgrade is request-local. Preserve pause, credit and reserve errors.
+      if ((selectedUltra || plan.applied === "ultrafast") && error instanceof CodexModelAvailabilityError
+        && error.reason === "temporarily_unavailable"
+        && !codexUltraFastDispatchEligible(ctx, policy, headers)) throw new CodexAutoSpeedDispatchError();
+      throw error;
+    }
+    checkGrant(headers);
+  };
+  return Object.assign(admit, { finalCredentials: (headers: Headers) => {
+    guard?.finalCredentials?.(headers);
+    checkGrant(headers);
+  } });
+}
+
 /**
  * Choose the tier for the account about to serve this request. Call after every account
  * selection and before the adapter builds the request. A plan alone is never evidence of a send.
@@ -196,13 +232,8 @@ export function applyJevQuotaPacing(
   settle(parsed, plan, choice.tier, choice.reason);
   // Auth runs before Auto chooses a tier. Keep its live dispatch guard in sync on every replay.
   if (ctx) {
-    if (choice.tier === "ultrafast") {
-      ctx.ultraFast = true;
-      ctx.autoUltraFast = true;
-    } else {
-      delete ctx.ultraFast;
-      delete ctx.autoUltraFast;
-    }
+    if (choice.tier === "ultrafast") ctx.ultraFast = true;
+    else delete ctx.ultraFast;
   }
   const report = parsed.options.tierObservation?.jevQuotaPacing;
   if (report) {

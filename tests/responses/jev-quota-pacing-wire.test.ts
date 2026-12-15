@@ -28,12 +28,13 @@ import { chooseJevPacedTier } from "../../src/combos/jev-quota-pacing";
 import { readJevPacingSeries, recordJevPacingWindows, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests } from "../../src/combos/jev-quota-pacing-history";
 import { notifyCodexStoreLoaded, publishDecisionAccountQuota } from "../../src/lib/decision-quota-sink";
 import type { CodexAuthContext } from "../../src/codex/auth-context";
+import { CodexDaybreakSelectionError, DAYBREAK_BLUE_ALIAS } from "../../src/codex/daybreak-model-choice";
+import { CodexAutoSpeedDispatchError } from "../../src/server/responses/codex-auth-error";
 import { fastPolicyForModel } from "../../src/providers/service-tier";
 import { captureServiceTier } from "../../src/providers/fastwire";
-import { codexRequestDispatchGuard } from "../../src/server/responses/codex-daybreak-wire";
 import { providerFetch } from "../../src/server/responses/fetch-helpers";
 import { providerRequestPacingStatus, resetProviderRequestPacingForTest, waitForProviderRequestSlot } from "../../src/providers/request-pacing";
-import { applyJevQuotaPacing, createPacingDispatchObserver, planJevQuotaPacing, recordJevPacingDispatch } from "../../src/server/responses/jev-quota-pacing-apply";
+import { applyJevQuotaPacing, createPacedDispatchGuard, createPacingDispatchObserver, planJevQuotaPacing, recordJevPacingDispatch } from "../../src/server/responses/jev-quota-pacing-apply";
 import type { CodexAccountCredentialRecord, OcxParsedRequest } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { handleResponses } from "../../src/server/responses/core";
@@ -406,20 +407,57 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     });
   }
 
-  test("Auto revalidates the exact bearer after the final HTTP rewrite", async () => {
+  test("Auto preserves pause and Daybreak refusals and does not require an Auto grant for manual sends", () => {
+    const { config, id, credential, generation } = storedPool();
+    const ctx: CodexAuthContext = { kind: "pool", accountId: id, generation, writerGeneration: 1, ultraFast: true,
+      accessToken: credential.accessToken, chatgptAccountId: credential.chatgptAccountId };
+    const headers = new Headers({ authorization: "Bearer " + credential.accessToken, "chatgpt-account-id": credential.chatgptAccountId });
+    const parsed = { options: { jevQuotaPacing: { applied: "ultrafast" } } } as OcxParsedRequest;
+    const request = { method: "POST", url: "https://fixture.invalid/responses", headers: {}, body: "{}" };
+    const manual = createPacedDispatchGuard({ options: {} } as OcxParsedRequest, request, ctx, config, MODEL);
+    expect(manual?.finalCredentials).toBeUndefined();
+    expect(() => manual!(headers)).not.toThrow();
+    const guarded = createPacedDispatchGuard(parsed, request, ctx, config, MODEL)!;
+    config.pausedCodexAccountIds = [id];
+    expect(() => guarded(headers)).toThrow("paused");
+    config.pausedCodexAccountIds = [];
+    expect(() => guarded(headers)).toThrow(CodexAutoSpeedDispatchError);
+    const daybreak = createPacedDispatchGuard(parsed, request, ctx, config, DAYBREAK_BLUE_ALIAS)!;
+    expect(() => daybreak(headers)).toThrow(CodexDaybreakSelectionError);
+    expect(() => daybreak.finalCredentials!(headers)).toThrow(CodexDaybreakSelectionError);
+  });
+
+  test("a replan cannot drop a queued Ultrafast check or introduce an unchecked upgrade", () => {
+    const { config, id, credential, generation } = storedPool();
+    const ctx: CodexAuthContext = { kind: "pool", accountId: id, generation, writerGeneration: 1, ultraFast: true,
+      accessToken: credential.accessToken, chatgptAccountId: credential.chatgptAccountId };
+    const parsed = { options: { jevQuotaPacing: { applied: "ultrafast" } } } as OcxParsedRequest;
+    const pending = createPacedDispatchGuard(parsed, undefined, ctx, config, MODEL)!;
+    parsed.options.jevQuotaPacing!.applied = "fast";
+    delete ctx.ultraFast;
+    expect(() => pending.finalCredentials!(new Headers())).toThrow(CodexAutoSpeedDispatchError);
+    const next = createPacedDispatchGuard(parsed, undefined, ctx, config, MODEL)!;
+    expect(() => next(new Headers())).not.toThrow();
+    parsed.options.jevQuotaPacing!.applied = "ultrafast";
+    ctx.ultraFast = true;
+    expect(() => next(new Headers())).toThrow(CodexAutoSpeedDispatchError);
+  });
+
+  test.each(["passthrough", "adapter"])("Auto revalidates the exact bearer after a final %s HTTP rewrite", async path => {
     const { config, id, credential, generation } = storedPool();
     await grantUltra(config, id, generation, credential);
     const authCtx: CodexAuthContext = {
-      kind: "pool", accountId: id, generation, writerGeneration: 1, ultraFast: true, autoUltraFast: true,
+      kind: "pool", accountId: id, generation, writerGeneration: 1, ultraFast: true,
       accessToken: credential.accessToken, chatgptAccountId: credential.chatgptAccountId,
     };
     const request = { url: "https://fixture.invalid/responses", method: "POST",
       headers: { authorization: "Bearer " + credential.accessToken, "chatgpt-account-id": credential.chatgptAccountId },
       body: JSON.stringify({ model: MODEL, service_tier: "ultrafast" }) };
-    const guard = codexRequestDispatchGuard(request, authCtx, config, MODEL);
+    const parsed = { options: { jevQuotaPacing: { applied: "ultrafast" } } } as OcxParsedRequest;
+    const guard = createPacedDispatchGuard(parsed, path === "adapter" ? undefined : request, authCtx, config, MODEL);
     let sends = 0, rewrites = 0;
     const physical = (async () => { sends++; return Response.json({}); }) as unknown as typeof fetch;
-    const fetcher = providerFetch({ ...config.providers.openai!, fetch: physical }, "1.4.4", {
+    const fetcher = providerFetch(Object.assign({}, config.providers.openai!, { fetch: physical }), "1.4.4", {
       beforeDispatch: guard, httpOnly: true,
       dispatchOverride: (input, init, execute) => {
         const headers = new Headers(init.headers);
@@ -448,7 +486,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     expect(await sendTier(config, "auto", MODEL)).toBe("priority");
   });
 
-  test.each(["allowed", "excluded", "revoked", "expired", "replaced", "expired combo", "replaced combo"])("Auto checks Ultrafast admission: %s", async policy => {
+  test.each(["allowed", "excluded", "revoked", "expired", "replaced", "revoked combo", "expired combo", "replaced combo"])("Auto checks Ultrafast admission: %s", async policy => {
     const { config, id, credential, generation, finish } = storedPool();
     const combo = policy.endsWith(" combo");
     const model = combo ? "combo/queued" : MODEL;

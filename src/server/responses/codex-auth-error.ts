@@ -1,4 +1,5 @@
 import { CodexDaybreakSelectionError } from "../../codex/daybreak-model-choice";
+import { ULTRA_FAST_UNAVAILABLE_MESSAGE } from "../../codex/model-entitlements";
 import { markProxyError, markProxyQuotaExhaustion } from "../../lib/client-error-body";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import { formatErrorResponse } from "../../bridge";
@@ -9,7 +10,6 @@ import {
   codexMainProfileDrainingResponse,
   cooldownErrorResponse,
   CodexAuthContextError,
-  CodexAutoSpeedDispatchError,
   CodexDirectAuthenticationError,
   CodexMainProfileDrainingError,
   CodexMainSubstitutionUnavailableError,
@@ -28,6 +28,11 @@ import { markCodexAccountCooldownResponse } from "../../codex/account-cooldown-r
 export interface CodexAuthContextErrorResponseOptions {
   accountSelector?: string;
   now: number;
+}
+
+/** A prepared Auto upgrade lost permission locally. This is not a target quota refusal. */
+export class CodexAutoSpeedDispatchError extends CodexModelAvailabilityError {
+  constructor() { super("temporarily_unavailable", ULTRA_FAST_UNAVAILABLE_MESSAGE); }
 }
 
 export function codexModelAvailabilityErrorResponse(error: CodexModelAvailabilityError): Response {

@@ -1,4 +1,4 @@
-import { applyJevQuotaPacing, createPacingDispatchObserver } from "./jev-quota-pacing-apply";
+import { applyJevQuotaPacing, createPacedDispatchGuard, createPacingDispatchObserver } from "./jev-quota-pacing-apply";
 import { codexAccountEgressRoute } from "../../codex/account-egress";
 import { conversationStateAccountId, releaseRequestOwnedMainOnOutcome, isKeyedRequestOwnedMain } from "../../codex/request-owned-affinity";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
@@ -66,7 +66,7 @@ import { resolveAdapter, resolveWireProtocolOverride } from "../adapter-resolve"
 import { codexAccountSelectionForTurn } from "../lifecycle";
 import { isNativeMainTrafficBlocked } from "../../codex/native-profile-startup";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
-import { bindCodexDaybreakWire, codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
+import { bindCodexDaybreakWire, isCodexDaybreakAlias } from "./codex-daybreak-wire";
 import { CodexDaybreakSelectionError, daybreakEligibleAccounts } from "../../codex/daybreak-model-choice";
 import {
   callerCodexCollisionIdentity,
@@ -1185,7 +1185,8 @@ export async function retryCodexPoolOnAlternateAccount(
               accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: retryAuthCtx }, headers),
               onCodexWsQuota: codexWsQuotaObserver(retryAuthCtx, retryProvider, route.modelId),
               beforeDispatch: isCanonicalOpenAiForwardProvider(retryProvider)
-                ? codexRequestDispatchGuard(request, retryAuthCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                ? createPacedDispatchGuard(parsed, request, retryAuthCtx, options.codexAuthPolicy ?? config,
+                  route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
             }),
             // Credential-bearing forward send: never follow a redirect into a
             // dead-host rejection after the credential was seen (#914).

@@ -1,5 +1,5 @@
-import { applyJevQuotaPacing, createPacingDispatchObserver } from "./jev-quota-pacing-apply";
-import { codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
+import { applyJevQuotaPacing, createPacedDispatchGuard, createPacingDispatchObserver } from "./jev-quota-pacing-apply";
+import { isCodexDaybreakAlias } from "./codex-daybreak-wire";
 import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
@@ -792,7 +792,7 @@ export async function preparePassthroughExchange(
     const onWireSend = createPacingDispatchObserver(config, route, admissionState, parsed, () => request);
     const recordPhysicalSend = (next?: () => void) => replayGuard.sendHandler(next);
     const dispatchGuard = () => isCanonicalOpenAiForwardProvider(route.provider)
-      ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config,
+      ? createPacedDispatchGuard(parsed, request, admissionState.authCtx, options.codexAuthPolicy ?? config,
         route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
     /**
      * The operator's replacement grant for THIS logical request.
