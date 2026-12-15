@@ -128,8 +128,9 @@ account lineage and window. A same-period decrease restarts just that window bef
 The 8 MiB disk budget trims older samples from the saved copy.
 Each interval uses the slowest observed dispatch, including native compaction and the 15-minute
 carry for delayed usage. Unknown tiers and incomplete send history leave the interval unlabelled.
-Physical sends follow the captured account identity across a token refresh. A new Pool lineage
-or main login invalidates the old identity. Quota publication still requires a live credential.
+Physical sends follow the captured account identity across a token refresh. A Pool send without a
+matching writer leaves a timed unknown marker even if the generation changed while queued. A known
+different Pool lineage or main login is excluded. Quota publication still requires a live credential.
 `src/combos/jev-quota-pacing.ts` projects usage from the observation time through reset using
 loaded evidence alone.
 

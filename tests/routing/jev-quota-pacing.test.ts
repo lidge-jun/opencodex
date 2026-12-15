@@ -285,6 +285,23 @@ describe("JEV quota pacing history", () => {
     expect(readJevPacingSeries("codex", "a")!.weekly!.map(point => point.tier)).toEqual([undefined, 1, 1, undefined, 0, 0, undefined]);
   });
 
+  test("a stale send without a lineage invalidates only the affected interval and its carry", () => {
+    const at = (minutesAgo: number) => NOW - minutesAgo * MIN;
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 1 }]);
+    recordJevPacingWindows("codex", "a", 1, weekly(10, at(130)), at(130));
+    recordJevPacingWindows("codex", "a", 1, weekly(11, at(100)), at(100));
+    replaceJevPacingRoster("codex", [{ id: "a", lineage: "lineage-a", generation: 2 }]);
+    noteJevPacingSend("codex", "a", 1, at(85), { generation: 2 });
+    noteJevPacingSend("codex", "a", 0, at(55), { generation: 1 });
+    for (const ago of [50, 30, 10]) noteJevPacingSend("codex", "a", 1, at(ago), { generation: 2 });
+    // The delayed first reading predates the send. The next two intervals include it.
+    for (const [index, ago] of [70, 45, 25, 0].entries()) {
+      recordJevPacingWindows("codex", "a", 2, weekly(12 + index, at(ago)), NOW);
+    }
+    expect(readJevPacingSeries("codex", "a")!.weekly!.slice(-4).map(point => point.tier))
+      .toEqual([1, undefined, undefined, 1]);
+  });
+
   test("a full roster persists within the loader's UTF-8 limit and keeps recent samples after restart", async () => {
     const { accounts, bytes, resolutionMs, ageMs } = JEV_PACING_HISTORY_LIMITS;
     const rows = Array.from({ length: accounts }, (_, i) => ({ id: `账号-${i}`, lineage: `lineage-${i}`, generation: 1 }));

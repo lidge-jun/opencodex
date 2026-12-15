@@ -153,7 +153,7 @@ function intervalTier(bucket: Bucket, from: number, to: number): JevPacingTierRa
   return slowest;
 }
 
-/** A physical send survives a same-account refresh. Without a captured lineage, require the exact generation. */
+/** A captured lineage survives refresh. Without one, only the exact generation can attest a tier. */
 export function noteJevPacingSend(
   provider: JevPacingProvider, id: string, tier: JevPacingTierRank | null, now = Date.now(),
   owner?: { lineage: string } | { generation: number },
@@ -163,7 +163,10 @@ export function noteJevPacingSend(
   const key = keyOf(provider, id);
   const registration = registrations.get(key);
   if (!registration) return;
-  if (owner && ("lineage" in owner ? registration.lineage !== owner.lineage : registration.generation !== owner.generation)) return;
+  if (owner && "lineage" in owner && registration.lineage !== owner.lineage) return;
+  // An unverified send can overlap confirmed Fast traffic. Keep a timed unknown marker
+  // through the normal usage carry, without attributing the stale credential's tier.
+  if (owner && "generation" in owner && registration.generation !== owner.generation) tier = null;
   const bucket = bucketFor(key, true, now);
   if (!bucket) return;
   const last = bucket.sends.at(-1);

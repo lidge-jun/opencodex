@@ -119,11 +119,10 @@ export function recordJevPacingDispatch(
   // A token refresh invalidates a quota writer, but cannot undo a physical send on the same account.
   if (ctx.kind === "pool") {
     const writer = ctx.poolQuotaWriter;
-    if (!writer) {
+    if (!writer || writer.accountId !== ctx.accountId || writer.credentialGeneration !== ctx.generation) {
       noteJevPacingSend("codex", ctx.accountId, null, Date.now(), { generation: ctx.generation });
       return;
     }
-    if (writer.accountId !== ctx.accountId || writer.credentialGeneration !== ctx.generation) return;
     noteJevPacingSend("codex", ctx.accountId, dispatchedTierRank(body, observation), Date.now(), { lineage: writer.historyIdentity });
     return;
   }

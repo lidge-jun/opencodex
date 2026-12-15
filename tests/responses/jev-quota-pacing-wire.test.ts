@@ -24,11 +24,12 @@ import { captureMainQuotaDispatch, isMainQuotaDispatchLive, observeMainQuotaCred
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { deactivateJevQuotaActivation, reconcileJevQuotaActivation } from "../../src/combos/jev-quota-activation";
 import { jevQuotaCandidates } from "../../src/combos/jev-quota-route";
+import { chooseJevPacedTier } from "../../src/combos/jev-quota-pacing";
 import { readJevPacingSeries, recordJevPacingWindows, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests } from "../../src/combos/jev-quota-pacing-history";
 import { notifyCodexStoreLoaded, publishDecisionAccountQuota } from "../../src/lib/decision-quota-sink";
 import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { fastPolicyForModel } from "../../src/providers/service-tier";
-import { applyJevQuotaPacing, planJevQuotaPacing, recordJevPacingDispatch } from "../../src/server/responses/jev-quota-pacing-apply";
+import { applyJevQuotaPacing, createPacingDispatchObserver, planJevQuotaPacing, recordJevPacingDispatch } from "../../src/server/responses/jev-quota-pacing-apply";
 import type { CodexAccountCredentialRecord, OcxParsedRequest } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { handleResponses } from "../../src/server/responses/core";
@@ -258,6 +259,29 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     }, '{"service_tier":"priority"}');
     expect(await sendTier(config, "priority", MODEL)).toBe("priority");
     expect(finish()).toBeUndefined();
+  });
+
+  test("a queued Pool send without a writer still prevents a Fast-only forecast after refresh", async () => {
+    const { config, id, credential, generation, weekly } = storedPool();
+    const authCtx: CodexAuthContext = {
+      kind: "pool", accountId: id, generation, writerGeneration: 1,
+      accessToken: credential.accessToken, chatgptAccountId: credential.chatgptAccountId,
+    };
+    const observe = createPacingDispatchObserver(config, { provider: config.providers.openai!, modelId: MODEL },
+      { authCtx }, { options: {} } as OcxParsedRequest);
+    const dispatch = observe(() => {});
+    expect(saveCodexAccountCredentialIfGeneration(id, generation, { ...credential, accessToken: "renewed" })).toBe(true);
+    dispatch("{}");
+    expect(await sendTier(config, "priority", MODEL)).toBe("priority");
+    const now = Date.now();
+    const windows = [{ ...weekly(now)[0]!, percent: 15 }];
+    recordJevPacingWindows("codex", id, generation + 1, windows, now);
+    const series = readJevPacingSeries("codex", id);
+    expect(series?.weekly).toHaveLength(5);
+    const choice = chooseJevPacedTier({ windows, series, permitted: ["fast"], now });
+    expect(choice.forecasts[0]!.projected.fast).toBeCloseTo(135, 1);
+    expect(series!.weekly!.at(-1)!.tier).toBeUndefined();
+    expect(choice.tier).toBe("standard");
   });
 
   test("Auto can collect a fresh reading before a Combo opts into JEV quota signals", () => {
