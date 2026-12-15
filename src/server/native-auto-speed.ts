@@ -1,10 +1,12 @@
 import type { JevQuotaPacingReport } from "../lib/jev-quota-pacing-report";
 import type { AttemptTierOutcome, OcxConfig } from "../types";
 
-/** Native Chat and Messages have no comparable Codex subscription quota. Keep the caller's body intact. */
-export function prepareNativeAutoSpeed(config: Pick<OcxConfig, "autoSpeed">, source: Record<string, unknown>) {
+/** Direct requests borrow the caller's body. A Combo child already owns its charged envelope copy. */
+export function prepareNativeAutoSpeed(
+  config: Pick<OcxConfig, "autoSpeed">, source: Record<string, unknown>, mode: "copy" | "in-place" = "copy",
+) {
   if (!config.autoSpeed?.enabled || typeof source.service_tier !== "string" || source.service_tier.trim().toLowerCase() !== "auto") return;
-  const body = { ...source };
+  const body = mode === "in-place" ? source : { ...source };
   delete body.service_tier;
   if (body.speed === "fast") delete body.speed;
   const report: JevQuotaPacingReport = { requestedTier: "auto", sentTier: "standard", reason: "native_wire_standard" };

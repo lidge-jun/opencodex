@@ -304,14 +304,13 @@ export function createComboProtocolLanes(input: {
       if (!isRequestExecutionBudget(targetSendBudget)) return undefined;
       const route = settle(target, targetRoute);
       if (!nativeEligible(target, route)) return undefined;
-      const source = envelope.freshBody();
-      const auto = prepareNativeAutoSpeed(config, source);
-      const body = auto?.body ?? source;
+      if (inbound === "messages" && initialDecision) return undefined;
+      // releaseBody matches this copy by identity when the child fails.
+      const body = envelope.freshBody();
+      const quotaPacing = prepareNativeAutoSpeed(config, body, "in-place")?.report;
       body.model = selector(target);
-      const quotaPacing = auto?.report;
-      if (auto) comboSpeedTiers = [];
+      if (quotaPacing) comboSpeedTiers = [];
       if (inbound === "messages") {
-        if (initialDecision) return undefined;
         const callerTier = typeof body.service_tier === "string" ? body.service_tier : undefined;
         if (comboBlocksSpeedTier(comboSpeedTiers, undefined, callerTier)) delete body.service_tier;
         return { route, body, sendBudget: targetSendBudget, quotaPacing };

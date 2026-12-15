@@ -533,9 +533,9 @@ exactly as before, and a bridge child never inherits it.
 
 For the candidate about to dispatch, `core-combo-native.ts` settles the concrete route the way the
 Chat ingress settles a single route (the key's model scope, the static policy for a Chat inbound,
-the wire override, the OpenCode Go transport) and applies `isNativeChatRouteEligible` to a fresh
-`envelope.freshBody()` copy whose `model` is the concrete selector. A candidate whose adapter is
-not `openai-chat` is decided without a copy. An eligible child is dispatched through
+the wire override, the OpenCode Go transport) and checks `isNativeChatRouteEligible` with the concrete selector.
+Only an eligible dispatch takes an `envelope.freshBody()` copy. Auto keeps that [copy's identity](../data-planes/protocol-paths.md)
+so a failed attempt can release it before failover. An eligible child is dispatched through
 `protocolSource.dispatchNativeChild`, which runs `runNativeChatAttempt` on the attempt the combo
 already opened (its opening stays hand-rolled: the ordinal comes from the parent context while the
 active attempt and requested effort land on the child context, which `beginInferenceAttempt`
