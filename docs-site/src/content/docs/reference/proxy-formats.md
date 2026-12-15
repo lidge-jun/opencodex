@@ -223,6 +223,11 @@ buffered JSON returns HTTP 502 with the same code. The refusal runs before the r
 enter continuation state, and it stands down only for `authMode: "forward"` providers or a
 request with no declared catalog.
 
+On a direct translated Responses request, an undeclared tool call sets both
+`error.type` and `error.code` to `invalid_request_error` in streamed and buffered
+replies. Clients can stop retrying the same request. In a combo, the refusal stays
+an upstream error so the router can try a backup before any output reaches the client.
+
 The Chat Completions and Messages endpoints honor deferred tool catalogs: those clients may
 declare a partial catalog and discover the rest at runtime through their own tool registry,
 which — not the translated catalog snapshot — owns the full declaration boundary. A call
