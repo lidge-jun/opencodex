@@ -510,14 +510,14 @@ preset (`commandcode`) sends the active configured key: most model ids use Chat 
 Bearer header, while `claude-*` ids use Anthropic Messages with `x-api-key`, because Command Code
 serves them only on `/provider/v1/messages`. A provider that reuses the `commandcode` name for a
 different endpoint keeps its own wire. The OAuth preset (`command-code`) uses the stored account bearer for
-authenticated discovery and streams generation from `/alpha/generate` as NDJSON. MiMo tool-call
+authenticated discovery and streams generation from `/v1/generate` as NDJSON. MiMo tool-call
 markup echoed by the gateway as text is removed when it duplicates a real call. On MiMo models, a
 complete declared-tool call with no native counterpart is restored only after a clean finish;
 interrupted or filtered turns leave the markup as text. Create Provider-API keys at
 [Command Code Studio](https://commandcode.ai/studio/).
 
 For a provider using the native `command-code` adapter, `projectContext: "on"` opts into
-sending local project files in the `/alpha/generate` `memory`, `taste`, and `skills` fields.
+sending local project files in the `/v1/generate` `memory`, `taste`, and `skills` fields.
 With `projectContext` unset or `"off"`, no project files (`AGENTS.md`, taste, or skills)
 are read or sent; the existing `config` metadata payload is unchanged.
 The roots are resolved from the **opencodex proxy process working directory**, not from a
@@ -673,7 +673,7 @@ log history, so an older request that finishes later cannot hide a newer success
 For a supported setup, use `meta-model` above with your own key.
 
 **Command Code quota.** The dashboard and `ocx account refresh` probe Command Code's
-`/alpha/billing/credits` windows (5-hour and weekly) on the canonical
+`/v1/billing/credits` windows (5-hour and weekly) on the canonical
 `https://api.commandcode.ai` host. The OAuth preset (`command-code`) uses the stored
 account bearer; the Provider-API key preset (`commandcode`) uses the active configured
 key. A user-edited lookalike base URL is never probed. Remaining monthly, purchased, and

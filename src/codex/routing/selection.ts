@@ -295,12 +295,17 @@ export function getEligiblePoolAccounts(
   //
   // Model entitlement is applied BEFORE the priority tier, because a tier is a quota-ordering
   // question and an account that cannot serve the model at all should not be the reason a tier
-  // is selected. Both steps narrow an already-eligible list and neither can empty it.
+  // is selected. An exact refusal can empty the set before this ordering runs.
   const pinned = pinnedCodexAccountId(config);
   const ranks = selectionOptions?.daybreakAccountRanks;
   const accepted = candidateOptions?.accept ? ids.filter(candidateOptions.accept) : ids;
-  // Prefer no observed refusal, then roster presence, then Daybreak recency, credits and priority.
-  const unrefused = withoutModelDeniedAccounts(accepted, selectionOptions?.observedDeniedModelAccountIds, pinned);
+  // Exact refusals exclude automatic candidates even when the set becomes empty.
+  // Roster absence remains an ordering hint that cannot empty the set.
+  const unrefused = accepted.filter(id => {
+    if (id === pinned || !selectionOptions?.observedDeniedModelAccountIds?.has(id)) return true;
+    selectionOptions.onCandidateExcluded?.("observed_model_refusal");
+    return false;
+  });
   const rostered = withoutModelDeniedAccounts(unrefused, selectionOptions?.deniedModelAccountIds, pinned);
   let candidates = ranks && rostered.length > 1 ? newestDaybreakAccounts(rostered, ranks, pinned) : rostered;
   const includedOnly = candidateOptions?.includedOnly === true;
@@ -870,8 +875,8 @@ export function preferModelEntitledAccount(
   const denied = selectionOptions?.deniedModelAccountIds;
   if (denied === undefined || !denied.has(active)) return active;
   if (pinnedCodexAccountId(config) === active) return active;
-  // The eligible list restores denied members when filtering would empty it, so re-filter here:
-  // moving from one denied account to another buys nothing and costs the warm prefix.
+  // Roster omissions alone can survive eligibility filtering. Prefer a positively rostered
+  // candidate before using one whose entitlement is unknown.
   const candidates = getEligiblePoolAccounts(config, active, now, quotaScope, selectionOptions);
   let entitled = candidates.filter(id => !denied.has(id));
   // Roster absence is weaker than an exact refusal. If every candidate has some negative
