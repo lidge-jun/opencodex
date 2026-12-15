@@ -3,11 +3,12 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, unlinkSync, writeFil
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import {
-  codexRuntimeStatePath, resolveCodexRuntime, resolveCodexRuntimeAsync,
+  codexRuntimeStatePath, loadPersistedCodexRuntime, resolveAndPersistCodexRuntime, resolveCodexRuntime, resolveCodexRuntimeAsync,
   setCodexRuntimeResolveCacheForTests, type ResolveCodexRuntimeDeps,
 } from "../../src/codex/runtime";
 import { loadBundledCodexCatalog, loadBundledCodexCatalogAsync } from "../../src/codex/catalog/bundled";
-import { codexSupportedReasoningEfforts } from "../../src/codex/catalog/effort";
+import { catalogEntryEfforts, clampCatalogModelsToObservedCodexSupport, codexSupportedReasoningEfforts } from "../../src/codex/catalog/effort";
+import { upstreamNativeEntry } from "../../src/codex/catalog/metadata";
 import { inspectClientCatalogReadiness } from "../../src/client/catalog-compatibility";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -50,12 +51,13 @@ function fixture() {
   const pin = (command: string, origin?: "pinned" | "discovered") => writeFileSync(codexRuntimeStatePath(configDir), JSON.stringify({
     version: 1, command, source: "installed", selectedVersion: "0.150.0", updatedAt: "2026-10-13T00:00:00Z", origin,
   }));
-  return { bundle, info, versions, probed, deps, pin, current: `${bundle}/${CURRENT}`, older: `${bundle}/${OLDER}` };
+  return { bundle, info, versions, probed, deps, pin,
+    binary: `${bundle}/${BACKING}`, current: `${bundle}/${CURRENT}`, older: `${bundle}/${OLDER}` };
 }
 
 // These real XML fixtures use POSIX bundle paths; Windows cannot materialize them.
 describe.skipIf(process.platform === "win32")("macOS Codex app runtime discovery (#6973)", () => {
-  for (const layout of [CURRENT, OLDER]) test(`discovers ${layout} with matching XML identity`, () => {
+  for (const layout of [BACKING, CURRENT, OLDER]) test(`discovers ${layout} with matching XML identity`, () => {
     const f = fixture(), command = `${f.bundle}/${layout}`;
     f.versions.set(command, "0.162.0");
     expect(resolveCodexRuntime(f.deps).runtime).toEqual({ command, source: "installed", version: "0.162.0" });
@@ -118,6 +120,79 @@ describe.skipIf(process.platform === "win32")("macOS Codex app runtime discovery
       expect(result.replacedConfigured).toBeUndefined();
       if (discoverAlternatives) expect(result.newerAvailable?.command).toBe(f.current);
       else { expect(f.probed).not.toContain(f.current); expect(result.newerAvailable).toBeUndefined(); }
+    });
+  }
+
+  test("catalog sync restores Astra Persistent from the signed nested CLI with a stale discovered runtime", () => {
+    const f = fixture(), stale = "/fixture/bin/codex";
+    f.pin(stale, "discovered");
+    f.versions.set(stale, "0.156.0");
+    f.versions.set(f.current, "0.177.4");
+    f.versions.set(f.binary, "0.177.4");
+    const astra = upstreamNativeEntry("gpt-6.3-astra")!;
+    const before = catalogEntryEfforts(astra).filter(level => level !== "persistent");
+    clampCatalogModelsToObservedCodexSupport([astra], new Set(before));
+    expect(catalogEntryEfforts(astra)).not.toContain("persistent");
+    const reads: string[] = [];
+    const supported = codexSupportedReasoningEfforts({
+      ...f.deps,
+      macBundleTrustReason: (_, file) => file === f.binary ? null : "unsigned launcher",
+      execFileSync(file, args) {
+        if (args[0] === "--version") return `codex-cli ${f.versions.get(file)}`;
+        reads.push(file);
+        return JSON.stringify({ models: [{ slug: "gpt-test", base_instructions: "Fixture",
+          supported_reasoning_levels: before.map(effort => ({ effort })) }] });
+      },
+    });
+    clampCatalogModelsToObservedCodexSupport([astra], supported);
+    expect(catalogEntryEfforts(astra)).toContain("persistent");
+    expect(reads).toEqual([f.binary]);
+    expect(loadPersistedCodexRuntime(f.deps)).toMatchObject({ command: f.binary, selectedVersion: "0.177.4" });
+  });
+
+  for (const discoverAlternatives of [false, true]) {
+    test(`nested CLI on PATH can repair an old discovery (alternatives=${discoverAlternatives})`, async () => {
+      const f = fixture(), stale = "/fixture/bin/codex";
+      f.pin(stale, "discovered");
+      f.versions.set(stale, "0.156.0");
+      f.versions.set(f.binary, "0.177.0");
+      f.deps.env!.PATH = posix.dirname(f.binary);
+      const deps = { ...f.deps, discoverAlternatives };
+      const result = resolveCodexRuntime(deps);
+      expect(result.runtime.command).toBe(f.binary);
+      expect(result.supersededDiscovered?.from.command).toBe(stale);
+      expect(await resolveCodexRuntimeAsync(deps)).toEqual(result);
+    });
+  }
+
+  test("a manual selection stays pinned across a version refresh and another catalog probe", () => {
+    const f = fixture(), command = "/fixture/bin/codex";
+    f.pin(command, "pinned");
+    f.versions.set(command, "0.156.0");
+    f.versions.set(f.binary, "0.177.4");
+    const deps = { ...f.deps, discoverAlternatives: false };
+    expect(resolveAndPersistCodexRuntime(deps).runtime.command).toBe(command);
+    expect(loadPersistedCodexRuntime(deps)?.origin).toBe("pinned");
+    expect(resolveCodexRuntime(deps).runtime.command).toBe(command);
+    expect(f.probed).toEqual([command, command]);
+  });
+
+  for (const reason of ["environment", "already supported", "older app", "untrusted", "deferred"] as const) {
+    test(`nested CLI leaves the selected runtime alone: ${reason}`, async () => {
+      const f = fixture(), command = "/fixture/bin/codex";
+      f.pin(command, "discovered");
+      f.versions.set(command, reason === "already supported" ? "0.177.0" : "0.156.0");
+      f.versions.set(f.binary, reason === "older app" ? "0.177.0-alpha.1" : "0.177.4");
+      if (reason === "environment") f.deps.env!.CODEX_CLI_PATH = command;
+      if (reason === "untrusted") {
+        f.deps.macBundleTrustReason = () => "untrusted";
+        f.deps.macBundleTrustReasonAsync = async () => "untrusted";
+      }
+      const deps = { ...f.deps, discoverAlternatives: false, probeVersion: reason !== "deferred" };
+      const result = resolveCodexRuntime(deps);
+      expect(result.runtime.command).toBe(command);
+      expect(await resolveCodexRuntimeAsync(deps)).toEqual(result);
+      if (reason !== "older app") expect(f.probed).not.toContain(f.binary);
     });
   }
 

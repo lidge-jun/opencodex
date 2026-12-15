@@ -22,8 +22,13 @@ export function macCodexAppBundles(deps: MacCodexAppDeps): string[] {
   return ["/Applications/ChatGPT.app", posix.join(home, "Applications/ChatGPT.app")];
 }
 
+// The bin/codex launcher can be a shell script without an individual signature.
+// Probe the signed executable directly, preserving both older layouts as fallbacks.
+export const MAC_CODEX_NESTED_CLI = "/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+
 export function macCodexAppCommands(deps: MacCodexAppDeps): string[] {
   return macCodexAppBundles(deps).flatMap(bundle => [
+    bundle + MAC_CODEX_NESTED_CLI,
     bundle + "/Contents/Resources/codex-cli/bin/codex", bundle + "/Contents/Resources/codex",
   ]);
 }

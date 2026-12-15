@@ -10,7 +10,7 @@ import {
   validatedCodexExecTarget,
   validatedCodexExecTargetAsync,
 } from "./exec-boundary";
-import { macCodexAppBundleFor, macCodexAppCommands } from "./mac-app-bundle";
+import { MAC_CODEX_NESTED_CLI, macCodexAppBundleFor, macCodexAppCommands } from "./mac-app-bundle";
 import {
   beginCodexCliSelectionParentWrite,
   withCodexCliSelectionParentWriteAsync,
@@ -349,6 +349,11 @@ export function compareCodexVersions(a: string | null, b: string | null): number
     if (lp > rp) return 1;
   }
   return 0;
+}
+
+/** Codex understands persistent_turn_budget from 0.177, even with an older bundled catalog. */
+export function codexVersionSupportsPersistent(version: string | null): boolean {
+  return compareCodexVersions(version, "0.177.0") >= 0;
 }
 
 /** Parse already-observed runtime-selection bytes without consulting the filesystem. */
@@ -1289,6 +1294,17 @@ function* resolveCodexRuntimeSteps(
   // record skips even that: the operator's choice is not up for revision, and
   // there is then nothing to compare it against.
   const persistedIsUnpinned = Boolean(persisted?.command) && !persistedCodexRuntimeIsPinned(persisted);
+  // On macOS a stale discovery can strip Persistent from the catalog shared with Desktop.
+  // Only consider the conventional nested binary, even if PATH lists that same file first.
+  // A pin, an environment override, or a runtime already supporting Persistent stays put.
+  const nestedAppCommands = new Set(appCandidates.filter(command => command.endsWith(MAC_CODEX_NESTED_CLI)));
+  const canUpgradeForPersistent = (command: string) => {
+    if (!nestedAppCommands.has(command)) return false;
+    const current = valid[0];
+    return persisted?.origin === "discovered" && current?.source === "configured"
+      && current.version !== null && !codexVersionSupportsPersistent(current.version)
+      && !probedAppCommands.has(current.command);
+  };
   for (const candidate of ordered) {
     // Deferred resolution accepts the bare fallback without proving it exists; when a verified
     // app CLI is present it must not preempt that app. Other platforms keep the old behaviour.
@@ -1300,6 +1316,7 @@ function* resolveCodexRuntimeSteps(
       deps.discoverAlternatives === false
       && valid.length > 0
       && !(persistedIsUnpinned && candidate.source === "installed" && !macCodexAppBundleFor(candidate.command, deps))
+      && !canUpgradeForPersistent(candidate.command)
     ) {
       continue;
     }
@@ -1362,7 +1379,8 @@ function* resolveCodexRuntimeSteps(
         const newerDiscovered = valid
           .filter(item =>
             !sameRuntimeCommand(item.command, selected.command)
-            && !probedAppCommands.has(item.command)
+            && (!probedAppCommands.has(item.command)
+              || (canUpgradeForPersistent(item.command) && codexVersionSupportsPersistent(item.version)))
             && typeof item.version === "string"
             && typeof selected.version === "string"
             && compareCodexVersions(item.version, selected.version) > 0)
@@ -1485,7 +1503,9 @@ function persistResolvedCodexRuntime(
     && (persistedRuntime.selectedVersion ?? null) === (result.runtime.version ?? null);
   if (result.runtime.command && result.runtime.source !== "fallback" && !selectionUnchanged) {
     try {
-      persistCodexRuntime(result.runtime, deps, "discovered");
+      // Refreshing a version or source for the same command must not turn a pin into a discovery.
+      const keepPin = persistedRuntime?.origin === "pinned" && persistedRuntime.command === result.runtime.command;
+      persistCodexRuntime(result.runtime, deps, keepPin ? "pinned" : "discovered");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const persistError = redactUserPath(redactSecretString(message)).slice(0, 200);
