@@ -1381,4 +1381,89 @@ describe("Command Code provider", () => {
       removeTreeWithRetry(root);
     }
   });
+
+  test("normalizes 403 upgrade_required to non-retryable 400 across auth modes without effort repair or free-text quoting", async () => {
+    for (const authMode of ["oauth", "key", "forward"] as const) {
+      const urls: string[] = [];
+      const fetch = (async (input: string | URL | Request) => {
+        urls.push(String(input));
+        return Response.json({
+          success: false,
+          error: {
+            code: "upgrade_required",
+            status: 403,
+            message: "unsupported reasoning_effort canary-secret-text run cmd update",
+            docs: "https://commandcode.ai/docs/plans/go#command-code-only",
+            minVersion: "1.96.0",
+          },
+        }, { status: 403 });
+      }) as typeof globalThis.fetch;
+      const adapter = createCommandCodeAdapter({ ...provider, authMode, fetch } as OcxProviderConfig);
+      const request = await adapter.buildRequest({ ...parsed(), options: { reasoning: "max", maxOutputTokens: 100 } });
+      const response = await adapter.fetchResponse!(request);
+      expect(response.status).toBe(400);
+      expect(response.headers.get("x-opencodex-upstream-status")).toBe("403");
+      expect(response.headers.get("x-opencodex-refusal")).toBe("upgrade-required");
+      const body = await response.json() as { error: { type: string; message: string } };
+      expect(body.error.type).toBe("invalid_request_error");
+      expect(body.error.message).toContain("1.96.0");
+      expect(body.error.message).toContain("commandCodeVersion");
+      expect(body.error.message).not.toContain("canary-secret-text");
+      expect(body.error.message).not.toContain("unsupported reasoning_effort");
+      expect(body.error.message).not.toContain("cmd update");
+      // Single /v1/generate call and no effort-profile fetch.
+      expect(urls).toEqual(["https://api.commandcode.ai/v1/generate"]);
+    }
+  });
+
+  test("upgrade_required omits malformed or missing minVersion and fails open on lookalikes or bad bodies", async () => {
+    const adapterWith = (factory: () => Response) => createCommandCodeAdapter({
+      ...provider,
+      fetch: (async () => factory()) as typeof globalThis.fetch,
+    } as OcxProviderConfig);
+    const req = await builtRequest({ ...parsed(), options: { maxOutputTokens: 100 } });
+
+    for (const minVersion of [undefined, "1.96.0; injected", "not-semver", "1.2.3-" + "a".repeat(40)]) {
+      const res = await adapterWith(() => Response.json({
+        success: false,
+        error: { code: "upgrade_required", ...(minVersion !== undefined ? { minVersion } : {}) },
+      }, { status: 403 })).fetchResponse!(req);
+      expect(res.status).toBe(400);
+      const body = await res.json() as { error: { message: string } };
+      expect(body.error.message).toContain("commandCodeVersion");
+      expect(body.error.message).not.toContain("injected");
+      expect(body.error.message).not.toContain("not-semver");
+    }
+
+    // Other statuses, other 403 codes, malformed JSON, oversized (>8 KiB), and invalid UTF-8 stay untouched.
+    const untouched: Array<() => Response> = [
+      () => Response.json({ success: false, error: { code: "upgrade_required", minVersion: "1.96.0" } }, { status: 426 }),
+      () => Response.json({ success: false, error: { code: "FORBIDDEN", message: "other" } }, { status: 403 }),
+      () => Response.json({ success: true, error: { code: "upgrade_required", minVersion: "1.96.0" } }, { status: 403 }),
+      () => new Response("not-json", { status: 403 }),
+      () => Response.json({ success: false, error: { code: "upgrade_required", message: "x".repeat(9000) } }, { status: 403 }),
+      () => new Response(new Uint8Array([0xff, 0xfe]), { status: 403 }),
+    ];
+    for (const make of untouched) {
+      const expectedStatus = make().status;
+      const res = await adapterWith(make).fetchResponse!(req);
+      expect(res.status).toBe(expectedStatus);
+      expect(res.headers.get("x-opencodex-refusal")).toBeNull();
+    }
+
+    // Caller abort during body read re-throws instead of failing open.
+    const abortController = new AbortController();
+    const abortReason = new Error("caller aborted");
+    const stallingAdapter = createCommandCodeAdapter({
+      ...provider,
+      fetch: (async () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"success":false,"error":{"code":"upgrade_required"'));
+          abortController.abort(abortReason);
+        },
+      }), { status: 403 })) as typeof globalThis.fetch,
+    } as OcxProviderConfig);
+    await expect(stallingAdapter.fetchResponse!(req, { abortSignal: abortController.signal }))
+      .rejects.toBe(abortReason);
+  });
 });

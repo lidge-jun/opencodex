@@ -611,11 +611,66 @@ async function normalizeCommandCodePlanRefusal(
   }
 }
 
-/** Both Command Code refusal rewrites, in the order every send applies them. */
+const COMMAND_CODE_UPGRADE_REFUSAL_MARKER = "upgrade-required";
+const COMMAND_CODE_SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const verifiedUpgradeRefusals = new WeakSet<Response>();
+
+function commandCodeUpgradeRefusalMessage(minVersion: string | undefined): string {
+  return minVersion
+    ? `Command Code refused this request because the configured CLI version header is below its minimum required version (${minVersion}). `
+      + `Update OpenCodex or set commandCodeVersion to ${minVersion} or later; retrying this request will not succeed.`
+    : "Command Code refused this request because the configured CLI version header is below its minimum required version. "
+      + "Update OpenCodex or set commandCodeVersion to a newer CLI version; retrying this request will not succeed.";
+}
+
+/**
+ * Command Code refuses an outdated `x-command-code-version` header with HTTP 403 and
+ * `{ success: false, error: { code: "upgrade_required", minVersion?: "..." } }` (#9687).
+ * Normalize it to a non-retryable 400 `invalid_request_error` with actionable OpenCodex
+ * guidance so Codex ends the turn instead of reconnecting through its retry budget on 403.
+ * Only a strictly validated semver `minVersion` is named; arbitrary upstream copy is dropped.
+ */
+async function normalizeCommandCodeUpgradeRefusal(
+  response: Response, signal?: AbortSignal,
+): Promise<Response> {
+  if (response.status !== 403) return response;
+  try {
+    const observed = await readBoundedResponseBody(response.clone(), {
+      signal,
+      maxBytes: 8 * 1024,
+      fatalUtf8: true,
+    });
+    if (!observed.displaySafe || observed.truncated) return response;
+    const payload = JSON.parse(observed.text);
+    if (payload?.success !== false || payload.error?.code !== "upgrade_required") return response;
+    const rawMin = typeof payload.error?.minVersion === "string" ? payload.error.minVersion.trim() : undefined;
+    const minVersion = rawMin && rawMin.length <= 32 && COMMAND_CODE_SEMVER_PATTERN.test(rawMin)
+      ? rawMin : undefined;
+    try { void response.body?.cancel().catch(() => {}); } catch { /* already closed */ }
+    const headers = new Headers({ "Content-Type": "application/json" });
+    headers.set("x-opencodex-upstream-status", "403");
+    headers.set("x-opencodex-refusal", COMMAND_CODE_UPGRADE_REFUSAL_MARKER);
+    const refusal = new Response(JSON.stringify({
+      error: {
+        type: "invalid_request_error",
+        message: commandCodeUpgradeRefusalMessage(minVersion),
+      },
+    }), { status: 400, statusText: "Bad Request", headers });
+    verifiedUpgradeRefusals.add(refusal);
+    return refusal;
+  } catch (error) {
+    if (signal?.aborted && error === signal.reason) throw error;
+    return response;
+  }
+}
+
+/** Command Code refusal rewrites, in the order every send applies them. */
 async function normalizeCommandCodeRefusal(
   response: Response, oauth: boolean, modelId: string | undefined, signal?: AbortSignal,
 ): Promise<Response> {
-  return normalizeCommandCodePlanRefusal(await normalizeCommandCodeCreditRefusal(response, oauth, signal), modelId, signal);
+  const afterCredit = await normalizeCommandCodeCreditRefusal(response, oauth, signal);
+  const afterPlan = await normalizeCommandCodePlanRefusal(afterCredit, modelId, signal);
+  return normalizeCommandCodeUpgradeRefusal(afterPlan, signal);
 }
 
 function requestModelId(request: AdapterRequest): string | undefined {
@@ -776,8 +831,8 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
       const response = await normalizeCommandCodeRefusal(
         await send({ url: request.url, dispatch: physical => fetchCommandCode(request, ctx, physical) }), creditRefusalRotates, modelId, ctx?.abortSignal,
       );
-      // A plan refusal is final for this model: no effort downgrade can change the plan.
-      if (response.ok || isVerifiedModelNotInPlanResponse(response)) return response;
+      // Plan and CLI-version refusals are final: no effort downgrade can resolve them.
+      if (response.ok || isVerifiedModelNotInPlanResponse(response) || verifiedUpgradeRefusals.has(response)) return response;
       const currentEffort = (() => {
         try { return (JSON.parse(request.body) as { params?: { reasoning_effort?: unknown } }).params?.reasoning_effort; } catch { return undefined; }
       })();
