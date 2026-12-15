@@ -136,7 +136,7 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
     jsonUtf8Bytes(args, TRANSLATOR_MAX_CALL_ARGUMENT_BYTES, TOOL_ARGUMENT_SHAPE);
     // Each ACP session may number calls starting at one. Responses ids must be unique across sessions.
     return { id: call.toolCallId, events: [
-      { type: "tool_call_start", id: "call_" + randomUUID(), name: tool.wire },
+      { type: "tool_call_start", id: "call_" + randomUUID().replaceAll("-", ""), name: tool.wire },
       { type: "tool_call_delta", arguments: JSON.stringify(args) },
       { type: "tool_call_end" },
     ] };

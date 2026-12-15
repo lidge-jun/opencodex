@@ -47,7 +47,7 @@ function keptAcpSession(owner: NonNullable<ReturnType<typeof acpResumeOwner>>, c
     { role: "assistant", content: [{ type: "toolCall", id: callId, name: "read_fixture", arguments: {} }] },
     { role: "toolResult", toolName: "read_fixture", toolCallId: callId, content: "fixture result", isError: false },
   ];
-  keepSessionForTests(owner, callId, "fixture-session", workspace, followUp.modelId);
+  keepSessionForTests(owner, callId, "fixture-session", workspace, followUp.modelId, followUp.context.messages.slice(0, 1));
   return { workspace, followUp, removed: removed.promise, removals: () => removals };
 }
 
