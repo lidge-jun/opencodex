@@ -47,6 +47,17 @@ export function isPersistentReasoningEffort(effort: unknown): effort is "persist
   return effort === PERSISTENT_REASONING_EFFORT || effort === PERSISTENT_WIRE_EFFORT;
 }
 
+/**
+ * True when the operator lists Persistent in this routed model's own ladder
+ * (`modelReasoningEfforts[modelId]`). This is the only routed opt-in: a provider-wide ladder or a
+ * model name never implies Persistent support (#9689).
+ */
+export function configuredPersistentReasoning(provider: OcxProviderConfig, modelId: string): boolean {
+  if (modelInList(provider.noReasoningModels, modelId)) return false;
+  const ladder = modelRecordValue(provider.modelReasoningEfforts, modelId);
+  return Array.isArray(ladder) && ladder.includes(PERSISTENT_REASONING_EFFORT);
+}
+
 /** True when `effort` is a member of the Codex reasoning ladder (low..ultra). */
 export function isCodexReasoningEffort(effort: string): boolean {
   return CODEX_REASONING_SET.has(effort);
