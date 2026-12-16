@@ -119,9 +119,10 @@ for (const evidence of ["marker", "settings"]) {
     const settings=existsSync(settingsPath)?readFileSync(settingsPath,'utf8'):null;
     expect((await reconcile()).outcome).toBe('current');
     expect((await reconcile(true,{overwriteConflict:true,overwriteClient:'claude-desktop'})).outcome).toBe('current');
+    // An inherited Home off owns nothing in first-party mode: it is satisfied without touching it.
     const off=await reconcile(false);
-    expect(off.outcome).toBe('conflict');
-    expect(off.message).toContain('ocx claude desktop apply --gateway');
+    expect(off.outcome).toBe('current');
+    expect(off.message).toContain('first-party');
     expect(readFileSync(join(library,'_meta.json'),'utf8')).toBe(before);
     if(settings!==null)expect(readFileSync(settingsPath,'utf8')).toBe(settings);
     expect(existsSync(join(getConfigDir(),'desktop-remote','state.json'))).toBe(false);
@@ -292,7 +293,9 @@ test('connected Child keeps the first-party conflict for a device-specific Deskt
   const doc=document(false);doc.sources['claude-desktop']='device';
   const receipt=await materializeLocalRouteIntent(loadConfig(),doc,models,
     {onlyClients:['claude-desktop'],lifecycleLockDeps:lockDeps});
-  expect(receipt.outcomes.find(row=>row.client==='claude-desktop').outcome).toBe('conflict');
+  const off=receipt.outcomes.find(row=>row.client==='claude-desktop');
+  expect(off.outcome).toBe('conflict');
+  expect(off.message).toContain('ocx claude desktop apply --gateway');
   expect(loadConfig().claudeCode.desktopMode).toBe('first-party');
 `), SPAWN_BUDGET_MS);
 
