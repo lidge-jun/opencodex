@@ -15,7 +15,8 @@ test("stale stopping verdict requires matching PID space and no teardown evidenc
   }
   expect(staleStoppingRuntimeVerdict({ ...record, ownerScope: undefined }, deps)).toBe("preserve");
   expect(staleStoppingRuntimeVerdict(record, { ...deps, kill: () => {}, readStart: () => "new" })).toBe("preserve");
-  expect(staleStoppingRuntimeVerdict({ ...record, startTime: "old" }, { ...deps, kill: () => {}, readStart: () => "new" })).toBe("stale");
+  // Reuse logic with placeholder identities; format validation has its own test below.
+  expect(staleStoppingRuntimeVerdict({ ...record, startTime: "old" }, { ...deps, kill: () => {}, readStart: () => "new", validIdentity: () => true })).toBe("stale");
   const owner = { pid: 88, startTime: "darwin:1:0", nonce: "a".repeat(32) };
   expect(staleStoppingRuntimeVerdict({ ...record, clientStopOwner: owner }, { ...deps, observeOwner: () => "active" })).toBe("preserve");
   expect(staleStoppingRuntimeVerdict({ ...record, clientStopOwner: owner }, { ...deps, observeOwner: () => "unverified" })).toBe("preserve");
@@ -82,4 +83,17 @@ test("malformed runtime creation identity is not evidence of PID reuse", async (
   const record = { pid: 12345, port: 10100, clientStopping: true, ownerScope: scope, startTime: 123 };
   const deps = { ownScope: scope, platform: "darwin" as const, kill: () => {}, readStart: () => "new", teardownEvidence: () => [] };
   expect(staleStoppingRuntimeVerdict(record as unknown as import("../../src/config/process-state").RuntimePortState, deps)).toBe("preserve");
+});
+
+test("a malformed creation identity string on a live runtime keeps the fence", async () => {
+  const { staleStoppingRuntimeVerdict } = await import("../../src/client/sync-runtime");
+  const scope = { host: "same" };
+  const record = { pid: 12345, port: 10100, clientStopping: true as const, ownerScope: scope, startTime: "invalid" };
+  // The pid is alive and reports a well-formed identity; a record identity that is not one proves nothing.
+  const deps = { ownScope: scope, platform: "darwin" as const, kill: () => {}, teardownEvidence: () => [],
+    readStart: () => "linux:00000000-0000-0000-0000-000000000000:42" };
+  expect(staleStoppingRuntimeVerdict(record, deps)).toBe("preserve");
+  // Both identities well-formed and different is still positive evidence of reuse.
+  expect(staleStoppingRuntimeVerdict({ ...record, startTime: "linux:00000000-0000-0000-0000-000000000000:41" },
+    { ...deps, validIdentity: () => true })).toBe("stale");
 });

@@ -2,7 +2,7 @@
 import { lstatSync } from "node:fs";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../config";
 import { getRuntimePortPath, isValidRuntimePortState, writeRuntimePort, runtimeOwnerScope, sameRuntimePidSpace, INIT_PID_NAMESPACE_SCOPE, type RuntimeOwnerScope, type ClientStopOwner, type RuntimePortState } from "../config/process-state";
-import { observeClientStopOwner, readClientStopProcessStart, type ClientStopOwnerStatus } from "./stop-teardown-owner";
+import { observeClientStopOwner, readClientStopProcessStart, validCreationIdentity, type ClientStopOwnerStatus } from "./stop-teardown-owner";
 import { readLinkNativeTeardownEvidence } from "./stop-native-handoff";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 
@@ -39,6 +39,8 @@ export interface StaleRuntimeDeps {
   platform?: NodeJS.Platform;
   kill?: (pid: number, signal: 0) => void;
   readStart?: (pid: number) => string | undefined;
+  /** Platform format and bounds of a creation identity; only two valid, different identities prove PID reuse. */
+  validIdentity?: (value: unknown) => boolean;
   observeOwner?: (owner: ClientStopOwner) => ClientStopOwnerStatus;
   teardownEvidence?: () => readonly unknown[];
   readRuntime?: () => RuntimePortState | null;
@@ -55,7 +57,8 @@ export function staleStoppingRuntimeVerdict(record: RuntimePortState, deps: Stal
   if (alive && typeof record.startTime === "string" && record.startTime.length > 0) {
     try {
       const start = (deps.readStart ?? readClientStopProcessStart)(record.pid);
-      gone = start !== undefined && record.startTime !== start;
+      const valid = deps.validIdentity ?? validCreationIdentity;
+      gone = start !== undefined && valid(record.startTime) && valid(start) && record.startTime !== start;
     } catch { return "preserve"; }
   }
   if (!gone) return "preserve";
