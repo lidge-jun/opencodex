@@ -426,6 +426,10 @@ These two settings match the model ID with exact spelling and case. Use `PATCH /
 For custom catalog rows, the exact model entry also sets the Codex `web_search_tool_type`, whether the row
 stands alone or replaces a discovered provider model.
 
+Trusted OpenAI API entries keep this restriction. A combo advertises text-only hosted search if any eligible member requires it.
+
+Before downgrading, back up your configuration. Older versions may discard `responsesOutputEncryptedContent` and `responsesWebSearchContentTypes` when they save it.
+
 Legacy configurations with an explicit empty effort list and no reasoning capability declarations retain `capabilities.supports_reasoning: false` in `/v1/models` discovery. An explicit `supportsReasoning: true` or `supportsThinkingToggle: true` still advertises thinking when the effort list is empty.
 
 Public MiMo V2.6 is one instance: its three models support reasoning and an on/off switch, but no adjustable intensity; thinking defaults to enabled. The wire adapter sends `thinking.type: enabled/disabled`. OCX's Responses ingress also accepts `reasoning.enabled` independently of `reasoning.effort`. For clients that only offer effort enums, Codex catalogs and OpenCode/Kilo exports represent this switch as `none/high`; those values are client compatibility aliases, not MiMo strength levels. Client-owned labels may still say “High.” Fixed reasoning models without a switch get no fabricated control. Xiaomi's [deep-thinking guide](https://mimo.mi.com/docs/en-US/quick-start/usage-guide/other/deep-thinking) describes the public MiMo switch; free, token-plan, third-party routes and older MiMo models keep their existing declarations.

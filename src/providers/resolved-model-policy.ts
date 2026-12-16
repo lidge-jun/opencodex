@@ -2,6 +2,9 @@ import type { ModelCapabilities, OcxProviderConfig, ReasoningCapabilities } from
 import {
   declaredModelCapabilities,
   exactModelCapability,
+  inheritedResponseField,
+  copyCapabilityOrigins,
+  RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS,
   mergeReasoningModelCapabilities,
   reasoningCapabilitiesFromConfig,
   REASONING_CAPABILITY_FIELDS,
@@ -140,7 +143,9 @@ export function resolveModelPolicy(input: ResolveModelPolicyInput): ResolvedMode
 
 /** Batch projection for captured catalog providers; the capture already owns registry enrichment. */
 export function prepareModelPolicy(input: Pick<ProviderPolicyInput, "providerName" | "provider" | "effectiveAuth" | "transportMatchedRegistry"> & { transportMatchedRegistry: false }) {
-  return prepareProviderPolicy({ ...input, provider: recursivelyFreeze(detachedClone(input.provider)) });
+  const provider = detachedClone(input.provider);
+  copyCapabilityOrigins(input.provider.modelCapabilities, provider.modelCapabilities);
+  return prepareProviderPolicy({ ...input, provider: recursivelyFreeze(provider) });
 }
 
 function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerModelPolicyInput) => ResolvedModelPolicy {
@@ -244,7 +249,8 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
     "modelReasoningSummaryDelivery", "codexToolMode", "modelAdapters",
     "modelThinkingDisplay",
   ] as const) putScalar(key, undefined);
-  put("modelCapabilities", mergeReasoningModelCapabilities(entry?.modelCapabilities, provider.modelCapabilities),
+  const capabilities = mergeReasoningModelCapabilities(entry?.modelCapabilities, provider.modelCapabilities);
+  put("modelCapabilities", capabilities,
     provider.modelCapabilities !== undefined ? "operator-capability" : entry?.modelCapabilities !== undefined ? "registry" : "unknown");
   for (const key of ["modelContextWindows", "modelMaxInputTokens"] as const) {
     const [value, source] = shared.providerName === "openai-apikey"
@@ -304,6 +310,7 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
       (providerPolicy.modelReasoningEffortMap ??= {})[directModel] = {};
     }
   }
+  copyCapabilityOrigins(capabilities, providerPolicy.modelCapabilities);
   const frozenProvider = recursivelyFreeze(providerPolicy) as ResolvedProviderStaticPolicy;
   const frozenProviderProvenance = Object.freeze(providerProvenance);
   return modelInput => resolvePreparedModel({ ...shared, ...modelInput });
@@ -452,12 +459,12 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
     modelProvenance.supportsResponsesCustomTools = input.modelCapabilities?.responsesCustomTools !== undefined
       ? "operator-capability"
       : providerProvenance.supportsResponsesCustomTools ?? "unknown";
-    modelProvenance.responsesOutputEncryptedContent = responsesOutputEncryptedContent === undefined ? "unknown"
-      : input.modelCapabilities?.responsesOutputEncryptedContent !== undefined
-        ? "operator-capability" : providerProvenance.modelCapabilities ?? "unknown";
-    modelProvenance.responsesWebSearchContentTypes = responsesWebSearchContentTypes === undefined ? "unknown"
-      : input.modelCapabilities?.responsesWebSearchContentTypes !== undefined
-        ? "operator-capability" : providerProvenance.modelCapabilities ?? "unknown";
+    for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) {
+      const row = input.modelCapabilities?.[field] !== undefined
+        ? input.modelCapabilities : providerPolicy.modelCapabilities?.[input.modelId];
+      modelProvenance[field] = row?.[field] === undefined ? "unknown"
+        : inheritedResponseField(row, field) ? "registry" : "operator-capability";
+    }
     modelProvenance.responsesUpstreamStreaming = model.responsesUpstreamStreaming === undefined ? "unknown" : "registry";
     modelProvenance.responsesTerminalRepair = model.responsesTerminalRepair === undefined ? "unknown" : "registry";
     modelProvenance.fastTierDescription = model.fastTierDescription === undefined ? "unknown" : "registry";

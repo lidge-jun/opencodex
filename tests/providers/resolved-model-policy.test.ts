@@ -8,7 +8,8 @@ import { resolveOpenAiVirtualModel } from "../../src/providers/openai-virtual-mo
 import { captureRouteStaticPolicy, routedProviderConfig } from "../../src/router";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
 import { mergeModelCapabilities } from "../../src/config/provider-validation";
-import { applyProviderConfigHints } from "../../src/codex/catalog/model-hints";
+import { captureProviderGather } from "../../src/codex/catalog/gather-capture";
+import { applyProviderConfigHints, catalogModelPolicy } from "../../src/codex/catalog/model-hints";
 import { declaredModelCapabilities, mergeReasoningModelCapabilities } from "../../src/providers/reasoning-capabilities";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import { captureFastPolicyAuthority } from "../../src/providers/service-tier";
@@ -1319,4 +1320,54 @@ test.each(RESPONSE_COMPATIBILITY_AXES)("exact %s reaches only its model through 
   expect(resolveWireProtocolOverride(CAPABILITY_FIXTURE_PROVIDER, LEGACY_MODEL_SPELLING, configured, "responses", siblingPolicy).adapter)
     .toBe("openai-chat");
 });
+});
+
+test("Responses provenance follows each exact declaration independently", () => {
+  const both = { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: true };
+  const entry = registry({ modelCapabilities: { [MODEL]: both } });
+  const sources = (output: string, search: string) => ({
+    responsesOutputEncryptedContent: output, responsesWebSearchContentTypes: search,
+  });
+  for (const modelCapabilities of [
+    { other: both }, { [MODEL.toUpperCase()]: both }, { [MODEL]: { supportsReasoning: true } },
+  ]) {
+    const policy = resolve(provider({ modelCapabilities }), entry);
+    expect(policy.model).toMatchObject(both);
+    expect(policy.provenance.model).toMatchObject(sources("registry", "registry"));
+  }
+  const configured = provider({ modelCapabilities: { [MODEL]: { responsesOutputEncryptedContent: true } } });
+  expect(resolve(configured, entry).provenance.model).toMatchObject(sources("operator-capability", "registry"));
+  expect(resolve(provider()).provenance.model).toMatchObject(sources("unknown", "unknown"));
+  const captured = resolveModelPolicy({
+    providerName: entry.id, provider: configured, modelId: MODEL, registryEntry: entry,
+    transportMatchedRegistry: true, modelCapabilities: { responsesWebSearchContentTypes: false },
+  });
+  expect(captured.model.responsesWebSearchContentTypes).toBe(false);
+  expect(captured.provenance.model).toMatchObject(sources("operator-capability", "operator-capability"));
+});
+
+test("Responses provenance survives registry enrichment and actual route and catalog capture", () => {
+  const entry = PROVIDER_REGISTRY.find(row => row.id === "openai-apikey")!;
+  const original = entry.modelCapabilities;
+  try {
+    entry.modelCapabilities = { ...original, [MODEL]: {
+      responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: false,
+    } };
+    const configured = provider({ adapter: entry.adapter, baseUrl: entry.baseUrl,
+      modelCapabilities: { [MODEL]: { responsesWebSearchContentTypes: false } } });
+    for (let pass = 0; pass < 2; pass++) {
+      enrichProviderFromRegistry(entry.id, configured);
+      const routed = routedProviderConfig(entry.id, configured);
+      const capture = captureProviderGather(entry.id, configured, { kind: "refreshing" });
+      for (const policy of [captureRouteStaticPolicy(entry.id, MODEL, routed),
+        catalogModelPolicy(entry.id, capture.provider, MODEL)]) {
+        expect(policy.provenance.model).toMatchObject({
+          responsesOutputEncryptedContent: "registry", responsesWebSearchContentTypes: "operator-capability",
+        });
+      }
+    }
+  } finally {
+    if (original === undefined) delete entry.modelCapabilities;
+    else entry.modelCapabilities = original;
+  }
 });

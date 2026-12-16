@@ -8,6 +8,7 @@ aliases are excluded; the registry-name set is captured at module initialization
 await. `src/codex/catalog/model-hints.ts` keeps observed/configured limits (the smaller value wins),
 then Azure metadata, then this estimate, then an enabled context cap as the window, then the existing
 128k parser fallback. The provider cap still clamps the chosen window. Native and built-in rows
+The hosted search hint uses the captured model policy independently of the context estimate. Trusted rows and complete custom combo members keep their own limits.
 retain their existing policies; OpenAI API metadata used for a custom relay is not Codex subscription
 capacity. The lookup changes no configuration, credentials, pricing, or request model identity.
 

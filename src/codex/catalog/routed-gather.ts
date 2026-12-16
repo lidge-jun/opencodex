@@ -104,7 +104,7 @@ import type {
   CatalogTrustedOpenAiApiPolicySnapshot,
 } from "../convergence-types";
 import type { CatalogGatherProviderAuthOutcome, CatalogGatherProviderModelOutcome, GatherFlightCapture, ModelsAuthResolverFactory } from "./gather-capture";
-import { applyProviderConfigHints, configuredAutoCompactTokenLimit, configuredMaxInputTokens, configuredModelDisplayName, configuredReasoningSummarySupport, copyReasoningHintSource, modelInputModalities, routedMaxOutputTokens, withVisionSidecarInput } from "./model-hints";
+import { applyProviderConfigHints, catalogModelPolicy, hostedSearchType, configuredAutoCompactTokenLimit, configuredMaxInputTokens, configuredModelDisplayName, configuredReasoningSummarySupport, copyReasoningHintSource, modelInputModalities, routedMaxOutputTokens, withVisionSidecarInput } from "./model-hints";
 import { comboMemberSpeed, resolveComboCatalogMember } from "./combo-member";
 import { hasConcreteRouteResolver, loadConcreteRouteResolver } from "./concrete-route";
 import { comboHasSpeedPolicy } from "../../combos/speed";
@@ -385,6 +385,7 @@ async function gatherRoutedModelsUncached(
     lists.flat(),
     config,
     capture.openAiApiPolicy,
+    enrichedByName.get(OPENAI_API_PROVIDER_ID),
     activeProviders.find(provider => provider.name === OPENAI_API_PROVIDER_ID)?.metadataConfigDir,
   );
   const apiProvider = activeProviders.find(provider => provider.name === OPENAI_API_PROVIDER_ID);
@@ -899,6 +900,7 @@ export function augmentRoutedModelsWithRegistryOpenAiApiRows(
     models,
     config,
     captureTrustedOpenAiApiPolicy(OPENAI_API_PROVIDER_ID, true),
+    configured,
   );
 }
 
@@ -906,6 +908,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
   models: CatalogModel[],
   config: OcxConfig,
   policy: CatalogTrustedOpenAiApiPolicySnapshot,
+  capturedProvider: OcxProviderConfig | undefined,
   metadataConfigDir?: string,
 ): CatalogModel[] {
   if (policy.state !== "captured" || !policy.models) return models;
@@ -916,6 +919,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
     models.filter(model => model.provider === OPENAI_API_PROVIDER_ID).map(model => [model.id, model]),
   );
   const trustedRows = policy.models.map((id): CatalogModel => {
+    const search = capturedProvider && hostedSearchType(catalogModelPolicy(OPENAI_API_PROVIDER_ID, capturedProvider, id));
     const officialContext = policy.modelContextWindows?.[id];
     const officialMaxInput = policy.modelMaxInputTokens?.[id];
     const userContext = configured.modelContextWindows?.[id] ?? configured.contextWindow;
@@ -955,6 +959,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
       ...(maxInputTokens ? { maxInputTokens } : {}),
       ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
       ...(autoCompactTokenLimit !== undefined ? { autoCompactTokenLimit } : {}),
+      ...(search ? { webSearchToolType: search } : {}),
       ...(policy.modelInputModalities?.[id] ? { inputModalities: [...policy.modelInputModalities[id]!] } : {}),
       ...(policy.modelReasoningEfforts?.[id] ? { reasoningEfforts: [...policy.modelReasoningEfforts[id]!] } : {}),
     };

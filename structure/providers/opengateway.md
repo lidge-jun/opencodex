@@ -6,6 +6,7 @@ discovery refreshes the public `/v1/models` catalog and retains active Chat Comp
 Responses (`openai/o3-pro`); public discovery does not establish key validity. Sionic-served
 `deepseek/deepseek-v4.1-flash-ultrafast` and `z-ai/glm-5.3-flash-ultrafast` are listed first. A custom model that replaces one of those rows keeps
 the discovered row's slot and provider-derived web-search type (`src/codex/catalog/routed-gather.ts`).
+A combo that includes a restricted Responses row advertises text-only hosted search. Chat rows do not impose this restriction.
 Keys are created at `https://opengateway.ai/api-keys`.
 
 `src/adapters/openai-responses/opengateway-input.ts` normalizes only this gateway's

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildCatalogEntries, gatherRoutedModels, normalizeRoutedCatalogEntry } from "../../src/codex/catalog";
 import { applyProviderConfigHints } from "../../src/codex/catalog/model-hints";
+import { resolveComboCatalogMember } from "../../src/codex/catalog/combo-member";
 import { deriveEntry } from "../../src/codex/catalog/derive-entry";
 import { clearModelCache } from "../../src/codex/model-cache";
 import type { OcxProviderConfig } from "../../src/types";
@@ -323,4 +324,78 @@ describe("routed catalog search advertising", () => {
       clearModelCache(providerName);
     }
   });
+});
+
+test("trusted API reconstruction keeps only the current hosted search restriction", async () => {
+  const name = "openai-apikey";
+  const id = "gpt-5.6";
+  const provider: OcxProviderConfig = {
+    adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key",
+    apiKey: "fixture", liveModels: false, models: [id],
+    fetch: (async () => Response.json({ data: [] })) as typeof fetch,
+  };
+  const config = { port: 10100, defaultProvider: name, providers: { [name]: provider } };
+  for (const customModels of [[], [{ id: "replacement", provider: name, modelId: id,
+    displayName: "Custom", contextWindow: 32000, addedAt: "2026-12-13T00:00:00.000Z" }]]) {
+    const gather = async () => (await gatherRoutedModels({ ...config, customModels }))
+      .find(row => row.provider === name && row.id === id);
+    const baseline = await gather();
+    expect(baseline?.contextWindow).toBeGreaterThan(0);
+    if (customModels.length) expect(baseline?.displayName).toBe("Custom");
+    provider.modelCapabilities = { [id]: { responsesWebSearchContentTypes: false } };
+    expect(await gather()).toEqual({ ...baseline, webSearchToolType: "text" });
+    delete provider.modelCapabilities;
+    expect(await gather()).toEqual(baseline);
+  }
+});
+
+for (const kind of ["complete", "thin", "synthesized", "custom-only"]) {
+  test("combo hosted search follows " + kind + " members across regeneration", async () => {
+    const name = "combo-search-" + kind;
+    const id = "restricted";
+    const provider: OcxProviderConfig = {
+      adapter: "openai-responses", baseUrl: "https://bedrock.example/v1", authMode: "key",
+      apiKey: "fixture", liveModels: false, models: kind === "complete" || kind === "thin" ? ["other", id] : ["other"],
+      modelContextWindows: kind === "complete" ? { [id]: 64000 } : {},
+    };
+    const target = { provider: name, model: id };
+    const other = { provider: name, model: "other" };
+    const config = { port: 10100, defaultProvider: name, providers: { [name]: provider },
+      customModels: kind === "custom-only" ? [{ id: "only", provider: name, modelId: id, displayName: "Only",
+        contextWindow: 32000, addedAt: "2026-12-13T00:00:00.000Z" }] : [],
+      combos: {
+        single: { strategy: "failover" as const, targets: [target] },
+        mixed: { strategy: "failover" as const, targets: [other, target] },
+        plain: { strategy: "failover" as const, targets: [other] },
+      },
+    };
+    const gather = async () => (await gatherRoutedModels(config)).filter(row => row.provider === "combo");
+    const baseline = await gather();
+    expect(baseline).toHaveLength(3);
+    provider.modelCapabilities = { [id]: { responsesWebSearchContentTypes: false } };
+    const restricted = await gather();
+    expect(restricted).toEqual(baseline.map(row => row.id === "plain" ? row : { ...row, webSearchToolType: "text" }));
+    const catalog = buildCatalogEntries(null, [], restricted);
+    expect(catalog.find(row => row.slug === "combo/mixed")?.web_search_tool_type).toBe("text");
+    delete provider.modelCapabilities;
+    expect(await gather()).toEqual(baseline);
+  });
+}
+
+test("combo member projection clears stale search hints without a provider and on sidecars", () => {
+  const target = { provider: "fixture", model: "restricted" };
+  const provider: OcxProviderConfig = {
+    adapter: "openai-responses", baseUrl: "https://fixture.example/v1", authMode: "key",
+    modelCapabilities: { restricted: { responsesWebSearchContentTypes: false } },
+  };
+  const base = { provider: target.provider, id: target.model };
+  for (const row of [undefined, base, { ...base, contextWindow: 64000 }]) {
+    const members = new Map(row ? [["fixture/restricted", row] as const] : []);
+    const member = resolveComboCatalogMember(target, members, new Map([[target.provider, provider]]));
+    expect(member?.webSearchToolType).toBe("text");
+    const cached = new Map([["fixture/restricted", member!]]);
+    const sidecar = new Map<string, OcxProviderConfig>([[target.provider, { ...provider, adapter: "openai-chat" }]]);
+    expect(resolveComboCatalogMember(target, cached, sidecar)?.webSearchToolType).toBeUndefined();
+    expect(resolveComboCatalogMember(target, cached, new Map())?.webSearchToolType).toBeUndefined();
+  }
 });

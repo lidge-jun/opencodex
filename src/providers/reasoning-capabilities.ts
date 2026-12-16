@@ -41,6 +41,27 @@ export function exactModelCapability(
   return typeof value === "boolean" ? value : undefined;
 }
 
+// Runtime-only origin marks distinguish inherited fields from equal-valued explicit overrides.
+// The row itself remains the only source of effective values.
+const inheritedFields = new WeakMap<ModelCapabilities, Partial<Record<ResponseCompatibilityCapability, boolean>>>();
+
+export function inheritedResponseField(row: Readonly<ModelCapabilities> | undefined, field: ResponseCompatibilityCapability): boolean {
+  return row?.[field] !== undefined && inheritedFields.get(row)?.[field] === row[field];
+}
+
+export function copyCapabilityOrigins<T extends OcxProviderConfig["modelCapabilities"]>(source: OcxProviderConfig["modelCapabilities"], clone: T): T {
+  for (const [id, row] of Object.entries(source ?? {})) {
+    const target = clone?.[id];
+    if (!target || !inheritedFields.has(row)) continue;
+    for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) {
+      if (inheritedResponseField(row, field) && target[field] === row[field]) {
+        inheritedFields.set(target, { ...inheritedFields.get(target), [field]: row[field] });
+      }
+    }
+  }
+  return clone;
+}
+
 /** Keep legacy fields on the folded row and overlay Responses declarations at exact model ids. */
 export function mergeReasoningModelCapabilities(
   registry: Record<string, ModelCapabilities> | undefined,
@@ -75,7 +96,14 @@ export function mergeReasoningModelCapabilities(
   const merged: Record<string, ModelCapabilities> = {};
   for (const { key, capabilities } of legacyByModel.values()) merged[key] = { ...capabilities };
   for (const [id, exact] of exactRows) {
-    merged[id] = { ...(merged[id] ?? {}), ...exact };
+    const row = merged[id] = { ...(merged[id] ?? {}), ...exact };
+    for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) {
+      const value = exact[field];
+      if (value === undefined) continue;
+      if (exactModelCapability(explicit, id, field) === undefined || inheritedResponseField(explicit?.[id], field)) {
+        inheritedFields.set(row, { ...inheritedFields.get(row), [field]: value });
+      }
+    }
   }
   return merged;
 }

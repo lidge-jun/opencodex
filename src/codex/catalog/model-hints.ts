@@ -310,6 +310,27 @@ export function copyReasoningHintSource(source: CatalogModel, clone: CatalogMode
   return clone;
 }
 
+export function catalogModelPolicy(name: string, prov: OcxProviderConfig, modelId: string, effectiveAlias?: string | null) {
+  const modelInput = {
+    modelId,
+    modelCapabilities: prov.modelCapabilities?.[modelId],
+    ...(effectiveAlias !== undefined ? { effectiveAlias } : {}),
+  };
+  return capturedModelPolicies.get(prov)?.(modelInput) ?? resolveModelPolicy({
+    ...modelInput,
+    providerName: name,
+    provider: prov,
+    transportMatchedRegistry: false,
+    ...(prov.authMode ? { effectiveAuth: { authMode: prov.authMode } } : {}),
+  });
+}
+
+export function hostedSearchType(staticPolicy: ReturnType<typeof catalogModelPolicy>) {
+  return staticPolicy.model.responsesWebSearchContentTypes === false
+    && ["openai-responses", "azure", "azure-openai"].includes(staticPolicy.model.adapter)
+    ? "text" as const : undefined;
+}
+
 /** Reapply configured limits and captured wire capabilities without trusting stale discovery hints. */
 export function applyProviderConfigHints(
   name: string,
@@ -321,18 +342,7 @@ export function applyProviderConfigHints(
   metadataConfigDir?: string,
   includeVisionSidecar = true,
 ): CatalogModel {
-  const modelInput = {
-    modelId: model.id,
-    modelCapabilities: prov.modelCapabilities?.[model.id],
-    ...(effectiveAlias !== undefined ? { effectiveAlias } : {}),
-  };
-  const staticPolicy = capturedModelPolicies.get(prov)?.(modelInput) ?? resolveModelPolicy({
-    ...modelInput,
-    providerName: name,
-    provider: prov,
-    transportMatchedRegistry: false,
-    ...(prov.authMode ? { effectiveAuth: { authMode: prov.authMode } } : {}),
-  });
+  const staticPolicy = catalogModelPolicy(name, prov, model.id, effectiveAlias);
   const displayName = configuredModelDisplayName(prov, model.id);
   // The alias decision is resolved once at flight admission (captureProviderGather) and threaded
   // through as `effectiveAlias`. Re-deriving it here would read PROVIDER_REGISTRY after admission,
@@ -373,9 +383,7 @@ export function applyProviderConfigHints(
     : staticPolicy.model.defaultReasoningEffort ?? reasoningSource.defaultReasoningEffort;
   const supportsReasoningSummaries = staticPolicy.model.supportsReasoningSummaries;
   const supportsVerbosity = staticPolicy.model.supportsVerbosity;
-  const webSearchToolType = staticPolicy.model.responsesWebSearchContentTypes === false
-    && ["openai-responses", "azure", "azure-openai"].includes(staticPolicy.model.adapter)
-    ? "text" as const : undefined;
+  const webSearchToolType = hostedSearchType(staticPolicy);
   const fastPolicy = fastPolicyForModel(prov, model.id, name);
   // Frozen gather providers retain the captured Fast authority. That late/captured eligibility
   // owns catalog publication, including an explicit provider-level false.
