@@ -1,4 +1,5 @@
 import { codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
+import { beginDaybreakObservation } from "../../usage/daybreak-program";
 import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
@@ -790,7 +791,14 @@ export async function preparePassthroughExchange(
       parsed,
       currentRequest: () => request,
     });
-    const recordPhysicalSend = replayGuard.sendHandler;
+    // Native Codex sends Blue on a concrete model without going through alias selection.
+    // Arm response observation only after admission, using the serialized request for this send.
+    const recordDaybreakSend = (sent: AdapterRequest) =>
+      beginDaybreakObservation(logCtx, sent.outboundDaybreakBlue === true && isCanonicalOpenAiForwardProvider(route.provider));
+    const recordPhysicalSend = (next?: () => void) => replayGuard.sendHandler(() => {
+      next?.();
+      recordDaybreakSend(request);
+    });
     /**
      * The operator's replacement grant for THIS logical request.
      *
@@ -1670,7 +1678,11 @@ export async function preparePassthroughExchange(
       httpOnly: canonicalBufferedJson,
       preOutputRefusalHold,
       observeModelDenial: (response, authCtx) => observePassthroughCodexModelDenial(response, authCtx, route.modelId, parsed.modelId, options.abortSignal),
-      onPhysicalSend: (retryRequest, body) => { sendBudgetState.noteTargetSends(1); replayGuard.record(retryRequest, body); },
+      onPhysicalSend: (retryRequest, body) => {
+        sendBudgetState.noteTargetSends(1);
+        replayGuard.record(retryRequest, body);
+        recordDaybreakSend(retryRequest);
+      },
       onResponse: (response, retryAuthCtx, retryRequest) => {
         adoptCodexWsStage(response, logCtx);
         captureAffinityResponse(response, retryAuthCtx, retryRequest, retryAuthCtx.kind !== "main");

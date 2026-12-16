@@ -12,7 +12,8 @@ import { invalidateCodexModelEntitlementsForAccount, resetCodexModelEntitlementC
 import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY } from '../../src/lib/spend-reservation-ledger';
 import { createRequestSpendTracker } from '../../src/server/responses/request-spend';
 import { estimateTokens } from '../../src/lib/token-estimate';
-import type { RequestLogContext } from '../../src/server/request-log';
+import { addFinalRequestLog, type RequestLogContext } from '../../src/server/request-log';
+import { requestLogDto } from '../../src/server/management/shared';
 import type { OcxConfig } from '../../src/types';
 
 const original = globalThis.WebSocket;
@@ -80,15 +81,78 @@ function budget(cap: number, enforced: boolean) {
     beginReporter: () => ({ start: () => {}, rebindTarget: () => true, report: () => {}, close: () => {} }) } : undefined);
 }
 async function run(input: unknown[], sendBudget: ReturnType<typeof budget>, initialPermit?: SingleUseDispatchPermit, runConfig = config,
-  model = 'fixture', log: RequestLogContext = { model: '', provider: '' }) {
+  model = 'fixture', log: RequestLogContext = { model: '', provider: '' }, cyber?: string, stream = true) {
   const req = new Request('http://localhost/v1/responses', { method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer fixture', 'chatgpt-account-id': 'fixture-account', 'thread-id': 'fixture-thread' },
-    body: JSON.stringify({ model, input, stream: true, store: false,
+    body: JSON.stringify({ model, input, stream, store: false, ...(cyber && { access_programs: { cyber } }),
       client_metadata: { thread_id: 'fixture-thread', turn_id: 'fixture-turn' } }) });
   return handleResponses(req, runConfig, log, { codexWsRuntimeIdentity: '1.4.4', sendBudget,
     ...(initialPermit ? { comboInitialSend: { permit: initialPermit } } : {}),
     admission: { kind: 'configured', source: 'dedicated', keyId: 'fixture-caller', contextPrincipalId: 'fixture-caller' } });
 }
+
+test.each([
+  ['daybreak_blue', 'daybreak_blue', 'confirmed_blue'],
+  ['daybreak_blue', 'standard', 'reported_standard'],
+  ['daybreak_blue', undefined, 'unconfirmed'],
+  [undefined, 'daybreak_blue', undefined],
+] as const)('native WS program request %s, response %s', async (requested, reported, outcome) => {
+  const model = 'gpt-6-sol';
+  const log: RequestLogContext = { model, provider: 'openai' };
+  class ProgramSocket extends Socket {
+    override send(text: string) {
+      this.frames.push(JSON.parse(text));
+      queueMicrotask(() => this.emit({ type: 'response.completed', response: {
+        id: 'fixture-program', model, status: 'completed', output: [answer],
+        ...(reported && { access_programs: { cyber: reported } }),
+      } }));
+    }
+  }
+  globalThis.WebSocket = ProgramSocket as unknown as typeof WebSocket;
+  const response = await run([message('test')], budget(1, false), undefined, config, model, log, requested);
+  expect(await response.text()).toContain('response.completed');
+  const frames = Socket.all.flatMap(socket => socket.frames);
+  expect(frames.map(f => [f.type, f.model, f.access_programs])).toEqual([
+    ['response.create', model, requested && { cyber: requested }],
+  ]);
+  addFinalRequestLog('ws-program', Date.now(), log, response.status, { closeReason: 'terminal' }, entry => {
+    expect(requestLogDto(entry).daybreakProgramOutcome).toBe(outcome);
+  });
+});
+
+test.each([
+  ['json', 'daybreak_blue', 'confirmed_blue'],
+  ['stream', 'standard', 'reported_standard'],
+  ['buffered', undefined, 'unconfirmed'],
+  ['stream', 'daybreak_blue', 'conflicting'],
+] as const)('native HTTP program evidence in %s (%s)', async (mode, cyber, outcome) => {
+  const model = 'gpt-6-sol';
+  const log: RequestLogContext = { model, provider: 'openai' };
+  const fixture = { ...config, providers: { openai: { ...config.providers.openai!, upstreamWebsocket: false } } };
+  const originalFetch = globalThis.fetch;
+  const sent: unknown[] = [];
+  globalThis.fetch = Object.assign(async (_url: unknown, init?: RequestInit) => {
+    sent.push(JSON.parse(String(init?.body)));
+    const response = { object: 'response', id: 'native-blue', status: 'completed', model, output: [answer],
+      ...(cyber && { access_programs: { cyber } }) };
+    if (mode === 'json') return Response.json(response);
+    const events = [
+      { type: 'response.created', response: { id: response.id, model,
+        ...(outcome === 'conflicting' && { access_programs: { cyber: 'standard' } }) } },
+      { type: 'response.completed', response },
+    ];
+    return new Response(events.map(e => `data: ${JSON.stringify(e)}\n\n`).join(''),
+      { headers: { 'content-type': 'text/event-stream' } });
+  }, { preconnect: originalFetch.preconnect }) as typeof fetch;
+  try {
+    const response = await run([message('test')], budget(1, false), undefined, fixture, model, log, 'daybreak_blue', mode === 'stream');
+    expect(await response.text()).toContain('native-blue');
+    expect(sent).toEqual([expect.objectContaining({ model, access_programs: { cyber: 'daybreak_blue' } })]);
+    addFinalRequestLog('http-program', Date.now(), log, response.status, { closeReason: 'terminal' }, entry => {
+      expect(requestLogDto(entry)).toMatchObject({ servedModel: model, status: 200, daybreakProgramOutcome: outcome });
+    });
+  } finally { globalThis.fetch = originalFetch; }
+});
 
 async function warmCombo() {
   saveCodexAccountCredential(account, { accessToken: 'fixture-pool-access', refreshToken: 'fixture-pool-refresh',
@@ -135,7 +199,7 @@ test.each([
   }
 });
 
-test.each(['guard-refused', 'sent-then-disconnected'] as const)('Daybreak WebSocket retry spend follows the create frame: %s', async outcome => {
+test.each(['first-refused', 'guard-refused', 'sent-then-disconnected'] as const)('Daybreak WebSocket retry spend follows the create frame: %s', async outcome => {
   const normalFetch = globalThis.fetch;
   const alias = 'gpt-daybreak-blue-latest', concrete = 'gpt-6-sol';
   const fixture = { ...poolConfig, codexPool: { poolOnly: true } };
@@ -157,7 +221,7 @@ test.each(['guard-refused', 'sent-then-disconnected'] as const)('Daybreak WebSoc
   class DaybreakSocket extends Socket {
     constructor(url: string, options?: { headers?: Record<string, string> }) {
       super(url, options);
-      if (frames.length === 1 && outcome === 'guard-refused') {
+      if ((frames.length === 0 && outcome === 'first-refused') || (frames.length === 1 && outcome === 'guard-refused')) {
         invalidateCodexModelEntitlementsForAccount(account);
         rejectedAtOpen = true;
       }
@@ -179,17 +243,19 @@ test.each(['guard-refused', 'sent-then-disconnected'] as const)('Daybreak WebSoc
     const shared = capRequestExecutionBudgetSends(createRequestExecutionBudget(undefined, undefined, tracker), 2);
     const response = await run([message('test')], shared, undefined, fixture, alias, log);
     await response.text().catch(() => undefined); // A socket that closes after the frame may surface a broken body.
-    const sends = outcome === 'guard-refused' ? 1 : 2;
+    const sends = outcome === 'first-refused' ? 0 : outcome === 'guard-refused' ? 1 : 2;
+    expect(log.daybreakProgramOutcome).toBe(sends ? 'unconfirmed' : undefined);
     expect(frames.map(frame => [frame.type, frame.model, frame.access_programs])).toEqual(
       Array.from({ length: sends }, () => ['response.create', concrete, { cyber: 'daybreak_blue' }]));
-    expect(rejectedAtOpen).toBe(outcome === 'guard-refused');
+    expect(rejectedAtOpen).toBe(sends < 2);
     expect(unexpectedHttp).toBe(0);
     expect(shared.used).toBe(sends);
     expect(shared.physicalStarted).toBe(sends);
     expect(lines.map(line => JSON.parse(line)).filter(record => record.kind === 'dispatch')).toHaveLength(sends);
     tracker.settle(undefined);
     await ledger.waitForReporterDrain();
-    expect(ledger.snapshot('pool', 'openai')).toMatchObject({ reserved: 0, unresolved: sends * 10 });
+    if (sends === 0) expect(ledger.snapshot('pool', 'openai')).toBeUndefined();
+    else expect(ledger.snapshot('pool', 'openai')).toMatchObject({ reserved: 0, unresolved: sends * 10 });
   } finally {
     globalThis.fetch = normalFetch;
     resetCodexModelEntitlementCacheForTests();

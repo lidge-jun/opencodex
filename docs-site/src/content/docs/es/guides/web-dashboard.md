@@ -172,6 +172,8 @@ La selección de cuenta se comparte con el enrutamiento de solicitudes. Elegir m
 
 ### Filtrar registros de solicitudes
 
+En **Registros**, abre la solicitud y consulta **Información básica → Solicitud de Daybreak Blue**. Esta fila aparece cuando se solicita Blue de forma explícita con un modelo base o el alias de Daybreak al iniciar sesión con Codex. La respuesta puede confirmar Blue, indicar el programa estándar, omitir la confirmación o incluir valores contradictorios. Comprueba también el modelo que respondió. Un estado HTTP 200 o un registro anterior sin este campo no permiten confirmar el uso de Blue.
+
 Los detalles de una solicitud priorizan una causa reconocida de fallo del proveedor sobre un mensaje genérico de error del proxy. Siempre muestran los envíos físicos cuando su recuento es válido; si falta o no es válido, indican **No disponible**, no cero. **Reintentos** cuenta los envíos posteriores al primero solo cuando hay un único intento registrado de forma completa y coherente. Si hay varios intentos, resultados pendientes, inconsistencias o una normalización con pérdida de información, el recuento se omite. Una causa persistida desconocida utiliza el encabezado correspondiente al estado HTTP, sin mostrar atribuciones en bruto.
 
 **Motivo del proveedor** muestra una condición clasificada, como límite de tasa, cuota o créditos agotados, exceso de contexto, ubicación no admitida, verificación de cuenta requerida o modelo no disponible. **Detalle del fallo** muestra texto redactado por el proxy, como un timeout de inactividad o un límite de bytes; las filas nuevas no guardan el mensaje de error original del proveedor. Los archivos `usage.jsonl` antiguos aún pueden contenerlo, pero el dashboard lo descarta al leerlos.

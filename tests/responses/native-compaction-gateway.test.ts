@@ -353,6 +353,27 @@ describe("native gateway transport", () => {
     expect((await calls[0]!.json()).access_programs).toEqual({ cyber: "standard" });
   });
 
+  test.each([true, false])("native compact records Blue evidence only for a Codex send (canonical=%s)", async canonical => {
+    const calls: Request[] = [];
+    globalThis.fetch = (async (url, init) => {
+      calls.push(new Request(url, init));
+      return Response.json({ object: "response.compaction", output: [compactItem], access_programs: { cyber: "standard" } });
+    }) as typeof fetch;
+    const provider = canonical
+      ? { ...gateway, baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" as const }
+      : { ...gateway, supportsNativeCompactEndpoint: true };
+    const config = { ...getDefaultConfig(), defaultProvider: "gw", providers: { gw: provider } };
+    const log = { model: "", provider: "" };
+    const response = await handleResponsesCompact(compactionRequest(baseCompactionBody({
+      model: "gw/some-model", access_programs: { cyber: "daybreak_blue" },
+    }), undefined, { authorization: "Bearer official-caller-fixture" }), config, log);
+    expect((await response.json()).output).toEqual([compactItem]);
+    expect(calls).toHaveLength(1);
+    expect((await calls[0]!.json()).access_programs).toEqual(canonical ? { cyber: "daybreak_blue" } : undefined);
+    if (canonical) expect(log).toHaveProperty("daybreakProgramOutcome", "reported_standard");
+    else expect(log).not.toHaveProperty("daybreakProgramOutcome");
+  });
+
   test.each([true, false])("custom Daybreak model uses endpoint capability, not canonical restrictions: %s", async native => {
     const calls: Request[] = [];
     globalThis.fetch = (async (url, init) => {

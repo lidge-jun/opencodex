@@ -1,6 +1,12 @@
-/** Set only for a canonical Daybreak alias request that explicitly sends the Blue program. */
+/** Canonical Codex requests can select Blue with a concrete model or the Daybreak alias. */
 export interface DaybreakProgramFields {
   daybreakProgramOutcome?: "unconfirmed" | "confirmed_blue" | "reported_standard" | "conflicting";
+}
+
+/** A replacement gets its own verdict. Skipped candidates must leave the previous response intact. */
+export function beginDaybreakObservation(target: DaybreakProgramFields, requestedBlue: boolean): void {
+  if (requestedBlue) target.daybreakProgramOutcome = "unconfirmed";
+  else if (target.daybreakProgramOutcome) delete target.daybreakProgramOutcome;
 }
 
 const RESPONSE_ENVELOPES = new Set([

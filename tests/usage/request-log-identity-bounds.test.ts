@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { boundedServiceTier } from "../../src/lib/response-service-tier";
+import { beginDaybreakObservation } from "../../src/usage/daybreak-program";
 import { boundedModelIdentity, knownModelIdentity } from "../../src/lib/model-identity";
 import {
   addFinalRequestLog, addRequestLog, clearRequestLogsForTests, getRequestLogEntries, inspectResponseLogJson,
@@ -69,6 +70,18 @@ describe("upstream program evidence on explicitly requested Daybreak Blue", () =
     inspectResponseLogJson(ctx, event("response.completed", "daybreak_blue"));
     inspectResponseLogJson(ctx, event("response.completed", "daybreak_blue"));
     expect(ctx.daybreakProgramOutcome).toBe("conflicting");
+  });
+
+  test("each replacement send drops the previous attempt's program evidence", () => {
+    const ctx = context();
+    inspectResponseLogJson(ctx, event("response.created", "daybreak_blue"));
+    expect(ctx.daybreakProgramOutcome).toBe("confirmed_blue");
+    beginDaybreakObservation(ctx, true);
+    expect(ctx.daybreakProgramOutcome).toBe("unconfirmed");
+    inspectResponseLogJson(ctx, event("response.completed", "standard"));
+    expect(ctx.daybreakProgramOutcome).toBe("reported_standard");
+    beginDaybreakObservation(ctx, false);
+    expect(ctx).not.toHaveProperty("daybreakProgramOutcome");
   });
 
   test.each(["response", "response.compaction"])("unwrapped %s JSON retains the program", object => {

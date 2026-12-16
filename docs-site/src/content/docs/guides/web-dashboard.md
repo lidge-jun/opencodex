@@ -253,6 +253,8 @@ usage in the report.
 
 ### Filtering request logs
 
+In **Logs**, open a request and look under **Basic information → Daybreak Blue request**. This row appears when Codex login sends an explicit Blue request with a base model or the Daybreak alias. The response can confirm Blue, report standard, omit confirmation, or report conflicting values. Check the served model separately. HTTP 200 alone does not confirm Blue. Older records without this field cannot establish which program ran.
+
 Request details prefer a recognized upstream failure cause over generic proxy-error copy. Physical sends are always shown when valid; missing or invalid accounting shows **Unavailable**, not zero. **Retries** counts sends after the first only when one fully settled, consistent attempt is recorded. Multi-attempt, unresolved, inconsistent, or lossy-normalized records omit retries instead of inventing them. Unknown persisted causes use the status-based headline without raw attribution. **Upstream reason** shows a classified provider condition (for example rate limited, quota or credits exhausted, context window exceeded, location not supported, account verification required, or model unavailable), and **Failure detail** shows text written by the proxy, such as a stall timeout or byte-cap limit. When the provider names a published error class or finish reason (for example Gemini or Vertex `INVALID_ARGUMENT`, or `MALFORMED_FUNCTION_CALL`), Failure detail also shows that token; new rows do not store the provider's own error text. Older `usage.jsonl` files may still contain it, but the dashboard drops it when reading them.
 
 For `upstream_reset_replay_refused`, both the default HTTP 429 and the opt-in HTTP 502

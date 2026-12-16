@@ -174,6 +174,7 @@ import {
 } from "../../codex/loopback-target";
 import { slugsEquivalent } from "../../providers/slug-codec";
 import { applyCompactFastTier } from "./compact-fast-tier";
+import { beginDaybreakObservation } from "../../usage/daybreak-program";
 import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
 import {
@@ -1048,6 +1049,7 @@ async function handleResponsesCompactInTurn(
         if (sendAuthCtx.kind === "main" && callerAuth && wireHeaders.get("authorization") === callerAuth && routing) wireHeaders.set(name, routing);
       }
       sendHeaders = wireHeaders;
+      let requestedBlue = false;
       const buildCompactSendBody = () => {
         if (gatewayReplayParsed) bindRouteReasoningReplayScope({
           parsed: gatewayReplayParsed, providerName: route.providerName, provider: sendProvider,
@@ -1080,16 +1082,20 @@ async function handleResponsesCompactInTurn(
         }
         // A queued key selection can refresh the destination; project only for this send.
         const projected = isOpenAiOperatedResponsesDestination(sendProvider) ? repairUrlCitationAnnotations(replayBody) : stripCanonicalOnlyInputItems(stripCanonicalOnlyTopLevelFields(replayBody));
-        replayBody = (isCanonicalOpenAiForwardProvider(sendProvider) ? projected : stripCanonicalOnlyChatgptTopLevelFields(projected)) as typeof replayBody;
+        const canonical = isCanonicalOpenAiForwardProvider(sendProvider);
+        replayBody = (canonical ? projected : stripCanonicalOnlyChatgptTopLevelFields(projected)) as typeof replayBody;
         // Only an explicit `false` lowers custom tools here; with no declaration, native compact
         // forwards every custom tool and its history exactly as before this capability existed.
-        if (sendProvider.supportsResponsesCustomTools === false && !isCanonicalOpenAiForwardProvider(sendProvider)) {
+        if (sendProvider.supportsResponsesCustomTools === false && !canonical) {
           replayBody = rewriteRoutedCustomToolsForUpstream(
             replayBody, sendProvider.supportsResponsesCustomTools,
           ).body as typeof replayBody;
           validateFinalCustomToolCompatibility(replayBody, sendProvider.supportsResponsesCustomTools);
         }
-        if (isCanonicalOpenAiForwardProvider(sendProvider)) applyCodexRoutingHint(wireHeaders, { ...replayBody as Record<string, unknown>, model: route.modelId });
+        const programs = (replayBody as Record<string, unknown>).access_programs;
+        requestedBlue = canonical && typeof programs === "object" && programs !== null
+          && "cyber" in programs && programs.cyber === "daybreak_blue";
+        if (canonical) applyCodexRoutingHint(wireHeaders, { ...replayBody as Record<string, unknown>, model: route.modelId });
         return replayBody;
       };
       const doFetch = (upstreamRecovery?: UpstreamSendRecovery) => fetchWithHeaderTimeout(
@@ -1155,7 +1161,11 @@ async function handleResponsesCompactInTurn(
                 { ...init, headers: sendHeaders, body: JSON.stringify({ ...buildCompactSendBody() as typeof compactBody, model: route.modelId }) },
                 init.signal ?? req.signal, connectMs(), false, physicalFetch);
             } : undefined,
-          onPhysicalDispatch: () => { noteCredentialAttemptSend(logCtx, route, sendProvider, receipt?.recovery ?? upstreamRecovery); receipt?.onDispatch?.(); },
+          onPhysicalDispatch: () => {
+            noteCredentialAttemptSend(logCtx, route, sendProvider, receipt?.recovery ?? upstreamRecovery);
+            receipt?.onDispatch?.();
+            beginDaybreakObservation(logCtx, requestedBlue);
+          },
         }),
         // Every credential-bearing forward send gets manual redirects, not only
         // pool sends: direct mode carries the caller's credential too (#914).

@@ -66,7 +66,7 @@ export async function prepareCodexDaybreakWire(
 /** A credential change may not replay the first account's program grant or silently switch models mid-turn. */
 export function bindCodexDaybreakWire(
   adapter: ProviderAdapter, provider: OcxProviderConfig, routeModel: string, ctx: CodexAuthContext,
-  substituteMain: boolean, logCtx?: RequestLogContext,
+  substituteMain: boolean,
 ): void {
   if (!isCanonicalOpenAiForwardProvider(provider) || !isCodexDaybreakAlias(routeModel)) return;
   const build = adapter.buildRequest.bind(adapter);
@@ -88,7 +88,6 @@ export function bindCodexDaybreakWire(
         || outbound.get("chatgpt-account-id") !== expected.get("chatgpt-account-id")) return false;
       return daybreakGrantStillCurrent(outbound, model, stored);
     });
-    if (logCtx) logCtx.daybreakProgramOutcome = "unconfirmed";
     return built;
   };
 }
