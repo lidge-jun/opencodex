@@ -469,10 +469,12 @@ export async function startClientRuntime(
       writePid(process.pid);
       // A new generation refuses commits from syncs admitted before the failed restart.
       servingGeneration = randomUUID();
-      const record = clientRuntimeRecord(process.pid, boundPort, attestationSecret);
-      const publishedGeneration = servingGeneration;
-      writeRuntimePort({ ...record, servingGeneration: publishedGeneration, clientLinkOwner });
-      recordClientServingRuntime(record, publishedGeneration);
+      writeRuntimePort({ ...clientRuntimeRecord(process.pid, boundPort, attestationSecret), servingGeneration,
+        clientLinkOwner });
+      const record = readRuntimePort(process.pid);
+      if (record?.attestationSecret === attestationSecret && record.servingGeneration === servingGeneration) {
+        recordClientServingRuntime(record, servingGeneration);
+      }
     };
     const activate = (): void => {
       activeLinkForRecycle = linkMode ? {
