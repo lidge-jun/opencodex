@@ -90,11 +90,13 @@ export function anthropicExtraUsageMonthlyPercent(
 
 /**
  * Recognized rows supersede legacy duplicates even when skipped or malformed; duplicates
- * and malformed shared measurements make family enumeration incomplete. Shared finite
- * measurements apply regardless of the binding flag, though an unknown flag also makes
- * enumeration incomplete. A null legacy five_hour requires an explicitly active session.
- * Scoped rows retain active-only behavior for routing; an inactive scoped row is returned
- * separately as display-only evidence. Unknown kinds/families cannot clear refusals.
+ * and malformed shared measurements make family enumeration incomplete. An inactive
+ * session row is skipped so no fiveHourPercent is published and the legacy five_hour
+ * field cannot resurrect it. Shared weekly rows apply regardless of the binding flag,
+ * though an unknown flag also makes enumeration incomplete. A null legacy five_hour
+ * requires an explicitly active session. Scoped rows retain active-only behavior for
+ * routing; an inactive scoped row is returned separately as display-only evidence.
+ * Unknown kinds/families cannot clear refusals.
  */
 export function anthropicUsageBuckets(body: Record<string, unknown>): {
   buckets: AnthropicUsageBucket[]; displayBuckets: AnthropicUsageBucket[]; familyEnumeration: boolean; hasPlanWindow: boolean;
@@ -116,6 +118,7 @@ export function anthropicUsageBuckets(body: Record<string, unknown>): {
       const flag = row.is_active;
       if (flag !== undefined && typeof flag !== "boolean") familyEnumeration = false;
       if (toFiniteNumber(row.percent) === undefined) { familyEnumeration = false; continue; }
+      if (window === "5h" && flag === false) continue;
       if (window === "5h" && body.five_hour === null && flag !== true) continue;
       selected.set(window, { window, row, percentField: "percent" });
       continue;
