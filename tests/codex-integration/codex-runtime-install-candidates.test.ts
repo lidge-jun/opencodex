@@ -42,3 +42,15 @@ test("a priority-only resolve probes each root's current link but no release dir
   expect(candidates).toEqual([current]);
   expect(listed).toBe(0);
 });
+
+test("a priority-only resolve adds no npm vendor paths, and Windows never probes POSIX npm prefixes", () => {
+  const everything = { existsSync: () => true, readdirSync: () => [] };
+  // Mirrors scripts/diagnostics/windows-version-control async contracts: every path "exists", no PATH.
+  expect(nativeCodexInstallCandidates({ env: { PATH: "" }, platform: "win32", arch: "x64", discoverAlternatives: false, ...everything })).toEqual([]);
+  expect(nativeCodexInstallCandidates({ env: { PATH: "" }, platform: "win32", arch: "x64", ...everything })).toEqual([]);
+  const appData = nativeCodexInstallCandidates({ env: { PATH: "", APPDATA: "D:/fixture/AppData/Roaming" }, platform: "win32", arch: "x64", ...everything });
+  expect(appData.length).toBeGreaterThan(0);
+  expect(appData.every(path => path.startsWith("D:/fixture/AppData/Roaming"))).toBe(true);
+  const posixHot = nativeCodexInstallCandidates({ env: { HOME: "/h", PATH: "/usr/bin" }, platform: "linux", arch: "x64", discoverAlternatives: false, ...everything });
+  expect(posixHot.every(path => path.endsWith("/current/bin/codex"))).toBe(true);
+});

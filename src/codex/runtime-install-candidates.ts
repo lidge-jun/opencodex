@@ -11,9 +11,11 @@ function compareReleaseVersions(a: string, b: string): number {
   return 0;
 }
 
-/** Existing native installations only. Release directories are enumerated only for full discovery
- * (a hot path with discoverAlternatives: false probes just each root's `current` link), and capped
- * at three per root; if those three are broken, older releases are deliberately not considered. */
+/** Existing native installations only. Release directories and npm vendor binaries are enumerated only
+ * for full discovery (a hot path with discoverAlternatives: false probes just each root's `current`
+ * link). Releases are capped at three per root; if those three are broken, older releases are
+ * deliberately not considered. npm global roots are per platform: Windows never looks under POSIX
+ * prefixes, which would add probes for paths that cannot hold a Windows install. */
 export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {}): string[] {
   const platform = deps.platform ?? process.platform;
   const arch = deps.arch ?? process.arch;
@@ -22,6 +24,7 @@ export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {})
   const readDir = deps.readdirSync ?? ((path: string) => readdirSync(path));
   const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
   const candidates: string[] = [];
+  const existing = () => [...new Set(candidates.filter(path => exists(path)))];
   if (platform !== "win32") {
     for (const name of ["app-server-daemon", "standalone"]) {
       const root = join(home, ".codex", "packages", name);
@@ -36,6 +39,7 @@ export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {})
       candidates.push(...versions.slice(0, 3).map(item => join(releases, item.name, "bin", "codex")));
     }
   }
+  if (deps.discoverAlternatives === false) return existing();
   const cpu = arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : null;
   const os = platform === "linux" ? "unknown-linux-musl" : platform === "darwin" ? "apple-darwin" : platform === "win32" ? "pc-windows-msvc" : null;
   if (cpu && os) {
@@ -44,13 +48,15 @@ export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {})
     const binary = platform === "win32" ? "codex.exe" : "codex";
     const pathRoots = (env.PATH ?? "").split(delimiter).filter(Boolean).flatMap(dir => platform === "win32"
       ? [dir, join(dir, "node_modules")] : [join(dir, "..", "lib", "node_modules")]);
-    const roots = [...pathRoots, join(home, ".npm-global/lib/node_modules"), join(home, ".local/lib/node_modules"), "/usr/local/lib/node_modules", "/opt/homebrew/lib/node_modules", "/usr/lib/node_modules"];
-    if (env.APPDATA) roots.push(join(env.APPDATA, "npm", "node_modules"));
+    const roots = platform === "win32"
+      ? [...pathRoots, ...(env.APPDATA ? [join(env.APPDATA, "npm", "node_modules")] : [])]
+      : [...pathRoots, join(home, ".npm-global/lib/node_modules"), join(home, ".local/lib/node_modules"),
+        "/usr/local/lib/node_modules", "/opt/homebrew/lib/node_modules", "/usr/lib/node_modules"];
     for (const root of roots) {
       for (const base of [join(root, "@openai/codex/node_modules", pkg), join(root, pkg), join(root, "@openai/codex")]) {
         candidates.push(join(base, "vendor", triple, "bin", binary));
       }
     }
   }
-  return [...new Set(candidates.filter(path => exists(path)))];
+  return existing();
 }
