@@ -2,6 +2,8 @@
 
 The Link data-plane route allowlist in `src/link/routes.ts` includes POST
 `/v1/memories/trace_summarize`; the listener revalidates the admitting Link key before dispatch.
+The lightweight `ocx-child` relay mirrors it in `POST_DATA_PATHS` (`native/ocx-child/src/routes.rs`),
+checked by row `post_data_22` of `tests/fixtures/link/ocx-child-conformance.json`.
 
 An attested standalone sibling can stop even when its home has a saved Link connection.
 If the sibling itself serves the saved Link, stop requires attested native Link health,
