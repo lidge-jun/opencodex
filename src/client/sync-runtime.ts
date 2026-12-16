@@ -1,30 +1,11 @@
 /** Cross-process admission for Link sync while its local runtime shuts down. */
-import { lstatSync } from "node:fs";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../config";
-import { getRuntimePortPath, isValidRuntimePortState, writeRuntimePort, runtimeOwnerScope, sameRuntimePidSpace, INIT_PID_NAMESPACE_SCOPE, type RuntimeOwnerScope, type ClientStopOwner, type RuntimePortState } from "../config/process-state";
+import { writeRuntimePort, runtimeOwnerScope, sameRuntimePidSpace, INIT_PID_NAMESPACE_SCOPE, type RuntimeOwnerScope, type ClientStopOwner, type RuntimePortState } from "../config/process-state";
 import { observeClientStopOwner, readClientStopProcessStart, validCreationIdentity, type ClientStopOwnerStatus } from "./stop-teardown-owner";
 import { readLinkNativeTeardownEvidence } from "./stop-native-handoff";
-import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
+import { ClientSyncRuntimeError, readSyncRuntime } from "./sync-runtime-record";
 
-export class ClientSyncRuntimeError extends Error {
-  constructor(readonly code: "client_runtime_stopping" | "client_runtime_changed" | "client_runtime_unverified") {
-    super(`${code}: retry sync after the Child has started; ocx start/stop can reconcile a stale runtime record`);
-  }
-}
-
-export function readSyncRuntime(): RuntimePortState | null {
-  const path = getRuntimePortPath();
-  try { lstatSync(path); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new ClientSyncRuntimeError("client_runtime_unverified");
-  }
-  try {
-    const value: unknown = JSON.parse(readBoundedRegularFileSync(path, 16 * 1024).toString("utf8"));
-    if (!isValidRuntimePortState(value)) throw new Error("invalid runtime record");
-    return value;
-  } catch { throw new ClientSyncRuntimeError("client_runtime_unverified"); }
-}
+export { ClientSyncRuntimeError, readSyncRuntime };
 
 export function isPublishedRuntimeStopping(
   expected: Required<Pick<RuntimePortState, "pid" | "port" | "attestationSecret" | "servingGeneration">>,
