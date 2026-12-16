@@ -1488,7 +1488,7 @@ export const ABLITERATEDLLM_MODEL_INPUT_MODALITIES: Record<string, string[]> = O
 /**
  * NotHoly (https://docs.notholy.com/en/api/models). IDs, windows and modalities are each row's
  * `id`, `context_length` and `input_modalities` in the public GET https://api.notholy.com/v1/models
- * (2026-12-15), without the row whose `status` is `deprecated`. notholy-vector is the catalog
+ * (2026-12-16), without the rows whose `status` is `deprecated`. notholy-vector-1214 is the catalog
  * default (`default: true`). Every row lists `max_output_tokens` 131072. A model that does not list
  * `image` answers an image part with 400, so text-only rows are seeded as text. The preset uses this
  * seeded list (liveModels: false): the public model list answers without a key and cannot validate one.
@@ -1497,7 +1497,6 @@ export const NOTHOLY_MODELS = [
   "notholy-specter",
   "notholy-pulse",
   "notholy-vector-1214",
-  "notholy-vector",
   "notholy-wraith",
   "notholy-shade",
 ];
