@@ -21,6 +21,7 @@ const keyAdmission: DataPlaneAdmission = { kind: "configured", keyId: "k1", sour
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 
 const destination = "https://chatgpt.com/backend-api/codex";
 const originalFetch = globalThis.fetch;
@@ -301,4 +302,35 @@ test("a real link listener refuses a revoked key after reading a delayed context
     try { bodyController?.close(); } catch { /* already closed after an early response */ }
     await server.stop(true);
   }
+});
+
+test("context relay does not send a pool caller routing override", async () => {
+  const cfg = config();
+  cfg.providers.openai!.headers = { "X-Openai-Account-Routing-Override": "configured" };
+  resetCodexRoutingForManualSelection("pool-b");
+  const headers = requestHeaders("root-context-routing");
+  headers.set("x-openai-account-routing-override", "workspace");
+  expect((await model(cfg, "root-context-routing", "side/gpt-5.5", headers)).status).toBe(200);
+  expect((await notes(cfg, "root-context-routing", headers)).status).toBe(200);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!.headers.get("chatgpt-account-id")).toBe("physical-a");
+  expect(sent[1]!.headers.has("x-openai-account-routing-override")).toBe(false);
+});
+
+test("context relay does not send a substituted main routing override", async () => {
+  const stored = fakeChatGptJwt({ exp: 4_000_000_000, "https://api.openai.com/auth": { chatgpt_account_id: "stored-main" } });
+  writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: stored, account_id: "stored-main" } }));
+  const cfg = config(); cfg.activeCodexAccountId = "__main__"; cfg.activeCodexAccountPinned = "__main__"; cfg.codexMainAccountHardLock = false;
+  cfg.codexAccounts = [{ id: "__main__", isMain: true }];
+  cfg.providers.openai!.headers = { "X-Openai-Account-Routing-Override": "configured" };
+  resetCodexRoutingForManualSelection("__main__");
+  const admission = { kind: "environment", source: "bearer", contextPrincipalId: principal } as const;
+  const headers = requestHeaders("root-main-routing", "ocx_data_context_fixture", "caller-account");
+  headers.set("x-openai-account-routing-override", "workspace");
+  expect((await model(cfg, "root-main-routing", "gpt-5.5", headers, admission)).status).toBe(200);
+  expect((await notes(cfg, "root-main-routing", headers, admission)).status).toBe(200);
+  const relay = sent.filter(row => row.url === `${destination}/alpha/notes/v2/read_file`);
+  expect(relay).toHaveLength(1);
+  expect(relay[0]!.headers.get("authorization")).toBe(`Bearer ${stored}`);
+  expect(relay[0]!.headers.has("x-openai-account-routing-override")).toBe(false);
 });

@@ -146,6 +146,69 @@ describe("server terminal guard integration", () => {
     expect(messages.at(-1)?.content?.[0]?.text).toContain("你刚才只描述了计划");
   });
 
+  for (const stream of [true, false]) {
+    for (const inline of [false, true]) {
+      test(`Browser Use ends in commentary and one ${inline ? "inline" : "recovered"} answer (stream=${stream})`, async () => {
+        takeInheritedSpendHome();
+        const marker = '::browser-complete{title="Checked the preview"}';
+        const answer = "La page affiche le bon prix.";
+        globalThis.fetch = (async (_input, init) => {
+          calls += 1;
+          requestBodies.push(JSON.parse(String(init?.body)));
+          const text = calls > 1 ? answer : inline ? marker + "\n\n" + answer : marker;
+          if (!stream) return Response.json({
+            type: "message", role: "assistant", content: [{ type: "text", text }], stop_reason: "end_turn",
+            usage: { input_tokens: 10, output_tokens: 2 },
+          });
+          const deltas = [text.slice(0, 7), text.slice(7)].map(chunk => ({
+            type: "content_block_delta", index: 0, delta: { type: "text_delta", text: chunk },
+          }));
+          return anthropicSse([
+            { type: "message_start", message: { usage: { input_tokens: 10, output_tokens: 1 } } },
+            { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+            ...deltas, { type: "content_block_stop", index: 0 },
+            { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } },
+            { type: "message_stop" },
+          ].map(frame => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join(""));
+        }) as typeof fetch;
+        const log: RequestLogContext = { model: "", provider: "" };
+        const response = await handleResponses(new Request("http://localhost/v1/responses", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            model: "claude-opus-5-5", stream,
+            input: [
+              { role: "user", content: "Quel prix est affiché ?" },
+              { type: "function_call", namespace: "mcp__cua_repl", name: "js", call_id: "call_1", arguments: "{}" },
+              { type: "function_call_output", call_id: "call_1", output: "OK" },
+            ],
+            tools: [{ type: "namespace", name: "mcp__cua_repl", tools: [
+              { type: "function", name: "js", description: "Use the browser", parameters: { type: "object" } },
+            ] }],
+          }),
+        }), config, log);
+        const body = await response.text();
+        expect(response.status).toBe(200);
+        const completed = stream
+          ? body.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)))
+              .filter(frame => frame.type === "response.completed").map(frame => frame.response)
+          : [JSON.parse(body)];
+        expect(completed).toHaveLength(1);
+        expect(completed[0].output).toMatchObject([
+          { type: "message", phase: "commentary", content: [{ text: marker }] },
+          { type: "message", phase: "final_answer", content: [{ text: answer }] },
+        ]);
+        expect(calls).toBe(inline ? 1 : 2);
+        expect(log.usage?.inputTokens).toBe(10 * calls);
+        expect(completed[0].usage.input_tokens).toBe(10);
+        if (!inline) {
+          const messages = requestBodies[1]!.messages as Array<{ content: Array<{ text?: string }> }>;
+          expect(messages.at(-2)?.content[0]?.text).toBe(marker);
+          expect(messages.at(-1)?.content[0]?.text).toContain("browser");
+        }
+      });
+    }
+  }
+
   // #8877: both legs re-send the whole conversation. The client sizes its context window from the
   // terminal usage, so it gets the final leg's; the request log still meters both legs (10 + 20).
   for (const stream of [true, false]) {

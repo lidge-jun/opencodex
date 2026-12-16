@@ -93,6 +93,8 @@ pub enum RestartReadiness {
     Ready,
     /// The drain did not complete, so the install must not start.
     DrainFailed,
+    /// The runtime drained, but the service check, resume record or stop failed.
+    ServicePreparationFailed,
     /// Who owns the runtime could not be established.
     OwnershipUnknown,
     /// Something else is already ending or stopping the runtime.
@@ -100,10 +102,22 @@ pub enum RestartReadiness {
 }
 
 impl RestartReadiness {
+    fn after_drain(drained: DrainVerdict, verdict: DrainVerdict) -> Self {
+        match (drained, verdict) {
+            (DrainVerdict::Drained, DrainVerdict::Drained) => Self::Ready,
+            (DrainVerdict::Drained, DrainVerdict::Failed) => Self::ServicePreparationFailed,
+            (DrainVerdict::OwnershipUnknown, _) | (_, DrainVerdict::OwnershipUnknown) => {
+                Self::OwnershipUnknown
+            }
+            _ => Self::DrainFailed,
+        }
+    }
+
     pub fn describe(self) -> &'static str {
         match self {
             Self::Ready => "the runtime is stopped",
             Self::DrainFailed => "the runtime did not stop",
+            Self::ServicePreparationFailed => "background service preparation failed",
             Self::OwnershipUnknown => "the running proxy could not be identified",
             Self::Busy => "the app is already stopping its runtime",
         }
@@ -570,11 +584,7 @@ pub async fn prepare_restart(app: &AppHandle) -> RestartReadiness {
     if let Some(coordinator) = app.try_state::<ExitCoordinator>() {
         coordinator.finish_drain(verdict);
     }
-    match verdict {
-        DrainVerdict::Drained => RestartReadiness::Ready,
-        DrainVerdict::Failed => RestartReadiness::DrainFailed,
-        DrainVerdict::OwnershipUnknown => RestartReadiness::OwnershipUnknown,
-    }
+    RestartReadiness::after_drain(drained, verdict)
 }
 
 /// A service running this app's own executable is not this app's child, so the drain left it
@@ -715,17 +725,35 @@ mod tests {
                 Err("ocx service stop exited with 1".to_owned())
             }));
         assert_eq!(refused, DrainVerdict::Failed);
+        assert_eq!(
+            RestartReadiness::after_drain(DrainVerdict::Drained, refused),
+            RestartReadiness::ServicePreparationFailed
+        );
         let stopped =
             tauri::async_runtime::block_on(with_service_stopped(DrainVerdict::Drained, || async {
                 Ok(())
             }));
         assert_eq!(stopped, DrainVerdict::Drained);
+        assert_eq!(
+            RestartReadiness::after_drain(DrainVerdict::Drained, stopped),
+            RestartReadiness::Ready
+        );
         // A drain that did not finish never reaches the service stop.
         for verdict in [DrainVerdict::Failed, DrainVerdict::OwnershipUnknown] {
             let kept = tauri::async_runtime::block_on(with_service_stopped(verdict, || async {
                 panic!("the service stop must not run after an unfinished drain")
             }));
             assert_eq!(kept, verdict);
+            let expected = if verdict == DrainVerdict::Failed {
+                RestartReadiness::DrainFailed
+            } else {
+                RestartReadiness::OwnershipUnknown
+            };
+            assert_eq!(RestartReadiness::after_drain(verdict, kept), expected);
+            assert_eq!(
+                RestartReadiness::after_drain(verdict, DrainVerdict::Drained),
+                expected
+            );
         }
     }
 
@@ -1096,6 +1124,7 @@ mod tests {
         assert_eq!(RestartReadiness::Ready.describe(), "the runtime is stopped");
         for refused in [
             RestartReadiness::DrainFailed,
+            RestartReadiness::ServicePreparationFailed,
             RestartReadiness::OwnershipUnknown,
             RestartReadiness::Busy,
         ] {

@@ -38,3 +38,16 @@ export function extractChatgptPlanType(idToken?: string, accessToken?: string): 
   }
   return undefined;
 }
+
+/** Plan labels accepted on the ChatGPT metadata channel. */
+export const CHATGPT_PLAN_TYPES: ReadonlySet<string> = new Set([
+  "free", "go", "plus", "pro", "prolite", "promax", "team", "business",
+  "self_serve_business_prolite", "self_serve_business_usage_based", "enterprise",
+  "enterprise_cbp_automation", "enterprise_cbp_trial", "enterprise_cbp_usage_based",
+  "ent26", "edu", "edu_plus", "edu_pro", "education", "k12", "finserv", "hc",
+  "hc_consumption", "law", "quorum", "sci", "sci_plus", "free_workspace",
+]);
+
+export function isDesktopUsagePersonalPlan(plan: unknown): plan is string {
+  return typeof plan === "string" && ["plus", "pro", "prolite", "promax"].includes(plan);
+}

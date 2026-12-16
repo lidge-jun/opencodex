@@ -29,17 +29,40 @@ export function sameCodexCollisionIdentity(a: CodexCollisionIdentity, b: CodexCo
   return !aEmail || !bEmail || aEmail === bEmail;
 }
 
+export function codexCollisionIdentityMatchesAny(
+  candidate: CodexCollisionIdentity | undefined,
+  excluded: readonly CodexCollisionIdentity[] | undefined,
+): boolean {
+  return Boolean(candidate && excluded?.some(item => sameCodexCollisionIdentity(item, candidate)));
+}
+
+export function codexPoolAccountCollisionIdentity(
+  config: Pick<OcxConfig, "codexAccounts">,
+  accountId: string,
+  credential: { chatgptAccountId?: string; accessToken?: string },
+): CodexCollisionIdentity | undefined {
+  if (!credential.chatgptAccountId) return undefined;
+  const account = config.codexAccounts?.find(row => row.id === accountId);
+  const storedEmail = account ? normalizedEmail(account.email) : undefined;
+  const email = storedEmail && storedEmail !== normalizedEmail(accountId)
+    ? storedEmail : (credential.accessToken ? extractEmail(undefined, credential.accessToken) : undefined);
+  const plan = account && codexPlanKey(account.plan)
+    ? account.plan : (credential.accessToken ? extractChatgptPlanType(undefined, credential.accessToken) : undefined);
+  return { accountId: credential.chatgptAccountId, email, plan };
+}
+
 // Ambient scope comparison is memory-only, including when the default-home resolver would probe WSL.
 function homeScope(): string {
   return JSON.stringify([process.env.CODEX_HOME, process.env.HOME, process.env.USERPROFILE, process.env.OPENCODEX_HOME]);
 }
 
-let observed: { identity: CodexCollisionIdentity; homeScope: string; generation: number } | undefined;
+type VerifiedMember = Readonly<{ accountId: string; userId: string }>;
+let observed: { identity: CodexCollisionIdentity; member?: VerifiedMember; homeScope: string; generation: number } | undefined;
 
 function suppressObservedUserId(): void {
   if (!observed || observed.homeScope !== homeScope()
     || !isMainAccountIdentityGenerationLive(observed.generation)) return;
-  observed = { ...observed, identity: { ...observed.identity, userId: undefined } };
+  observed = { ...observed, identity: { ...observed.identity, userId: undefined }, member: undefined };
 }
 
 /** Only existing owned lifecycle observations may publish; never call with a request bearer. */
@@ -70,16 +93,28 @@ export function observeMainCodexCollisionIdentity(tokens?: CodexTokens): void {
   const bound = claims.some((claim, index) => claim.accountId === accountId && users[index]?.userId);
   const userId = !idTokenMalformed && !users.some(user => user?.conflict) && bound && userIds.size === 1
     ? [...userIds][0] : undefined;
+  const previousMember = getObservedMainCodexMember();
+  const member = previousMember?.accountId === accountId && previousMember.userId === userId
+    ? previousMember : userId ? { accountId, userId } : undefined;
   observed = { identity: { accountId, email: [...emails][0],
     ...(userId ? { userId } : {}),
     plan: extractChatgptPlanType(tokens.id_token, tokens.access_token) },
-    homeScope: homeScope(), generation: captureMainAccountIdentityGeneration() };
+    member, homeScope: homeScope(), generation: captureMainAccountIdentityGeneration() };
+}
+
+function liveObservation(): typeof observed {
+  return observed?.homeScope === homeScope() && isMainAccountIdentityGenerationLive(observed.generation)
+    ? observed : undefined;
 }
 
 /** Compare known identity only. External logins become visible at the next owned observation. */
 export function getObservedMainCodexCollisionIdentity(): Readonly<CodexCollisionIdentity> | undefined {
-  return observed?.homeScope === homeScope() && isMainAccountIdentityGenerationLive(observed.generation)
-    ? observed.identity : undefined;
+  return liveObservation()?.identity;
+}
+
+/** The same reference while the same account and member remain continuously verified. */
+export function getObservedMainCodexMember(): VerifiedMember | undefined {
+  return liveObservation()?.member;
 }
 
 export function isStoredCodexMainDuplicate(account: CodexAccount): boolean {
@@ -87,11 +122,8 @@ export function isStoredCodexMainDuplicate(account: CodexAccount): boolean {
   if (account.isMain || !main) return false;
   const credential = getCodexAccountCredential(account.id);
   if (!credential?.chatgptAccountId) return false;
-  const storedEmail = normalizedEmail(account.email);
-  const email = storedEmail && storedEmail !== normalizedEmail(account.id)
-    ? storedEmail : extractEmail(undefined, credential.accessToken);
-  return sameCodexCollisionIdentity({ accountId: credential.chatgptAccountId, email,
-    plan: codexPlanKey(account.plan) ? account.plan : extractChatgptPlanType(undefined, credential.accessToken) }, main);
+  const identity = codexPoolAccountCollisionIdentity({ codexAccounts: [account] }, account.id, credential);
+  return identity !== undefined && sameCodexCollisionIdentity(identity, main);
 }
 
 export const CODEX_MAIN_DUPLICATE_ACTION =

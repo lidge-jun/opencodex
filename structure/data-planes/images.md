@@ -377,3 +377,4 @@ Dashboard Fast-row persistence and client refresh follow the [Fast selector rows
 
 Image-bearing Codex history follows the selected model's existing compaction handling after a
 [compaction routing override](../transports/responses-failover.md#compaction-routing-overrides).
+Image responses relay the image generation request ID only when it is a bounded opaque token.

@@ -55,6 +55,26 @@ describe("native Ultrafast catalog projection", () => {
     service_tiers: [fastTier("1.5x speed")], default_service_tier: "priority",
   })];
 
+  test("account roster evidence withdraws and restores only generated account-bound tiers", () => {
+    const slug = "gpt-6.2-sol";
+    const account = nativeRow(`personal/${slug}`, { opencodex_catalog_kind: CODEX_ACCOUNT_BOUND_CATALOG_KIND });
+    const bare = nativeRow(slug);
+    const options = (models: readonly string[] | undefined): Partial<ObservedCatalogMergeInput> => ({
+      accountSelectors: ["personal"], accountBoundEntries: [account],
+      observedUltraFastModelsBySelector: models === undefined ? new Map() : new Map([["personal", models]]),
+    });
+    const unknown = merge([bare], true, options(undefined));
+    expect(row(unknown, `personal/${slug}`).service_tiers).toContainEqual(ULTRAFAST);
+    const withdrawn = merge(unknown, true, options([]));
+    expect(row(withdrawn, `personal/${slug}`).service_tiers).not.toContainEqual(ULTRAFAST);
+    expect(row(withdrawn, slug).service_tiers).toContainEqual(ULTRAFAST);
+    expect(row(merge(withdrawn, true, options([slug])), `personal/${slug}`).service_tiers).toContainEqual(ULTRAFAST);
+    expect(row(merge(withdrawn, true, options(undefined)), `personal/${slug}`).service_tiers).toContainEqual(ULTRAFAST);
+    const operator = { id: "ultrafast", name: "operator" };
+    const hand = nativeRow(slug, { service_tiers: [operator], additional_speed_tiers: ["ultrafast"] });
+    expect(row(merge([hand], true, options([])), `personal/${slug}`).service_tiers).toContainEqual(operator);
+  });
+
   test("the descriptor is the exact picker copy", () => {
     expect(NATIVE_ULTRAFAST_SERVICE_TIER).toEqual(ULTRAFAST);
   });

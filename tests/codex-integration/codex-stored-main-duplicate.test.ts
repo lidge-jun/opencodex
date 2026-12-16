@@ -8,6 +8,8 @@ import { codexAccountUnusableReason } from "../../src/codex/account-usability";
 import { resolveCodexAuthContext, isCodexAuthContextUsable, CodexPoolAuthenticationError } from "../../src/codex/auth-context";
 import { isAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { poolAccountDto, listCodexAuthAccounts } from "../../src/codex/auth-api/account-list";
+import { observedUltraFastModelsBySelector } from "../../src/codex/catalog/native-ultrafast";
+import * as entitlements from "../../src/codex/model-entitlements";
 import * as authCollision from "../../src/codex/auth-collision";
 import { reconcileMainCodexAccountRuntimeState, resetMainCodexAccountIdentityTrackingForTests, applyConfirmedMainCodexAccountTransition } from "../../src/codex/account-lifecycle";
 import { runPassiveRead } from "../../src/lib/passive-read";
@@ -85,6 +87,37 @@ afterEach(() => {
   if (previousOcxHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousOcxHome;
   removeTreeWithRetry(home);
+});
+
+describe("account Ultra Fast display", () => {
+  test("maps selector evidence without exposing account ids and leaves unknown accounts absent", () => {
+    const projection = spyOn(entitlements, "cachedCodexUltraFastModelsByAccount")
+      .mockReturnValue(new Map([["__main__", ["gpt-6.2-sol"]], [poolId, []]]));
+    try {
+      config.codexAccountNamespaces = { main: "@main", work: poolId, other: "unknown" };
+      expect([...observedUltraFastModelsBySelector(config)]).toEqual([["main", ["gpt-6.2-sol"]], ["work", []]]);
+    } finally { projection.mockRestore(); }
+  });
+
+  test("projects the allowlist and observed models for main and pool without probing", async () => {
+    const models = ["gpt-6.2-sol"];
+    const projection = spyOn(entitlements, "cachedCodexUltraFastModelsByAccount")
+      .mockReturnValue(new Map([["__main__", models], [poolId, []]]));
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(() => { throw new Error("unexpected fetch"); });
+    try {
+      let rows = await runPassiveRead(() => listCodexAuthAccounts(config));
+      expect(rows.map(row => row.ultraFast)).toEqual([{ allowed: true, models }, { allowed: true, models: [] }]);
+      expect(rows[0]!.ultraFast!.models).not.toBe(models);
+      config.ultraFastAccountIds = [poolId];
+      projection.mockReturnValue(new Map());
+      rows = await runPassiveRead(() => listCodexAuthAccounts(config));
+      expect(rows.map(row => row.ultraFast)).toEqual([{ allowed: false }, { allowed: true }]);
+      config.ultraFastAccountIds = [];
+      rows = await runPassiveRead(() => listCodexAuthAccounts(config));
+      expect(rows.map(row => row.ultraFast?.allowed)).toEqual([false, false]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally { projection.mockRestore(); fetchSpy.mockRestore(); }
+  });
 });
 
 describe("stored Pool duplicate of native main", () => {

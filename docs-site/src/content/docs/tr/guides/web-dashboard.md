@@ -147,6 +147,8 @@ sekme aynı durumu okur ve tek bir kayıt kuyruğunu paylaşır; birinde yapıla
 **Modeller** sayfasından ayrılmadan veya sunucu değiştirmeden önce kayıt sonucunu bekleyin: ayrılırken
 kuyrukta bekleyen ve henüz gönderilmemiş değişiklikler atılır.
 
+Sağlayıcının en az bir modelinin fiyatı biliniyorsa **Yalnızca ücretsiz** filtresi görünür. OpenCodex `pricing`, `metadata.pricing` ve `cost.text` alanlarını birlikte değerlendirir. Yalnızca fiyat bilgileri eksiksiz ve tüm ücretleri sıfır olan modelleri gösterir. Önbellek dahil herhangi bir ücret varsa veya fiyat bilgisi eksik ya da bilinmiyorsa model listelenmez. Tek başına `cost.text` yalnızca OpenCode Go için yeterlidir.
+
 ### Sağlayıcı çalışma alanında modelleri yönetme
 
 Sağlayıcının **Modeller** sekmesi, kapalı olanlar dahil sağlayıcının tüm modellerini listeler ve her
