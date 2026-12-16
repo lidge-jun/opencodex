@@ -1938,5 +1938,7 @@
   "concurrent-limit-classification.test.ts": "routing",
   "concurrent-limit-dispatch.test.ts": "server",
   "cursor-acp-protocol.test.ts": "adapters",
-  "cursor-acp-adapter.test.ts": "adapters"
+  "cursor-acp-adapter.test.ts": "adapters",
+  "openai-chat-inference-provider.test.ts": "adapters/openai",
+  "inference-provider-log.test.ts": "usage"
 }

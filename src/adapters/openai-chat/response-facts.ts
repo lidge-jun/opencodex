@@ -1,0 +1,15 @@
+import type { AdapterTierMetadata } from "../../providers/fastwire";
+
+/**
+ * Feed the response observer with what a chat completion (one SSE chunk or one JSON body) says
+ * about how it was served: the echoed `service_tier`, and the `provider` OpenRouter names for the
+ * endpoint that answered. Absent fields are not observations, so the observer is left untouched.
+ */
+export function observeChatResponseFacts(
+  observer: AdapterTierMetadata | undefined,
+  payload: Record<string, unknown>,
+): void {
+  if (!observer) return;
+  if (Object.hasOwn(payload, "service_tier")) observer.observeResponseServiceTier(payload.service_tier);
+  if (Object.hasOwn(payload, "provider")) observer.observeInferenceProvider?.(payload.provider);
+}

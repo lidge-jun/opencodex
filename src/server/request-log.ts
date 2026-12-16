@@ -103,6 +103,7 @@ import {
   type PersistedJevDecisionV1,
 } from "../usage/jev-stats";
 import { generationWindowFields, recordGenerationEvent } from "./request-log-generation-window";
+import { bindInferenceProviderLog, inferenceProviderField, type InferenceProviderFields } from "./request-log-inference-provider";
 import type { RequestMetricsRecorder } from "./request-metrics";
 import { requestBodyField, requestBodyLogField, type RequestBodyEntryField, type RequestBodyLogContext } from "./request-body-facts";
 import type {
@@ -128,7 +129,7 @@ export function cacheDiagnosticsObserving(): boolean {
   return cacheDiagnosticHooks()?.enabled() === true;
 }
 
-export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyLogContext, CommittedComboLogFields {
+export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyLogContext, CommittedComboLogFields, InferenceProviderFields {
   model: string;
   provider: string;
   client?: UsageClient;
@@ -339,7 +340,7 @@ export function rebindCacheDiagnosticBody(
   cacheDiagnosticHooks()?.rebind(body, draft);
 }
 
-export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField {
+export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField, InferenceProviderFields {
   requestId: string;
   client?: UsageClient;
   clientName?: string;
@@ -565,7 +566,7 @@ export function requestLogEntryFromPersistedUsage(entry: PersistedUsageEntry): R
       ? { modelSupportsServiceTier: entry.modelSupportsServiceTier }
       : {}),
     ...(entry.responseServiceTier ? { responseServiceTier: entry.responseServiceTier } : {}),
-    ...(entry.tierOutcome ? { tierOutcome: entry.tierOutcome } : {}),
+    ...(entry.tierOutcome ? { tierOutcome: entry.tierOutcome } : {}), ...inferenceProviderField(entry),
     ...modelIdentityLogFields(entry),
     ...daybreakProgramFields(entry),
     status: entry.status,
@@ -786,7 +787,7 @@ export function addRequestLog(entry: RequestLogEntry) {
         ? { modelSupportsServiceTier: entry.modelSupportsServiceTier }
         : {}),
       ...(entry.responseServiceTier ? { responseServiceTier: entry.responseServiceTier } : {}),
-      ...(entry.tierOutcome ? { tierOutcome: entry.tierOutcome } : {}),
+      ...(entry.tierOutcome ? { tierOutcome: entry.tierOutcome } : {}), ...inferenceProviderField(entry),
       status: entry.status,
       durationMs: entry.durationMs,
       ...(entry.firstOutputMs !== undefined ? { firstOutputMs: entry.firstOutputMs } : {}),
@@ -937,6 +938,7 @@ export function recordAdapterTierMetadata(
   delete logCtx.activeTierMetadata;
   const attempt = logCtx.activeAttempt;
   if (attempt) delete attempt.tierOutcome;
+  bindInferenceProviderLog(logCtx, attempt, metadata);
 
   try {
     const outcome = metadata?.outcome;
@@ -1675,7 +1677,7 @@ function writeFinalRequestLog(
     ...(logCtx.configuredServiceTier ? { configuredServiceTier: logCtx.configuredServiceTier } : {}),
     ...(logCtx.configuredSpeedLabel ? { configuredSpeedLabel: logCtx.configuredSpeedLabel } : {}),
     ...(logCtx.modelSupportsServiceTier !== undefined ? { modelSupportsServiceTier: logCtx.modelSupportsServiceTier } : {}),
-    ...(logCtx.responseServiceTier ? { responseServiceTier: logCtx.responseServiceTier } : {}),
+    ...(logCtx.responseServiceTier ? { responseServiceTier: logCtx.responseServiceTier } : {}), ...inferenceProviderField(logCtx),
     ...((attempts?.at(-1)?.tierOutcome ?? logCtx.tierOutcome)
       ? { tierOutcome: attempts?.at(-1)?.tierOutcome ?? { ...logCtx.tierOutcome! } }
       : {}),
