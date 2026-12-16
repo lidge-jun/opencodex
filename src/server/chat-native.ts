@@ -20,8 +20,8 @@ import {
   collectChatCompletion,
   isChatCompletionsStreamError,
 } from "../chat/outbound";
-import { applyChatEffortCap, chatCollabSurface, effortCapAppliesTo, resolvePinnedEffort, supportedLadderFor } from "./effort-policy";
-import { mapReasoningEffort } from "../reasoning-effort";
+import { applyChatEffortCap, chatCollabSurface, effortCapAppliesTo, resolvePinnedEffort, supportedLadderFor, supportsPersistent } from "./effort-policy";
+import { isPersistentReasoningEffort, mapReasoningEffort } from "../reasoning-effort";
 import {
   classifyError,
   cyberPolicyErrorType,
@@ -165,10 +165,13 @@ function normalizePinnedChatEffort(options: HandleNativeChatOptions): void {
   logCtx.requestedEffort = from;
   // Compaction is normally excluded by native-route eligibility; preserve that boundary here too.
   const compaction = chatBody.compaction_trigger !== undefined;
-  const pinned = !compaction
+  // Codex Persistent ("persistent" or its wire value "disabled") is never forwarded raw. A route that
+  // can run it keeps the caller's choice over an operator pin; any other route gets a standard rung.
+  const persistent = isPersistentReasoningEffort(from);
+  const pinned = !compaction && !(persistent && supportsPersistent(route))
     ? resolvePinnedEffort(route, selector, config)
     : undefined;
-  let normalizeForWire = false;
+  let normalizeForWire = persistent;
   if (pinned !== undefined) {
     logCtx.requestedEffort = from ? `${from}->${pinned}` : pinned;
     if (pinned === "none") delete chatBody.reasoning_effort;

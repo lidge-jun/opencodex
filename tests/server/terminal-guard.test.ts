@@ -560,6 +560,102 @@ describe("terminal guard", () => {
   });
 });
 
+describe("Codex browser completion", () => {
+  const marker = '::browser-complete{title="Checked the preview"}';
+  const text = (value: string): AdapterEvent => ({ type: "text_delta", text: value });
+  const done: AdapterEvent = { type: "done", stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2 } };
+  const browserRequest = () => {
+    const request = parsed("Quel est le résultat ?");
+    request.context.messages.push({
+      role: "toolResult", toolCallId: "call_1", toolName: "mcp__cua_repl__js", content: "ok", isError: false, timestamp: 2,
+    });
+    return request;
+  };
+  async function run(first: AdapterEvent[], next = [text("Réponse."), done], request = browserRequest(),
+    inboundWire: "responses" | "chat" | "anthropic" = "responses") {
+    const requests: OcxParsedRequest[] = [];
+    const output: AdapterEvent[] = [];
+    for await (const event of guardTerminalEventStream({
+      parsed: request, adapterName: "anthropic", inboundWire,
+      firstEvents: (async function* () { yield* first; })(),
+      continuation: parsed => { requests.push(parsed); return (async function* () { yield* next; })(); },
+    })) output.push(event);
+    return { output, requests };
+  }
+
+  test("preserves signed updates and asks for an answer after fragmented browser commentary", async () => {
+    const update: AdapterEvent = { type: "text_delta", phase: "commentary", text: "a".repeat(300), anthropicThinkingSignature: "sig" };
+    const { output, requests } = await run([update, ...Array.from(marker, text), { type: "heartbeat" }, text("\n"), done]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.context.messages.at(-2)).toMatchObject({
+      role: "assistant", content: [
+        { type: "thinking", thinking: update.text, signature: "sig" }, { type: "text", text: marker + "\n" },
+      ],
+    });
+    expect(output.filter(e => e.type === "assistant_boundary")).toHaveLength(1);
+    expect(output.at(-2)).toEqual(text("Réponse."));
+  });
+
+  test("an inline answer can start on either side of any delta boundary", async () => {
+    const answer = "Le résultat est prêt.";
+    const message = marker + "\n\n" + answer;
+    for (let split = 1; split < message.length; split++) {
+      const { output, requests } = await run([text(message.slice(0, split)), text(message.slice(split)), done]);
+      expect(requests).toHaveLength(0);
+      expect(buildResponseJSON(output, "claude-opus-5-5").output).toMatchObject([
+        { phase: "commentary", content: [{ text: marker }] },
+        { phase: "final_answer", content: [{ text: answer }] },
+      ]);
+    }
+  });
+
+  test("a repeated marker or empty continuation fails once with both legs metered", async () => {
+    for (const next of [[text(marker), done], [done]]) {
+      const { output, requests } = await run([text(marker), done], next);
+      expect(requests).toHaveLength(1);
+      expect(output.some(e => e.type === "done")).toBe(false);
+      expect(output.at(-1)).toMatchObject({
+        type: "error", code: "terminal_continuation_failed", usage: { inputTokens: 20, outputTokens: 4 },
+      });
+    }
+  });
+
+  test("leaves examples, old browser turns, and other client protocols alone", async () => {
+    const prior = browserRequest();
+    prior.context.messages.push({ role: "user", content: "Show me the marker.", timestamp: 3 });
+    for (const request of [prior, parsed("Show me the marker.")]) {
+      expect((await run([text(marker), done], undefined, request)).output).toEqual([text(marker), done]);
+    }
+    for (const wire of ["chat", "anthropic"] as const) {
+      expect((await run([text(marker), done], undefined, browserRequest(), wire)).output).toEqual([text(marker), done]);
+    }
+    for (const value of ["Example: " + marker, "`" + marker + "`", "::browser-complete{title=", '{"title":"Checked"}']) {
+      expect((await run([text(value), done])).output).toEqual([text(value), done]);
+    }
+  });
+
+  test("does not rebuild a partial browser turn after signed progress exceeds retention", async () => {
+    const { output, requests } = await run([
+      { type: "text_delta", phase: "commentary", text: "Progress", anthropicThinkingSignature: "s".repeat(65_536) },
+      text(marker), done,
+    ]);
+    expect(requests).toHaveLength(0);
+    expect(output.at(-1)).toMatchObject({ type: "error", code: "terminal_continuation_failed" });
+  });
+
+  test("a tool call or non-end_turn stop never triggers a browser continuation", async () => {
+    for (const stopReason of ["max_tokens", "pause_turn", "refusal", "stop_sequence"]) {
+      const { output, requests } = await run([text(marker), { ...done, stopReason }]);
+      expect(requests).toHaveLength(0);
+      expect(output.at(-1)).toMatchObject({ type: "done", stopReason });
+    }
+    const tool: AdapterEvent = { type: "tool_call_start", name: "exec_command", id: "call_2" };
+    const { output, requests } = await run([text(marker), tool, { type: "tool_call_end" }, done]);
+    expect(requests).toHaveLength(0);
+    expect(output).toContainEqual(tool);
+  });
+});
+
 describe("terminal guard bounded retention", () => {
   const announcement: AdapterEvent = { type: "text_delta", text: "Let me check." };
   const done: AdapterEvent = { type: "done", usage: { inputTokens: 10, outputTokens: 2 } };
