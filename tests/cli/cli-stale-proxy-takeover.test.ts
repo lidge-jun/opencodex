@@ -86,7 +86,7 @@ describe("service restart handoff", () => {
       expect(called).toBe(1); expect(process.exitCode).toBe(0);
       expect(await finishUpdateRestartFailure({ ok: false, code: "refused", reason: "service" }, async () => { process.exitCode = 1; }, deps)).toBe(false);
       expect(process.exitCode).toBe(1);
-    } finally { process.exitCode = before; }
+    } finally { process.exitCode = before ?? 0; }
   });
   test("reports other refusals without restarting", async () => {
     const { finishUpdateRestartFailure } = await import("../../src/cli/stale-proxy-takeover");
@@ -96,7 +96,7 @@ describe("service restart handoff", () => {
       expect(await finishUpdateRestartFailure({ ok: false, code: "refused", reason: "service" }, async () => { restarts++; }, deps)).toBe(false);
       expect(await finishUpdateRestartFailure({ ok: false, code: "refused", reason: "desktop" }, async () => { restarts++; }, deps)).toBe(false);
       expect(reports).toBe(2); expect(restarts).toBe(0); expect(process.exitCode).toBe(1);
-    } finally { process.exitCode = before; }
+    } finally { process.exitCode = before ?? 0; }
   });
 });
 
