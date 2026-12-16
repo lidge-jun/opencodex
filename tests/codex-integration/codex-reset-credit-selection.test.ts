@@ -56,7 +56,7 @@ async function post(url: string, body: unknown, config: OcxConfig): Promise<Resp
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  return (await handleCodexAuthAPI(req, new URL(req.url), config))!;
+  return (await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "gui-session"))!;
 }
 
 /** Records every upstream consume body so dispatches and their target are countable. */
