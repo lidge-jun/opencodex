@@ -1,0 +1,46 @@
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
+import { compareCodexVersions, type ResolveCodexRuntimeDeps } from "./runtime";
+
+/** Existing native installations only. Release probes are capped at three per root;
+ * if those three are broken, older releases are deliberately not considered. */
+export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {}): string[] {
+  const platform = deps.platform ?? process.platform;
+  const arch = deps.arch ?? process.arch;
+  const env = deps.env ?? process.env;
+  const exists = deps.existsSync ?? existsSync;
+  const readDir = deps.readdirSync ?? ((path: string) => readdirSync(path));
+  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
+  const candidates: string[] = [];
+  if (platform !== "win32") {
+    for (const name of ["app-server-daemon", "standalone"]) {
+      const root = join(home, ".codex", "packages", name);
+      candidates.push(join(root, "current", "bin", "codex"));
+      const releases = join(root, "releases");
+      let names: string[];
+      try { names = readDir(releases); } catch { names = []; }
+      const versions = names.map(name => ({ name, version: name.match(/^(\d+\.\d+\.\d+)(?:-|$)/)?.[1] }))
+        .filter((item): item is { name: string; version: string } => Boolean(item.version))
+        .sort((a, b) => compareCodexVersions(b.version, a.version) || a.name.localeCompare(b.name));
+      candidates.push(...versions.slice(0, 3).map(item => join(releases, item.name, "bin", "codex")));
+    }
+  }
+  const cpu = arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : null;
+  const os = platform === "linux" ? "unknown-linux-musl" : platform === "darwin" ? "apple-darwin" : platform === "win32" ? "pc-windows-msvc" : null;
+  if (cpu && os) {
+    const triple = `${cpu}-${os}`;
+    const pkg = `@openai/codex-${platform === "win32" ? "win32" : platform}-${arch}`;
+    const binary = platform === "win32" ? "codex.exe" : "codex";
+    const pathRoots = (env.PATH ?? "").split(delimiter).filter(Boolean).flatMap(dir => platform === "win32"
+      ? [dir, join(dir, "node_modules")] : [join(dir, "..", "lib", "node_modules")]);
+    const roots = [...pathRoots, join(home, ".npm-global/lib/node_modules"), join(home, ".local/lib/node_modules"), "/usr/local/lib/node_modules", "/opt/homebrew/lib/node_modules", "/usr/lib/node_modules"];
+    if (env.APPDATA) roots.push(join(env.APPDATA, "npm", "node_modules"));
+    for (const root of roots) {
+      for (const base of [join(root, "@openai/codex/node_modules", pkg), join(root, pkg), join(root, "@openai/codex")]) {
+        candidates.push(join(base, "vendor", triple, "bin", binary));
+      }
+    }
+  }
+  return [...new Set(candidates.filter(path => exists(path)))];
+}

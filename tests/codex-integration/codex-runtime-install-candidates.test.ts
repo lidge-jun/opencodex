@@ -1,0 +1,29 @@
+import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { nativeCodexInstallCandidates } from "../../src/codex/runtime-install-candidates";
+
+describe("native Codex install discovery", () => {
+  test("returns existing releases newest first and the native npm vendor binary", () => {
+    const home = "/test-home";
+    const releases = join(home, ".codex/packages/app-server-daemon/releases");
+    const newest = join(releases, "0.178.0-x86_64-unknown-linux-musl/bin/codex");
+    const older = join(releases, "0.177.4-x86_64-unknown-linux-musl/bin/codex");
+    const vendor = join(home, ".local/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex");
+    const candidates = nativeCodexInstallCandidates({
+      env: { HOME: home, PATH: "" }, platform: "linux", arch: "x64",
+      existsSync: path => [newest, older, vendor].includes(path),
+      readdirSync: path => path === releases ? ["0.177.4-x86_64-unknown-linux-musl", "0.178.0-x86_64-unknown-linux-musl"] : [],
+    });
+    expect(candidates).toEqual([newest, older, vendor]);
+  });
+});
+
+test("only three newest releases per root are offered, even if they later fail to run", () => {
+  const root = "/test-home/.codex/packages/app-server-daemon/releases";
+  const names = ["0.175.0-x", "0.176.0-x", "0.177.0-x", "0.178.0-x"];
+  const candidates = nativeCodexInstallCandidates({ env: { HOME: "/test-home", PATH: "" }, platform: "linux", arch: "x64",
+    existsSync: path => names.some(name => path === join(root, name, "bin/codex")),
+    readdirSync: path => path === root ? names : [],
+  });
+  expect(candidates).toEqual(names.slice(1).reverse().map(name => join(root, name, "bin/codex")));
+});
