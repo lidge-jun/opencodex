@@ -101,9 +101,6 @@ import {
   CLINE_PASS_MODEL_CONTEXT_WINDOWS,
   CLINE_PASS_TEXT_ONLY_MODELS,
   CLINE_PASS_MODEL_INPUT_MODALITIES,
-  ATLARA_MODELS,
-  ATLARA_MODEL_CONTEXT_WINDOWS,
-  ATLARA_MODEL_INPUT_MODALITIES,
 } from "./model-seeds";
 
 /**
@@ -1517,18 +1514,28 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     note: "Serverless Inference subscription API. Live discovery exposes only kimi-k2-instruct because Vultr documents it as the sole tool-calling model.",
   },
   {
-    // Atlara (Saara Inc., doing business as Atlara; https://atlara.ai/terms), checked 2026-11-30
-    // against https://cloud.atlara.ai/docs. GET /v1/models validates the key (401 without one) but
-    // also lists embedding, image and audio models, so live discovery is off; the curated chat
-    // models and their windows and modalities are seeded in model-seeds.ts. Env: ${ATLARA_API_KEY}.
+    // Atlara (Saara Inc., doing business as Atlara; https://atlara.ai/terms), checked 2026-12-16
+    // against https://cloud.atlara.ai/docs. GET /v1/models validates the key (401 without one) and
+    // types every row: `model_type` is chat, embedding, image or transcription, and `?type=chat`
+    // returns chat rows only. Rows carry `context_length`, `architecture.input_modalities` and
+    // `supported_parameters`. Env: ${ATLARA_API_KEY}.
     id: "atlara", label: "Atlara", adapter: "openai-chat", baseUrl: "https://api.atlara.ai/v1",
     authKind: "key", dashboardUrl: "https://cloud.atlara.ai",
-    liveModels: false,
+    liveModels: true,
     preserveCustomDestination: true,
     defaultModel: "DeepSeek-V4.1-Flash",
-    models: ATLARA_MODELS,
-    modelContextWindows: ATLARA_MODEL_CONTEXT_WINDOWS,
-    modelInputModalities: ATLARA_MODEL_INPUT_MODALITIES,
-    note: "Local-first, OpenAI-compatible API for open models: the Atlara desktop app runs open models on your own computer, and api.atlara.ai serves them in the cloud. Create an API key at cloud.atlara.ai. DeepSeek-V4.1-Flash is the default; the preset seeds Atlara's curated chat models, all with tool calling. The preset sends every client through Chat Completions.",
+    modelDiscovery: {
+      path: "models",
+      query: { type: "chat" },
+      filter: {
+        // The query already narrows the list; the filter keeps the guarantee if it is ignored, and
+        // admits only rows that advertise tool calling, which Codex's agent loop needs.
+        allOf: [
+          { path: ["model_type"], equalsAny: ["chat"] },
+          { path: ["supported_parameters"], containsAny: ["tools"] },
+        ],
+      },
+    },
+    note: "Local-first, OpenAI-compatible API for open models: the Atlara desktop app runs open models on your own computer, and api.atlara.ai serves them in the cloud. Create an API key at cloud.atlara.ai. DeepSeek-V4.1-Flash is the default; live discovery lists Atlara's chat models that advertise tool calling. The preset sends every client through Chat Completions.",
   },
 ];

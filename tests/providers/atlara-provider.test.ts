@@ -15,17 +15,41 @@ import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { routeModel } from "../../src/router";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
-import { isModelVisionSidecarConsumer } from "../../src/vision/eligibility";
 import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 
 const originalFetch = globalThis.fetch;
 const baseUrl = "https://api.atlara.ai/v1";
-// Atlara's curated chat models on 2026-11-30 (https://api.atlara.ai/v1/model-catalogue).
-const MODELS = [
-  "DeepSeek-V4.1-Flash", "NVIDIA-Nemotron-3-Ultra-550B-A55B", "GLM-5.3", "deepseek/deepseek-v4-pro",
-  "moonshotai/kimi-k3.1-pro", "qwen3.5:122b", "gemma4:26b", "meta-llama/llama-4-maverick",
-] as const;
-const TEXT_ONLY = new Set(["NVIDIA-Nemotron-3-Ultra-550B-A55B", "GLM-5.3", "deepseek/deepseek-v4-pro"]);
+// Ids that appear in Atlara's live chat list; routing must keep slash and colon ids unchanged.
+const MODELS = ["DeepSeek-V4.1-Flash", "deepseek/deepseek-v4-pro", "qwen3.5:122b"] as const;
+
+// A /v1/models body in Atlara's shape: every row typed by `model_type`, chat rows with
+// OpenRouter-style metadata. Non-chat rows are included to prove the filter, in case the
+// `type=chat` query is ever ignored.
+const DISCOVERY_BODY = JSON.stringify({
+  object: "list",
+  data: [
+    {
+      id: "DeepSeek-V4.1-Flash", object: "model", owned_by: "atlara", type: "model", model_type: "chat",
+      capabilities: ["chat", "vision", "tool_use", "reasoning"], context_length: 1_000_000, context_window: 1_000_000,
+      architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens", "tools", "tool_choice", "reasoning_effort"],
+    },
+    {
+      id: "deepseek/deepseek-v4-pro", object: "model", owned_by: "atlara", type: "model", model_type: "chat",
+      capabilities: ["chat", "tool_use", "code"], context_length: 1_048_576, context_window: 1_048_576,
+      architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens", "tools", "tool_choice"],
+    },
+    {
+      id: "chat-without-tools", object: "model", owned_by: "atlara", type: "model", model_type: "chat",
+      capabilities: ["chat"], architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens", "temperature"],
+    },
+    { id: "openai/text-embedding-3-small", object: "model", type: "model", model_type: "embedding", capabilities: ["embedding"] },
+    { id: "openai/gpt-image-2", object: "model", type: "model", model_type: "image", capabilities: ["image_generation"], supported_parameters: ["tools"] },
+    { id: "whisper-1", object: "model", type: "model", model_type: "transcription", capabilities: ["transcription"] },
+  ],
+});
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -57,16 +81,22 @@ describe("atlara provider", () => {
     expect(KEY_LOGIN_PROVIDERS.atlara?.defaultModel).toBe("DeepSeek-V4.1-Flash");
   });
 
-  test("seeds the curated models with their windows, and marks the text-only ones", () => {
+  test("discovers models live from the typed chat list, keeping registry policy out of config", () => {
     const seeded = config().providers.atlara!;
-    expect(seeded).toMatchObject({ adapter: "openai-chat", baseUrl, defaultModel: "DeepSeek-V4.1-Flash" });
-    expect(seeded.liveModels).toBeFalsy();
-    expect(entry().models).toEqual([...MODELS]);
-    expect(seeded.modelContextWindows?.["DeepSeek-V4.1-Flash"]).toBe(1_000_000);
-    expect(seeded.modelContextWindows?.["NVIDIA-Nemotron-3-Ultra-550B-A55B"]).toBe(256_000);
-    for (const model of MODELS) {
-      expect(isModelVisionSidecarConsumer(seeded, model)).toBe(TEXT_ONLY.has(model));
-    }
+    expect(seeded).toMatchObject({ adapter: "openai-chat", baseUrl, defaultModel: "DeepSeek-V4.1-Flash", liveModels: true });
+    expect(entry().models).toBeUndefined();
+    expect(entry().modelDiscovery).toEqual({
+      path: "models",
+      query: { type: "chat" },
+      filter: {
+        allOf: [
+          { path: ["model_type"], equalsAny: ["chat"] },
+          { path: ["supported_parameters"], containsAny: ["tools"] },
+        ],
+      },
+    });
+    expect(seeded).not.toHaveProperty("modelDiscovery");
+    expect(KEY_LOGIN_PROVIDERS.atlara).not.toHaveProperty("modelDiscovery");
   });
 
   test.each(MODELS)("%s routes over Chat with its upstream id unchanged", model => {
@@ -84,28 +114,28 @@ describe("atlara provider", () => {
     expect(routeModel(custom, "atlara/custom-model").provider.baseUrl).toBe("https://relay.example.test/v1");
   });
 
-  test("lists the seeded models without asking the mixed /v1/models list", async () => {
-    // Discovery falls back to the seeds when a request fails, so record requests
-    // instead of relying on a throw: zero requests means discovery is disabled.
+  test("lists only tool-capable chat rows from GET /v1/models?type=chat", async () => {
     const atlaraRequests: string[] = [];
     globalThis.fetch = (async (input, init) => {
       if (String(input).startsWith("https://api.atlara.ai/")) {
         atlaraRequests.push(String(input));
-        throw new Error(`unexpected request ${String(input)}`);
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-key");
+        return new Response(DISCOVERY_BODY, { status: 200, headers: { "content-type": "application/json" } });
       }
       return originalFetch(input, init);
     }) as typeof fetch;
-    const models = (await gatherRoutedModels(config())).filter(row => row.provider === "atlara");
-    expect(atlaraRequests).toEqual([]);
-    expect(models.map(row => row.id).sort()).toEqual([...MODELS].sort());
+    const models = (await gatherRoutedModels(config({ allowPrivateNetwork: true })))
+      .filter(row => row.provider === "atlara");
+    expect(atlaraRequests).toEqual(["https://api.atlara.ai/v1/models?type=chat"]);
+    expect(models.map(row => row.id).sort()).toEqual(["DeepSeek-V4.1-Flash", "deepseek/deepseek-v4-pro"].sort());
   });
 
   test("validates a key against the key-gated model list and separates rejection from an outage", async () => {
     expect(buildModelsRequest(config().providers.atlara!, "test-key", "atlara").url)
-      .toBe("https://api.atlara.ai/v1/models");
+      .toBe("https://api.atlara.ai/v1/models?type=chat");
     for (const [status, expected] of [[200, true], [401, false], [503, "unknown"]] as const) {
       globalThis.fetch = (async (input, init) => {
-        expect(String(input)).toBe("https://api.atlara.ai/v1/models");
+        expect(String(input)).toBe("https://api.atlara.ai/v1/models?type=chat");
         expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-key");
         return new Response(status === 200 ? JSON.stringify({ object: "list", data: [] }) : null, { status });
       }) as typeof fetch;

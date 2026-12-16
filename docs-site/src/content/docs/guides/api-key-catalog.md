@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 116 built-in presets: 94 key-based, 18 OAuth, three local, and one default
+opencodex ships 117 built-in presets: 95 key-based, 18 OAuth, three local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -307,12 +307,11 @@ and `https://api.atlara.ai/v1` serves them in the cloud. Create an API key at
 [cloud.atlara.ai](https://cloud.atlara.ai), then select **Atlara** in `ocx init` or the dashboard's
 **Add provider** picker, or run `ocx provider add atlara --api-key '${ATLARA_API_KEY}'` (single
 quotes keep the shell from expanding it, so the config stores the reference, not the key). The preset sends every client through
-[Chat Completions](https://cloud.atlara.ai/docs) and seeds Atlara's curated chat models, all with tool
-calling: `DeepSeek-V4.1-Flash` (the default), `NVIDIA-Nemotron-3-Ultra-550B-A55B`, `GLM-5.3`,
-`deepseek/deepseek-v4-pro`, `moonshotai/kimi-k3.1-pro`, `qwen3.5:122b`, `gemma4:26b` and
-`meta-llama/llama-4-maverick`. Live discovery is off because `GET /v1/models` also lists embedding,
-image and audio models; it still validates the key (401 without a valid one). Context windows and
-image input come from the public [model catalogue](https://api.atlara.ai/v1/model-catalogue).
+[Chat Completions](https://cloud.atlara.ai/docs); `DeepSeek-V4.1-Flash` is the default. Live discovery
+reads `GET /v1/models?type=chat` with the key (401 without a valid one) and lists the rows whose
+`model_type` is `chat` and whose `supported_parameters` include `tools`; embedding, image and
+transcription rows are excluded. Context windows and image input come from each row's
+`context_length` and `architecture.input_modalities`.
 Atlara's [terms](https://atlara.ai/terms) and [privacy policy](https://atlara.ai/privacy) apply to
 requests sent to this service.
 
