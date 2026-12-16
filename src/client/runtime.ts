@@ -138,6 +138,15 @@ export function clientRuntimeRecord(
     ...(explicitClientStopOwner ? { clientStopOwner: explicitClientStopOwner } : {}), ...(owner ? { restartOwner: owner } : {}) };
 }
 
+/** Publish census metadata only while this exact generation still owns the runtime record. */
+function recordClientServingRuntime(record: RuntimePortState, servingGeneration: string): void {
+  if (!record.command) return;
+  recordServingRuntime({ command: record.command, version: packageVersion(), servedAt: new Date().toISOString() }, undefined, () => {
+    const current = readRuntimePort(process.pid);
+    return !!current && !!record.attestationSecret && current.attestationSecret === record.attestationSecret && current.servingGeneration === servingGeneration;
+  });
+}
+
 /** Evaluated once: the launch environment and parent of this process do not change. */
 let ownerMemo: { value: RestartOwner | null } | undefined;
 function classifiedOwner(): RestartOwner | null {
@@ -463,10 +472,7 @@ export async function startClientRuntime(
       const record = clientRuntimeRecord(process.pid, boundPort, attestationSecret);
       const publishedGeneration = servingGeneration;
       writeRuntimePort({ ...record, servingGeneration: publishedGeneration, clientLinkOwner });
-      if (record.command) recordServingRuntime({ command: record.command, version: packageVersion(), servedAt: new Date().toISOString() }, undefined, () => {
-        const current = readRuntimePort(process.pid);
-        return current?.attestationSecret === attestationSecret && current.servingGeneration === publishedGeneration;
-      });
+      recordClientServingRuntime(record, publishedGeneration);
     };
     const activate = (): void => {
       activeLinkForRecycle = linkMode ? {
