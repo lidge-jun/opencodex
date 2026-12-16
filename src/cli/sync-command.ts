@@ -98,7 +98,8 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
             console.error(`Route to ${row.client}: ${row.outcome} (warning${row.message ? `: ${terminalSafeText(row.message)}` : ""}).`);
           }
           if (optional.length > 0) {
-            console.error(`Partial sync: the Home catalog and Codex settings synced, but ${optional.length === 1 ? "1 optional client needs" : `${optional.length} optional clients need`} attention (${optional.map(row => row.client).join(", ")}); see ocx route to status.`);
+            // Freshness of the catalog and settings is reported above; this line only names the warnings.
+            console.error(`Partial sync: ${optional.length === 1 ? "1 optional client needs" : `${optional.length} optional clients need`} attention (${optional.map(row => row.client).join(", ")}); they do not fail this sync. See ocx route to status.`);
             // The Home reads this exact line from a pinned sync (src/link/sync-fanout-classify.ts).
             if (expectation) console.error(OPTIONAL_CLIENT_WARNINGS_MARKER);
           }

@@ -85,6 +85,10 @@ function sameRecord(current: AsideRecord | undefined, proved: AsideRecord): bool
  * The drop runs in the same settled transaction the Aside writer uses (writer.ts settledTransaction;
  * Aside has no sibling writer lock), and every condition is checked again synchronously inside it,
  * right before the record leaves records.json. The journal and snapshots stay.
+ *
+ * Cross-process exclusion comes from the caller: route intent runs Aside under withFileWrites, the
+ * client lifecycle lock (src/client/route-intent-apply.ts, route-intent-disconnect.ts). Every other
+ * OpenCodex Aside writer needs the account in the manifest, which the final check refuses to see change.
  */
 export async function retireOrphanAsideOwners(input: {
   root: string;
