@@ -3,7 +3,7 @@ import { clientFacingModelLabel, clientFacingModelText, type ClientFacingModelLa
 import { conversationStateAccountId, releaseRequestOwnedMainOnOutcome, isKeyedRequestOwnedMain } from "../../codex/request-owned-affinity";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
-import { isolateCodexPoolClientMetadata } from "../../codex/forward-transport-headers";
+import { applyCodexRoutingHint, isolateCodexPoolClientMetadata } from "../../codex/forward-transport-headers";
 import { captureAccountAutoPauseAttempt, wasAccountAutoPaused, wasPermanentAccountRefusal } from "../../oauth/account-auto-pause";
 import { spendLedgerStorageErrorResponse } from "./spend-storage-error";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
@@ -1040,6 +1040,13 @@ async function handleResponsesCompactInTurn(
       // An account-change scrub that removed the turn state from the send headers still applies.
       let wireHeaders = gatewayTransport ? new Headers(gatewayTransport.headers) : sendHeaders;
       if (gatewayTransport && !sendHeaders.has("x-codex-turn-state")) wireHeaders.delete("x-codex-turn-state");
+      if (isCanonicalOpenAiForwardProvider(sendProvider)) {
+        const name = "x-openai-account-routing-override";
+        wireHeaders.delete(name);
+        const callerAuth = req.headers.get("authorization");
+        const routing = req.headers.get(name);
+        if (sendAuthCtx.kind === "main" && callerAuth && wireHeaders.get("authorization") === callerAuth && routing) wireHeaders.set(name, routing);
+      }
       sendHeaders = wireHeaders;
       const buildCompactSendBody = () => {
         if (gatewayReplayParsed) bindRouteReasoningReplayScope({
@@ -1082,6 +1089,7 @@ async function handleResponsesCompactInTurn(
           ).body as typeof replayBody;
           validateFinalCustomToolCompatibility(replayBody, sendProvider.supportsResponsesCustomTools);
         }
+        if (isCanonicalOpenAiForwardProvider(sendProvider)) applyCodexRoutingHint(wireHeaders, { ...replayBody as Record<string, unknown>, model: route.modelId });
         return replayBody;
       };
       const doFetch = (upstreamRecovery?: UpstreamSendRecovery) => fetchWithHeaderTimeout(

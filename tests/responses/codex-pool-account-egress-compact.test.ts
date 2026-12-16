@@ -18,6 +18,7 @@ import { handleResponsesCompact } from "../../src/server/responses";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
 import type { OcxConfig } from "../../src/types";
+import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 
 const PROXY_WORK = "http://127.0.0.1:9/";
 const PROXY_OTHER = "http://127.0.0.1:11/";
@@ -63,20 +64,45 @@ const config = (): OcxConfig => ({ port: 0, defaultProvider: "openai", activeCod
 test("a compact moved from one pool account to another by a 429 leaves by each account's own route", async () => {
   const cfg = config();
   bindCodexAccountEgressConfig(cfg);
-  const sends: Array<{ account: string | null; proxy: unknown }> = [];
+  const sends: Array<{ account: string | null; proxy: unknown; hint: string | null; routing: string | null }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (!url.endsWith("/responses/compact")) return Response.json({ rate_limit: { primary_window: { used_percent: 10 } } });
     const headers = new Headers(init?.headers);
-    sends.push({ account: headers.get("chatgpt-account-id"), proxy: (init as { proxy?: unknown } | undefined)?.proxy });
+    sends.push({ account: headers.get("chatgpt-account-id"), proxy: (init as { proxy?: unknown } | undefined)?.proxy, hint: headers.get("x-codex-routing-hint"), routing: headers.get("x-openai-account-routing-override") });
     return headers.get("authorization") === "Bearer work-access"
       ? Response.json({ error: { message: "You have hit your usage limit." } }, { status: 429, headers: { "retry-after": "600" } })
       : Response.json({ id: "resp_done", object: "response.compaction", status: "completed", output: [] });
   }) as typeof fetch;
-  const req = new Request("http://localhost/v1/responses/compact", { method: "POST", headers: { "content-type": "application/json" },
+  const req = new Request("http://localhost/v1/responses/compact", { method: "POST", headers: { "content-type": "application/json", "x-openai-account-routing-override": "workspace" },
+    body: JSON.stringify({ model: "gpt-5.5", service_tier: "default", input: [], stream: false }) });
+  const response = await handleResponsesCompact(req, cfg, { model: "", provider: "" });
+  await response.text();
+  expect(response.status).toBe(200);
+  expect(sends).toEqual([{ account: "acc-work", proxy: PROXY_WORK, hint: "model=gpt-5.5", routing: null }, { account: "acc-other", proxy: PROXY_OTHER, hint: "model=gpt-5.5", routing: null }]);
+});
+
+test("compact with stored main in pool mode does not send the caller routing override", async () => {
+  const token = fakeChatGptJwt({ exp: 4_000_000_000, "https://api.openai.com/auth": { chatgpt_account_id: "stored-main" } });
+  writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: token, account_id: "stored-main" } }));
+  const cfg = config();
+  cfg.activeCodexAccountId = "__main__"; cfg.activeCodexAccountPinned = "__main__"; cfg.codexMainAccountHardLock = false;
+  cfg.codexAccounts = [{ id: "__main__", email: "", isMain: true }];
+  bindCodexAccountEgressConfig(cfg);
+  const sends: Headers[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.endsWith("/responses/compact")) return Response.json({ rate_limit: { primary_window: { used_percent: 10 } } });
+    sends.push(new Headers(init?.headers));
+    return Response.json({ id: "resp_done", object: "response.compaction", status: "completed", output: [] });
+  }) as typeof fetch;
+  const req = new Request("http://localhost/v1/responses/compact", { method: "POST",
+    headers: { "content-type": "application/json", "x-openai-account-routing-override": "workspace" },
     body: JSON.stringify({ model: "gpt-5.5", input: [], stream: false }) });
   const response = await handleResponsesCompact(req, cfg, { model: "", provider: "" });
   await response.text();
   expect(response.status).toBe(200);
-  expect(sends).toEqual([{ account: "acc-work", proxy: PROXY_WORK }, { account: "acc-other", proxy: PROXY_OTHER }]);
+  expect(sends).toHaveLength(1);
+  expect(sends[0]!.get("authorization")).toBe(`Bearer ${token}`);
+  expect(sends[0]!.has("x-openai-account-routing-override")).toBe(false);
 });

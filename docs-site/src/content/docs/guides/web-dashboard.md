@@ -381,6 +381,8 @@ catalog's order, with a search box, an **All** / **On** / **Off** filter, and th
 tabs read the same state and share one save queue, so a change made on one tab shows on the other at
 once.
 
+When a provider lists at least one model with known pricing, **Free only** shows models with complete, zero rates. OpenCodex checks `pricing`, `metadata.pricing` and `cost.text` together. Any positive rate, including a cache charge, excludes the model. Unknown or incomplete pricing also excludes it. Only OpenCode Go can qualify on `cost.text` alone.
+
 ### Managing models in a provider workspace
 
 A provider’s **Models** tab lists every model of that provider, including models that are off,

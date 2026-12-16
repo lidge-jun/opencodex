@@ -847,7 +847,20 @@ function messagesToAnthropicFormat(
     undefined,
     tool => toolNames.toWire(namespacedToolName(tool.namespace, tool.name)),
   );
-  const { systemPrompt = [], proxySystemPrompt = [] } = parsed.context;
+  const { systemPrompt: originalSystem = [], proxySystemPrompt: originalOwned = [] } = parsed.context;
+  // Translate only the name in the runtime-owned notice, using the same mapping as the tool catalog.
+  const systemPrompt = [...originalSystem];
+  const proxySystemPrompt = originalOwned.map(part => {
+    if (part.advisorToolName === undefined || systemPrompt[part.blockIndex] !== part.suffix) return part;
+    const wireName = toolNames.toWire(part.advisorToolName);
+    const suffix = wireName === part.advisorToolName
+      ? part.suffix
+      : part.suffix
+        .split("`" + part.advisorToolName + "`").join("`" + wireName + "`")
+        .split("`tools." + part.advisorToolName + "`").join("`tools." + wireName + "`");
+    systemPrompt[part.blockIndex] = suffix;
+    return { ...part, suffix };
+  });
   const promptParts = relocateCallerSystem && proxySystemPrompt.length > 0
     ? systemPrompt.flatMap((text, blockIndex) => {
       const owned = proxySystemPrompt.find(part => part.blockIndex === blockIndex);

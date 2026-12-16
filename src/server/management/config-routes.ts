@@ -19,6 +19,7 @@ import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
 import { getReplayRefusalRetryable, setReplayRefusalRetryable } from "../../lib/upstream-retry";
 import { adoptReserveCapabilityMigration, isCodexReserveEnabled, RESERVE_CAPABILITY_MIGRATION_VERSION } from "../../config/reserve-capability";
 import { readConfigDiagnostics, readConfigFileSnapshot } from "../../config/diagnostics";
+import { ultraFastAccountIdsSchema } from "../../config/schema/config-schema";
 import type { IntegrationClientId } from "../../integrations/registry";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -482,6 +483,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       // Absent means off, same convention: the GUI renders a plain switch without
       // needing to know that `undefined` and `false` mean the same thing here.
       ultraFastTier: config.ultraFastTier === true,
+      ultraFastAccountIds: config.ultraFastAccountIds ?? null,
+      ultraFastAccountIdsInvalid: (readConfigDiagnostics({ passive: true }).warnings ?? []).some(w => w.startsWith("ultraFastAccountIds")),
       // Absent means on by default: the GUI renders a switch enabled unless explicit false.
       fastRows: config.fastRows !== false,
       codexMainAccountHardLock: isMainAccountHardLockEnabled(config),
@@ -608,6 +611,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       oauthOpenBrowser?: unknown;
       showCodexCredits?: unknown;
       ultraFastTier?: unknown;
+      ultraFastAccountIds?: unknown;
       fastRows?: unknown;
       codexMainAccountHardLock?: unknown;
       codexMainAccountHardLockThresholds?: unknown;
@@ -631,6 +635,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       && body.oauthOpenBrowser === undefined
       && body.showCodexCredits === undefined
       && body.ultraFastTier === undefined
+      && body.ultraFastAccountIds === undefined
       && body.fastRows === undefined
       && body.codexMainAccountHardLock === undefined
       && body.codexMainAccountHardLockThresholds === undefined
@@ -643,7 +648,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       && body.compactionRecovery === undefined
       && body.reasoningRetention === undefined
       && body.memoryModels === undefined) {
-      return jsonResponse({ error: "provide codexAutoStart, replayRefusalRetryable, streamMode, appOwnedMemoryBudgetMb, codexAccountPickerEnabled, codexQuotaAutoRefresh, oauthOpenBrowser, showCodexCredits, ultraFastTier, fastRows, codexMainAccountHardLock, codexMainAccountHardLockThresholds, codexMainAccountHardLockFallback, codexDesktopAuthless, codexReserveEnabled, codexClientCompaction, compactionRouting, compactionAdditionalInstructions, compactionRecovery, reasoningRetention, memoryModels, codexMainAccountHardLockUnlock, or codexMainAccountHardLockResume" }, 400);
+      return jsonResponse({ error: "provide codexAutoStart, replayRefusalRetryable, streamMode, appOwnedMemoryBudgetMb, codexAccountPickerEnabled, codexQuotaAutoRefresh, oauthOpenBrowser, showCodexCredits, ultraFastTier, ultraFastAccountIds, fastRows, codexMainAccountHardLock, codexMainAccountHardLockThresholds, codexMainAccountHardLockFallback, codexDesktopAuthless, codexReserveEnabled, codexClientCompaction, compactionRouting, compactionAdditionalInstructions, compactionRecovery, reasoningRetention, memoryModels, codexMainAccountHardLockUnlock, or codexMainAccountHardLockResume" }, 400);
     }
     if (body.codexAutoStart !== undefined && typeof body.codexAutoStart !== "boolean") {
       return jsonResponse({ error: "codexAutoStart boolean is required" }, 400);
@@ -666,6 +671,13 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     }
     if (body.ultraFastTier !== undefined && typeof body.ultraFastTier !== "boolean") {
       return jsonResponse({ error: "ultraFastTier boolean is required" }, 400);
+    }
+    if (body.ultraFastAccountIds !== undefined && body.ultraFastAccountIds !== null) {
+      const parsed = ultraFastAccountIdsSchema.safeParse(body.ultraFastAccountIds);
+      if (!parsed.success || !parsed.data || parsed.data.some(id => id !== MAIN_CODEX_ACCOUNT_ID
+        && !(config.codexAccounts ?? []).some(account => account.id === id))) {
+        return jsonResponse({ error: "ultraFastAccountIds must be null or an array of configured account IDs" }, 400);
+      }
     }
     if (body.fastRows !== undefined && typeof body.fastRows !== "boolean") {
       return jsonResponse({ error: "fastRows boolean is required" }, 400);
@@ -808,6 +820,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         hasShowCodexCredits: Object.hasOwn(config, "showCodexCredits"),
         ultraFastTier: config.ultraFastTier,
         hasUltraFastTier: Object.hasOwn(config, "ultraFastTier"),
+        ultraFastAccountIds: config.ultraFastAccountIds,
+        hasUltraFastAccountIds: Object.hasOwn(config, "ultraFastAccountIds"),
         fastRows: config.fastRows,
         hasFastRows: Object.hasOwn(config, "fastRows"),
         codexMainAccountHardLockThresholds: config.codexMainAccountHardLockThresholds,
@@ -855,6 +869,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         // default, and a written `false` would survive as a decision nobody made.
         if (body.ultraFastTier === true) config.ultraFastTier = true;
         else if (body.ultraFastTier === false) deleteConfigTopLevelKey(config, "ultraFastTier");
+        if (body.ultraFastAccountIds === null) deleteConfigTopLevelKey(config, "ultraFastAccountIds");
+        else if (Array.isArray(body.ultraFastAccountIds)) config.ultraFastAccountIds = [...body.ultraFastAccountIds] as string[];
         if (body.fastRows === false) config.fastRows = false;
         else if (body.fastRows === true) deleteConfigTopLevelKey(config, "fastRows");
         // Inverted from the pair above because the default is on (#5694): off is the persisted
@@ -943,6 +959,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
           if (previousSettings.hasUltraFastTier) {
             config.ultraFastTier = previousSettings.ultraFastTier;
           } else deleteConfigTopLevelKey(config, "ultraFastTier");
+          if (previousSettings.hasUltraFastAccountIds) config.ultraFastAccountIds = previousSettings.ultraFastAccountIds;
+          else deleteConfigTopLevelKey(config, "ultraFastAccountIds");
           if (previousSettings.hasFastRows) {
             config.fastRows = previousSettings.fastRows;
           } else deleteConfigTopLevelKey(config, "fastRows");
@@ -1036,6 +1054,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       oauthOpenBrowser: config.oauthOpenBrowser !== false,
       showCodexCredits: config.showCodexCredits === true,
       catalogRefreshPending,
+      ultraFastAccountIds: config.ultraFastAccountIds ?? null,
       fastRows: config.fastRows !== false,
       codexDesktopAuthless: authlessIsEnabled,
       codexReserveEnabled: reserveIsEnabled,

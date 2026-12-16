@@ -551,6 +551,7 @@ the live preference when persistence fails; GET never saves. Coverage is in
 The main-account admission policy defaults to 98% for both short and long windows;
 `codexMainAccountHardLockThresholds` permits ordered integer thresholds from 80 through 100.
 Each window blocks independently. Its own passed known reset releases it and requests a fresh usage read; a missing reset keeps a measured block until fresh evidence. Use-remaining and authorized spendable credits bypass the lock. `src/codex/main-account-hard-lock-override.ts` keeps per-window unlocks in process memory; they end at the window reset, main identity change, changed reset, restart, or at most one window length when the reset is unknown.
+Only resets whose normalized milliseconds fit JavaScript Date's supported range become hard-lock deadlines. An out-of-range reset remains unknown without removing the blocking percentage. Refusal messages display malformed deadlines as unknown.
 
 A hard-lock refusal reaches every Responses client as HTTP 429 with `error.type`/`error.code`
 `usage_limit_reached` (#7046), on HTTP through `cooldownErrorResponse` and on the WebSocket
@@ -592,3 +593,5 @@ affinities and reconciles selection. `src/codex/account-pause.ts` changes the re
 on resume. The physical guard in `src/codex/auth-context.ts` also rejects newly paused
 queued sends. Confirmed permanent refusals preserve credentials instead of forcing token
 refresh; threshold-triggered retries retain fixed-selector, file and send-budget guards.
+
+Ultra Fast roster resolution uses a locally selected version raised to the Ultra Fast floor, independent of caller headers and exempt from caller-version miss limits. The per-account cache keeps both locally trusted version keys when evicting caller-selected versions. Cached Ultra Fast models are display evidence only; dispatch resolves the current credential again. When no eligible retry account remains, the original upstream response is retained.

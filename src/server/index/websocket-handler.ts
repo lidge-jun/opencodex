@@ -266,6 +266,15 @@ export function createWebsocketHandler(
           }
         }
         if (frame.type === "response.processed") return; // ack — no-op
+        if (frame.type === "response.cancel") {
+          if (ws.data.cancel) {
+            ws.data.turnId = (ws.data.turnId ?? 0) + 1;
+            ws.data.cancel();
+            ws.data.cancel = undefined;
+            ws.data.nativeControl = undefined;
+          }
+          return;
+        }
         if (frame.type !== "response.create") return;
         markActivity("ws response.create");
 
