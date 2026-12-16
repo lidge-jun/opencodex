@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { readMainAuth } from "../../src/codex/auth-collision";
 import { checkAccountIdCollisionWithNativeMain as checkAccountIdCollision, CodexCollisionReadBusyError } from "../../src/codex/auth-api/login-collision";
 import { saveConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
@@ -217,8 +218,32 @@ test("malformed native auth gives a retryable collision-read refusal", async () 
 });
 
 test("valid API-key-only native login has no ChatGPT collision identity", async () => {
-  writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({ auth_mode: "api_key", OPENAI_API_KEY: "fake-api-key" }));
-  expect(await checkAccountIdCollision("candidate")).toEqual({ collision: false });
+  for (const payload of [
+    { auth_mode: "api_key", OPENAI_API_KEY: "fake-api-key" },
+    { auth_mode: "apikey", OPENAI_API_KEY: "fake-api-key", tokens: null },
+    { auth_mode: "apikey", OPENAI_API_KEY: "fake-api-key" },
+    { OPENAI_API_KEY: "fake-api-key", tokens: null },
+  ]) {
+    writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify(payload));
+    expect(readMainAuth(join(TEST_CODEX_HOME, "auth.json"))).toEqual({ status: "api-key-only" });
+    expect(await checkAccountIdCollision("candidate")).toEqual({ collision: false });
+  }
+});
+
+test("malformed or non-apikey native auth envelopes still fail closed", async () => {
+  for (const payload of [
+    { auth_mode: "apikey", OPENAI_API_KEY: "   ", tokens: null },
+    { auth_mode: "apikey", OPENAI_API_KEY: null, tokens: null },
+    { auth_mode: "apikey", OPENAI_API_KEY: "fake-api-key", tokens: {} },
+    { auth_mode: "chatgpt", OPENAI_API_KEY: "fake-api-key", tokens: null },
+    { auth_mode: "APIKEY", OPENAI_API_KEY: "fake-api-key", tokens: null },
+    { auth_mode: " apikey", OPENAI_API_KEY: "fake-api-key", tokens: null },
+    { auth_mode: 123, OPENAI_API_KEY: "fake-api-key", tokens: null },
+  ]) {
+    writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify(payload));
+    expect(readMainAuth(join(TEST_CODEX_HOME, "auth.json"))).toEqual({ status: "invalid" });
+    await expect(checkAccountIdCollision("candidate")).rejects.toBeInstanceOf(CodexCollisionReadBusyError);
+  }
 });
 
 test("conflicting native account claims are retryable rather than collision evidence", async () => {
