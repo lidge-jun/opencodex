@@ -42,9 +42,11 @@ Shared parsing and streaming follow the [request-copy](transports/byte-accountin
 `src/claude/outbound.ts` starts Anthropic semantic framing lazily. When `response.created` or
 `response.in_progress` reports numeric input usage before the first content event, `message_start`
 uses that confirmed value through the normal Anthropic cache-token transform. Without an early
-measurement it emits the required zero snapshot without estimating or delaying content. The terminal
-`message_delta.usage` remains cumulative and is always derived from the terminal response usage;
-this wire projection does not change the usage ledger.
+measurement it uses the supplied prompt estimate, or zero if none is available. For OpenAI Responses,
+`src/lib/claude-request-projection.ts` keeps visible thinking text but excludes opaque signatures and
+redacted reasoning from the estimate, not from replay. The terminal `message_delta.usage` carries
+cumulative provider usage. A mid-stream error can leave the client with only the initial estimate;
+that estimate does not become reported usage in the ledger.
 
 ## CLI readiness diagnostics
 

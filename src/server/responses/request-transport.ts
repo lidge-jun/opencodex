@@ -111,7 +111,7 @@ import { bindRouteReasoningReplayScope } from "./core-replay";
 import { affinityLaneFromRequest, assignNativeLogConversationId, normalizeLogConversationId, sessionIdHeaderFromRequest } from "../request-log-conversation";
 import { redactSecretString } from "../../lib/redact";
 import { captureAccountAutoPauseAttempt } from "../../oauth/account-auto-pause";
-import { selectProactiveApiKeyTransport, transientRetryPolicyFor } from "../../providers/key-failover";
+import { reselectQueuedMistralKey, selectProactiveApiKeyTransport, transientRetryPolicyFor } from "../../providers/key-failover";
 import { distributedKeyPhysicalFetch, hasConflictingApiKeyHeaders } from "../../providers/api-key-response-ownership";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { providerConsumesCallerAuthorization } from "../../providers/caller-authorization";
@@ -982,6 +982,7 @@ export async function prepareResponsesTransport(
     }
     return resolved;
   };
+  const triedKeyPoolKeys = new Set<string>();
   /** Rebuild a stale queued selection while retaining the caller's dispatch lease and renewing Auto metadata. */
   const refreshDispatchAdapter = async (requestParsed: OcxParsedRequest): Promise<ProviderAdapter> => {
     requireAnthropicAdmission();
@@ -1010,8 +1011,11 @@ export async function prepareResponsesTransport(
       }
     } else {
       if (!providerAffinityGenerationIsCurrent(config, route.providerName, route.provider)) throw new Error("Provider affinity selection is no longer available");
-      let current = resolveCurrentProviderApiKeyTransport(config, route.providerName, route.provider);
-      if (!current && (route.provider._apiKeyAttempt?.distributed || (route.provider.requestPacing?.enabled
+      const local = route.provider._apiKeyAttempt?.requestLocal;
+      let current = local
+        ? reselectQueuedMistralKey(config, route.providerName, route.provider, triedKeyPoolKeys, requestParsed.options.promptCacheKey)
+        : resolveCurrentProviderApiKeyTransport(config, route.providerName, route.provider);
+      if (!local && !current && (route.provider._apiKeyAttempt?.distributed || (route.provider.requestPacing?.enabled
         && (route.provider.requestPacing.keys || route.provider.requestPacing.keySelection === "round-robin")))) {
         const fresh = resolveCurrentProviderApiKeyTransport(config, route.providerName, { ...route.provider, _apiKeyAttempt: undefined });
         if (fresh) current = selectProactiveApiKeyTransport(config, route.providerName, fresh) ?? fresh;
@@ -1770,6 +1774,7 @@ export async function prepareResponsesTransport(
 
   return {
     genericFailoverLimit, anthropicFailoverLimit,
+    get triedKeyPoolKeys() { return triedKeyPoolKeys; },
     isOAuth401ReplayProvider,
     get sentOAuthSnapshot(): OAuthAccessSnapshot | undefined {
       return sentOAuthSnapshot;

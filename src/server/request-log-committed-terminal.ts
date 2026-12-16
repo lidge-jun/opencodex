@@ -9,6 +9,8 @@ import type { UpstreamErrorPayload } from "./request-log-terminal-status";
 export interface CommittedComboLogFields {
   /** Serving combo target (as selected), its writer generation and output ceiling. */
   comboTarget?: { provider: string; model: string };
+  /** Resolved provider of a failed child, retained when its response wins on exhaustion. */
+  comboFailureProvider?: string;
   comboWriterGeneration?: number;
   comboTargetOutputCeiling?: number | null;
   comboQuotaOnlyFallback?: boolean;
