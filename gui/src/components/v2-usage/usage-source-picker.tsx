@@ -13,15 +13,17 @@ import { denyUsageSession, usageSessionSnapshot, USAGE_SESSION_CHANGED, USAGE_SO
 import { matchesFacetWindow, matchesSource, noStore, sourceQuery, SOURCE_CLIENTS, type SourceClient, type SourceDevice, type SourceFilter } from "./usage-source";
 
 type OpenVikingClient = (typeof OPENVIKING_USAGE_CLIENTS)[number];
-const optionalAppCounts: ReadonlySet<SourceClient> = new Set(["hermes", ...OPENVIKING_USAGE_CLIENTS]);
-type Facets = { sourceFilter: unknown; window: { since: number; until: number; timeZone: string }; apps: Record<Exclude<SourceClient, "hermes" | OpenVikingClient>, number> & Partial<Record<"hermes" | OpenVikingClient, number>>;
+/** App counts an older proxy may omit; each shows "—" there instead of failing the whole facet read. */
+type OptionalAppCount = "hermes" | "t3code" | "goat" | OpenVikingClient;
+const optionalAppCounts: ReadonlySet<SourceClient> = new Set<OptionalAppCount>(["hermes", "t3code", "goat", ...OPENVIKING_USAGE_CLIENTS]);
+type Facets = { sourceFilter: unknown; window: { since: number; until: number; timeZone: string }; apps: Record<Exclude<SourceClient, OptionalAppCount>, number> & Partial<Record<OptionalAppCount, number>>;
   devices: { device: SourceDevice; requests: number }[]; legacyUnclassifiedRequests: number; usageIncomplete: boolean; unavailableConfiguredKeys?: number };
 /**
  * `linked` is false for a key without a Remote Link, labelled by its configured name; `configured`
  * marks the keys the facets route can select. Older servers send neither and list only links.
  */
 type Inventory = { apiKeyId: string; alias: string | null; linked?: boolean; configured?: boolean }[];
-const clientNames: Record<SourceClient, string> = { all: "", codex: "Codex", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", hermes: "Hermes Agent", aside: "Aside", antigravity: "Antigravity", agy: "Antigravity CLI (agy)", "openviking-vlm": "openviking-vlm", "openviking-planner": "openviking-planner", vikingbot: "VikingBot", other: "", unknown: "" };
+const clientNames: Record<SourceClient, string> = { all: "", codex: "Codex", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", hermes: "Hermes Agent", aside: "Aside", antigravity: "Antigravity", agy: "Antigravity CLI (agy)", t3code: "T3 Code", goat: "GOAT", "openviking-vlm": "openviking-vlm", "openviking-planner": "openviking-planner", vikingbot: "VikingBot", other: "", unknown: "" };
 const sameDevice = (a: SourceDevice, b: SourceDevice) => a.kind === b.kind && (a.kind !== "key" || (b.kind === "key" && a.id === b.id));
 const validCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 /**
@@ -33,7 +35,7 @@ function servedLocally(): boolean {
   return isDesktopShell() || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 }
 const defaultDevices: SourceDevice[] = [{ kind: "all" }, { kind: "no-key" }, { kind: "unconfigured" }];
-const clientMarks: Partial<Record<SourceClient, string>> = { codex: "openai.svg", claude_code: "claude-color.svg", claude_desktop: "claude-color.svg", grok: "grok.svg", opencode: "opencode.svg", hermes: "hermes-agent.svg", aside: "aside.svg", antigravity: "antigravity-color.svg", agy: "antigravity-color.svg" };
+const clientMarks: Partial<Record<SourceClient, string>> = { codex: "openai.svg", claude_code: "claude-color.svg", claude_desktop: "claude-color.svg", grok: "grok.svg", opencode: "opencode.svg", hermes: "hermes-agent.svg", aside: "aside.svg", antigravity: "antigravity-color.svg", agy: "antigravity-color.svg", t3code: "t3code.svg", goat: "goat.svg" };
 function appMark(client: SourceClient) {
   const mark = clientMarks[client];
   return mark ? <img className={clientIconClass(mark)} src={`/provider-icons/${mark}`} alt="" /> : <IconGlobe width={16} height={16} aria-hidden="true" />;
