@@ -110,6 +110,8 @@ route. A caller's own bearer retains the process route. A local routing refusal 
 probe lease without recording an upstream connection failure.
 Hosted search passes a configured deadline over 200 seconds to the transport as an idle budget.
 The search signal still enforces the total deadline and caller cancellation.
+A [search 429](../data-planes/search.md) only puts the account on cooldown when the response
+names an account, organization or project usage limit.
 Vision, audio and sidecar credential selection share materialization.
 Dictation in `src/server/audio-dictation.ts` has a 600,000 ms recording budget and
 opts into a separate 60,000 ms finalization window after a validated `session.close`.

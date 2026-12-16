@@ -223,6 +223,16 @@ buffered JSON returns HTTP 502 with the same code. The refusal runs before the r
 enter continuation state, and it stands down only for `authMode: "forward"` providers or a
 request with no declared catalog.
 
+When the Responses bridge rejects an undeclared tool call on a direct request, both
+`error.type` and `error.code` are `invalid_request_error` in streamed and buffered
+replies. Clients can stop retrying the same request. In a combo, the bridge keeps
+the upstream error so the router can try a backup before any output reaches the client.
+
+On translated routes other than `authMode: "forward"`, the proxy checks tool calls
+before the bridge runs if the catalog is explicitly empty (`tools: []`) or the request
+replays history through `previous_response_id`. Calls rejected at this step keep
+`upstream_error` as the type and `undeclared_tool_call` as the code.
+
 The Chat Completions and Messages endpoints honor deferred tool catalogs: those clients may
 declare a partial catalog and discover the rest at runtime through their own tool registry,
 which — not the translated catalog snapshot — owns the full declaration boundary. A call
@@ -611,6 +621,12 @@ detail objects are a compatibility guarantee for strict Responses clients; zero 
 reported," not necessarily "the provider performed no such work."
 
 A failed continuation follows the [replay refusal policy](#replay-refusals).
+
+On direct Responses requests translated to Anthropic, a leading `::browser-complete` marker
+after Codex Browser Use is delivered as commentary. An answer following the marker is delivered
+separately. If the provider ends the turn with just the marker, the terminal guard can ask for
+the answer once. This extra request counts toward the send and spend limits. If the provider
+again ends without an answer or a tool call, the client receives `terminal_continuation_failed`.
 
 When the terminal continuation guard re-asks within a turn, a successful completion that reports
 usage shows the final leg's usage for that re-ask. In Chat Completions, this includes

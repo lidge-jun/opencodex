@@ -496,16 +496,13 @@ describe("declared tool enforcement at the bridge", () => {
       expect(json.status, label).toBe(refused ? "failed" : "completed");
       if (refused) {
         const expectedError = {
-          type: "upstream_error",
+          type: "invalid_request_error",
+          code: "invalid_request_error",
           message: expect.stringContaining("undeclared client tool"),
         };
         expect(json.error, label).toMatchObject(expectedError);
         const failed = frames.find(frame => frame.event === "response.failed");
-        expect(failed?.data, label).toMatchObject({ response: { error: {
-          type: "server_error",
-          code: "upstream_server_error",
-          message: expectedError.message,
-        } } });
+        expect(failed?.data, label).toMatchObject({ response: { error: expectedError, last_error: expectedError } });
       } else expect(json.error, label).toBeUndefined();
       expect((json.output as unknown[]).length, label).toBe(refused ? 0 : 1);
     }
