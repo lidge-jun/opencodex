@@ -15,6 +15,8 @@ import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth, clearAccountQuota } from "../../src/codex/auth-api";
 import { setCodexAccountPaused } from "../../src/codex/account-pause";
 import {
+  CODEX_QUOTA_PROBE_INTERVAL_MS,
+  canAcquireCodexQuotaProbeLease,
   clearCodexUpstreamHealth,
   clearThreadAccountMap,
   getCodexUpstreamHealth,
@@ -466,6 +468,39 @@ test.each([
       expect(response.status).toBe(429);
     }
     expect(captured.map(request => request.headers.get("chatgpt-account-id"))).toEqual(accounts);
+  } finally {
+    await upstream.stop(true);
+    forgetRuntimeActiveCodexAccount();
+  }
+});
+
+test("a search rate limit leaves a cooled pool account eligible for its next quota probe", async () => {
+  const captured: CapturedRequest[] = [];
+  const upstream = fakeSearchUpstream(captured, 429, { error: { type: "rate_limit_exceeded" } });
+  const config = exactSearchConfig();
+  config.codexMainAccountHardLock = false;
+  config.codexAccounts = config.codexAccounts?.filter(account => account.id === "pool-a");
+  config.activeCodexAccountId = "pool-a";
+  config.providers.openai.codexAccountMode = "pool";
+  saveConfig(config);
+  saveExactSearchCredentials();
+
+  try {
+    recordCodexUpstreamOutcome(config, "pool-a", 429, {
+      now: Date.now() - CODEX_QUOTA_PROBE_INTERVAL_MS - 1_000,
+      resetAt: Date.now() + 3_600_000,
+    });
+
+    const response = await handleSearch(
+      alphaSearchRequest({ id: "search-session", model: "gpt-test" }),
+      config,
+      { model: "", provider: "" },
+    );
+
+    expect(response.status).toBe(429);
+    expect(captured.map(request => request.headers.get("chatgpt-account-id"))).toEqual(["acct-pool-a"]);
+    expect(canAcquireCodexQuotaProbeLease("pool-a")).toBe(false);
+    expect(canAcquireCodexQuotaProbeLease("pool-a", Date.now() + CODEX_QUOTA_PROBE_INTERVAL_MS)).toBe(true);
   } finally {
     await upstream.stop(true);
     forgetRuntimeActiveCodexAccount();
