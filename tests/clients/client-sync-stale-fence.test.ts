@@ -97,3 +97,18 @@ test("a malformed creation identity string on a live runtime keeps the fence", a
   expect(staleStoppingRuntimeVerdict({ ...record, startTime: "linux:00000000-0000-0000-0000-000000000000:41" },
     { ...deps, validIdentity: () => true })).toBe("stale");
 });
+
+test("two well-formed, different creation identities prove PID reuse through the real validator", async () => {
+  const { staleStoppingRuntimeVerdict } = await import("../../src/client/sync-runtime");
+  const { readClientStopProcessStart, validCreationIdentity } = await import("../../src/client/stop-teardown-owner");
+  const observed = readClientStopProcessStart(process.pid);
+  expect(observed).toBeDefined();
+  // Step the trailing field down (up only at its floor) so the identity stays within every platform's bounds.
+  const recorded = observed!.replace(/\d+$/, field => String(BigInt(field) > 1n ? BigInt(field) - 1n : BigInt(field) + 1n));
+  expect(validCreationIdentity(recorded)).toBe(true);
+  const scope = { host: "same" };
+  const record = { pid: 12345, port: 10100, clientStopping: true as const, ownerScope: scope, startTime: recorded };
+  const deps = { ownScope: scope, platform: "darwin" as const, kill: () => {}, teardownEvidence: () => [], readStart: () => observed };
+  expect(staleStoppingRuntimeVerdict(record, deps)).toBe("stale");
+  expect(staleStoppingRuntimeVerdict({ ...record, startTime: observed! }, deps)).toBe("preserve");
+});
