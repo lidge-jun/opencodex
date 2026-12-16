@@ -18,6 +18,7 @@ import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { handleResponsesCompact } from "../../src/server/responses";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
+import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS, removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import type { OcxConfig } from "../../src/types";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 
@@ -48,12 +49,14 @@ beforeEach(() => {
   }]))));
 });
 afterEach(async () => {
-  globalThis.fetch = realFetch; release(); clear();
-  for (const key of PROXY_ENV) { const value = savedEnv.get(key); if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-  await drainAndRemoveFixtureRoots({ roots: [{ path: home }], restoreEnvironment: () => {
+  release(); clear();
+  // Pre-route quota priming can outlive the response. Keep its mock transport until it settles.
+  await drainAndRemoveFixtureRoots({ roots: [{ path: home, remove: removeTreeAfterBackgroundWork }], restoreEnvironment: () => {
+    globalThis.fetch = realFetch;
+    for (const key of PROXY_ENV) { const value = savedEnv.get(key); if (value === undefined) delete process.env[key]; else process.env[key] = value; }
     homeKeys.forEach((name, i) => { if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i]; });
   } });
-});
+}, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
 const config = (): OcxConfig => ({ port: 0, defaultProvider: "openai", activeCodexAccountId: "work", autoSwitchThreshold: 0,
   accountPoolStrategy: "round-robin", codexAccounts: [
     { id: "work", label: "work", egress: { proxy: PROXY_WORK } },

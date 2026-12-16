@@ -1,12 +1,17 @@
 import type { AdapterRequest, ProviderAdapter } from "../../adapters/base";
 import { buildResponsesTransport } from "../../adapters/openai-responses/transport";
 import { CodexDaybreakSelectionError, DAYBREAK_BLUE_ALIAS, daybreakBluePrograms } from "../../codex/daybreak-model-choice";
-import { createCodexAuthDispatchGuard, type CodexAuthContext } from "../../codex/auth-context";
+import { createCodexAuthDispatchGuard, type CodexAuthContext, type ResolveCodexAuthContextOptions } from "../../codex/auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
 import { daybreakGrantStillCurrent, resolveCredentialDaybreakModel } from "../../codex/model-entitlements";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-destination";
 import { slugsEquivalent } from "../../providers/slug-codec";
-import type { OcxParsedRequest, OcxProviderConfig } from "../../types";
+import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
+import type { RouteResult } from "../../router";
+import { threadRequestsDaybreak } from "../../codex/thread-daybreak";
+import { beginDaybreakRequest } from "../../usage/daybreak-program";
+import { hasForwardableCodexBearer } from "../auth-cors";
+import { isThreadSpawnRequest } from "../effort-policy";
 import type { RequestLogContext } from "../request-log";
 import type { PhysicalHeaderGuard } from "./fetch-helpers";
 
@@ -32,6 +37,36 @@ export function requestsNativeDaybreak(provider: OcxProviderConfig, body: unknow
   if (!isCanonicalOpenAiForwardProvider(provider) || !body || typeof body !== "object" || !("access_programs" in body)) return false;
   const programs = body.access_programs;
   return !!programs && typeof programs === "object" && "cyber" in programs && programs.cyber === "daybreak_blue";
+}
+
+export function blueAccountSelection(model: string | undefined, native: boolean, log: RequestLogContext):
+  NonNullable<ResolveCodexAuthContextOptions["daybreakSelection"]> {
+  return { model, native, onNoGrant: () => { log.daybreakProgramReason = "no_eligible_account"; } };
+}
+
+/** Native goal continuations may omit the per-turn selector. Never infer a credential or a route. */
+export function prepareDaybreakSelection(
+  req: Request, route: RouteResult, config: OcxConfig, log: RequestLogContext, body: unknown, localSelector: unknown,
+): { aliasBlue: boolean; nativeBlue: boolean; restored?: Record<string, unknown> } {
+  if (!isCanonicalOpenAiForwardProvider(route.provider)) return { aliasBlue: false, nativeBlue: false };
+  const aliasBlue = isCodexDaybreakAlias(route.modelId);
+  if (!aliasBlue && typeof localSelector === "string" && route.providerName === "openai" && route.routeKind === "native"
+    && !route.credentialDomainRewrite && !route.combo && !route.codexAccountNamespace && !route.codexAccountId
+    && body && typeof body === "object" && "model" in body && body.model === route.modelId) {
+    const programs = "access_programs" in body ? body.access_programs : undefined;
+    const omitted = programs === undefined || (programs !== null && typeof programs === "object"
+      && !Array.isArray(programs) && !("cyber" in programs));
+    if (omitted && hasForwardableCodexBearer(req.headers, config)
+      && (!isThreadSpawnRequest(req.headers) || req.headers.has("x-codex-parent-thread-id"))
+      && threadRequestsDaybreak(req.headers, route.modelId, localSelector)) {
+      // The same raw body can feed a compact handoff or another route. Only project onto this send.
+      const restored = daybreakBluePrograms(programs);
+      beginDaybreakRequest(log, { access_programs: restored }, false);
+      return { aliasBlue: false, nativeBlue: true, restored };
+    }
+  }
+  beginDaybreakRequest(log, body, aliasBlue);
+  return { aliasBlue, nativeBlue: !aliasBlue && requestsNativeDaybreak(route.provider, body) };
 }
 
 export async function compactDaybreakGuard(

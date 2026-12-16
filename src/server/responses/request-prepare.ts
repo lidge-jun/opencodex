@@ -1,6 +1,5 @@
-import { beginDaybreakRequest } from "../../usage/daybreak-program";
 import { CodexDaybreakGrantError } from "../../codex/daybreak-model-choice";
-import { isCodexDaybreakAlias, prepareCodexDaybreakWire, requestsNativeDaybreak } from "./codex-daybreak-wire";
+import { blueAccountSelection, prepareCodexDaybreakWire, prepareDaybreakSelection } from "./codex-daybreak-wire";
 import { reconcileMainCodexAccountRuntimeState } from "../../codex/account-lifecycle";
 import { acpResumeOwner, httpAcpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
@@ -1787,10 +1786,13 @@ export async function prepareResponsesRequest(
     admissionState.pendingHostAdmissionLease = admission.lease;
   }
 
-  const canonicalLogin = isCanonicalOpenAiForwardProvider(route.provider);
-  const aliasBlue = canonicalLogin && isCodexDaybreakAlias(route.modelId);
-  const nativeBlue = !aliasBlue && requestsNativeDaybreak(route.provider, parsed._rawBody);
-  if (canonicalLogin) beginDaybreakRequest(logCtx, parsed._rawBody, aliasBlue);
+  const { aliasBlue, nativeBlue, restored } = prepareDaybreakSelection(req, route, config, logCtx, parsed._rawBody,
+    inboundWire === "responses" && options.admission?.kind === "loopback" && !credentialDomainWasRewritten
+    && !options.compactionRoutingOverride && !options.mainHardLockFallbackOverride ? originalSelector : undefined);
+  if (restored) {
+    parsed._rawBody = { ...parsed._rawBody as object, access_programs: restored };
+    rebindCacheDiagnosticBody(parsed._rawBody, logCtx.cacheDiagnosticDraft);
+  }
   let substituteMainCredential = false;
   let callerAuthHeaders: Headers;
   {
@@ -1806,11 +1808,8 @@ export async function prepareResponsesRequest(
       credentialDomainWasRewritten,
       conversationCarriesUploadedFiles(parsed._rawBody),
       parsed.options.serviceTier,
-      nativeBlue || aliasBlue ? {
-        model: nativeBlue ? route.modelId : route.provider.codexDaybreakModel,
-        native: nativeBlue,
-        onNoGrant: () => { logCtx.daybreakProgramReason = "no_eligible_account"; },
-      } : undefined,
+      nativeBlue || aliasBlue
+        ? blueAccountSelection(nativeBlue ? route.modelId : route.provider.codexDaybreakModel, nativeBlue, logCtx) : undefined,
     );
     if (!finalAuth.ok) return finalAuth.response;
     admissionState.authCtx = finalAuth.authCtx;

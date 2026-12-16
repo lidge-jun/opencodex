@@ -174,9 +174,9 @@ import {
 } from "../../codex/loopback-target";
 import { slugsEquivalent } from "../../providers/slug-codec";
 import { applyCompactFastTier } from "./compact-fast-tier";
-import { compactDaybreakGuard, requestsNativeDaybreak } from "./codex-daybreak-wire";
+import { blueAccountSelection, compactDaybreakGuard, prepareDaybreakSelection } from "./codex-daybreak-wire";
 import { CodexDaybreakGrantError, CodexDaybreakSelectionError } from "../../codex/daybreak-model-choice";
-import { beginDaybreakRequest, beginDaybreakObservation } from "../../usage/daybreak-program";
+import { beginDaybreakObservation } from "../../usage/daybreak-program";
 import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
 import {
@@ -238,7 +238,6 @@ import { rebindPoolCreditPolicy } from "../../codex/pool-credit-policy";
 import { clientCancelledResponse } from "./core-errors";
 
 import {
-  isCodexDaybreakAlias,
   decodeRequestErrorResponse,
   handleResponses,
   preAuthUpstreamHostCircuitKey,
@@ -646,9 +645,8 @@ async function handleResponsesCompactInTurn(
     return formatErrorResponse(404, "invalid_request_error", err instanceof Error ? err.message : String(err));
   }
   const selectedModelId = route.modelId;
-  const nativeBlue = !isCodexDaybreakAlias(selectedModelId) && requestsNativeDaybreak(route.provider, raw);
-  if (isCanonicalOpenAiForwardProvider(route.provider)) beginDaybreakRequest(logCtx, raw, isCodexDaybreakAlias(selectedModelId));
-  const daybreakCompact = isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(selectedModelId);
+  const { nativeBlue, aliasBlue: daybreakCompact, restored } = prepareDaybreakSelection(req, route, config, logCtx, raw,
+    admission?.kind === "loopback" && !options.compactionRoutingOverride ? compactRequestedModel : undefined);
   logCtx.requestedModel = compactRequestedModel;
   logCtx.model = selectedModelId;
   logCtx.routeDecision = route.routeDecision;
@@ -780,7 +778,7 @@ async function handleResponsesCompactInTurn(
           admission,
           accountId: route.codexAccountId,
           modelId: selectedModelId,
-          ...(nativeBlue ? { daybreakSelection: { model: selectedModelId, native: true, onNoGrant: () => { logCtx.daybreakProgramReason = "no_eligible_account"; } } } : {}),
+          ...(nativeBlue ? { daybreakSelection: blueAccountSelection(selectedModelId, true, logCtx) } : {}),
           substituteMainCredentialForDirect: substituteMainCredential,
           requestScopedMainCredential,
           beginCodexAccountSelection: codexAccountSelectionForTurn(turnAdmissionLease),
@@ -859,6 +857,7 @@ async function handleResponsesCompactInTurn(
       return formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message);
     }
     const { reasoning: _reasoning, ...compactBodyRaw } = raw as typeof raw & { reasoning?: unknown };
+    if (restored) Object.assign(compactBodyRaw, { access_programs: restored });
     const requireCompactPlaintextReasoning = !isOpenAiOperatedResponsesDestination(compactProvider)
       && requiresPlaintextReasoningReplay(compactProvider);
     // The regular /v1/responses path applies sanitizeReasoningInputContent via the adapter's

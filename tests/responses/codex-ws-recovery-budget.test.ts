@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { handleResponses } from '../../src/server/responses';
+import { handleResponses, handleResponsesCompact } from '../../src/server/responses';
+import { Database } from 'bun:sqlite';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { threadRequestsDaybreak } from '../../src/codex/thread-daybreak';
+import { prepareDaybreakSelection } from '../../src/server/responses/codex-daybreak-wire';
+import type { RouteResult } from '../../src/router';
+import { baseCompactionBody, compactionRequest } from '../helpers/compaction-routing-fixtures';
 import { capRequestExecutionBudgetSends, capturePhysicalSendRecovery, createPhysicalSendReporter, createRequestExecutionBudget, type SingleUseDispatchPermit } from '../../src/lib/request-execution-budget';
 import { fetchWithResetRetry, fetchWithTransientRetry, REPLAY_REFUSAL_MESSAGE } from '../../src/lib/upstream-retry';
 import { acquireOwnedSpendHome } from '../helpers/owned-spend-home';
@@ -231,6 +239,168 @@ test('native Blue refuses a standard-only Direct credential before creating a so
   expect(Socket.all).toHaveLength(0);
   expect(log.daybreakProgramReason).toBe('no_eligible_account');
 });
+
+const localThread = "00000000-0000-7000-8000-000000000001";
+const otherThread = "00000000-0000-7000-8000-000000000002";
+async function withThreadPreferences(runTest: (db: Database) => Promise<void>) {
+  const home = mkdtempSync(join(tmpdir(), "codex-blue-"));
+  const previous = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  // Exercise the same SQLite root override as a desktop with a separate state directory.
+  mkdirSync(join(home, "state"));
+  writeFileSync(join(home, "config.toml"), "sqlite_home = " + JSON.stringify(join(home, "state")));
+  const db = new Database(join(home, "state", "state_5.sqlite"));
+  try {
+    db.exec("PRAGMA journal_mode=WAL; CREATE TABLE threads(id TEXT PRIMARY KEY, archived INTEGER, daybreak_enabled INTEGER, model_provider TEXT, model TEXT)");
+    const insert = db.query("INSERT INTO threads VALUES (?,0,1,'openai',?)");
+    insert.run(localThread, "gpt-6-sol");
+    insert.run(otherThread, "gpt-5.6-sol");
+    await runTest(db);
+  } finally {
+    db.close();
+    if (previous === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previous;
+    rmSync(home, { recursive: true });
+  }
+}
+
+test("saved Blue reads only the current thread, model and live opt-in", () => withThreadPreferences(async db => {
+  const own = new Headers({ "thread-id": localThread });
+  const other = new Headers({ "thread-id": otherThread, "x-codex-parent-thread-id": localThread });
+  const enabled = () => threadRequestsDaybreak(own, "gpt-6-sol");
+  expect(enabled()).toBeTrue();
+  expect(threadRequestsDaybreak(other, "gpt-5.6-sol")).toBeTrue();
+  expect(threadRequestsDaybreak(other, "gpt-6-sol")).toBeFalse();
+  expect(threadRequestsDaybreak(own, "gpt-6-sol", "gpt-6-sol--fast")).toBeFalse();
+  db.query("UPDATE threads SET model=? WHERE id=?").run("gpt-6-sol--fast", localThread);
+  expect(threadRequestsDaybreak(own, "gpt-6-sol", "gpt-6-sol--fast")).toBeTrue();
+  expect(threadRequestsDaybreak(own, "gpt-6-sol", "unrelated")).toBeFalse();
+  db.query("UPDATE threads SET model=? WHERE id=?").run("gpt-6-sol", localThread);
+  expect(threadRequestsDaybreak(new Headers({ session_id: localThread, "x-codex-parent-thread-id": localThread }), "gpt-6-sol")).toBeFalse();
+  db.exec("UPDATE threads SET daybreak_enabled = 0");
+  expect(enabled()).toBeFalse();
+  expect(threadRequestsDaybreak(other, "gpt-5.6-sol")).toBeFalse();
+  db.exec("UPDATE threads SET daybreak_enabled = 1, archived = 1");
+  expect(enabled()).toBeFalse();
+  db.exec("UPDATE threads SET archived = 0, model_provider = 'custom'");
+  expect(enabled()).toBeFalse();
+  db.exec("UPDATE threads SET model_provider = 'openai'");
+  expect(enabled()).toBeTrue();
+  db.exec("ALTER TABLE threads RENAME TO old; CREATE TABLE threads AS SELECT * FROM old");
+  expect(enabled()).toBeFalse();
+  db.exec("DROP TABLE threads; CREATE TABLE threads(id TEXT PRIMARY KEY)");
+  expect(enabled()).toBeFalse();
+}));
+
+test("saved Blue respects the client selector and login boundary", () => withThreadPreferences(async () => {
+  const headers = { "thread-id": localThread, authorization: "Bearer fixture", "chatgpt-account-id": "fixture-account" };
+  const route = { modelId: "gpt-6-sol", providerName: "openai", routeKind: "native", provider: config.providers.openai! } as RouteResult;
+  const select = (body: object, local = true, dest = route, h: HeadersInit = headers) => {
+    const req = new Request("http://localhost/v1/responses", { headers: h });
+    return prepareDaybreakSelection(req, dest, config, { model: route.modelId, provider: "openai" }, body, local ? route.modelId : undefined);
+  };
+  for (const cyber of ["standard", "daybreak_red", "other", null, ""]) {
+    const body = { model: route.modelId, access_programs: { cyber } };
+    expect(select(body).nativeBlue).toBeFalse();
+    expect(body.access_programs.cyber).toBe(cyber);
+  }
+  const plain = { model: route.modelId };
+  expect(select(plain, false).nativeBlue).toBeFalse();
+  expect(select(plain, true, route, { "thread-id": localThread }).nativeBlue).toBeFalse();
+  expect(select(plain, true, { ...route, providerName: "foreign" }).nativeBlue).toBeFalse();
+  expect(select(plain, true, { ...route, credentialDomainRewrite: true }).nativeBlue).toBeFalse();
+  expect(select(plain, true, { ...route, routeKind: "policy" }).nativeBlue).toBeFalse();
+  expect(select(plain, true, route, { ...headers, "x-openai-subagent": "collab_spawn" }).nativeBlue).toBeFalse();
+  expect(select(plain, true, { ...route, provider: { ...route.provider, authMode: "key" } }).nativeBlue).toBeFalse();
+  expect(plain).not.toHaveProperty("access_programs");
+  const body = { ...plain, access_programs: { future: "unchanged" } };
+  expect(select(body)).toMatchObject({ nativeBlue: true, restored: { future: "unchanged", cyber: "daybreak_blue" } });
+  expect(body.access_programs).toEqual({ future: "unchanged" });
+}));
+
+test.each([true, false])("saved Blue reaches native goal sends only with an eligible credential (%s)", eligible =>
+  withThreadPreferences(async () => {
+    const model = "gpt-6-sol";
+    const calls: unknown[] = [];
+    globalThis.fetch = (async (url, init) => {
+      if (String(url).includes("/models")) return blueRoster(model, eligible);
+      calls.push(JSON.parse(String(init?.body)).access_programs);
+      return Response.json({ object: "response", id: "fixture-goal", model, status: "completed", output: [answer],
+        access_programs: { cyber: "daybreak_blue" } });
+    }) as typeof fetch;
+    const log: RequestLogContext = { model, provider: "openai" };
+    const req = new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fixture",
+        "chatgpt-account-id": "fixture-account", "thread-id": localThread },
+      body: JSON.stringify({ model, input: [message("Continue")], stream: false, store: false }),
+    });
+    const res = await handleResponses(req, config, log, { admission: { kind: "loopback", source: "loopback" } });
+    await res.text();
+    expect(res.ok).toBe(eligible);
+    expect(calls).toEqual(eligible ? [{ cyber: "daybreak_blue" }] : []);
+    if (eligible) expect(log.daybreakProgramOutcome).toBe("confirmed_blue");
+    else expect(log.daybreakProgramReason).toBe("no_eligible_account");
+  }));
+
+test("saved Blue stays on an eligible caller across a pooled native WebSocket turn", () =>
+  withThreadPreferences(async () => {
+    const model = "gpt-6-sol";
+    bindCodexAccountEgressConfig(poolConfig);
+    try {
+      saveCodexAccountCredential(account, { accessToken: "pool-access", refreshToken: "pool-refresh",
+        expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+      globalThis.fetch = (async (url, init) => {
+        if (!String(url).includes("/models")) throw new Error("unexpected HTTP dispatch");
+        return blueRoster(model, new Headers(init?.headers).get("authorization") === "Bearer fixture");
+      }) as typeof fetch;
+      class BlueSocket extends Socket {
+        override send(text: string) {
+          this.frames.push(JSON.parse(text));
+          queueMicrotask(() => this.emit({ type: "response.completed", response: {
+            id: "fixture-saved-blue", model, status: "completed", output: [answer], access_programs: { cyber: "daybreak_blue" },
+          } }));
+        }
+      }
+      globalThis.WebSocket = BlueSocket as unknown as typeof WebSocket;
+      const log: RequestLogContext = { model, provider: "openai" };
+      const req = new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fixture",
+          "chatgpt-account-id": "fixture-account", "thread-id": localThread },
+        body: JSON.stringify({ model, input: [message("Continue")], stream: true, store: false }),
+      });
+      const res = await handleResponses(req, poolConfig, log, {
+        codexWsRuntimeIdentity: "1.4.4", admission: { kind: "loopback", source: "loopback" },
+      });
+      expect(await res.text()).toContain("response.completed");
+      expect(Socket.all.flatMap(socket => socket.frames)).toEqual([
+        expect.objectContaining({ model, access_programs: { cyber: "daybreak_blue" } }),
+      ]);
+      expect(log.daybreakProgramOutcome).toBe("confirmed_blue");
+      expect(log.accountLogLabel).not.toBe(identityId);
+    } finally { unbindCodexAccountEgressConfig(poolConfig); }
+  }));
+
+test("saved Blue reaches the native compact endpoint for another enabled model", () =>
+  withThreadPreferences(async () => {
+    const model = "gpt-5.6-sol";
+    const calls: Request[] = [];
+    globalThis.fetch = (async (url, init) => {
+      if (String(url).includes("/models")) return blueRoster(model);
+      calls.push(new Request(url, init));
+      return Response.json({ object: "response.compaction", output: [{ type: "compaction", encrypted_content: "fixture" }],
+        access_programs: { cyber: "daybreak_blue" } });
+    }) as typeof fetch;
+    const log: RequestLogContext = { model, provider: "openai" };
+    const req = compactionRequest(baseCompactionBody({ model }), undefined, {
+      authorization: "Bearer fixture", "chatgpt-account-id": "fixture-account", "thread-id": otherThread,
+    });
+    const res = await handleResponsesCompact(req, config, log, undefined, { kind: "loopback", source: "loopback" });
+    await res.text();
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(await calls[0]!.json()).toMatchObject({ model, access_programs: { cyber: "daybreak_blue" } });
+    expect(log.daybreakProgramOutcome).toBe("confirmed_blue");
+  }));
 
 async function warmCombo() {
   saveCodexAccountCredential(account, { accessToken: 'fixture-pool-access', refreshToken: 'fixture-pool-refresh',
