@@ -30,6 +30,7 @@ exact replay, mixed block order, explicit summary opt-in, adapter reuse, OAuth b
 visible `phase: "commentary"` message for a documented Anthropic progress update. Its `ocxr1`
 envelope stores the exact signed text and signature plus `upd`, the following message's ID.
 `src/bridge/sse.ts` and `src/bridge/response-json.ts` preserve this pair even when summaries are hidden.
+A later undeclared call [fails the turn](../transports/responses-wire-shapes.md) without replaying the progress update.
 Compaction ignores signed progress events: only ordinary summary text enters the checkpoint,
 and neither bridge emits the commentary pair during compaction.
 `src/responses/parser.ts` removes only the adjacent commentary copy with matching ID (or no ID),
