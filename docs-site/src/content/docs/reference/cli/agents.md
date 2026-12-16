@@ -812,16 +812,23 @@ In `ocx access key list --json` and `ocx access key get --json`, each key has a
 `id`, `metric`, `limit`, `period`, `provider` and `model`, and adds `used`
 in its own unit, `unpricedRequests` (requests with usage but no known price,
 counted as $0), `periodStart` and `resetsAt` (ISO instants, `null` for a
-`total` budget), `exhausted`, and `unavailable: true` when budget storage
-cannot be read. `ocx access key set --json` prints the updated key with the
-same status, lifecycle and budget fields.
+`total` budget), `exhausted`, `unavailable` (`importing` while earlier
+usage is still being counted, `storage` when budget storage cannot be read)
+and `ambiguous` (earlier usage logged under a name that may be a Codex
+account namespace or a provider of that name, not counted in `used`).
+`ocx access key set --json` prints the updated key with the same status,
+lifecycle and budget fields.
 
 When a budget is exhausted, requests to the destinations it covers are refused
 until it resets: HTTP 403 with `type: model_not_allowed_for_key`,
 `code: key_budget_exceeded` and `resets_at` (in epoch seconds, when the
 destination reopens: the latest reset among the exhausted budgets covering it,
 absent when one of them is a `total` budget). A combo skips the closed target
-and tries its next one. When every target of a combo is closed, the combo
+and tries its next one. While a budget's usage is `unavailable`, the
+destinations it covers are refused the same way with
+`code: key_budget_usage_unavailable` and no `resets_at`: the refusal is
+temporary, so retry instead of raising the limit. When every target of a
+combo is closed, the combo
 answers with the refusal of the target that reopens first among those a budget
 closed, with that target's `resets_at`. A target closed by a `total` budget
 decides only when no other target reopens. A combo with no target closed by a

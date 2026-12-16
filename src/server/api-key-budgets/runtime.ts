@@ -8,7 +8,9 @@
  * See structure/api-key-policies.md.
  */
 import { join } from "node:path";
+import { readConfigDiagnostics } from "../../config/diagnostics";
 import { getConfigDir } from "../../config/paths";
+import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { resolveOpenAiVirtualModel, type OpenAiVirtualModelResolution } from "../../providers/openai-virtual-models";
 import type { OcxApiKeyBudget, OcxApiKeyEntry, OcxConfig } from "../../types";
 import { scanUsageLedgerCooperatively } from "../../usage/ledger-scanner";
@@ -32,8 +34,19 @@ export interface ApiKeyBudgetStatus extends OcxApiKeyBudget {
   periodStart: string | null;
   resetsAt: string | null;
   exhausted: boolean;
-  /** Storage could not be read. The budget is enforced as exhausted until it can. */
-  unavailable?: true;
+  /**
+   * Consumption cannot be counted yet, so `used` is no measurement: `importing` until the history
+   * import commits, `storage` while storage cannot be read or a write is still held. Until then the
+   * budget closes what it covers with a temporary refusal, which never says it is exhausted.
+   */
+  unavailable?: "importing" | "storage";
+  /**
+   * Imported history this budget may or may not cover, in its own unit: rows logged as
+   * `openai-<name>` before rows recorded their routed provider, while the config names a Codex
+   * account namespace `<name>`. Each may be that namespace of `openai` or a provider of that name.
+   * It is left out of `used` and of enforcement unless both readings fall in the budget.
+   */
+  ambiguous?: number;
 }
 
 const STATUS_CACHE_TTL_MS = 60_000;
@@ -164,6 +177,7 @@ async function importHistory(store: ApiKeyBudgetStore): Promise<void> {
   let pending: KeyUsageIncrement[] = [];
   let skippedBeforeOffset = false;
   const skip = importSkip(store.getMeta("import_skip"));
+  const namespaces = configuredAccountNamespaces();
   const flush = () => {
     store.add(pending, "import_days");
     pending = [];
@@ -171,7 +185,7 @@ async function importHistory(store: ApiKeyBudgetStore): Promise<void> {
   const scan = await scanUsageLedgerCooperatively({
     onEntry: (entry, rowStartBytes) => {
       if (rowStartBytes >= offset || skip.has(entry.requestId)) return;
-      pending.push(...usageIncrements(entry));
+      pending.push(...usageIncrements(entry, namespaces));
       if (pending.length >= IMPORT_BATCH_SIZE) flush();
     },
     onSkippedRow: rowStartBytes => {
@@ -193,14 +207,28 @@ async function importHistory(store: ApiKeyBudgetStore): Promise<void> {
 }
 
 /**
+ * The Codex account namespaces the config names now. A history row logged as `openai-<one of
+ * these>` without the provider it was routed to may be that namespace or a provider of that name.
+ */
+function configuredAccountNamespaces(): ReadonlySet<string> {
+  try {
+    return new Set(Object.keys(readConfigDiagnostics({ passive: true }).config.codexAccountNamespaces ?? {}));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
  * The bucket increments one finalized usage row contributes. A combo row is split per attempt so
  * each model's budget sees its own tokens and cost; the request itself counts on the attempt that
  * answered, and only when it succeeded.
  * An OpenAI virtual model (a Pro selector) is sent as its wire model, and its attempts record that
  * wire model. Budgets name the selector the client chose, so an attempt that sent the row's own
  * selector counts under the selector, and only there.
+ * `ambiguousNamespaces` are the account namespaces a row without `routedProvider` may have been
+ * logged under (`accountedIdentity`); live rows record it, so only the history import passes them.
  */
-export function usageIncrements(entry: PersistedUsageEntry): KeyUsageIncrement[] {
+export function usageIncrements(entry: PersistedUsageEntry, ambiguousNamespaces: ReadonlySet<string> = new Set()): KeyUsageIncrement[] {
   if (entry.admissionKind !== "configured" || !entry.apiKeyId) return [];
   const timestamp = entry.timestamp;
   if (typeof timestamp !== "number" || !Number.isFinite(timestamp) || Number.isNaN(new Date(timestamp).getTime())) return [];
@@ -231,16 +259,54 @@ export function usageIncrements(entry: PersistedUsageEntry): KeyUsageIncrement[]
       hasUsage: entry.usage !== undefined,
       requests: succeeded,
     }];
-  return parts.map(part => ({
-    keyId,
-    day,
-    provider: budgetProviderKey(part.provider),
-    model: budgetModelKey(part.model),
-    requests: part.requests,
-    tokens: Number.isFinite(part.tokens) ? Math.max(0, Math.round(part.tokens)) : 0,
-    costMicroUsd: part.costUsd !== undefined && Number.isFinite(part.costUsd) ? Math.max(0, Math.round(part.costUsd * 1e6)) : 0,
-    unpricedRequests: part.costUsd === undefined && part.hasUsage ? 1 : 0,
-  }));
+  return parts.map(part => {
+    const identity = accountedIdentity(entry, part.provider, part.model, ambiguousNamespaces);
+    return {
+      keyId,
+      day,
+      provider: budgetProviderKey(identity.provider),
+      model: budgetModelKey(identity.model),
+      ...(identity.ambiguous ? { ambiguous: true as const } : {}),
+      requests: part.requests,
+      tokens: Number.isFinite(part.tokens) ? Math.max(0, Math.round(part.tokens)) : 0,
+      costMicroUsd: part.costUsd !== undefined && Number.isFinite(part.costUsd) ? Math.max(0, Math.round(part.costUsd * 1e6)) : 0,
+      unpricedRequests: part.costUsd === undefined && part.hasUsage ? 1 : 0,
+    };
+  });
+}
+
+/**
+ * The provider and model one part of a row counts under. A Codex account namespace is logged as
+ * `openai-<namespace>`, and a configured key's row records the provider it was routed to beside it
+ * (`routedProvider`), so that label counts under the routed provider, its model without the
+ * namespace's `<namespace>/` selector. A row without `routedProvider` predates it: a label naming a
+ * namespace in `ambiguousNamespaces` may be that namespace or a provider of that name, so it is kept
+ * as logged and marked ambiguous instead of guessed.
+ */
+function accountedIdentity(
+  entry: PersistedUsageEntry,
+  provider: string,
+  model: string,
+  ambiguousNamespaces: ReadonlySet<string>,
+): { provider: string; model: string; ambiguous?: true } {
+  if (entry.routedProvider === undefined) {
+    const namespace = accountNamespaceOf(provider, OPENAI_CODEX_PROVIDER_ID);
+    return namespace !== undefined && ambiguousNamespaces.has(namespace) ? { provider, model, ambiguous: true } : { provider, model };
+  }
+  const namespace = provider === entry.provider ? accountNamespaceOf(provider, entry.routedProvider) : undefined;
+  return namespace === undefined ? { provider, model } : { provider: entry.routedProvider, model: withoutNamespace(model, namespace) };
+}
+
+/** The namespace a `<routed provider>-<namespace>` label names, or undefined for any other label. */
+function accountNamespaceOf(label: string, routedProvider: string): string | undefined {
+  return label.length > routedProvider.length + 1 && label.startsWith(routedProvider + "-")
+    ? label.slice(routedProvider.length + 1)
+    : undefined;
+}
+
+/** A model a namespace route logged as `<namespace>/<model>`, without that selector. */
+function withoutNamespace(model: string, namespace: string): string {
+  return model.toLowerCase().startsWith(namespace.toLowerCase() + "/") ? model.slice(namespace.length + 1) : model;
 }
 
 /** The virtual model a row selected, when its model is one. A combo row names the combo instead. */
@@ -295,7 +361,7 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
 function holdUnwritten(requestId: string | undefined, increments: readonly KeyUsageIncrement[]): void {
   if (requestId !== undefined && increments.length > 0) heldRequestIds.add(requestId);
   for (const increment of increments) {
-    const bucket = [increment.keyId, increment.day, increment.provider, increment.model].join("\u0000");
+    const bucket = [increment.keyId, increment.day, increment.provider, increment.model, increment.ambiguous ? "1" : "0"].join("\u0000");
     const held = unwritten.get(bucket);
     unwritten.set(bucket, held ? {
       ...held,
@@ -365,29 +431,58 @@ function budgetCountsBucket(budget: OcxApiKeyBudget, aliases: readonly KeyUsageA
 }
 
 /**
+ * How a budget counts one bucket: in `used`, as `ambiguous`, or not at all. An ambiguous bucket
+ * is read both as logged and as the account namespace of `openai` its label may name, and counts
+ * in `used` only when both readings fall in the budget.
+ */
+function bucketShare(
+  budget: OcxApiKeyBudget,
+  aliases: readonly KeyUsageAlias[],
+  bucket: { provider: string; model: string; ambiguous?: boolean },
+): "used" | "ambiguous" | undefined {
+  const asLogged = budgetCountsBucket(budget, aliases, bucket.provider, bucket.model);
+  const namespace = bucket.ambiguous ? accountNamespaceOf(bucket.provider, OPENAI_CODEX_PROVIDER_ID) : undefined;
+  if (namespace === undefined) return asLogged ? "used" : undefined;
+  const asNamespace = budgetCountsBucket(budget, aliases, OPENAI_CODEX_PROVIDER_ID, withoutNamespace(bucket.model, namespace));
+  if (asLogged && asNamespace) return "used";
+  return asLogged || asNamespace ? "ambiguous" : undefined;
+}
+
+/** A budget's measure of some consumption, in its own unit. Dollars are summed in micro-dollars, as the store keeps them. */
+function budgetAmount(metric: OcxApiKeyBudget["metric"], totals: readonly KeyUsageTotals[]): number {
+  const sum = (field: keyof KeyUsageTotals) => totals.reduce((total, bucket) => total + bucket[field], 0);
+  return metric === "usd" ? sum("costMicroUsd") / 1e6 : sum(metric === "tokens" ? "tokens" : "requests");
+}
+
+/**
  * Fold increments just written into a key's cached statuses, so a busy key's next admission does
  * not read the store again. Matches what a fresh read would now return.
  */
 function addToCachedStatuses(keyId: string, increments: readonly KeyUsageIncrement[]): void {
   const cached = statusCache.get(keyId);
   if (!cached) return;
-  // Statuses cached while the store was unreadable hold no consumption to add to.
-  if (cached.statuses.some(status => status.unavailable)) {
+  // Statuses cached while consumption could not be counted hold none to add to.
+  if (cached.statuses.some(status => status.unavailable !== undefined)) {
     statusCache.delete(keyId);
     return;
   }
   cached.statuses = cached.statuses.map(status => {
     const sinceDay = status.periodStart === null ? "" : utcDayKey(Date.parse(status.periodStart));
+    // Dollars are summed in micro-dollars, as the store does, so the cached value equals a fresh read.
+    const add = (total: number, increment: KeyUsageIncrement) => status.metric === "usd"
+      ? (Math.round(total * 1e6) + increment.costMicroUsd) / 1e6
+      : total + (status.metric === "tokens" ? increment.tokens : increment.requests);
     let { used, unpricedRequests } = status;
+    let ambiguous = status.ambiguous ?? 0;
     for (const increment of increments) {
       if (increment.day < sinceDay) continue;
-      if (!budgetCountsBucket(status, cached.aliases, increment.provider, increment.model)) continue;
-      // Dollars are summed in micro-dollars, as the store does, so the cached value equals a fresh read.
-      used = status.metric === "usd" ? (Math.round(used * 1e6) + increment.costMicroUsd) / 1e6
-        : used + (status.metric === "tokens" ? increment.tokens : increment.requests);
+      const share = bucketShare(status, cached.aliases, increment);
+      if (share === "ambiguous") ambiguous = add(ambiguous, increment);
+      if (share !== "used") continue;
+      used = add(used, increment);
       unpricedRequests += increment.unpricedRequests;
     }
-    return { ...status, used, unpricedRequests, exhausted: used >= status.limit };
+    return { ...status, used, unpricedRequests, exhausted: used >= status.limit, ...(ambiguous > 0 ? { ambiguous } : {}) };
   });
 }
 
@@ -410,17 +505,16 @@ export function apiKeyBudgetStatuses(
   const cached = statusCache.get(entry.id);
   if (cached && cached.signature === signature && now < cached.validUntil) return cached.statuses;
   const store = currentStore(true);
-  // Consumption or aliases still held after a failed write are missing from the store, so this
-  // key's budgets cannot be read until they are written.
-  const unrecorded = !writeUnwritten(store) && hasUnwritten(entry.id);
-  let unavailable = store === null || unrecorded;
+  let unavailable = unavailableReason(store, entry.id);
   let aliases: readonly KeyUsageAlias[] | undefined;
   const bucketsBySinceDay = new Map<string | null, readonly KeyUsageBucket[]>();
   const statuses = budgets.map((budget): ApiKeyBudgetStatus => {
     const bounds = budgetPeriodBounds(budget.period, now);
-    const base = { ...budget, periodStart: isoOrNull(bounds.start), resetsAt: isoOrNull(bounds.resetsAt) };
+    const uncounted = {
+      ...budget, used: 0, unpricedRequests: 0, periodStart: isoOrNull(bounds.start), resetsAt: isoOrNull(bounds.resetsAt), exhausted: false,
+    };
+    if (unavailable || !store) return { ...uncounted, unavailable: unavailable ?? "storage" };
     try {
-      if (!store || unrecorded) throw new Error("api-key budget storage unavailable");
       const keyAliases = aliases ??= store.aliases(entry.id);
       const sinceDay = bounds.start === null ? null : utcDayKey(bounds.start);
       let buckets = bucketsBySinceDay.get(sinceDay);
@@ -428,14 +522,19 @@ export function apiKeyBudgetStatuses(
         buckets = store.buckets(entry.id, sinceDay);
         bucketsBySinceDay.set(sinceDay, buckets);
       }
-      const counted = buckets.filter(bucket => budgetCountsBucket(budget, keyAliases, bucket.provider, bucket.model));
-      const sum = (field: keyof KeyUsageTotals) => counted.reduce((total, bucket) => total + bucket[field], 0);
-      const used = budget.metric === "usd" ? sum("costMicroUsd") / 1e6
-        : sum(budget.metric === "tokens" ? "tokens" : "requests");
-      return { ...base, used, unpricedRequests: sum("unpricedRequests"), exhausted: used >= budget.limit };
+      const counted = buckets.filter(bucket => bucketShare(budget, keyAliases, bucket) === "used");
+      const used = budgetAmount(budget.metric, counted);
+      const ambiguous = budgetAmount(budget.metric, buckets.filter(bucket => bucketShare(budget, keyAliases, bucket) === "ambiguous"));
+      return {
+        ...uncounted,
+        used,
+        unpricedRequests: counted.reduce((total, bucket) => total + bucket.unpricedRequests, 0),
+        exhausted: used >= budget.limit,
+        ...(ambiguous > 0 ? { ambiguous } : {}),
+      };
     } catch {
-      unavailable = true;
-      return { ...base, used: 0, unpricedRequests: 0, exhausted: true, unavailable: true };
+      unavailable = "storage";
+      return { ...uncounted, unavailable };
     }
   });
   const nextReset = Math.min(...statuses.map(status => status.resetsAt === null ? Infinity : Date.parse(status.resetsAt)));
@@ -444,19 +543,38 @@ export function apiKeyBudgetStatuses(
   return statuses;
 }
 
-/** Destinations this key's exhausted budgets close, or undefined when nothing is closed. */
+/**
+ * Why a key's budgets cannot be counted now, if they cannot. Consumption or aliases still held after
+ * a failed write are missing from the store, and a pending history import has not added the key's
+ * earlier consumption yet.
+ */
+function unavailableReason(store: ApiKeyBudgetStore | null, keyId: string): ApiKeyBudgetStatus["unavailable"] {
+  if (!writeUnwritten(store) && hasUnwritten(keyId)) return "storage";
+  if (!store) return "storage";
+  try {
+    return store.getMeta("import_state") === "pending" ? "importing" : undefined;
+  } catch {
+    return "storage";
+  }
+}
+
+/**
+ * Destinations this key's budgets close, or undefined when nothing is closed: each exhausted budget,
+ * and each budget whose consumption cannot be counted yet, marked so the refusal says it is temporary.
+ */
 export function apiKeyBudgetExclusions(
   entry: Pick<OcxApiKeyEntry, "id" | "budgets">,
   now = Date.now(),
 ): readonly BudgetExclusion[] | undefined {
   if (!entry.budgets?.length) return undefined;
-  const exhausted = apiKeyBudgetStatuses(entry, now).filter(status => status.exhausted);
-  if (exhausted.length === 0) return undefined;
-  return exhausted.map(status => ({
+  const closing = apiKeyBudgetStatuses(entry, now).filter(status => status.exhausted || status.unavailable !== undefined);
+  if (closing.length === 0) return undefined;
+  return closing.map(status => ({
     budgetId: status.id,
     ...(status.provider !== undefined ? { provider: budgetProviderKey(status.provider) } : {}),
     ...(status.model !== undefined ? { model: budgetModelKey(status.model) } : {}),
     resetsAt: status.resetsAt === null ? null : Date.parse(status.resetsAt),
+    ...(status.unavailable !== undefined ? { unavailable: true as const } : {}),
   }));
 }
 

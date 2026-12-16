@@ -1740,6 +1740,7 @@ export async function prepareResponsesRequest(
   // the normal post-resolution provider label is assigned.
   if (route.codexAccountNamespace) {
     logCtx.provider = `${route.providerName}-${route.codexAccountNamespace}`;
+    logCtx.routedProvider = route.providerName;
   }
 
   if (options.abortSignal?.aborted) return clientCancelledResponse();
@@ -1853,6 +1854,7 @@ export async function prepareResponsesRequest(
   logCtx.provider = route.codexAccountNamespace
     ? `${route.providerName}-${route.codexAccountNamespace}`
     : formatCodexProviderForLog(route.providerName, codexLogAccountId(admissionState.authCtx), config);
+  logCtx.routedProvider = route.codexAccountNamespace ? route.providerName : undefined;
   logCtx.accountLogLabel = codexAuthContextLogLabel(admissionState.authCtx, config);
   // A move is the expensive event: it discards the prefix warmed on the previous account. Record
   // it as an event with its cause, so the operator reads it off one line instead of inferring it

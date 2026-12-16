@@ -491,10 +491,13 @@ carry `status` (`active`, `disabled`, `expired`), `disabled:true` and
 `expiresAt` when set, and `budgets` when present. Each budget keeps its
 `{id,metric,limit,period,provider?,model?}` and adds `used` (in its metric's
 unit), `unpricedRequests` (usage with no known price, counted as $0),
-`periodStart`/`resetsAt` (ISO, `null` for `total`), `exhausted`, and
-`unavailable:true` when budget storage is unreadable; an unavailable budget
-reads as exhausted. The list envelope's dataset-level `budgetHistory` is
-`complete`, `importing` or `incomplete`; while importing, `used` may still rise.
+`periodStart`/`resetsAt` (ISO, `null` for `total`), `exhausted`,
+`unavailable` (`importing` or `storage`: usage cannot be counted yet, `used`
+is no measurement, and covered requests get the temporary
+`key_budget_usage_unavailable` refusal), and `ambiguous` (earlier usage logged
+as `openai-<name>` for a configured namespace `<name>`, outside `used`). The list
+envelope's dataset-level `budgetHistory` is `complete`, `importing` or
+`incomplete`; while importing, every budget reads `unavailable:"importing"`.
 
 ## Filtered log snapshots
 

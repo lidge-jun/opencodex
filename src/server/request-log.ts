@@ -37,7 +37,7 @@ import type { RequestSpendSettlement } from "./responses/request-spend";
 import type { AdapterTierMetadata } from "../providers/fastwire";
 import { UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../lib/upstream-retry";
 import { redactSecretString, sanitizeLogMetadataString } from "../lib/redact";
-import { persistUsageRow } from "./request-log-usage-row";
+import { persistUsageRow, routedProviderField, type RoutedProviderLogField } from "./request-log-usage-row";
 export { registerCommittedTerminalCooldownHandler } from "./request-log-committed-terminal";
 import { reportCommittedTerminalCooldown, type CommittedComboLogFields } from "./request-log-committed-terminal";
 import type { UpstreamCondition } from "../lib/upstream-condition";
@@ -128,7 +128,7 @@ export function cacheDiagnosticsObserving(): boolean {
   return cacheDiagnosticHooks()?.enabled() === true;
 }
 
-export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyLogContext, CommittedComboLogFields {
+export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyLogContext, CommittedComboLogFields, RoutedProviderLogField {
   model: string;
   provider: string;
   client?: UsageClient;
@@ -339,7 +339,7 @@ export function rebindCacheDiagnosticBody(
   cacheDiagnosticHooks()?.rebind(body, draft);
 }
 
-export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField {
+export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField, RoutedProviderLogField {
   requestId: string;
   client?: UsageClient;
   clientName?: string;
@@ -757,7 +757,7 @@ export function addRequestLog(entry: RequestLogEntry) {
       // This function REBUILDS the persisted row field by field rather than
       // spreading it, so a field missing here reaches /api/logs and never
       // reaches usage.jsonl — which is where the per-key rollup reads from.
-      ...(entry.apiKeyId ? { apiKeyId: entry.apiKeyId } : {}), ...(isKnownAdmissionKind(entry.admissionKind) ? { admissionKind: entry.admissionKind } : {}),
+      ...(entry.apiKeyId ? { apiKeyId: entry.apiKeyId } : {}), ...(isKnownAdmissionKind(entry.admissionKind) ? { admissionKind: entry.admissionKind } : {}), ...routedProviderField(entry),
       ...(isKnownInboundProtocol(entry.inboundProtocol) ? { inboundProtocol: entry.inboundProtocol } : {}), ...linkLogField(entry.link), ...requestBodyField(entry.requestBody),
       ...(isCodexUsageAccountLogLabel(entry.accountLogLabel)
         ? { accountLogLabel: entry.accountLogLabel }
@@ -1652,7 +1652,7 @@ function writeFinalRequestLog(
     client: normalizeRecordedClient(logCtx.client) ?? "unknown", ...clientNameField(logCtx.clientName),
     ...(logCtx.surface ? { surface: logCtx.surface } : {}),
     ...(logCtx.apiKeyId ? { apiKeyId: logCtx.apiKeyId } : {}),
-    ...(logCtx.admissionKind ? { admissionKind: logCtx.admissionKind } : {}),
+    ...(logCtx.admissionKind ? { admissionKind: logCtx.admissionKind } : {}), ...(logCtx.routedProvider && !isCombo ? { routedProvider: logCtx.routedProvider } : {}),
     ...(logCtx.inboundProtocol ? { inboundProtocol: logCtx.inboundProtocol } : {}), ...linkLogField(logCtx.link), ...requestBodyLogField(logCtx),
     ...(logCtx.localTerminalReason
       ? { localTerminalReason: sanitizeLogMetadataString(logCtx.localTerminalReason) }

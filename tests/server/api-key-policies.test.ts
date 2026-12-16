@@ -12,6 +12,7 @@ import {
   earliestReopeningRefusal,
   intersectAdmissionModelScopes,
   KEY_BUDGET_EXCEEDED,
+  KEY_BUDGET_USAGE_UNAVAILABLE,
   resolveAdmissionModelScope,
   routeAllowedByScope,
   type AdmissionModelScope,
@@ -40,6 +41,7 @@ import {
   parseExpiresAtInput,
 } from "../../src/server/api-key-budgets/policy";
 import {
+  apiKeyBudgetExclusions,
   apiKeyBudgetHistoryState,
   apiKeyBudgetStatuses,
   carryApiKeyBudgetUsage,
@@ -66,6 +68,7 @@ import { OPENAI_API_PROVIDER_ID } from "../../src/providers/openai-tiers";
 import { XAI_OAUTH_FAST_MODELS } from "../../src/providers/xai-fast-model";
 import { applyOpenAiVirtualModel } from "../../src/providers/openai-virtual-models";
 import type { RequestLogContext } from "../../src/server/request-log";
+import { addFinalRequestLog } from "../../src/server/request-log";
 import type { RouteResult } from "../../src/router";
 import type { OcxParsedRequest } from "../../src/types";
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
@@ -242,7 +245,7 @@ describe("API key policy", () => {
   test("management input ignores the status fields a listed budget carries", () => {
     const listed = {
       id: "b1", metric: "tokens", limit: 1000, period: "month", used: 12, unpricedRequests: 0,
-      periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false, unavailable: true,
+      periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false, unavailable: "importing", ambiguous: 3,
     };
     expect(parseBudgetsInput([listed])).toEqual({ value: [{ id: "b1", metric: "tokens", limit: 1000, period: "month" }] });
     expect(parseBudgetsInput([{ ...listed, spent: 12 }])).toHaveProperty("error");
@@ -553,10 +556,15 @@ describe("API key budgets", () => {
     foreign.exec("CREATE TABLE unrelated (value TEXT)");
     foreign.close();
     const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 100, period: "day", model: "gpt-test" }] });
-    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 0, exhausted: true, unavailable: true });
+    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 0, exhausted: false, unavailable: "storage" });
     const scope = resolveAdmissionModelScope(remoteConfig(entry), { kind: "configured", keyId: "key-one", source: "dedicated" });
     expect(routeAllowedByScope(scope, { providerName: "test", modelId: "gpt-test" })).toBe(false);
     expect(routeAllowedByScope(scope, { providerName: "test", modelId: "gpt-other" })).toBe(true);
+    // The refusal is temporary: it never says the budget ran out, and names no reset.
+    const body = admissionModelDeniedBody(new AdmissionModelDeniedError("gpt-test", { providerName: "test", modelId: "gpt-test" }, scope));
+    expect(body.error).toMatchObject({ type: "model_not_allowed_for_key", code: KEY_BUDGET_USAGE_UNAVAILABLE });
+    expect(body.error.resets_at).toBeUndefined();
+    expect(body.error.message).not.toContain("exhausted");
     // A migration carrying consumption into it warns instead of failing startup.
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -602,7 +610,8 @@ describe("API key budgets", () => {
     try {
       recordApiKeyUsage(row());
       // Not written and not forgotten: the budget fails closed instead of reading 0 of 1.
-      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ exhausted: true, unavailable: true });
+      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ exhausted: false, unavailable: "storage" });
+      expect(apiKeyBudgetExclusions(entry)).toEqual([expect.objectContaining({ budgetId: entry.budgets![0]!.id, unavailable: true })]);
       expect(apiKeyBudgetStatuses(other)[0]).toMatchObject({ used: 0, exhausted: false });
     } finally {
       add.mockRestore();
@@ -631,7 +640,7 @@ describe("API key budgets", () => {
     foreign.exec("CREATE TABLE unrelated (value TEXT)");
     foreign.close();
     const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 3, period: "total" }] });
-    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ unavailable: true });
+    expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ unavailable: "storage" });
     // A request finalizes now: its increments are held, and its row is then appended or not.
     const finalized = row();
     recordApiKeyUsage(finalized);
@@ -698,7 +707,8 @@ describe("API key budgets", () => {
       carryApiKeyBudgetUsage({ apiKeys: [entry] }, { apiKeys: [renamed] });
       expect(warn).toHaveBeenCalledTimes(1);
       // Without the alias the renamed budget would read 0 of 1 and reopen.
-      expect(apiKeyBudgetStatuses(renamed)[0]).toMatchObject({ exhausted: true, unavailable: true });
+      expect(apiKeyBudgetStatuses(renamed)[0]).toMatchObject({ exhausted: false, unavailable: "storage" });
+      expect(apiKeyBudgetExclusions(renamed)?.[0]?.unavailable).toBe(true);
     } finally {
       addAliases.mockRestore();
       warn.mockRestore();
@@ -780,6 +790,115 @@ describe("API key budgets", () => {
     const statuses = apiKeyBudgetStatuses(entry);
     expect(statuses.map(status => [status.id, status.used])).toEqual([["selector", 1], ["wire", 0], ["whole-key", 1]]);
     expect(statuses[0]?.exhausted).toBe(true);
+  });
+
+  test("while history is imported, usage is unavailable and closes covered models for now; the accurate total follows the commit", async () => {
+    appendUsageEntry(row());
+    appendUsageEntry(row());
+    const entry = key({ budgets: [
+      { id: "b1", metric: "requests", limit: 2, period: "total", model: "gpt-test" },
+      { id: "b2", metric: "requests", limit: 10, period: "total", model: "gpt-other" },
+    ] });
+    const config = remoteConfig(entry);
+    const admission = { kind: "configured" as const, keyId: "key-one", source: "dedicated" as const };
+    const refusal = (scope: AdmissionModelScope | undefined) => admissionModelDeniedBody(
+      new AdmissionModelDeniedError("gpt-test", { providerName: "test", modelId: "gpt-test" }, scope)).error;
+    // The first read creates the store; its import has not committed the two earlier requests yet.
+    expect(apiKeyBudgetStatuses(entry).map(status => [status.used, status.exhausted, status.unavailable]))
+      .toEqual([[0, false, "importing"], [0, false, "importing"]]);
+    expect(apiKeyBudgetHistoryState()).toBe("importing");
+    const importing = resolveAdmissionModelScope(config, admission);
+    expect(routeAllowedByScope(importing, { providerName: "test", modelId: "gpt-test" })).toBe(false);
+    expect(routeAllowedByScope(importing, { providerName: "test", modelId: "gpt-other" })).toBe(false);
+    expect(routeAllowedByScope(importing, { providerName: "test", modelId: "gpt-third" })).toBe(true);
+    // Wait and retry, never "change the limit": no budget ran out yet, and nothing names a reset.
+    expect(refusal(importing)).toMatchObject({ code: KEY_BUDGET_USAGE_UNAVAILABLE });
+    expect(refusal(importing).resets_at).toBeUndefined();
+    expect(refusal(importing).message).toContain("temporarily unavailable");
+    await waitForApiKeyBudgetImportForTests();
+    expect(apiKeyBudgetHistoryState()).toBe("complete");
+    expect(apiKeyBudgetStatuses(entry).map(status => [status.used, status.exhausted, status.unavailable]))
+      .toEqual([[2, true, undefined], [0, false, undefined]]);
+    const imported = resolveAdmissionModelScope(config, admission);
+    expect(routeAllowedByScope(imported, { providerName: "test", modelId: "gpt-test" })).toBe(false);
+    expect(routeAllowedByScope(imported, { providerName: "test", modelId: "gpt-other" })).toBe(true);
+    expect(refusal(imported)).toMatchObject({ code: KEY_BUDGET_EXCEEDED });
+    expect(refusal(imported).message).toContain("exhausted");
+  });
+
+  test("a budget that ran out decides a refusal over one still being counted, and a combo answers with the temporary one", () => {
+    const later = Date.now() + 3_600_000;
+    const route = { providerName: "test", modelId: "gpt-test" };
+    const scope = (excluded: AdmissionModelScope["excluded"]): AdmissionModelScope => ({ providers: [], models: [], excluded });
+    const exhausted = { budgetId: "spent", model: "gpt-test", resetsAt: later };
+    const counting = { budgetId: "counting", model: "gpt-test", resetsAt: null, unavailable: true as const };
+    // Covered by both, the destination reopens only once the exhausted budget resets.
+    const both = admissionModelDeniedBody(new AdmissionModelDeniedError("gpt-test", route, scope([exhausted, counting]))).error;
+    expect(both).toMatchObject({ code: KEY_BUDGET_EXCEEDED, resets_at: Math.ceil(later / 1000) });
+    const spent = new AdmissionModelDeniedError("gpt-test", route, scope([exhausted]));
+    const pending = new AdmissionModelDeniedError("gpt-test", route, scope([counting]));
+    expect(earliestReopeningRefusal([spent, pending])).toBe(pending);
+    expect(earliestReopeningRefusal([pending, spent])).toBe(pending);
+  });
+
+  test("a namespace row counts under its routed provider; earlier rows under a namespace's name stay ambiguous, apart from that provider", async () => {
+    // A real provider whose name is the label the Codex account namespace `desktop` is logged under.
+    const config: OcxConfig = {
+      ...remoteConfig(),
+      codexAccountNamespaces: { desktop: "@main" },
+      providers: {
+        ...remoteConfig().providers,
+        "openai-desktop": { adapter: "openai-chat", baseUrl: "https://example.test/v1", disabled: true, models: ["gpt-5.5"] },
+      },
+    };
+    saveConfig(config);
+    // Written before rows recorded their routed provider: one could be either, the other is plainly openai.
+    appendUsageEntry(row({ provider: "openai-desktop", model: "gpt-5.5" }));
+    appendUsageEntry(row({ provider: "openai", model: "gpt-5.5" }));
+    // A provider named like no configured namespace is observed as logged.
+    appendUsageEntry(row({ provider: "openai-apikey", model: "gpt-5.5" }));
+    const entry = key({ budgets: [
+      { id: "namespace", metric: "requests", limit: 100, period: "total", provider: "openai" },
+      { id: "named", metric: "requests", limit: 100, period: "total", provider: "openai-desktop" },
+      { id: "apikey", metric: "requests", limit: 100, period: "total", provider: "openai-apikey" },
+      { id: "model", metric: "requests", limit: 100, period: "total", model: "gpt-5.5" },
+    ] });
+    const read = () => apiKeyBudgetStatuses(entry).map(status => [status.id, status.used, status.ambiguous]);
+    read();
+    await waitForApiKeyBudgetImportForTests();
+    expect(read()).toEqual([["namespace", 1, 1], ["named", 0, 1], ["apikey", 1, undefined], ["model", 3, undefined]]);
+    // Live rows record what they were routed to: the namespace's to openai, the provider's to itself.
+    const finalize = (logCtx: Partial<RequestLogContext>) => addFinalRequestLog("ocx-" + Math.random().toString(16).slice(2), Date.now(), {
+      model: "gpt-5.5", admissionKind: "configured", apiKeyId: "key-one", usage: { inputTokens: 10, outputTokens: 2 }, ...logCtx,
+    } as RequestLogContext, 200);
+    finalize({ provider: "openai-desktop", routedProvider: "openai" });
+    finalize({ provider: "openai-desktop" });
+    expect(readUsageEntries().slice(-2).map(persisted => [persisted.provider, persisted.routedProvider]))
+      .toEqual([["openai-desktop", "openai"], ["openai-desktop", "openai-desktop"]]);
+    const counted = [["namespace", 2, 1], ["named", 1, 1], ["apikey", 1, undefined], ["model", 5, undefined]];
+    expect(read()).toEqual(counted);
+    // The cached statuses the live rows were folded into equal a fresh read of the store.
+    resetApiKeyBudgetRuntime();
+    expect(read()).toEqual(counted);
+  });
+
+  test("a store recorded before buckets could be ambiguous imports the whole ledger again", async () => {
+    appendUsageEntry(row());
+    const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
+    const old = new Database(path, { create: true });
+    old.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE usage_days (key_id TEXT NOT NULL, day TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, cost_micro_usd INTEGER NOT NULL DEFAULT 0,
+        unpriced_requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key_id, day, provider, model)) WITHOUT ROWID;
+      INSERT INTO usage_days VALUES ('key-one', '2026-12-01', 'test', 'gpt-test', 9, 900, 0, 0);
+      INSERT INTO meta VALUES ('import_state', 'complete'), ('import_offset', '1');`);
+    old.close();
+    const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 100, period: "total" }] });
+    apiKeyBudgetStatuses(entry);
+    await waitForApiKeyBudgetImportForTests();
+    expect(apiKeyBudgetHistoryState()).toBe("complete");
+    expect(apiKeyBudgetStatuses(entry)[0]?.used).toBe(1);
   });
 
   test("a row without attempts counts under the routed model, not the provider-qualified selector it logged", () => {

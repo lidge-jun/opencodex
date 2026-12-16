@@ -50,7 +50,10 @@ export interface ApiKeyBudgetStatus extends ApiKeyBudget {
   periodStart: string | null;
   resetsAt: string | null;
   exhausted: boolean;
-  unavailable?: boolean;
+  /** Usage cannot be counted yet: earlier usage is still being imported, or storage cannot be read. */
+  unavailable?: "importing" | "storage";
+  /** Earlier usage whose logged provider is ambiguous, left out of `used`, in the budget's unit. */
+  ambiguous?: number;
 }
 
 /** The policy fields a detail section edits. `null` clears a field. */

@@ -307,6 +307,12 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
    *  for every row written before attribution existed. */
   apiKeyId?: string;
   admissionKind?: "configured" | "environment" | "loopback";
+  /**
+   * The provider the request was routed to. It differs from `provider` only for a Codex account
+   * namespace, logged as `openai-<namespace>` and routed to `openai`. Recorded on every row of a
+   * configured key, so API-key budgets charge the routed provider; a row without it predates that.
+   */
+  routedProvider?: string;
   /** The inbound wire, not the client product — see `surface`. */
   inboundProtocol?: "responses" | "chat" | "messages";
   /** Stable non-PII identity for Codex Pool usage; absent for Direct/non-Codex traffic. */
@@ -1073,6 +1079,7 @@ function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageEntry {
       ? { apiKeyId: entry.apiKeyId }
       : {}),
     ...(isKnownAdmissionKind(entry.admissionKind) ? { admissionKind: entry.admissionKind } : {}),
+    ...(typeof entry.routedProvider === "string" && entry.routedProvider ? { routedProvider: entry.routedProvider } : {}),
     ...(isKnownInboundProtocol(entry.inboundProtocol) ? { inboundProtocol: entry.inboundProtocol } : {}),
     ...linkLogField(entry.link),
     ...(isCodexUsageAccountLogLabel(entry.accountLogLabel)

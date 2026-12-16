@@ -147,8 +147,10 @@ function scopeLines(entry: Record<string, unknown>): string[] {
 /**
  * One budget as `ocx access key get` prints it: what it covers, how much is used, when it resets.
  * A budget can name a provider and a model at once, so both are printed. Unpriced requests count
- * as $0, so a `usd` budget says how many it holds. When budget storage cannot be read, the zero
- * the server reports is no measurement, so the line says the budget is unavailable instead.
+ * as $0, so a `usd` budget says how many it holds. When its consumption cannot be counted (the
+ * history is still being imported, or storage cannot be read), the zero the server reports is no
+ * measurement, so the line says the usage is unavailable and why. Ambiguous earlier usage, which
+ * the budget does not count, is printed beside it.
  */
 function formatBudget(budget: Record<string, unknown>): string {
   const scope = [
@@ -162,10 +164,13 @@ function formatBudget(budget: Record<string, unknown>): string {
   const unpriced = budget.metric === "usd" && typeof budget.unpricedRequests === "number" && budget.unpricedRequests > 0
     ? ", " + budget.unpricedRequests.toLocaleString("en-US") + " unpriced requests counted as $0" : "";
   const state = budget.exhausted === true ? " (exhausted)" : "";
-  const used = budget.unavailable === true ? "unavailable" : amount(budget.used);
-  const closed = budget.unavailable === true ? " (storage unreadable: requests it covers are refused)" : state;
+  const used = budget.unavailable !== undefined ? "unavailable" : amount(budget.used);
+  const closed = budget.unavailable === "importing" ? " (counting earlier usage: requests it covers are refused for now)"
+    : budget.unavailable !== undefined ? " (storage unreadable: requests it covers are refused)" : state;
+  const ambiguous = typeof budget.ambiguous === "number" && budget.ambiguous > 0
+    ? ", " + amount(budget.ambiguous) + " of earlier usage not counted (logged provider is ambiguous)" : "";
   return String(budget.metric) + " " + used + " / " + amount(budget.limit)
-    + " per " + String(budget.period) + " on " + target + resets + unpriced + closed;
+    + " per " + String(budget.period) + " on " + target + resets + unpriced + ambiguous + closed;
 }
 
 const BUDGET_SPEC_RE = /^(usd|tokens|requests):([0-9]+(?:\.[0-9]+)?)\/(day|week|month|total)(?:@(.+))?$/;

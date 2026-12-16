@@ -92,7 +92,9 @@ describe("access capability workflows preserve consent and handler grammar", () 
       { id: "b1", metric: "usd", limit: 5, period: "month", provider: "p", model: "m", used: 1.5, unpricedRequests: 3, resetsAt, exhausted: false },
       { id: "b2", metric: "tokens", limit: 1000, period: "day", model: "p/m", used: 1000, unpricedRequests: 2, resetsAt, exhausted: true },
       { id: "b3", metric: "requests", limit: 10, period: "total", used: 4, unpricedRequests: 0, resetsAt: null, exhausted: false },
-      { id: "b4", metric: "usd", limit: 20, period: "month", used: 0, unpricedRequests: 0, resetsAt, exhausted: true, unavailable: true },
+      { id: "b4", metric: "usd", limit: 20, period: "month", used: 0, unpricedRequests: 0, resetsAt, exhausted: false, unavailable: "storage" },
+      { id: "b5", metric: "requests", limit: 10, period: "day", used: 0, unpricedRequests: 0, resetsAt, exhausted: false, unavailable: "importing" },
+      { id: "b6", metric: "tokens", limit: 5000, period: "month", provider: "openai", used: 200, unpricedRequests: 0, resetsAt, exhausted: false, ambiguous: 1200 },
     ] }] });
     expect(await handleAccessCommand(["key", "get", "Fixture"], io.deps)).toBe(0);
     const budgetLines = output.mock.calls.map(call => String(call[0])).join("\n").split("\n")
@@ -104,6 +106,9 @@ describe("access capability workflows preserve consent and handler grammar", () 
       "requests 4 / 10 per total on all models",
       // Unreadable storage reports a zero that measures nothing, so the line says so instead.
       "usd unavailable / $20.00 per month on all models, resets " + resetsAt + " (storage unreadable: requests it covers are refused)",
+      // So does a history import still counting earlier usage, which ends on its own.
+      "requests unavailable / 10 per day on all models, resets " + resetsAt + " (counting earlier usage: requests it covers are refused for now)",
+      "tokens 200 / 5,000 per month on provider openai, resets " + resetsAt + ", 1,200 of earlier usage not counted (logged provider is ambiguous)",
     ]);
   });
   test("scope set replaces named dimensions and preserves repeatable values", async () => {

@@ -266,12 +266,43 @@ test("budgets say when earlier usage is still being counted, could not be counte
     .map(notice => notice.textContent);
   expect(notices(await openDetail(async () => SAVED, { budgetHistory: "complete" }))).toEqual([]);
   expect(notices(await openDetail(async () => SAVED, { budgetHistory: "importing" })))
-    .toEqual(["Counting this key's earlier usage. Budget figures may rise for a moment."]);
+    .toEqual(["Counting this key's earlier usage. Until it finishes, budget usage is unavailable and the requests budgets cover are refused for now."]);
   expect(notices(await openDetail(async () => SAVED, { budgetHistory: "incomplete" })))
     .toEqual(["Earlier usage could not be counted in full, so budgets may show less than was really spent."]);
   expect(notices(await openDetail(async () => SAVED, {
-    keys: [{ ...friend, budgets: [{ ...friend.budgets![0]!, unavailable: true }] }],
+    keys: [{ ...friend, budgets: [{ ...friend.budgets![0]!, used: 0, unavailable: "storage" }] }],
   }))).toEqual(["Budget storage cannot be read. Requests these budgets cover are refused until it can."]);
+});
+
+test("a budget whose usage cannot be counted yet says so instead of showing zero, in the detail and in the list", async () => {
+  const counting: ApiKeyEntry = { ...friend, budgets: [{ ...friend.budgets![0]!, used: 0, unavailable: "importing" }] };
+  const container = await openDetail(async () => SAVED, { keys: [counting], budgetHistory: "importing" });
+  const budget = container.querySelector(".akp-budget")!;
+  expect(budget.querySelector(".akp-budget-used")?.textContent).toBe("Usage unavailable");
+  expect(budget.textContent).not.toContain("$0.00");
+  const progress = budget.querySelector('[role="progressbar"]')!;
+  expect(progress.getAttribute("aria-valuetext")).toBe("Usage unavailable");
+  expect(progress.hasAttribute("aria-valuenow")).toBe(false);
+  expect(budget.querySelector(".badge")).toBeNull();
+  const list = await renderWorkspace(async () => SAVED, { keys: [counting] });
+  expect(list.querySelector(".akp-list-budget")?.textContent).toBe("Budget usage unavailable");
+});
+
+test("earlier usage logged under a name that is both a namespace label and a provider is shown apart from each budget's total", async () => {
+  // A provider named `openai-desktop`, and a Codex account namespace `desktop` logged under that same name.
+  const budgets: ApiKeyEntry["budgets"] = [
+    { ...friend.budgets![0]!, id: "namespace", metric: "requests", limit: 100, provider: "openai", used: 12, ambiguous: 7 },
+    { ...friend.budgets![0]!, id: "named", metric: "requests", limit: 100, provider: "openai-desktop", used: 3, ambiguous: 7 },
+    { ...friend.budgets![0]!, id: "all", metric: "requests", limit: 100, used: 22 },
+  ];
+  const container = await openDetail(async () => SAVED, { keys: [{ ...friend, budgets }] });
+  const rows = [...container.querySelectorAll<HTMLElement>(".akp-budget")];
+  expect(rows.map(row => [row.querySelector(".akp-budget-target")?.textContent, row.querySelector(".akp-budget-used")?.textContent]))
+    .toEqual([["All openai models", "12 of 100"], ["All openai-desktop models", "3 of 100"], ["All models", "22 of 100"]]);
+  const note = "7 from earlier requests is not counted: they were logged under a name that may be a Codex account namespace or a provider with the same name.";
+  expect(rows.map(row => row.querySelector(".akp-budget-ambiguous")?.textContent ?? null)).toEqual([note, note, null]);
+  // The bar measures only what the budget counts.
+  expect(rows[0]!.querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("12");
 });
 
 test("the pickers offer routed destinations, never alias, Fast or effort selector rows", async () => {

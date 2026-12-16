@@ -10,3 +10,14 @@ export function persistUsageRow(entry: PersistedUsageEntry): void {
   recordApiKeyUsage(entry);
   appendUsageEntry(entry);
 }
+
+/** The provider a request was routed to, beside the provider label it logs (`PersistedUsageEntry.routedProvider`). */
+export type RoutedProviderLogField = Pick<PersistedUsageEntry, "routedProvider">;
+
+/**
+ * The `routedProvider` a configured key's row records: the provider an account namespace routed it
+ * to, else its own. Rows of other admissions record none.
+ */
+export function routedProviderField(row: { provider: string; admissionKind?: string; routedProvider?: string }): RoutedProviderLogField {
+  return row.admissionKind === "configured" ? { routedProvider: row.routedProvider ?? row.provider } : {};
+}

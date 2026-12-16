@@ -199,16 +199,20 @@ export function destinationAllowedByScope(
  * it. A destination outside the configured lists is a scope refusal even if a budget also covers it.
  * Every covering exclusion, in this scope and in each inherited one, has to reset before the
  * destination reopens, so the latest reset applies, and none when any of them never resets.
+ * A budget whose consumption cannot be counted yet closes it only for now: `unavailable` when no
+ * exhausted budget covers it too, since an exhausted one decides when it reopens.
  */
 function budgetClosing(
   scope: AdmissionModelScope | undefined,
   route: { readonly providerName: string; readonly modelId: string | undefined },
-): { readonly resetsAt: number | null } | undefined {
+): { readonly resetsAt: number | null; readonly unavailable?: true } | undefined {
   if (!scope) return undefined;
   if (!destinationAllowedByScope(withoutBudgets(scope), route)) return undefined;
   const covering = coveringBudgetExclusions(scope, route);
   if (covering.length === 0) return undefined;
-  const resets = covering.map(exclusion => exclusion.resetsAt);
+  const exhausted = covering.filter(exclusion => exclusion.unavailable !== true);
+  if (exhausted.length === 0) return { resetsAt: null, unavailable: true };
+  const resets = exhausted.map(exclusion => exclusion.resetsAt);
   if (resets.includes(null)) return { resetsAt: null };
   return { resetsAt: Math.max(...resets.filter(reset => reset !== null)) };
 }
@@ -233,6 +237,11 @@ function withoutBudgets(scope: AdmissionModelScope): AdmissionModelScope {
 
 /** Wire code of a refusal caused by an exhausted API-key budget. The type stays the scope type. */
 export const KEY_BUDGET_EXCEEDED = "key_budget_exceeded";
+/**
+ * Wire code of a refusal caused by a budget whose consumption cannot be counted yet (the history
+ * import is running, or budget storage cannot be read). Temporary: the client waits and retries.
+ */
+export const KEY_BUDGET_USAGE_UNAVAILABLE = "key_budget_usage_unavailable";
 
 /**
  * A request that asked for a destination its key may not reach.
@@ -246,8 +255,11 @@ export class AdmissionModelDeniedError extends Error {
   readonly requestedModel: string;
   readonly deniedProvider: string;
   readonly deniedModel: string;
-  /** Set when an exhausted budget, not the configured lists, closed the destination. */
-  readonly budget?: { readonly resetsAt: number | null };
+  /**
+   * Set when a budget, not the configured lists, closed the destination: exhausted until
+   * `resetsAt`, or `unavailable` while its consumption cannot be counted.
+   */
+  readonly budget?: { readonly resetsAt: number | null; readonly unavailable?: true };
   /**
    * `scope` is the scope that refused the route. Passing it lets the refusal say that a budget
    * ran out, and when it resets, instead of reporting a model the key may normally reach as
@@ -261,15 +273,17 @@ export class AdmissionModelDeniedError extends Error {
   ) {
     const closing = budgetClosing(scope, route);
     const label = clientFacingModelText(requestedModel);
-    super(closing
-      ? "API key budget exhausted for model " + label
-        + (closing.resetsAt === null ? "" : " until " + new Date(closing.resetsAt).toISOString())
-      : "model " + label + " is not allowed for this API key");
+    super(closing?.unavailable
+      ? "API key budget usage is temporarily unavailable for model " + label + "; retry shortly"
+      : closing
+        ? "API key budget exhausted for model " + label
+          + (closing.resetsAt === null ? "" : " until " + new Date(closing.resetsAt).toISOString())
+        : "model " + label + " is not allowed for this API key");
     this.name = "AdmissionModelDeniedError";
     this.requestedModel = label;
     this.deniedProvider = route.providerName;
     this.deniedModel = route.modelId ?? UNNAMED_DESTINATION_MODEL;
-    if (closing) this.budget = { resetsAt: closing.resetsAt };
+    if (closing) this.budget = closing;
   }
 }
 
@@ -277,7 +291,8 @@ export class AdmissionModelDeniedError extends Error {
  * The refusal for a combo whose every target the scope closed, given each target's refusal in pick
  * order. Each target a budget closed reopens on its own, so the combo can answer again at the
  * earliest of those reopenings; a target closed by a `total` budget counts only when none of the
- * others reopens. With no target closed by a budget, the last refusal stands as a plain scope refusal.
+ * others reopens. A target closed only while its budget's consumption cannot be counted reopens
+ * soonest. With no target closed by a budget, the last refusal stands as a plain scope refusal.
  * A refusal whose budget reset while the combo waited (a cooldown wait across midnight UTC) no
  * longer describes a closed target, so it is left out unless nothing else was refused.
  */
@@ -288,7 +303,9 @@ export function earliestReopeningRefusal(refusals: readonly AdmissionModelDenied
   const standing = current.length > 0 ? current : refusals;
   const closedByBudget = standing.filter(refusal => refusal.budget !== undefined);
   if (closedByBudget.length === 0) return standing.at(-1)!;
-  const reopensAt = (refusal: AdmissionModelDeniedError): number => refusal.budget?.resetsAt ?? Number.POSITIVE_INFINITY;
+  const reopensAt = (refusal: AdmissionModelDeniedError): number => refusal.budget?.unavailable
+    ? Number.NEGATIVE_INFINITY
+    : refusal.budget?.resetsAt ?? Number.POSITIVE_INFINITY;
   return closedByBudget.reduce((earliest, refusal) => reopensAt(refusal) < reopensAt(earliest) ? refusal : earliest);
 }
 
@@ -310,7 +327,8 @@ export const UNNAMED_DESTINATION_MODEL = "(unnamed)";
  *
  * A budget refusal keeps the scope type, so clients and combo failover that already understand a
  * scope refusal treat it the same way, and adds `code` and `resets_at` for those that want to say
- * why. `resets_at` is in epoch seconds, as in the usage-limit envelope
+ * why: `key_budget_exceeded` with its reset, or `key_budget_usage_unavailable` without one while
+ * the budget's consumption cannot be counted. `resets_at` is in epoch seconds, as in the usage-limit envelope
  * (`formatUsageLimitReachedResponse`). It is not a 429: Codex and the SDKs retry a 429, and an
  * exhausted budget does not come back before its reset.
  */
@@ -322,7 +340,7 @@ export function admissionModelDeniedBody(error: AdmissionModelDeniedError): {
       type: MODEL_NOT_ALLOWED_FOR_KEY,
       message: error.message,
       model: error.requestedModel,
-      ...(error.budget ? { code: KEY_BUDGET_EXCEEDED } : {}),
+      ...(error.budget ? { code: error.budget.unavailable ? KEY_BUDGET_USAGE_UNAVAILABLE : KEY_BUDGET_EXCEEDED } : {}),
       ...(error.budget && error.budget.resetsAt !== null ? { resets_at: Math.ceil(error.budget.resetsAt / 1000) } : {}),
     },
   };

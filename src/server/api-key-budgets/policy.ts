@@ -94,7 +94,10 @@ function xaiLaneLogicalModel(modelKey: string): string | undefined {
   return slash > 0 ? "xai/" + logical : logical;
 }
 
-/** A destination an exhausted budget closes until its period resets. */
+/**
+ * A destination an exhausted budget closes until its period resets, or one a budget whose
+ * consumption cannot be counted yet closes for now (`unavailable`).
+ */
 export interface BudgetExclusion {
   readonly budgetId: string;
   /** Provider key; absent covers every provider. */
@@ -103,6 +106,8 @@ export interface BudgetExclusion {
   readonly model?: string;
   /** Epoch milliseconds, or null when the budget never resets. */
   readonly resetsAt: number | null;
+  /** The budget's consumption cannot be counted yet; the closure is temporary, not exhaustion. */
+  readonly unavailable?: true;
 }
 
 /**
@@ -140,6 +145,7 @@ const BUDGET_STATUS_FIELDS: Record<Exclude<keyof ApiKeyBudgetStatus, keyof OcxAp
   resetsAt: true,
   exhausted: true,
   unavailable: true,
+  ambiguous: true,
 };
 
 /**

@@ -180,18 +180,22 @@ export default function ApiKeyBudgetsSection({
       {onUpdatePolicy && full && (
         <p id={fullNoteId} className="muted akp-note">{t("apiKeyPolicy.budgets.full", { max: MAX_API_KEY_BUDGETS })}</p>
       )}
-      {budgetHistory === "importing" && <Notice tone="warn">{t("apiKeyPolicy.budgets.importing")}</Notice>}
+      {(budgetHistory === "importing" || budgets.some(budget => budget.unavailable === "importing"))
+        && <Notice tone="warn">{t("apiKeyPolicy.budgets.importing")}</Notice>}
       {budgetHistory === "incomplete" && <Notice tone="warn">{t("apiKeyPolicy.budgets.incomplete")}</Notice>}
-      {budgets.some(budget => budget.unavailable) && <Notice tone="err">{t("apiKeyPolicy.budgets.unavailable")}</Notice>}
+      {budgets.some(budget => budget.unavailable === "storage") && <Notice tone="err">{t("apiKeyPolicy.budgets.unavailable")}</Notice>}
       {budgets.length === 0 ? (
         !adding && <p className="akp-empty">{t("apiKeyPolicy.budgets.empty")}</p>
       ) : (
         <ul className="akp-budgets">
           {budgets.map(budget => {
-            const ratio = budget.limit > 0 ? Math.min(1, budget.used / budget.limit) : 1;
+            // Usage that cannot be counted yet reads as zero on the server; it is shown as unavailable, never as 0.
+            const counted = budget.unavailable === undefined;
+            const ratio = !counted ? 0 : budget.limit > 0 ? Math.min(1, budget.used / budget.limit) : 1;
             const level = budget.exhausted ? "over" : ratio >= 0.8 ? "warn" : "ok";
             const used = formatBudgetAmount(budget.metric, budget.used, localeTag);
             const limitText = formatBudgetAmount(budget.metric, budget.limit, localeTag);
+            const usedText = counted ? t("apiKeyPolicy.budget.usedOf", { used, limit: limitText }) : t("apiKeyPolicy.budget.usageUnavailable");
             const metricText = t(METRICS.find(option => option.value === budget.metric)!.label);
             const periodText = metricText + " · " + t(PERIODS.find(option => option.value === budget.period)!.label);
             const targetId = formId + "-" + budget.id + "-target";
@@ -222,13 +226,13 @@ export default function ApiKeyBudgetsSection({
                   aria-labelledby={targetId + " " + periodId}
                   aria-valuemin={0}
                   aria-valuemax={budget.limit}
-                  aria-valuenow={Math.min(budget.used, budget.limit)}
-                  aria-valuetext={t("apiKeyPolicy.budget.usedOf", { used, limit: limitText })}
+                  aria-valuenow={counted ? Math.min(budget.used, budget.limit) : undefined}
+                  aria-valuetext={usedText}
                 >
                   <div className="usage-bar-fill" style={{ width: `${Math.round(ratio * 100)}%` }} />
                 </div>
                 <div className="akp-budget-meta">
-                  <span className="akp-budget-used">{t("apiKeyPolicy.budget.usedOf", { used, limit: limitText })}</span>
+                  <span className="akp-budget-used">{usedText}</span>
                   <span className="muted">{budget.resetsAt
                     ? t("apiKeyPolicy.budget.resets", { date: formatCreatedDate(budget.resetsAt, localeTag) })
                     : t("apiKeyPolicy.budget.neverResets")}</span>
@@ -238,6 +242,12 @@ export default function ApiKeyBudgetsSection({
                       budget.unpricedRequests === 1 ? "apiKeyPolicy.budgets.unpricedOne" : "apiKeyPolicy.budgets.unpriced",
                       { count: budget.unpricedRequests },
                     )}</span>
+                  )}
+                  {/* Earlier usage that may belong to another budget is shown apart, never added to the bar. */}
+                  {counted && budget.ambiguous !== undefined && budget.ambiguous > 0 && (
+                    <span className="muted akp-budget-ambiguous">{t("apiKeyPolicy.budgets.ambiguous", {
+                      amount: formatBudgetAmount(budget.metric, budget.ambiguous, localeTag),
+                    })}</span>
                   )}
                 </div>
               </li>

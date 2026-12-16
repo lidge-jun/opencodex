@@ -5,7 +5,8 @@
  * computed from them could fall back to zero. This file is the budget's own ledger: one row per
  * key, UTC day, provider and model, incremented as requests finalize. A bucket keeps the provider
  * and model it was recorded under; a budget's aliases say what else it counts as for that budget
- * once a migration re-pointed it. See structure/api-key-policies.md.
+ * once a migration re-pointed it. An imported bucket whose provider is ambiguous is kept apart from
+ * the observed one under the same name. See structure/api-key-policies.md.
  */
 import { constants as sqliteConstants, Database } from "bun:sqlite";
 import { chmodSync, existsSync } from "node:fs";
@@ -26,16 +27,21 @@ export interface KeyUsageTotals {
   unpricedRequests: number;
 }
 
-/** Consumption recorded under one provider and model. Both are budget keys. */
+/**
+ * Consumption recorded under one provider and model. Both are budget keys. `ambiguous` marks history
+ * whose logged provider may be a Codex account namespace or a provider of that name.
+ */
 export interface KeyUsageBucket extends KeyUsageTotals {
   provider: string;
   model: string;
+  ambiguous: boolean;
 }
 
 /** One request's contribution to one bucket. */
-export interface KeyUsageIncrement extends KeyUsageBucket {
+export interface KeyUsageIncrement extends Omit<KeyUsageBucket, "ambiguous"> {
   keyId: string;
   day: string;
+  ambiguous?: true;
 }
 
 /**
@@ -65,11 +71,12 @@ const BUCKET_COLUMNS = `
   day               TEXT NOT NULL,
   provider          TEXT NOT NULL,
   model             TEXT NOT NULL,
+  ambiguous         INTEGER NOT NULL DEFAULT 0,
   requests          INTEGER NOT NULL DEFAULT 0,
   tokens            INTEGER NOT NULL DEFAULT 0,
   cost_micro_usd    INTEGER NOT NULL DEFAULT 0,
   unpriced_requests INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (key_id, day, provider, model)`;
+  PRIMARY KEY (key_id, day, provider, model, ambiguous)`;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -143,6 +150,13 @@ export class ApiKeyBudgetStore {
       if (aliasColumns.length > 0 && !aliasColumns.some(column => column.name === "budget_id")) {
         db.exec("DROP TABLE usage_aliases");
       }
+      // Buckets recorded before an imported one could be ambiguous (never released) are rebuilt:
+      // forgetting the import makes the next open import the whole ledger again.
+      const bucketColumns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('usage_days')").all();
+      if (bucketColumns.length > 0 && !bucketColumns.some(column => column.name === "ambiguous")) {
+        db.exec(`DROP TABLE usage_days; DROP TABLE IF EXISTS import_days;
+          DELETE FROM meta WHERE key IN ('import_state', 'import_offset', 'import_identity', 'import_skip')`);
+      }
       db.exec(SCHEMA);
       db.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)").run(SCHEMA_VERSION);
       // A store created here registered its names above; only a file a crash left needs this.
@@ -170,33 +184,34 @@ export class ApiKeyBudgetStore {
     if (increments.length === 0) return;
     assertPrivateSqliteSidecars(this.path);
     const statement = this.db.query(`
-      INSERT INTO ${table} (key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(key_id, day, provider, model) DO UPDATE SET
+      INSERT INTO ${table} (key_id, day, provider, model, ambiguous, requests, tokens, cost_micro_usd, unpriced_requests)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(key_id, day, provider, model, ambiguous) DO UPDATE SET
         requests = requests + excluded.requests,
         tokens = tokens + excluded.tokens,
         cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd,
         unpriced_requests = unpriced_requests + excluded.unpriced_requests`);
     this.db.transaction(() => {
       for (const increment of increments) {
-        statement.run(increment.keyId, increment.day, increment.provider, increment.model, increment.requests,
-          increment.tokens, increment.costMicroUsd, increment.unpricedRequests);
+        statement.run(increment.keyId, increment.day, increment.provider, increment.model, increment.ambiguous ? 1 : 0,
+          increment.requests, increment.tokens, increment.costMicroUsd, increment.unpricedRequests);
       }
     })();
   }
 
   /**
    * A key's consumption since `sinceDay` (null for every day), summed per recorded provider and
-   * model. Every budget of the key over the same period reads it, and the runtime decides which
-   * of these a budget counts.
+   * model, ambiguous history apart. Every budget of the key over the same period reads it, and the
+   * runtime decides which of these a budget counts.
    */
   buckets(keyId: string, sinceDay: string | null): KeyUsageBucket[] {
-    return this.db.query<KeyUsageBucket, [string, string]>(`
-      SELECT provider, model, SUM(requests) AS requests, SUM(tokens) AS tokens,
+    return this.db.query<Omit<KeyUsageBucket, "ambiguous"> & { ambiguous: number }, [string, string]>(`
+      SELECT provider, model, ambiguous, SUM(requests) AS requests, SUM(tokens) AS tokens,
              SUM(cost_micro_usd) AS costMicroUsd, SUM(unpriced_requests) AS unpricedRequests
       FROM usage_days WHERE key_id = ? AND day >= ?
-      GROUP BY provider, model`)
-      .all(keyId, sinceDay ?? "");
+      GROUP BY provider, model, ambiguous`)
+      .all(keyId, sinceDay ?? "")
+      .map(bucket => ({ ...bucket, ambiguous: bucket.ambiguous === 1 }));
   }
 
   /** Every alias recorded for a key's budgets. */
@@ -256,9 +271,9 @@ export class ApiKeyBudgetStore {
     assertPrivateSqliteSidecars(this.path);
     this.db.transaction(() => {
       this.db.exec(`
-        INSERT INTO usage_days (key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests)
-        SELECT key_id, day, provider, model, requests, tokens, cost_micro_usd, unpriced_requests FROM import_days WHERE true
-        ON CONFLICT(key_id, day, provider, model) DO UPDATE SET
+        INSERT INTO usage_days (key_id, day, provider, model, ambiguous, requests, tokens, cost_micro_usd, unpriced_requests)
+        SELECT key_id, day, provider, model, ambiguous, requests, tokens, cost_micro_usd, unpriced_requests FROM import_days WHERE true
+        ON CONFLICT(key_id, day, provider, model, ambiguous) DO UPDATE SET
           requests = requests + excluded.requests,
           tokens = tokens + excluded.tokens,
           cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd,

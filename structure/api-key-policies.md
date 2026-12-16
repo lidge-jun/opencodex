@@ -124,7 +124,12 @@ seconds like the usage-limit envelope in `src/bridge/errors.ts`, is when the des
 the latest reset among the exhausted budgets covering it, in the key's scope and in every scope it
 inherits. It is absent when one of them is a `total` budget, which never resets. A 429 is not used
 because Codex and the SDKs retry it.
-`key_budget_exceeded` is not in the closed Chat code tables of `structure/data-planes/error-detail.md`
+A budget whose consumption cannot be counted yet (`unavailable`, see [Counting](#counting)) closes
+what it covers too, but its exclusion is marked `unavailable`: when no exhausted budget also covers
+the destination, the refusal carries `code: key_budget_usage_unavailable`, no `resets_at`, and a
+message saying usage is temporarily unavailable, so the holder retries instead of asking for a
+higher limit. A combo whose targets are all closed answers with such a temporary refusal first.
+Neither `key_budget_exceeded` nor `key_budget_usage_unavailable` is in the closed Chat code tables of `structure/data-planes/error-detail.md`
 (they mirror `src/lib/client-error-body.ts`): the refusal is built by `admissionModelDeniedBody`
 before any Chat cleanup, so its `code` and `resets_at` reach Chat Completions clients intact.
 An exclusion whose `resetsAt` has passed closes nothing (`exclusionCloses`), so a scope captured at
@@ -196,9 +201,22 @@ only there. A combo row names the combo instead, so a combo child records the se
 attempt (`selectedModel`, set by `applyOpenAiVirtualModel` and persisted with the attempt), and that
 attempt counts under it.
 A row without attempts (standalone search) counts under its model without a `<row provider>/`
-prefix (`rowModelId`), the routed id admission judged. Known gaps: a `combo/search` row names only the
-combo, and a Codex account-namespace row (`openai-desktop`) is labelled with the namespace, so
-neither reaches a budget on the routed provider or model.
+prefix (`rowModelId`), the routed id admission judged. Known gap: a `combo/search` row names only the
+combo, so it reaches no budget on the routed provider or model.
+
+A Codex account namespace is logged as `openai-<namespace>` (`src/server/responses/request-prepare.ts`,
+`src/server/search.ts`), which is also a valid provider name. So every row of a configured key
+records the provider it was routed to (`routedProvider`, through `routedProviderField` in
+`src/server/request-log-usage-row.ts`): `openai` for a namespace, the row's own provider otherwise.
+`accountedIdentity` counts a namespace label under that provider, its model without the
+`<namespace>/` selector. A row without `routedProvider` predates it. When the history import
+meets one logged as `openai-<name>` while the config names a namespace `<name>`, it cannot tell
+the namespace from a provider of that name, so the bucket keeps the logged name and is marked
+`ambiguous` (a column of the bucket key). A budget counts an ambiguous bucket in `used` only when
+both readings fall in it (a whole-key or model budget). Otherwise it reports the bucket as
+`ambiguous`, in its own unit, and enforces nothing on it. An observed bucket of the same name is
+counted as usual, so the provider's own usage and the ambiguous history stay apart. A store
+recorded before the column existed (never released) is rebuilt by importing the ledger again.
 
 The store is created the first time a key with budgets is read (management `GET`, `POST` or
 `PATCH`, or admission). Creation records the current `usage.jsonl` size and identity in the same synchronous turn;
@@ -210,6 +228,10 @@ marks it `incomplete`. So does a row before the offset that the scan skipped (ma
 schema-invalid or oversized, reported through `onSkippedRow`): the rows that were read are still
 committed. A skipped row after the offset is live recording's, so it changes nothing.
 Once the file exists every configured-key row is recorded, budgeted or not.
+Until the import commits, every budget reads `unavailable: "importing"` with no measured `used`,
+and closes what it covers with the temporary refusal ([Enforcement](#enforcement-through-the-scope)).
+Admitting requests against a partial total would let a key spend a quota its history already used,
+and calling the budget exhausted would send its holder to change a limit that may not need it.
 `GET /api/keys` reports `budgetHistory` (`complete`, `importing`, `incomplete`), read after the
 key views, so the request that creates the store already reports it.
 
@@ -221,8 +243,9 @@ the earliest period reset, or 60 seconds. `recordApiKeyUsage` folds each recorde
 increments into that key's cached statuses in place, through the same `budgetCountsBucket` and
 with the same micro-dollar sums as a fresh read, so a busy key does not read the store again.
 Statuses cached while the store was unavailable hold no consumption and are dropped instead. A
-store that cannot be opened reports every budget as `unavailable` and exhausted, so the
-covered destinations fail closed, and both reads and recording retry the open after five seconds.
+store that cannot be opened reports every budget as `unavailable: "storage"`, so the covered
+destinations fail closed with the temporary refusal, and both reads and recording retry the open
+after five seconds.
 A row whose write fails, or that arrives while the store cannot be opened, is not dropped: its
 increments are held in memory, merged per bucket, and written before the next write or fresh
 read. Until they land, the budgets of the keys they belong to read as `unavailable` and fail
@@ -243,7 +266,7 @@ held increments, and keep their keys' budgets `unavailable` until they land.
   (`src/server/api-key-budgets/view.ts`). `budgets` replaces the whole list, `[]` or `null`
   clears it, and a budget without an `id` gets one. `PATCH` ignores the read-only state a budget
   carries in a response (`used`, `unpricedRequests`, `periodStart`, `resetsAt`, `exhausted`,
-  `unavailable`), so the `budgets` of `GET /api/keys` can be sent back with one entry edited.
+  `unavailable`, `ambiguous`), so the `budgets` of `GET /api/keys` can be sent back with one entry edited.
 - `GET /v1/key/info` (`src/server/api-key-budgets/key-info.ts`, dispatched with the other reads a
   key makes about itself by `src/server/index/key-scoped-reads.ts`, listed in `AUTH_MATRIX`) returns
   the presenting key's name, status, expiry, scope and budget statuses, never its id or secret.
@@ -251,11 +274,15 @@ held increments, and keep their keys' budgets `unavailable` until they land.
   `--budget` and `--clear-budgets`.
 - The dashboard key detail (`gui/src/components/apikeys-workspace/`) shows consumption by model from
   `/api/usage?apiKeyId=`, budgets with progress, access and expiry editors, and a status action.
+  A budget whose usage cannot be counted yet says so instead of showing zero, and ambiguous history
+  is shown beside a budget, outside its progress (`ApiKeyBudgetsSection.tsx`).
   Its access and budget editors take destinations from `/v1/models` through `policyDestinations`
   in `gui/src/api-access-models.ts`, which counts an account-qualified `<selector>/<model>` row
   as the model its `policy_id` names, and a row published under an alias as its `native_id`.
 
 `tests/server/api-key-policies.test.ts` covers status, periods, matching, input parsing, admission of
 disabled and expired keys and recognition of their secrets, import without double counting, scope
-exclusion and refusal bodies on Chat Completions and Responses, the management API and `/v1/key/info`.
+exclusion and refusal bodies on Chat Completions and Responses, the temporary refusal while history
+is imported and the accurate total after it, account-namespace rows against a provider of the same
+name, the management API and `/v1/key/info`.
 

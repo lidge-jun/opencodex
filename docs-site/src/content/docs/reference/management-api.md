@@ -821,13 +821,21 @@ nothing.
 In `GET /api/keys`, and in the key returned by `POST` and `PATCH`, each budget repeats those
 fields and adds its state: `used` in the budget's own unit, `unpricedRequests` (requests with usage
 but no known price, counted as $0), `periodStart` and `resetsAt` (ISO instants, `null` for a
-`total` budget), `exhausted`, and `unavailable: true` when budget storage cannot be read. An
-unavailable budget is enforced as exhausted. `PATCH` ignores these state fields, so a client can
-send back the `budgets` it read with only the edited entry changed.
+`total` budget), and `exhausted`. `unavailable` says that usage cannot be counted yet, so `used`
+is no measurement: `importing` while earlier consumption is still being imported, `storage` when
+budget storage cannot be read. Until then the budget refuses what it covers with a temporary
+`code: key_budget_usage_unavailable`, never as exhausted, so the holder waits and retries instead
+of asking for a higher limit. `ambiguous` is earlier consumption, in the budget's unit, that was
+logged as `openai-<name>` before requests recorded the provider they were routed to, while
+`<name>` is a configured Codex account namespace. It may belong to that namespace of `openai` or to
+a provider of that name, so it is shown apart and neither counted in `used` nor enforced, unless
+the budget covers both. `PATCH` ignores these state fields, so a client can send back the
+`budgets` it read with only the edited entry changed.
 
 The list response carries `budgetHistory` once budget storage exists, which happens the first time
 a key with budgets is read. `importing` means consumption recorded in `usage.jsonl` before that
-moment is still being added, so `used` can still rise. `complete` means the import finished.
+moment is still being added, and every budget reads `unavailable: "importing"` until it is.
+`complete` means the import finished.
 `incomplete` means the import could not read all of that history: the usage ledger changed
 during the import, a row in it could not be read, or the import failed. Earlier consumption may
 be missing from `used`.

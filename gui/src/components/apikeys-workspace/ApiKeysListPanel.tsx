@@ -287,7 +287,7 @@ export default function ApiKeysListPanel({
                       </span>
                       {budget && (
                         <span className={`akp-list-budget${budget.exhausted ? " is-exhausted" : ""}`}>
-                          {t(LIST_BUDGET_COPY[budget.metric], {
+                          {budget.unavailable !== undefined ? t("apiKeyPolicy.list.budgetUnavailable") : t(LIST_BUDGET_COPY[budget.metric], {
                             used: formatBudgetAmount(budget.metric, budget.used, localeTag),
                             limit: formatBudgetAmount(budget.metric, budget.limit, localeTag),
                           })}
