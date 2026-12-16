@@ -306,7 +306,7 @@ characters and credential patterns removed. Capture currently covers the OpenAI 
 `/v1/responses`, which includes Codex. Requests that enter through the native
 `/v1/chat/completions` or `/v1/messages` handlers record no `inferenceProvider`, so an absent badge
 there does not show that OpenRouter omitted the field. A response that names no provider leaves the
-field absent. The dashboard's request table shows it as a translated "via <provider>" badge beside
+field absent. The dashboard's request table shows it as a translated "via &lt;provider&gt;" badge beside
 the model, the request detail lists it as an **Inference provider** value, and `ocx logs` prints
 `via=<provider>`.
 
