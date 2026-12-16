@@ -19,7 +19,7 @@ describe("native Codex install discovery", () => {
 });
 
 test("only three newest releases per root are offered, even if they later fail to run", () => {
-  const root = "/test-home/.codex/packages/app-server-daemon/releases";
+  const root = join("/test-home", ".codex/packages/app-server-daemon/releases");
   const names = ["0.175.0-x", "0.176.0-x", "0.177.0-x", "0.178.0-x"];
   const candidates = nativeCodexInstallCandidates({ env: { HOME: "/test-home", PATH: "" }, platform: "linux", arch: "x64",
     existsSync: path => names.some(name => path === join(root, name, "bin/codex")),
@@ -48,9 +48,10 @@ test("a priority-only resolve adds no npm vendor paths, and Windows never probes
   // Mirrors scripts/diagnostics/windows-version-control async contracts: every path "exists", no PATH.
   expect(nativeCodexInstallCandidates({ env: { PATH: "" }, platform: "win32", arch: "x64", discoverAlternatives: false, ...everything })).toEqual([]);
   expect(nativeCodexInstallCandidates({ env: { PATH: "" }, platform: "win32", arch: "x64", ...everything })).toEqual([]);
-  const appData = nativeCodexInstallCandidates({ env: { PATH: "", APPDATA: "D:/fixture/AppData/Roaming" }, platform: "win32", arch: "x64", ...everything });
+  const roaming = join("D:/fixture", "AppData", "Roaming");
+  const appData = nativeCodexInstallCandidates({ env: { PATH: "", APPDATA: roaming }, platform: "win32", arch: "x64", ...everything });
   expect(appData.length).toBeGreaterThan(0);
-  expect(appData.every(path => path.startsWith("D:/fixture/AppData/Roaming"))).toBe(true);
+  expect(appData.every(path => path.startsWith(roaming))).toBe(true);
   const posixHot = nativeCodexInstallCandidates({ env: { HOME: "/h", PATH: "/usr/bin" }, platform: "linux", arch: "x64", discoverAlternatives: false, ...everything });
-  expect(posixHot.every(path => path.endsWith("/current/bin/codex"))).toBe(true);
+  expect(posixHot.every(path => path.endsWith(join("current", "bin", "codex")))).toBe(true);
 });

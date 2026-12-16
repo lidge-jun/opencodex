@@ -25,8 +25,11 @@ otherwise the selected runtime's incompatibility is re-proven after the selectio
 are captured, and they must still match under the (process-local) selection gate before the
 replacement is persisted. Discovery includes native npm vendors and the app-server-daemon/standalone
 `current` links; release directories are added only for full discovery and limited to the three
-newest per root even if those executables fail to probe. A configured runtime that no longer runs,
-pinned or not, hands over to the newest working candidate.
+newest per root even if those executables fail to probe. Under full discovery, a configured runtime
+that no longer runs, pinned or not, hands over to the newest working candidate; a priority-only
+resolve may first select an earlier valid candidate (an older PATH CLI), and catalog recovery then
+records the newer one. Recovery reports success only when the runtime the priority-only resolver
+then selects also accepts the catalog; otherwise the existing catalog is kept (`unstable_selection`).
 The recovery and race cases are covered by `tests/codex-integration/codex-runtime-recovery.test.ts`.
 
 Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the

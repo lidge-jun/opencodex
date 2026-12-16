@@ -150,3 +150,19 @@ test.skipIf(process.platform === "win32")("recovery reads the replacement's actu
   expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps).kind).toBe("repinned");
   expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
 });
+
+test("recovery does not report success when a newer incompatible install would supersede its choice", () => {
+  const f = fixture();
+  // ~/.local/bin is on the fixed installed list, so the priority-only resolver probes it for an unpinned record.
+  const newest = join(f.home, ".local/bin/codex");
+  mkdirSync(dirname(newest), { recursive: true }); writeFileSync(newest, "binary"); chmodSync(newest, 0o755);
+  const deps = { ...f.deps,
+    execFileSync: (file: string) => file === newest ? "codex-cli 0.179.0" : f.deps.execFileSync(file),
+    supportedEfforts: (runtime: { command: string }) => new Set(runtime.command === f.newer ? ["persistent"] : ["high"]) };
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps);
+  expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
+  expect(runtimeRecoveryResolved(result)).toBe(false);
+  expect(() => assertClientCatalogCompatible(body, { supportedEfforts: () => new Set(["high"]),
+    recoverRuntime: accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, deps)) })).toThrow(ClientCatalogIncompatibleError);
+});
+

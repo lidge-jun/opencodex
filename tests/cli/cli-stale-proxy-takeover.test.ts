@@ -9,7 +9,7 @@ function fixture() {
     selfVersion: "2.100.27", selfPid: 42, parentPid: 41, restartParentPid: null, supervised: true, ocxService: "1",
     commandLine: () => "bun run src/cli.ts start", desktop: () => ({ kind: "none" as const }),
     proveHome: async () => "proven" as const, identity: async () => ({ pid: 12345, version: "2.98.0" }),
-    startIdentity: () => "instance-a", stop: async () => { stopped++; return true; },
+    startIdentity: () => "instance-a", ownershipAllows: () => true, stop: async () => { stopped++; return true; },
     alive: () => false, endpointDead: async () => true, log: () => {},
   };
   return { io, stopped: () => stopped };
@@ -55,12 +55,38 @@ describe("takeover safety boundaries", () => {
       stop: async (_pid, opts) => { instance = "b"; forced = opts.mayTerminate?.() === true; return false; }, alive: () => true });
     expect(result).toBe(false); expect(forced).toBe(false);
   });
-  test("does not force when start identity cannot be read", async () => {
-    const f = fixture(); let fallback: boolean | undefined;
-    await takeOverStaleProxy(live, { ...f.io, startIdentity: () => undefined,
-      stop: async (_pid, opts) => { fallback = opts.allowForcedFallback; return false; }, alive: () => true });
-    expect(fallback).toBe(false);
+  test("never signals when start identity cannot be read", async () => {
+    const f = fixture();
+    expect(await takeOverStaleProxy(live, { ...f.io, startIdentity: () => undefined, alive: () => true })).toBe(false);
+    expect(f.stopped()).toBe(0);
   });
+  test("a service ownership change before the stop refuses it", async () => {
+    const f = fixture();
+    expect(await takeOverStaleProxy(live, { ...f.io, ownershipAllows: () => false })).toBe(false);
+    expect(f.stopped()).toBe(0);
+  });
+  test.skipIf(process.platform === "win32")("stops only the old process: no /api/stop request reaches its service stop route", async () => {
+    // The old proxy's /api/stop runs routeServiceStop, which stops the INSTALLED manager -- the unit
+    // running this replacement. The takeover must reach the process through guarded signals only.
+    const { stopProxy, isProcessAlive } = await import("../../src/lib/process-control");
+    // Not a direct child: killProxy waits synchronously, so a child of this process could not be reaped
+    // and would linger as a zombie. The shell exits at once and the sleep is reparented and reaped.
+    const pid = Number(Bun.spawnSync(["sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"]).stdout.toString().trim());
+    const child = { pid, kill: (signal: NodeJS.Signals) => process.kill(pid, signal) };
+    const requests: string[] = [];
+    try {
+      const f = fixture();
+      const taken = await takeOverStaleProxy({ ...live, pid: child.pid }, { ...f.io,
+        identity: async () => ({ pid: child.pid, version: "2.98.0" }),
+        stop: (pid, opts) => stopProxy(pid, { ...opts, fetchFn: (async (input: string | URL | Request) => {
+          requests.push(String(input)); return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }) as typeof fetch }),
+        alive: pid => isProcessAlive(pid) });
+      expect(requests).toEqual([]);
+      expect(taken).toBe(true);
+      expect(isProcessAlive(child.pid)).toBe(false);
+    } finally { try { child.kill("SIGKILL"); } catch { /* already gone */ } }
+  }, 20_000);
   test("requires both exit and an empty endpoint", async () => {
     for (const override of [{ alive: () => true }, { endpointDead: async () => false }]) {
       const f = fixture(); expect(await takeOverStaleProxy(live, { ...f.io, ...override })).toBe(false);
@@ -88,14 +114,33 @@ describe("service restart handoff", () => {
       expect(process.exitCode).toBe(1);
     } finally { process.exitCode = before ?? 0; }
   });
+  test("a plain installed service with no recorded owner takes the restart", async () => {
+    const { finishUpdateRestartFailure } = await import("../../src/cli/stale-proxy-takeover");
+    const before = process.exitCode; let restarts = 0;
+    try {
+      // `ocx service install` records no owner: resolveServiceOwnership() answers kind "none".
+      const deps = { ownership: () => ({ kind: "none" as const, revision: 0 }), installation: () => ({ state: "installed" as const }),
+        report: () => { throw new Error("unexpected report"); } };
+      expect(await finishUpdateRestartFailure({ ok: false, code: "refused", reason: "service" }, async () => { restarts++; process.exitCode = 0; }, deps)).toBe(true);
+      expect(restarts).toBe(1); expect(process.exitCode).toBe(0);
+    } finally { process.exitCode = before ?? 0; }
+  });
   test("reports other refusals without restarting", async () => {
     const { finishUpdateRestartFailure } = await import("../../src/cli/stale-proxy-takeover");
     const before = process.exitCode; let reports = 0; let restarts = 0;
     try {
-      const deps = { ownership: () => ({ kind: "none" as const, revision: 0 }), installation: () => ({ state: "installed" as const }), report: () => { reports++; } };
-      expect(await finishUpdateRestartFailure({ ok: false, code: "refused", reason: "service" }, async () => { restarts++; }, deps)).toBe(false);
-      expect(await finishUpdateRestartFailure({ ok: false, code: "refused", reason: "desktop" }, async () => { restarts++; }, deps)).toBe(false);
-      expect(reports).toBe(2); expect(restarts).toBe(0); expect(process.exitCode).toBe(1);
+      const installed = () => ({ state: "installed" as const });
+      const cases = [
+        { ownership: () => ({ kind: "unknown", reason: "unreadable" }), installation: installed, reason: "service" },
+        { ownership: () => ({ kind: "owned", revision: 1, ownership: { owner: "desktop", installId: "d", consentGeneration: 1 } }), installation: installed, reason: "service" },
+        { ownership: () => ({ kind: "none", revision: 0 }), installation: () => ({ state: "absent" as const }), reason: "service" },
+        { ownership: () => ({ kind: "none", revision: 0 }), installation: installed, reason: "desktop" },
+      ] as const;
+      for (const c of cases) {
+        const deps = { ownership: c.ownership, installation: c.installation, report: () => { reports++; } } as unknown as Parameters<typeof finishUpdateRestartFailure>[2];
+        expect(await finishUpdateRestartFailure({ ok: false, code: "refused", reason: c.reason }, async () => { restarts++; }, deps)).toBe(false);
+      }
+      expect(reports).toBe(cases.length); expect(restarts).toBe(0); expect(process.exitCode).toBe(1);
     } finally { process.exitCode = before ?? 0; }
   });
 });

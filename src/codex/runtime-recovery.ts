@@ -1,7 +1,7 @@
 import { codexSupportedReasoningEfforts } from "./catalog/effort";
 import { CodexCliSelectionMutationBusyError } from "./cli-update-selection-gate";
 import { compareCodexVersions, discoverCodexRuntimeCandidates, displayCodexRuntimePath, loadPersistedCodexRuntime,
-  observeCodexRuntimeSelection, persistCodexRuntimeIfUnchanged, type ResolveCodexRuntimeDeps,
+  observeCodexRuntimeSelection, persistCodexRuntimeIfUnchanged, resolveCodexRuntime, type ResolveCodexRuntimeDeps,
   type ResolvedCodexRuntime } from "./runtime";
 
 export interface RuntimeRecoveryDeps extends ResolveCodexRuntimeDeps {
@@ -33,6 +33,16 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   const judged = valid.find(candidate => candidate.source === "configured") ?? result.runtime;
   const from = valid.find(candidate => candidate.source === "configured") ?? result.replacedConfigured?.from ?? result.runtime;
   const judgedLadder = ladder(judged);
+  // Success must leave the runtime the priority-only resolver (catalog gate, readiness, Codex sync) will
+  // actually use accepting the catalog: an unpinned "discovered" record can still be superseded there by a
+  // strictly newer installed CLI, which may be the incompatible one.
+  const effectiveAccepts = (chosen: ResolvedCodexRuntime): boolean => {
+    const { supportedEfforts: _ladder, ...resolveDeps } = deps;
+    const effective = resolveCodexRuntime({ ...resolveDeps, discoverAlternatives: false }).runtime;
+    if (effective.command === chosen.command) return true;
+    const supported = ladder(effective);
+    return Boolean(supported && accepts(supported));
+  };
   if (!judgedLadder) return { kind: "none", reason: "selection_unverified" };
   if (accepts(judgedLadder)) {
     // Full discovery may have chosen a different runtime than the priority-only resolver the catalog
@@ -46,6 +56,7 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
         throw error;
       }
     }
+    if (!effectiveAccepts(judged)) return { kind: "none", reason: "unstable_selection" };
     return { kind: "already-compatible", runtime: judged };
   }
   const candidates = valid.filter(candidate => candidate.command !== judged.command && candidate.version !== null
@@ -60,6 +71,7 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
       if (error instanceof CodexCliSelectionMutationBusyError) return { kind: "none", reason: "selection_busy" };
       throw error;
     }
+    if (!effectiveAccepts(candidate)) return { kind: "none", reason: "unstable_selection" };
     console.warn(`[opencodex] Changed incompatible Codex runtime ${displayCodexRuntimePath(from.command)} (${from.version ?? "unknown"}) to ${displayCodexRuntimePath(candidate.command)} (${candidate.version}).`);
     return { kind: "repinned", from, to: candidate };
   }

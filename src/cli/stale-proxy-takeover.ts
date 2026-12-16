@@ -7,6 +7,7 @@ import { inspectDesktopSupervision, type SupervisionEvidence } from "../service/
 import { probeServiceInstallation } from "../service/cli";
 import { resolveServiceOwnership } from "../service/state";
 import { decideStartWithLiveOwner } from "./dispatch";
+import { serviceChildOwnershipDecisionForClassifiedChild } from "../service/service-child-ownership";
 import { computeVersionSkew } from "./version-skew";
 import { reportUpdateRestartFailure, type UpdateRestartResult } from "./update-restart";
 
@@ -18,6 +19,8 @@ interface TakeoverIo {
   proveHome: (live: LiveProxy) => Promise<HomeOwnershipProof>;
   identity: (live: LiveProxy) => ReturnType<typeof proxyIdentityAt>;
   startIdentity: (pid: number) => string | undefined;
+  /** Re-read durable service ownership: a Desktop claim committed during the checks vetoes the stop. */
+  ownershipAllows: () => boolean;
   stop: (pid: number, io: GracefulStopIo) => Promise<boolean>;
   alive: (pid: number) => boolean;
   endpointDead: (live: LiveProxy) => Promise<boolean>;
@@ -41,14 +44,21 @@ export async function takeOverStaleProxy(live: LiveProxy, io: TakeoverIo): Promi
   if (desktop.kind !== "none") return refuse(desktop.kind === "desktop" ? "desktop supervision" : "desktop supervision unverified");
   if (await io.proveHome(live).catch(() => "indeterminate" as const) !== "proven") return refuse("home ownership unproven");
   const instance = io.startIdentity(pid);
+  // The stop below is signal-only, so an instance that cannot be re-verified before each signal is never stopped.
+  if (instance === undefined) return refuse("process instance unverifiable");
   const identity = await io.identity(live).catch(() => null);
-  if (!identity || identity.pid !== pid || identity.version !== live.version || identity.role !== live.role || identity.packageTreeFenced || io.commandLine(pid) !== command || (instance !== undefined && io.startIdentity(pid) !== instance)) return refuse("identity changed");
+  if (!identity || identity.pid !== pid || identity.version !== live.version || identity.role !== live.role || identity.packageTreeFenced || io.commandLine(pid) !== command || io.startIdentity(pid) !== instance) return refuse("identity changed");
   if (Date.now() >= deadline) return refuse("deadline expired");
+  if (!io.ownershipAllows()) return refuse("service ownership changed");
   io.log(`Stopping older OpenCodex ${live.version} (PID ${pid}, port ${live.port}).`);
   try {
-    await io.stop(pid, { runtimeEndpoint: { hostname: live.probeHostname ?? live.hostname ?? "127.0.0.1", port: live.port }, runtimeEndpointOnly: true, exitTimeoutMs: 10000, skipPortWait: true,
-      allowForcedFallback: instance !== undefined,
-      mayTerminate: () => instance !== undefined && io.startIdentity(pid) === instance && io.commandLine(pid) === command && isOcxStartCommandLine(command),
+    // Signals only (SIGTERM, then SIGKILL after 5 s; taskkill on Windows), never POST /api/stop: an
+    // unmanaged proxy's stop route stops the INSTALLED service manager (routeServiceStop), which is the
+    // unit running this replacement, and on Windows it answers 409 respawnable_service. runtimeEndpointOnly
+    // without an endpoint sends no request; every signal re-verifies the same process instance first.
+    await io.stop(pid, { runtimeEndpointOnly: true, exitTimeoutMs: 10000, skipPortWait: true, allowForcedFallback: true,
+      mayTerminate: () => io.startIdentity(pid) === instance && io.commandLine(pid) === command && isOcxStartCommandLine(command)
+        && io.ownershipAllows(),
     });
   } catch (error) {
     if (error instanceof ProxyOwnershipRefusedError) return refuse("proxy refused stop");
@@ -68,6 +78,7 @@ export async function releaseStaleServiceOwner(live: LiveProxy | null, context: 
     proveHome: proveLiveProxyOwnedByHome,
     identity: target => proxyIdentityAt(target.port, { hostname: target.probeHostname ?? target.hostname, expectedPid: target.pid! }),
     startIdentity: startIdentityOf, stop: stopProxy, alive: isProcessAlive,
+    ownershipAllows: () => serviceChildOwnershipDecisionForClassifiedChild(true).kind === "proceed",
     endpointDead: async target => {
       const host = target.probeHostname ?? target.hostname;
       // The liveness probe calls a foreign HTTP listener "dead"; require a vacant socket too.
@@ -81,7 +92,10 @@ export async function releaseStaleServiceOwner(live: LiveProxy | null, context: 
 
 export async function finishUpdateRestartFailure(result: Extract<UpdateRestartResult, { ok: false }>, restart: () => Promise<void>, deps = { ownership: resolveServiceOwnership, installation: probeServiceInstallation, report: reportUpdateRestartFailure }): Promise<boolean> {
   const owner = result.reason === "service" ? deps.ownership() : null;
-  if (owner?.kind === "owned" && owner.ownership.owner === "cli" && deps.installation().state === "installed") {
+  // A plain `ocx service install` records no owner ("none"), like repair accepts; unknown or a foreign
+  // (Desktop) owner still refuses.
+  const cliMayRestart = owner?.kind === "none" || (owner?.kind === "owned" && owner.ownership.owner === "cli");
+  if (cliMayRestart && deps.installation().state === "installed") {
     process.exitCode = 0;
     try { await restart(); } catch { deps.report(result); process.exitCode = 1; return false; }
     const ok = !process.exitCode;
