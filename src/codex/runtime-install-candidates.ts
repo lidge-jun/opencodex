@@ -1,7 +1,15 @@
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import { compareCodexVersions, type ResolveCodexRuntimeDeps } from "./runtime";
+// Type-only: runtime.ts imports this module, so a value import here would close an import cycle.
+import type { ResolveCodexRuntimeDeps } from "./runtime";
+
+/** Release directory names carry a plain x.y.z prefix (the regex below), so numeric order is exact. */
+function compareReleaseVersions(a: string, b: string): number {
+  const left = a.split(".").map(Number), right = b.split(".").map(Number);
+  for (let i = 0; i < 3; i += 1) if (left[i] !== right[i]) return left[i]! - right[i]!;
+  return 0;
+}
 
 /** Existing native installations only. Release directories are enumerated only for full discovery
  * (a hot path with discoverAlternatives: false probes just each root's `current` link), and capped
@@ -24,7 +32,7 @@ export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {})
       try { names = readDir(releases); } catch { names = []; }
       const versions = names.map(name => ({ name, version: name.match(/^(\d+\.\d+\.\d+)(?:-|$)/)?.[1] }))
         .filter((item): item is { name: string; version: string } => Boolean(item.version))
-        .sort((a, b) => compareCodexVersions(b.version, a.version) || a.name.localeCompare(b.name));
+        .sort((a, b) => compareReleaseVersions(b.version, a.version) || a.name.localeCompare(b.name));
       candidates.push(...versions.slice(0, 3).map(item => join(releases, item.name, "bin", "codex")));
     }
   }
