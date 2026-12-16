@@ -37,6 +37,7 @@ const POST_DATA_PATHS: &[&str] = &[
     "/v1/chat/completions",
     "/v1/audio/transcriptions",
     "/v1/alpha/search",
+    "/v1/memories/trace_summarize",
     "/v1/images/generations",
     "/v1/images/edits",
     "/v1/live",

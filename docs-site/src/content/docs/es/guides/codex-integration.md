@@ -31,7 +31,9 @@ Los duplicados existentes se conservan, pero no pueden seleccionarse como una se
 
 Cuando OpenCodex detecta Codex CLI 0.177.0 o posterior, la sincronización conserva `persistent` en los modelos nativos que lo ofrecen, como GPT-6.3 Astra, incluso si `codex debug models --bundled` omite el modelo. Si se desconoce la versión de la CLI, OpenCodex usa la lista de esfuerzos incluida cuando está disponible. Selecciona Persistent en Codex o establece `model_reasoning_effort = "persistent"` para un modelo compatible.
 
-Si una sincronización anterior eliminó Persistent de GPT-6.3 Astra, selecciona un entorno de ejecución de Codex compatible (incluido Codex CLI 0.177.0 o posterior) y vuelve a ejecutar `ocx sync`. OpenCodex restaura la opción cuando el modelo nativo aún conserva su presupuesto de tiempo original y los demás niveles de razonamiento no han cambiado. Reinicia Codex Desktop si sigue mostrando la lista anterior. Tu nivel de razonamiento predeterminado permanece igual.
+Si una sincronización anterior eliminó Persistent de GPT-6.3 Astra, selecciona un entorno de ejecución de Codex compatible (incluido Codex CLI 0.177.0 o posterior) y vuelve a ejecutar `ocx sync`. OpenCodex restaura la opción cuando el modelo nativo tiene instrucciones de Persistent válidas y un presupuesto de tiempo, y los demás niveles de razonamiento coinciden con el modelo publicado. Reinicia Codex Desktop si sigue mostrando la lista anterior. Tu nivel de razonamiento predeterminado permanece igual.
+
+Para un modelo enrutado, añade `"persistent"` a la configuración `modelReasoningEfforts` del proveedor para ese modelo y así activarlo. El modelo debe coincidir con una fila nativa del catálogo que tenga metadatos de Persistent, Codex debe ser la versión 0.177.0 o posterior y el proveedor debe aceptar el esfuerzo `"disabled"` que Codex envía. OpenCodex reenvía `"disabled"` solo a las rutas que lo activaron; las demás rutas usan su nivel de razonamiento estándar más alto.
 
 OpenCodex serializa su configuración Codex. En Windows, un archivo mantenido temporalmente abierto por otro proceso obtiene un breve reintento limitado. Si el acceso permanece ocupado, vuelva a intentar la operación en breve; OpenCodex conserva la evidencia de bloqueo existente y no utiliza ese fallo de acceso para hacerse cargo de la cerradura de otro escritor.
 
@@ -221,7 +223,17 @@ $CODEX_HOME/opencodex-catalog.json
 $CODEX_HOME/models_cache.json
 ```
 
-En macOS, opencodex comprueba el CLI incluido en la app de Codex en `/Applications/ChatGPT.app` y luego en `~/Applications/ChatGPT.app` tras selecciones explícitas, shims, PATH, instalaciones establecidas y el respaldo del `codex` simple ejecutable; exige que la identidad XML `Info.plist` del paquete sea `com.openai.codex` y nunca reemplaza automáticamente una selección persistente ejecutable por un candidato de aplicación. Cuando no se encuentra ningún CLI de Codex, la sonda de catálogo que respalda la disponibilidad de `ocx connect status` también prueba esas ubicaciones incluidas en la aplicación. Así, un Child cuyo único Codex sea el CLI incluido informa sus niveles de razonamiento en vez de `unverified`; cada ejecución sigue pasando las comprobaciones siguientes.
+En macOS, OpenCodex comprueba `/Applications/ChatGPT.app` y luego `~/Applications/ChatGPT.app`
+tras las selecciones explícitas, los shims, PATH, las instalaciones conocidas y el comando
+`codex` sin ruta. Comprueba que el identificador en el archivo XML `Info.plist` sea
+`com.openai.codex` para identificar la aplicación.
+
+Si la CLI independiente detectada previamente es anterior a 0.177.0, OpenCodex puede pasar
+a la CLI verificada de `CodexCLI.app` de la versión 0.177.0 o posterior para que GPT-6.3 Astra
+conserve Persistent. Una selección manual o una ruta `CODEX_CLI_PATH` válida tiene prioridad.
+Ejecuta `ocx status` para comprobar la versión seleccionada y `ocx sync` para actualizar el
+catálogo. Si no se detecta ninguna CLI, la sonda de catálogo de `ocx connect status` también
+prueba las rutas de la aplicación. Cada ejecución pasa por las comprobaciones siguientes.
 
 Las comprobaciones de ejecución también reconocen `Codex.app` y `ChatGPT.app` en cualquier ubicación, incluidos los paquetes trasladados, las selecciones explícitas de `CODEX_CLI_PATH` o los comandos de ejecución configurados y los alias mediante enlaces simbólicos. Un nombre reconocido activa la verificación; no concede confianza. Antes de cada ejecución, el paquete canónico y el binario exacto deben superar la verificación estricta de firmas con el Team ID de OpenAI y la política de propiedad, permisos y directorios antecesores. El binario debe resolverse dentro de `Contents/` del paquete (incluido `Codex.app/Contents/Resources/codex-aarch64-apple-darwin`); los paquetes o binarios que no puedan resolverse se rechazan. Las CLI ajenas a paquetes de aplicaciones y los paquetes de terceros conservan su política de ejecución existente.
 
@@ -1023,8 +1035,6 @@ La selección de proxy, el soporte SOCKS5h, la verificación de certificados y e
 
 
 **Pool sin la cuenta principal.** `"codexPool": {"poolOnly": true}` limita la selección automática a cuentas añadidas aptas; no ordena, conserva ni recurre a la principal y trata una fijación manual sobre ella como ausente. Sin una cuenta permitida, rechaza. Los modelos con cuenta explícita, incluido `__main__`, y Direct siguen pudiendo usarla. Está desactivado por defecto.
-
-En macOS, después de selecciones explícitas, shims, PATH, instalaciones conocidas y el fallback `codex` ejecutable, se examina la CLI de `/Applications/ChatGPT.app` y `~/Applications/ChatGPT.app`. Exige `com.openai.codex` en el XML `Info.plist` y nunca sustituye una selección persistida ejecutable automáticamente. Sin otra CLI, la comprobación de catálogo de `ocx connect status` también consulta esos paquetes para no informar `unverified` cuando la aplicación es la única instalación.
 
 **Diagnóstico del prefijo de caché.** Solo conserva procedencia y etiquetas de igualdad HMAC del proceso para cuenta, clave de caché, encabezados de sesión e instrucciones, herramientas y mensajes ordenados; nunca texto, nombres de herramientas o IDs originales. La clave aleatoria es independiente, no persiste y solo permite comparar dentro del proceso.
 

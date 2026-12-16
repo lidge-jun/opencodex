@@ -93,6 +93,7 @@ import { finishUpstreamNativeEntry } from "./derive-entry";
 import { finalizeAutoReviewModelOverride } from "./auto-review";
 import { gatedNativeAccountLabel, gatedNativeReauthSuppressionReason, warnGatedNativeSuppressedOnce } from "./gated-native-warn";
 import { reserveCatalogSuppressionReason, warnReserveSuppressedOnce } from "./reserve-warn";
+import { observedUltraFastModelsBySelector } from "./native-ultrafast";
 
 interface RetainedCatalogSyncRead {
   readonly catalogPath: string;
@@ -523,6 +524,7 @@ function writeRetainedCatalogSync({
     : [];
   catalog.models = mergeCatalogEntriesFromObservedState({
     ultraFastTier: ultraFastTierEnabled(config),
+    observedUltraFastModelsBySelector: observedUltraFastModelsBySelector(config),
     configuredUltraFastSlugs: configuredUltraFastSlugs(orderedGoModels),
     retainedFlexPolicyBySlug: retainedFlexPolicyBySlug(config.providers ?? {}, catalogModelsForMerge, orderedGoModels),
     modelPickerOrder,

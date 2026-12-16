@@ -13,6 +13,8 @@ export const CLIENT_LABELS = {
   aside: "Aside",
   antigravity: "Antigravity",
   agy: "Antigravity CLI (agy)",
+  t3code: "T3 Code",
+  goat: "GOAT",
   "openviking-vlm": "openviking-vlm",
   "openviking-planner": "openviking-planner",
   vikingbot: "VikingBot",

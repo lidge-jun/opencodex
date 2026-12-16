@@ -183,7 +183,7 @@ function attachPendingReasoningToCallOwner(
   }
 }
 
-const REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "disabled", "persistent"]);
 
 export function hasValidatedActiveReasoningEffort(options: Pick<OcxRequestOptions, "reasoning" | "thinkingEnabled">): boolean {
   return options.thinkingEnabled ?? (options.reasoning !== undefined && options.reasoning !== "none");

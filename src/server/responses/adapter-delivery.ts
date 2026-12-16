@@ -209,6 +209,7 @@ export async function deliverAdapterResponse(
       ? guardTerminalEventStream({
           parsed,
           firstEvents: recoveredEvents,
+          inboundWire: options.inboundWire,
           adapterName: transportState.activeAdapter.name,
           maxAutoContinuations: 1,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
@@ -314,6 +315,7 @@ export async function deliverAdapterResponse(
         declaredToolNames,
         bareCustomToolNames,
         enforceDeclaredToolNames: options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
+        comboAttempt: options.comboAttempt,
         terminalRefusalAsFailed: options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
         escapeMemoryCitationTags: options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
         toolParameterSchemas,
@@ -372,6 +374,8 @@ export async function deliverAdapterResponse(
         for await (const event of guardTerminalEventStream({
           parsed,
           firstEvents: (async function* () { yield* recoveredEvents; })(),
+          inboundWire: options.inboundWire,
+          bufferedBudget: translatorBudget,
           adapterName: transportState.activeAdapter.name,
           maxAutoContinuations: 1,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
@@ -432,6 +436,7 @@ export async function deliverAdapterResponse(
       declaredToolNames,
       bareCustomToolNames,
       enforceDeclaredToolNames: options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
+      comboAttempt: options.comboAttempt,
       escapeMemoryCitationTags: options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
       toolParameterSchemas,
       freeformToolNames,

@@ -1,0 +1,168 @@
+import { expect, test } from "bun:test";
+import { assertClientCatalogCompatible, ClientCatalogIncompatibleError } from "../../src/client/catalog-compatibility";
+
+const body = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [{ effort: "persistent" }] }] });
+
+test("a catalog incompatibility can recover only with a compatible ladder", () => {
+  let calls = 0;
+  assertClientCatalogCompatible(body, {
+    supportedEfforts: () => new Set(["high"]),
+    recoverRuntime: accepts => { calls++; return accepts(new Set(["persistent"])); },
+  });
+  expect(calls).toBe(1);
+  expect(() => assertClientCatalogCompatible(body, {
+    supportedEfforts: () => new Set(["high"]), recoverRuntime: accepts => accepts(new Set(["high"])),
+  })).toThrow(ClientCatalogIncompatibleError);
+});
+
+test("a compatible catalog never invokes recovery", () => {
+  let calls = 0;
+  assertClientCatalogCompatible(body, { supportedEfforts: () => new Set(["persistent"]), recoverRuntime: () => { calls++; return true; } });
+  expect(calls).toBe(0);
+});
+
+import { afterEach } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../../src/codex/runtime-recovery";
+import { loadPersistedCodexRuntime, persistCodexRuntime, resolveCodexRuntime } from "../../src/codex/runtime";
+
+const cleanup: string[] = [];
+afterEach(() => { for (const path of cleanup.splice(0)) rmSync(path, { recursive: true, force: true }); });
+function fixture(origin: "pinned" | "discovered" = "pinned") {
+  const root = mkdtempSync(join(tmpdir(), "ocx-recovery-test-")); cleanup.push(root);
+  const configDir = join(root, "config"), home = join(root, "home");
+  const old = join(root, "old", "codex");
+  const newer = join(home, ".codex/packages/app-server-daemon/releases/0.178.0-x86_64-unknown-linux-musl/bin/codex");
+  for (const path of [old, newer]) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "binary"); chmodSync(path, 0o755); }
+  persistCodexRuntime({ command: old, version: "0.177.3", source: "configured" }, { configDir }, origin);
+  const deps = { configDir, env: { HOME: home, PATH: "" }, platform: "linux" as const, arch: "x64",
+    execFileSync: (file: string) => {
+      if (file === old) return "codex-cli 0.177.3";
+      if (file === newer) return "codex-cli 0.178.0";
+      throw new Error("Missing optional dependency");
+    },
+    supportedEfforts: (runtime: { command: string }) => new Set(runtime.command === newer ? ["persistent"] : ["high"]),
+  };
+  return { root, configDir, home, old, newer, deps };
+}
+
+test("a pinned incompatible runtime is replaced only by a compatible newer candidate", () => {
+  const f = fixture();
+  expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), f.deps).kind).toBe("repinned");
+  const saved = loadPersistedCodexRuntime(f.deps);
+  expect(saved?.command).toBe(f.newer); expect(saved?.selectedVersion).toBe("0.178.0"); expect(saved?.origin).toBe("discovered");
+});
+
+test("a valid environment override leaves the pin untouched", () => {
+  const f = fixture(); const before = readFileSync(join(f.configDir, "codex-runtime.json"), "utf8");
+  expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), { ...f.deps, env: { ...f.deps.env, CODEX_CLI_PATH: f.old } }).kind).toBe("environment-override");
+  expect(readFileSync(join(f.configDir, "codex-runtime.json"), "utf8")).toBe(before);
+});
+
+test("no compatible candidate leaves the pin untouched", () => {
+  const f = fixture(); const before = readFileSync(join(f.configDir, "codex-runtime.json"), "utf8");
+  expect(recoverCodexRuntimeForCatalog(() => false, f.deps).kind).toBe("none");
+  expect(readFileSync(join(f.configDir, "codex-runtime.json"), "utf8")).toBe(before);
+});
+
+test("a concurrent selection change is not overwritten", () => {
+  const f = fixture();
+  const result = recoverCodexRuntimeForCatalog(supported => {
+    if (!supported.has("persistent")) return false;
+    persistCodexRuntime({ command: f.old, version: "0.177.3", source: "configured" }, f.deps, "discovered");
+    return true;
+  }, f.deps);
+  expect(result).toEqual({ kind: "none", reason: "selection_changed" });
+  expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.old);
+});
+
+test("a selection that is compatible when re-checked after the stamp is not replaced", () => {
+  const f = fixture(); const before = readFileSync(join(f.configDir, "codex-runtime.json"), "utf8");
+  // The caller's verdict came from an earlier selection; the stamped one already accepts the catalog.
+  const result = recoverCodexRuntimeForCatalog(() => true, f.deps);
+  expect(result.kind).toBe("already-compatible");
+  expect(runtimeRecoveryResolved(result)).toBe(true);
+  expect(readFileSync(join(f.configDir, "codex-runtime.json"), "utf8")).toBe(before);
+});
+
+test("a broken pinned runtime resolves to the newest working candidate, not an older PATH entry", () => {
+  const f = fixture();
+  const pathDir = join(f.root, "bin"); const onPath = join(pathDir, "codex");
+  mkdirSync(pathDir, { recursive: true }); writeFileSync(onPath, "binary"); chmodSync(onPath, 0o755);
+  rmSync(f.old);
+  const deps = { ...f.deps, env: { ...f.deps.env, PATH: pathDir },
+    execFileSync: (file: string) => file === onPath ? "codex-cli 0.170.0" : f.deps.execFileSync(file) };
+  const result = resolveCodexRuntime(deps);
+  expect(result.replacedConfigured?.from.command).toBe(f.old);
+  expect(result.runtime.command).toBe(f.newer);
+});
+
+test("a compatible replacement chosen by full discovery is persisted for priority-only resolves", () => {
+  const f = fixture();
+  const pathDir = join(f.root, "bin"); const onPath = join(pathDir, "codex");
+  mkdirSync(pathDir, { recursive: true }); writeFileSync(onPath, "binary"); chmodSync(onPath, 0o755);
+  rmSync(f.old);
+  const deps = { ...f.deps, env: { ...f.deps.env, PATH: pathDir },
+    execFileSync: (file: string) => file === onPath ? "codex-cli 0.170.0" : f.deps.execFileSync(file) };
+  // Before recovery the priority-only resolver (catalog gate, readiness) still lands on the older PATH CLI.
+  expect(resolveCodexRuntime({ ...deps, discoverAlternatives: false }).runtime.command).toBe(onPath);
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps);
+  expect(result.kind).toBe("already-compatible");
+  expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
+  expect(resolveCodexRuntime({ ...deps, discoverAlternatives: false }).runtime.command).toBe(f.newer);
+});
+
+test("an unpinned discovery is superseded by the daemon release", () => {
+  const f = fixture("discovered");
+  const result = resolveCodexRuntime(f.deps);
+  expect(result.runtime.command).toBe(f.newer);
+  expect(result.supersededDiscovered?.from.version).toBe("0.177.3");
+});
+
+test("a broken npm shim is skipped in favor of a valid daemon binary", () => {
+  const f = fixture();
+  const shim = join(f.home, ".local/bin/codex"); mkdirSync(dirname(shim), { recursive: true }); writeFileSync(shim, "broken"); chmodSync(shim, 0o755);
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), f.deps);
+  expect(result.kind).toBe("repinned"); expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.newer);
+});
+
+test("three broken newest releases do not fall through to an older fourth", () => {
+  const f = fixture(); const root = join(f.home, ".codex/packages/app-server-daemon/releases");
+  for (const version of ["0.179.0", "0.180.0", "0.181.0"]) {
+    const path = join(root, `${version}-x86_64-unknown-linux-musl/bin/codex`);
+    mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "broken"); chmodSync(path, 0o755);
+  }
+  const before = readFileSync(join(f.configDir, "codex-runtime.json"), "utf8");
+  expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), f.deps).kind).toBe("none");
+  expect(readFileSync(join(f.configDir, "codex-runtime.json"), "utf8")).toBe(before);
+});
+
+test.skipIf(process.platform === "win32")("recovery reads the replacement's actual bundled catalog", () => {
+  const f = fixture();
+  writeFileSync(f.newer, "#!/bin/sh\nprintf '%s\\n' '{\"models\":[{\"slug\":\"fixture\",\"base_instructions\":\"fixture\",\"supported_reasoning_levels\":[{\"effort\":\"high\"},{\"effort\":\"persistent\"}]}]}'\n");
+  // The selected runtime's own ladder is re-read after the stamp, so it needs a real catalog too.
+  writeFileSync(f.old, "#!/bin/sh\nprintf '%s\\n' '{\"models\":[{\"slug\":\"fixture\",\"base_instructions\":\"fixture\",\"supported_reasoning_levels\":[{\"effort\":\"high\"}]}]}'\n");
+  // 0.167.0, as on the fleet: from 0.177.0 the ladder grants Persistent regardless of the bundled catalog.
+  const { supportedEfforts: _unused, ...rest } = f.deps;
+  const deps = { ...rest, execFileSync: (file: string) => file === f.old ? "codex-cli 0.167.0" : rest.execFileSync(file) };
+  expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps).kind).toBe("repinned");
+  expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
+});
+
+test("recovery does not report success when a newer incompatible install would supersede its choice", () => {
+  const f = fixture();
+  // ~/.local/bin is on the fixed installed list, so the priority-only resolver probes it for an unpinned record.
+  const newest = join(f.home, ".local/bin/codex");
+  mkdirSync(dirname(newest), { recursive: true }); writeFileSync(newest, "binary"); chmodSync(newest, 0o755);
+  const deps = { ...f.deps,
+    execFileSync: (file: string) => file === newest ? "codex-cli 0.179.0" : f.deps.execFileSync(file),
+    supportedEfforts: (runtime: { command: string }) => new Set(runtime.command === f.newer ? ["persistent"] : ["high"]) };
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps);
+  expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
+  expect(runtimeRecoveryResolved(result)).toBe(false);
+  expect(() => assertClientCatalogCompatible(body, { supportedEfforts: () => new Set(["high"]),
+    recoverRuntime: accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, deps)) })).toThrow(ClientCatalogIncompatibleError);
+});
+

@@ -8,7 +8,8 @@ const CLIENT_ICONS: Record<UsageClient, string | null> = {
   codex_cli: "openai.svg", codex_desktop: "openai.svg", codex_ide: "openai.svg",
   claude_code: "claude-color.svg", claude_desktop: "claude-color.svg",
   grok: "grok.svg", opencode: "opencode.svg", hermes: "hermes-agent.svg", aside: "aside.svg",
-  antigravity: "antigravity-color.svg", agy: "antigravity-color.svg", "openviking-vlm": null, "openviking-planner": null, vikingbot: null, other: null, unknown: null,
+  antigravity: "antigravity-color.svg", agy: "antigravity-color.svg", t3code: "t3code.svg", goat: "goat.svg",
+  "openviking-vlm": null, "openviking-planner": null, vikingbot: null, other: null, unknown: null,
 };
 
 /** Render only classified enum values, including when reading older or malformed cached rows. */

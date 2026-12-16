@@ -37,6 +37,7 @@ export const CONFIGURABLE_JSON_BODY_ROUTES: ReadonlySet<string> = new Set([
  * reserving that allowance for them would refuse traffic the limit never covered.
  */
 export const UNGATED_LOOPBACK_ROUTES: ReadonlySet<string> = new Set([
+  "/v1/memories/trace_summarize",
   "/v1/audio/transcriptions",
   "/v1/audio/transcriptions/stream",
   "/v1/models",
