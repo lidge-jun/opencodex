@@ -306,8 +306,9 @@ characters and credential patterns removed. Capture currently covers the OpenAI 
 `/v1/responses`, which includes Codex. Requests that enter through the native
 `/v1/chat/completions` or `/v1/messages` handlers record no `inferenceProvider`, so an absent badge
 there does not show that OpenRouter omitted the field. A response that names no provider leaves the
-field absent. The dashboard shows it as a `via <provider>` badge beside the model and in the detail
-view, and `ocx logs` prints `via=<provider>`.
+field absent. The dashboard's request table shows it as a translated "via <provider>" badge beside
+the model, the request detail lists it as an **Inference provider** value, and `ocx logs` prints
+`via=<provider>`.
 
 Failed request rows can include bounded `upstreamErrorType`, `upstreamErrorCode`, and
 `upstreamRequestId` diagnostics. On the Codex upstream WebSocket path, a bare error followed by
