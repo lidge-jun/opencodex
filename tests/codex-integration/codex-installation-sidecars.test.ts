@@ -10,6 +10,7 @@ import { clearCodexUpstreamHealth, clearThreadAccountMap, resetCodexRoutingForMa
 import { saveConfig } from "../../src/config";
 import { flushConfigDirHardeningAndReaps } from "../../src/config/paths";
 import { handleImages } from "../../src/server/images";
+import { handleMemories } from "../../src/server/memories";
 import { handleLive } from "../../src/server/live";
 import { handleSearch } from "../../src/server/search";
 import * as requestBodyModule from "../../src/server/request-decompress";
@@ -108,7 +109,7 @@ async function call(surface: Surface, selected: OcxConfig, headerPresent: boolea
   const session = Object.freeze({ model: "gpt-realtime", client_metadata: metadata });
   const raw = Object.freeze({ model: "gpt-5", query: "fixture", prompt: "fixture", sdp: "fixture-sdp", session, client_metadata: metadata });
   const original = JSON.stringify(raw);
-  const headers = new Headers({ authorization: `Bearer ${callerToken}`, "chatgpt-account-id": "caller-account" });
+  const headers = new Headers({ authorization: `Bearer ${callerToken}`, "chatgpt-account-id": "caller-account", "x-openai-account-routing-override": "workspace" });
   if (selected.activeCodexAccountId === MAIN_CODEX_ACCOUNT_ID) headers.delete("authorization");
   if (headerPresent) { headers.set(install, callerId); headers.set(turn, callerTurn); headers.set(attest, "caller-attestation"); }
   const path = surface === "search" ? "alpha/search" : surface.startsWith("live-") ? "realtime/calls" : `images/${surface}`;
@@ -173,6 +174,8 @@ for (const defaults of [false, true]) for (const headerPresent of [false, true])
       : kind === "main-pool" ? `Bearer ${storedMainToken}` : `Bearer ${callerToken}`);
     expect(wire.headers.get("chatgpt-account-id")).toBe(kind === "pool" ? "canonical-sidecar-a"
       : kind === "main-pool" ? "stored-main-account" : "caller-account");
+    if (surface === "generations" || surface === "edits")
+      expect(wire.headers.get("x-openai-account-routing-override")).toBe(kind === "main" ? "workspace" : null);
     expect(wire.redirect).toBe("manual");
   });
 }
@@ -217,4 +220,21 @@ for (const surface of surfaces) test(`${surface} late identity failure returns 5
     hook.mockRestore();
     if (originalSecret) writeFileSync(home.path("codex-installation-secret"), originalSecret);
   }
+});
+
+
+for (const kind of ["pool", "main-pool"] as const) test(`memory relay ${kind} does not send the caller routing override`, async () => {
+  const selected = config(kind, true);
+  selected.providers.openai!.headers!["X-Openai-Account-Routing-Override"] = "configured";
+  resetCodexRoutingForManualSelection(selected.activeCodexAccountId!);
+  const headers = new Headers({ authorization: `Bearer ${callerToken}`, "content-type": "application/json", "x-openai-account-routing-override": "workspace" });
+  if (kind === "main-pool") headers.delete("authorization");
+  const req = new Request("http://localhost/v1/memories/trace_summarize", { method: "POST", headers, body: "{}" });
+  const response = await handleMemories(req, selected, { model: "", provider: "" }, undefined,
+    kind === "main-pool" ? { kind: "environment", source: "bearer", contextPrincipalId: "fixture" } : undefined);
+  await response.text();
+  expect(response.status).toBe(200);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.headers.has("x-openai-account-routing-override")).toBe(false);
+  expect(sent[0]!.headers.get("authorization")).toBe(kind === "pool" ? "Bearer sidecar-a-fixture-token" : `Bearer ${storedMainToken}`);
 });

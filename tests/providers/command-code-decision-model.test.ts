@@ -109,7 +109,7 @@ describe("a chat request that reaches a Command Code decision model fails fast",
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
       sends.push(url);
-      if (url === "https://api.commandcode.ai/alpha/generate") return new Response(COMPLETED);
+      if (url === "https://api.commandcode.ai/v1/generate") return new Response(COMPLETED);
       if (url === "https://api.commandcode.ai/provider/v1/chat/completions") {
         if (String(init?.body ?? "").includes(FAILING)) {
           return Response.json({ error: { message: "fixture outage", type: "server_error" } }, { status: 503 });
@@ -194,7 +194,7 @@ describe("a chat request that reaches a Command Code decision model fails fast",
       expect(served.status, await served.text()).toBe(200);
     }
     expect(sends).toEqual([
-      "https://api.commandcode.ai/alpha/generate",
+      "https://api.commandcode.ai/v1/generate",
       "https://api.commandcode.ai/provider/v1/chat/completions",
     ]);
   });
@@ -286,7 +286,7 @@ test("an OAuth decision route is refused before any credential is resolved or re
     // The decision target is refused locally; the combo moves on and the chat sibling serves.
     expect(response.status, body).toBe(200);
     expect(body).toContain("OK");
-    expect(sends).toEqual(["https://api.commandcode.ai/alpha/generate"]);
+    expect(sends).toEqual(["https://api.commandcode.ai/v1/generate"]);
     expect(isComboTargetInCooldown("pair", servedTarget)).toBe(false);
   });
 
@@ -307,7 +307,7 @@ test("an OAuth decision route is refused before any credential is resolved or re
     // A failed upstream, no send for the decision candidate, then the chat candidate.
     expect(sends).toEqual([
       "https://api.commandcode.ai/provider/v1/chat/completions",
-      "https://api.commandcode.ai/alpha/generate",
+      "https://api.commandcode.ai/v1/generate",
     ]);
     // Every taken hop starts from the candidate that actually sent; the decision candidate never is a source.
     const taken = recentFallbackEvents().filter(event => event.outcome === "taken");

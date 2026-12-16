@@ -152,7 +152,9 @@ reload하지 않고 예전 프로세스가 계속 서비스합니다. 작업 스
 `ocx service restart`가 거부되므로, `ocx status`(`ocx doctor`는 아님)가 대신 동작하는 순서를 안내합니다. Home이 추가한
 링크라면 Home에서 `ocx link revoke --link-id <id>`(Home에 링크가 더 이상 없으면 Child에서 `ocx disconnect --expect-link <id>`),
 그다음 `ocx service restart`, 그리고 링크를 다시 추가합니다. Child가 시작한 링크라면 Child에서 `ocx disconnect`, 그다음
-`ocx service restart`, 그리고 다시 연결합니다. Child의 링크 기록을 읽을 수 없고 어느 기록도 그 링크를 가리키지 않으면 누가
+`ocx service restart`, 그리고 다시 연결합니다. Child의 `client-link.json`이 더 이상 그 링크를 가리키지 않으면 연결 해제가
+Home에서 링크를 취소하지 못하므로, 연결 해제 직후 Home에서 `ocx link revoke --link-id <id>`를 실행하라는 단계가 추가됩니다.
+Home에 링크가 남아 있는 동안 다시 연결하면 `link_exists`로 실패합니다. Child의 링크 기록을 읽을 수 없고 어느 기록도 그 링크를 가리키지 않으면 누가
 시작했는지 알 수 없고 `--expect-link`도 거부되므로, 연결 해제 단계를 안내하지 않고 먼저 Child에서 `ocx connect status --json`,
 Home에서 `ocx link status`로 링크를 확인하라고 안내합니다. Desktop 설치에서는 기존 Desktop 안내가 제시하는 해결 방법이 대신 유지됩니다. 프록시가 더 새로우면 CLI를 업그레이드하거나
 `PATH`가 원하는 설치를 가리키도록 수정하십시오. 이 진단은 서비스를 복구하거나 요청 허용

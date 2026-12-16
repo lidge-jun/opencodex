@@ -76,6 +76,11 @@ On Windows a running proxy keeps `node_modules\bun\bin` open, so a manual
 for a manual reinstall, stop it first (`ocx stop`), install, then restart through the owning service
 (`ocx service restart`) or `ocx start` when unmanaged. `ocx doctor` prints this sequence when it finds
 a package install whose bundled runtime never unpacked.
+
+When a supervised service starts after an update and finds a strictly older OpenCodex proxy on its
+port, it stops that proxy only after verifying that it is an `ocx start` process belonging to the same
+home and not run by the desktop app. If ownership or shutdown cannot be confirmed, the service stays
+out of the way and logs the reason.
 :::
 
 Verify both command aliases are on your `PATH`:

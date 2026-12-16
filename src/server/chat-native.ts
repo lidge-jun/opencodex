@@ -1,4 +1,5 @@
 import { sealCredentialRefusal } from "./credential-recovery-attempt";
+import { retainAdapterFailureResponse } from "./responses/image-context-recovery";
 import { recordUpstreamProviderErrorDetail } from "./request-log-failure-detail";
 import { normalizeNativeChatContent } from "../adapters/openai-chat/native-content";
 import { attachComboFailureEvidence, ownedChatErrorPayload, type ClientErrorContract } from "../lib/client-error-body";
@@ -19,8 +20,8 @@ import {
   collectChatCompletion,
   isChatCompletionsStreamError,
 } from "../chat/outbound";
-import { applyChatEffortCap, chatCollabSurface, effortCapAppliesTo, resolvePinnedEffort, supportedLadderFor } from "./effort-policy";
-import { mapReasoningEffort } from "../reasoning-effort";
+import { applyChatEffortCap, chatCollabSurface, effortCapAppliesTo, resolvePinnedEffort, supportedLadderFor, supportsPersistent } from "./effort-policy";
+import { isPersistentReasoningEffort, mapReasoningEffort } from "../reasoning-effort";
 import {
   classifyError,
   cyberPolicyErrorType,
@@ -65,6 +66,8 @@ import { ambiguousResendAllowanceFor, selfContainedChatBody } from "./responses/
 import {
   hasKeyPoolFailover,
   readQuotaResetAt,
+  QueuedMistralKeysExhaustedError,
+  reselectQueuedMistralKey,
   selectProactiveApiKeyTransport,
   rateLimitRetryDelayMs,
   rateLimitRetryPolicyFor,
@@ -162,10 +165,13 @@ function normalizePinnedChatEffort(options: HandleNativeChatOptions): void {
   logCtx.requestedEffort = from;
   // Compaction is normally excluded by native-route eligibility; preserve that boundary here too.
   const compaction = chatBody.compaction_trigger !== undefined;
-  const pinned = !compaction
+  // Codex Persistent ("persistent" or its wire value "disabled") is never forwarded raw. A route that
+  // can run it keeps the caller's choice over an operator pin; any other route gets a standard rung.
+  const persistent = isPersistentReasoningEffort(from);
+  const pinned = !compaction && !(persistent && supportsPersistent(route))
     ? resolvePinnedEffort(route, selector, config)
     : undefined;
-  let normalizeForWire = false;
+  let normalizeForWire = persistent;
   if (pinned !== undefined) {
     logCtx.requestedEffort = from ? `${from}->${pinned}` : pinned;
     if (pinned === "none") delete chatBody.reasoning_effort;
@@ -518,6 +524,8 @@ export async function runNativeChatAttempt(
   };
 
   let responseOwnsDistributedKey = true;
+  let wireSends = 0;
+  const triedKeyPoolKeys = new Set<string>();
   const send = async (
     request: AdapterRequest,
     recovery?: "rate-limit-429" | "key-401" | "key-429" | UpstreamSendRecovery,
@@ -555,8 +563,12 @@ export async function runNativeChatAttempt(
                 if (outputDelivered) throw new Error("Provider key selection is unavailable during the native Chat turn");
                 if (!providerAffinityGenerationIsCurrent(config, route.providerName, activeProvider)) throw new Error("Provider affinity selection is no longer available");
                 if (attempt >= 3) throw new Error("Provider key selection changed repeatedly before native Chat dispatch");
-                let current = resolveCurrentProviderApiKeyTransport(config, route.providerName, activeProvider);
-                if (!current && activeProvider.requestPacing?.enabled
+                const local = activeProvider._apiKeyAttempt?.requestLocal;
+                let current = local
+                  ? reselectQueuedMistralKey(config, route.providerName, activeProvider, triedKeyPoolKeys,
+                    typeof execution.chatBody.prompt_cache_key === "string" ? execution.chatBody.prompt_cache_key : undefined)
+                  : resolveCurrentProviderApiKeyTransport(config, route.providerName, activeProvider);
+                if (!local && !current && activeProvider.requestPacing?.enabled
                   && (activeProvider.requestPacing.keys || activeProvider.requestPacing.keySelection === "round-robin")) {
                   const fresh = resolveCurrentProviderApiKeyTransport(config, route.providerName, { ...activeProvider, _apiKeyAttempt: undefined });
                   if (fresh) current = selectProactiveApiKeyTransport(config, route.providerName, fresh) ?? fresh;
@@ -616,6 +628,7 @@ export async function runNativeChatAttempt(
                   applyUpstreamRecoveryInit({
                     ...init, method: request.method, headers, body: request.body,
                     ...physicalSendObserverInit(observeAutoPause, request.url, () => {
+                      wireSends++;
                       noteProviderAttemptSend(logCtx, route.providerName, activeProvider, logCtx.usageLogInputTokens, transportRecovery ?? recovery);
                     }),
                   }, transportRecovery),
@@ -665,7 +678,6 @@ export async function runNativeChatAttempt(
     const retryPolicy = rateLimitRetryPolicyFor(activeProvider);
     let retries = 0;
     let autoPauseMoves = 0;
-    const triedKeyPoolKeys = new Set<string>();
     for (;;) {
       let priorResponse = response;
       for (; wasAccountAutoPaused(response) && !isAutomaticReplayBlocked(response) && config.providers[route.providerName]?.apiKey && autoPauseMoves < 3 && transientSendAvailable(); autoPauseMoves++) {
@@ -705,7 +717,8 @@ export async function runNativeChatAttempt(
     }
     // Same reason as above, plus a second one: rotating here would write a cooldown against
     // a key that rate-limited nothing, and that false signal outlives the request.
-    while ((response.status === 429 || (response.status === 403 && !wasAccountAutoPaused(response)) || (response.status === 401 && activeProvider._apiKeyAttempt?.distributed))
+    while ((response.status === 429 || (response.status === 403 && !wasAccountAutoPaused(response))
+      || (response.status === 401 && (activeProvider._apiKeyAttempt?.distributed || activeProvider._apiKeyAttempt?.requestLocal)))
       && responseOwnsDistributedKey && !isAutomaticReplayBlocked(response) && hasKeyPoolFailover(activeProvider)) {
       const failureStatus = response.status;
       if (activeProvider.apiKey) triedKeyPoolKeys.add(activeProvider.apiKey);
@@ -743,15 +756,29 @@ export async function runNativeChatAttempt(
       // terminal 429 body and do not dispatch with the replacement credential.
       if (!transientSendAvailable()) break;
       const recovery = failureStatus === 401 ? "key-401" : "key-429";
+      const refusedProvider = activeProvider, refusedAdapter = activeAdapter;
+      const refusal = rotated._apiKeyAttempt?.requestLocal
+        ? (await retainAdapterFailureResponse(response, upstream.signal)).response : undefined;
       sealCredentialRefusal(logCtx, failureStatus, recovery);
-      try { void response.body?.cancel().catch(() => {}); } catch { /* already closed */ }
+      if (!refusal) try { void response.body?.cancel().catch(() => {}); } catch { /* already closed */ }
       activeProvider = rotated;
       stampApiKeyAccountLabel(logCtx, route.providerName, activeProvider);
       activeAdapter = createOpenAIChatAdapter(activeProvider);
       releaseRetainedRequest();
       activeRequest = buildActiveRequest();
       retainRequest(activeRequest);
-      response = await send(activeRequest, recovery);
+      const before = wireSends;
+      try { response = await send(activeRequest, recovery); }
+      catch (error) {
+        const cause = error instanceof UpstreamRetryEvidenceError ? error.cause : error;
+        if (!refusal || !(cause instanceof QueuedMistralKeysExhaustedError) || wireSends !== before
+          || req.signal.aborted || upstream.signal.aborted || outputDelivered) throw error;
+        activeProvider = refusedProvider;
+        activeAdapter = refusedAdapter;
+        stampApiKeyAccountLabel(logCtx, route.providerName, activeProvider);
+        response = refusal;
+        break;
+      }
     }
       if (response !== priorResponse && wasAccountAutoPaused(response)) continue;
       break;
