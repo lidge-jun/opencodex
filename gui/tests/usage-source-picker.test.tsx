@@ -144,6 +144,13 @@ test("keeps existing app counts when an older proxy omits the GOAT and T3 Code f
   expect(radio("GOAT").textContent).toContain("—");
   expect(radio("T3 Code").textContent).toContain("—");
   expect(document.body.textContent).not.toContain("Counts unavailable or incomplete");
+  // That proxy refuses the label as a filter, so the option cannot be chosen there.
+  expect(radio("GOAT").disabled).toBe(true);
+  expect(radio("T3 Code").disabled).toBe(true);
+  expect(radio("Grok").disabled).toBe(false);
+  await click(radio("GOAT"));
+  expect(radio("GOAT").getAttribute("aria-checked")).toBe("false");
+  expect(calls.some(call => call.url.includes("client=goat"))).toBe(false);
 });
 
 test("keeps existing app counts when an older proxy omits the Hermes facet", async () => {

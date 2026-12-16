@@ -16,6 +16,8 @@ type OpenVikingClient = (typeof OPENVIKING_USAGE_CLIENTS)[number];
 /** App counts an older proxy may omit; each shows "—" there instead of failing the whole facet read. */
 type OptionalAppCount = "hermes" | "t3code" | "goat" | OpenVikingClient;
 const optionalAppCounts: ReadonlySet<SourceClient> = new Set<OptionalAppCount>(["hermes", "t3code", "goat", ...OPENVIKING_USAGE_CLIENTS]);
+/** A proxy that omits these counts predates the label and refuses it as a filter, so the option stays disabled there. */
+const rosterDependentApps: ReadonlySet<SourceClient> = new Set<SourceClient>(["t3code", "goat"]);
 type Facets = { sourceFilter: unknown; window: { since: number; until: number; timeZone: string }; apps: Record<Exclude<SourceClient, OptionalAppCount>, number> & Partial<Record<OptionalAppCount, number>>;
   devices: { device: SourceDevice; requests: number }[]; legacyUnclassifiedRequests: number; usageIncomplete: boolean; unavailableConfiguredKeys?: number };
 /**
@@ -239,7 +241,8 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
         <div className="flex justify-between px-2 text-fg-muted"><span>{t("usageV2.apps")}</span><span>{t("usageV2.last30")}</span></div>
         {visibleClients.map(client => {
           const selected = filter?.client === client;
-          return <button key={client} type="button" role="radio" aria-checked={selected} tabIndex={selected || (!selectedClientVisible && visibleClients[0] === client) ? 0 : -1} onClick={() => onClient(client)} className={cn("flex w-full items-center gap-3 rounded-control px-2 py-1.5 text-left hover:bg-surface focus-visible:outline-2 focus-visible:outline-highlight", selected && "bg-surface")}>
+          const unsupported = !selected && rosterDependentApps.has(client) && !!data.facets && data.facets.apps[client] === undefined;
+          return <button key={client} type="button" role="radio" aria-checked={selected} tabIndex={selected || (!selectedClientVisible && visibleClients[0] === client) ? 0 : -1} onClick={() => onClient(client)} disabled={unsupported} className={cn("flex w-full items-center gap-3 rounded-control px-2 py-1.5 text-left hover:bg-surface focus-visible:outline-2 focus-visible:outline-highlight disabled:cursor-not-allowed disabled:opacity-50", selected && "bg-surface")}>
             <span className="shrink-0 text-fg-muted">{appMark(client)}</span><span className="min-w-0 flex-1"><span className="block">{clientLabel(client)}</span>{appDetail(client) && <span className="block text-xs text-fg-muted">{appDetail(client)}</span>}</span>
             <span className="text-fg-muted tabular-nums">{count(data.facets?.apps[client])}</span>{selected && <IconCheck width={16} height={16} aria-hidden="true" />}
           </button>;
