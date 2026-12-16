@@ -132,7 +132,9 @@ export function clientRuntimeRecord(
 ): RuntimePortState {
   let command: string[] | undefined;
   try { command = currentServingCommand(); } catch { /* no reliable relaunch identity; update admission fails closed */ }
-  return { pid, port, hostname: "127.0.0.1", attestationSecret, startTime: readClientStopProcessStart(process.pid), ...(command ? { command } : {}), ...siblingRuntimeField(),
+  // Only this process can vouch for its own creation identity; a record for any other pid carries none.
+  const startTime = pid === process.pid ? readClientStopProcessStart(pid) : undefined;
+  return { pid, port, hostname: "127.0.0.1", attestationSecret, ...(startTime ? { startTime } : {}), ...(command ? { command } : {}), ...siblingRuntimeField(),
     ...(clientStopping ? { clientStopping: true as const } : {}),
     ...(explicitClientStopRequested !== undefined ? { clientStopRequested: explicitClientStopRequested } : {}),
     ...(explicitClientStopOwner ? { clientStopOwner: explicitClientStopOwner } : {}), ...(owner ? { restartOwner: owner } : {}) };
