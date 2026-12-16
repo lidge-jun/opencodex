@@ -1,3 +1,4 @@
+import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { DEFAULT_CATALOG_PATH } from "../codex/paths";
 import { codexSupportedReasoningEfforts } from "../codex/catalog/effort";
@@ -202,9 +203,17 @@ function observeLocalCodexEffortLadder(selected?: ResolvedCodexRuntime): Readonl
  * would run its own probe, which is how the two checks could disagree about the ladder within
  * a single `ocx connect`.
  */
-export function catalogObserver(deps: ClientCatalogProbeDeps | undefined): CatalogCompatibilityDeps {
+export function catalogObserver(deps: ClientCatalogProbeDeps | undefined, state?: { repinned: boolean }): CatalogCompatibilityDeps {
   const selected = deps?.selectedCodexRuntime;
-  return { supportedEfforts: deps?.supportedEfforts ?? (() => observeLocalCodexEffortLadder(selected)) };
+  return {
+    supportedEfforts: deps?.supportedEfforts ?? (() => observeLocalCodexEffortLadder(state?.repinned ? undefined : selected)),
+    ...(deps?.supportedEfforts ? {} : { recoverRuntime: (accepts: (supported: ReadonlySet<string>) => boolean) => {
+      // Either outcome changes which runtime the readiness check below must observe.
+      const repinned = runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts));
+      if (repinned && state) state.repinned = true;
+      return repinned;
+    } }),
+  };
 }
 
 /** The stat half of the catalog verdict, shared by the status collector and `ocx connect`. */
@@ -488,6 +497,7 @@ async function runHubConnect(argv: string[], deps: ClientCommandDeps): Promise<v
   rejectArgs(args, CONNECT_USAGE, { redactValues: true });
   const secret = await readSecretLine(deps, pairing ? "pairing code" : "admin token");
   const value = new TextEncoder().encode(secret);
+  const recoveryState = { repinned: false };
   const connection = await connectClient({
     serverUrl,
     ...(managementUrl ? { managementUrl } : {}),
@@ -502,7 +512,7 @@ async function runHubConnect(argv: string[], deps: ClientCommandDeps): Promise<v
     // Same observer the readiness check below uses. Passed unconditionally: leaving it out in
     // production would let the gate fall back to its own probing, persisting default, so one
     // command could run two probes and act on two different ladders.
-    catalogCompatibility: catalogObserver(deps.catalogProbeDeps),
+    catalogCompatibility: catalogObserver(deps.catalogProbeDeps, recoveryState),
   }).catch((error: unknown) => {
     // Compatibility refusals happen before the completion report and reach stderr.
     // Keep the domain error untouched; render its message only at the CLI boundary.
@@ -511,7 +521,8 @@ async function runHubConnect(argv: string[], deps: ClientCommandDeps): Promise<v
   // The hub and the credential are proven at this point; the local runtime is not. Reporting
   // only the first half is what #4207 was filed for, so the catalog now on disk is checked
   // against the Codex CLI that will read it.
-  const readiness = inspectInstalledCatalogReadiness(installedCatalogFileState(), deps.catalogProbeDeps ?? {});
+  const readiness = inspectInstalledCatalogReadiness(installedCatalogFileState(), recoveryState.repinned
+    ? { ...deps.catalogProbeDeps, selectedCodexRuntime: undefined } : deps.catalogProbeDeps ?? {});
   const report = connectCompletionReport(connection, connection.selectedClients, readiness);
   for (const line of report.lines) console.log(line);
   printCodexShimReadiness(connection.selectedClients);
@@ -547,6 +558,7 @@ async function runLinkConnect(argv: string[], deps: ClientCommandDeps): Promise<
   }
   rejectArgs(args, CONNECT_USAGE, { redactValues: true });
   const credential = await readLinkCredential(deps);
+  const recoveryState = { repinned: false };
   const connection = await connectClient({
     serverUrl: `http://127.0.0.1:${rawPort}`,
     managementUrl: `http://127.0.0.1:${rawPort}`,
@@ -561,11 +573,12 @@ async function runLinkConnect(argv: string[], deps: ClientCommandDeps): Promise<
   }, {
     fetchImpl: deps.fetchImpl,
     lifecycleLockDeps: deps.lifecycleLockDeps,
-    catalogCompatibility: catalogObserver(deps.catalogProbeDeps),
+    catalogCompatibility: catalogObserver(deps.catalogProbeDeps, recoveryState),
   }).catch((error: unknown) => {
     throw terminalSafeError(error);
   });
-  const readiness = inspectInstalledCatalogReadiness(installedCatalogFileState(), deps.catalogProbeDeps ?? {});
+  const readiness = inspectInstalledCatalogReadiness(installedCatalogFileState(), recoveryState.repinned
+    ? { ...deps.catalogProbeDeps, selectedCodexRuntime: undefined } : deps.catalogProbeDeps ?? {});
   const report = connectCompletionReport(connection, connection.selectedClients, readiness);
   for (const line of report.lines) console.log(line);
   printCodexShimReadiness(connection.selectedClients);
