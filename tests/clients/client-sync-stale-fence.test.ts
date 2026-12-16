@@ -1,0 +1,68 @@
+import { expect, test } from "bun:test";
+
+test("stale stopping verdict requires matching PID space and no teardown evidence", async () => {
+  const { staleStoppingRuntimeVerdict } = await import("../../src/client/sync-runtime");
+  const scope = { host: "same" };
+  const record = { pid: 12345, port: 10100, clientStopping: true, ownerScope: scope };
+  const deps = { ownScope: scope, platform: "darwin" as const,
+    kill: () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); },
+    readStart: () => undefined, teardownEvidence: () => [] };
+  expect(staleStoppingRuntimeVerdict(record, deps)).toBe("stale");
+  expect(staleStoppingRuntimeVerdict({ ...record, ownerScope: { host: "foreign" } }, deps)).toBe("preserve");
+  expect(staleStoppingRuntimeVerdict(record, { ...deps, teardownEvidence: () => [{ state: "quarantined" }] })).toBe("preserve");
+  for (const state of ["valid", "invalid", "unscannable"] as const) {
+    expect(staleStoppingRuntimeVerdict(record, { ...deps, teardownEvidence: () => [{ state }] })).toBe("preserve");
+  }
+  expect(staleStoppingRuntimeVerdict({ ...record, ownerScope: undefined }, deps)).toBe("preserve");
+  expect(staleStoppingRuntimeVerdict(record, { ...deps, kill: () => {}, readStart: () => "new" })).toBe("preserve");
+  expect(staleStoppingRuntimeVerdict({ ...record, startTime: "old" }, { ...deps, kill: () => {}, readStart: () => "new" })).toBe("stale");
+  const owner = { pid: 88, startTime: "darwin:1:0", nonce: "a".repeat(32) };
+  expect(staleStoppingRuntimeVerdict({ ...record, clientStopOwner: owner }, { ...deps, observeOwner: () => "active" })).toBe("preserve");
+  expect(staleStoppingRuntimeVerdict({ ...record, clientStopOwner: owner }, { ...deps, observeOwner: () => "unverified" })).toBe("preserve");
+  expect(staleStoppingRuntimeVerdict({ ...record, clientStopOwner: owner }, { ...deps, observeOwner: () => "confirmed-stale" })).toBe("stale");
+  expect(staleStoppingRuntimeVerdict({ ...record, startTime: "same" }, { ...deps, kill: () => {}, readStart: () => "same" })).toBe("preserve");
+  expect(staleStoppingRuntimeVerdict({ ...record, startTime: "old" }, { ...deps, kill: () => { throw Object.assign(new Error(), { code: "EPERM" }); }, readStart: () => "new" })).toBe("preserve");
+  expect(staleStoppingRuntimeVerdict({ ...record, clientStopOwner: owner }, { ...deps, platform: "linux", observeOwner: () => "confirmed-stale" })).toBe("preserve");
+});
+
+test("stale stopping admission rechecks new teardown evidence and record replacement", async () => {
+  const { clientSyncRuntimeGuard } = await import("../../src/client/sync-runtime");
+  const scope = { host: "same" };
+  const original = { pid: 12345, port: 10100, clientStopping: true, ownerScope: scope };
+  let current = original;
+  let evidence: { state: "quarantined" }[] = [];
+  const deps = { ownScope: scope, platform: "darwin" as const, readRuntime: () => current,
+    kill: () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); },
+    readStart: () => undefined, teardownEvidence: () => evidence };
+  const check = clientSyncRuntimeGuard(deps);
+  expect(() => check()).not.toThrow();
+  evidence = [{ state: "quarantined" }];
+  expect(() => check()).toThrow();
+  evidence = [];
+  current = { ...original, port: 10101 };
+  expect(() => check()).toThrow("client_runtime_changed");
+});
+
+test("route intent treats a proven stale stopping runtime as absent", async () => {
+  const { assertRouteIntentPort } = await import("../../src/client/sync-runtime");
+  const scope = { host: "same" };
+  const deps = { ownScope: scope, platform: "darwin" as const,
+    readRuntime: () => ({ pid: 12345, port: 10100, clientStopping: true, ownerScope: scope }),
+    kill: () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); },
+    readStart: () => undefined, teardownEvidence: () => [] };
+  expect(() => assertRouteIntentPort(10101, deps)).not.toThrow();
+});
+
+test("recheck observes a stop owner becoming unverified", async () => {
+  const { clientSyncRuntimeGuard } = await import("../../src/client/sync-runtime");
+  const scope = { host: "same" };
+  const owner = { pid: 88, startTime: "darwin:1:0", nonce: "a".repeat(32) };
+  const record = { pid: 12345, port: 10100, clientStopping: true, ownerScope: scope, clientStopOwner: owner };
+  let status: "confirmed-stale" | "unverified" = "confirmed-stale";
+  const deps = { ownScope: scope, platform: "darwin" as const, readRuntime: () => record,
+    kill: () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); },
+    readStart: () => undefined, teardownEvidence: () => [], observeOwner: () => status };
+  const check = clientSyncRuntimeGuard(deps);
+  status = "unverified";
+  expect(() => check()).toThrow();
+});

@@ -717,3 +717,10 @@ describe("supervisor markers never reach a process their supervisor did not laun
   });
 });
 
+
+test("client runtime publication includes its creation identity", async () => {
+  const { readClientStopProcessStart } = await import("../../src/client/stop-teardown-owner");
+  const expected = readClientStopProcessStart(process.pid);
+  expect(expected).toBeDefined();
+  expect(clientRuntimeRecord(process.pid, 10100).startTime).toBe(expected);
+});

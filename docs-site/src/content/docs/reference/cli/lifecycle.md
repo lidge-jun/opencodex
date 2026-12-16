@@ -1478,7 +1478,7 @@ package owns (the Linux desktop package installs `/usr/bin/ocx`) plans as `insta
 (`sudo apt install ./OpenCodex-VERSION-linux-amd64.deb`), and a Home's `ocx link update`
 reports a Child CLI at `/usr/bin/ocx` as the owner action `deb-managed` with that command, unless that Child's own
 `ocx update --desktop --check` says it can install this Home's version as root without a prompt, which routes it
-`desktop-request`. Run `ocx start`
+`desktop-request`. A Windows MSI installation whose CLI is paired with the Desktop executable plans as `desktop-app`. Older Children reporting an unknown installer with a CLI named `ocx` or `ocx.exe` are shown as `standalone-binary`: update with the Desktop updater or reinstall from the GitHub Release archive. Run `ocx start`
 or `ocx stop` to settle a stale runtime record before planning again.
 
 Apply emits one `ocx.update.result/1` object with `applied`, `fromVersion`,
@@ -1816,7 +1816,7 @@ already started after the apply is left alone, on a full `ocx` Child nothing is 
 running (unlike an attached `ocx-child`, which starts `ocx-child serve` when absent), and on a full `ocx` Child a failed restart exits nonzero while the previous runtime keeps serving (whereas on `ocx-child`, rollover stops the prior `ocx-child serve` before binding the replacement, so a failed rollover exits nonzero with no relay running until `ocx-child sync` or `ocx-child restart` retries). Two applies on one Child never interleave. On a full `ocx` Child, a second `ocx sync` while one is
 applying fails fast and changes nothing. On `ocx-child`, a second `ocx-child sync --expect-link <id>`
 (the form the Home's sync fan-out runs) exits `5` with reason `pending_operation` and changes
-nothing, while a plain `ocx-child sync` waits for the first apply to finish and then runs.
+nothing, while a plain `ocx-child sync` waits for the first apply to finish and then runs. A full Child also refuses sync while its runtime is stopping. A leftover stopping record is treated as offline only when the runtime is proven gone in the same PID space, any stop owner is proven stale in a trusted PID space, and no pending teardown evidence exists. The record is not deleted.
 
 ## Forced link revoke and remote recovery
 

@@ -7,7 +7,8 @@ import { siblingRuntimeField, withSiblingMarker } from "../codex/sibling-start";
 import { issueSiblingHandoff } from "../codex/sibling-handoff";
 import { loadConfig, withConfigMutationLockSync } from "../config";
 import { readRuntimePort, removePid, removeRuntimePort, writePid, writeRuntimePort, type ClientStopOwner, type RuntimePortState } from "../config/process-state";
-import { currentServingCommand } from "../config/serving-runtimes";
+import { currentServingCommand, recordServingRuntime } from "../config/serving-runtimes";
+import { packageVersion } from "../lib/package-version";
 import { installCrashGuards } from "../lib/crash-guard";
 import { observeLocalCredentials } from "../local-credentials/runtime-observation";
 import { verifiedHomeConnection } from "./link-connection";
@@ -40,7 +41,7 @@ import { withClientLifecycleSync } from "./lifecycle-lock";
 import { clientConnectionEnded, clientRestartRollbackAction, clientRestartSupervisor, createClientRestartController, LEGACY_FLAG_RESTART_OWNER, restartOwnerEvidence, type ClientRestartController, type RecordedRestartOwner, type RestartOwner } from "./runtime-restart";
 import { createLinkParityReporter, type LinkParityReporter } from "./link-parity-reporter";
 import { restoreLinkClientRoutingBeforeExit } from "./stop-routing";
-import { observeClientStopOwner } from "./stop-teardown-owner";
+import { observeClientStopOwner, readClientStopProcessStart } from "./stop-teardown-owner";
 import { SUPERVISOR_MARKER_ENVS } from "../lib/supervisor-markers";
 import { isPublishedRuntimeStopping, markClientRuntimeStopping, markClientRuntimeStoppingWithRetry } from "./sync-runtime";
 import { startRouteIntentTick, type RouteIntentTick } from "../integrations/route-intent-tick";
@@ -131,7 +132,7 @@ export function clientRuntimeRecord(
 ): RuntimePortState {
   let command: string[] | undefined;
   try { command = currentServingCommand(); } catch { /* no reliable relaunch identity; update admission fails closed */ }
-  return { pid, port, hostname: "127.0.0.1", attestationSecret, ...(command ? { command } : {}), ...siblingRuntimeField(),
+  return { pid, port, hostname: "127.0.0.1", attestationSecret, startTime: readClientStopProcessStart(process.pid), ...(command ? { command } : {}), ...siblingRuntimeField(),
     ...(clientStopping ? { clientStopping: true as const } : {}),
     ...(explicitClientStopRequested !== undefined ? { clientStopRequested: explicitClientStopRequested } : {}),
     ...(explicitClientStopOwner ? { clientStopOwner: explicitClientStopOwner } : {}), ...(owner ? { restartOwner: owner } : {}) };
@@ -459,8 +460,13 @@ export async function startClientRuntime(
       writePid(process.pid);
       // A new generation refuses commits from syncs admitted before the failed restart.
       servingGeneration = randomUUID();
-      writeRuntimePort({ ...clientRuntimeRecord(process.pid, boundPort, attestationSecret), servingGeneration,
-        clientLinkOwner });
+      const record = clientRuntimeRecord(process.pid, boundPort, attestationSecret);
+      const publishedGeneration = servingGeneration;
+      writeRuntimePort({ ...record, servingGeneration: publishedGeneration, clientLinkOwner });
+      if (record.command) recordServingRuntime({ command: record.command, version: packageVersion(), servedAt: new Date().toISOString() }, undefined, () => {
+        const current = readRuntimePort(process.pid);
+        return current?.attestationSecret === attestationSecret && current.servingGeneration === publishedGeneration;
+      });
     };
     const activate = (): void => {
       activeLinkForRecycle = linkMode ? {
