@@ -1,10 +1,13 @@
 import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
+import { adoptPersistedCompactionRecovery } from "../../config/live-reconcile";
+import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../../lib/windows-secret-acl";
 import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
 import { resolveMainAccountHardLockThresholds } from "../../codex/main-account-hard-lock";
 import { getMainAccountExternalUsageWarning } from "../../codex/main-account-external-usage";
 import { getObservedMainQuotaIdentityKey } from "../../codex/main-account-cache";
+import { handleMainHardLockUnlockRequest, mainHardLockOverridesSnapshot, MAIN_HARD_LOCK_RESUME_KEY, MAIN_HARD_LOCK_UNLOCK_KEY } from "./main-hard-lock-unlock-route";
 import { compactionAdditionalInstructionsSchema, compactionRoutingSchema, MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS, memoryModelsSchema, reasoningRetentionSchema } from "../../config/schema/leaf-validators";
 import { routedCompactionPrompt } from "../../responses/compaction";
 import { agyAcpUnattendedTargetIssues } from "../../config/schema/agy-acp-references";
@@ -13,8 +16,10 @@ import { mainAccountHardLockFallbackSchema } from "../../config/schema/main-acco
 import { anthropicSidecarPatchError } from "../../config/schema/anthropic-account-pool";
 import { isAnthropicInstanceId } from "../../providers/anthropic-instance-id";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
+import { getReplayRefusalRetryable, setReplayRefusalRetryable } from "../../lib/upstream-retry";
 import { adoptReserveCapabilityMigration, isCodexReserveEnabled, RESERVE_CAPABILITY_MIGRATION_VERSION } from "../../config/reserve-capability";
-import { readConfigFileSnapshot } from "../../config/diagnostics";
+import { readConfigDiagnostics, readConfigFileSnapshot } from "../../config/diagnostics";
+import { ultraFastAccountIdsSchema } from "../../config/schema/config-schema";
 import type { IntegrationClientId } from "../../integrations/registry";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -378,6 +383,23 @@ function publicVisionSidecarSettings(
   };
 }
 
+// Each server passes its live config object to every management request. A new
+// instance starts with a fresh revision, even if its recovery setting is identical.
+type RecoverySnapshot = {
+  compactionRecovery: NonNullable<OcxConfig["compactionRecovery"]> | null;
+  compactionRecoveryRevision: string;
+};
+const recoverySnapshots = new WeakMap<OcxConfig, RecoverySnapshot>();
+
+function recoverySnapshot(config: OcxConfig, written = false): RecoverySnapshot {
+  const value = config.compactionRecovery ?? null;
+  const previous = recoverySnapshots.get(config);
+  if (!written && previous && isDeepStrictEqual(previous.compactionRecovery, value)) return previous;
+  const snapshot = { compactionRecovery: structuredClone(value), compactionRecoveryRevision: randomUUID() };
+  recoverySnapshots.set(config, snapshot);
+  return snapshot;
+}
+
 /** Serve validated settings and publish catalog-affecting changes after persistence. */
 export async function handleConfigRoutes(ctx: ManagementContext): Promise<Response | null> {
   try { return await handleConfigRoutesImpl(ctx); }
@@ -451,6 +473,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       // array response has four consumers that would have to change with it.
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       codexAutoStart: codexAutoStartEnabled(config),
+      replayRefusalRetryable: getReplayRefusalRetryable(),
       port: config.port,
       hostname: config.hostname ?? "127.0.0.1",
       streamMode: config.streamMode ?? "auto",
@@ -460,6 +483,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       // Absent means off, same convention: the GUI renders a plain switch without
       // needing to know that `undefined` and `false` mean the same thing here.
       ultraFastTier: config.ultraFastTier === true,
+      ultraFastAccountIds: config.ultraFastAccountIds ?? null,
+      ultraFastAccountIdsInvalid: (readConfigDiagnostics({ passive: true }).warnings ?? []).some(w => w.startsWith("ultraFastAccountIds")),
       // Absent means on by default: the GUI renders a switch enabled unless explicit false.
       fastRows: config.fastRows !== false,
       codexMainAccountHardLock: isMainAccountHardLockEnabled(config),
@@ -467,6 +492,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       // the extended fields empty unless an explicit section exists.
       codexMainAccountHardLockFallback: config.codexMainAccountHardLockFallback ?? null,
       mainAccountHardLock: { ...getMainAccountHardLockStatus(config),
+        configIssues: (readConfigDiagnostics({ passive: true }).warnings ?? []).filter(w => w.startsWith("codexMainAccountHardLock")),
+        overrides: mainHardLockOverridesSnapshot(config),
         externalUsage: getMainAccountExternalUsageWarning(getObservedMainQuotaIdentityKey()) },
       // Absent means the historical auto-open, so the GUI can render the toggle
       // without having to know that `undefined` and `true` mean the same thing.
@@ -488,7 +515,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         preservePrefix: routedCompactionPrompt(true),
         maxAdditionalInstructionsLength: MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS,
       },
-      compactionRecovery: config.compactionRecovery ?? null,
+      ...recoverySnapshot(config),
       reasoningRetention: config.reasoningRetention ?? null,
       // Absent means both phases keep their existing routes; the GUI renders that as "Off".
       memoryModels: config.memoryModels ?? null,
@@ -571,8 +598,12 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     let parsedBody: unknown;
     try { parsedBody = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     if (!isPlainRecord(parsedBody)) return jsonResponse({ error: "settings body must be an object" }, 400);
+    if (Object.hasOwn(parsedBody, MAIN_HARD_LOCK_UNLOCK_KEY) || Object.hasOwn(parsedBody, MAIN_HARD_LOCK_RESUME_KEY)) {
+      return handleMainHardLockUnlockRequest(parsedBody, config, req.signal);
+    }
     const body = parsedBody as {
       codexAutoStart?: unknown;
+      replayRefusalRetryable?: unknown;
       streamMode?: unknown;
       appOwnedMemoryBudgetMb?: unknown;
       codexAccountPickerEnabled?: unknown;
@@ -580,6 +611,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       oauthOpenBrowser?: unknown;
       showCodexCredits?: unknown;
       ultraFastTier?: unknown;
+      ultraFastAccountIds?: unknown;
       fastRows?: unknown;
       codexMainAccountHardLock?: unknown;
       codexMainAccountHardLockThresholds?: unknown;
@@ -590,10 +622,12 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       compactionRouting?: unknown;
       compactionAdditionalInstructions?: unknown;
       compactionRecovery?: unknown;
+      expectedCompactionRecoveryRevision?: unknown;
       memoryModels?: unknown;
       reasoningRetention?: unknown;
     };
     if (body.codexAutoStart === undefined
+      && body.replayRefusalRetryable === undefined
       && body.streamMode === undefined
       && body.appOwnedMemoryBudgetMb === undefined
       && body.codexAccountPickerEnabled === undefined
@@ -601,6 +635,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       && body.oauthOpenBrowser === undefined
       && body.showCodexCredits === undefined
       && body.ultraFastTier === undefined
+      && body.ultraFastAccountIds === undefined
       && body.fastRows === undefined
       && body.codexMainAccountHardLock === undefined
       && body.codexMainAccountHardLockThresholds === undefined
@@ -613,10 +648,13 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       && body.compactionRecovery === undefined
       && body.reasoningRetention === undefined
       && body.memoryModels === undefined) {
-      return jsonResponse({ error: "provide codexAutoStart, streamMode, appOwnedMemoryBudgetMb, codexAccountPickerEnabled, codexQuotaAutoRefresh, oauthOpenBrowser, showCodexCredits, ultraFastTier, fastRows, codexMainAccountHardLock, codexMainAccountHardLockThresholds, codexMainAccountHardLockFallback, codexDesktopAuthless, codexReserveEnabled, codexClientCompaction, compactionRouting, compactionAdditionalInstructions, compactionRecovery, reasoningRetention, or memoryModels" }, 400);
+      return jsonResponse({ error: "provide codexAutoStart, replayRefusalRetryable, streamMode, appOwnedMemoryBudgetMb, codexAccountPickerEnabled, codexQuotaAutoRefresh, oauthOpenBrowser, showCodexCredits, ultraFastTier, ultraFastAccountIds, fastRows, codexMainAccountHardLock, codexMainAccountHardLockThresholds, codexMainAccountHardLockFallback, codexDesktopAuthless, codexReserveEnabled, codexClientCompaction, compactionRouting, compactionAdditionalInstructions, compactionRecovery, reasoningRetention, memoryModels, codexMainAccountHardLockUnlock, or codexMainAccountHardLockResume" }, 400);
     }
     if (body.codexAutoStart !== undefined && typeof body.codexAutoStart !== "boolean") {
       return jsonResponse({ error: "codexAutoStart boolean is required" }, 400);
+    }
+    if (body.replayRefusalRetryable !== undefined && typeof body.replayRefusalRetryable !== "boolean") {
+      return jsonResponse({ error: "replayRefusalRetryable boolean is required" }, 400);
     }
     if (body.showCodexCredits !== undefined && typeof body.showCodexCredits !== "boolean") {
       return jsonResponse({ error: "showCodexCredits boolean is required" }, 400);
@@ -633,6 +671,13 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     }
     if (body.ultraFastTier !== undefined && typeof body.ultraFastTier !== "boolean") {
       return jsonResponse({ error: "ultraFastTier boolean is required" }, 400);
+    }
+    if (body.ultraFastAccountIds !== undefined && body.ultraFastAccountIds !== null) {
+      const parsed = ultraFastAccountIdsSchema.safeParse(body.ultraFastAccountIds);
+      if (!parsed.success || !parsed.data || parsed.data.some(id => id !== MAIN_CODEX_ACCOUNT_ID
+        && !(config.codexAccounts ?? []).some(account => account.id === id))) {
+        return jsonResponse({ error: "ultraFastAccountIds must be null or an array of configured account IDs" }, 400);
+      }
     }
     if (body.fastRows !== undefined && typeof body.fastRows !== "boolean") {
       return jsonResponse({ error: "fastRows boolean is required" }, 400);
@@ -677,6 +722,10 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     const compactionRouting = body.compactionRouting == null
       ? body.compactionRouting
       : compactionRoutingSchema.safeParse(body.compactionRouting);
+    const expectedRevision = body.expectedCompactionRecoveryRevision;
+    if (expectedRevision !== undefined && (body.compactionRecovery === undefined || typeof expectedRevision !== "string" || expectedRevision.length === 0)) {
+      return jsonResponse({ error: "expectedCompactionRecoveryRevision requires a nonempty string and compactionRecovery" }, 400);
+    }
     const compactionRecovery = body.compactionRecovery == null ? body.compactionRecovery : compactionRecoverySchema.safeParse(body.compactionRecovery);
     if (compactionRecovery != null && !compactionRecovery.success) return jsonResponse({ error: "compactionRecovery requires enabled, a model, and optional boolean allowDevinInvalidArgument" }, 400);
     if (compactionRouting != null && !compactionRouting.success) {
@@ -722,7 +771,10 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     let pickerWasEnabled = false, pickerIsEnabled = false;
     let authlessIsEnabled = false, clientCompactionIsEnabled = false, fastRowsIsEnabled = false;
     let desktopSwitchesChanged = false, fastRowsChanged = false, reserveIsEnabled = false, reserveChanged = false;
-    const refusal = await settleConfigRoot(configRoot(), () => {
+    const applySettings = () => {
+      if (expectedRevision !== undefined && expectedRevision !== recoverySnapshot(config).compactionRecoveryRevision) {
+        return jsonResponse({ error: "Compaction recovery settings have changed", code: "compaction_recovery_conflict" }, 409);
+      }
       if (memoryModels?.success || compactionRouting?.success) {
         const issue = agyAcpUnattendedTargetIssues({
           ...config,
@@ -748,6 +800,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       const clientCompactionWasEnabled = config.codexClientCompaction === true;
       const fastRowsWasEnabled = config.fastRows !== false;
       const restoreCompactionRouting = captureConfigTopLevelRollback(config, ["compactionRouting", "compactionAdditionalInstructions", "compactionRecovery", "memoryModels", "reasoningRetention"]);
+      const restoreReplayRefusalRetryable = captureConfigTopLevelRollback(config, ["replayRefusalRetryable"]);
       const previousSettings = {
         codexAutoStart: config.codexAutoStart,
         hasCodexAutoStart: Object.hasOwn(config, "codexAutoStart"),
@@ -767,6 +820,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         hasShowCodexCredits: Object.hasOwn(config, "showCodexCredits"),
         ultraFastTier: config.ultraFastTier,
         hasUltraFastTier: Object.hasOwn(config, "ultraFastTier"),
+        ultraFastAccountIds: config.ultraFastAccountIds,
+        hasUltraFastAccountIds: Object.hasOwn(config, "ultraFastAccountIds"),
         fastRows: config.fastRows,
         hasFastRows: Object.hasOwn(config, "fastRows"),
         codexMainAccountHardLockThresholds: config.codexMainAccountHardLockThresholds,
@@ -784,10 +839,12 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         codexClientCompaction: config.codexClientCompaction,
         hasCodexClientCompaction: Object.hasOwn(config, "codexClientCompaction"),
       };
+      const writesRecovery = body.compactionRecovery !== undefined;
       try {
         if (typeof body.codexAutoStart === "boolean") {
           config.codexAutoStart = body.codexAutoStart;
         }
+        if (typeof body.replayRefusalRetryable === "boolean") config.replayRefusalRetryable = body.replayRefusalRetryable;
         if (body.streamMode !== undefined) {
           if (body.streamMode === "auto") {
             deleteConfigTopLevelKey(config, "streamMode");
@@ -812,6 +869,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         // default, and a written `false` would survive as a decision nobody made.
         if (body.ultraFastTier === true) config.ultraFastTier = true;
         else if (body.ultraFastTier === false) deleteConfigTopLevelKey(config, "ultraFastTier");
+        if (body.ultraFastAccountIds === null) deleteConfigTopLevelKey(config, "ultraFastAccountIds");
+        else if (Array.isArray(body.ultraFastAccountIds)) config.ultraFastAccountIds = [...body.ultraFastAccountIds] as string[];
         if (body.fastRows === false) config.fastRows = false;
         else if (body.fastRows === true) deleteConfigTopLevelKey(config, "fastRows");
         // Inverted from the pair above because the default is on (#5694): off is the persisted
@@ -859,6 +918,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         }
         pickerIsEnabled = codexAccountPickerEnabled(config);
         (deps.saveConfigPreservingClaudeCode ?? saveConfigPreservingClaudeCode)(config);
+        if (writesRecovery) recoverySnapshot(config, true);
+        if (typeof body.replayRefusalRetryable === "boolean") setReplayRefusalRetryable(config.replayRefusalRetryable === true);
         authlessIsEnabled = config.codexDesktopAuthless === true;
         reserveIsEnabled = isCodexReserveEnabled(config);
         reserveChanged = reserveWasEnabled !== reserveIsEnabled;
@@ -870,6 +931,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         // Once the file was published it is the authority; rolling the live object back or recording
         // absent-field deletions would let the next save overwrite what disk already holds.
         if (error instanceof ConfigWritePublishedError) {
+          if (writesRecovery) recoverySnapshot(config, true);
           const published = readConfigFileSnapshot();
           if (published.diagnostics.source === "file") adoptReserveCapabilityMigration(config, published.diagnostics.config);
         } else {
@@ -897,6 +959,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
           if (previousSettings.hasUltraFastTier) {
             config.ultraFastTier = previousSettings.ultraFastTier;
           } else deleteConfigTopLevelKey(config, "ultraFastTier");
+          if (previousSettings.hasUltraFastAccountIds) config.ultraFastAccountIds = previousSettings.ultraFastAccountIds;
+          else deleteConfigTopLevelKey(config, "ultraFastAccountIds");
           if (previousSettings.hasFastRows) {
             config.fastRows = previousSettings.fastRows;
           } else deleteConfigTopLevelKey(config, "fastRows");
@@ -921,11 +985,33 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
           } else deleteConfigTopLevelKey(config, "codexClientCompaction");
           restoreCompactionRouting();
         }
+        if (error instanceof ConfigWritePublishedError) {
+          const published = readConfigFileSnapshot();
+          if (published.diagnostics.source === "file") {
+            const flag = published.diagnostics.config.replayRefusalRetryable;
+            if (flag === undefined) deleteConfigTopLevelKey(config, "replayRefusalRetryable");
+            else config.replayRefusalRetryable = flag;
+          }
+        } else restoreReplayRefusalRetryable();
+        if (error instanceof ConfigWritePublishedError && typeof body.replayRefusalRetryable === "boolean") {
+          setReplayRefusalRetryable(config.replayRefusalRetryable === true);
+        }
         throw error;
       }
-      return null;
+      return recoverySnapshot(config);
+    };
+    const recovery = await settleConfigRoot(configRoot(), () => {
+      if (expectedRevision === undefined || deps.saveConfigPreservingClaudeCode) return applySettings();
+      // The CLI can commit after the last live reconcile. Keep the read,
+      // revision check and reentrant synchronous save in one writer transaction.
+      return withConfigMutationLockSync(() => {
+        const { diagnostics } = readConfigFileSnapshot({ passive: true });
+        if (diagnostics.source === "fallback") return jsonResponse({ error: "Could not read settings", code: "config_unavailable" }, 503);
+        adoptPersistedCompactionRecovery(config, diagnostics.config.compactionRecovery);
+        return applySettings();
+      });
     });
-    if (refusal) return refusal;
+    if (recovery instanceof Response) return recovery;
     if (typeof body.appOwnedMemoryBudgetMb === "number") {
       configureAppOwnedMemoryBudget(resolveAppOwnedMemoryBudgetBytes(body.appOwnedMemoryBudgetMb));
       enforceAppOwnedMemoryBudget();
@@ -960,6 +1046,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     return jsonResponse({
       ok: true,
       codexAutoStart: codexAutoStartEnabled(config),
+      replayRefusalRetryable: getReplayRefusalRetryable(),
       streamMode: config.streamMode ?? "auto",
       appOwnedMemoryBudgetMb: config.appOwnedMemoryBudgetMb ?? 256,
       codexAccountPickerEnabled: pickerIsEnabled,
@@ -967,6 +1054,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       oauthOpenBrowser: config.oauthOpenBrowser !== false,
       showCodexCredits: config.showCodexCredits === true,
       catalogRefreshPending,
+      ultraFastAccountIds: config.ultraFastAccountIds ?? null,
       fastRows: config.fastRows !== false,
       codexDesktopAuthless: authlessIsEnabled,
       codexReserveEnabled: reserveIsEnabled,
@@ -976,7 +1064,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       compactionAdditionalInstructions: typeof config.compactionAdditionalInstructions === "string" && config.compactionAdditionalInstructions.trim()
         ? config.compactionAdditionalInstructions.replace(/\r\n?/g, "\n")
         : null,
-      compactionRecovery: config.compactionRecovery ?? null,
+      ...recovery,
       reasoningRetention: config.reasoningRetention ?? null,
       // The panel re-reads its own save response, so a missing block would render both
       // phases as "Off" while the server kept them.

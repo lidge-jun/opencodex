@@ -120,6 +120,9 @@ transport; it does not infer subscription attribution from the inbound protocol.
   reject later `system` messages and do not accept `developer`, while later `user` messages
   are valid. This preserves order but cannot preserve developer-role precedence. Other models
   keep their configured developer-role behavior; native Chat passthrough is unchanged.
+- On `qwen3.8-flash-sfnx-arena`, a pending command in Codex Code Mode gets a reminder
+  to poll it with `tools.write_stdin` inside `exec`. The adapter accepts a command receipt
+  or a single running session reported by Desktop. XML returned as assistant text stays text.
 - **Clamps `reasoning_effort`** to the model's advertised subset when an exact tier is unavailable;
   `xhigh` and `max` remain distinct labels unless a provider explicitly configures an alias. The
   adapter **omits it entirely** for ids in `provider.noReasoningModels`.
@@ -438,7 +441,7 @@ endpoint. The `tokenlab` provider uses the same endpoint-bound pin for `claude-*
 TokenLab declares for Chat and Messages only, on `https://api.tokenlab.sh/v1/messages`.
 Command Code supports forwarding `prompt_cache_key`; this is separate
 from the OAuth adapter's session header and does not guarantee a provider cache hit.
-The OAuth `command-code` preset streams `/alpha/generate` as NDJSON. MiMo tool-call
+The OAuth `command-code` preset streams `/v1/generate` as NDJSON. MiMo tool-call
 markup echoed by the gateway as text is removed when it duplicates a real call. Markup
 after ordinary prose, including a marker split across later deltas of the same text block,
 is held and removed only if a native call carries the same content. Otherwise it is
@@ -1154,7 +1157,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
 **Auth:** none in OpenCodex; the CLI owns its Google sign-in.
 
 - `runTurn` only: drives an ACP child process (`initialize`, `session/new` or `session/resume`, `session/set_config_option`, `session/prompt`).
-  When the CLI advertises `sessionCapabilities.resume`, an initialized child can stay alive for up to 2 minutes (up to 8 live processes) to serve a matched follow-up directly via `session/prompt` without re-spawning.
+  When the CLI advertises `sessionCapabilities.resume`, an initialized child can stay alive for up to 15 minutes (up to 8 live processes) to serve a matched follow-up directly via `session/prompt` without re-spawning.
   The model and thinking level are selected through the options the CLI advertises; the selected Gemini model must be
   confirmed before the prompt and stay selected during it, or the turn fails closed.
 - The conversation is flattened into one text prompt; system and client-tool instructions travel on `session/new` when
@@ -1163,17 +1166,37 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   within the CLI's request budget, preserves recent anchors and paired tool calls/results contiguously from newest
   backwards, and adds a `[truncated]` marker when older history is cut. When the CLI lacks separate system prompt
   support, the system block is prepended to the flattened prompt and shares that UTF-8 budget.
+- With automatic tool choice, a client tool catalog over the bridge's 128-tool limit still works when it is a Codex
+  code-mode catalog (one freeform `exec` that advertises `ALL_TOOLS`, and no separate shell tool): only `exec` (and
+  `wait`) is listed for the model, which calls the other helpers inside `exec`. Any other oversized catalog fails
+  with an error that names the tool count and the limit.
+- Each ACP prompt accepts at most 100 inline image parts. Retained images over the per-image (4 MiB) or total (6 MiB)
+  encoded limits are re-encoded smaller before the prompt is sent, oldest first; a valid image that still cannot fit is
+  replaced by a short text note instead of failing the turn. An oversized image that cannot be decoded still fails the
+  request with the size error. A retained continuation applies these limits to its new delta unless ACP requires a full replay.
 - When the CLI advertises `sessionCapabilities.resume`, eligible completed `end_turn` and captured client-tool turns retain their ACP session ID and private workspace (up to 64 entries, 30 min TTL).
   A follow-up on the same local WebSocket, under the same admission and conversation, with the same model, selected Antigravity account, and system text
   either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
   or resumes via `session/resume` with only the new messages; otherwise, or if resume fails or its reply carries no model options,
-  the turn falls back to `session/new` with full replay. HTTP requests, reconnects, explicit branches, and frames whose
-  metadata names another thread or forks away from the socket's thread start fresh.
+  the turn falls back to `session/new` with full replay. A tool-result follow-up whose earlier history changed (for example
+  after client-side compaction) retires the kept session and starts fresh. An HTTP Chat Completions or Responses request that carries a
+  current OpenCodex API key retains the same way, scoped to that key and the request's `thread-id` header, and revoking the key retires
+  its sessions. Keyless HTTP requests, reconnects, explicit branches, and frames whose metadata names another thread or forks away
+  from the socket's thread start fresh.
 - For replay troubleshooting, enable provider debug with `ocx debug provider on`. When history is clipped, the
-  `agy-acp:prompt-budget` diagnostic reports byte and block counts, image count, and whether the latest user block was
-  preserved or clipped. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.
+  `agy-acp:prompt-budget` diagnostic reports pre-clip ingress and post-clip prompt byte counts, block counts, image count, and whether the selected user anchor (the latest substantive user block, or the last nonblank metadata-only user block when no substantive user message exists) was
+  preserved or clipped. The byte counts measure the flattened prompt text, where each inline image is a short placeholder; image payloads are sent as separate blocks and are limited by the per-image and total image caps instead. Every nonblank user block newer than the latest substantive request is kept as a priority block too, even when it looks like client metadata. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
-  errors carry fixed text: the CLI's stderr and its error messages are never returned.
+  errors carry fixed text: the CLI's stderr and its error messages are never returned. When client tools are staged via
+  the `opencodex` MCP server, `session/new` and `session/resume` disable `agy`'s built-in local file, command, and
+  subagent tools (while keeping `search_web` enabled) and order staged tools canonically for prompt-cache stability. If
+  a refused built-in tool permission ends with `end_turn` and empty output, OpenCodex returns `502 agy_acp_cancelled`
+  instead of an empty `200` (`max_tokens` still returns a truncated result). Mid-turn RPC quota errors map to fixed
+  `agy_acp_quota_exhausted` (`rate_limit_error`, with any strictly validated RFC 3339 reset timestamp), returned as HTTP
+  `429` before output streams or as a `response.failed` event on an already-started HTTP `200` Responses stream;
+  transient transport drops fail retryably without keeping the wedged child, and corrupted thinking signatures retire
+  the session ID so the next turn starts fresh via `session/new`. Cleanly idle-reclaimed sessions suppress `agy`'s false
+  `"server restart"` notice on the first cold-resumed turn.
 - OpenCodex scans answer and reasoning text for supported credential patterns, including values split across ACP frames.
   For quoted JSON OAuth fields, whitespace and line breaks around the colon can also span frames.
 - A private workspace starts empty when created (containing only its own empty temp directory) and may persist across matched follow-ups of the same session.

@@ -38,12 +38,14 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
+import { nativeModelSupportsPersistent, repairPersistentLevel } from "./persistent-reasoning";
 import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
-import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
+import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_GPT63_ASTRA_MODEL, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
-import { loadBundledCodexCatalog } from "./bundled";
+import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
 import {
+  codexVersionSupportsPersistent,
   formatClampLogLines,
   formatRuntimeLogLine,
   displayCodexRuntimePath,
@@ -57,6 +59,10 @@ import {
 export function nativeEffortClamp(slug: string, effort: string | undefined): string | null {
   if (!effort) return null;
   if (slug.includes("/")) return null; // routed models map efforts in their adapters
+  if (effort === "persistent" || effort === "disabled") {
+    if (nativeModelSupportsPersistent(slug)) return effort === "persistent" ? "disabled" : null;
+    return nativeEffortClamp(slug, "max") ?? "max";
+  }
   // `ultra` is a client-facing catalog choice (max reasoning plus proactive delegation) that
   // codex-rs converts to `max` before any request (core/src/client.rs
   // `reasoning_effort_for_request`). The ChatGPT backend rejects it with HTTP 400 even for a
@@ -418,9 +424,10 @@ export function ensureUltraReasoningLevel(entry: RawEntry): void {
   entry.supported_reasoning_levels = levels;
 }
 
-/** Derive the installed Codex effort vocabulary from caller-observed bundled catalog bytes. */
+/** Derive the installed Codex effort vocabulary from the observed bundle and its runtime. */
 export function supportedCodexReasoningEffortsFromObservedCatalog(
   catalog: ReadonlyRawCatalog | null,
+  version: string | null = null,
 ): ReadonlySet<string> | null {
   if (!catalog) return null;
   const efforts = new Set<string>();
@@ -433,13 +440,14 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
     }
     if (typeof model.default_reasoning_level === "string") efforts.add(model.default_reasoning_level);
   }
-  return efforts.size > 0 ? efforts : null;
+  if (!efforts.size) return null;
+  if (codexVersionSupportsPersistent(version)) efforts.add("persistent");
+  return efforts;
 }
 
 export function codexSupportedReasoningEfforts(deps: BundledCatalogDeps = {}): ReadonlySet<string> | null {
-  return supportedCodexReasoningEffortsFromObservedCatalog(
-    deps.observedCatalog !== undefined ? deps.observedCatalog : loadBundledCodexCatalog(deps),
-  );
+  const { observedCatalog, observedVersion } = deps.observedCatalog !== undefined ? deps : loadBundledCatalogObservation(deps);
+  return supportedCodexReasoningEffortsFromObservedCatalog(observedCatalog ?? null, observedVersion);
 }
 
 export function clampedDefaultEffort(original: string, surviving: readonly string[]): string {
@@ -472,6 +480,7 @@ export function clampEntryToCodexSupportedEfforts(
     // `catalogEffortCompatibility` below.
     const kept = levels.filter(level => typeof level?.effort === "string"
       && (supported.has(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
+    repairPersistentLevel(entry, supported, kept);
     if (requiresExactReserveEfforts(entry) || entry.opencodex_acp_thought_levels === true) {
       entry.supported_reasoning_levels = kept;
       if (kept.length === 0) {
@@ -635,7 +644,7 @@ export function clampCatalogModelsToCodexSupport(models: RawEntry[], deps: Bundl
   if (deps.observedCatalog !== undefined && !deps.commandCandidates) {
     const snapshot = getCodexRuntimeSnapshot();
     runtimePath = snapshot.runtime.command;
-    runtimeVersion = snapshot.runtime.version;
+    runtimeVersion = deps.observedVersion !== undefined ? deps.observedVersion : snapshot.runtime.version;
   } else if (!deps.commandCandidates) {
     try {
       const resolved = resolveAndPersistCodexRuntime({

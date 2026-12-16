@@ -131,11 +131,13 @@ Los esfuerzos Mistral aceptados se declaran por modelo en `modelReasoningEfforts
 
 | Modelo | Esfuerzos |
 |---|---|
-| `zai-glm-5-3`, `zai-glm-5-3-flash` | `low`, `high`, `max` |
+| `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` | `low`, `high`, `max` |
 | `mistral-large-4`, `mistral-large-4-0` | `low`, `medium`, `high` |
 | `deepseek-v4-1-flash-1017` | `low`, `high`, `xhigh`, `max` |
 
 GLM y Large 4 siguen la [guía de razonamiento Mistral](https://docs.mistral.ai/capabilities/reasoning). La fila DeepSeek se midió con HTTP 200 en noviembre de 2026, pues Mistral no documenta esos valores; puede cambiar. Una fila propia reemplaza la del registro. En Chat nativo con razonamiento, `ultra` pasa a `max` o al máximo declarado inferior, `high` en Large 4, salvo que la escala admita ultra. `reasoningEffortMap` se aplica al valor final y `__omit__` omite el campo. Con pensamiento y esfuerzo independientes, el esfuerzo también selecciona el interruptor; las rutas antiguas conservan su discriminador. `noReasoningModels` elimina `reasoning_effort`. Otros valores se conservan salvo fijación o límite que los reescriba.
+
+En Mistral Chat oficial (`https://api.mistral.ai/v1`), algunos modelos listados por `/v1/models` (como `zai-glm-5-4`) pueden devolver HTTP `403` con el formato reconocido de rechazo de ámbito `APIKeyScope` de Mistral (`Model <id> is not available for API key with scope APIKeyScope.<scope>`, por ejemplo `APIKeyScope.vibe`). Como esa clave sigue funcionando para los modelos dentro de su ámbito, el proxy nunca la pausa automáticamente ni la enfría globalmente. Cuando `mistral` tiene varias claves en `apiKeyPool` (por ejemplo una clave Vibe y una clave API estándar de Mistral), el proxy prueba las claves habilitadas elegibles restantes (sujetas a los enfriamientos de clave y al límite de envíos de la solicitud) solo para esa solicitud y mantiene intacta la clave activa guardada; si ninguna clave elegible del grupo puede atender el modelo, el proxy devuelve HTTP `403` explicando que el ámbito de la clave no incluye ese modelo y que se requiere una clave API estándar de Mistral.
 
 <a id="providers-that-accept-both-a-login-and-a-key"></a>
 
@@ -569,7 +571,7 @@ recibe la misma respuesta.
 
 **Créditos de Abliteration.** Un proveedor de cualquier nombre cuyo `baseUrl` sea `https://api.abliteration.ai` o `https://api.abliteration.ai/v1` consulta `GET https://api.abliteration.ai/v1/credits` con la clave activa como token bearer, sin seguir redirecciones. El saldo restante en USD es `total_credits` menos `total_usage`; la barra muestra el gasto consumido. Una cuenta sin créditos no muestra barra. Una clave rechazada elimina la fila; `503 credit_balance_unavailable`, 408 y 429 conservan la última lectura.
 
-**Cuota de OpenCode Go.** El preajuste canónico `opencode-go` lee `GET https://opencode.ai/zen/go/v1/usage` con la clave configurada como token de portador y no sigue redirecciones. Los valores `percent` móvil, semanal y mensual de la respuesta ya representan utilización consumida: el móvil se asigna a la barra de 5 horas, mientras que el semanal y el mensual conservan sus barras correspondientes. OpenCodex no reconstruye los límites de dólares de los registros de uso local, y a un proveedor que usa un `baseUrl` no canónico nunca se le envía la clave para esta sonda.
+**Cuota de OpenCode Go.** El preajuste canónico `opencode-go` lee `GET https://opencode.ai/zen/go/v1/usage` con la clave configurada como token de portador y no sigue redirecciones. Los valores `percent` móvil, semanal y mensual de la respuesta ya representan utilización consumida: el móvil se asigna a la barra de 5 horas, mientras que el semanal y el mensual conservan sus barras correspondientes. OpenCodex no reconstruye los límites de dólares de los registros de uso local, y a un proveedor que usa un `baseUrl` no canónico nunca se le envía la clave para esta sonda. Los modelos de chat que Go publica sin asignación mensual siguen siendo elegibles una vez agotadas esas ventanas compartidas: `beam-contributor`, `iceman-contributor-free`, `muse-ember-1.1-free` y `subq-savant-1.4-free`. Un modelo de pago de Go sigue deteniéndose, y el mismo nombre de modelo en otro proveedor no hereda la exención.
 
 **Cuota del plan de codificación Z.AI GLM.** Los preajustes `zai`, `glm`, `glm-cn` y `zhipu-bigmodel-coding` leen `GET /api/monitor/usage/quota/limit` y no siguen redireccionamientos. La sonda corre contra la región que el proveedor señala en: `api.z.ai` (desnudo o `/api/coding/paas/v4`) o `open.bigmodel.cn` (desnudo, `/api/coding/paas/v4` o el punto final OpenAI Responses `/api/v1`).
 

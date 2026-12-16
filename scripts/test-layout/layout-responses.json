@@ -43,9 +43,14 @@
   "responses-workflow-send-ceiling.test.ts": "responses",
   "responses-websocket-workflow-ceiling.test.ts": "responses",
   "ws-native-continuation-send-budget.test.ts": "responses",
+  "responses-pinned-http-403.test.ts": "responses",
   "responses-native-compact-ocx-envelope.test.ts": "responses",
   "responses-reset-replay-chained.test.ts": "responses",
   "responses-offline-resend.test.ts": "responses",
   "stalled-reader-memory.test.ts": "responses",
-  "responses-chatgpt-model-switch.test.ts": "responses"
+  "responses-chatgpt-model-switch.test.ts": "responses",
+  "responses-configuration-update-effort-log.test.ts": "responses",
+  "responses-compaction-preturn-429-fallback.test.ts": "responses",
+  "responses-pool-traversal.test.ts": "responses",
+  "persistent-request-path.test.ts": "responses"
 }

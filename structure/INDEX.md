@@ -93,6 +93,7 @@ Per-vendor contracts and the adapter authority that constructs them.
 | [`quota-snapshots.md`](quota-snapshots.md) | Bounded write deferral and cancellation for Codex and provider account quota snapshots. |
 | [`providers/generic-account-pool.md`](providers/generic-account-pool.md) | Opt-in conversation ownership, request-local selection receipts and bounded release for generic OAuth pools. |
 | [`providers/m365-copilot.md`](providers/m365-copilot.md) | Native ChatHub turns, managed browser OAuth, account model discovery, images and admission evidence. |
+| [`providers/cursor-acp.md`](providers/cursor-acp.md) | Official cursor-agent ACP transport, Grok Build refusal, capture-only client tools, and prefix-guarded live session cache. |
 | [`codex-reserve-capability.md`](codex-reserve-capability.md) | codexReserveEnabled, its one-time seed from codexDesktopAuthless, and the shared writer projection. |
 | [`config-ownership.md`](config-ownership.md) | Owner marker, uninstall manifest, its cross-process lock, and the uninstall tombstone. |
 | [`providers/anthropic-progress.md`](providers/anthropic-progress.md) | Opus 5.5 progress display, visible commentary, and exact signed-block replay. |
@@ -242,6 +243,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/adapters/anthropic-tool-catalog.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
 | `src/adapters/anthropic.ts` | [`providers/anthropic-cache-lifecycle.md`](providers/anthropic-cache-lifecycle.md) |
 | `src/adapters/base.ts` | [`providers/completed-tool-blocks.md`](providers/completed-tool-blocks.md) |
+| `src/adapters/cursor-acp/` | [`providers/cursor-acp.md`](providers/cursor-acp.md) |
 | `src/adapters/dsh-account.ts` | [`providers/dsh-account.md`](providers/dsh-account.md) |
 | `src/adapters/google-error-details.ts` | [`providers/google.md`](providers/google.md) |
 | `src/adapters/kiro/` | [`providers/kiro.md`](providers/kiro.md) |
@@ -251,7 +253,9 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/adapters/openai-chat/` | [`providers/lm-studio-chat.md`](providers/lm-studio-chat.md)<br>[`providers/mimo-bare-calls.md`](providers/mimo-bare-calls.md) |
 | `src/adapters/openai-chat/completed-tool-blocks.ts` | [`providers/completed-tool-blocks.md`](providers/completed-tool-blocks.md) |
 | `src/adapters/openai-chat/destination-policy.ts` | [`providers/mistral-chat.md`](providers/mistral-chat.md) |
+| `src/adapters/openai-chat/messages.ts` | [`providers/chat-compat.md`](providers/chat-compat.md) |
 | `src/adapters/openai-chat/native-content.ts` | [`providers/mistral-chat.md`](providers/mistral-chat.md) |
+| `src/adapters/openai-chat/qwen-code-mode.ts` | [`providers/chat-compat.md`](providers/chat-compat.md) |
 | `src/adapters/openai-chat/required-tool-result.ts` | [`providers/chat-required-tool-results.md`](providers/chat-required-tool-results.md) |
 | `src/adapters/openai-chat/serialized-tool-call-content.ts` | [`providers/completed-tool-blocks.md`](providers/completed-tool-blocks.md) |
 | `src/adapters/openai-responses/` | [`transports/response-citations.md`](transports/response-citations.md) |
@@ -486,6 +490,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/providers/reasoning-metadata.ts` | [`transports/responses-combo-boundaries.md`](transports/responses-combo-boundaries.md) |
 | `src/providers/registry-static-headers.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |
 | `src/providers/registry.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |
+| `src/providers/registry/cursor-acp-models.ts` | [`providers/cursor-acp.md`](providers/cursor-acp.md) |
 | `src/providers/registry/entries-extended.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |
 | `src/providers/request-pacing.ts` | [`providers/anthropic-key-billing.md`](providers/anthropic-key-billing.md) |
 | `src/providers/routed-config.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |

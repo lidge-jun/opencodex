@@ -169,6 +169,28 @@ pub fn shows_update_page(window: &WebviewWindow) -> bool {
     window.url().is_ok_and(|url| is_update_page_url(&url))
 }
 
+/// Synchronize the embedded WebView2 controller's visibility with its host window.
+///
+/// Tauri's `WebviewWindow::show`/`hide` and `WebviewWindowBuilder::visible(false)` only toggle
+/// the outer OS window (`tao`), leaving WebView2's `ICoreWebView2Controller` at `IsVisible = true`.
+/// While that stays true on Windows, Chromium keeps compositing CSS animations and burning GPU
+/// while the app sits hidden in the tray (#9596). Tauri's inner `Webview::show`/`hide` delegates
+/// to `wry`'s `set_visible`, which invokes `ICoreWebView2Controller::SetIsVisible`.
+///
+/// Gated at runtime with `cfg!(target_os = "windows")` rather than `#[cfg]` so non-Windows builds
+/// still typecheck the `tauri::Webview` calls; macOS WKWebView already suspends on window hide.
+pub fn set_webview_visible(window: &WebviewWindow, visible: bool) {
+    if !cfg!(target_os = "windows") {
+        return;
+    }
+    let webview: &tauri::Webview = window.as_ref();
+    let _ = if visible {
+        webview.show()
+    } else {
+        webview.hide()
+    };
+}
+
 pub fn show(window: &WebviewWindow) {
     #[cfg(target_os = "macos")]
     if window
@@ -179,6 +201,7 @@ pub fn show(window: &WebviewWindow) {
         // The status menu must also restore a minimized dashboard in menu bar mode.
         let _ = window.unminimize();
     }
+    set_webview_visible(window, true);
     let _ = window.show();
     let _ = window.set_focus();
     report_visibility(window, true);
@@ -187,18 +210,20 @@ pub fn show(window: &WebviewWindow) {
 
 pub fn hide(window: &WebviewWindow) {
     let _ = window.hide();
+    set_webview_visible(window, false);
     report_visibility(window, false);
     refresh_tray_policy(window.app_handle());
 }
 
 /// Tell the main window's page whether its host window is visible.
 ///
-/// Windows WebView2 does not flip `document.visibilityState` when the host window is hidden
-/// (tauri issues #10592 and #6864), so the dashboard's pollers keep running while the app sits in
-/// the tray; macOS WKWebView does flip it. Publishing the host's own answer gives the GUI one
-/// signal on every platform instead of one that is correct on only some of them.
+/// Windows WebView2 does not flip `document.visibilityState` when only the outer window is hidden
+/// (tauri issues #10592 and #6864), so the dashboard's pollers and animations kept running while
+/// the app sat in the tray; macOS WKWebView does flip it. Publishing the host's own answer — plus
+/// mirroring `data-host-hidden` on `<html>` so CSS freezes animations — gives the GUI and bundled
+/// pages one signal on every platform instead of one that is correct on only some of them.
 ///
-/// Only the `main` window publishes: `exit::hide_windows` hides every window through `hide`,
+/// Only the `main` window publishes: `exit::hide_windows` hides the tray popup via `popup::hide`,
 /// and the tray popup carries its own equivalent bridge, so an unguarded report would claim the
 /// dashboard was hidden because a popup was. A page that has not loaded yet simply misses the eval;
 /// the page-load hook re-sends the current state.
@@ -207,7 +232,7 @@ pub fn report_visibility(window: &WebviewWindow, visible: bool) {
         return;
     }
     let script = format!(
-        "window.__OPENCODEX_HOST_VISIBLE__ = {visible}; window.dispatchEvent(new CustomEvent('opencodex:host-visibility', {{detail: {visible}}}));"
+        "window.__OPENCODEX_HOST_VISIBLE__ = {visible}; document.documentElement?.toggleAttribute('data-host-hidden', !{visible}); window.dispatchEvent(new CustomEvent('opencodex:host-visibility', {{detail: {visible}}}));"
     );
     let _ = window.eval(script);
 }

@@ -45,6 +45,21 @@ function implicitHomeIntent(document: HomeRouteIntentDocument, client: RouteClie
   return intent.enabled && liveHomeSwitch(document, client, options);
 }
 const IMPLICIT_DESKTOP_MESSAGE = "No OpenCodex-owned Claude Desktop profile to refresh; choose ocx route to claude-desktop on to create one";
+const INHERITED_OFF_FIRST_PARTY_MESSAGE = "Claude Desktop stays in this machine's first-party mode; the Home has not turned claude-desktop on for this device";
+
+/**
+ * A connected Child whose Desktop intent is only the inherited fleet value (builtin or Home default,
+ * off). Route intent never creates first-party mode (persistNativeRouteIntent writes only the
+ * integration flag, and an enabled intent is satisfied by first-party without a write), so an
+ * inherited off owns nothing to remove there and leaves that machine's own mode alone. A
+ * device-specific off, a local opt-out of an enabled value, the Home's own switch and a machine
+ * that is not a connected Child keep the conflict.
+ */
+function inheritedDesktopOff(document: HomeRouteIntentDocument, intent: RouteClientIntent): boolean {
+  const source = document.sources["claude-desktop"];
+  return !intent.enabled && !document.clients["claude-desktop"].enabled && (source === "builtin" || source === "default")
+    && readClientConnectionState().kind === "connected";
+}
 
 /**
  * First-party Desktop already routes through OpenCodex, so an enabled intent is satisfied without
@@ -127,7 +142,11 @@ async function applyNative(
     // Only a connected Child's write displaces a standalone value; the Home owns its own flags.
     return persistNativeRouteIntent(client, intent.enabled, guard, input.config, readClientConnectionState().kind === "connected");
   }), options.lifecycleLockDeps);
-  if (committedConfig === null) return firstPartyDesktopOutcome(intent.enabled);
+  if (committedConfig === null) {
+    return inheritedDesktopOff(input.document, intent)
+      ? { client: "claude-desktop", outcome: "current", message: INHERITED_OFF_FIRST_PARTY_MESSAGE }
+      : firstPartyDesktopOutcome(intent.enabled);
+  }
   if (client === "codex") {
     const { getCodexHome, CODEX_CONFIG_PATH, DEFAULT_CATALOG_PATH } = await import("../codex/paths");
     const { injectCodexConfig, restoreNativeCodexAsync, currentExternalCodexModelProvider, isCodexRoutingInjected } = await import("../codex/inject");

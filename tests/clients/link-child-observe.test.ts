@@ -127,6 +127,12 @@ describe("observeChild", () => {
     expect(posix.observation).toMatchObject({ installKind: "npm", updateRoute: "orchestrated", updateReason: null, platform: "posix" });
   });
 
+  test("Windows standalone executable retains its owner-action route", async () => {
+    const child = plan({ installer: "unknown", cliPath: "C:\\Tools\\ocx.exe", canApply: false, reason: "installer-unknown" });
+    const outcome = await observeChild(record({ remotePlatform: "windows" }), deps(ran(child)).value);
+    expect(outcome.observation).toMatchObject({ installKind: "standalone", updateRoute: "owner-action", updateReason: "standalone-binary" });
+  });
+
   test("a Windows argv over the budget is failed windows-command-too-long with no SSH", async () => {
     // The longest valid Home version fits since the payload is packed 14 bits per character (#8359), so the
     // builder's own overflow error is injected to keep the mapping covered.

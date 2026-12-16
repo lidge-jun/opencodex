@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 
 import { clearStepCliSessions, createStepCliAdapter } from "../../src/adapters/step-cli/adapter";
-import { withConversationLock } from "../../src/adapters/step-cli/conversation";
+import { ConversationQueueFullError, withConversationLock } from "../../src/adapters/step-cli/conversation";
 import { handleReverseRequest, handleRuntimeEvent } from "../../src/adapters/step-cli/events";
 import { classifyStepChildError } from "../../src/adapters/step-cli/errors";
 import { latestToolResult, pendingUserText, projectToolResultContent } from "../../src/adapters/step-cli/projection";
@@ -936,6 +936,91 @@ describe("StepCode conversation queue", () => {
 
     release();
     await Promise.all([held, ...accepted]);
+  });
+
+  test("completed turns release queue capacity for rolling overlapping turns", async () => {
+    const order: number[] = [];
+    let running = 0;
+    let peak = 0;
+    const defer = () => {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      let started!: () => void;
+      const entered = new Promise<void>(resolve => { started = resolve; });
+      return { gate, release, entered, started };
+    };
+
+    const g1 = defer();
+    const g2 = defer();
+    const g3 = defer();
+    const run = (id: number, slot?: ReturnType<typeof defer>) =>
+      withConversationLock("rolling", async () => {
+        running += 1;
+        peak = Math.max(peak, running);
+        order.push(id);
+        slot?.started();
+        if (slot) await slot.gate;
+        running -= 1;
+      });
+
+    const t1 = run(1, g1);
+    await g1.entered;
+    const t2 = run(2, g2); // active=1, queued=1 (total 2)
+    g1.release();
+    await t1;
+    await g2.entered;
+
+    const t3 = run(3, g3); // active=1, queued=1 (total 2)
+    g2.release();
+    await t2;
+    await g3.entered;
+
+    // Only Turn 3 is running (0 queued): two more queued turns must be admitted,
+    // and only a fourth simultaneous turn on the handle should be refused.
+    const t4 = run(4);
+    const t5 = run(5);
+    const refused = run(6).catch(error => error);
+    expect(await refused).toBeInstanceOf(ConversationQueueFullError);
+
+    g3.release();
+    await Promise.all([t3, t4, t5]);
+    expect(order).toEqual([1, 2, 3, 4, 5]);
+    expect(peak).toBe(1);
+  });
+
+  test("failed turns also release queue capacity for subsequent turns", async () => {
+    let releaseFirst!: () => void;
+    let enteredFirst!: () => void;
+    const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
+    const firstStarted = new Promise<void>(resolve => { enteredFirst = resolve; });
+    let releaseSecond!: () => void;
+    let enteredSecond!: () => void;
+    const secondGate = new Promise<void>(resolve => { releaseSecond = resolve; });
+    const secondStarted = new Promise<void>(resolve => { enteredSecond = resolve; });
+
+    const failing = withConversationLock("rolling-failure", async () => {
+      enteredFirst();
+      await firstGate;
+      throw new Error("boom");
+    });
+    await firstStarted;
+    const second = withConversationLock("rolling-failure", async () => {
+      enteredSecond();
+      await secondGate;
+      return "second";
+    });
+    releaseFirst();
+    await expect(failing).rejects.toThrow("boom");
+    await secondStarted;
+
+    // With Turn 1 failed and Turn 2 active, both queued slots must be free again.
+    const third = withConversationLock("rolling-failure", async () => "third");
+    const fourth = withConversationLock("rolling-failure", async () => "fourth");
+    const refused = withConversationLock("rolling-failure", async () => "fifth").catch(error => error);
+    expect(await refused).toBeInstanceOf(ConversationQueueFullError);
+
+    releaseSecond();
+    expect(await Promise.all([second, third, fourth])).toEqual(["second", "third", "fourth"]);
   });
 });
 

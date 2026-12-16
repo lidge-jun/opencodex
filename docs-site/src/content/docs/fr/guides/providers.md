@@ -475,14 +475,14 @@ identifiants de modèle utilisent Chat Completions avec un en-tête Bearer, tand
 utilisent Anthropic Messages avec `x-api-key`, car Command Code ne les sert que sur `/provider/v1/messages`.
 Un fournisseur qui reprend le nom `commandcode` pour un autre point de terminaison conserve son propre
 protocole. Le préréglage OAuth (`command-code`) utilise le jeton Bearer du compte enregistré pour la découverte
-authentifiée et diffuse la génération depuis `/alpha/generate` au format NDJSON. Le balisage d'appel d'outil
+authentifiée et diffuse la génération depuis `/v1/generate` au format NDJSON. Le balisage d'appel d'outil
 MiMo renvoyé comme texte par la passerelle est supprimé lorsqu'il fait double emploi avec un appel réel. Sur
 les modèles MiMo, un appel complet à un outil déclaré, sans équivalent natif, n'est rétabli qu'après une fin
 sans erreur ; si le tour est interrompu ou filtré, le balisage reste du texte. Créez des clés Provider-API dans
 [Command Code Studio](https://commandcode.ai/studio/).
 
 **Quota Command Code.** Le tableau de bord et `ocx account refresh` sondent les fenêtres
-`/alpha/billing/credits` de Command Code (5 heures et hebdomadaire) sur l'hôte canonique
+`/v1/billing/credits` de Command Code (5 heures et hebdomadaire) sur l'hôte canonique
 `https://api.commandcode.ai`. Le préréglage OAuth (`command-code`) utilise le jeton porteur du compte
 enregistré ; le préréglage à clé d'API fournisseur (`commandcode`) utilise la clé active configurée. Une
 URL de base modifiée ressemblant à l'original n'est jamais sondée. Les crédits mensuels, achetés et
@@ -650,7 +650,7 @@ reste une passerelle à clé ou jeton d'abonnement sur son point de terminaison 
 Copilot présente un catalogue qui utilise plusieurs protocoles : ces modèles (`gpt-5.3-codex`, `gpt-5.4`,
 `gpt-5.4-mini`, `gpt-5.5`, `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `grok-4.5`, `grok-4.6`, `mai-code-1.1-flash`, `mai-code-1-flash-picker`) rejettent
 `/chat/completions` pour le trafic d'agent. opencodex route donc ces modèles sur l'API Responses par défaut,
-tandis que tous les autres modèles Copilot restent sur Chat Completions. `gpt-6-sol`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra` utilisent aussi Responses comme valeur par défaut préventive intégrée ; aucun rejet n'a été observé pour eux et la présence des modèles GPT-6.2 dans Copilot n'est pas vérifiée. L'ordre de priorité est le suivant :
+tandis que tous les autres modèles Copilot restent sur Chat Completions. `gpt-6-sol`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.3-astra` utilisent aussi Responses comme valeur par défaut préventive intégrée ; aucun rejet n'a été observé pour eux et la présence des modèles GPT-6.2/6.3 dans Copilot n'est pas vérifiée. L'ordre de priorité est le suivant :
 verrouillage explicite du protocole → entrée [`modelAdapters`](/fr/reference/configuration/providers/) définie
 par l'utilisateur → valeur par défaut du registre → adaptateur commun au fournisseur. Pour faire passer par
 Responses un modèle dépourvu de valeur par défaut intégrée, par exemple `gpt-5.4-nano`, définissez

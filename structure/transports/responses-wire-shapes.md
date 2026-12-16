@@ -2,7 +2,7 @@
 
 ## Client rate-limit retry advice
 
-With a valid delay, `src/bridge/internal.ts` maps typed HTTP 429 `rate_limit_error` codes `resource_exhausted`, `rate_limit_exceeded`, and `slow_down` to `rate_limit_exceeded`. `src/lib/retry-delay.ts` formats typed and message-only rate-limit advice with the longest lower bound first; competing original hints are retained under an explicit provider-detail label. Other explicit verdicts, proxy replay budgets and event ordering are unchanged. Signed Anthropic progress follows the [progress-update contract](../providers/anthropic-progress.md). This creates no reasoning/history item; client retry policy, Grok HTTP status and combo preflight stay intact.
+With a valid delay, `src/bridge/internal.ts` maps typed HTTP 429 `rate_limit_error` codes `resource_exhausted`, `rate_limit_exceeded`, and `slow_down` to `rate_limit_exceeded`. `src/lib/retry-delay.ts` formats typed and message-only rate-limit advice with the longest lower bound first; competing original hints are retained under an explicit provider-detail label. Message-only `Retry-After: N` advice accepts a sentence-ending period after the number, but does not recover a numeric prefix from malformed decimals. Other explicit verdicts, proxy replay budgets and event ordering are unchanged. Signed Anthropic progress follows the [progress-update contract](../providers/anthropic-progress.md). This creates no reasoning/history item; client retry policy, Grok HTTP status and combo preflight stay intact.
 
 ## Adapter incomplete reasons
 
@@ -296,7 +296,8 @@ is the worst place to guess.
 
 Membership enforcement refuses a routed provider that names a tool the request never declared:
 `src/bridge/sse.ts` emits `response.failed` and `src/bridge/response-json.ts` returns a failed
-response, both carrying `undeclared client tool`. That is the #1700 contract and it stands. Codex
+response. On direct requests the bridge reports `undeclared client tool` with type and code `invalid_request_error` (#1700, #9710). Earlier catalog guard refusals keep `undeclared_tool_call`.
+Combo attempts keep the upstream error for failover before the first output. Codex
 executes a top-level tool call, so a hallucinated `apply_patch` — which under code mode exists only
 as a nested `tools.apply_patch(...)` helper inside `exec` — is refused before it reaches the
 runtime, where it previously surfaced as a bare `aborted` with the file untouched.
@@ -510,10 +511,9 @@ terminal observer. Native Responses, Chat Completions, Claude Messages, and WebS
 request logs must therefore finalize through the context-aware terminal mapper; recognized
 `cyber_policy` terminals stay `400 / cyber_policy` rather than collapsing to a generic 502.
 
-Raw SSE inspection remains upstream-first: client-facing block rewrites run after the original
-bytes are observed. The Grok-only `response.created_at` and `response.completed_at` compatibility
-rewrite is limited to `response.*` events with nonnegative safe integer values and leaves invalid or
-byte-identical payloads unchanged.
+Raw SSE inspection remains upstream-first: client-facing block rewrites run after observing the original
+bytes. The [Grok Build compatibility contract](../providers/xai-grok.md#grok-build-responses-sse)
+covers control-frame filtering and safe integer timestamp normalization on the client-facing stream.
 
 The client-facing boundary treats the first Responses terminal as authoritative in both relay
 shapes. High-confidence policy errors carried as `response.incomplete`, `response.failed`, or a

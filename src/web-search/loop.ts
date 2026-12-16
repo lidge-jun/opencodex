@@ -31,6 +31,7 @@ import { pacingHeaderDeadline } from "./header-deadline";
 import { redactSecretString } from "../lib/redact";
 import { recordLocalFailureDetail, type FailureDetail } from "../server/request-log-failure-detail";
 import { readBoundedResponseBody } from "../lib/bounded-body";
+import { formatClientRetryAfter } from "../lib/client-retry-after";
 import { REPLAY_REFUSAL_MESSAGE, UPSTREAM_RESET_REPLAY_REFUSED_CODE, applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../codex/auth-context";
 import { HostedAdvisorSpendRefusal } from "../server/responses/policy-request-scope";
@@ -53,6 +54,7 @@ import {
   createAdvisorCallResolver,
   MAX_ADVISOR_CONTINUATIONS_PER_REQUEST,
   parseAdvisorQuestionArgs,
+  removeAdvisorWorkerSystemNotice,
   type AdvisorSidecarStep,
 } from "../server/responses/advisor-slot";
 
@@ -354,7 +356,7 @@ class LoopError extends Error {
     readonly status: number,
     message: string,
     readonly event?: Extract<AdapterEvent, { type: "error" }>,
-    readonly detail?: Pick<SidecarLoopFailure, "upstreamCode" | "nonReplayable" | "verifiedPlanRefusal">,
+    readonly detail?: Pick<SidecarLoopFailure, "upstreamCode" | "nonReplayable" | "verifiedPlanRefusal"> & { retryAfter?: string },
     /** A deadline this proxy enforced; logged as local failure detail, never as upstream evidence. */
     readonly localFailure?: FailureDetail,
   ) {
@@ -647,6 +649,8 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
         const event = await deps.thinkingRecovery.projectHttpFailure(prepared.response, signal);
         throw new LoopError(event.status ?? prepared.response.status, event.message, event);
       }
+      const retryAfter = prepared.response.status === 429 && prepared.responseAdapter.name === "google"
+        ? formatClientRetryAfter(prepared.response.headers.get("retry-after")) : undefined;
       let body: Awaited<ReturnType<typeof readBoundedResponseBody>> | undefined;
       try {
         body = await readBoundedResponseBody(prepared.response, { signal });
@@ -685,7 +689,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
       }
       const suffix = formatted ? `: ${formatted.slice(0, 400)}` : "";
       throw new LoopError(prepared.response.status, `Provider error ${prepared.response.status}${suffix}`, undefined,
-        { upstreamCode, nonReplayable: verdict.explicitVeto || isAutomaticReplayBlocked(prepared.response) });
+        { upstreamCode, nonReplayable: verdict.explicitVeto || isAutomaticReplayBlocked(prepared.response), retryAfter });
     }
   };
 
@@ -1144,6 +1148,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     messages.push(consulted.message);
     // Signed or redacted thinking binds the declared catalog; further calls are refused instead.
     if (advisor.exhausted() && !messagesCarryThinkingReplay(messages)) {
+      removeAdvisorWorkerSystemNotice(parsed, messages);
       allTools = allTools.filter(tool => !tool.advisor && tool.name !== ADVISOR_TOOL_NAME);
       activeToolChoice = withoutAdvisorChoice(activeToolChoice, allTools, advisor.coolingDown());
     }
@@ -1300,6 +1305,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
       const failure = loopFailure(e);
       const event = e.event ?? (failure.nonReplayable ? sidecarLoopTerminalEvent(failure) : undefined);
       const failed = markSidecarContextOverflow(jsonError(e.status, e.message, event), failure);
+      if (e.detail?.retryAfter !== undefined) failed.headers.set("Retry-After", e.detail.retryAfter);
       if (failure.verifiedPlanRefusal) markVerifiedModelNotInPlanResponse(failed);
       return failed;
     }

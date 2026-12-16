@@ -1,5 +1,7 @@
 # Fallback Policy
 
+`src/combos/failover.ts` stops a structured `daybreak_red_strong_session_required` 403 instead of hopping to another target.
+
 OCX-11. One resolver decides whether a request may be served from a different **model** or a
 different **provider** than the one chosen or requested, and every site that would make such a hop
 asks it first. Absent configuration allows every hop, which is the behavior before this policy existed.
@@ -137,6 +139,7 @@ owns capture, capability authentication and child propagation.
 | Routing profiles, `src/server/responses/policy-fallback.ts` | before the next ranked candidate runs | the failure's status and `Retry-After` | — |
 | Subagent model fallback, `src/codex/subagent-model-fallback.ts` | `applySubagentModelFallback`, before the spawn's model is rewritten; the caller in `src/server/responses/request-prepare.ts` returns the refusal | — | `unavailable`, 503 |
 | Main-account hard-lock fallback, `src/server/responses/main-hard-lock-routing.ts` | before the body is rewritten; `FallbackRefusedError` carries the refusal to `request-prepare.ts` | — | `hard_lock`, 429 |
+| Hard-lock side reroute of a routed session, `src/server/responses/hard-lock-side-reroute.ts` | through the hard-lock fallback guard with the proven session target; the refusal returns from `request-prepare.ts` or `compact.ts` | — | `hard_lock`, 429 |
 
 In a quota-only combo, a temporary cooldown on the first target ends selection with `503`
 (`combo_unavailable`) before the proactive hop guard or any upstream send. The guard handles
@@ -239,3 +242,18 @@ A Responses combo advances past a local hosted web-search deadline using a reque
 pick in `src/combos/resolve.ts`. This preserves the primary’s round-robin sticky state
 and leaves target cooldown unchanged. For a committed hosted web-search stream, the combo
 counts a sticky success and clears any matching reprobe cooldown only on successful completion.
+
+## Concurrent request limit 403/429 classification
+
+`src/routing/concurrent-limit.ts` (`isConcurrentRequestLimit`) distinguishes transient in-flight concurrency caps returned as HTTP 403 or 429 (such as Kimi Code's 403 `access_terminated_error` "concurrent request limit") from authorization refusals and quota/billing exhaustion. URLs are stripped before matching, and billing/credit words, explicit reset dates, and longer plan windows (daily/weekly/monthly/billing-cycle) stay non-transient whenever present within the bounded inspected refusal text (the 4 KiB prefix on key-pool rotation). `fallbackTriggerForStatus` in `src/routing/fallback-policy.ts` classifies matching 403 bodies as `rate_limited` (wired through `src/server/responses/policy-fallback.ts` and `src/server/responses/core-combo.ts`), and `src/providers/key-failover.ts` uses the short transient `CONCURRENT_LIMIT_COOLDOWN_MS` (5 s) without marking keys quota-spent across `adapter-dispatch.ts`, `passthrough-key-rotation.ts`, `chat-native.ts`, and `messages-native.ts`. Coverage: `tests/routing/concurrent-limit-classification.test.ts`, `tests/server/concurrent-limit-dispatch.test.ts`.
+
+## Codex pool health aggregation
+
+`codexPoolHealthEvidence` in `src/routing/health.ts` projects live Codex pool account state for an
+`openai` routing-policy candidate when `getEffectiveActiveCodexAccountId` returns no effective
+active account (including any runtime active cursor; when an effective active account is present,
+its cooldown or soft-avoid state is returned directly). When aggregating across live accounts, the
+pool is hard-cooled only when every live account is in cooldown, and degrades to `softAvoidUntilMs`
+only when every distinct live account is unavailable (in cooldown or soft-avoided) with at least one
+soft-avoided account; an account holding both a live cooldown and a live soft-avoid counts once so
+healthy peers keep the pool unpenalized. Coverage: `tests/server/health-scoring.test.ts`.

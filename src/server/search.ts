@@ -1,6 +1,7 @@
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { CodexAccountRouteUnavailableError, codexAccountFetch } from "../codex/account-egress-runtime";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
+import { codexUsageLimitNamed } from "../codex/quota-rejection";
 /**
  * /v1/alpha/search relay.
  *
@@ -17,6 +18,7 @@ import { formatErrorResponse } from "../bridge";
 import { openAiSidecarCreditRefusal } from "../providers/openai-sidecar-credit";
 import {
   CodexAccountCooldownError,
+  CodexMainAccountHardLockError,
   codexMainProfileDrainingResponse,
   cooldownErrorResponse,
   CodexAuthContextError,
@@ -25,6 +27,7 @@ import {
   CodexPoolAuthenticationError,
   CodexThreadAffinityExpiredError,
 } from "../codex/auth-context";
+import { hardLockSearchAlternative } from "./hard-lock-search";
 import { codexAccountNamespaceForModel } from "../codex/account-namespace-match";
 import { NATIVE_RESERVE_MODEL } from "../codex/catalog/native-models";
 import { isCodexReserveRequestEligible } from "../codex/loopback-target";
@@ -165,6 +168,11 @@ export async function handleSearch(
       : formatCodexProviderForLog(upstream.providerName, codexLogAccountId(upstream.authContext), config);
   } catch (err) {
     if (err instanceof CodexInstallationIdUnavailableError) return formatErrorResponse(503, "server_busy", err.message);
+    if (err instanceof CodexMainAccountHardLockError) {
+      // A proven routed session's search may use the operator-named web-search backend instead.
+      const alternative = await hardLockSearchAlternative(req, config, body, logCtx, admission, exactAccount !== undefined);
+      if (alternative) return alternative;
+    }
     if (err instanceof CodexAccountCooldownError) {
       return cooldownErrorResponse(err, Date.now(), accountNamespace);
     }
@@ -230,15 +238,22 @@ export async function handleSearch(
       maxBytes: SEARCH_RESPONSE_MAX_BYTES,
       signal: linkedSignal.signal,
     });
-    if (observed.oversized) {
+
+    // Search has its own rate limit. Only a named usage limit may cool the account down for model turns.
+    if (upstreamResponse.status === 429 &&
+        (observed.oversized || !await codexUsageLimitNamed(new Response(observed.bytes), SEARCH_RESPONSE_MAX_BYTES))) {
+      upstream.releaseProbeLease?.();
+    } else {
       upstream.recordOutcome?.(upstreamResponse.status);
+    }
+
+    if (observed.oversized) {
       return formatErrorResponse(
         502,
         "upstream_error",
         `search response too large (exceeded ${SEARCH_RESPONSE_MAX_BYTES} bytes)`,
       );
     }
-    upstream.recordOutcome?.(upstreamResponse.status);
     const relayHeaders: Record<string, string> = {};
     const contentType = upstreamResponse.headers.get("content-type");
     if (contentType) relayHeaders["content-type"] = contentType;

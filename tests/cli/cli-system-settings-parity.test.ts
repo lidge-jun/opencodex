@@ -31,6 +31,25 @@ function fixture(reply: (call: Call) => unknown = call => ({ ok: true, ...call.b
 const json = () => JSON.parse(output.mock.calls.flat().join("\n"));
 
 describe("new system settings use exact fields and observed results", () => {
+  test("hard-lock thresholds write and read back each requested window", async () => {
+    const f = fixture(call => call.method === "PUT" ? { ok: true, catalogRefreshPending: false }
+      : { mainAccountHardLock: { thresholds: { short: 95, long: 99 } } });
+    expect(await handleSystemCommand(["settings", "--main-account-hard-lock-short", "95", "--main-account-hard-lock-long", "99", "--json"], f.deps)).toBe(0);
+    expect(f.calls[0]?.body).toEqual({ codexMainAccountHardLockThresholds: { short: 95, long: 99 } });
+    expect(json().settings.codexMainAccountHardLockThresholds).toEqual({ short: 95, long: 99 });
+  });
+  test.each(["unlock", "resume"])("hard-lock %s sends the operation alone and reads window overrides", async operation => {
+    const overrides = operation === "unlock" ? [{ window: "short", expiresAt: 123456789 }] : [];
+    const f = fixture(call => call.method === "PUT" ? { ok: true } : { mainAccountHardLock: { overrides } });
+    expect(await handleSystemCommand(["settings", `--main-account-hard-lock-${operation}`, "short", "--json"], f.deps)).toBe(0);
+    expect(f.calls[0]?.body).toEqual({ [`codexMainAccountHardLock${operation === "unlock" ? "Unlock" : "Resume"}`]: "short" });
+    expect(json().settings.mainAccountHardLockOverrides).toEqual(overrides);
+  });
+  test("both-window unlock reports missing read-back without claiming success", async () => {
+    const f = fixture(call => call.method === "PUT" ? { ok: true } : { mainAccountHardLock: { overrides: [{ window: "short", expiresAt: 123456789 }] } });
+    expect(await handleSystemCommand(["settings", "--main-account-hard-lock-unlock", "both", "--json"], f.deps)).toBe(1);
+    expect(json().unverifiedFields).toEqual(["mainAccountHardLockOverrides.long"]);
+  });
   for (const [flag, field] of Object.entries({ "--show-codex-credits": "showCodexCredits", "--account-picker": "codexAccountPickerEnabled",
     "--main-account-hard-lock": "codexMainAccountHardLock", "--fast-rows": "fastRows" })) {
     test.each([true, false])(`${flag} preserves the explicit boolean`, async enabled => {
@@ -53,6 +72,17 @@ describe("new system settings use exact fields and observed results", () => {
     expect(await handleSystemCommand(["settings", "--ultra-fast-tier", "on", "--json"], f.deps)).toBe(1);
     expect(json().verification).toBe("unverified"); expect(json().unverifiedFields).toEqual(["ultraFastTier"]);
     expect(f.calls).toHaveLength(2); expect(output.mock.calls.flat().join(" ")).not.toContain("fixture-private-value");
+  });
+  test.each([["all", null], ["none", []], ["__main__,pool-b", ["__main__", "pool-b"]]] as const)("account selection %s is written and verified", async (argument, value) => {
+    const f = fixture(call => call.method === "PUT" ? { ok: true, catalogRefreshPending: false } : { ultraFastAccountIds: value });
+    expect(await handleSystemCommand(["settings", "--ultra-fast-accounts", argument, "--json"], f.deps)).toBe(0);
+    expect(f.calls[0]?.body).toEqual({ ultraFastAccountIds: value });
+    expect(json().settings.ultraFastAccountIds).toEqual(value);
+  });
+  test("account selection mismatch remains unverified", async () => {
+    const f = fixture(call => call.method === "PUT" ? { ok: true, catalogRefreshPending: false } : { ultraFastAccountIds: [] });
+    expect(await handleSystemCommand(["settings", "--ultra-fast-accounts", "all", "--json"], f.deps)).toBe(1);
+    expect(json().unverifiedFields).toEqual(["ultraFastAccountIds"]);
   });
   test("pending and missing pending are not successful application", async () => {
     for (const pending of [true, undefined]) {
@@ -77,6 +107,10 @@ describe("new system settings use exact fields and observed results", () => {
     ["--fast-rows", "on", "--fast-rows", "off"], ["--show-codex-credits", "fixture-private-value"],
     ["--main-account-hard-lock", "off", "--unknown", "fixture-private-value"],
     ["--account-picker", "off", "--stream-mode", "fixture-private-value"],
+    ["--main-account-hard-lock-short", "79"], ["--main-account-hard-lock-long", "90.5"],
+    ["--main-account-hard-lock-short", "99", "--main-account-hard-lock-long", "98"],
+    ["--main-account-hard-lock-unlock", "short", "--main-account-hard-lock", "off"],
+    ["--main-account-hard-lock-unlock", "other"],
   ])("invalid options refuse before discovery", async (...args) => {
     const f = fixture(); expect(await handleSystemCommand(["settings", ...args, "--json"], f.deps)).toBe(2);
     expect(f.calls).toEqual([]); expect(f.resolutions()).toBe(0);

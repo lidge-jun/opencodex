@@ -11,6 +11,7 @@ import { applyIntegrationCoordinated, disableIntegrationCoordinated, overwriteIn
 import { createAsideProfileContext, asideProfileScope, asideWriteInput, asideRootStore, listAsideProfileStores } from "./aside-profile-context";
 import { asideHomeDir } from "../clients/config-export";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
+import { ASIDE_ROOT_MISSING_MESSAGE, RouteIntentClientError, retireOrphanAsideOwners, type AsideOrphanOwner } from "./aside-orphan-ownership";
 import type { RouteClientOutcome, RouteIntentApplyInput, RouteIntentReceipt } from "./route-intent-contract";
 import { effectiveRouteIntent, readRouteIntentReceipt, routeIntentStatePath, writeRouteIntentReceipt } from "./route-intent-state";
 export { clearRouteIntentReceipt, effectiveRouteIntent, readLocalRouteIntentOff, readRouteIntentReceipt, readRouteIntentReceiptStrict, routeIntentStatePath, setLocalRouteIntentOff } from "./route-intent-state";
@@ -58,22 +59,18 @@ async function applyAside(input: RouteIntentApplyInput, intent: RouteClientInten
   const owners = listAsideProfileStores(rootStore).flatMap(child => {
     const records = child.store.readRecordsStrict();
     if (Object.keys(records).some(id => id !== "aside")) throw new Error("Aside profile storage names another client");
-    return records.aside ? [{ profileId: child.profileId, record: records.aside }] : [];
+    return records.aside ? [{ profileId: child.profileId, store: child.store, record: records.aside }] : [];
   });
   const owned = Boolean(legacy) || owners.length > 0;
   // No owned route means off is already proved, even without a usable account manifest.
   if (!intent.enabled && !owned) return { client: "aside", outcome: "current" };
   if (!existsSync(root)) {
-    if (owned) throw new Error("Aside installation is missing with retained route ownership");
+    // A relocated ~/.aside on an unmounted volume looks exactly like this; its ownership proof stays.
+    if (owned) throw new RouteIntentClientError(ASIDE_ROOT_MISSING_MESSAGE);
     return { client: "aside", outcome: "not_installed" };
   }
   const manifest = manifestText(root);
   const ctx = createAsideProfileContext(ownershipInput);
-  // A removed manifest entry is not evidence that its owned file was cleaned up.
-  if ((legacy && !ctx.profiles.some(profile => profile.configPath === legacy.configPath))
-    || owners.some(owner => !ctx.profiles.some(profile => profile.id === owner.profileId && profile.configPath === owner.record.configPath))) {
-    throw new Error("Aside route ownership names a profile outside the account manifest");
-  }
   if (manifestText(root) !== manifest) throw new Error("Aside account manifest changed during enumeration");
   const raw: unknown = JSON.parse(manifest);
   // Enumeration intentionally hides userIds. Prove that its entire profile roster was
@@ -85,6 +82,15 @@ async function applyAside(input: RouteIntentApplyInput, intent: RouteClientInten
     return !account || account.id !== profile.id || (account.id === snapshot.currentAccountId) !== profile.current
       || (typeof account.name === "string" ? account.name : undefined) !== profile.name;
   })) throw new Error("Aside profile enumeration does not match the account identity snapshot");
+  // A removed manifest entry is not evidence that its owned file was cleaned up: an owner naming a
+  // profile outside the manifest is retired only when its file provably no longer exists.
+  const stale: AsideOrphanOwner[] = [
+    ...(legacy && !ctx.profiles.some(profile => profile.configPath === legacy.configPath) ? [{ store: rootStore, record: legacy, profileId: null }] : []),
+    ...owners.filter(owner => !ctx.profiles.some(profile => profile.id === owner.profileId && profile.configPath === owner.record.configPath)),
+  ];
+  if (stale.length > 0) {
+    await retireOrphanAsideOwners({ root, owners: stale, manifestUnchanged: () => manifestText(root) === manifest, beforeCommit: input.beforeWrite });
+  }
   const ids = new Map<number, string>();
   if (raw && typeof raw === "object" && "accounts" in raw && Array.isArray(raw.accounts)) {
     for (const account of raw.accounts) {
@@ -161,10 +167,12 @@ export async function materializeRouteIntent(input: RouteIntentApplyInput): Prom
         receipt.outcomes[ROUTE_CLIENT_IDS.indexOf(client)] = { ...await applyClient({ ...input, overwriteConflict: input.overwriteConflict === true && (input.overwriteClient === undefined || input.overwriteClient === client) }, client, effective.clients[client]),
           intentDigest: routeClientIntentDigest(input.document, client),
           ...(effective.sources[client] === "local" ? { source: "local" as const } : {}) };
-      } catch {
+      } catch (error) {
         input.beforeWrite?.(); // Ownership loss propagates instead of looking like a disk failure.
+        // Only a refusal written for the person passes through; anything else may carry a path.
         receipt.outcomes[ROUTE_CLIENT_IDS.indexOf(client)] = { client, outcome: "failed", intentDigest: routeClientIntentDigest(input.document, client),
-          ...(effective.sources[client] === "local" ? { source: "local" as const } : {}), message: "Local client could not be reconciled safely" };
+          ...(effective.sources[client] === "local" ? { source: "local" as const } : {}),
+          message: error instanceof RouteIntentClientError ? error.message : "Local client could not be reconciled safely" };
       }
     }
     input.beforeWrite?.();

@@ -137,23 +137,59 @@ test("config validation accepts only safe provider model display names", () => {
   if (!invalid.ok) expect(invalid.error).toContain("modelDisplayNames");
 });
 
-test("config validation accepts the optional codex pool idle-window setting", () => {
+test.each(["startIdleWindows", "creditsLast"] as const)("config validation accepts optional codexPool.%s", key => {
   const defaults = getDefaultConfig();
   const enabled = validateConfigCandidate({
     ...defaults,
-    codexPool: { startIdleWindows: true },
+    codexPool: { [key]: true },
   });
   expect(enabled).toMatchObject({
     ok: true,
-    config: { codexPool: { startIdleWindows: true } },
+    config: { codexPool: { [key]: true } },
   });
 
   const invalid = validateConfigCandidate({
     ...defaults,
-    codexPool: { startIdleWindows: "true" },
+    codexPool: { [key]: "true" },
   });
   expect(invalid.ok).toBe(false);
-  if (!invalid.ok) expect(invalid.error).toContain("codexPool.startIdleWindows");
+  if (!invalid.ok) expect(invalid.error).toContain(`codexPool.${key}`);
+});
+
+test("Ultra Fast account lists salvage intent and report changes without values", () => {
+  const cases: Array<[unknown, string[] | undefined, boolean, boolean]> = [
+    [undefined, undefined, false, true], [[], [], false, true], [["pool-b"], ["pool-b"], false, true],
+    [null, [], true, false], ["   ", [], true, false], [["   "], [], true, false],
+    [[1, {}], [], true, false], [42, [], true, false], [{}, [], true, false],
+    [" pool-b ", ["pool-b"], true, false], [[" pool-b ", "pool-b", 1, ""], ["pool-b"], true, false],
+    [["pool-b", "pool-b"], ["pool-b"], true, true],
+  ];
+  for (const [value, expected, warning, valid] of cases) {
+    const raw = { ...candidate(undefined), ultraFastAccountIds: value };
+    writeFileSync(getConfigPath(), JSON.stringify(raw));
+    expect(loadConfig().ultraFastAccountIds).toEqual(expected);
+    for (const routingProfiles of [undefined, { bad: { candidates: [] } }]) {
+      writeFileSync(getConfigPath(), JSON.stringify({ ...raw, routingProfiles }));
+      const diagnostics = readConfigDiagnostics({ passive: true });
+      expect(diagnostics.source).toBe(routingProfiles ? "fallback" : "file");
+      expect(diagnostics.config.ultraFastAccountIds).toEqual(expected);
+      const warnings = diagnostics.warnings?.filter(w => w.startsWith("ultraFastAccountIds")) ?? [];
+      expect(warnings.length > 0).toBe(warning);
+      expect(warnings.join(" ")).not.toContain("pool-b");
+    }
+    expect(validateConfigCandidate(raw).ok).toBe(valid);
+  }
+});
+
+test("config set refuses a malformed Ultra Fast account list before saving", () => {
+  const bytes = JSON.stringify({ ...candidate(undefined), ultraFastAccountIds: ["pool-b"] });
+  writeFileSync(getConfigPath(), bytes);
+  const result = Bun.spawnSync([
+    process.execPath, "run", "src/cli/index.ts", "config", "set", "ultraFastAccountIds", '["pool-b",""]',
+  ], { cwd: process.cwd(), env: process.env, stdout: "pipe", stderr: "pipe" });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain("ultraFastAccountIds");
+  expect(readFileSync(getConfigPath(), "utf8")).toBe(bytes);
 });
 
 test("load keeps a provider and valid labels when one hand edited label is invalid", () => {

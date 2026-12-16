@@ -6,9 +6,14 @@ import {
 import { NATIVE_RESERVE_MODEL } from "./catalog/native-models";
 import { WHAM_REQUEST_TIMEOUT_MS } from "./quota-recovery-timing";
 import type { WhamUsageResponse } from "./quota-types";
+import { codexPlanValue, extractChatgptPlanType } from "./plan";
+import { withWorkspaceCreditBalance } from "./workspace-credit-balance";
 
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const AUTHORIZATION_TTL_MS = 60_000;
+/** Optional billing read. It must end before the shared WHAM deadline, and timing out must not abort that deadline. */
+const WORKSPACE_BALANCE_BUDGET_MS = 2_000;
+const WORKSPACE_BALANCE_DEADLINE_SLACK_MS = 100;
 const credentialSalt = randomBytes(32);
 type Token = { accessToken: string; chatgptAccountId: string };
 export interface MainReserveAuthorization {
@@ -85,6 +90,34 @@ function grantsReserve(data: WhamUsageResponse): boolean {
     && limits.length === 1 && limits[0]?.rate_limit?.allowed === true;
 }
 
+/**
+ * Fill a missing Team balance without letting that optional read consume or abort the WHAM deadline.
+ * A parent abort still cancels it. A short remaining window skips it and keeps the parsed WHAM body.
+ * Any access-token plan fallback stays strictly on the lookup copy so parsed WHAM usage is never mutated.
+ */
+async function fillMissingTeamBalance(
+  data: WhamUsageResponse, token: Token, parent: AbortSignal, deadline: number,
+): Promise<WhamUsageResponse> {
+  const lookupPlan = codexPlanValue(data.plan_type) ?? extractChatgptPlanType(undefined, token.accessToken);
+  const lookupUsage: WhamUsageResponse = lookupPlan ? { ...data, plan_type: lookupPlan } : data;
+  const remaining = deadline - Date.now();
+  if (parent.aborted || remaining <= WORKSPACE_BALANCE_DEADLINE_SLACK_MS) return data;
+  const balance = new AbortController();
+  const abortBalance = () => balance.abort();
+  parent.addEventListener("abort", abortBalance, { once: true });
+  const budget = Math.min(WORKSPACE_BALANCE_BUDGET_MS, remaining - WORKSPACE_BALANCE_DEADLINE_SLACK_MS);
+  const timer = setTimeout(abortBalance, budget);
+  try {
+    const resolved = await withWorkspaceCreditBalance(lookupUsage, {
+      accessToken: token.accessToken, chatgptAccountId: token.chatgptAccountId,
+    }, fetch, balance.signal);
+    return resolved.credits !== lookupUsage.credits ? { ...data, credits: resolved.credits } : data;
+  } finally {
+    clearTimeout(timer);
+    parent.removeEventListener("abort", abortBalance);
+  }
+}
+
 /** An object copied/spread onto a refreshed credential is not an authorization for that credential. */
 export function isMainReserveAuthorizationLive(
   value: MainReserveAuthorization | undefined, token: Token, now = Date.now(),
@@ -153,7 +186,10 @@ async function readAuthorization(slot: Slot, input: Input & { writer: MainQuotaW
     if (!identityMatches(data, input.token)) return;
     // Keep malformed additional containers away from legacy ordinary parsers.
     if (data.additional_rate_limits != null && !Array.isArray(data.additional_rate_limits)) return;
-    input.observeOrdinaryQuota(data, input.writer);
+    if (!live()) return;
+    const usage = await fillMissingTeamBalance(data, input.token, controller.signal, deadline);
+    if (!live()) return;
+    input.observeOrdinaryQuota(usage, input.writer);
     if (!live() || !grantsReserve(data)) { slot.authorization = undefined; return; }
     const observedAt = Date.now();
     const authorization = Object.freeze({

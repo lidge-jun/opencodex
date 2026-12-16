@@ -74,6 +74,8 @@ const CURRENT_OPERATION_SCHEMA_SHA256 =
   "dec4cc8c4871ab8bce2f259268f2a674a9064aa239441bb04abea91de1b7f9fd";
 const CURRENT_MANUAL_ID_SCHEMA_SHA256 =
   "c3ceff1059417c22cd7a3984f49eef54cd125213631882eb998b223567ce741a";
+const CURRENT_TARGET_SCHEMA_SHA256 =
+  "6d094bacfa6d10731a6afe3bfe33e8368d47c37d43db199a7780fd53fa1c3329";
 
 function schemaHash(sql: string | undefined): string | undefined {
   return sql === undefined ? undefined : createHash("sha256").update(sql).digest("hex");
@@ -284,6 +286,7 @@ beforeEach(() => {
   const database = new Database(databasePath(), { create: true });
   try {
     database.exec(`
+      DROP TABLE IF EXISTS reset_credit_manual_operation_targets;
       DROP TABLE IF EXISTS reset_credit_manual_operation_ids;
       DROP TABLE IF EXISTS reset_credit_operations;
       DROP TABLE IF EXISTS reset_credit_operations_legacy_v1;
@@ -350,7 +353,10 @@ describe("Codex reset-credit operation ledger", () => {
         SELECT name FROM main.sqlite_schema
          WHERE type = 'table' AND name LIKE 'reset_credit_%'
          ORDER BY name
-      `).all()).toEqual([{ name: "reset_credit_manual_operation_ids" }]);
+      `).all()).toEqual([
+        { name: "reset_credit_manual_operation_ids" },
+        { name: "reset_credit_manual_operation_targets" },
+      ]);
     } finally {
       verifier.close();
     }
@@ -840,6 +846,10 @@ describe("Codex reset-credit operation ledger", () => {
         SELECT sql FROM main.sqlite_schema
          WHERE type = 'table' AND name = 'reset_credit_manual_operation_ids'
       `).get()?.sql)).toBe(CURRENT_MANUAL_ID_SCHEMA_SHA256);
+      expect(schemaHash(database.query<{ sql: string }, []>(`
+        SELECT sql FROM main.sqlite_schema
+         WHERE type = 'table' AND name = 'reset_credit_manual_operation_targets'
+      `).get()?.sql)).toBe(CURRENT_TARGET_SCHEMA_SHA256);
     } finally {
       database.close();
     }

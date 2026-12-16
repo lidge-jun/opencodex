@@ -3,6 +3,7 @@ import { normalizeThinkingOptions } from "../../clients/reasoning-controls";
 import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
 import { sanitizeLogMetadataString } from "../../lib/redact";
 import type { RouteResult } from "../../router";
+import { hardLockRosterGuidance } from "./hard-lock-roster-guidance";
 import type { InboundWire } from "../../providers/registry";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig, TierDecision } from "../../types";
@@ -21,7 +22,7 @@ import { getOrAllocateRequestSessionLane } from "../request-log-conversation";
 import { shouldPreparePlaintextV2AgentMessages } from "../../responses/plaintext-v2-agent-messages";
 import { isPlaintextV2AgentMessagesEnabledForModel } from "../../config/multi-agent-surface";
 import { hasValidatedActiveReasoningEffort } from "../../responses/parser";
-import { responseTierAuthorityForProvider } from "../../providers/openai-tiers-destination";
+import { isOpenAiOperatedResponsesDestination, responseTierAuthorityForProvider } from "../../providers/openai-tiers-destination";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { applyOpenAiVirtualModel } from "../../providers/openai-virtual-models";
 import { renameRoutedIdentityInContext } from "../../adapters/identity";
@@ -296,7 +297,9 @@ export async function applyFinalRouteRequestNormalization(args: {
     ? ultraFastTierEnabled(config) && NATIVE_ULTRAFAST_MODELS.has(route.modelId)
       && tierValueAfterDecision(decideTier(fastPolicy, undefined, "ultrafast"), "ultrafast") === "ultrafast"
     : undefined;
-  const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy, nativeUltraFast);
+  const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy, nativeUltraFast)
+    || (config.fastMode !== true && typeof callerTier === "string" && callerTier.trim().toLowerCase() === "default"
+      && isOpenAiOperatedResponsesDestination(route.provider));
   // Preserve the caller's requested tier for observation even when the target runs at standard speed.
   parsed.options.tierObservation = tierObservationContext(
     fastPolicy,
@@ -332,10 +335,9 @@ export async function applyFinalRouteRequestNormalization(args: {
     const guidance = await multiAgentGuidanceText(parsed, {
       multiAgentGuidanceEnabled: config.multiAgentGuidanceEnabled,
       codexAccountNamespace: route.codexAccountNamespace,
-      injectionModel: config.injectionModel,
+      // While the hard lock blocks, a routed request's roster omits native rows.
+      ...hardLockRosterGuidance(config, route),
       injectionEffort: config.injectionEffort,
-      subagentModels: config.subagentModels,
-      subagentModelFallback: config.subagentModelFallback,
       injectionPrompt: config.injectionPrompt,
     });
     if (guidance) {

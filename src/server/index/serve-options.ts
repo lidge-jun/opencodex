@@ -95,6 +95,7 @@ import {
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
 import { mintConnectionReplayScope, releaseConnectionReplayScope } from "../../responses/state/connection-scope";
 import { responseWithDeferredRequestLog } from "../relay";
+import { proxyErrorCode } from "../../lib/client-error-body";
 import { createRequestMetricsOwner } from "../request-metrics";
 import { cachedKiroQuotaMetricRows } from "../../providers/kiro-quota-metrics";
 import {
@@ -160,11 +161,8 @@ import {
 import { clearableDeadline } from "../../lib/abort";
 import { handleSearch } from "../search";
 import { handleContextHistory } from "../context-history";
-import {
-  codexCompatibleUrl,
-  contextEndpoint,
-  contextRelayActivated,
-} from "../../codex/context-compat";
+import { handleMemories } from "../memories";
+import { codexCompatibleUrl, contextEndpoint, contextRelayActivated } from "../../codex/context-compat";
 import {
   fetchAllModels,
   handleManagementAPI,
@@ -1323,6 +1321,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const endpoint = url.pathname.endsWith("/edits") ? "edits" as const : "generations" as const;
         return runAdmittedHttpTurn(req, policy, async turnAdmissionLease => {
           const response = await handleImages(req, config, endpoint, logCtx, turnAdmissionLease, admission);
+          logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
           addFinalRequestLog(requestId, start, logCtx, response.status, response.status === 499 ? { closeReason: "client_cancel" } : undefined);
           return withCors(response, req, policy);
         }, { requestId, start, logCtx });
@@ -1386,7 +1385,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }), req, policy);
       }
 
-      if (contextEndpoint(url.pathname) !== undefined && req.method === "POST" && contextRelayActivated()) {
+      if ((url.pathname === "/v1/memories/trace_summarize" || (contextEndpoint(url.pathname) !== undefined && contextRelayActivated())) && req.method === "POST") {
         // No timeout disable here. The relay is a bounded JSON round trip that owns one deadline
         // from entry; removing the idle timeout first would let an unfinished body hold an
         // admitted turn slot indefinitely, before that deadline ever starts.
@@ -1401,20 +1400,22 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const start = Date.now();
         const requestId = nextRequestLogId(start);
         const logCtx: RequestLogContext = {
-          model: "context_history",
+          model: url.pathname === "/v1/memories/trace_summarize" ? "memories" : "context_history",
           provider: "unknown",
           ...requestMetricsLogContext, ...usageClientLogContext(req.headers),
           ...admissionFields(admission),
         };
         return runAdmittedHttpTurn(req, policy, async turnAdmissionLease => {
-          const response = await handleContextHistory(req, config, logCtx, contextEndpoint(url.pathname)!,
-            turnAdmissionLease, admission, () => resolveApiAuth(req, ingress === "hub-link" ? linkPolicy() : policy));
+          const revalidate = () => resolveApiAuth(req, ingress === "hub-link" ? linkPolicy() : policy);
+          const response = url.pathname === "/v1/memories/trace_summarize"
+            ? await handleMemories(req, config, logCtx, turnAdmissionLease, admission, revalidate)
+            : await handleContextHistory(req, config, logCtx, contextEndpoint(url.pathname)!, turnAdmissionLease, admission, revalidate);
+          logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
           addFinalRequestLog(requestId, start, logCtx, response.status,
             response.status === 499 ? { closeReason: "client_cancel" } : undefined);
           return withCors(response, req, policy);
         }, { requestId, start, logCtx });
       }
-
       if (url.pathname === "/v1/alpha/search" && req.method === "POST") {
         disableResponsesRequestTimeout(req, requestServer);
         if (isDraining()) {
@@ -1435,12 +1436,12 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         };
         return runAdmittedHttpTurn(req, policy, async turnAdmissionLease => {
           const response = await handleSearch(req, config, logCtx, turnAdmissionLease, admission);
+          logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
           addFinalRequestLog(requestId, start, logCtx, response.status,
             response.status === 499 ? { closeReason: "client_cancel" } : undefined);
           return withCors(response, req, policy);
         }, { requestId, start, logCtx });
       }
-
       if (url.pathname === "/v1/responses" && req.method === "POST") {
         if (isDraining()) {
           return drainingResponse(req, policy);
@@ -1613,7 +1614,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }, { requestId, start, logCtx, onLogged: () => { ownsRequestLog = true; } });
         return ownsRequestLog ? withRequestLogId(response, requestId) : response;
       }
-
       if (url.pathname === "/v1/audio/transcriptions" && req.method === "POST") {
         disableResponsesRequestTimeout(req, requestServer);
         if (isDraining()) return drainingResponse(req, policy);
@@ -1632,6 +1632,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         };
         return runAdmittedHttpTurn(req, policy, async lease => {
           const response = await handleAudioTranscriptions(req, config, logCtx, admission, lease);
+          logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
           addFinalRequestLog(requestId, start, logCtx, response.status);
           return withCors(response, req, policy);
         }, { requestId, start, logCtx });
@@ -1693,6 +1694,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           const response = audioClient
             ? await handleExternalLive(req, config, logCtx, { client: audioClient, lease: turnAdmissionLease, bindings: liveCallBindings })
             : await handleLive(req, config, logCtx, turnAdmissionLease, admission);
+          logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
           addFinalRequestLog(
             requestId,
             start,
@@ -1794,6 +1796,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }
         if (resolved instanceof Response) {
           releaseAcquisition();
+          logCtx.errorCode = proxyErrorCode(resolved) ?? logCtx.errorCode;
           finalizeLiveRequest(resolved.status);
           return withCors(resolved, req, policy);
         }

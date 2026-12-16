@@ -1,4 +1,5 @@
 import { nativeSteeringUnavailableReason, nativeResponseControlMode, type NativeResponseControl } from "../responses/native-response-control";
+import { proxyErrorCode } from "../../lib/client-error-body";
 import { NativeInjectionChannel } from "../responses/native-injection";
 import { NativeSteeringChannel, NativeSteeringError } from "../responses/native-steering";
 import { createNativeSteeringLogObserver } from "../responses/native-steering-log";
@@ -265,6 +266,15 @@ export function createWebsocketHandler(
           }
         }
         if (frame.type === "response.processed") return; // ack — no-op
+        if (frame.type === "response.cancel") {
+          if (ws.data.cancel) {
+            ws.data.turnId = (ws.data.turnId ?? 0) + 1;
+            ws.data.cancel();
+            ws.data.cancel = undefined;
+            ws.data.nativeControl = undefined;
+          }
+          return;
+        }
         if (frame.type !== "response.create") return;
         markActivity("ws response.create");
 
@@ -442,11 +452,15 @@ export function createWebsocketHandler(
                 });
               },
             });
-            if (!logged) finalizeLog(turnAbort.signal.aborted ? 499 : response.status);
+            if (!logged) {
+              if (!turnAbort.signal.aborted && isCurrent()) logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
+              finalizeLog(turnAbort.signal.aborted ? 499 : response.status);
+            }
           } catch (err) {
             if (!isCurrent()) return;
             try {
               if (err instanceof CodexAccountCooldownError) {
+                if (err instanceof CodexMainAccountHardLockError) logCtx.errorCode = "usage_limit_reached";
                 finalizeLog(429);
                 // Codex Desktop rides this WS transport, so it must carry the same
                 // actionable text as HTTP; a frame has no headers, hence message-only.

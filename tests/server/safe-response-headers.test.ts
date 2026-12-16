@@ -9,6 +9,15 @@ const PROVIDER_KEY = "zq7Vb2LmN4pX9tR1sK8wD3fH6jY0cA5e";
 const NUMERIC_KEY = "73915028461739205817";
 
 describe("response metadata headers are allowlisted by name and rebuilt by contract", () => {
+  test("native limit and websocket metadata accepts only bounded contract values", () => {
+    expect(normalizeSafeResponseHeader("x-codex-active-limit", "codex_bengalfox")).toBe("codex_bengalfox");
+    expect(normalizeSafeResponseHeader("x-codex-active-limit", PROVIDER_KEY)).toBeUndefined();
+    expect(normalizeSafeResponseHeader("x-codex-rate-limit-reached-type", "workspace_owner_credits_depleted")).toBe("workspace_owner_credits_depleted");
+    expect(normalizeSafeResponseHeader("x-codex-rate-limit-reached-type", "Not valid!")).toBeUndefined();
+    expect(normalizeSafeResponseHeader("x-codex-websocket-max-message-bytes", "008388608")).toBe("8388608");
+    expect(normalizeSafeResponseHeader("x-codex-websocket-max-message-bytes", "1.5")).toBeUndefined();
+    expect(isSafeResponseHeader("x-models-etag")).toBe(false);
+  });
   test("unlisted names never pass, whatever their prefix", () => {
     const out = safeResponseHeaders(new Headers({
       "x-ratelimit-secret": PROVIDER_KEY, "x-ratelimit-fixture-1": "1", "x-codex-private-token": PROVIDER_KEY,

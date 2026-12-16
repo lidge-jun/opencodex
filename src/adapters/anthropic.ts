@@ -847,7 +847,20 @@ function messagesToAnthropicFormat(
     undefined,
     tool => toolNames.toWire(namespacedToolName(tool.namespace, tool.name)),
   );
-  const { systemPrompt = [], proxySystemPrompt = [] } = parsed.context;
+  const { systemPrompt: originalSystem = [], proxySystemPrompt: originalOwned = [] } = parsed.context;
+  // Translate only the name in the runtime-owned notice, using the same mapping as the tool catalog.
+  const systemPrompt = [...originalSystem];
+  const proxySystemPrompt = originalOwned.map(part => {
+    if (part.advisorToolName === undefined || systemPrompt[part.blockIndex] !== part.suffix) return part;
+    const wireName = toolNames.toWire(part.advisorToolName);
+    const suffix = wireName === part.advisorToolName
+      ? part.suffix
+      : part.suffix
+        .split("`" + part.advisorToolName + "`").join("`" + wireName + "`")
+        .split("`tools." + part.advisorToolName + "`").join("`tools." + wireName + "`");
+    systemPrompt[part.blockIndex] = suffix;
+    return { ...part, suffix };
+  });
   const promptParts = relocateCallerSystem && proxySystemPrompt.length > 0
     ? systemPrompt.flatMap((text, blockIndex) => {
       const owned = proxySystemPrompt.find(part => part.blockIndex === blockIndex);
@@ -1041,7 +1054,9 @@ function withAnthropicServerTools(tools: unknown[] | undefined, parsed: OcxParse
   const serverTools = declared.filter(t => !parsed.context.tools?.some(f => f.name === t.name));
   if (!serverTools.length) return tools;
   // The caller's breakpoints are dropped on this lane; applyPromptCaching places its own.
-  return [...(tools ?? []), ...serverTools.map(t => ({ ...t, cache_control: undefined }))];
+  // Deferral is dropped too: this lane sends every tool eagerly, and the last tool takes that
+  // breakpoint, which Anthropic rejects on a `defer_loading` tool (Claude Code's Advisor).
+  return [...(tools ?? []), ...serverTools.map(t => ({ ...t, cache_control: undefined, defer_loading: undefined }))];
 }
 
 export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetention?: "none" | "short" | "long"): ProviderAdapter {
@@ -1750,16 +1765,22 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       if (json.type === "error" || json.error != null || json.last_error != null) {
         const { refusalCode, explicitVeto } = replayRefusalProviderErrorVerdict(json);
         const veto = explicitVeto || hasNoRetryDirective(response) || refusalCode === UPSTREAM_RESPONSE_REFUSED_CODE;
-        if (veto || refusalCode !== undefined) {
-          const error = json.error ?? json.last_error;
-          const status = isAnthropicRecord(error) ? error.status : undefined;
-          return finishWithEvents([{
-            type: "error", message: "Anthropic error", usage: usageFromAnthropic(json.usage),
-            ...(refusalCode === undefined ? {} : { code: refusalCode }),
-            ...(veto ? { retryable: false } : {}),
-            ...(typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? { status } : {}),
-          }]);
-        }
+        // Any 2xx error envelope is still an error: falling through would find no `content` and
+        // report an empty success. Mirror the streaming `error` frame for both ordinary and
+        // veto/refusal envelopes.
+        const err = json.error ?? json.last_error;
+        const errRecord = isAnthropicRecord(err) ? err : undefined;
+        return finishWithEvents([{
+          type: "error",
+          message: typeof errRecord?.message === "string" ? errRecord.message : "Anthropic error",
+          ...(typeof errRecord?.type === "string" ? { errorType: errRecord.type } : {}),
+          ...(typeof errRecord?.code === "string" ? { code: errRecord.code } : {}),
+          ...(typeof errRecord?.status === "number" && Number.isInteger(errRecord.status)
+            && errRecord.status >= 400 && errRecord.status <= 599 ? { status: errRecord.status } : {}),
+          ...(refusalCode === undefined ? {} : { code: refusalCode }),
+          ...(veto ? { retryable: false } : {}),
+          ...(veto || refusalCode !== undefined ? { usage: usageFromAnthropic(json.usage) } : {}),
+        }]);
       }
       const rawContent: unknown = json.content;
       // `content` is claimed model output inside a well-formed response, so it is governed by the

@@ -228,6 +228,7 @@ export function UsageAppsTable({ apps, locale, t }: { apps?: UsageApp[]; locale:
   const names: Record<UsageApp["client"], string> = {
     codex: "Codex", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", hermes: "Hermes Agent", aside: "Aside", "openviking-vlm": "openviking-vlm", "openviking-planner": "openviking-planner", vikingbot: "VikingBot",
     antigravity: "Antigravity", agy: "Antigravity CLI (agy)",
+    t3code: "T3 Code", goat: "GOAT",
     other: t("usageV2.other"), unknown: t("usageV2.unknown"), unclassified: t("usageV2.unclassified"),
   };
   const disclaimerId = "usage-apps-list-price-disclaimer";

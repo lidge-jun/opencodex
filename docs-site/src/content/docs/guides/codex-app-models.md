@@ -32,6 +32,13 @@ the stored main credential when an OpenCodex admission bearer is substituted). A
 Pool routing excludes unentitled accounts. If no roster can be confirmed, the gated row fails closed
 instead of spending a prompt on an upstream 400.
 
+When the catalog is rebuilt after a Pool account's login or the stored Direct-mode login changes,
+opencodex ignores a cached account-gated listing if it can confirm the stored login differs.
+The picker may still show an old row until the catalog is refreshed; run `ocx sync` to rebuild it.
+If the current login cannot be read, the cached listing may still be included until it expires.
+Seeing a model in the picker is not proof that your current login can use it; request-time
+access checks are unchanged.
+
 If a request says OpenCodex could not confirm access, check the model list for the account
 selected for that request. A missing or inconclusive list leaves access unknown. An omission
 is evidence of denial only for an account whose confirmed list was obtained with a client
@@ -47,6 +54,8 @@ see the real upstream status instead. An account that does not have one of these
 upstream refusal at request time rather than an absent row, and in a multi-account Pool the request
 is no longer steered to the account that owns the model first. `disabledModels` is the lever for
 hiding any of them.
+
+A native model that the newer discovery roster finds, but the installed client's roster does not list, keeps the access programs from that discovery row on its bare picker row. Desktop can treat the row as a normal native model when `cyber` is a list of strings that includes `standard`. Values that are not string lists are dropped. An explicit value from the installed client's roster, including an explicit empty grant, wins. An account-qualified row does not inherit this discovery grant. It uses only the roster of the account that row selects.
 
 A separate, explicit `customModels` entry can expose the same selection as
 `openai/gpt-daybreak-blue-latest` through the canonical Codex-login forward provider:
@@ -64,7 +73,7 @@ A separate, explicit `customModels` entry can expose the same selection as
 ```
 
 Only that exact provider, endpoint, and model id receive the pinned Sol capability snapshot:
-a 272,000-token window with automatic compaction at 244,800 by default. Setting the model window to 922,000 moves compaction to 829,800. The row also inherits native reasoning and Codex tool
+a 272,000-token window with automatic compaction at 244,800 by default. Setting the model window to 872,000 moves compaction to 784,800. The row also inherits native reasoning and Codex tool
 metadata. On Codex login, OpenCodex checks the selected account for `gpt-daybreak-blue-latest`
 and then selects a concrete model that the same account lists for `daybreak_blue`. By default OpenCodex selects the newest eligible model. Pin a model in the OpenAI (Codex login) provider settings to require that exact model. In the request log, `wireModel` is the model sent.
 `servedModel` is present when the upstream response identifies a serving model that OpenCodex
@@ -118,7 +127,7 @@ Select the credential route represented by the picker id. Change Pool/Direct on 
 gpt-5.6-sol                         # bare Codex-login route via Pool or Direct
 <selector>/gpt-5.6-sol              # stored Codex account mapped by that selector
 openai-apikey/gpt-5.6-sol           # API key
-openai/gpt-daybreak-blue-latest     # explicit Codex-forward custom row (272,000 by default, up to 922,000)
+openai/gpt-daybreak-blue-latest     # explicit Codex-forward custom row (272,000 by default, up to 872,000)
 <selector>/gpt-daybreak-blue-latest # account-qualified native id, only when that account reports it
 openai-apikey/daybreak-blue-latest  # separate API-key route (1,050,000 / 922,000)
 ```
@@ -239,9 +248,9 @@ metadata instead of an older-template approximation.
 
 | Route | Picker ids and catalog metadata |
 | --- | --- |
-| Codex login (account-qualified rows disabled) | Bare native ids such as `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`; Pool or Direct is selected through `codexAccountMode`. GPT-5.6 rows default to a 272,000-token window, extendable to 922,000. `gpt-6.1-terra`: 500,000 default / 872,000 long context. |
+| Codex login (account-qualified rows disabled) | Bare native ids such as `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`; Pool or Direct is selected through `codexAccountMode`. GPT-5.6 rows default to a 272,000-token window, extendable to 872,000. `gpt-6.1-terra`: 500,000 default / 872,000 long context. |
 | Codex login (account-qualified rows enabled with eligible selectors) | One `<selector>/<native-openai-model>` row per eligible selector and supported native model; each row uses only its mapped account, and bare native rows are hidden from the picker. Native metadata and context windows are preserved. |
-| Codex login (explicit Daybreak forward row) | `openai/gpt-daybreak-blue-latest` only when the exact `customModels` row is configured on the canonical `openai` provider. It checks Daybreak access, sends the selected Blue-compatible model, and uses the pinned Sol capability snapshot (272,000 context and 244,800 automatic compaction by default, or 922,000 and 829,800 with the extended window). |
+| Codex login (explicit Daybreak forward row) | `openai/gpt-daybreak-blue-latest` only when the exact `customModels` row is configured on the canonical `openai` provider. It checks Daybreak access, sends the selected Blue-compatible model, and uses the pinned Sol capability snapshot (272,000 context and 244,800 automatic compaction by default, or 872,000 and 784,800 with the extended window). |
 | OpenAI (API key) | Namespaced models include `gpt-5.5`, `gpt-5.6`, Sol/Terra/Luna, the `*-pro` virtual ids and the Daybreak aliases (1,050,000 context; 922,000 max input). `openai-apikey/gpt-6.1-terra` adds 1,050,000 context and 128,000 max output. |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` (922,000) |
 | OpenRouter | `openrouter/openai/gpt-6.1-terra` (1,050,000) |
@@ -427,11 +436,26 @@ from both the catalog and cache on the next successful sync.
 The active declaration also controls the Ultra Fast choice when Codex loads its model list over HTTP.
 [Fast and Ultrafast for Combos](/guides/combos/#fast-and-ultrafast-in-codex)
 
+For native Codex Pool requests, Ultra Fast uses the existing account selection strategy
+among accounts whose live authenticated model roster offers Ultra Fast for the requested model.
+The roster is requested at a trusted client version new enough to list every pinned GPT-6.x row.
+Accounts with a known exhausted usage window are excluded, even when credits are enabled. Set `ultraFastAccountIds`
+in the Home configuration to restrict this pool further (for example, `["work-account"]`).
+Omit the list to allow any eligible account. An empty list disables Ultra Fast Pool dispatch.
+OpenCodex rechecks the active allowlist and usage window before sending a request.
+Use the dashboard allowlist editor or `ocx system settings --ultra-fast-accounts <all|none|id[,id...]>` to change it.
+Malformed values with recoverable account IDs are salvaged; unrecoverable values and persisted `null`
+keep Pool Ultra Fast off and are flagged in the dashboard.
+If the stored main account cannot refresh its token, another eligible account can serve the turn.
+When no eligible account is available, the request fails before generation. Normal and Fast use the ordinary pool.
+
 For routed rows, `ultraFastTier` retains independently supplied Ultra Fast tiers from the
 same exact persisted row; generated routed tiers are not treated as operator-supplied.
 For bare native `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra` and `gpt-6.2-sol` rows and their trusted account-bound clones,
 enabling `ultraFastTier` also generates a missing Ultrafast choice without changing the
-native default tier. Disabling it withdraws only native tier metadata tracked as generated;
+native default tier. For an account-bound row, a confirmed observed roster that lacks the model
+withdraws the generated Ultrafast choice; an unobserved roster leaves the switch-driven choice in place.
+Disabling it withdraws only native tier metadata tracked as generated;
 independently supplied or edited native tier descriptors are preserved.
 
 [OpenAI's speed guide](https://learn.chatgpt.com/docs/agent-configuration/speed#ultrafast-mode) documents

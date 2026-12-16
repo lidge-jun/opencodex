@@ -53,7 +53,8 @@ import { linkAdvisorPlanConfig } from "./responses/advisor-plan-slot";
 import { claudeCodeForIngress } from "../claude/intercept/model-bindings";
 import { classifyInterceptClient } from "../claude/intercept/client-class";
 import { analyzeClaudeCompatibility, isClaudeCompatibilityMode } from "../claude/compatibility";
-import { carriesMessageThread, messageThreadUnsupportedResponse } from "../claude/message-threads";
+import { carriesMessageThread, MESSAGE_THREAD_UNSUPPORTED_ERROR_CODE, messageThreadUnsupportedResponse } from "../claude/message-threads";
+import { normalizeNativeAnthropicBaseUrl, upstreamRelayUrl } from "../claude/intercept/upstream-relay-url";
 import {
   applyReplayRefusalClientHeaders,
   applyTerminalRefusalClientHeaders,
@@ -87,6 +88,7 @@ import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs } from "../stall-timeout";
 import {
   CLAUDE_NATIVE_THINKING,
+  CLAUDE_RESPONSES_THINKING,
   type ClaudeThinkingProjection,
 } from "../lib/claude-request-projection";
 import { captureRouteStaticPolicy, NoEligiblePolicyCandidateError, previewRouteModel, routedProviderConfig, UnknownRoutingPolicyError, routeModel, type RouteResult } from "../router";
@@ -248,8 +250,8 @@ async function readAnthropicBody(req: Request, budget: TranslatorBudget, maxByte
 
 const PASSTHROUGH_STRIP_HEADERS = new Set([
   "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailer",
-  "proxy-authenticate", "proxy-authorization", "host", "content-length",
-  "accept-encoding", "x-opencodex-api-key", "origin", SUBSCRIPTION_PRIORITY_HEADER,
+  "proxy-authenticate", "proxy-authorization", "proxy-connection", "host", "content-length",
+  "content-encoding", "accept-encoding", "x-opencodex-api-key", "origin", SUBSCRIPTION_PRIORITY_HEADER,
 ]);
 
 function singleCredentialToken(name: "authorization" | "x-api-key", value: string | null): string | null {
@@ -306,7 +308,7 @@ function shouldForwardNativeHeader(name: string, value: string, config: OcxConfi
 }
 
 function nativeAnthropicBaseUrl(config: OcxConfig): string {
-  return (config.claudeCode?.anthropicBaseUrl ?? "https://api.anthropic.com").replace(/\/$/, "");
+  return normalizeNativeAnthropicBaseUrl(config.claudeCode?.anthropicBaseUrl ?? "https://api.anthropic.com");
 }
 
 function callerSubscriptionObservationKey(config: OcxConfig, headers: Headers): string | undefined {
@@ -386,6 +388,14 @@ async function anthropicNativePassthrough(
 
   const base = nativeAnthropicBaseUrl(config);
   const search = new URL(req.url).search;
+  let targetUrl: string;
+  try {
+    targetUrl = upstreamRelayUrl(base, `https://api.anthropic.com${pathname}${search}`).href;
+  } catch {
+    // Malformed base URLs fall through to fetchWithHeaderDeadline so the guarded fetch path
+    // owns the 502 connection-error response and finalizes the request log identically.
+    targetUrl = `${base}${pathname}${search}`;
+  }
   // Native passthrough bypasses the anthropic adapter, so the generous image pipeline
   // (devlog/260714_image_normalization_pipeline/040) must run here: tier-normalize then
   // guard the already-Anthropic-wire messages before serialization. Applies to
@@ -404,7 +414,7 @@ async function anthropicNativePassthrough(
 
   const reserveKey = callerSubscriptionObservationKey(config, headers);
   const result = await fetchWithHeaderDeadline(
-    `${base}${pathname}${search}`,
+    targetUrl,
     { method: "POST", headers, body: JSON.stringify(body) },
     // Local Anthropic-compatible endpoints (a self-hosted base URL) disable the header deadline
     // when the operator sets none, so a slow local prefill is not cut before the first header.
@@ -512,12 +522,21 @@ async function anthropicNativePassthrough(
   const throughput = isThroughputLimitText(originalMessage);
   const overflow = messagesRelayedOverflowPresentation(text, parsed);
   const type = typeof error.type === "string" ? error.type : undefined;
-  const out = Response.json(ownedAnthropicErrorPayload({
+  const upstreamDetails = isRec(error.details) ? error.details : undefined;
+  const threadUnsupported = !replayRefusal
+    && status >= 400 && status < 500
+    && carriesMessageThread(body)
+    && upstreamDetails?.error_code === MESSAGE_THREAD_UNSUPPORTED_ERROR_CODE;
+  const payload = ownedAnthropicErrorPayload({
     status, type: replayRefusal ? undefined : type, code,
     overflow: !replayRefusal && overflow, ...(throughput ? { condition: "rate_limited" as const } : {}),
     ...(replayRefusal ? { contract: "replay_refused" as const } : {}),
     evidence: { status: upstream.status, type, code, message: originalMessage },
-  }), {
+  });
+  if (threadUnsupported && isRec(payload.error)) {
+    payload.error = { ...payload.error, details: { error_code: MESSAGE_THREAD_UNSUPPORTED_ERROR_CODE } };
+  }
+  const out = Response.json(payload, {
     status,
     headers: { ...rateLimitHeaders, "Content-Type": "application/json", ...(retryAfter ? { "Retry-After": retryAfter } : {}) },
   });
@@ -1004,7 +1023,7 @@ async function handleClaudeMessagesWithBudget(
   // stripUnsupportedForwardParams (canonical-forward.ts), which drops it only for that backend.
   let settledRoute: RouteResult | undefined;
   /**
-   * Which replayed thinking fields the send that actually happened will serialize.
+   * Which replayed thinking fields to count for the send that actually happened.
    *
    * Read lazily: routing settles the ingress wire, core may then re-pick it (a combo child, a
    * rotated retry), and this is called both before and after that happens. It therefore reads the
@@ -1686,11 +1705,12 @@ async function handleClaudeMessagesWithBudget(
 /**
  * The projection for a route that has already settled.
  *
- * Only the OpenAI-shaped Chat adapter discards replayed thinking; every other settled wire
- * forwards the body it was given. An unknown route keeps the full body.
+ * Responses excludes opaque replay from the estimate without removing it from the send.
+ * Chat estimates the replay it can serialize; an unknown route keeps the full estimate.
  */
 function thinkingProjectionForRoute(route: RouteResult | undefined): ClaudeThinkingProjection {
-  if (!route || route.provider.adapter !== "openai-chat") return CLAUDE_NATIVE_THINKING;
+  if (route?.provider.adapter === "openai-responses") return CLAUDE_RESPONSES_THINKING;
+  if (route?.provider.adapter !== "openai-chat") return CLAUDE_NATIVE_THINKING;
   return openAIChatSerializesThinking(route.provider, route.modelId);
 }
 
@@ -1717,6 +1737,7 @@ function thinkingProjectionForDispatch(
   // No send to describe yet: the ingress route is the best available answer, and for the
   // Anthropic-native wire (which drops nothing) it is already the right one.
   if (adapter === undefined) return thinkingProjectionForRoute(route);
+  if (adapter === "openai-responses") return CLAUDE_RESPONSES_THINKING;
   if (adapter !== "openai-chat") return CLAUDE_NATIVE_THINKING;
   const providerName = attempt?.provider;
   const modelId = attempt?.model ?? route?.modelId;
@@ -1822,7 +1843,8 @@ async function handleClaudeCountTokensInner(
       model = countFastRow.baseId;
       raw.model = model;
     }
-    captureClaudeInbound("count_tokens", raw, resolveInboundModel(model, cc), req.headers.get("anthropic-beta") ?? undefined);
+    const resolvedModel = resolveInboundModel(model, cc);
+    captureClaudeInbound("count_tokens", raw, resolvedModel, req.headers.get("anthropic-beta") ?? undefined);
     if (wantsNativePassthrough(req, config, requestPolicy, model, cc)) {
       return await anthropicNativePassthrough(req, config, { model, provider: "anthropic-native", surface: "claude" }, undefined, raw, "/v1/messages/count_tokens");
     }
@@ -1832,13 +1854,12 @@ async function handleClaudeCountTokensInner(
     const nativeCountBody = (await import("./messages-native")).nativeMessagesCountBody(
       config, cc, raw, { fastRow: countFastRow !== null }, captureAnthropicClientIdentity(req.headers),
     );
-    // A count answers for the prompt a real turn from this model would forward, so it projects
-    // the same unserialized content that turn's `message_start` floor does. Counting the raw
-    // caller body instead reported replayed thinking this route never sends (#4857 family).
+    // Use the same wire-specific projection as a turn's `message_start` estimate. The raw
+    // caller body can overcount replayed thinking even when opaque state is sent separately.
     const inputTokens = estimateClaudeRequestTokens(
       nativeCountBody ?? raw,
       model,
-      thinkingProjectionForPreview(config, model),
+      thinkingProjectionForPreview(config, resolvedModel),
     );
     return new Response(JSON.stringify({ input_tokens: inputTokens }), {
       status: 200,

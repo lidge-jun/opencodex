@@ -1,4 +1,5 @@
 import { readBoundedResponseBody } from "../lib/bounded-body";
+import { isCodexTerminalAuthCode } from "./quota-refresh-outcome";
 
 const RESET_ELIGIBLE_CODE_VALUES = [
   "usage_limit_exceeded",
@@ -50,6 +51,8 @@ export type CodexPreStreamRejectionKind =
   | "permission-error"
   | "other";
 
+export type CodexForbiddenDenial = "workspace" | "entitlement" | "authentication";
+
 export interface CodexPreStreamRejection {
   kind: CodexPreStreamRejectionKind;
   status: number;
@@ -63,11 +66,9 @@ export interface CodexPreStreamRejection {
    */
   scopedExhaustionCode?: CodexScopedExhaustionCode;
   /**
-   * Structured denial evidence for a 403. Present only when the upstream body names a
-   * workspace/entitlement denial, which proves the CREDENTIAL is valid and the account
-   * simply lacks access here (#1789). Status alone can never set this.
+   * Structured denial evidence for a 403. Status alone supplies no credential evidence.
    */
-  denial?: "workspace" | "entitlement";
+  denial?: CodexForbiddenDenial;
 }
 
 /**
@@ -92,7 +93,7 @@ const ENTITLEMENT_DENIAL_CODES: ReadonlySet<string> = new Set([
 async function denialFromResponse(
   response: Response,
   signal?: AbortSignal,
-): Promise<"workspace" | "entitlement" | undefined> {
+): Promise<CodexForbiddenDenial | undefined> {
   try {
     const body = await readBoundedResponseBody(response.clone(), { signal, fatalUtf8: true });
     if (!body.displaySafe || body.truncated || !body.text.trim()) return undefined;
@@ -102,10 +103,8 @@ async function denialFromResponse(
     if (code === undefined) return undefined;
     if (WORKSPACE_DENIAL_CODES.has(code)) return "workspace";
     if (ENTITLEMENT_DENIAL_CODES.has(code)) return "entitlement";
-    return undefined;
+    return isCodexTerminalAuthCode(code) ? "authentication" : undefined;
   } catch {
-    // Same fail-closed rule as the exhaustion classifier: an unreadable body must not
-    // downgrade a credential failure into a workspace one.
     return undefined;
   }
 }
@@ -117,26 +116,34 @@ function ownStringField(container: Record<string, unknown>, field: string): stri
     : undefined;
 }
 
-/** Own-property `code` lookup at the top level or under `error` / `detail`. No coercion or accessors. */
+/** Require a consistent own-property code across the supported envelopes. */
 function structuredDenialCode(payload: unknown): string | undefined {
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return undefined;
   const record = payload as Record<string, unknown>;
-  const direct = ownStringField(record, "code");
-  if (direct !== undefined) return direct;
-
+  let code = ownStringField(record, "code");
   for (const field of ["error", "detail"] as const) {
     const descriptor = Object.getOwnPropertyDescriptor(record, field);
     if (!descriptor || !("value" in descriptor)) continue;
     const nested = descriptor.value;
     if (nested === null || typeof nested !== "object" || Array.isArray(nested)) continue;
-    const code = ownStringField(nested as Record<string, unknown>, "code");
-    if (code !== undefined) return code;
+    const nestedCode = ownStringField(nested as Record<string, unknown>, "code");
+    if (nestedCode === undefined) continue;
+    if (code !== undefined && code !== nestedCode) return undefined;
+    code = nestedCode;
   }
-  return undefined;
+  return code;
 }
 
 const RESET_ELIGIBLE_CODES: ReadonlySet<string> = new Set(RESET_ELIGIBLE_CODE_VALUES);
 const SCOPED_EXHAUSTION_CODES: ReadonlySet<string> = new Set(SCOPED_EXHAUSTION_CODE_VALUES);
+const ACCOUNT_EXHAUSTION_CODES: ReadonlySet<string> = new Set(["usage_limit_reached", "usage_limit_exceeded"]);
+const USAGE_LIMIT_CODES: ReadonlySet<string> = new Set([
+  ...RESET_ELIGIBLE_CODES, ...SCOPED_EXHAUSTION_CODES, ...ACCOUNT_EXHAUSTION_CODES,
+]);
+
+export function containsCodexResponseOutput(record: Record<string, unknown>): boolean {
+  return ["output", "response", "tool_calls", "choices"].some(key => Object.hasOwn(record, key));
+}
 
 const TRANSIENT_SERVER_STATUSES = new Set([500, 502, 503, 504, 520, 521, 522]);
 const JSON_NUMBER_PATTERN = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
@@ -303,28 +310,57 @@ function structuredAllowedCode(payload: unknown, allowed: ReadonlySet<string>): 
 async function exhaustionCodeFromResponse(
   response: Response,
   signal?: AbortSignal,
+  maxBytes?: number,
 ): Promise<{
   resetEligible?: CodexResetEligibleExhaustionCode;
   scoped?: CodexScopedExhaustionCode;
+  hasOutput?: boolean;
+  accountScoped?: boolean;
+  usageLimitNamed?: boolean;
 }> {
   try {
-    const body = await readBoundedResponseBody(response.clone(), { signal, fatalUtf8: true });
+    const body = await readBoundedResponseBody(response.clone(), { signal, fatalUtf8: true, maxBytes });
     if (!body.displaySafe || body.truncated || !body.text.trim()) return {};
     const payload = JSON.parse(body.text) as unknown;
     // JSON.parse silently keeps the last duplicate key, making contradictory
     // payloads order-dependent. Reject any duplicate at any object depth.
     if (isUnsafeJsonDocument(body.text)) return {};
+    const record = payload && typeof payload === "object" && !Array.isArray(payload)
+      ? payload as Record<string, unknown> : undefined;
+    const nestedError = record?.error && typeof record.error === "object" && !Array.isArray(record.error)
+      ? record.error as Record<string, unknown> : undefined;
+    const hasOutput = (record !== undefined && containsCodexResponseOutput(record))
+      || (nestedError !== undefined && containsCodexResponseOutput(nestedError));
+    const accountScoped = !hasOutput
+      && structuredAllowedCode(payload, ACCOUNT_EXHAUSTION_CODES) !== undefined;
+    const usageLimitNamed = structuredAllowedCode(payload, USAGE_LIMIT_CODES) !== undefined;
     const resetEligible = structuredAllowedCode(payload, RESET_ELIGIBLE_CODES);
     if (resetEligible !== undefined) {
-      return { resetEligible: resetEligible as CodexResetEligibleExhaustionCode };
+      return { resetEligible: resetEligible as CodexResetEligibleExhaustionCode, accountScoped, hasOutput, usageLimitNamed };
     }
     const scoped = structuredAllowedCode(payload, SCOPED_EXHAUSTION_CODES);
-    return scoped === undefined ? {} : { scoped: scoped as CodexScopedExhaustionCode };
+    return { ...(scoped ? { scoped: scoped as CodexScopedExhaustionCode } : {}), accountScoped, hasOutput, usageLimitNamed };
   } catch {
     // Classification must fail closed. A malformed, oversized, consumed, or
     // cancelled body cannot authorize an irreversible reset-credit operation.
     return {};
   }
+}
+
+/** Quota evidence for automatic routing. This grants no reset-credit authority. */
+export async function codexQuotaRotationScope(
+  response: Response, signal?: AbortSignal, effectiveStatus: number = response.status,
+): Promise<"account" | "non_account" | undefined> {
+  const directQuotaStatus = response.status === 429 || response.status === 402;
+  if (!directQuotaStatus && effectiveStatus !== 429 && effectiveStatus !== 402) return undefined;
+  const { accountScoped, scoped, hasOutput } = await exhaustionCodeFromResponse(response, signal);
+  if (scoped || hasOutput) return "non_account";
+  return directQuotaStatus && accountScoped ? "account" : undefined;
+}
+
+/** Whether the body names an account, organization or project usage limit. Grants no retry or reset authority. */
+export async function codexUsageLimitNamed(response: Response, maxBytes?: number): Promise<boolean> {
+  return (await exhaustionCodeFromResponse(response, undefined, maxBytes)).usageLimitNamed === true;
 }
 
 /**

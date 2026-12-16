@@ -240,7 +240,9 @@ no new `outcome` value exists. `serviceStopReason` is omitted when there is noth
 changing anything the stop checks that the time left can hold its worst case (about 57 seconds for
 a registered Task Scheduler service with default settings) and otherwise refuses with
 `unverified-budget`. Without the flag the stop reads `OCX_STOP_DEADLINE_MS` (the desktop app sets
-it) and otherwise uses 60 seconds. macOS and Linux ignore both.
+it) and otherwise uses 60 seconds. The stop that `ocx update` and the dashboard update run before
+they replace package files uses 75 seconds instead, unless `OCX_STOP_DEADLINE_MS` is set; the
+dashboard's update timeout allows for it. macOS and Linux ignore both.
 
 The stop ends the running instance only. The task's logon and unlock triggers stay enabled, so the
 proxy comes back at the next logon or unlock; use `ocx service uninstall` to remove the service.
@@ -440,7 +442,17 @@ For help, run `ocx help uninstall` or `ocx help remove`.
 Status and `ocx doctor` compare this CLI's version with the running proxy. If the CLI is newer,
 restart the proxy using the intended current installation; for a background service, run
 `ocx service restart`. On macOS, a version skew leaves the service definition byte-identical, so
-`ocx service repair` would reload nothing and keep the old process serving. If the proxy is newer, upgrade the CLI
+`ocx service repair` would reload nothing and keep the old process serving. On a Windows Child connected
+over a Remote Link under Task Scheduler, `ocx service restart` refuses, so `ocx status` (not `ocx doctor`)
+names the order that works instead: for a link the Home added, `ocx link revoke --link-id <id>` on the Home
+(or `ocx disconnect --expect-link <id>` on the Child when the Home no longer lists it), then
+`ocx service restart` and adding the link again; for a link the Child started, `ocx disconnect` on the
+Child, then `ocx service restart` and connecting again. If the Child's `client-link.json` no longer names that
+link, the disconnect cannot revoke it on the Home, so the advice adds `ocx link revoke --link-id <id>` on the
+Home right after the disconnect; connecting again while the Home still has the link fails with `link_exists`. When the Child's link records cannot be read and
+neither names the link, it is not known who started it and `--expect-link` would refuse, so the advice names
+no disconnect and asks you to check the link with `ocx connect status --json` on the Child and
+`ocx link status` on the Home first. On a Desktop installation, the remedy from the existing Desktop advice is kept instead. If the proxy is newer, upgrade the CLI
 or resolve `PATH` to the intended installation. These diagnostics do not repair the service or
 change whether requests are allowed.
 
@@ -771,6 +783,13 @@ others are reported `not-selected`. A Child busy with a Child operation such as 
 skipped as `child-busy`. The Child's pinned sync may still restart its own OpenCodex client runtime
 after applying changed Home settings. If the Home times out and stops its local SSH process, a remote
 sync already running may continue on the Child.
+
+A Child whose catalog and Codex settings synced still exits 0 when route intent left an optional
+client (any client except Codex, such as Aside or Claude Desktop) failed or in conflict. It prints
+each such client as a warning, and its pinned sync tells the Home, which reports the Child `synced`
+with reason `optional-client-warnings` and exits 6. A Codex route failure still fails the Child's
+sync. A Home older than this change reports such a Child as plainly synced; `ocx route to status`
+shows the per-client outcomes either way.
 
 If an update is in flight or the shared update/sync mutex cannot be determined, sync changes nothing, reports `update-in-flight`, and exits 7. When a marker left by an interrupted update in OpenCodex 2.100.x or earlier causes the refusal, stderr also names the marker and its recovery; see [Update Failed](/troubleshooting/update-failed/#if-every-update-and-sync-says-update-in-flight). If another sync holds the mutex, it reports `sync-in-progress` and exits 1; a Home counts that Child as failed and exits 6 when its own sync succeeded. With `--json`, either refusal prints one result document with the Home skipped and the refusal reason in `fanout.reason`.
 
@@ -1432,6 +1451,8 @@ package registry or install an update.
 
 #### Orchestrated update
 
+Before downgrading to a release without selected redemption, resolve any uncertain selected redemption by retrying its original operation ID until it settles: older releases do not consult the ledger for generic redemptions.
+
 Automation can discover support with `ocx capabilities --contracts --json`; the
 `contracts` array contains `update.orchestrated/1`. The contracts-only option
 cannot be combined with `--route` or `--mutating-only`.
@@ -1459,7 +1480,7 @@ package owns (the Linux desktop package installs `/usr/bin/ocx`) plans as `insta
 (`sudo apt install ./OpenCodex-VERSION-linux-amd64.deb`), and a Home's `ocx link update`
 reports a Child CLI at `/usr/bin/ocx` as the owner action `deb-managed` with that command, unless that Child's own
 `ocx update --desktop --check` says it can install this Home's version as root without a prompt, which routes it
-`desktop-request`. Run `ocx start`
+`desktop-request`. A Windows MSI installation whose CLI is paired with the Desktop executable plans as `desktop-app`. Older Children reporting an unknown installer with a CLI named `ocx` or `ocx.exe` are shown as `standalone-binary`: update with the Desktop updater or reinstall from the GitHub Release archive. Run `ocx start`
 or `ocx stop` to settle a stale runtime record before planning again.
 
 Apply emits one `ocx.update.result/1` object with `applied`, `fromVersion`,
@@ -1738,7 +1759,7 @@ These commands start one job on the Home for Home-initiated Children and print i
 | Exit | Meaning |
 |---|---|
 | 0 | every item `succeeded` or is `up-to-date`, and every requested restart went out; with `--no-wait`, the job was accepted and may still be running (read it again for the result) |
-| 6 | an item is `busy`, `offline`, `refused`, `owner-action` or `unsupported`, or succeeded with a reason such as `restart-skipped:link-active` or `post-update-sync-failed` |
+| 6 | an item is `busy`, `offline`, `refused`, `owner-action` or `unsupported`, or succeeded with a reason such as `restart-skipped:link-active`, `post-update-sync-failed` or `optional-client-warnings` |
 | 1 | an item `failed` or is `uncertain`, an item state this CLI does not know, the job did not finish within its wait, or a Home not bound to loopback |
 | 2 | invalid arguments, for example a restart with `--all` or `update` without `--yes` |
 | 4 | an unknown link, or a Home without Child operations |
@@ -1797,7 +1818,7 @@ already started after the apply is left alone, on a full `ocx` Child nothing is 
 running (unlike an attached `ocx-child`, which starts `ocx-child serve` when absent), and on a full `ocx` Child a failed restart exits nonzero while the previous runtime keeps serving (whereas on `ocx-child`, rollover stops the prior `ocx-child serve` before binding the replacement, so a failed rollover exits nonzero with no relay running until `ocx-child sync` or `ocx-child restart` retries). Two applies on one Child never interleave. On a full `ocx` Child, a second `ocx sync` while one is
 applying fails fast and changes nothing. On `ocx-child`, a second `ocx-child sync --expect-link <id>`
 (the form the Home's sync fan-out runs) exits `5` with reason `pending_operation` and changes
-nothing, while a plain `ocx-child sync` waits for the first apply to finish and then runs.
+nothing, while a plain `ocx-child sync` waits for the first apply to finish and then runs. A full Child also refuses sync while its runtime is stopping. A leftover stopping record is treated as offline only when the runtime is proven gone in the same PID space, any stop owner is proven stale in a trusted PID space, and no pending teardown evidence exists. The record is not deleted.
 
 ## Forced link revoke and remote recovery
 
