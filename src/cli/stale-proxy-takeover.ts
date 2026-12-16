@@ -1,0 +1,92 @@
+import { isOcxStartCommandLine, readProcessCommandLine } from "../config/process-state";
+import { startIdentityOf } from "../lib/process-holder.mjs";
+import { isProcessAlive, ProxyOwnershipRefusedError, stopProxy, type GracefulStopIo } from "../lib/process-control";
+import { packageVersion } from "../lib/package-version";
+import { canBindAddress, probeEndpointLiveness, probeHostname, proveLiveProxyOwnedByHome, proxyIdentityAt, type HomeOwnershipProof, type LiveProxy } from "../server/proxy-liveness";
+import { inspectDesktopSupervision, type SupervisionEvidence } from "../service/desktop-supervision.mjs";
+import { probeServiceInstallation } from "../service/cli";
+import { resolveServiceOwnership } from "../service/state";
+import { decideStartWithLiveOwner } from "./dispatch";
+import { computeVersionSkew } from "./version-skew";
+import { reportUpdateRestartFailure, type UpdateRestartResult } from "./update-restart";
+
+interface TakeoverIo {
+  selfVersion: string; selfPid: number; parentPid: number; restartParentPid: number | null;
+  supervised: boolean; ocxService: string | undefined;
+  commandLine: (pid: number) => string | undefined;
+  desktop: (pid: number) => SupervisionEvidence;
+  proveHome: (live: LiveProxy) => Promise<HomeOwnershipProof>;
+  identity: (live: LiveProxy) => ReturnType<typeof proxyIdentityAt>;
+  startIdentity: (pid: number) => string | undefined;
+  stop: (pid: number, io: GracefulStopIo) => Promise<boolean>;
+  alive: (pid: number) => boolean;
+  endpointDead: (live: LiveProxy) => Promise<boolean>;
+  log: (message: string) => void;
+}
+
+export async function takeOverStaleProxy(live: LiveProxy, io: TakeoverIo): Promise<boolean> {
+  const refuse = (reason: string) => { io.log(`Stale proxy takeover refused: ${reason}.`); return false; };
+  const deadline = Date.now() + 30_000;
+  const pid = live.pid;
+  if (!io.supervised || io.ocxService !== "1") return refuse("not a supervised service child");
+  if (pid === null || !Number.isSafeInteger(pid) || pid <= 0 || [io.selfPid, io.parentPid, io.restartParentPid].includes(pid)) return refuse("unsafe pid");
+  if (live.role === "client" || live.packageTreeFenced) return refuse("client or fenced proxy");
+  if (computeVersionSkew(io.selfVersion, live.version).relation !== "cli-newer") return refuse("version is not older");
+  const command = io.commandLine(pid);
+  if (!command || !isOcxStartCommandLine(command)) return refuse("command line is not an OpenCodex start");
+  let desktop: SupervisionEvidence;
+  try { desktop = io.desktop(pid); } catch { return refuse("desktop supervision unknown"); }
+  if (desktop.kind === "desktop" || (desktop.kind === "unknown" && desktop.desktopSeen)) return refuse("desktop supervision");
+  if (await io.proveHome(live).catch(() => "indeterminate" as const) !== "proven") return refuse("home ownership unproven");
+  const instance = io.startIdentity(pid);
+  const identity = await io.identity(live).catch(() => null);
+  if (!identity || identity.pid !== pid || identity.version !== live.version || identity.role !== live.role || identity.packageTreeFenced || io.commandLine(pid) !== command || (instance !== undefined && io.startIdentity(pid) !== instance)) return refuse("identity changed");
+  if (Date.now() >= deadline) return refuse("deadline expired");
+  io.log(`Stopping older OpenCodex ${live.version} (PID ${pid}, port ${live.port}).`);
+  try {
+    await io.stop(pid, { runtimeEndpoint: { hostname: live.probeHostname ?? live.hostname ?? "127.0.0.1", port: live.port }, runtimeEndpointOnly: true, exitTimeoutMs: 10000, skipPortWait: true,
+      allowForcedFallback: instance !== undefined,
+      mayTerminate: () => instance !== undefined && io.startIdentity(pid) === instance && io.commandLine(pid) === command && isOcxStartCommandLine(command),
+    });
+  } catch (error) {
+    if (error instanceof ProxyOwnershipRefusedError) return refuse("proxy refused stop");
+    return refuse("stop failed or identity changed");
+  }
+  if (Date.now() >= deadline || io.alive(pid) || !(await io.endpointDead(live).catch(() => false)) || Date.now() >= deadline) return refuse("stop not confirmed");
+  // Startup reapplies enabled Codex routing in index.ts (syncCodexOnStartIfEnabled), governed by codex/desired-state.ts.
+  io.log(`Stopped older OpenCodex ${live.version} (PID ${pid}, port ${live.port}); starting the service.`);
+  return true;
+}
+
+export async function releaseStaleServiceOwner(live: LiveProxy | null, context: { supervised: boolean; restartParentPid: number | null; requestedPort: number | undefined; ocxService: string | undefined }): Promise<LiveProxy | null> {
+  if (!live || decideStartWithLiveOwner({ livePort: live.port, livePid: live.pid, ...context }) !== "service-stay-out") return live;
+  const io: TakeoverIo = {
+    ...context, selfVersion: packageVersion(), selfPid: process.pid, parentPid: process.ppid,
+    commandLine: readProcessCommandLine, desktop: pid => inspectDesktopSupervision({ targetPid: pid }),
+    proveHome: proveLiveProxyOwnedByHome,
+    identity: target => proxyIdentityAt(target.port, { hostname: target.probeHostname ?? target.hostname, expectedPid: target.pid! }),
+    startIdentity: startIdentityOf, stop: stopProxy, alive: isProcessAlive,
+    endpointDead: async target => {
+      const host = target.probeHostname ?? target.hostname;
+      // The liveness probe calls a foreign HTTP listener "dead"; require a vacant socket too.
+      return await probeEndpointLiveness({ port: target.port, hostname: host }, { timeoutMs: 1500 }) === "dead"
+        && await canBindAddress(probeHostname(host).replace(/^\[|\]$/g, ""), target.port);
+    },
+    log: message => console.log(message),
+  };
+  return await takeOverStaleProxy(live, io) ? null : live;
+}
+
+export async function finishUpdateRestartFailure(result: Extract<UpdateRestartResult, { ok: false }>, restart: () => Promise<void>, deps = { ownership: resolveServiceOwnership, installation: probeServiceInstallation, report: reportUpdateRestartFailure }): Promise<boolean> {
+  const owner = result.reason === "service" ? deps.ownership() : null;
+  if (owner?.kind === "owned" && owner.ownership.owner === "cli" && deps.installation().state === "installed") {
+    process.exitCode = 0;
+    try { await restart(); } catch { deps.report(result); process.exitCode = 1; return false; }
+    const ok = !process.exitCode;
+    process.exitCode = ok ? 0 : 1;
+    return ok;
+  }
+  deps.report(result);
+  process.exitCode = 1;
+  return false;
+}

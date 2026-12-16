@@ -72,6 +72,8 @@ sudo npm install -g --allow-scripts=bun @bitkyc08/opencodex
 ```
 
 On Windows a running proxy keeps `node_modules\bun\bin` open, so a manual
+When a supervised service starts after an update, it can stop a strictly older OpenCodex proxy only when it can verify that the proxy belongs to the same home. If ownership or shutdown cannot be confirmed, the service stays out and reports the reason.
+
 `npm install -g` fails with `EBUSY`. `ocx update` stops the proxy and restarts the service itself;
 for a manual reinstall, stop it first (`ocx stop`), install, then restart through the owning service
 (`ocx service restart`) or `ocx start` when unmanaged. `ocx doctor` prints this sequence when it finds
