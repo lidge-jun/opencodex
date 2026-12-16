@@ -209,6 +209,7 @@ export async function deliverAdapterResponse(
       ? guardTerminalEventStream({
           parsed,
           firstEvents: recoveredEvents,
+          inboundWire: options.inboundWire,
           adapterName: transportState.activeAdapter.name,
           maxAutoContinuations: 1,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
@@ -372,6 +373,8 @@ export async function deliverAdapterResponse(
         for await (const event of guardTerminalEventStream({
           parsed,
           firstEvents: (async function* () { yield* recoveredEvents; })(),
+          inboundWire: options.inboundWire,
+          bufferedBudget: translatorBudget,
           adapterName: transportState.activeAdapter.name,
           maxAutoContinuations: 1,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),

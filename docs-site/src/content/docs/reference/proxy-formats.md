@@ -612,6 +612,12 @@ reported," not necessarily "the provider performed no such work."
 
 A failed continuation follows the [replay refusal policy](#replay-refusals).
 
+On direct Responses requests translated to Anthropic, a leading `::browser-complete` marker
+after Codex Browser Use is delivered as commentary. An answer following the marker is delivered
+separately. If the provider ends the turn with just the marker, the terminal guard can ask for
+the answer once. This extra request counts toward the send and spend limits. If the provider
+again ends without an answer or a tool call, the client receives `terminal_continuation_failed`.
+
 When the terminal continuation guard re-asks within a turn, a successful completion that reports
 usage shows the final leg's usage for that re-ask. In Chat Completions, this includes
 `prompt_tokens`, which reflects the context sent on the final leg. A hosted-search Chat re-ask
