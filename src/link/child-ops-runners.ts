@@ -309,6 +309,7 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
     : { state: "refused", reason: plan.updateReason ?? "plan-unavailable", ...versions };
   if (plan.updateRoute === "owner-action" || plan.updateRoute === "replant") return { state: "owner-action", reason: plan.updateReason,
     ...(plan.updateReason === "launcher-node-missing" ? { hint: LAUNCHER_HINT } : plan.updateReason === "deb-managed" ? { hint: debChildUpdateHint(target) }
+      : plan.updateReason === "standalone-binary" ? { hint: "Update OpenCodex with the Desktop updater, or replace the binary using the GitHub Release archive for this platform." }
       : plan.updateReason && Object.hasOwn(DESKTOP_HINTS, plan.updateReason) ? { hint: DESKTOP_HINTS[plan.updateReason] } : {}),
     ...versions };
   if (plan.updateInFlight) return { state: "busy", reason: "update-in-flight", ...versions };
