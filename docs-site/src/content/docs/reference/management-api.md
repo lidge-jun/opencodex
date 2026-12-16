@@ -302,9 +302,12 @@ When a gateway names the endpoint that answered, request logs also retain `infer
 the row and on each attempt. OpenRouter reports it in the `provider` field of every chat
 completion (for example `ModelRun`), so it is the one place that shows which inference provider
 served a request that OpenRouter routed itself. The value is limited to 64 characters, with control
-characters and credential patterns removed. A response that names no provider leaves the field
-absent. The dashboard shows it as a `via <provider>` badge beside the model and in the detail view,
-and `ocx logs` prints `via=<provider>`.
+characters and credential patterns removed. Capture currently covers the OpenAI Chat adapter behind
+`/v1/responses`, which includes Codex. Requests that enter through the native
+`/v1/chat/completions` or `/v1/messages` handlers record no `inferenceProvider`, so an absent badge
+there does not show that OpenRouter omitted the field. A response that names no provider leaves the
+field absent. The dashboard shows it as a `via <provider>` badge beside the model and in the detail
+view, and `ocx logs` prints `via=<provider>`.
 
 Failed request rows can include bounded `upstreamErrorType`, `upstreamErrorCode`, and
 `upstreamRequestId` diagnostics. On the Codex upstream WebSocket path, a bare error followed by

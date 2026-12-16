@@ -38,6 +38,7 @@ export interface InferenceProviderObserver {
 export function createInferenceProviderObserver(): InferenceProviderObserver {
   let observed: string | undefined;
   let sink: ((inferenceProvider: string) => void) | undefined;
+  let bound = false;
   return {
     observeInferenceProvider(value: unknown) {
       const inferenceProvider = boundedInferenceProvider(value);
@@ -47,7 +48,12 @@ export function createInferenceProviderObserver(): InferenceProviderObserver {
     },
     bindInferenceProviderSink(next: (inferenceProvider: string) => void) {
       sink = next;
-      if (observed) next(observed);
+      // The first binding may catch up on an observation that predates it. Every later binding is
+      // another physical send reusing the same serialized request (an empty-completion retry), and
+      // that send must not inherit what the previous response said.
+      if (bound) observed = undefined;
+      else if (observed) next(observed);
+      bound = true;
     },
   };
 }

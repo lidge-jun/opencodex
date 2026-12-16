@@ -103,6 +103,47 @@ describe("OpenAI Chat adapter reports the gateway's inference provider", () => {
     expect(seen).toEqual(["ModelRun"]);
     expect(metadata.outcome.responseServiceTier).toBe("default");
   });
+
+  const wrappedCompletion = (inner: Record<string, unknown>, outer: Record<string, unknown> = {}) => Response.json({
+    ...outer,
+    data: {
+      id: "gen-3",
+      choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+      ...inner,
+    },
+  });
+
+  test("a buffered completion wrapped in a data envelope names the provider it carries", async () => {
+    const { metadata, seen } = observer();
+    const events = await adapter().parseResponse!(
+      wrappedCompletion({ provider: "ModelRun" }),
+      createTestTranslatorBudget(),
+      metadata,
+    );
+    expect(events.at(-1)?.type).toBe("done");
+    expect(seen).toEqual(["ModelRun"]);
+  });
+
+  test("an envelope that names the provider is the fallback, and the wrapped completion wins when both do", async () => {
+    const fallback = observer();
+    await adapter().parseResponse!(wrappedCompletion({}, { provider: "Outer" }), createTestTranslatorBudget(), fallback.metadata);
+    expect(fallback.seen).toEqual(["Outer"]);
+
+    const both = observer();
+    await adapter().parseResponse!(wrappedCompletion({ provider: "Inner" }, { provider: "Outer" }), createTestTranslatorBudget(), both.metadata);
+    expect(both.seen.at(-1)).toBe("Inner");
+  });
+
+  test("the tier echo of a wrapped completion is still read from the envelope only", async () => {
+    const { metadata } = observer();
+    await adapter().parseResponse!(
+      wrappedCompletion({ provider: "ModelRun", service_tier: "inner-tier" }, { service_tier: "default" }),
+      createTestTranslatorBudget(),
+      metadata,
+    );
+    expect(metadata.outcome.responseServiceTier).toBe("default");
+  });
 });
 
 describe("inference provider observer", () => {
@@ -120,6 +161,21 @@ describe("inference provider observer", () => {
     observed.bindInferenceProviderSink(value => seen.push(value));
     for (const value of ["A", "A", "B", "B", "A"]) observed.observeInferenceProvider(value);
     expect(seen).toEqual(["A", "B", "A"]);
+  });
+
+  test("a later binding starts a fresh send and never replays the previous response", () => {
+    const observed = createInferenceProviderObserver();
+    const first: string[] = [];
+    observed.bindInferenceProviderSink(value => first.push(value));
+    observed.observeInferenceProvider("A");
+
+    // The same serialized request is sent again, as an empty-completion retry does.
+    const retry: string[] = [];
+    observed.bindInferenceProviderSink(value => retry.push(value));
+    expect(retry).toEqual([]);
+    // A retry that names the same provider again is a new observation, not a duplicate.
+    observed.observeInferenceProvider("A");
+    expect(retry).toEqual(["A"]);
   });
 
   test("control characters and credentials never reach the sink and the length is bounded", () => {

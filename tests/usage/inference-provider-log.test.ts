@@ -186,6 +186,65 @@ describe("one send never inherits another send's inference provider", () => {
     expect(second.inferenceProvider).toBe("StepFun");
     expect(first).not.toHaveProperty("inferenceProvider");
   });
+
+  test("a byte-identical retry that reuses the same observer does not inherit the first response", () => {
+    const attempt = beginRequestAttempt(1, "gateway", "m", "openai-chat");
+    const logCtx: RequestLogContext = { model: "m", provider: "gateway", activeAttempt: attempt, attempts: [attempt] };
+    const shared = observed();
+    recordAdapterTierMetadata(logCtx, shared);
+    shared.observeInferenceProvider?.("A");
+    expect(logCtx.inferenceProvider).toBe("A");
+
+    // An empty completion is sent again from the cached request, which hands back the same observer.
+    recordAdapterTierMetadata(logCtx, shared);
+    expect(logCtx).not.toHaveProperty("inferenceProvider");
+    expect(attempt).not.toHaveProperty("inferenceProvider");
+
+    shared.observeInferenceProvider?.("B");
+    expect(logCtx.inferenceProvider).toBe("B");
+    expect(attempt.inferenceProvider).toBe("B");
+  });
+});
+
+describe("the request row follows the attempt that served it", () => {
+  function observed() {
+    const metadata = createAdapterTierMetadata(
+      { capability: undefined, eligibility: "unclassified", fastWire: null, demandDecision: "inherit" },
+      { kind: "drop" },
+      null,
+      null,
+    );
+    if (!metadata) throw new Error("tier metadata missing");
+    return metadata;
+  }
+
+  test("a provider named after a combo child committed still reaches the parent's row", () => {
+    const attempt = beginRequestAttempt(1, "gateway", "m", "openai-chat");
+    const childLog: RequestLogContext = { model: "m", provider: "gateway", activeAttempt: attempt, attempts: [attempt] };
+    const send = observed();
+    recordAdapterTierMetadata(childLog, send);
+
+    // The parent copies the child's fields when the child commits, before any provider is named.
+    const parent: RequestLogContext = { model: "combo", provider: "combo" };
+    Object.assign(parent, childLog, { model: "combo", provider: "combo" });
+    send.observeInferenceProvider?.("ModelRun");
+    expect(parent).not.toHaveProperty("inferenceProvider");
+
+    const rows: RequestLogEntry[] = [];
+    addFinalRequestLog("ocx-combo-late-provider", Date.now(), parent, 200, { closeReason: "terminal" }, row => rows.push(row));
+    expect(rows[0]?.inferenceProvider).toBe("ModelRun");
+    expect(rows[0]?.attempts?.at(-1)?.inferenceProvider).toBe("ModelRun");
+  });
+
+  test("a stale value on the parent is not used when the serving attempt names no provider", () => {
+    const attempt = beginRequestAttempt(1, "gateway", "m", "openai-chat");
+    const parent: RequestLogContext = {
+      model: "m", provider: "gateway", inferenceProvider: "Stale", activeAttempt: attempt, attempts: [attempt],
+    };
+    const rows: RequestLogEntry[] = [];
+    addFinalRequestLog("ocx-combo-stale-provider", Date.now(), parent, 200, { closeReason: "terminal" }, row => rows.push(row));
+    expect(rows[0]).not.toHaveProperty("inferenceProvider");
+  });
 });
 
 describe("persisted rows carry the provider through disk and back", () => {

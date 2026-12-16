@@ -54,7 +54,7 @@ import { toolChoiceToChatFormat, toolsToChatFormatForProvider } from "./openai-c
 import { freeformToolsByWireName, type FreeformToolIdentity, reconcileStructuredToolCall, reconcileStructuredToolCalls } from "./openai-chat/serialized-tool-call-content";
 import { StandaloneBareToolCallBuffer, reconcileStandaloneBareToolCallEvents } from "./openai-chat/standalone-bare-tool-calls";
 import { COMPLETED_TOOL_BLOCKS_PROTOCOL, completedToolBlocksEnabled, completedToolPrefix, observeCompletedToolBlock, type PendingChatToolCall } from "./openai-chat/completed-tool-blocks";
-import { observeChatResponseFacts } from "./openai-chat/response-facts";
+import { observeChatResponseFacts, observeChatResponseProvider } from "./openai-chat/response-facts";
 
 export { stripBracketedModelSuffix } from "./openai-chat/wire";
 export { buildOpenAIChatPassthroughRequest } from "./openai-chat/passthrough";
@@ -704,6 +704,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
       budget.chargeRetained(responseBytes, { kind: "retained_collectors" });
       try {
         const payload = unwrapChatCompletionPayload(json);
+        if (payload !== json) observeChatResponseProvider(tierMetadata, payload);
         const usage = usageFromOpenAIChat(payload.usage as Record<string, unknown> | undefined);
         const error = payload.error ?? payload.last_error;
         if (json.success === false && error === undefined) {
