@@ -1,6 +1,6 @@
 import { codexSupportedReasoningEfforts } from "./catalog/effort";
 import { CodexCliSelectionMutationBusyError } from "./cli-update-selection-gate";
-import { compareCodexVersions, discoverCodexRuntimeCandidates, displayCodexRuntimePath,
+import { compareCodexVersions, discoverCodexRuntimeCandidates, displayCodexRuntimePath, loadPersistedCodexRuntime,
   observeCodexRuntimeSelection, persistCodexRuntimeIfUnchanged, type ResolveCodexRuntimeDeps,
   type ResolvedCodexRuntime } from "./runtime";
 
@@ -34,7 +34,20 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   const from = valid.find(candidate => candidate.source === "configured") ?? result.replacedConfigured?.from ?? result.runtime;
   const judgedLadder = ladder(judged);
   if (!judgedLadder) return { kind: "none", reason: "selection_unverified" };
-  if (accepts(judgedLadder)) return { kind: "already-compatible", runtime: judged };
+  if (accepts(judgedLadder)) {
+    // Full discovery may have chosen a different runtime than the priority-only resolver the catalog
+    // gate and readiness use (a broken pin with an older PATH CLI in front of a newer install). Record
+    // it, under the same compare-and-swap, so the next priority-only resolve selects it too.
+    if (loadPersistedCodexRuntime(deps)?.command !== judged.command) {
+      try {
+        if (!persistCodexRuntimeIfUnchanged(judged, stamp, deps, "discovered")) return { kind: "none", reason: "selection_changed" };
+      } catch (error) {
+        if (error instanceof CodexCliSelectionMutationBusyError) return { kind: "none", reason: "selection_busy" };
+        throw error;
+      }
+    }
+    return { kind: "already-compatible", runtime: judged };
+  }
   const candidates = valid.filter(candidate => candidate.command !== judged.command && candidate.version !== null
     && (judged.version === null || compareCodexVersions(candidate.version, judged.version) > 0))
     .sort((a, b) => compareCodexVersions(b.version, a.version));

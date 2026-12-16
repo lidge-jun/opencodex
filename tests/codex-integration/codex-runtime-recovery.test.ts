@@ -99,6 +99,21 @@ test("a broken pinned runtime resolves to the newest working candidate, not an o
   expect(result.runtime.command).toBe(f.newer);
 });
 
+test("a compatible replacement chosen by full discovery is persisted for priority-only resolves", () => {
+  const f = fixture();
+  const pathDir = join(f.root, "bin"); const onPath = join(pathDir, "codex");
+  mkdirSync(pathDir, { recursive: true }); writeFileSync(onPath, "binary"); chmodSync(onPath, 0o755);
+  rmSync(f.old);
+  const deps = { ...f.deps, env: { ...f.deps.env, PATH: pathDir },
+    execFileSync: (file: string) => file === onPath ? "codex-cli 0.170.0" : f.deps.execFileSync(file) };
+  // Before recovery the priority-only resolver (catalog gate, readiness) still lands on the older PATH CLI.
+  expect(resolveCodexRuntime({ ...deps, discoverAlternatives: false }).runtime.command).toBe(onPath);
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps);
+  expect(result.kind).toBe("already-compatible");
+  expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
+  expect(resolveCodexRuntime({ ...deps, discoverAlternatives: false }).runtime.command).toBe(f.newer);
+});
+
 test("an unpinned discovery is superseded by the daemon release", () => {
   const f = fixture("discovered");
   const result = resolveCodexRuntime(f.deps);
