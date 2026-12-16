@@ -174,7 +174,9 @@ import {
 } from "../../codex/loopback-target";
 import { slugsEquivalent } from "../../providers/slug-codec";
 import { applyCompactFastTier } from "./compact-fast-tier";
-import { beginDaybreakObservation } from "../../usage/daybreak-program";
+import { compactDaybreakGuard, requestsNativeDaybreak } from "./codex-daybreak-wire";
+import { CodexDaybreakGrantError, CodexDaybreakSelectionError } from "../../codex/daybreak-model-choice";
+import { beginDaybreakRequest, beginDaybreakObservation } from "../../usage/daybreak-program";
 import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
 import {
@@ -474,6 +476,7 @@ async function resolveAlternateCompactContext(args: {
   config: OcxConfig;
   route: { provider: OcxProviderConfig; codexAccountMode?: CodexAccountMode };
   selectedModelId: string | undefined;
+  nativeBlue?: boolean;
   serviceTier?: string;
   excludeAccountId: string | null;
   turnAdmissionLease?: AdmissionLease;
@@ -486,6 +489,7 @@ async function resolveAlternateCompactContext(args: {
     authCtx = await resolveCodexAuthContext(req.headers, config, route.codexAccountMode, {
       admission: args.admission,
       serviceTier: args.serviceTier,
+      ...(args.nativeBlue ? { daybreakSelection: { model: selectedModelId, native: true } } : {}),
       ...(selectedModelId ? { modelId: selectedModelId } : {}),
       excludeAccountId,
       requestScopedMainCredential: hasForwardableCodexBearer(req.headers, config),
@@ -642,6 +646,8 @@ async function handleResponsesCompactInTurn(
     return formatErrorResponse(404, "invalid_request_error", err instanceof Error ? err.message : String(err));
   }
   const selectedModelId = route.modelId;
+  const nativeBlue = !isCodexDaybreakAlias(selectedModelId) && requestsNativeDaybreak(route.provider, raw);
+  if (isCanonicalOpenAiForwardProvider(route.provider)) beginDaybreakRequest(logCtx, raw, isCodexDaybreakAlias(selectedModelId));
   const daybreakCompact = isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(selectedModelId);
   logCtx.requestedModel = compactRequestedModel;
   logCtx.model = selectedModelId;
@@ -694,12 +700,13 @@ async function handleResponsesCompactInTurn(
   const customReserveForward = selectedModelId === NATIVE_RESERVE_MODEL
     && isCodexReserveRequestEligible(config, admission)
     && isCanonicalOpenAiForwardProvider(route.provider);
+  const compactAccountMode = route.codexAccountMode ?? (nativeBlue ? "direct" : undefined);
   const substituteMainCredential = admission?.source === "bearer"
-    && (route.codexAccountMode !== undefined || customReserveForward);
-  const requestScopedMainCredential = route.codexAccountMode !== undefined
+    && (compactAccountMode !== undefined || customReserveForward);
+  const requestScopedMainCredential = compactAccountMode !== undefined
     && !substituteMainCredential
     && hasForwardableCodexBearer(req.headers, config);
-  if (route.codexAccountMode === "direct" && !substituteMainCredential) {
+  if (compactAccountMode === "direct" && !substituteMainCredential) {
     try { validateForwardAdmissionCredential(req.headers, config); }
     catch (err) {
       if (err instanceof ForwardAdmissionCredentialError) return formatErrorResponse(401, "authentication_error", err.message);
@@ -767,12 +774,13 @@ async function handleResponsesCompactInTurn(
     let compactProvider = route.provider;
     let headers = new Headers({ "content-type": "application/json" });
     try {
-      if (route.codexAccountMode || customReserveForward) {
-        if (route.codexAccountMode) authCtx = await resolveCodexAuthContext(req.headers, config, route.codexAccountMode, {
+      if (compactAccountMode || customReserveForward) {
+        if (compactAccountMode) authCtx = await resolveCodexAuthContext(req.headers, config, compactAccountMode, {
           serviceTier: compactFastRow ? "priority" : compactTier,
           admission,
           accountId: route.codexAccountId,
           modelId: selectedModelId,
+          ...(nativeBlue ? { daybreakSelection: { model: selectedModelId, native: true, onNoGrant: () => { logCtx.daybreakProgramReason = "no_eligible_account"; } } } : {}),
           substituteMainCredentialForDirect: substituteMainCredential,
           requestScopedMainCredential,
           beginCodexAccountSelection: codexAccountSelectionForTurn(turnAdmissionLease),
@@ -1028,7 +1036,7 @@ async function handleResponsesCompactInTurn(
       readCompactResponseBytes(upstream, signal, config.stallTimeoutSec);
     const retainCompactRetryResponse = (response: Response) =>
       retainPacedRetryResponse(response, req.signal, readCompactRetryBody);
-    const sendCompactAttempt = (
+    const sendCompactAttempt = async (
       sendProvider: OcxProviderConfig,
       sendHeaders: Headers,
       recovery: "normal" | "single",
@@ -1049,6 +1057,9 @@ async function handleResponsesCompactInTurn(
         if (sendAuthCtx.kind === "main" && callerAuth && wireHeaders.get("authorization") === callerAuth && routing) wireHeaders.set(name, routing);
       }
       sendHeaders = wireHeaders;
+      const beforeDispatch = nativeBlue
+        ? await compactDaybreakGuard(new Headers(wireHeaders), route.modelId, substituteMainCredential, sendAuthCtx, config, selectedModelId, admission)
+        : isCanonicalOpenAiForwardProvider(sendProvider) ? createCodexAuthDispatchGuard(sendAuthCtx, config, selectedModelId, admission) : undefined;
       let requestedBlue = false;
       const buildCompactSendBody = () => {
         if (gatewayReplayParsed) bindRouteReasoningReplayScope({
@@ -1095,6 +1106,7 @@ async function handleResponsesCompactInTurn(
         const programs = (replayBody as Record<string, unknown>).access_programs;
         requestedBlue = canonical && typeof programs === "object" && programs !== null
           && "cyber" in programs && programs.cyber === "daybreak_blue";
+        if (nativeBlue && !requestedBlue) throw new CodexDaybreakSelectionError("The compact request lost its Daybreak Blue selection.");
         if (canonical) applyCodexRoutingHint(wireHeaders, { ...replayBody as Record<string, unknown>, model: route.modelId });
         return replayBody;
       };
@@ -1114,8 +1126,7 @@ async function handleResponsesCompactInTurn(
           providerName: route.providerName, account: () => codexPoolAccountEgressRoute(config, sendAuthCtx),
           modelId: route.modelId,
           accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: sendAuthCtx }, headers),
-          beforeDispatch: isCanonicalOpenAiForwardProvider(sendProvider)
-            ? createCodexAuthDispatchGuard(sendAuthCtx, config, selectedModelId, admission) : undefined,
+          beforeDispatch,
           dispatchOverride: sendProvider.authMode !== "forward" && sendProvider.apiKey
             ? async (_input, init, execute, reacquirePacing) => {
               for (let attempt = 0; !providerApiKeySelectionIsCurrent(config, route.providerName, sendProvider); attempt++) {
@@ -1199,6 +1210,9 @@ async function handleResponsesCompactInTurn(
     let outcomeCtx = authCtx;
     const localDispatchRefusal = (error: unknown): Response | undefined => {
       const cause = unwrapUpstreamRetryEvidenceError(error);
+      if (nativeBlue && cause instanceof CodexDaybreakGrantError && !logCtx.daybreakProgramOutcome) {
+        logCtx.daybreakProgramReason = "no_eligible_account";
+      }
       const response = (cause instanceof RoutedCustomToolCompatError
         ? formatErrorResponse(400, "invalid_request_error", redactSecretString(cause.message))
         : cause instanceof InvalidRetainedCompactionEnvelopeError
@@ -1438,7 +1452,7 @@ async function handleResponsesCompactInTurn(
           admission,
           config,
           route,
-          selectedModelId,
+          selectedModelId, nativeBlue,
           serviceTier: compactFastRow ? "priority" : compactTier,
           excludeAccountId: authCtx.accountId,
           turnAdmissionLease,
@@ -1550,7 +1564,7 @@ async function handleResponsesCompactInTurn(
         admission,
         config,
         route,
-        selectedModelId,
+        selectedModelId, nativeBlue,
         serviceTier: compactFastRow ? "priority" : compactTier,
         excludeAccountId: authCtx.accountId,
         turnAdmissionLease,

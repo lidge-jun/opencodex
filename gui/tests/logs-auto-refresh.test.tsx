@@ -1528,13 +1528,18 @@ test.each([
 });
 
 test.each([
-  [undefined, undefined],
-  ["unconfirmed", "The response did not confirm the program."],
-  ["confirmed_blue", "The response confirmed Daybreak Blue."],
-  ["reported_standard", "The response reported the standard program."],
-  ["conflicting", "The stream reported both Daybreak Blue and standard."],
-])("request details distinguish a Daybreak program observation from HTTP success (%s)", async (program, label) => {
-  serveLogSnapshot(() => [{ ...sampleLog, status: 200, ...(program && { daybreakProgramOutcome: program }) }]);
+  [undefined, undefined, undefined],
+  ["unconfirmed", undefined, "The response did not confirm the program."],
+  ["confirmed_blue", "not_requested", "The response confirmed Daybreak Blue."],
+  ["reported_standard", undefined, "The response reported the standard program."],
+  ["conflicting", undefined, "The stream reported both Daybreak Blue and standard."],
+    [undefined, "not_requested", "The incoming request did not specify Daybreak Blue."],
+    [undefined, "standard_requested", "The incoming request specified Standard."],
+  [undefined, "no_eligible_account", "No eligible account was available for Daybreak Blue on the requested model."],
+  [undefined, "not_dispatched", "Daybreak Blue was requested, but the request was not sent upstream."],
+  [undefined, "not_forwarded", "The client requested Daybreak Blue, but the upstream request omitted it."],
+])("request details distinguish Daybreak outcomes and reasons from HTTP success (%s, %s)", async (program, reason, label) => {
+  serveLogSnapshot(() => [{ ...sampleLog, status: 200, daybreakProgramOutcome: program, daybreakProgramReason: reason }]);
   const { root, container } = await mountLogs();
   try {
     await flushMicrotasks();

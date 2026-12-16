@@ -356,6 +356,9 @@ describe("native gateway transport", () => {
   test.each([true, false])("native compact records Blue evidence only for a Codex send (canonical=%s)", async canonical => {
     const calls: Request[] = [];
     globalThis.fetch = (async (url, init) => {
+      if (String(url).includes("/models")) return Response.json({ models: ["gpt-daybreak-blue-latest", "gpt-6-sol"].map(slug => ({
+        slug, supported_in_api: true, visibility: "list", available_access_programs: { cyber: ["daybreak_blue"] },
+      })) });
       calls.push(new Request(url, init));
       return Response.json({ object: "response.compaction", output: [compactItem], access_programs: { cyber: "standard" } });
     }) as typeof fetch;
@@ -365,8 +368,8 @@ describe("native gateway transport", () => {
     const config = { ...getDefaultConfig(), defaultProvider: "gw", providers: { gw: provider } };
     const log = { model: "", provider: "" };
     const response = await handleResponsesCompact(compactionRequest(baseCompactionBody({
-      model: "gw/some-model", access_programs: { cyber: "daybreak_blue" },
-    }), undefined, { authorization: "Bearer official-caller-fixture" }), config, log);
+      model: "gw/gpt-6-sol", access_programs: { cyber: "daybreak_blue" },
+    }), undefined, { authorization: "Bearer official-caller-fixture", "chatgpt-account-id": "fixture-blue-compact" }), config, log);
     expect((await response.json()).output).toEqual([compactItem]);
     expect(calls).toHaveLength(1);
     expect((await calls[0]!.json()).access_programs).toEqual(canonical ? { cyber: "daybreak_blue" } : undefined);

@@ -17,6 +17,11 @@ import { requestLogDto } from '../../src/server/management/shared';
 import type { OcxConfig } from '../../src/types';
 
 const original = globalThis.WebSocket;
+const originalFetch = globalThis.fetch;
+function blueRoster(model: string, allowed = true) {
+  return Response.json({ models: [model].map(slug => ({ slug, supported_in_api: true,
+    visibility: 'list', available_access_programs: { cyber: [allowed ? 'daybreak_blue' : 'standard'] } })) });
+}
 const proxyKeys = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'];
 const message = (text: string) => ({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
 const answer = { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'fixture answer' }] };
@@ -70,7 +75,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   codexWsPool.dispose(); setCodexWsIncrementalUpload(false); setCodexWsReuseAcrossTurns(false);
-  globalThis.WebSocket = original;
+  globalThis.WebSocket = original; globalThis.fetch = originalFetch; resetCodexModelEntitlementCacheForTests();
   for (const key of proxyKeys) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; }
   release();
 });
@@ -108,6 +113,7 @@ test.each([
       } }));
     }
   }
+  globalThis.fetch = (async () => blueRoster(model)) as typeof fetch;
   globalThis.WebSocket = ProgramSocket as unknown as typeof WebSocket;
   const response = await run([message('test')], budget(1, false), undefined, config, model, log, requested);
   expect(await response.text()).toContain('response.completed');
@@ -117,6 +123,7 @@ test.each([
   ]);
   addFinalRequestLog('ws-program', Date.now(), log, response.status, { closeReason: 'terminal' }, entry => {
     expect(requestLogDto(entry).daybreakProgramOutcome).toBe(outcome);
+    expect(requestLogDto(entry).daybreakProgramReason).toBe(requested ? undefined : "not_requested");
   });
 });
 
@@ -132,6 +139,7 @@ test.each([
   const originalFetch = globalThis.fetch;
   const sent: unknown[] = [];
   globalThis.fetch = Object.assign(async (_url: unknown, init?: RequestInit) => {
+    if (String(_url).includes("/models")) return blueRoster(model);
     sent.push(JSON.parse(String(init?.body)));
     const response = { object: 'response', id: 'native-blue', status: 'completed', model, output: [answer],
       ...(cyber && { access_programs: { cyber } }) };
@@ -152,6 +160,76 @@ test.each([
       expect(requestLogDto(entry)).toMatchObject({ servedModel: model, status: 200, daybreakProgramOutcome: outcome });
     });
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test.each([true, false])('native Blue Pool skips a standard-only active credential (eligible alternate=%s)', async eligible => {
+  const model = 'gpt-6-sol';
+  const alternate = 'fixture-alternate';
+  const fixture = { ...poolConfig, codexPool: { poolOnly: true },
+    codexAccounts: [...poolConfig.codexAccounts!, { id: alternate, logLabel: 'pabcdef2' }],
+    providers: { openai: { ...poolConfig.providers.openai!, upstreamWebsocket: false, codexDaybreakModel: 'gpt-5.6-sol' } },
+  } as OcxConfig;
+  const sent: unknown[] = [];
+  bindCodexAccountEgressConfig(fixture);
+  for (const id of [account, alternate]) saveCodexAccountCredential(id, { accessToken: id + '-access', refreshToken: id + '-refresh',
+    expiresAt: Date.now() + 300_000, chatgptAccountId: id + '-workspace' });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const auth = new Headers(init?.headers).get('authorization');
+    if (url.pathname.endsWith('/models')) return blueRoster(model, eligible && auth === 'Bearer ' + alternate + '-access');
+    if (!url.pathname.endsWith('/responses')) return Response.json({});
+    const body = JSON.parse(String(init?.body));
+    sent.push([auth, body.model, body.access_programs]);
+    return Response.json({ object: 'response', id: 'fixture-blue', status: 'completed', model, output: [answer] });
+  }) as typeof fetch;
+  try {
+    const log: RequestLogContext = { model, provider: 'openai' };
+    const response = await run([message('test')], budget(1, false), undefined, fixture, model, log, 'daybreak_blue', false);
+    const body = await response.text();
+    expect(sent).toEqual(eligible ? [['Bearer ' + alternate + '-access', model, { cyber: 'daybreak_blue' }]] : []);
+    if (eligible) expect(body).toContain('fixture-blue');
+    else {
+      expect(response.ok).toBe(false);
+      expect(log.daybreakProgramReason).toBe('no_eligible_account');
+    }
+  } finally { unbindCodexAccountEgressConfig(fixture); }
+});
+
+test('native Blue can use the eligible caller when the active pooled account only offers Standard', async () => {
+  const model = 'gpt-6-sol';
+  const fixture = { ...poolConfig, providers: { openai: { ...poolConfig.providers.openai!, upstreamWebsocket: false } } };
+  const sent: unknown[] = [];
+  bindCodexAccountEgressConfig(fixture);
+  saveCodexAccountCredential(account, { accessToken: 'fixture-pool-access', refreshToken: 'fixture-pool-refresh',
+    expiresAt: Date.now() + 300_000, chatgptAccountId: 'fixture-pool-workspace' });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const auth = new Headers(init?.headers).get('authorization');
+    if (url.pathname.endsWith('/models')) return blueRoster(model, auth === 'Bearer fixture');
+    if (!url.pathname.endsWith('/responses')) return Response.json({});
+    const body = JSON.parse(String(init?.body));
+    sent.push([auth, body.model, body.access_programs]);
+    return Response.json({ object: 'response', id: 'fixture-main', status: 'completed', model,
+      access_programs: { cyber: 'daybreak_blue' }, output: [answer] });
+  }) as typeof fetch;
+  try {
+    const log: RequestLogContext = { model, provider: 'openai' };
+    const response = await run([message('test')], budget(1, false), undefined, fixture, model, log, 'daybreak_blue', false);
+    expect(await response.text()).toContain('fixture-main');
+    expect(sent).toEqual([['Bearer fixture', model, { cyber: 'daybreak_blue' }]]);
+    expect(log.daybreakProgramOutcome).toBe('confirmed_blue');
+  } finally { unbindCodexAccountEgressConfig(fixture); }
+});
+
+test('native Blue refuses a standard-only Direct credential before creating a socket', async () => {
+  const model = 'gpt-6-sol';
+  const log: RequestLogContext = { model, provider: 'openai' };
+  globalThis.fetch = (async () => blueRoster(model, false)) as typeof fetch;
+  const response = await run([message('test')], budget(1, false), undefined, config, model, log, 'daybreak_blue');
+  expect(response.ok).toBe(false);
+  expect(await response.text()).toContain('Daybreak Blue');
+  expect(Socket.all).toHaveLength(0);
+  expect(log.daybreakProgramReason).toBe('no_eligible_account');
 });
 
 async function warmCombo() {
@@ -199,7 +277,7 @@ test.each([
   }
 });
 
-test.each(['first-refused', 'guard-refused', 'sent-then-disconnected'] as const)('Daybreak WebSocket retry spend follows the create frame: %s', async outcome => {
+test.each(['native-first-refused', 'first-refused', 'guard-refused', 'sent-then-disconnected'] as const)('Daybreak WebSocket retry spend follows the create frame: %s', async outcome => {
   const normalFetch = globalThis.fetch;
   const alias = 'gpt-daybreak-blue-latest', concrete = 'gpt-6-sol';
   const fixture = { ...poolConfig, codexPool: { poolOnly: true } };
@@ -221,7 +299,7 @@ test.each(['first-refused', 'guard-refused', 'sent-then-disconnected'] as const)
   class DaybreakSocket extends Socket {
     constructor(url: string, options?: { headers?: Record<string, string> }) {
       super(url, options);
-      if ((frames.length === 0 && outcome === 'first-refused') || (frames.length === 1 && outcome === 'guard-refused')) {
+      if ((frames.length === 0 && outcome.endsWith('first-refused')) || (frames.length === 1 && outcome === 'guard-refused')) {
         invalidateCodexModelEntitlementsForAccount(account);
         rejectedAtOpen = true;
       }
@@ -241,9 +319,10 @@ test.each(['first-refused', 'guard-refused', 'sent-then-disconnected'] as const)
     const log: RequestLogContext = { model: '', provider: '', spendInputEstimateTokens: 10 };
     const tracker = createRequestSpendTracker(log, undefined, ledger);
     const shared = capRequestExecutionBudgetSends(createRequestExecutionBudget(undefined, undefined, tracker), 2);
-    const response = await run([message('test')], shared, undefined, fixture, alias, log);
+    const native = outcome === 'native-first-refused';
+    const response = await run([message('test')], shared, undefined, fixture, native ? concrete : alias, log, native ? 'daybreak_blue' : undefined);
     await response.text().catch(() => undefined); // A socket that closes after the frame may surface a broken body.
-    const sends = outcome === 'first-refused' ? 0 : outcome === 'guard-refused' ? 1 : 2;
+    const sends = outcome.endsWith('first-refused') ? 0 : outcome === 'guard-refused' ? 1 : 2;
     expect(log.daybreakProgramOutcome).toBe(sends ? 'unconfirmed' : undefined);
     expect(frames.map(frame => [frame.type, frame.model, frame.access_programs])).toEqual(
       Array.from({ length: sends }, () => ['response.create', concrete, { cyber: 'daybreak_blue' }]));

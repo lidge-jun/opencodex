@@ -1,4 +1,6 @@
-import { isCodexDaybreakAlias, prepareCodexDaybreakWire } from "./codex-daybreak-wire";
+import { beginDaybreakRequest } from "../../usage/daybreak-program";
+import { CodexDaybreakGrantError } from "../../codex/daybreak-model-choice";
+import { isCodexDaybreakAlias, prepareCodexDaybreakWire, requestsNativeDaybreak } from "./codex-daybreak-wire";
 import { reconcileMainCodexAccountRuntimeState } from "../../codex/account-lifecycle";
 import { acpResumeOwner, httpAcpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
@@ -1785,6 +1787,10 @@ export async function prepareResponsesRequest(
     admissionState.pendingHostAdmissionLease = admission.lease;
   }
 
+  const canonicalLogin = isCanonicalOpenAiForwardProvider(route.provider);
+  const aliasBlue = canonicalLogin && isCodexDaybreakAlias(route.modelId);
+  const nativeBlue = !aliasBlue && requestsNativeDaybreak(route.provider, parsed._rawBody);
+  if (canonicalLogin) beginDaybreakRequest(logCtx, parsed._rawBody, aliasBlue);
   let substituteMainCredential = false;
   let callerAuthHeaders: Headers;
   {
@@ -1800,6 +1806,11 @@ export async function prepareResponsesRequest(
       credentialDomainWasRewritten,
       conversationCarriesUploadedFiles(parsed._rawBody),
       parsed.options.serviceTier,
+      nativeBlue || aliasBlue ? {
+        model: nativeBlue ? route.modelId : route.provider.codexDaybreakModel,
+        native: nativeBlue,
+        onNoGrant: () => { logCtx.daybreakProgramReason = "no_eligible_account"; },
+      } : undefined,
     );
     if (!finalAuth.ok) return finalAuth.response;
     admissionState.authCtx = finalAuth.authCtx;
@@ -1817,9 +1828,9 @@ export async function prepareResponsesRequest(
     if (mapped) return mapped;
     throw error;
   }
-  if (isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(route.modelId)) {
+  if (nativeBlue || aliasBlue) {
     try {
-      await prepareCodexDaybreakWire(parsed, route.provider, selectedForwardHeaders, logCtx, admissionState.authCtx, substituteMainCredential);
+      await prepareCodexDaybreakWire(parsed, route.provider, selectedForwardHeaders, logCtx, admissionState.authCtx, substituteMainCredential, nativeBlue ? route.modelId : undefined);
       daybreakDestination = { providerName: route.providerName, modelId: parsed.modelId };
       if (!routeAllowedByScope(admissionScope, daybreakDestination)) {
         releaseCodexAuthContextProbeLease(admissionState.authCtx);
@@ -1832,6 +1843,7 @@ export async function prepareResponsesRequest(
       }
     } catch (error) {
       releaseCodexAuthContextProbeLease(admissionState.authCtx);
+      if (error instanceof CodexDaybreakGrantError) logCtx.daybreakProgramReason = "no_eligible_account";
       const refusal = mapCodexAuthContextErrorToResponse(error, { now: Date.now() });
       if (refusal) return refusal;
       throw error;

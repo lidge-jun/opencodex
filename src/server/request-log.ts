@@ -715,6 +715,7 @@ export function addRequestLog(entry: RequestLogEntry) {
   const retained: RequestLogEntry = shadowCallRewrittenFrom === entry.shadowCallRewrittenFrom
     && servedModel === entry.servedModel && identity.resolvedModel === entry.resolvedModel
     && program.daybreakProgramOutcome === entry.daybreakProgramOutcome
+    && program.daybreakProgramReason === entry.daybreakProgramReason
     && entry.claudeCompatibility === undefined
     && entry.jevDecision === undefined
     && !attemptsDropped
@@ -723,6 +724,7 @@ export function addRequestLog(entry: RequestLogEntry) {
       ...(shadowCallRewrittenFrom ? { shadowCallRewrittenFrom } : {}) };
   if (!shadowCallRewrittenFrom && retained !== entry) delete retained.shadowCallRewrittenFrom;
   if (retained !== entry && !program.daybreakProgramOutcome) delete retained.daybreakProgramOutcome;
+  if (retained !== entry && !program.daybreakProgramReason) delete retained.daybreakProgramReason;
   if (retained !== entry) { if (!servedModel) delete retained.servedModel; if (!identity.resolvedModel) delete retained.resolvedModel; }
   if (claudeCompatibility) retained.claudeCompatibility = claudeCompatibility;
   else if (retained !== entry) delete retained.claudeCompatibility;

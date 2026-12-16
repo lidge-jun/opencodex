@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { clearAccountNeedsReauth } from "../../src/codex/auth-api";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
@@ -80,6 +81,36 @@ test("a compact moved from one pool account to another by a 429 leaves by each a
   await response.text();
   expect(response.status).toBe(200);
   expect(sends).toEqual([{ account: "acc-work", proxy: PROXY_WORK, hint: "model=gpt-5.5", routing: null }, { account: "acc-other", proxy: PROXY_OTHER, hint: "model=gpt-5.5", routing: null }]);
+});
+
+test.each([false, true])("Blue compact retries 429 only on an eligible alternate (granted=%s)", async granted => {
+  const cfg = { ...config(), codexPool: { poolOnly: true } };
+  bindCodexAccountEgressConfig(cfg);
+  resetCodexModelEntitlementCacheForTests();
+  const sends: unknown[] = [];
+  const model = "gpt-6-sol";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const account = new Headers(init?.headers).get("chatgpt-account-id");
+    if (url.pathname.endsWith("/models")) return Response.json({ models: [model].map(slug => ({
+      slug, supported_in_api: true, visibility: "list",
+      available_access_programs: { cyber: [account === "acc-work" || granted ? "daybreak_blue" : "standard"] },
+    })) });
+    if (!url.pathname.endsWith("/responses/compact")) return Response.json({ rate_limit: { primary_window: { used_percent: 10 } } });
+    const body = JSON.parse(String(init?.body));
+    sends.push([account, body.model, body.access_programs?.cyber]);
+    return account === "acc-work"
+      ? Response.json({ error: { message: "You have hit your usage limit." } }, { status: 429, headers: { "retry-after": "600" } })
+      : Response.json({ id: "resp_done", object: "response.compaction", status: "completed", output: [] });
+  }) as typeof fetch;
+  try {
+    const req = new Request("http://localhost/v1/responses/compact", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, access_programs: { cyber: "daybreak_blue" }, input: [], stream: false }) });
+    const response = await handleResponsesCompact(req, cfg, { model: "", provider: "" });
+    await response.text();
+    expect(sends).toEqual((granted ? ["acc-work", "acc-other"] : ["acc-work"]).map(id => [id, model, "daybreak_blue"]));
+    expect(response.status).toBe(granted ? 200 : 429);
+  } finally { resetCodexModelEntitlementCacheForTests(); }
 });
 
 test("compact with stored main in pool mode does not send the caller routing override", async () => {

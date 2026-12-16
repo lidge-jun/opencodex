@@ -203,6 +203,7 @@ export interface LogEntry extends LogFailureAttribution {
   servedModel?: string;
   wireModel?: string;
   daybreakProgramOutcome?: "unconfirmed" | "confirmed_blue" | "reported_standard" | "conflicting";
+  daybreakProgramReason?: "not_requested" | "standard_requested" | "no_eligible_account" | "not_dispatched" | "not_forwarded";
   modelSupportsServiceTier?: boolean;
   status: number;
   durationMs: number;
@@ -1121,6 +1122,7 @@ function LogDetailDialog({
   const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
   const reasoningWire = reasoningWireLabel(detail);
   const detailFailure = failureAttributionLabels(detail, t);
+  const daybreak = detail.daybreakProgramOutcome ?? detail.daybreakProgramReason;
   const summary = failureSummary(detail, detailInfo, t);
   // A row seeded by an older build or served by an older proxy can still carry token-price
   // reasons beside a credit basis. Filter them at the one place that renders them, so the list
@@ -1166,9 +1168,9 @@ function LogDetailDialog({
             <span className="muted">{t("logs.col.time")}</span><span className="mono">{formatLogDateTime(detail.timestamp, localeTag, serverTimeZone)}</span>
             <span className="muted">{t("logs.detail.outcome.label")}</span>
             <span>{t(outcomeKey(detail))}</span>
-            {detail.daybreakProgramOutcome && <>
+            {daybreak && <>
               <span className="muted">{t("logs.detail.daybreak.label")}</span>
-              <span>{t(`logs.detail.daybreak.${detail.daybreakProgramOutcome}`)}</span>
+              <span>{t(`logs.detail.daybreak.${daybreak}`)}</span>
             </>}
             {detailFailure.cause && (
               <>

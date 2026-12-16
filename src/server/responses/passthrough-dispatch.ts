@@ -834,7 +834,7 @@ export async function preparePassthroughExchange(
      */
     const sendAccounting = (permit?: Parameters<typeof transientSendReporter>[0]) => physicalSendAccounting(
       transientSendReporter(permit), (route.providerName === "github-copilot" && route.provider.authMode !== "forward")
-        || (isCodexDaybreakAlias(route.modelId) && isCanonicalOpenAiForwardProvider(route.provider))
+        || ((request.outboundDaybreakBlue || isCodexDaybreakAlias(route.modelId)) && isCanonicalOpenAiForwardProvider(route.provider))
         ? { permit, destination: () => errorDestinationLabel(request.url) } : undefined);
     const sendAmbiguousReplacement = (
       signal: AbortSignal = upstream.signal,
