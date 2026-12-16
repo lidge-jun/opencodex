@@ -25,7 +25,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 
 | Chapter | Declared capabilities |
 |---|---|
-| [lifecycle](01_surface_lifecycle.md) | 14 |
+| [lifecycle](01_surface_lifecycle.md) | 18 |
 | [providers-models](01_surface_providers-models.md) | 59 |
 | [accounts](01_surface_accounts.md) | 45 |
 | [agents-routing](01_surface_agents-routing.md) | 73 |
@@ -975,6 +975,22 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_agents-routing.md#ocx-agent-compaction-routing-clear)
 
+### `ocx chatgpt skydive`
+
+[State-changing task](01_surface_lifecycle.md#ocx-chatgpt-skydive)
+
+### `ocx chatgpt skydive list`
+
+[Read-oriented task](01_surface_lifecycle.md#ocx-chatgpt-skydive-list)
+
+### `ocx chatgpt skydive set`
+
+[State-changing task](01_surface_lifecycle.md#ocx-chatgpt-skydive-set)
+
+### `ocx chatgpt skydive ask`
+
+[State-changing task](01_surface_lifecycle.md#ocx-chatgpt-skydive-ask)
+
 ### `ocx grok status`
 
 [Read-oriented task](01_surface_integrations.md#ocx-grok-status)
@@ -1717,6 +1733,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 417
-- of those, state-changing: 259
+- declared capabilities: 421
+- of those, state-changing: 262
 - head-resolved invocations: 2

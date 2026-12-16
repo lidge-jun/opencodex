@@ -2,6 +2,46 @@ import type { Capability } from "./capability-types";
 
 export const INTEGRATION_CAPABILITIES: readonly Capability[] = [
   {
+    command: ["chatgpt", "skydive"],
+    usage: "ocx chatgpt skydive (--model <id> | --follow-model) --cert <pem> --key <pem> --token-file <path> [--port <port>] [--worker-dir <absolute-path>] [--control]",
+    summary: "Serve an experimental loopback Skydive engine for a compatible client on macOS or Linux.",
+    flags: [
+      { name: "--model", value: "string", summary: "Pin a vision model instead of following the saved selection." },
+      { name: "--follow-model", value: "boolean", summary: "Read the saved Skydive model for each new request." },
+      { name: "--cert", value: "string", required: true, summary: "Local HTTPS certificate file." },
+      { name: "--key", value: "string", required: true, summary: "Local HTTPS private key file." },
+      { name: "--token-file", value: "string", required: true, summary: "Dedicated random engine bearer file." },
+      { name: "--port", value: "number", summary: "Listener port, default 10101." },
+      { name: "--worker-dir", value: "string", summary: "Absolute path to a trusted native/skydive checkout with its .venv." },
+      { name: "--control", value: "boolean", summary: "Allow one pointer move or click per request." },
+    ],
+    routes: [], mutates: true, json: "none",
+    details: ["Requires a running local proxy. No automatic Skydive registration. The selected provider receives an image for each text request."],
+  },
+  {
+    command: ["chatgpt", "skydive", "list"], usage: "ocx chatgpt skydive list",
+    summary: "List public OpenCodex IDs advertising image input and the saved selection.",
+    routes: [], flags: [], mutates: false, json: "none",
+  },
+  {
+    command: ["chatgpt", "skydive", "set"], usage: "ocx chatgpt skydive set <id>",
+    summary: "Save a listed vision model for Skydive in this OpenCodex home.",
+    routes: [], flags: [], mutates: true, json: "none",
+  },
+  {
+    command: ["chatgpt", "skydive", "ask"],
+    usage: "ocx chatgpt skydive ask (--image <file> | --screen) [--model <id>] [--worker-dir <absolute-path>] <prompt>",
+    summary: "Send one image and prompt through OpenCodex without a WebRTC client.",
+    routes: [], mutates: true, json: "none",
+    flags: [
+      { name: "--image", value: "string", summary: "Send one saved image." },
+      { name: "--screen", value: "boolean", summary: "Send one primary screen capture on macOS." },
+      { name: "--model", value: "string", summary: "Override the saved choice for this request only." },
+      { name: "--worker-dir", value: "string", summary: "Absolute path to a trusted native/skydive worker." },
+    ],
+    details: ["The selected provider receives the image and prompt and may charge for them."],
+  },
+  {
     command: ["grok", "status"],
     usage: "ocx grok status [--json]",
     summary: "Read Grok model fence state and catalog.",
