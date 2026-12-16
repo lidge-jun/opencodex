@@ -9,8 +9,15 @@ export interface RuntimeRecoveryDeps extends ResolveCodexRuntimeDeps {
 }
 export type RuntimeRecoveryResult =
   | { kind: "repinned"; from: ResolvedCodexRuntime; to: ResolvedCodexRuntime }
+  /** The selection current at the stamp already accepts the catalog (it changed since the verdict). */
+  | { kind: "already-compatible"; runtime: ResolvedCodexRuntime }
   | { kind: "environment-override" }
   | { kind: "none"; reason: string };
+
+/** Whether the catalog may be written: a repin happened, or the current selection already accepts it. */
+export function runtimeRecoveryResolved(result: RuntimeRecoveryResult): boolean {
+  return result.kind === "repinned" || result.kind === "already-compatible";
+}
 
 export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<string>) => boolean,
   deps: RuntimeRecoveryDeps = {}): RuntimeRecoveryResult {
@@ -27,7 +34,7 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   const from = valid.find(candidate => candidate.source === "configured") ?? result.replacedConfigured?.from ?? result.runtime;
   const judgedLadder = ladder(judged);
   if (!judgedLadder) return { kind: "none", reason: "selection_unverified" };
-  if (accepts(judgedLadder)) return { kind: "none", reason: "selection_compatible" };
+  if (accepts(judgedLadder)) return { kind: "already-compatible", runtime: judged };
   const candidates = valid.filter(candidate => candidate.command !== judged.command && candidate.version !== null
     && (judged.version === null || compareCodexVersions(candidate.version, judged.version) > 0))
     .sort((a, b) => compareCodexVersions(b.version, a.version));

@@ -25,7 +25,7 @@ import { afterEach } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { recoverCodexRuntimeForCatalog } from "../../src/codex/runtime-recovery";
+import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../../src/codex/runtime-recovery";
 import { loadPersistedCodexRuntime, persistCodexRuntime, resolveCodexRuntime } from "../../src/codex/runtime";
 
 const cleanup: string[] = [];
@@ -82,7 +82,8 @@ test("a selection that is compatible when re-checked after the stamp is not repl
   const f = fixture(); const before = readFileSync(join(f.configDir, "codex-runtime.json"), "utf8");
   // The caller's verdict came from an earlier selection; the stamped one already accepts the catalog.
   const result = recoverCodexRuntimeForCatalog(() => true, f.deps);
-  expect(result).toEqual({ kind: "none", reason: "selection_compatible" });
+  expect(result.kind).toBe("already-compatible");
+  expect(runtimeRecoveryResolved(result)).toBe(true);
   expect(readFileSync(join(f.configDir, "codex-runtime.json"), "utf8")).toBe(before);
 });
 

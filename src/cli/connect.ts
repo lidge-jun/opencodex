@@ -1,4 +1,4 @@
-import { recoverCodexRuntimeForCatalog } from "../codex/runtime-recovery";
+import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { DEFAULT_CATALOG_PATH } from "../codex/paths";
 import { codexSupportedReasoningEfforts } from "../codex/catalog/effort";
@@ -208,7 +208,8 @@ export function catalogObserver(deps: ClientCatalogProbeDeps | undefined, state?
   return {
     supportedEfforts: deps?.supportedEfforts ?? (() => observeLocalCodexEffortLadder(state?.repinned ? undefined : selected)),
     ...(deps?.supportedEfforts ? {} : { recoverRuntime: (accepts: (supported: ReadonlySet<string>) => boolean) => {
-      const repinned = recoverCodexRuntimeForCatalog(accepts).kind === "repinned";
+      // Either outcome changes which runtime the readiness check below must observe.
+      const repinned = runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts));
       if (repinned && state) state.repinned = true;
       return repinned;
     } }),
