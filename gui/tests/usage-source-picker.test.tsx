@@ -151,6 +151,16 @@ test("keeps existing app counts when an older proxy omits the GOAT and T3 Code f
   await click(radio("GOAT"));
   expect(radio("GOAT").getAttribute("aria-checked")).toBe("false");
   expect(calls.some(call => call.url.includes("client=goat"))).toBe(false);
+  // Arrow keys step over the disabled options instead of stopping on them.
+  const agy = radio("Antigravity CLI (agy)");
+  agy.focus();
+  await act(async () => agy.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+  expect(document.activeElement?.textContent).toContain("openviking-vlm");
+  expect(radio("openviking-vlm").getAttribute("aria-checked")).toBe("true");
+  const vlm = radio("openviking-vlm");
+  await act(async () => vlm.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })));
+  expect(document.activeElement?.textContent).toContain("Antigravity CLI (agy)");
+  expect(calls.some(call => call.url.includes("client=goat") || call.url.includes("client=t3code"))).toBe(false);
 });
 
 test("keeps existing app counts when an older proxy omits the Hermes facet", async () => {

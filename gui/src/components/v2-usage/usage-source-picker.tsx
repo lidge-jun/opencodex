@@ -47,7 +47,7 @@ function onSourceKeyDown(event: KeyboardEvent<HTMLDivElement>) {
   const active = event.target as HTMLButtonElement;
   if (active.getAttribute("role") !== "radio") return;
   const group = active.closest('[role="radiogroup"]');
-  const radios = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+  const radios = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)') ?? [])];
   const index = radios.indexOf(active);
   if (index < 0 || !radios.length) return;
   event.preventDefault();
