@@ -70,7 +70,7 @@ Home, bağlantıyı kesme komutunu çalıştırmak için Child'a ulaşamıyorsa 
 ocx disconnect
 ```
 
-Child tarafından başlatılan bağlantıyı kesmek için Child üzerinde `ocx disconnect` komutunu çalıştırın. Komut istemci tünelinin bağlantısını keser ve SSH üzerinden Home üzerindeki bağlantıyı iptal eder. Home üzerindeki iptal başarısız olursa şu mesajı yazdırır: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+Child tarafından başlatılan bağlantıyı kesmek için Child üzerinde `ocx disconnect` komutunu çalıştırın. Komut istemci tünelinin bağlantısını keser ve SSH üzerinden Home üzerindeki bağlantıyı iptal eder. Home üzerindeki iptal başarısız olursa şu mesajı yazdırır: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` İptal için Child üzerindeki `client-link.json` gerekir: bu dosya yoksa veya başka bir bağlantıyı gösteriyorsa iptal çalışmaz ve bununla ilgili bir şey yazdırılmaz; yeniden bağlanmadan önce Home üzerinde `ocx link revoke --link-id <linkId>` komutunu çalıştırın.
 
 ## Güvenlik
 
