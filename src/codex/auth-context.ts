@@ -1150,9 +1150,9 @@ async function resolveCodexAuthContextUnannotated(
   const callerUltraFastEligible = callerOwnedUltraFastEligibility(headers, config, options.modelId,
     ultraFastPool && requestScopedMainCredential && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID);
   const callerHasBlue = () => hasCredentialDaybreakGrant(headers, options.daybreakSelection?.model, options.daybreakSelection?.native);
-  const noBlueGrant = (): never => {
+  const noBlueGrant = (message = "No confirmed Daybreak Blue grant is available for this Codex model and account selection."): never => {
     options.daybreakSelection?.onNoGrant?.();
-    throw new CodexModelAvailabilityError("unsupported", "No confirmed Daybreak Blue grant is available for this Codex model and account selection.");
+    throw new CodexModelAvailabilityError("unsupported", message);
   };
   const resolveCallerOwnedMainContext = async (): Promise<CodexAuthContext> => {
     if (ultraFastPool && !await callerUltraFastEligible()) throw unavailableUltraFast();
@@ -1359,7 +1359,7 @@ async function resolveCodexAuthContextUnannotated(
     if (daybreakRanks && mainDiscoveryFailure === undefined
       && (requestScopedMainCredential || !nativeMainReadsForbidden || poolOnlyApplies)
       && (fixedAccountId !== undefined ? !daybreakRanks.has(fixedAccountId) : !daybreakRanks.size && !modelEligibleAccountIds?.size)) {
-      noBlueGrant();
+      noBlueGrant(options.daybreakSelection?.native ? undefined : modelGrantRefusalMessage(entitlementSnapshot, options.modelId, fixedAccountId));
     }
     if (ultraFastPool && !modelEligibleAccountIds?.size) throw unavailableUltraFast();
     eligibility.modelEligibleAccountIds = modelEligibleAccountIds;
