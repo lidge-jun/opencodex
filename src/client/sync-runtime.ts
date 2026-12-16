@@ -52,17 +52,19 @@ export function staleStoppingRuntimeVerdict(record: RuntimePortState, deps: Stal
   let alive = false;
   try { (deps.kill ?? process.kill.bind(process))(record.pid, 0); alive = true; }
   catch (error) { gone = (error as NodeJS.ErrnoException).code === "ESRCH"; }
-  if (alive && record.startTime) {
+  if (alive && typeof record.startTime === "string" && record.startTime.length > 0) {
     try {
       const start = (deps.readStart ?? readClientStopProcessStart)(record.pid);
       gone = start !== undefined && record.startTime !== start;
     } catch { return "preserve"; }
   }
   if (!gone) return "preserve";
-  if (record.clientStopOwner) {
+  if (record.clientStopOwner !== undefined) {
+    if (!record.clientStopOwner || typeof record.clientStopOwner !== "object") return "preserve";
     const platform = deps.platform ?? process.platform;
     if (!(platform === "darwin" || platform === "win32" || (platform === "linux" && own.pidNamespace === INIT_PID_NAMESPACE_SCOPE))) return "preserve";
-    if ((deps.observeOwner ?? observeClientStopOwner)(record.clientStopOwner) !== "confirmed-stale") return "preserve";
+    try { if ((deps.observeOwner ?? observeClientStopOwner)(record.clientStopOwner) !== "confirmed-stale") return "preserve"; }
+    catch { return "preserve"; }
   }
   try { return (deps.teardownEvidence ?? readLinkNativeTeardownEvidence)().length === 0 ? "stale" : "preserve"; }
   catch { return "preserve"; }

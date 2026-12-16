@@ -45,12 +45,11 @@ test("stale stopping admission rechecks new teardown evidence and record replace
 
 test("route intent treats a proven stale stopping runtime as absent", async () => {
   const { assertRouteIntentPort } = await import("../../src/client/sync-runtime");
-  const scope = { host: "same" };
-  const deps = { ownScope: scope, platform: "darwin" as const,
-    readRuntime: () => ({ pid: 12345, port: 10100, clientStopping: true, ownerScope: scope }),
-    kill: () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); },
-    readStart: () => undefined, teardownEvidence: () => [] };
-  expect(() => assertRouteIntentPort(10101, deps)).not.toThrow();
+  const { runtimeOwnerScope, writeRuntimePort, removeRuntimePort } = await import("../../src/config/process-state");
+  const pid = 2147483647;
+  writeRuntimePort({ pid, port: 10100, clientStopping: true, ownerScope: runtimeOwnerScope() });
+  try { expect(() => assertRouteIntentPort(10101)).not.toThrow(); }
+  finally { removeRuntimePort(pid); }
 });
 
 test("recheck observes a stop owner becoming unverified", async () => {
@@ -65,4 +64,22 @@ test("recheck observes a stop owner becoming unverified", async () => {
   const check = clientSyncRuntimeGuard(deps);
   status = "unverified";
   expect(() => check()).toThrow();
+});
+
+
+test("malformed stop owner is not proof of a stale owner", async () => {
+  const { staleStoppingRuntimeVerdict } = await import("../../src/client/sync-runtime");
+  const scope = { host: "same" };
+  const record = { pid: 12345, port: 10100, clientStopping: true, ownerScope: scope, clientStopOwner: null };
+  const deps = { ownScope: scope, platform: "darwin" as const,
+    kill: () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); }, teardownEvidence: () => [] };
+  expect(staleStoppingRuntimeVerdict(record as unknown as import("../../src/config/process-state").RuntimePortState, deps)).toBe("preserve");
+});
+
+test("malformed runtime creation identity is not evidence of PID reuse", async () => {
+  const { staleStoppingRuntimeVerdict } = await import("../../src/client/sync-runtime");
+  const scope = { host: "same" };
+  const record = { pid: 12345, port: 10100, clientStopping: true, ownerScope: scope, startTime: 123 };
+  const deps = { ownScope: scope, platform: "darwin" as const, kill: () => {}, readStart: () => "new", teardownEvidence: () => [] };
+  expect(staleStoppingRuntimeVerdict(record as unknown as import("../../src/config/process-state").RuntimePortState, deps)).toBe("preserve");
 });
