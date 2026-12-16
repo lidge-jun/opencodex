@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { rememberCodexCredits } from "../credits";
 import { fetchCodexUsage } from "../quota-query-backoff";
 import type { CodexUsageOwner } from "../quota-query-backoff";
+import { codexAccountFetch } from "../account-egress-runtime";
+import { withWorkspaceCreditBalance } from "../workspace-credit-balance";
 import { loadConfig } from "../../config";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -14,6 +16,7 @@ import { reconcileMainCodexAccountRuntimeState } from "../account-lifecycle";
 import { getMainChatgptAccountId, readCodexTokensResult } from "../auth-collision";
 import { clearAccountNeedsReauth, markAccountNeedsReauth } from "../account-runtime-state";
 import { decodeJwtPayload, extractAccountId } from "../../oauth/chatgpt";
+import { extractChatgptPlanType } from "../plan";
 import { getMainAccountPlan, getValidMainAccountToken, isMainAccountTokenVerifiablyLive, mainAccountTokenIsCurrent, mainAccountTokenQuotaWriter, MainAccountTokenRefreshError, MAIN_CODEX_ACCOUNT_ID, setMainAccountPlan, type MainAccountToken } from "../main-account";
 import { resolveCodexHomeDir } from "../home";
 import { captureConfigGeneration } from "../../lib/state-store-sweeper";
@@ -405,7 +408,34 @@ export async function fetchMainAccountInfoWhileOwned(
       }
       quotaPhase = "decode";
       const plan = nonEmptyPlan(data.plan_type) ?? nonEmptyPlan(cached?.plan) ?? nonEmptyPlan(getMainAccountPlan());
-      const usage = { ...data, ...(plan ? { plan_type: plan } : {}) };
+      // Keep the JWT fallback strictly for Team workspace balance lookup: copying a stale
+      // free/go bearer claim into parsed usage would suppress a reported weekly window.
+      const lookupPlan = plan ?? nonEmptyPlan(extractChatgptPlanType(tokens.id_token, tokens.access_token));
+      const whamUsage: WhamUsageResponse = { ...data, ...(plan ? { plan_type: plan } : {}) };
+      const lookupUsage: WhamUsageResponse = lookupPlan && lookupPlan !== whamUsage.plan_type
+        ? { ...whamUsage, plan_type: lookupPlan }
+        : whamUsage;
+      let usage = whamUsage;
+      // Team WHAM can report credits without an amount. The pool probe already fills that
+      // amount from the workspace; the main login has to use the same read before it parses.
+      // The lookup awaits, so a newer main read, config generation, or replacement login can
+      // land while it is in flight. Never publish a stripped or stale observation.
+      if (writerGeneration !== captureConfigGeneration()) {
+        return { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO,
+          credentialChecked: true, hasCredential: true };
+      }
+      if (credentialIsCurrent() && isQuotaDispatchCurrent(dispatchSequence)) {
+        const resolved = await withWorkspaceCreditBalance(lookupUsage, {
+          accessToken: tokens.access_token, chatgptAccountId: tokens.account_id,
+        }, codexAccountFetch(null), quotaSignal);
+        if (!isQuotaDispatchCurrent(dispatchSequence) || writerGeneration !== captureConfigGeneration()) {
+          return { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO,
+            credentialChecked: true, hasCredential: true };
+        }
+        usage = credentialIsCurrent() && resolved.credits !== whamUsage.credits
+          ? { ...whamUsage, credits: resolved.credits }
+          : whamUsage;
+      }
       const quota = parseUsageQuota(usage);
       const policyQuota = parseMainPolicyUsageQuota(usage);
       quotaPhase = "publish";
@@ -415,9 +445,13 @@ export async function fetchMainAccountInfoWhileOwned(
         quota,
         ts: Date.now(),
       };
-      if (!credentialIsCurrent()) {
-        // Preserve same-identity ordinary info, but never publish stale evidence or state.
-        if (mainQuotaWriter && isMainQuotaWriterLive(mainQuotaWriter)) {
+      if (!credentialIsCurrent() || writerGeneration !== captureConfigGeneration()) {
+        // Preserve same-identity ordinary info, but never publish stale evidence or state,
+        // and never return an earlier account's info after a cross-account disk swap.
+        const currentDiskAccountId = owned ? null : getMainChatgptAccountId();
+        const crossAccountSwap = currentDiskAccountId !== null && currentDiskAccountId !== requestAccountId;
+        if (!crossAccountSwap && writerGeneration === captureConfigGeneration()
+          && mainQuotaWriter && isMainQuotaWriterLive(mainQuotaWriter)) {
           return { info: result, infoUnpublished: true, credentialChecked: true, hasCredential: true };
         }
         return { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO,

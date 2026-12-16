@@ -4,6 +4,7 @@ import { classifyDesktopApply, DESKTOP_APPLY_TIMEOUT_MS, DESKTOP_HINTS, remoteDe
 import { requireRemotePlatform } from "./remote-platform";
 import { SshRunnerError, type SshRunResult } from "./ssh-runner";
 import { classifySyncResult, childSkipHint } from "./sync-fanout-classify";
+import { OPTIONAL_CLIENT_WARNINGS_HINT, OPTIONAL_CLIENT_WARNINGS_REASON } from "./route-sync-warnings";
 import { parseStrictSemver } from "../lib/strict-semver";
 import type { LinkRecord } from "./store";
 import { RESTART_SKIPPED, type ChildJob, type ChildJobItem, type ChildOpsEnv, type ChildRestart, type ItemOutcome,
@@ -145,7 +146,10 @@ async function syncWithRestart(record: LinkRecord, platform: Platform, requested
 }
 
 export function syncOutcome(sync: SyncResult): ItemOutcome {
-  if (sync.state === "synced") return { state: "succeeded", reason: null, sync };
+  // A sync that applied the catalog and Codex settings succeeded; optional-client route warnings make it partial.
+  if (sync.state === "synced") return sync.reason === OPTIONAL_CLIENT_WARNINGS_REASON
+    ? { state: "succeeded", reason: OPTIONAL_CLIENT_WARNINGS_REASON, hint: OPTIONAL_CLIENT_WARNINGS_HINT, sync }
+    : { state: "succeeded", reason: null, sync };
   if (sync.state === "timed-out") return { state: "uncertain", reason: "deadline-exceeded", sync };
   if (sync.state === "skipped") {
     const reason = sync.reason ?? "child-sync-skipped";
@@ -305,6 +309,7 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
     : { state: "refused", reason: plan.updateReason ?? "plan-unavailable", ...versions };
   if (plan.updateRoute === "owner-action" || plan.updateRoute === "replant") return { state: "owner-action", reason: plan.updateReason,
     ...(plan.updateReason === "launcher-node-missing" ? { hint: LAUNCHER_HINT } : plan.updateReason === "deb-managed" ? { hint: debChildUpdateHint(target) }
+      : plan.updateReason === "standalone-binary" ? { hint: "Update OpenCodex with the Desktop updater, or replace the binary using the GitHub Release archive for this platform." }
       : plan.updateReason && Object.hasOwn(DESKTOP_HINTS, plan.updateReason) ? { hint: DESKTOP_HINTS[plan.updateReason] } : {}),
     ...versions };
   if (plan.updateInFlight) return { state: "busy", reason: "update-in-flight", ...versions };
@@ -386,7 +391,9 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
   // The update stands in every branch below; only what follows it is reported.
   if (restartUnknown) return { state: "succeeded", reason: RESTART_RESULT_UNKNOWN, ...extra };
   return sync.state === "synced"
-    ? { state: "succeeded", reason: restart?.outcome === "skipped" ? RESTART_SKIPPED : null, ...extra }
+    ? { state: "succeeded", reason: restart?.outcome === "skipped" ? RESTART_SKIPPED
+      : sync.reason === OPTIONAL_CLIENT_WARNINGS_REASON ? OPTIONAL_CLIENT_WARNINGS_REASON : null,
+    ...(sync.reason === OPTIONAL_CLIENT_WARNINGS_REASON ? { hint: OPTIONAL_CLIENT_WARNINGS_HINT } : {}), ...extra }
     // Revision 4 (4529522006): the update stands, but routing may be gone; the CLI exits 6 for this reason (Section 3).
     : { state: "succeeded", reason: "post-update-sync-failed",
       hint: postUpdateSyncHint(record.id), ...extra };

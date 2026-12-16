@@ -36,6 +36,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("command-code", "commandcode-color.svg"),
     ("commandcode", "commandcode-color.svg"),
     ("cursor", "cursor-color.svg"),
+    ("cursor-acp", "cursor-color.svg"),
     ("deepseek", "deepseek-color.svg"),
     ("dsh-account", "deepseek-color.svg"),
     ("workbuddy-ai", "workbuddy-color.svg"),

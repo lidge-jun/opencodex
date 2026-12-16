@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { parseRequest } from "../../src/responses/parser";
 import { compileGoogleWireBody } from "../../src/adapters/google-wire-compiler";
 import { buildAdvisorTool } from "../../src/advisor/synthetic-tool";
+import { removeAdvisorWorkerSystemNotice } from "../../src/server/responses/advisor-slot";
 import {
   ADVISOR_SYSTEM_INSTRUCTION,
   ADVISOR_TRANSPORT_INSTRUCTION,
@@ -18,6 +19,7 @@ import {
   hasExternalAdvisorMcpTool,
   injectAdvisorWorkerNotice,
   neutralizeAdvisorMarkers,
+  removeAdvisorWorkerNotice,
   stripHarnessSystemReminders,
 } from "../../src/advisor/context";
 
@@ -220,7 +222,7 @@ describe("advice formatting", () => {
 });
 
 describe("worker notice and external MCP detection", () => {
-  test("injectAdvisorWorkerNotice inserts developer notice before the latest user turn once", () => {
+  test("injectAdvisorWorkerNotice adds a single stable runtime system block", () => {
     const parsed = parseRequest({
       model: "deepseek-chat",
       stream: false,
@@ -230,14 +232,79 @@ describe("worker notice and external MCP detection", () => {
         { role: "user", content: [{ type: "input_text", text: "Latest task" }] },
       ],
     });
+    const before = structuredClone(parsed.context.messages);
     expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
-    const devIdx = parsed.context.messages.findIndex(
-      m => m.role === "developer" && typeof m.content === "string" && m.content.includes(ADVISOR_WORKER_NOTICE_MARKER),
-    );
-    const lastUserIdx = parsed.context.messages.findLastIndex(m => m.role === "user");
-    expect(devIdx).toBe(lastUserIdx - 1);
+    expect(parsed.context.messages).toEqual(before);
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice()]);
+    expect(parsed.context.proxySystemPrompt).toEqual([{ blockIndex: 0, suffix: buildAdvisorWorkerNotice(), advisorToolName: "advisor" }]);
     expect(hasAdvisorWorkerNotice(parsed)).toBe(true);
     expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
+    expect(injectAdvisorWorkerNotice(parsed, "consult_advisor")).toBe(true);
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice("consult_advisor")]);
+    // Removing runtime policy preserves other owned system blocks and their indexes.
+    parsed.context.systemPrompt!.push("Other runtime note");
+    parsed.context.proxySystemPrompt!.push({ blockIndex: 1, suffix: "Other runtime note" });
+    removeAdvisorWorkerNotice(parsed);
+    expect(parsed.context.systemPrompt).toEqual(["Other runtime note"]);
+    expect(parsed.context.proxySystemPrompt).toEqual([{ blockIndex: 0, suffix: "Other runtime note" }]);
+    expect(parsed.context.messages).toEqual(before);
+  });
+
+  test("keeps the runtime system block when replaying redacted thinking", () => {
+    const parsed = parseRequest({ model: "deepseek-chat", input: [{ role: "user", content: "hi" }] });
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    parsed.context.messages.push({
+      role: "assistant",
+      content: [{ type: "thinking", thinking: "", redacted: ["opaque-replay"] }],
+      timestamp: Date.now(),
+    });
+
+    removeAdvisorWorkerNotice(parsed);
+
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice()]);
+    expect(parsed.context.proxySystemPrompt?.[0]?.advisorToolName).toBe("advisor");
+  });
+
+  test("removing a historical legacy notice shifts message-index boundaries without altering _replayPrefixLen", () => {
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "developer", content: buildAdvisorWorkerNotice() },
+        { role: "user", content: "Prior turn" },
+        { role: "user", content: "Current turn" },
+      ],
+    });
+    parsed._currentInputMessageStart = 2;
+    parsed._continuationConversationMessageIndex = 2;
+    parsed._replayPrefixLen = 2;
+
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    expect(parsed.context.messages.map(message => message.content)).toEqual(["Prior turn", "Current turn"]);
+    expect(parsed._currentInputMessageStart).toBe(1);
+    expect(parsed._continuationConversationMessageIndex).toBe(1);
+    expect(parsed._replayPrefixLen).toBe(2);
+    expect(parsed.context.messages[parsed._currentInputMessageStart]!.content).toBe("Current turn");
+  });
+
+  test("removeAdvisorWorkerSystemNotice checks caller-supplied current loop messages over stale parsed replay", () => {
+    const parsed = parseRequest({ model: "deepseek-chat", input: [{ role: "user", content: "hi" }] });
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    // Simulate stale signed thinking in parsed.context.messages after image-context recovery
+    // replaced the active loop's local messages array with a replay-free summary.
+    parsed.context.messages.push({
+      role: "assistant",
+      content: [{ type: "thinking", thinking: "signed", signature: "fixtureSignature1234" }],
+      timestamp: Date.now(),
+    });
+    const recoveredMessages = [{ role: "user" as const, content: "Recovered summary", timestamp: Date.now() }];
+
+    removeAdvisorWorkerSystemNotice(parsed);
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice()]);
+
+    removeAdvisorWorkerSystemNotice(parsed, recoveredMessages);
+
+    expect(parsed.context.systemPrompt).toEqual([]);
+    expect(parsed.context.proxySystemPrompt).toEqual([]);
   });
 
   test("hasAdvisorWorkerNotice detects marker inside content part arrays", () => {
@@ -263,8 +330,7 @@ describe("worker notice and external MCP detection", () => {
     expect(hasExternalAdvisorMcpTool(parsed)).toBe(true);
     expect(findExternalAdvisorMcpToolName(parsed)).toBe("mcp__opencodex-advisor__consult_advisor");
     expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
-    const notice = parsed.context.messages.find(m => m.role === "developer");
-    expect(String(notice?.content)).toContain("mcp__opencodex-advisor__consult_advisor");
+    expect(parsed.context.systemPrompt?.join("\n")).toContain("mcp__opencodex-advisor__consult_advisor");
   });
 });
 
@@ -305,7 +371,7 @@ describe("full contextMode and system-reminder stripping", () => {
     expect(fullPrompt).not.toContain("[truncated");
   });
 
-  test("re-anchors advisor notice without duplication after a long tool loop", () => {
+  test("replaces legacy runtime message with stable system guidance without altering tool pairs", () => {
     const input: Array<Record<string, unknown>> = [
       { role: "user", content: "Investigate intermittent failure" },
     ];
@@ -324,16 +390,16 @@ describe("full contextMode and system-reminder stripping", () => {
     expect(hasAdvisorWorkerNotice(parsed)).toBe(false);
     expect(injectAdvisorWorkerNotice(parsed, "mcp__opencodex-advisor__consult_advisor")).toBe(true);
 
-    const notices = parsed.context.messages.filter(
-      message => message.role === "developer"
-        && typeof message.content === "string"
-        && message.content.includes(ADVISOR_WORKER_NOTICE_MARKER),
-    );
-    expect(notices).toHaveLength(1);
-    expect(notices[0]!.content).toContain("mcp__opencodex-advisor__consult_advisor");
-    expect(notices[0]!.content).toContain("URGENT:");
-    // Placed after the final tool_result so tool_call -> tool_result pairs are never split.
-    expect(parsed.context.messages.at(-1)?.role).toBe("developer");
+    expect(parsed.context.messages.some(message => message.role === "developer")).toBe(false);
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice("mcp__opencodex-advisor__consult_advisor")]);
+    expect(parsed.context.systemPrompt![0]).toContain("After two recent tool errors");
+    expect(parsed.context.messages.map(message => message.role)).toEqual(["user", "assistant", "toolResult", "assistant", "toolResult", "assistant", "toolResult", "assistant", "toolResult"]);
+    // Runtime error state does not change the policy on the next freshly parsed request.
+    for (const message of parsed.context.messages) if (message.role === "toolResult") message.isError = true;
+    const newTurn = parseRequest({ model: "deepseek-chat", stream: false, input });
+    for (const message of newTurn.context.messages) if (message.role === "toolResult") message.isError = true;
+    expect(injectAdvisorWorkerNotice(newTurn, "mcp__opencodex-advisor__consult_advisor")).toBe(true);
+    expect(newTurn.context.systemPrompt).toEqual(parsed.context.systemPrompt);
     expect(hasAdvisorWorkerNotice(parsed)).toBe(true);
     expect(injectAdvisorWorkerNotice(parsed, "mcp__opencodex-advisor__consult_advisor")).toBe(false);
   });
@@ -349,8 +415,8 @@ describe("full contextMode and system-reminder stripping", () => {
     });
     expect(hasAdvisorWorkerNotice(parsed)).toBe(false);
     expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
-    const tailDev = parsed.context.messages.filter(m => m.role === "developer");
-    expect(tailDev).toHaveLength(1);
+    expect(parsed.context.messages.filter(m => m.role === "developer")).toHaveLength(0);
+    expect(parsed.context.systemPrompt).toEqual([buildAdvisorWorkerNotice()]);
   });
 
   test("preserves application-owned developer messages headed ## Advisor across long tool loops", () => {
@@ -370,14 +436,15 @@ describe("full contextMode and system-reminder stripping", () => {
       content: appNotice,
       timestamp: Date.now(),
     });
-    expect(hasAdvisorWorkerNotice(parsed)).toBe(false);
-    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    expect(hasAdvisorWorkerNotice(parsed)).toBe(true);
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
 
     const devTexts = parsed.context.messages
       .filter(m => m.role === "developer")
       .map(m => String(m.content));
     expect(devTexts).toContain(appNotice);
-    expect(devTexts.length).toBe(2);
+    expect(devTexts.length).toBe(1);
+    expect(parsed.context.systemPrompt ?? []).toHaveLength(0);
   });
 
   test("findExternalAdvisorMcpToolName and hasExternalAdvisorMcpTool respect tool_choice", () => {
@@ -412,5 +479,344 @@ describe("full contextMode and system-reminder stripping", () => {
       mode: "auto",
       tools: [{ type: "function", name: "mcp__opencodex-advisor__consult_advisor" }],
     }))).toBe(true);
+  });
+
+  test("code-mode exec tells the worker to call advisor itself", () => {
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      stream: false,
+      input: [{ role: "user", content: "Fix the loop" }],
+      tools: [{ type: "custom", name: "exec", description: "Run JavaScript code to orchestrate tool calls" }],
+    });
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    const notice = parsed.context.systemPrompt?.find(part => part.includes("## Advisor"));
+    expect(parsed.context.messages.some(message => message.role === "developer")).toBe(false);
+    expect(notice).toContain("Call `advisor` as its own tool.");
+    expect(notice).toContain("Inside `exec`, `tools.advisor` is not defined");
+    expect(notice).not.toContain("URGENT:");
+  });
+
+  test("two exec lookups of tools.advisor stop another urgent notice until the next user turn", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript code to orchestrate tool calls" }];
+    const misroute = (id: string) => ([
+      { type: "custom_tool_call", call_id: id, name: "exec", input: "await tools.advisor?.({ question: 'help' })" },
+      { type: "custom_tool_call_output", call_id: id, output: "undefined" },
+    ]);
+    const once = parseRequest({
+      model: "deepseek-chat",
+      stream: false,
+      input: [{ role: "user", content: "Keep going" }, ...misroute("e1")],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(once)).toBe(true);
+
+    const twice = parseRequest({
+      model: "deepseek-chat",
+      stream: false,
+      input: [{ role: "user", content: "Keep going" }, ...misroute("e1"), ...misroute("e2")],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(twice)).toBe(false);
+    expect(twice.context.messages.some(message => message.role === "developer")).toBe(false);
+    twice.context.messages.push({ role: "user", content: "New task", timestamp: Date.now() });
+    expect(injectAdvisorWorkerNotice(twice)).toBe(true);
+  });
+
+  test("regular and namespaced exec calls do not stop Code Mode guidance", () => {
+    const codeMode = { type: "custom", name: "exec", description: "Run JavaScript" };
+    const execFunction = { type: "function", name: "exec", parameters: { type: "object" } };
+    for (const tools of [[execFunction], [codeMode]]) {
+      const parsed = parseRequest({
+        model: "deepseek-chat",
+        tools,
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "function_call", name: "exec", call_id: "s1", arguments: '{"input":"cat tools.advisor"}' },
+          { type: "function_call_output", call_id: "s1", output: "done" },
+          { type: "function_call", name: "exec", call_id: "s2", arguments: '{"input":"cat tools.advisor"}' },
+          { type: "function_call_output", call_id: "s2", output: "done" },
+        ],
+      });
+      expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    }
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      tools: [codeMode],
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", name: "exec", call_id: "s1", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "s1", output: "done" },
+        { type: "custom_tool_call", name: "exec", call_id: "s2", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "s2", output: "done" },
+      ],
+    });
+    for (const message of parsed.context.messages) {
+      if (message.role === "assistant") for (const part of message.content) {
+        if (part.type === "toolCall") part.namespace = "other";
+      }
+    }
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+  });
+
+  test("member paths do not masquerade as the Code Mode tools binding", () => {
+    const codeMode = { type: "custom", name: "exec", description: "Run JavaScript" };
+    const checks: Array<[string, boolean]> = [
+      ["const obj = { tools: { advisor() { return 1; } } }; obj.tools.advisor();", true],
+      ["const adapter = getAdapter(); adapter.tools.advisor()", true],
+      ["adapter?.tools.advisor()", true],
+      ["adapter. /* configured tools */ tools.advisor()", true],
+      ["obj.tools['advisor']()", true],
+      ["obj?.tools?.['advisor']?.()", true],
+      ["this.#tools.advisor()", true],
+      ["[...tools.advisor()]", false],
+      ["obj?.[tools.advisor()]", false],
+      ['const answer = `outer ${`inner ${`result ${tools.advisor()}`}`}`', false],
+    ];
+    for (const [source, shouldNotify] of checks) {
+      const parsed = parseRequest({
+        model: "deepseek-chat",
+        tools: [codeMode],
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "custom_tool_call", name: "exec", call_id: "e1", input: source },
+          { type: "custom_tool_call_output", call_id: "e1", output: "done" },
+          { type: "custom_tool_call", name: "exec", call_id: "e2", input: source },
+          { type: "custom_tool_call_output", call_id: "e2", output: "done" },
+        ],
+      });
+      expect(injectAdvisorWorkerNotice(parsed)).toBe(shouldNotify);
+    }
+  });
+
+  test("deeply nested templates and adversarial regex slashes stay bounded and fail open", () => {
+    const codeMode = { type: "custom", name: "exec", description: "Run JavaScript" };
+    const twice = (source: string) => parseRequest({
+      model: "deepseek-chat",
+      tools: [codeMode],
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", name: "exec", call_id: "e1", input: source },
+        { type: "custom_tool_call_output", call_id: "e1", output: "done" },
+        { type: "custom_tool_call", name: "exec", call_id: "e2", input: source },
+        { type: "custom_tool_call_output", call_id: "e2", output: "done" },
+      ],
+    });
+    // Positive control below MAX_ADVISOR_TEMPLATE_DEPTH proves the nested interpolation shape actually detects.
+    const shallowWithAdvisor = "`" + "${`".repeat(3) + "${tools.advisor()}" + "`}".repeat(3) + "`";
+    expect(injectAdvisorWorkerNotice(twice(shallowWithAdvisor))).toBe(false);
+
+    // Over-cap template nesting and regex-budget exhaustion fail open without throwing or false suppression.
+    const deepNeutral = "`" + "${`".repeat(5000) + "${0}" + "`}".repeat(5000) + "`";
+    const deepWithAdvisor = "`" + "${`".repeat(64) + "${tools.advisor()}" + "`}".repeat(64) + "`";
+    const regexFloodWithAdvisor = "/[".repeat(8000) + "; tools.advisor()";
+    for (const source of [deepNeutral, deepWithAdvisor, regexFloodWithAdvisor]) {
+      expect(injectAdvisorWorkerNotice(twice(source))).toBe(true);
+    }
+  });
+
+  test("misroutes with bracket, comment, and external MCP advisor access stop tail notices", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    const twice = (source: string, extraTools: Array<Record<string, unknown>> = []) => parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: source },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: source },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools: [...tools, ...extraTools],
+    });
+    for (const source of [
+      'await tools["advisor"]?.({})',
+      "await tools['advisor']?.({})",
+      "await tools?.['advisor']?.({})",
+      "await tools[`advisor`]?.({})",
+      "await tools /* c */ . /* c */ advisor?.({})",
+      "// tools.advisor()\rtools.advisor?.({})",
+    ]) {
+      expect(injectAdvisorWorkerNotice(twice(source))).toBe(false);
+    }
+    expect(injectAdvisorWorkerNotice(twice('await tools["advisor" + "Helper"]?.({})'))).toBe(true);
+
+    const mcpTool = { type: "function", name: "mcp__opencodex-advisor__consult_advisor" };
+    expect(injectAdvisorWorkerNotice(
+      twice('await tools["mcp__opencodex-advisor__consult_advisor"]?.({})', [mcpTool]),
+    )).toBe(false);
+  });
+
+  test("preflight advisory messages do not reset Code Mode misroute suppression, and old notices do not re-anchor", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      tools,
+      input: [
+        { role: "user", content: "Fix the loop" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+        { type: "function_call", call_id: "f1", name: "shell", arguments: "{}" },
+        { type: "function_call_output", call_id: "f1", output: "ok" },
+        { type: "function_call", call_id: "f2", name: "shell", arguments: "{}" },
+        { type: "function_call_output", call_id: "f2", output: "ok" },
+      ],
+    });
+    // Place an older runtime code-mode notice ahead of the tail window.
+    parsed.context.messages.unshift({
+      role: "developer",
+      content: buildAdvisorWorkerNotice("advisor", false, true),
+      timestamp: Date.now(),
+    });
+    // Preflight appends a developer transport instruction + user advisory payload before injectWorkerNotice runs.
+    parsed.context.messages.push(
+      ...advisorPreflightMessages(formatAdvisorAdvice({ advisorModel: "expert", reason: "preflight", advice: "Use direct advisor." })),
+    );
+    expect(hasAdvisorWorkerNotice(parsed)).toBe(false);
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
+
+    // removeAdvisorWorkerNotice still recognizes and strips runtime notices generated with codeModeExec = true.
+    expect(parsed.context.messages.filter(m => m.role === "developer")).toHaveLength(2);
+    removeAdvisorWorkerNotice(parsed);
+    expect(parsed.context.messages.filter(m => m.role === "developer")).toHaveLength(1);
+
+    // A genuine new user turn resets suppression.
+    parsed.context.messages.push({ role: "user", content: "Next user request", timestamp: Date.now() });
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+  });
+
+  test("mentions in strings, comments, and longer names still get a notice", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    const sources = [
+      'console.log("tools.advisor")',
+      "await tools.advisorHelper()",
+      "// tools.advisor?.()\n/* tools[\"advisor\"] */",
+    ];
+    for (const source of sources) {
+      const parsed = parseRequest({
+        model: "deepseek-chat",
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "custom_tool_call", call_id: "e1", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+          { type: "custom_tool_call", call_id: "e2", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+        ],
+        tools,
+      });
+      expect(injectAdvisorWorkerNotice(parsed)).toBe(true);
+    }
+  });
+
+  test("two exec calls in one assistant message stop the notice", () => {
+    const parsed = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "await tools.advisor?.({})" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools: [{ type: "custom", name: "exec", description: "Run JavaScript" }],
+    });
+    const assistants = parsed.context.messages.filter(message => message.role === "assistant");
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0]!.content.filter(part => part.type === "toolCall")).toHaveLength(2);
+    expect(injectAdvisorWorkerNotice(parsed)).toBe(false);
+  });
+
+  test("interpolated advisor calls count and literal template text does not", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    const literal = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "`tools.advisor`" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "`tools.advisor`" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(literal)).toBe(true);
+
+    const interpolated = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "await `${tools.advisor?.({})}`" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "await `${tools.advisor?.({})}`" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(interpolated)).toBe(false);
+
+    const escaped = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "`\\${tools.advisor?.({})}`" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "`\\${tools.advisor?.({})}`" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(escaped)).toBe(true);
+
+    const escapedSlashBeforeInterp = parseRequest({
+      model: "deepseek-chat",
+      input: [
+        { role: "user", content: "Keep going" },
+        { type: "custom_tool_call", call_id: "e1", name: "exec", input: "`\\\\${tools.advisor?.({})}`" },
+        { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+        { type: "custom_tool_call", call_id: "e2", name: "exec", input: "`\\\\${tools.advisor?.({})}`" },
+        { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+      ],
+      tools,
+    });
+    expect(injectAdvisorWorkerNotice(escapedSlashBeforeInterp)).toBe(false);
+  });
+
+  test("an advisor call after a quote-bearing regex counts, and a regex alone does not", () => {
+    const tools = [{ type: "custom", name: "exec", description: "Run JavaScript" }];
+    function twice(source: string) {
+      return parseRequest({
+        model: "deepseek-chat",
+        input: [
+          { role: "user", content: "Keep going" },
+          { type: "custom_tool_call", call_id: "e1", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e1", output: "undefined" },
+          { type: "custom_tool_call", call_id: "e2", name: "exec", input: source },
+          { type: "custom_tool_call_output", call_id: "e2", output: "undefined" },
+        ],
+        tools,
+      });
+    }
+    expect(injectAdvisorWorkerNotice(twice("const re = /'/; await tools.advisor?.({})"))).toBe(false);
+    expect(injectAdvisorWorkerNotice(twice("const re = /tools.advisor/"))).toBe(true);
+    const withAdvisor = [
+      "const of = 4; const half = of / 2; await tools.advisor?.({})",
+      "const half = stats.return / 2 / tools.advisor?.({})",
+      "const half = stats?.return / 2 / tools.advisor?.({})",
+      "const half = x++ / 2; await tools.advisor?.({})",
+      "const half = x-- / 2; await tools.advisor?.({})",
+      "`${(/}/.test('}'), tools.advisor?.({}))}`",
+      "const re = /* note */ /'/; await tools.advisor?.({})",
+      "const x = a // return\n / tools.advisor?.({}) / 2",
+      "if (ok) { work(); } /'/.test(s); await tools.advisor?.({});",
+    ];
+    for (const source of withAdvisor) {
+      expect(injectAdvisorWorkerNotice(twice(source))).toBe(false);
+    }
+    expect(injectAdvisorWorkerNotice(twice("for (const x of /tools.advisor/) {}"))).toBe(true);
+    expect(injectAdvisorWorkerNotice(twice("function f() { return /tools.advisor/; }"))).toBe(true);
+    expect(injectAdvisorWorkerNotice(twice("`${/tools.advisor[}]/.source}`"))).toBe(true);
+    expect(injectAdvisorWorkerNotice(twice("const re = /* note */ /tools.advisor/;"))).toBe(true);
+    expect(injectAdvisorWorkerNotice(twice("const re = // regex\n /tools.advisor/;"))).toBe(true);
+    expect(injectAdvisorWorkerNotice(twice("if (ok) { work(); } /tools.advisor/.test(s);"))).toBe(true);
   });
 });

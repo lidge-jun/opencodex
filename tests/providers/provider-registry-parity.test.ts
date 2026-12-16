@@ -210,6 +210,7 @@ describe("provider registry parity", () => {
       "glm-5.3",
       "glm-5.2", "glm-5", "glm-5.1",
       "deepseek-v4-flash",
+      "deepseek-v4-pro",
       "mimo-v2-pro", "mimo-v2.5-pro",
       "mimo-v2.6-pro", "mimo-v2.6-flash",
       "minimax-m2.5", "minimax-m2.7",
@@ -224,7 +225,7 @@ describe("provider registry parity", () => {
     // an operator no longer has to disable structured output by hand. Registry-only means
     // it is asserted here against the raw entry, not the derived key-login map.
     const zenDeepseekJsonSchema: Record<string, string[]> = {
-      "opencode-go": ["deepseek-v4.1-flash", "deepseek-v4-flash"],
+      "opencode-go": ["deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-v4-pro"],
       "opencode-zen": ["deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-v4-flash-free"],
     };
     for (const [id, expected] of Object.entries(zenDeepseekJsonSchema)) {
@@ -1207,8 +1208,8 @@ describe("provider registry parity", () => {
     expect(providerConfigSeed(litellm!).keyOptional).toBe(true);
     // claude-cli joins them as the first CLI-backed member: its row is `key` because the turn
     // leaves this machine, and keyless because the Claude Code CLI reads the operator's sign-in.
-    // antigravity-acp follows claude-cli for the same reason: the official agy CLI owns the Google sign-in.
-    expect(optionalKeyProviders).toEqual(["litellm", "mimo-free", "step-cli", "claude-cli", "antigravity-acp"]);
+    // antigravity-acp and cursor-acp follow claude-cli for the same reason: the official CLI owns sign-in.
+    expect(optionalKeyProviders).toEqual(["litellm", "mimo-free", "step-cli", "claude-cli", "antigravity-acp", "cursor-acp"]);
   });
 
   test("NVIDIA NIM is free-tier priced but still requires an API key", () => {

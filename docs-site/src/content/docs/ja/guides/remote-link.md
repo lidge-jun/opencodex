@@ -72,7 +72,7 @@ Home から Child に接続解除コマンドを実行できない場合は **Re
 ocx disconnect
 ```
 
-Child から開始したリンクを切断するには、Child で `ocx disconnect` を実行します。このコマンドはクライアントトンネルを切断し、SSH 経由で Home のリンクを失効させます。Home での失効に失敗すると、次のメッセージが表示されます: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+Child から開始したリンクを切断するには、Child で `ocx disconnect` を実行します。このコマンドはクライアントトンネルを切断し、SSH 経由で Home のリンクを失効させます。Home での失効に失敗すると、次のメッセージが表示されます: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` この失効には Child の `client-link.json` が必要です。このファイルがない場合や別のリンクを指している場合は失効が実行されず、その旨も表示されないため、再接続の前に Home で `ocx link revoke --link-id <linkId>` を実行してください。
 
 ## セキュリティ
 

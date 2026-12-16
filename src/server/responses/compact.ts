@@ -3,7 +3,7 @@ import { clientFacingModelLabel, clientFacingModelText, type ClientFacingModelLa
 import { conversationStateAccountId, releaseRequestOwnedMainOnOutcome, isKeyedRequestOwnedMain } from "../../codex/request-owned-affinity";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
-import { isolateCodexPoolClientMetadata } from "../../codex/forward-transport-headers";
+import { applyCodexRoutingHint, isolateCodexPoolClientMetadata } from "../../codex/forward-transport-headers";
 import { captureAccountAutoPauseAttempt, wasAccountAutoPaused, wasPermanentAccountRefusal } from "../../oauth/account-auto-pause";
 import { spendLedgerStorageErrorResponse } from "./spend-storage-error";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
@@ -203,7 +203,7 @@ import { codexAccountSelectionForTurn, registerTurn, trackStreamLifetime, unregi
 import type { AdmissionLease } from "../../lib/admission";
 import { redactSecretString } from "../../lib/redact";
 import { resolveConnectTimeoutMs } from "../../stall-timeout";
-import { bufferCompactResponse, readCompactResponseBytes } from "./compact-response-body";
+import { bufferCompactResponseWithBytes, readCompactResponseBytes } from "./compact-response-body";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import { isRateLimitOrQuotaFailureMessage } from "../../lib/errors";
 import { isProxyError } from "../../lib/client-error-body";
@@ -1040,6 +1040,13 @@ async function handleResponsesCompactInTurn(
       // An account-change scrub that removed the turn state from the send headers still applies.
       let wireHeaders = gatewayTransport ? new Headers(gatewayTransport.headers) : sendHeaders;
       if (gatewayTransport && !sendHeaders.has("x-codex-turn-state")) wireHeaders.delete("x-codex-turn-state");
+      if (isCanonicalOpenAiForwardProvider(sendProvider)) {
+        const name = "x-openai-account-routing-override";
+        wireHeaders.delete(name);
+        const callerAuth = req.headers.get("authorization");
+        const routing = req.headers.get(name);
+        if (sendAuthCtx.kind === "main" && callerAuth && wireHeaders.get("authorization") === callerAuth && routing) wireHeaders.set(name, routing);
+      }
       sendHeaders = wireHeaders;
       const buildCompactSendBody = () => {
         if (gatewayReplayParsed) bindRouteReasoningReplayScope({
@@ -1082,6 +1089,7 @@ async function handleResponsesCompactInTurn(
           ).body as typeof replayBody;
           validateFinalCustomToolCompatibility(replayBody, sendProvider.supportsResponsesCustomTools);
         }
+        if (isCanonicalOpenAiForwardProvider(sendProvider)) applyCodexRoutingHint(wireHeaders, { ...replayBody as Record<string, unknown>, model: route.modelId });
         return replayBody;
       };
       const doFetch = (upstreamRecovery?: UpstreamSendRecovery) => fetchWithHeaderTimeout(
@@ -1597,10 +1605,15 @@ async function handleResponsesCompactInTurn(
     ].filter(Boolean);
     // An alternate's failure can still reach the model handoff or native 404 fallback.
     await hasUpstreamReplayRefusal(upstream, req.signal, { requireCompleteBody: true });
-    const buffered = await bufferCompactResponse(upstream, req.signal, config.stallTimeoutSec, isLocalUpstream(compactUrl));
-    const bufferedErrorText = buffered.ok
-      ? ""
-      : await buffered.clone().text().catch(() => "");
+    const bufferedResult = await bufferCompactResponseWithBytes(upstream, req.signal, config.stallTimeoutSec, isLocalUpstream(compactUrl));
+    const buffered = bufferedResult.response;
+    try {
+      const bufferedErrorText = buffered.ok
+        ? ""
+        : bufferedResult.bytes
+          ? new TextDecoder().decode(bufferedResult.bytes)
+          : await buffered.clone().text().catch(() => "");
+      if (!buffered.ok) bufferedResult.bytes = undefined;
     // The client-facing 429 of a synthesized replay refusal says nothing about this
     // account's quota. Pool accounting keeps reading it as the transport failure it is,
     // which is also what it recorded before the status was corrected for the client.
@@ -1635,7 +1648,10 @@ async function handleResponsesCompactInTurn(
     // request log; the routed branch gets the same through handleResponses. The
     // synthetic buffer errors are not upstream bodies and stay uninspected.
     if (buffered.ok) {
-      const compactText = await buffered.clone().text();
+      const compactText = bufferedResult.bytes
+        ? new TextDecoder().decode(bufferedResult.bytes)
+        : await buffered.clone().text();
+      bufferedResult.bytes = undefined;
       if (gatewayReplayParsed) {
         try {
           if (nativeCompactResponseSchema.safeParse(JSON.parse(compactText)).success) {
@@ -1688,6 +1704,9 @@ async function handleResponsesCompactInTurn(
       return carryReplayRefusalToClient(upstream, buffered);
     }
     if (preserveConfiguredRefusal) nativeNotFound = buffered;
+    } finally {
+      bufferedResult.bytes = undefined;
+    }
     } finally {
       releaseUpstreamHostAdmission(compactHostAdmissionLease);
       releaseCodexAuthContextProbeLease(authCtx);

@@ -538,8 +538,10 @@ the run request. With `OPENCODEX_CURSOR_HELD_RUN=1` and a Grok 4.6/4.7 wire mode
 (`src/adapters/cursor/held-run.ts`), a drained client-tool turn on HTTP/2 parks instead of cancelling
 (`held-run-transport.ts`): its pipeline is detached, a parked reader absorbs heartbeats and checkpoints
 and answers KV requests, and the run is registered by account, conversation and credential (10-minute
-idle lease, 24 runs, lazy shutdown hook). The next request resumes it only when its trailing tool results
-answer every pending call id with text: it gets a fresh event state and pipeline, one counted send,
+idle lease, 24 runs, lazy shutdown hook). Reuse also requires the same wire model and execution settings.
+The factory compares a private digest of the endpoint, native and desktop settings, configured MCP
+connections and limits, and the request's tool catalog and choices. A mismatch takes the fresh transport path.
+When the trailing tool results answer every pending call id with text, the matching run gets a fresh event state and pipeline, one counted send,
 and one `mcpResult` per exec echoing both exec ids. A stream gone before the first result is
 `HeldCursorRunGoneError`, which the retry wrapper replays; every other case closes the held run and
 replays history. Coverage: `tests/providers/cursor/cursor-held-run.test.ts`.

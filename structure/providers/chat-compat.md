@@ -412,7 +412,7 @@ permit; tool-argument schemas do not rely on those scalar instances. Non-object 
 compositions, such as string constraints, remain untyped. An over-budget reference keeps the
 bare-`$ref` fallback.
 Unresolvable or cyclic references do the same, and unrelated OpenAI-compatible providers
-retain the caller's schema unchanged.
+retain the caller's schema unchanged. Schema-map keywords (`properties`, `patternProperties`, `$defs`, `definitions`, `dependentSchemas`, `dependencies`) keep caller-chosen member names verbatim and normalize each member as a schema, while `dependentRequired` passes through as data so keyword-named keys never trigger data-keyword copying or phantom object typing.
 
 > Decision record: [ADR-0064](../decisions/ADR-0064-chat-structured-output-compatibility.md)
 > Decision record: [ADR-0355](../decisions/ADR-0355-chat-structured-output-compatibility.md)
@@ -529,7 +529,7 @@ types, missing/null continuations and UTF-8 byte-limit boundaries.
 
 Canonical Spark Lite metadata follows the final serialized model and surviving nonempty Lite tool catalog; see [Responses transport](../transports/responses.md).
 
-Translated Chat request construction uses the [inline-image budget](../transports/streaming-health.md#translated-chat-inline-image-budget); the shared normalizer counts retained bytes even when a wire-specific drop callback keeps the image attached, rejects inputs above the safe decoded-pixel ceiling, caps native decode work process-wide, and stops queued work when the request is cancelled.
+Translated Chat request construction uses the [inline-image budget](../transports/streaming-health.md#translated-chat-inline-image-budget); the shared normalizer counts retained bytes even when a wire-specific drop callback keeps the image attached, rejects inputs above the safe decoded-pixel ceiling, caps native decode work process-wide, and stops queued work when the request is cancelled. Over-budget Chat turns preserve the leading prefix of unnormalized image occurrences that already fit within the 3.5 MiB budget, replay already-normalized suffix occurrences at their recorded positions, normalize newly appended images in chronological order against the remaining headroom, and fall back newest-to-oldest across earlier images only if new images hit terminal floor while still over budget, so appending a screenshot does not rewrite earlier already-sent images and break upstream prompt prefix caches (#9670; `tests/adapters/openai/openai-chat-image-normalization.test.ts`).
 ## Anthropic parallel tool use
 
 `options.parallelToolCalls === false` maps onto Anthropic's nested `tool_choice.disable_parallel_tool_use`.

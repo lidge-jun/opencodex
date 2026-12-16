@@ -42,6 +42,7 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 
 import { NATIVE_OPENAI_CONTEXT_OVERRIDES, SUPPORTED_NATIVE_OPENAI_SLUGS, UPSTREAM_NATIVE_ENTRIES, hasNativeOpenAiCapabilityMetadata, nativeMultiAgentVersion, nativeOpenAiAutoCompactTokenLimit, nativeOpenAiConfiguredContextLimit, nativeOpenAiContextWindow, nativeOpenAiMaxInputTokens, type NativeContextLimitsInput } from "./metadata";
 import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
+import { applyNativeCompactionBudget } from "./native-compaction";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
 import { CODEX_NATIVE_ALIAS_CATALOG_KIND } from "./kinds";
 import { hasComboRoutedOriginMarker } from "./ownership";
@@ -116,6 +117,7 @@ export interface CatalogModel {
   owned_by?: string;
   agyThoughtLevels?: import("../../adapters/agy-acp/options").AgyThoughtLevels;
   reasoningEfforts?: string[];
+  configuredPersistentReasoning?: boolean;
   supportsReasoning?: boolean;
   supportsThinkingToggle?: boolean;
   supportsReasoningEffort?: boolean;
@@ -203,11 +205,12 @@ export const ROUTED_MODEL_COMPATIBILITY_EXCLUSIONS = new Set([
   "opencode-go/mimo-v2-pro",
   /*
    * These third-party exclusions originated in the superseded V4 Pro retirement plan.
-   * First-party service continues (api-docs.deepseek.com/updates/); these gateway routes
-   * remain excluded pending provider-specific verification. Live discovery can reintroduce
-   * a model removed from a static registry, so these exclusions act on the routed catalog.
+   * First-party service continues (api-docs.deepseek.com/updates/) and OpenCode Go's
+   * live catalog serves deepseek-v4-pro (opencode.ai/docs/console/go.md, #9588); the
+   * remaining gateway routes stay excluded pending provider-specific verification. Live
+   * discovery can reintroduce a model removed from a static registry, so these
+   * exclusions act on the routed catalog.
    */
-  "opencode-go/deepseek-v4-pro",
   "command-code/deepseek-deepseek-v4-pro",
   "commandcode/deepseek-deepseek-v4-pro",
   "orcarouter/deepseek-deepseek-v4-pro",
@@ -471,32 +474,24 @@ export function applyNativeOpenAiContextOverride(entry: RawEntry, limits?: Nativ
     ? entry.context_window
     : undefined;
   if (effectiveContext !== undefined) {
-    const derivedAutoCompactTokenLimit = nativeOpenAiAutoCompactTokenLimit(nativeSlug, limits);
+    const configured = typeof limits === "object" ? limits.modelAutoCompactTokenLimits?.[nativeSlug] : undefined;
+    const hardLimits = typeof limits === "object" && configured !== undefined
+      ? { ...limits, modelAutoCompactTokenLimits: {} } : limits;
+    const derived = nativeOpenAiAutoCompactTokenLimit(nativeSlug, hardLimits);
     // Only trust a retained threshold that still describes THIS window. When sync corrects the
     // window, the old number is an artifact of the old one: a 115_200 limit retained from a
     // 128k row would pin a corrected 272k model to 42% of its real window and compact every
     // long turn early. Lower-is-policy still holds whenever the window is unchanged.
     const retainedDescribesCurrentContext = incomingContextWindow === undefined
       || incomingContextWindow === effectiveContext;
-    const retainedAutoCompactTokenLimit = retainedDescribesCurrentContext
-      && isNativeOpenAiEntry(entry)
-      && typeof entry.auto_compact_token_limit === "number"
-      && Number.isSafeInteger(entry.auto_compact_token_limit)
-      && entry.auto_compact_token_limit > 0
-      ? entry.auto_compact_token_limit
-      : undefined;
-    // A smaller threshold retained from Codex is policy evidence too. Configuration may
-    // lower it further, but catalog sync must never replace it with a larger default.
-    const loweringAutoCompactTokenLimit = retainedAutoCompactTokenLimit === undefined
-      ? derivedAutoCompactTokenLimit
-      : derivedAutoCompactTokenLimit === undefined
-        ? retainedAutoCompactTokenLimit
-        : Math.min(retainedAutoCompactTokenLimit, derivedAutoCompactTokenLimit);
-    entry.auto_compact_token_limit = clampAutoCompactTokenLimit(
+    // nativeSlug already restricts this operation to bare and trusted selector rows.
+    const retained = retainedDescribesCurrentContext ? entry : undefined;
+    const ceiling = clampAutoCompactTokenLimit(
       effectiveContext,
       nativeOpenAiMaxInputTokens(nativeSlug, limits) ?? override?.maxInputTokens,
-      loweringAutoCompactTokenLimit,
+      derived,
     );
+    applyNativeCompactionBudget(entry, retained, effectiveContext, ceiling, derived === undefined ? undefined : configured);
   }
 }
 

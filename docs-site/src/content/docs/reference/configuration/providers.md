@@ -381,7 +381,7 @@ Providers can expose a built-in shorthand, such as `agy` for `google-antigravity
 | `modelContextTiers?` | `Record<string, "default" \| "long_context">` | Per-model upstream tier for `github-copilot`. `long_context` sends `contextTier: "long_context"`. Catalog metadata grows only with an exact per-model `modelContextWindows` value that documents the supported window; that value wins before the provider cap. An unknown model keeps its observed window. Unconfigured passthrough requests retain a caller-supplied `contextTier` field on any provider. |
 | `modelInputModalities?` | `Record<string, string[]>` | Per-model input hints such as `["text"]` or `["text", "image"]`. |
 | `modelMaxInputTokens?` | `Record<string, number>` | Positive per-model max input limits used for catalog auto-compaction hints. |
-| `modelAutoCompactTokenLimits?` | `Record<string, number>` | Positive safe-integer per-model soft auto-compaction budgets. Values can only lower the effective 90%-of-context/max-input envelope and are omitted when no context window is resolved. For canonical `openai`, keys must be exact supported native model IDs without provider or account-selector prefixes. Provider PATCH merges entries; set a key to `null` to delete it or the whole field to `null` to clear the map. These `null` tombstones are PATCH-only. |
+| `modelAutoCompactTokenLimits?` | `Record<string, number>` | Positive safe-integer per-model soft auto-compaction budgets. Values can only lower the effective 90%-of-context/max-input envelope and are omitted when no context window is resolved. For canonical `openai`, keys must be exact supported native model IDs without provider or account-selector prefixes. Provider PATCH merges entries; set a key to `null` to delete it or the whole field to `null` to clear the map. These `null` tombstones are PATCH-only. For native OpenAI models retained in the catalog, raising or removing a limit lets opencodex recalculate the threshold only if the model, context window and reduced threshold still match its record. It preserves lower thresholds that predate the reduction, were edited elsewhere or lack a record of the reduction. The context window size stays the same. |
 | `minMaxOutputTokens?` | `number` | Optional positive integer floor for explicit positive `max_output_tokens` budgets on `azure-openai`/`azure` Responses routes. Unset preserves the caller's cap. Setting it authorizes raising a smaller cap, which can increase output usage. Omitted or invalid request budgets are unchanged. |
 | `defaultMaxOutputTokens?` | `number` | Provider-wide `openai-chat` fallback when the client omits `max_output_tokens`. An `anthropic` row without it uses the registry output cap of the Claude model it serves (64000 for any model on `api.anthropic.com`), and 8192 for a model id the registry does not list. A value you set here, or in `modelMaxOutputTokens`, always wins. |
 | `modelMaxOutputTokens?` | `Record<string, number>` | Positive per-model `openai-chat` fallback budgets; exact/pattern matches beat the provider default. |
@@ -1499,7 +1499,8 @@ Experimental: with `OPENCODEX_CURSOR_HELD_RUN=1` in the proxy's environment, a G
 run stays open while the client runs a requested tool, and the tool result is sent back on that same
 run. Without it, the next request opens a new run that the model can read as a new user turn. The
 held run is used only when the next request answers every pending tool call of the same account,
-conversation and model with text; anything else, an HTTP/1.1 transport, a run idle for 10 minutes, or a
+conversation and model with text. Changing the endpoint, execution permissions, MCP configuration or
+client tool catalog starts a fresh run with the current settings. An unmatched result, an HTTP/1.1 transport, a run idle for 10 minutes, or a
 run closed because more than 24 are held (oldest first) falls back to replaying the history. The switch is off by default.
 
 Cursor Router's optimization ladder is exposed as separate Codex ids because the picker cannot render
@@ -1815,14 +1816,7 @@ configuration alone.
 
 ## OpenCode Go reasoning efforts
 
-Go catalog rows preserve their configured reasoning efforts exactly, including during
-catalog sync. OpenCodex does not append synthetic `max` or `ultra` choices to these rows.
-Use `modelReasoningEfforts` and `modelDefaultReasoningEfforts` for each model's accepted
-upstream values. Key these per-provider maps by upstream model ID, not the routed
-`opencode-go/<model-id>` catalog slug. For example, a configured `["high", "max"]` list
-remains exactly those two choices; a configured `["high", "xhigh"]` list does not gain `max`.
-See the [OpenCode Go model list](https://opencode.ai/docs/go/#models) for the current roster.
-A configured subset can exclude the lower tiers. Other providers retain their existing behavior.
+Go catalog rows preserve their configured reasoning efforts exactly, including during catalog sync. OpenCodex does not append synthetic `max` or `ultra` choices to these rows. Use `modelReasoningEfforts` and `modelDefaultReasoningEfforts` for each model's accepted upstream values. Key these per-provider maps by upstream model ID, not the routed `opencode-go/<model-id>` catalog slug. For example, a configured `["high", "max"]` list remains exactly those two choices; a configured `["high", "xhigh"]` list does not gain `max`. See the [OpenCode Go model list](https://opencode.ai/docs/go/#models) for the current roster. A configured subset can exclude the lower tiers. Other providers retain their existing behavior. For `deepseek-v4-pro` on `opencode-go`, OpenCodex advertises Go's `["high", "max"]` ladder and maps `low`, `medium`, and `xhigh` requests to `high` (`max` stays `max`); the model is natively text-only (`["text"]`) and relies on the vision sidecar for image attachments when the sidecar is enabled.
 
 For a native-first picker, include native ids in `modelPickerOrder` followed by the
 routed ids. This orders the complete picker while preserving OpenCodex's separate natural-priority

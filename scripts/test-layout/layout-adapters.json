@@ -55,6 +55,9 @@
   "agy-acp-policy.test.ts": "adapters",
   "agy-acp-prompt-budget.test.ts": "adapters",
   "agy-acp-session-resume.test.ts": "adapters",
+  "agy-acp-builtin-permission.test.ts": "adapters",
+  "agy-acp-recovery.test.ts": "adapters",
+  "agy-acp-idle-resume.test.ts": "adapters",
   "agy-acp-config.test.ts": "config",
   "server-agy-acp.test.ts": "server",
   "agy-acp-routing-policy.test.ts": "routing",
@@ -66,5 +69,7 @@
   "zai-input.test.ts": "adapters/openai",
   "openai-reasoning-sampling.test.ts": "adapters/openai",
   "openai-chat-google-thought-signature.test.ts": "adapters/openai",
-  "antigravity-claude-tool-ids.test.ts": "adapters/google"
+  "antigravity-claude-tool-ids.test.ts": "adapters/google",
+  "cursor-acp-protocol.test.ts": "adapters",
+  "cursor-acp-adapter.test.ts": "adapters"
 }

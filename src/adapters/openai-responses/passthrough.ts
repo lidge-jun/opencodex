@@ -58,6 +58,7 @@ import { normalizeImageGenClientTools, preferConfiguredHostedTools } from "./ima
 import { stripMuseSparkUnsupportedWebSearchFields, stripOpenAiOnlyWebSearchFields } from "./web-search";
 import { observeOutbound } from "../../usage/cache-diagnostic";
 import { configurationUpdateReasoningLog, extractLatestConfigurationUpdateEffort } from "../../server/responses/configuration-update-effort";
+import { normalizePersistentHistory } from "./persistent-history";
 
 import { normalizeMuseToolCatalog } from "./muse-tool-catalog";
 import { normalizeMuseToolChoice } from "./muse-tool-choice";
@@ -575,6 +576,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         && isOfficialOpenAiResponsesDestination(provider)) {
         tierLog.outcome.firstPartyOpenAiFlexModel = wireBody.model;
       }
+      if (isOpenAiOperatedResponsesDestination(provider)) wireBody = normalizePersistentHistory(wireBody);
       const configUpdateEffort = isOpenAiOperatedResponsesDestination(provider)
         ? extractLatestConfigurationUpdateEffort(wireBody)
         : undefined;
