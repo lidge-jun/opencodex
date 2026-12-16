@@ -137,6 +137,9 @@ function structuredDenialCode(payload: unknown): string | undefined {
 const RESET_ELIGIBLE_CODES: ReadonlySet<string> = new Set(RESET_ELIGIBLE_CODE_VALUES);
 const SCOPED_EXHAUSTION_CODES: ReadonlySet<string> = new Set(SCOPED_EXHAUSTION_CODE_VALUES);
 const ACCOUNT_EXHAUSTION_CODES: ReadonlySet<string> = new Set(["usage_limit_reached", "usage_limit_exceeded"]);
+const USAGE_LIMIT_CODES: ReadonlySet<string> = new Set([
+  ...RESET_ELIGIBLE_CODES, ...SCOPED_EXHAUSTION_CODES, ...ACCOUNT_EXHAUSTION_CODES,
+]);
 
 export function containsCodexResponseOutput(record: Record<string, unknown>): boolean {
   return ["output", "response", "tool_calls", "choices"].some(key => Object.hasOwn(record, key));
@@ -307,14 +310,16 @@ function structuredAllowedCode(payload: unknown, allowed: ReadonlySet<string>): 
 async function exhaustionCodeFromResponse(
   response: Response,
   signal?: AbortSignal,
+  maxBytes?: number,
 ): Promise<{
   resetEligible?: CodexResetEligibleExhaustionCode;
   scoped?: CodexScopedExhaustionCode;
   hasOutput?: boolean;
   accountScoped?: boolean;
+  usageLimitNamed?: boolean;
 }> {
   try {
-    const body = await readBoundedResponseBody(response.clone(), { signal, fatalUtf8: true });
+    const body = await readBoundedResponseBody(response.clone(), { signal, fatalUtf8: true, maxBytes });
     if (!body.displaySafe || body.truncated || !body.text.trim()) return {};
     const payload = JSON.parse(body.text) as unknown;
     // JSON.parse silently keeps the last duplicate key, making contradictory
@@ -328,12 +333,13 @@ async function exhaustionCodeFromResponse(
       || (nestedError !== undefined && containsCodexResponseOutput(nestedError));
     const accountScoped = !hasOutput
       && structuredAllowedCode(payload, ACCOUNT_EXHAUSTION_CODES) !== undefined;
+    const usageLimitNamed = structuredAllowedCode(payload, USAGE_LIMIT_CODES) !== undefined;
     const resetEligible = structuredAllowedCode(payload, RESET_ELIGIBLE_CODES);
     if (resetEligible !== undefined) {
-      return { resetEligible: resetEligible as CodexResetEligibleExhaustionCode, accountScoped, hasOutput };
+      return { resetEligible: resetEligible as CodexResetEligibleExhaustionCode, accountScoped, hasOutput, usageLimitNamed };
     }
     const scoped = structuredAllowedCode(payload, SCOPED_EXHAUSTION_CODES);
-    return { ...(scoped ? { scoped: scoped as CodexScopedExhaustionCode } : {}), accountScoped, hasOutput };
+    return { ...(scoped ? { scoped: scoped as CodexScopedExhaustionCode } : {}), accountScoped, hasOutput, usageLimitNamed };
   } catch {
     // Classification must fail closed. A malformed, oversized, consumed, or
     // cancelled body cannot authorize an irreversible reset-credit operation.
@@ -350,6 +356,11 @@ export async function codexQuotaRotationScope(
   const { accountScoped, scoped, hasOutput } = await exhaustionCodeFromResponse(response, signal);
   if (scoped || hasOutput) return "non_account";
   return directQuotaStatus && accountScoped ? "account" : undefined;
+}
+
+/** Whether the body names an account, organization or project usage limit. Grants no retry or reset authority. */
+export async function codexUsageLimitNamed(response: Response, maxBytes?: number): Promise<boolean> {
+  return (await exhaustionCodeFromResponse(response, undefined, maxBytes)).usageLimitNamed === true;
 }
 
 /**

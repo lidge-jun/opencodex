@@ -72,7 +72,7 @@ Host devbox
 ocx disconnect
 ```
 
-Чтобы отключить связь, инициированную со стороны Child, выполните `ocx disconnect` на Child. Команда отключает клиентский туннель и по SSH отзывает связь на Home. Если отзыв на Home не удался, команда выводит: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+Чтобы отключить связь, инициированную со стороны Child, выполните `ocx disconnect` на Child. Команда отключает клиентский туннель и по SSH отзывает связь на Home. Если отзыв на Home не удался, команда выводит: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` Для отзыва нужен файл `client-link.json` на Child: если его нет или он называет другую связь, отзыв не выполняется и сообщение об этом не выводится, поэтому перед повторным подключением выполните `ocx link revoke --link-id <linkId>` на Home.
 
 ## Безопасность
 
