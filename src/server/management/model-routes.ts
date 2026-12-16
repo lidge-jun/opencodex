@@ -46,22 +46,22 @@ function readInputModalities(raw: unknown): { values?: DeclaredInputModality[]; 
  * surface in a catalog the upstream never accepts. An empty array is meaningful (explicit
  * "no reasoning" hides the effort control) and must be preserved, not cleared.
  */
-function readReasoningEfforts(raw: unknown): { values?: string[]; error?: string } {
+function readReasoningEfforts(raw: unknown, allowPersistent = false): { values?: string[]; error?: string } {
   if (raw === undefined) return {};
   if (!Array.isArray(raw)) return { error: "reasoningEfforts must be an array" };
   const rejected: string[] = [];
   const values: string[] = [];
   for (const value of raw) {
     if (typeof value !== "string") return { error: "reasoningEfforts must contain only strings" };
-    if (!isDeclaredReasoningEffort(value)) { rejected.push(value); continue; }
+    if (!isDeclaredReasoningEffort(value) && !(allowPersistent && value === "persistent")) { rejected.push(value); continue; }
     if (!values.includes(value)) values.push(value);
   }
   if (rejected.length > 0) {
-    return { error: `unsupported reasoning effort: ${rejected.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra)` };
+    return { error: `unsupported reasoning effort: ${rejected.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra${allowPersistent ? ", persistent" : ""})` };
   }
   // Canonical order: the catalog writes supported_reasoning_levels in input order and the
   // fallback default picks the first entry, so a caller-chosen order must not leak through.
-  return { values: canonicalizeReasoningEfforts(values) };
+  return { values: [...canonicalizeReasoningEfforts(values), ...(values.includes("persistent") ? ["persistent"] : [])] };
 }
 
 /** Default effort must be a ladder member that the declared ladder actually includes. */
@@ -988,7 +988,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     if (body.reasoningEfforts !== undefined) {
       if (body.reasoningEfforts === null) ladder = null;
       else {
-        const parsed = readReasoningEfforts(body.reasoningEfforts);
+        const parsed = readReasoningEfforts(body.reasoningEfforts, true);
         if (parsed.error) return jsonResponse({ error: parsed.error }, 400);
         ladder = parsed.values ?? [];
       }

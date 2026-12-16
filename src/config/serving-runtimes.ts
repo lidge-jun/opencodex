@@ -129,6 +129,7 @@ export function readServingRuntimes(dir: string = getConfigDir()): ServedRuntime
 export function recordServingRuntime(
   record: ServedRuntimeRecord,
   dir: string = getConfigDir(),
+  stillOwner?: () => boolean,
 ): void {
   if (!isValidRecord(record)) return;
   try {
@@ -139,6 +140,7 @@ export function recordServingRuntime(
     for (let attempt = 0; attempt < 20; attempt++) {
       try {
         withConfigMutationLockSync(() => {
+          if (stillOwner && !stillOwner()) return;
           const key = servingRuntimeCommandKey(record.command);
           const merged = [record, ...readServingRuntimes(dir).filter(entry => servingRuntimeCommandKey(entry.command) !== key)];
           atomicWriteFile(servingRuntimesPath(dir), JSON.stringify({ runtimes: merged.slice(0, MAX_SERVING_RUNTIME_RECORDS) }, null, 2) + "\n");

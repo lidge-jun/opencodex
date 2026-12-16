@@ -118,7 +118,14 @@ export const protocolConfigSchema = z.object({
   }).strict().optional(),
 }).strict();
 
-export const ultraFastAccountIdsSchema = z.array(z.string().min(1)).optional();
+export const ultraFastAccountIdsSchema = z.array(z.string().min(1).refine(value => value.trim() === value)).optional();
+
+export function salvageUltraFastAccountIds(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  const values = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  return [...new Set(values.filter((item): item is string => typeof item === "string")
+    .map(item => item.trim()).filter(Boolean))];
+}
 
 export const configSchema = z.object({
   // Malformed hand edits disable only this opt-in. Candidate writes reject them.
@@ -285,7 +292,7 @@ export const configSchema = z.object({
   // edit turns the tier off rather than rejecting the config that carries it.
   ultraFastTier: z.boolean().optional().catch(false),
   // An absent allowlist leaves the eligible pool unrestricted. An invalid one disables it.
-  ultraFastAccountIds: ultraFastAccountIdsSchema.catch(() => []),
+  ultraFastAccountIds: z.preprocess(salvageUltraFastAccountIds, ultraFastAccountIdsSchema),
   // Default-on policy (#5694): absence and malformed hand edits both mean "on", and only an
   // explicit `false` written by the settings PUT opts out.
   codexMainAccountHardLock: z.boolean().optional().catch(undefined),

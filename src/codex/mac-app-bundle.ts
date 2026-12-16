@@ -19,7 +19,7 @@ export interface MacCodexAppDeps {
 export function macCodexAppBundles(deps: MacCodexAppDeps): string[] {
   const env = deps.env ?? process.env;
   const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
-  return ["/Applications/ChatGPT.app", posix.join(home, "Applications/ChatGPT.app")];
+  return ["/Applications/ChatGPT.app", "/Applications/Codex.app", posix.join(home, "Applications/ChatGPT.app"), posix.join(home, "Applications/Codex.app")];
 }
 
 export function macCodexAppCommands(deps: MacCodexAppDeps): string[] {

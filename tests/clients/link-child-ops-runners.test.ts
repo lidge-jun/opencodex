@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { APPLY_GRACE_MS, APPLY_MUTATION_BOUND_MAX_MS, CLOCK_SKEW_HINT, LAUNCHER_HINT, POST_UPDATE_SYNC_RETRY_MS, postUpdateSyncHint, runObserveItem, syncSkipHint, runRestartCodexItem, runSyncItem, runUpdateItem,
+import { APPLY_GRACE_MS, APPLY_MUTATION_BOUND_MAX_MS, CLOCK_SKEW_HINT, LAUNCHER_HINT, POST_UPDATE_SYNC_RETRY_MS, postUpdateSyncHint, runObserveItem, syncSkipHint, runRestartCodexItem, runSyncItem, runUpdateItem, syncOutcome,
   UNCERTAIN_RECOVERY_WINDOW_MS } from "../../src/link/child-ops-runners";
 import { debChildUpdateHint } from "../../src/update/deb-ownership";
 import type { ChildOpsEnv, ChildRestart, ChildTrigger, ItemRunner } from "../../src/link/child-ops-types";
@@ -586,3 +586,14 @@ describe("automatic restart needs the idle window (050 Revision 6)", () => {
     expect(autoIdle.kinds()).toEqual(["sync", "restart"]);
   });
 });
+
+describe("optional client warnings", () => {
+  test("a synced pinned sync with optional client warnings succeeds with that reason and a bounded hint", () => {
+    const outcome = syncOutcome({ state: "synced", reason: "optional-client-warnings" });
+    expect(outcome).toMatchObject({ state: "succeeded", reason: "optional-client-warnings" });
+    expect(outcome.hint).toContain("ocx route to status");
+    expect(outcome.hint!.length).toBeLessThanOrEqual(256);
+    expect(syncOutcome({ state: "synced", reason: null })).toMatchObject({ state: "succeeded", reason: null });
+  });
+});
+

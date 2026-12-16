@@ -44,7 +44,7 @@ import {
   type TranslatorBudget,
   type TranslatorBufferKind,
 } from "../lib/translator-budget";
-import { adapterFailureFromEvent, emptyChunks, joinChunks, responsesUsage, toolCallArgumentsUsable, uuid, webSearchAction, webSearchCellItemId } from "./internal";
+import { adapterFailureFromEvent, emptyChunks, joinChunks, responsesUsage, toolCallArgumentsUsable, undeclaredToolError, uuid, webSearchAction, webSearchCellItemId } from "./internal";
 import type { OutputItem, StringChunks } from "./internal";
 import { bridgeToResponsesSSE } from "./sse";
 import { createMaxOutputCompletion, type MaxOutputCompletionOptions } from "./max-output-completion";
@@ -102,6 +102,7 @@ function buildResponseJSONWithBudget(
     bareCustomToolNames?: ReadonlySet<string>;
     /** See `bridgeToResponsesSSE`: enforcement is separate from normalization (#4735). */
     enforceDeclaredToolNames?: boolean;
+    comboAttempt?: boolean;
     /**
      * Escape a quoted `<oai-mem-citation>` tag in visible text (default true). The Codex client
      * parses the tag and hides the rest of the answer; Chat Completions and Messages deliveries,
@@ -521,8 +522,7 @@ function buildResponseJSONWithBudget(
           errorEvent = {
             type: "error",
             message: UNDECLARED_TOOL_CALL_MESSAGE,
-            status: 502,
-            errorType: "upstream_error",
+            ...undeclaredToolError(options?.comboAttempt),
           };
           break;
         }

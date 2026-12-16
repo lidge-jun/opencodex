@@ -479,13 +479,13 @@ semantic-retention limits, not UTF-8 byte accounting or a process-wide memory ca
 tool-argument fragments, and events unused by continuation analysis/rebuilding pass through
 without being retained or spending that allowance.
 
-A real tool start, a limit overflow, or text exceeding 280 characters after trimming disables
-analysis for the rest of the turn and clears the retained history. Overflow never produces a
-continuation from truncated reasoning. Consumer events, terminal reasons, and usage still pass
-through unchanged except for existing cross-continuation usage aggregation. Each permitted
-continuation has fresh counters; unsupported adapters and exhausted continuation allowances
-retain no content. Anthropic behavior and the caller's OpenAI Chat opt-in gate remain scoped as
-before. `tests/server/terminal-guard.test.ts` covers inclusive limits, split whitespace, passthrough,
+A real tool start, overflow, or trimmed text beyond 280 characters disables continuation analysis
+and clears retained history. Each continuation has fresh counters. On [Anthropic browser turns](../providers/anthropic-progress.md#signed-anthropic-progress-commentary),
+signed updates count toward retention but not the short text limit. A separate prefix of up to
+280 characters recognizes the browser marker, including on the follow-up. Buffered splits transfer
+the original event's lease to the replacement events. A marker alone after overflow fails visibly
+without replaying partial history. Other events retain their terminal reasons and usage aggregation.
+`tests/server/terminal-guard.test.ts` covers inclusive limits, split whitespace, passthrough,
 reasoning replay, analysis shutdown, usage aggregation, and unsuccessful or absent terminals.
 
 If creating a continuation throws or rejects, its error event carries usage already reported by

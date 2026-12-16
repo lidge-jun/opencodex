@@ -7,7 +7,8 @@ import { siblingRuntimeField, withSiblingMarker } from "../codex/sibling-start";
 import { issueSiblingHandoff } from "../codex/sibling-handoff";
 import { loadConfig, withConfigMutationLockSync } from "../config";
 import { readRuntimePort, removePid, removeRuntimePort, writePid, writeRuntimePort, type ClientStopOwner, type RuntimePortState } from "../config/process-state";
-import { currentServingCommand } from "../config/serving-runtimes";
+import { currentServingCommand, recordServingRuntime } from "../config/serving-runtimes";
+import { packageVersion } from "../lib/package-version";
 import { installCrashGuards } from "../lib/crash-guard";
 import { observeLocalCredentials } from "../local-credentials/runtime-observation";
 import { verifiedHomeConnection } from "./link-connection";
@@ -40,7 +41,7 @@ import { withClientLifecycleSync } from "./lifecycle-lock";
 import { clientConnectionEnded, clientRestartRollbackAction, clientRestartSupervisor, createClientRestartController, LEGACY_FLAG_RESTART_OWNER, restartOwnerEvidence, type ClientRestartController, type RecordedRestartOwner, type RestartOwner } from "./runtime-restart";
 import { createLinkParityReporter, type LinkParityReporter } from "./link-parity-reporter";
 import { restoreLinkClientRoutingBeforeExit } from "./stop-routing";
-import { observeClientStopOwner } from "./stop-teardown-owner";
+import { observeClientStopOwner, readClientStopProcessStart } from "./stop-teardown-owner";
 import { SUPERVISOR_MARKER_ENVS } from "../lib/supervisor-markers";
 import { isPublishedRuntimeStopping, markClientRuntimeStopping, markClientRuntimeStoppingWithRetry } from "./sync-runtime";
 import { startRouteIntentTick, type RouteIntentTick } from "../integrations/route-intent-tick";
@@ -131,10 +132,21 @@ export function clientRuntimeRecord(
 ): RuntimePortState {
   let command: string[] | undefined;
   try { command = currentServingCommand(); } catch { /* no reliable relaunch identity; update admission fails closed */ }
-  return { pid, port, hostname: "127.0.0.1", attestationSecret, ...(command ? { command } : {}), ...siblingRuntimeField(),
+  // Only this process can vouch for its own creation identity; a record for any other pid carries none.
+  const startTime = pid === process.pid ? readClientStopProcessStart(pid) : undefined;
+  return { pid, port, hostname: "127.0.0.1", attestationSecret, ...(startTime ? { startTime } : {}), ...(command ? { command } : {}), ...siblingRuntimeField(),
     ...(clientStopping ? { clientStopping: true as const } : {}),
     ...(explicitClientStopRequested !== undefined ? { clientStopRequested: explicitClientStopRequested } : {}),
     ...(explicitClientStopOwner ? { clientStopOwner: explicitClientStopOwner } : {}), ...(owner ? { restartOwner: owner } : {}) };
+}
+
+/** Publish census metadata only while this exact generation still owns the runtime record. */
+function recordClientServingRuntime(record: RuntimePortState, servingGeneration: string): void {
+  if (!record.command) return;
+  recordServingRuntime({ command: record.command, version: packageVersion(), servedAt: new Date().toISOString() }, undefined, () => {
+    const current = readRuntimePort(process.pid);
+    return !!current && !!record.attestationSecret && current.attestationSecret === record.attestationSecret && current.servingGeneration === servingGeneration;
+  });
 }
 
 /** Evaluated once: the launch environment and parent of this process do not change. */
@@ -461,6 +473,10 @@ export async function startClientRuntime(
       servingGeneration = randomUUID();
       writeRuntimePort({ ...clientRuntimeRecord(process.pid, boundPort, attestationSecret), servingGeneration,
         clientLinkOwner });
+      const record = readRuntimePort(process.pid);
+      if (record?.attestationSecret === attestationSecret && record.servingGeneration === servingGeneration) {
+        recordClientServingRuntime(record, servingGeneration);
+      }
     };
     const activate = (): void => {
       activeLinkForRecycle = linkMode ? {

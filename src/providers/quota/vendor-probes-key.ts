@@ -18,6 +18,14 @@ import type { AccountQuotaMode, ProviderQuota, ProviderQuotaCreditsUsd } from ".
 import { markDisplayOnlyQuota } from "../quota-types";
 import type { OcxProviderConfig } from "../../types";
 import { volcengineArkPlanForBaseUrl } from "../volcengine-ark-plan";
+import {
+  COMMAND_CODE_BASE_URL,
+  COMMAND_CODE_CREDITS_URL,
+  COMMAND_CODE_SUBSCRIPTIONS_URL,
+  COMMAND_CODE_USAGE_URL,
+  COMMAND_CODE_WHOAMI_URL,
+  commandCodeClientHeaders,
+} from "../command-code-client";
 import { probeVolcenginePlanQuota } from "./volcengine";
 
 // A quota probe must use the provider's inference route so it neither reports a false healthy path nor leaks a key through another exit.
@@ -34,11 +42,6 @@ const KIMI_CODE_BASE_URL = "https://api.kimi.com/coding/v1";
  * stay on the kimi.com origin they were issued for.
  */
 const KIMI_CODE_REGIONAL_BASE_URL = "https://api.kimi.ai/coding/v1";
-const COMMAND_CODE_BASE_URL = "https://api.commandcode.ai";
-const COMMAND_CODE_WHOAMI_URL = `${COMMAND_CODE_BASE_URL}/alpha/whoami`;
-const COMMAND_CODE_CREDITS_URL = `${COMMAND_CODE_BASE_URL}/alpha/billing/credits`;
-const COMMAND_CODE_SUBSCRIPTIONS_URL = `${COMMAND_CODE_BASE_URL}/alpha/billing/subscriptions`;
-const COMMAND_CODE_USAGE_URL = `${COMMAND_CODE_BASE_URL}/alpha/usage/summary`;
 const A6API_BASE_URL = "https://api.a6api.com";
 const OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1";
 const OPENCODE_GO_USAGE_URL = `${OPENCODE_GO_BASE_URL}/usage`;
@@ -1431,7 +1434,7 @@ export async function fetchKimiQuota(provider: string, config: OcxProviderConfig
 }
 
 /**
- * Command Code rolling window: `{ cap, used, resetAt }` off /alpha/billing/credits,
+ * Command Code rolling window: `{ cap, used, resetAt }` off /v1/billing/credits,
  * normalized to a percent with an optional reset timestamp.
  */
 function parseCommandCodeWindow(value: unknown): { percent: number; resetAt?: number } | null {
@@ -1455,7 +1458,7 @@ async function fetchCommandCodeJson(
 ): Promise<Record<string, unknown> | null> {
   try {
     const response = await quotaFetch(provider, config, url, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` },
+      headers: { ...commandCodeClientHeaders(config.commandCodeVersion), Accept: "application/json", Authorization: `Bearer ${bearer}` },
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
@@ -1530,7 +1533,7 @@ async function resolveCommandCodeQuotaBearer(config: OcxProviderConfig, accountI
 }
 
 /**
- * Command Code `GET /alpha/billing/credits` — the same Bearer surface the CLI's
+ * Command Code `GET /v1/billing/credits` — the same Bearer surface the CLI's
  * usage view uses (windowLimits.fiveHour / windowLimits.weekly), plus soft
  * whoami (team orgId scoping) and subscription-scoped spend for creditsUsd.
  */
@@ -1544,7 +1547,7 @@ export async function fetchCommandCodeQuota(provider: string, config: OcxProvide
   const orgId = typeof org?.id === "string" && org.id.trim() ? org.id.trim() : null;
   const orgQuery = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
   const response = await quotaFetch(provider, config, `${COMMAND_CODE_CREDITS_URL}${orgQuery}`, {
-    headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` },
+    headers: { ...commandCodeClientHeaders(config.commandCodeVersion), Accept: "application/json", Authorization: `Bearer ${bearer}` },
     redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });

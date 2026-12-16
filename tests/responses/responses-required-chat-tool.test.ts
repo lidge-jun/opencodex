@@ -121,7 +121,7 @@ for (const stream of [false, true]) for (const combo of [false, true]) test(`exi
     body: JSON.stringify({ model: combo ? "chain/required" : "primary/fixture", stream, store: false, input: "Use marker_0", tools, tool_choice: { type: "function", name: "marker_0" } }),
   }), cfg, { model: "", provider: "" });
   const body = await response.text();
-  expect(body).toContain("upstream_server_error");
+  expect(body).toContain(combo ? "upstream_server_error" : "invalid_request_error");
   expect(body).not.toContain("response.output_item.done");
   expect(body).not.toContain("response.completed");
   expect(sends).toBe(1);
