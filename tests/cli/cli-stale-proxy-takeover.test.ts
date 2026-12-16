@@ -87,10 +87,34 @@ describe("takeover safety boundaries", () => {
       expect(isProcessAlive(child.pid)).toBe(false);
     } finally { try { child.kill("SIGKILL"); } catch { /* already gone */ } }
   }, 20_000);
-  test("requires both exit and an empty endpoint", async () => {
-    for (const override of [{ alive: () => true }, { endpointDead: async () => false }]) {
-      const f = fixture(); expect(await takeOverStaleProxy(live, { ...f.io, ...override })).toBe(false);
-    }
+  test("a process that survives the signals is refused without waiting on its endpoint", async () => {
+    const f = fixture(); let probes = 0;
+    expect(await takeOverStaleProxy(live, { ...f.io, alive: () => true, endpointDead: async () => { probes++; return true; } })).toBe(false);
+    expect(probes).toBe(0);
+  });
+  test("an endpoint that frees late after the exit is confirmed within the deadline", async () => {
+    // A Windows ghost LISTEN row can outlive a forced kill for a while.
+    const f = fixture(); let clock = 0; let probes = 0;
+    const taken = await takeOverStaleProxy(live, { ...f.io, now: () => clock, sleep: async ms => { clock += ms; },
+      endpointDead: async () => ++probes >= 4 });
+    expect(taken).toBe(true); expect(probes).toBe(4); expect(f.stopped()).toBe(1);
+  });
+  test("an endpoint that never frees after the exit fails retryably, never as a live owner", async () => {
+    const { StaleProxyStoppedUnconfirmedError } = await import("../../src/cli/stale-proxy-takeover");
+    const f = fixture(); let clock = 0;
+    await expect(takeOverStaleProxy(live, { ...f.io, now: () => clock, sleep: async ms => { clock += ms; },
+      endpointDead: async () => false })).rejects.toBeInstanceOf(StaleProxyStoppedUnconfirmedError);
+    expect(f.stopped()).toBe(1);
+    expect(clock).toBeGreaterThanOrEqual(30_000);
+  });
+  test("start maps an unconfirmed stop to exit 1, not the stay-out code", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { repoPath } = await import("../helpers/repo-root");
+    const source = readFileSync(repoPath("src/cli/stale-proxy-takeover.ts"), "utf8");
+    const release = source.slice(source.indexOf("export async function releaseStaleServiceOwner"), source.indexOf("export async function finishUpdateRestartFailure"));
+    expect(release).toContain("error instanceof StaleProxyStoppedUnconfirmedError");
+    expect(release).toContain("return exit(1);");
+    expect(release).not.toContain("serviceStayOutExitCode");
   });
   test("honors proxy refusal", async () => {
     const { ProxyOwnershipRefusedError } = await import("../../src/lib/process-control");
