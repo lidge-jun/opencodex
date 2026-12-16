@@ -1452,13 +1452,12 @@ function* resolveCodexRuntimeSteps(
         reason: failures.find(item => sameRuntimeCommand(item.command, persisted.command))?.reason
           ?? "configured runtime is no longer valid",
       };
-      // When an unpinned discovered path expires (e.g. a Microsoft Store package
-      // update removing the old versioned directory, #9669), prefer a strictly
-      // newer probed candidate over an older leftover PATH/LocalAppData binary.
-      if (!persistedCodexRuntimeIsPinned(persisted)) {
-        const newerReplacement = strictlyNewerCandidate(selected, valid);
-        if (newerReplacement) selected = newerReplacement;
-      }
+      // When the configured path expires (e.g. a Microsoft Store package update removing the old
+      // versioned directory, #9669, or a pinned release directory deleted by an update), prefer a
+      // strictly newer probed candidate over an older leftover PATH/LocalAppData binary. A pin that
+      // cannot run any more no longer expresses a choice between runnable runtimes.
+      const newerReplacement = strictlyNewerCandidate(selected, valid);
+      if (newerReplacement) selected = newerReplacement;
     } else if (!envValid && configuredStillValid) {
       // Stick to configured even when a later PATH entry is also valid.
       selected = valid.find(item => sameRuntimeCommand(item.command, persisted.command)) ?? selected;

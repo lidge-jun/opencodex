@@ -21,9 +21,12 @@ same pinned command preserves its origin. See `tests/codex-integration/codex-run
 
 Client catalog writes that prove the selected CLI incompatible may select a strictly newer
 installed CLI only after observing a compatible ladder. A valid `CODEX_CLI_PATH` stays authoritative;
-otherwise the selection bytes and override must still match under the selection gate before the
-replacement is persisted. Discovery includes native npm vendors and app-server-daemon/standalone
-releases, limited to the three newest releases per root even if those executables fail to probe.
+otherwise the selected runtime's incompatibility is re-proven after the selection bytes and override
+are captured, and they must still match under the (process-local) selection gate before the
+replacement is persisted. Discovery includes native npm vendors and the app-server-daemon/standalone
+`current` links; release directories are added only for full discovery and limited to the three
+newest per root even if those executables fail to probe. A configured runtime that no longer runs,
+pinned or not, hands over to the newest working candidate.
 The recovery and race cases are covered by `tests/codex-integration/codex-runtime-recovery.test.ts`.
 
 Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the

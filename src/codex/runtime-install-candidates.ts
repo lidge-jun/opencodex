@@ -3,8 +3,9 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { compareCodexVersions, type ResolveCodexRuntimeDeps } from "./runtime";
 
-/** Existing native installations only. Release probes are capped at three per root;
- * if those three are broken, older releases are deliberately not considered. */
+/** Existing native installations only. Release directories are enumerated only for full discovery
+ * (a hot path with discoverAlternatives: false probes just each root's `current` link), and capped
+ * at three per root; if those three are broken, older releases are deliberately not considered. */
 export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {}): string[] {
   const platform = deps.platform ?? process.platform;
   const arch = deps.arch ?? process.arch;
@@ -17,6 +18,7 @@ export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {})
     for (const name of ["app-server-daemon", "standalone"]) {
       const root = join(home, ".codex", "packages", name);
       candidates.push(join(root, "current", "bin", "codex"));
+      if (deps.discoverAlternatives === false) continue;
       const releases = join(root, "releases");
       let names: string[];
       try { names = readDir(releases); } catch { names = []; }

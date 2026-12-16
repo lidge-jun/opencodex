@@ -27,3 +27,18 @@ test("only three newest releases per root are offered, even if they later fail t
   });
   expect(candidates).toEqual(names.slice(1).reverse().map(name => join(root, name, "bin/codex")));
 });
+
+test("a priority-only resolve probes each root's current link but no release directories", () => {
+  const home = "/test-home";
+  const daemon = join(home, ".codex/packages/app-server-daemon");
+  const current = join(daemon, "current/bin/codex");
+  const release = join(daemon, "releases/0.178.0-x/bin/codex");
+  let listed = 0;
+  const candidates = nativeCodexInstallCandidates({ env: { HOME: home, PATH: "" }, platform: "linux", arch: "x64",
+    discoverAlternatives: false,
+    existsSync: path => path === current || path === release,
+    readdirSync: () => { listed++; return ["0.178.0-x"]; },
+  });
+  expect(candidates).toEqual([current]);
+  expect(listed).toBe(0);
+});

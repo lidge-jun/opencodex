@@ -36,7 +36,9 @@ export async function takeOverStaleProxy(live: LiveProxy, io: TakeoverIo): Promi
   if (!command || !isOcxStartCommandLine(command)) return refuse("command line is not an OpenCodex start");
   let desktop: SupervisionEvidence;
   try { desktop = io.desktop(pid); } catch { return refuse("desktop supervision unknown"); }
-  if (desktop.kind === "desktop" || (desktop.kind === "unknown" && desktop.desktopSeen)) return refuse("desktop supervision");
+  // Only positive evidence that no Desktop app supervises this PID permits a stop; an inspection
+  // that failed or is unsupported here proves nothing about the parent.
+  if (desktop.kind !== "none") return refuse(desktop.kind === "desktop" ? "desktop supervision" : "desktop supervision unverified");
   if (await io.proveHome(live).catch(() => "indeterminate" as const) !== "proven") return refuse("home ownership unproven");
   const instance = io.startIdentity(pid);
   const identity = await io.identity(live).catch(() => null);

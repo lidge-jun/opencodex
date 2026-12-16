@@ -69,12 +69,33 @@ test("no compatible candidate leaves the pin untouched", () => {
 
 test("a concurrent selection change is not overwritten", () => {
   const f = fixture();
-  const result = recoverCodexRuntimeForCatalog(() => {
+  const result = recoverCodexRuntimeForCatalog(supported => {
+    if (!supported.has("persistent")) return false;
     persistCodexRuntime({ command: f.old, version: "0.177.3", source: "configured" }, f.deps, "discovered");
     return true;
   }, f.deps);
   expect(result).toEqual({ kind: "none", reason: "selection_changed" });
   expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.old);
+});
+
+test("a selection that is compatible when re-checked after the stamp is not replaced", () => {
+  const f = fixture(); const before = readFileSync(join(f.configDir, "codex-runtime.json"), "utf8");
+  // The caller's verdict came from an earlier selection; the stamped one already accepts the catalog.
+  const result = recoverCodexRuntimeForCatalog(() => true, f.deps);
+  expect(result).toEqual({ kind: "none", reason: "selection_compatible" });
+  expect(readFileSync(join(f.configDir, "codex-runtime.json"), "utf8")).toBe(before);
+});
+
+test("a broken pinned runtime resolves to the newest working candidate, not an older PATH entry", () => {
+  const f = fixture();
+  const pathDir = join(f.root, "bin"); const onPath = join(pathDir, "codex");
+  mkdirSync(pathDir, { recursive: true }); writeFileSync(onPath, "binary"); chmodSync(onPath, 0o755);
+  rmSync(f.old);
+  const deps = { ...f.deps, env: { ...f.deps.env, PATH: pathDir },
+    execFileSync: (file: string) => file === onPath ? "codex-cli 0.170.0" : f.deps.execFileSync(file) };
+  const result = resolveCodexRuntime(deps);
+  expect(result.replacedConfigured?.from.command).toBe(f.old);
+  expect(result.runtime.command).toBe(f.newer);
 });
 
 test("an unpinned discovery is superseded by the daemon release", () => {
@@ -105,7 +126,11 @@ test("three broken newest releases do not fall through to an older fourth", () =
 test.skipIf(process.platform === "win32")("recovery reads the replacement's actual bundled catalog", () => {
   const f = fixture();
   writeFileSync(f.newer, "#!/bin/sh\nprintf '%s\\n' '{\"models\":[{\"slug\":\"fixture\",\"base_instructions\":\"fixture\",\"supported_reasoning_levels\":[{\"effort\":\"high\"},{\"effort\":\"persistent\"}]}]}'\n");
-  const { supportedEfforts: _unused, ...deps } = f.deps;
+  // The selected runtime's own ladder is re-read after the stamp, so it needs a real catalog too.
+  writeFileSync(f.old, "#!/bin/sh\nprintf '%s\\n' '{\"models\":[{\"slug\":\"fixture\",\"base_instructions\":\"fixture\",\"supported_reasoning_levels\":[{\"effort\":\"high\"}]}]}'\n");
+  // 0.167.0, as on the fleet: from 0.177.0 the ladder grants Persistent regardless of the bundled catalog.
+  const { supportedEfforts: _unused, ...rest } = f.deps;
+  const deps = { ...rest, execFileSync: (file: string) => file === f.old ? "codex-cli 0.167.0" : rest.execFileSync(file) };
   expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps).kind).toBe("repinned");
   expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
 });

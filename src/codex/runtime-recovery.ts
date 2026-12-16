@@ -17,15 +17,22 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   const stamp = observeCodexRuntimeSelection(deps);
   const { result, valid } = discoverCodexRuntimeCandidates(deps);
   if (result.runtime.source === "environment") return { kind: "environment-override" };
-  const from = valid.find(candidate => candidate.source === "configured")
-    ?? result.replacedConfigured?.from ?? result.runtime;
-  const candidates = valid.filter(candidate => candidate.command !== from.command && candidate.version !== null
-    && (from.version === null || compareCodexVersions(candidate.version, from.version) > 0))
+  const ladder = (runtime: ResolvedCodexRuntime) => deps.supportedEfforts
+    ? deps.supportedEfforts(runtime)
+    : codexSupportedReasoningEfforts({ commandCandidates: () => [runtime.command], selectedRuntime: runtime });
+  // The runtime this selection actually resolves to: a still-valid configured record, otherwise what the
+  // resolver picked instead of a broken one. Its incompatibility is re-proven AFTER the stamp, so a
+  // selection that changed before the stamp is never replaced on another selection's verdict.
+  const judged = valid.find(candidate => candidate.source === "configured") ?? result.runtime;
+  const from = valid.find(candidate => candidate.source === "configured") ?? result.replacedConfigured?.from ?? result.runtime;
+  const judgedLadder = ladder(judged);
+  if (!judgedLadder) return { kind: "none", reason: "selection_unverified" };
+  if (accepts(judgedLadder)) return { kind: "none", reason: "selection_compatible" };
+  const candidates = valid.filter(candidate => candidate.command !== judged.command && candidate.version !== null
+    && (judged.version === null || compareCodexVersions(candidate.version, judged.version) > 0))
     .sort((a, b) => compareCodexVersions(b.version, a.version));
   for (const candidate of candidates) {
-    const supported = deps.supportedEfforts
-      ? deps.supportedEfforts(candidate)
-      : codexSupportedReasoningEfforts({ commandCandidates: () => [candidate.command], selectedRuntime: candidate });
+    const supported = ladder(candidate);
     if (!supported || !accepts(supported)) continue;
     try {
       if (!persistCodexRuntimeIfUnchanged(candidate, stamp, deps, "discovered")) return { kind: "none", reason: "selection_changed" };

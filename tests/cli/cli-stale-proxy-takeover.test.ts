@@ -42,6 +42,9 @@ describe("takeover safety boundaries", () => {
       { commandLine: () => "node foreign-server.js" },
       { desktop: () => ({ kind: "desktop" as const, runtimePid: 12345, supervisorPid: 3, app: "app", proxy: "proxy" }) },
       { desktop: () => ({ kind: "unknown" as const, reason: "unknown", desktopSeen: true }) },
+      { desktop: () => ({ kind: "unknown" as const, reason: "parent unreadable", desktopSeen: false }) },
+      { desktop: () => ({ kind: "unsupported" as const }) },
+      { desktop: () => { throw new Error("inspection failed"); } },
     ]) {
       const f = fixture(); expect(await takeOverStaleProxy(live, { ...f.io, ...overrides })).toBe(false); expect(f.stopped()).toBe(0);
     }
