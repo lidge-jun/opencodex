@@ -384,13 +384,13 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["account","grok-reset-coupons"],
-    summary: "Inspect or redeem Grok billing reset coupons; redemption is journaled and idempotent.",
+    summary: "Inspect Grok reset coupons. Redeem coupons in the OCX dashboard.",
     routes: [{"method":"GET","path":"/api/grok/reset-coupons"},{"method":"POST","path":"/api/grok/reset-coupons/consume"}],
-    flags: [{"name":"--consume","value":"boolean","summary":"Redeem one reset coupon; requires --yes."},{"name":"--yes","value":"boolean","summary":"Explicit confirmation required by --consume."},{"name":"--token-id","value":"string","summary":"Redeem a specific reset token instead of the default selection."},{"name":"--operation-id","value":"string","summary":"UUIDv4 making a redemption idempotent: retries replay the journaled outcome."},{"name":"--json","value":"boolean","summary":"Emit the coupon list or redemption result as JSON."}],
+    flags: [{"name":"--consume","value":"boolean","summary":"Legacy spend request; the CLI cannot authorize redemption."},{"name":"--yes","value":"boolean","summary":"Legacy confirmation for --consume; not a dashboard session."},{"name":"--token-id","value":"string","summary":"Coupon selected for a legacy --consume request."},{"name":"--operation-id","value":"string","summary":"UUIDv4 retry identity for a legacy --consume request."},{"name":"--json","value":"boolean","summary":"Emit the coupon inventory as JSON."}],
     mutates: true,
     json: "payload",
-    details: ["Without --consume this is a read: remaining coupons and their validity windows.","The operation is journaled before the upstream call, so retrying the same --operation-id replays the recorded outcome instead of spending a second coupon."],
-    usage: "ocx account grok-reset-coupons [account-id] [--consume --yes [--token-id <token-id>] [--operation-id <uuid>]] [--json]",
+    details: ["An admin token can inspect remaining coupons and their validity windows. To redeem, open the account’s ticket badge under Providers > xAI Grok > Accounts in the dashboard. Redemption requires a dashboard session; --consume --yes is accepted for compatibility only."],
+    usage: "ocx account grok-reset-coupons [account-id] [--json]",
   },
   {
     command: ["usage"],

@@ -118,16 +118,22 @@ test("an open-operation retry without a token reuses its journaled coupon", asyn
 
 test("a CLI consume confirmation cannot substitute for a dashboard session", async () => {
   const redeem = confirmedRedemption();
-  const responses: Array<{ status: number; code: string }> = [];
+  const responses: number[] = [];
   const deps = { baseUrl: "http://localhost", fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
     const response = (await handleGrokCouponRoutes({ ...request(), req, url: new URL(req.url), principal: "admin-token" }))!;
-    responses.push({ status: response.status, code: (await response.clone().json()).error.code });
+    responses.push(response.status);
     return response;
   }) as typeof fetch };
-  spies.push(spyOn(console, "error").mockImplementation(() => {}));
-  expect(await handleAccountAuthCommand("grok-reset-coupons", ["--consume", "--yes", "--operation-id", OP], deps)).toBeGreaterThan(0);
-  expect(responses).toEqual([{ status: 403, code: "session_required" }]);
+  const stderr = spyOn(console, "error").mockImplementation(() => {});
+  const stdout = spyOn(console, "log").mockImplementation(() => {});
+  spies.push(stderr, stdout);
+  expect(await handleAccountAuthCommand("grok-reset-coupons", ["--consume", "--yes", "--operation-id", OP], deps)).toBe(1);
+  expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Providers > xAI Grok > Accounts in the OCX dashboard"));
+  expect(stdout).not.toHaveBeenCalled();
+  expect(await handleAccountAuthCommand("grok-reset-coupons", ["fixture-account", "--json"], deps)).toBe(0);
+  expect(JSON.parse(stdout.mock.calls[0]![0])).toMatchObject({ remaining: 1, tokens: [TOKEN] });
+  expect(responses).toEqual([403, 200]);
   expect(redeem).not.toHaveBeenCalled();
 });
 

@@ -427,8 +427,8 @@ priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|r
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes [--credit-id <credit-id> --operation-id <uuid>]]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Consulta los créditos de reinicio de Codex.
+grok-reset-coupons [<id>] [--json]  Consulta los cupones de reinicio de Grok.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -708,45 +708,26 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json` devuelve `{ ok: true, id: string | null, label?: string }` y nunca incluye la clave.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Inspeccione los créditos de reinicio Codex para una cuenta. Consumir un crédito es destructivo y requiere `--consume` y `--yes`.
+Consulta los créditos de reinicio de Codex. Puedes consultar el inventario con un token de administrador. Las opciones antiguas `--consume --yes` no autorizan el canje.
 
-Para vincular el consumo a la cuenta inspeccionada, ejecuta `ocx account reset-credits main --confirm-account --json`.
-Guarda el valor de `accountReceipt` y pásalo con `--consume --yes --account-receipt <receipt>`.
-También puedes usar el ID de una cuenta del grupo o elegir un crédito concreto. Si cambia la cuenta o el miembro,
-el servidor rechaza el consumo. La inspección falla si el servidor no puede proporcionar el comprobante.
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-Para gastar un crédito concreto, pasa su ID de la salida de inspección con
-`--consume --yes --credit-id <credit-id> --operation-id <uuid>`. Sin `--credit-id`, el servidor elige qué
-crédito gastar. `--credit-id` solo es válido con un consumo confirmado; un valor vacío o mal formado se
-rechaza antes de enviar ninguna solicitud. Un proxy demasiado antiguo para elegir un crédito responde con un
-error, y la CLI no recurre a un consumo que dejaría que ese proxy eligiera el crédito.
-El ID de operación debe ser un UUIDv4. Consérvalo junto con el ID de crédito y reutiliza ambos al reintentar la misma redención.
+Para canjear un crédito, abre **Reset Credits** en la cuenta correspondiente del panel de OCX.
 
-Después de un `reset` confirmado, el nuevo uso puede recuperar el tiempo de reutilización derivado del restablecimiento compartido elegible existente de la misma cuenta. Las cuentas en pausa, las cuentas que necesitan reautenticación y los tiempos de reutilización propiedad de una sonda en curso quedan excluidos de esta recuperación. Una actualización de uso fallida u ocupada tras el consumo confirmado no requiere otro crédito: vuelva a comprobar el uso en lugar de repetir `--consume`. El éxito del consumo no garantiza la capacidad de rotación; consulte el [contrato de recuperación de la API de gestión](/es/reference/management-api/#codex-authentication-delegation) para restablecer/reproducir, frescura y límites de alcance.
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
-
-Inspecciona los cupones restantes o canjea uno por una cuenta xAI / Grok.
-
-Cuando se invoca sin `--consume`, devuelve los tokens de cupón disponibles y las ventanas de validez:
+Consulta los cupones de reinicio de Grok. Puedes consultar el inventario con un token de administrador. Las opciones antiguas `--consume --yes` no autorizan el canje.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-Canjear un cupón de reinicio muta el estado de facturación y agota permanentemente un token de cupón. `--consume` requiere estrictamente `--yes`:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-Pase `--operation-id <uuid>` (debe ser un UUIDv4 válido) para garantizar la liquidación idempotente. Si la red cae o se vuelve a intentar la orden, IDs de operación idénticas reproducen el resultado grabado de forma duradera en lugar de consumir un segundo cupón.
-
-El comando sale con un valor distinto de cero a menos que el código establecido sea `redeemed` (incluido un `redeemed` reproducido). Cuando el resultado no está confirmado (un código establecido ausente o no reconocido, `attempt_unresolved`, `attempt_in_progress`, `attempt_reconcile_failed`, `operation_state_changed`, `operation_token_mismatch`, `attempt_mark_failed` o `ledger_unavailable`/`capacity` con un id de operación), imprime el `--operation-id` que debe conservar; vuelva a ejecutar con ese mismo id en lugar de iniciar una nueva operación. Un rechazo registrado (`auth_failed`, `fetch_resets_failed`, `no_coupons_available`, `coupon_unavailable` o `token_unresolved`), como un fallo repetido, imprime `Coupon was not redeemed (<code>)`; cualquier otro código establecido cuenta como no confirmado.
+Para canjear un cupón, abre **Providers > xAI Grok > Accounts** en el panel de OCX y selecciona el icono de billete de la cuenta.
 
 ### `ocx account main <subcommand>`
 
