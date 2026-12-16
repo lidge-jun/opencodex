@@ -782,6 +782,13 @@ skipped as `child-busy`. The Child's pinned sync may still restart its own OpenC
 after applying changed Home settings. If the Home times out and stops its local SSH process, a remote
 sync already running may continue on the Child.
 
+A Child whose catalog and Codex settings synced still exits 0 when route intent left an optional
+client (any client except Codex, such as Aside or Claude Desktop) failed or in conflict. It prints
+each such client as a warning, and its pinned sync tells the Home, which reports the Child `synced`
+with reason `optional-client-warnings` and exits 6. A Codex route failure still fails the Child's
+sync. A Home older than this change reports such a Child as plainly synced; `ocx route to status`
+shows the per-client outcomes either way.
+
 If an update is in flight or the shared update/sync mutex cannot be determined, sync changes nothing, reports `update-in-flight`, and exits 7. When a marker left by an interrupted update in OpenCodex 2.100.x or earlier causes the refusal, stderr also names the marker and its recovery; see [Update Failed](/troubleshooting/update-failed/#if-every-update-and-sync-says-update-in-flight). If another sync holds the mutex, it reports `sync-in-progress` and exits 1; a Home counts that Child as failed and exits 6 when its own sync succeeded. With `--json`, either refusal prints one result document with the Home skipped and the refusal reason in `fanout.reason`.
 
 An explicitly requested restart also runs after a successful committed `config.toml` change, even if the catalog and cache bytes are unchanged. A configuration-only no-op, refusal, preflight, or rolled-back write does not trigger it. Without a restart flag, sync never automatically restarts Codex.
@@ -1750,7 +1757,7 @@ These commands start one job on the Home for Home-initiated Children and print i
 | Exit | Meaning |
 |---|---|
 | 0 | every item `succeeded` or is `up-to-date`, and every requested restart went out; with `--no-wait`, the job was accepted and may still be running (read it again for the result) |
-| 6 | an item is `busy`, `offline`, `refused`, `owner-action` or `unsupported`, or succeeded with a reason such as `restart-skipped:link-active` or `post-update-sync-failed` |
+| 6 | an item is `busy`, `offline`, `refused`, `owner-action` or `unsupported`, or succeeded with a reason such as `restart-skipped:link-active`, `post-update-sync-failed` or `optional-client-warnings` |
 | 1 | an item `failed` or is `uncertain`, an item state this CLI does not know, the job did not finish within its wait, or a Home not bound to loopback |
 | 2 | invalid arguments, for example a restart with `--all` or `update` without `--yes` |
 | 4 | an unknown link, or a Home without Child operations |
