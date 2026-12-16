@@ -34,7 +34,7 @@ export function classifyUsageClient(headers: Headers): UsageClient {
   if (originator.length > MAX_HEADER_LENGTH || userAgent.length > MAX_HEADER_LENGTH) return "unknown";
 
   let originClient: UsageClient | undefined;
-  if (originator === "codex_cli_rs" || originator === "codex-tui") originClient = "codex_cli";
+  if (originator === "codex_cli_rs" || originator === "codex-tui" || originator === "codex_exec") originClient = "codex_cli";
   else if (originator === "Codex Desktop" || originator === "codex_desktop") originClient = "codex_desktop";
   else if (originator === "codex_vscode") originClient = "codex_ide";
   else if (originator === "opencode") originClient = "opencode";
@@ -50,6 +50,7 @@ export function classifyUsageClient(headers: Headers): UsageClient {
   else if (/^HermesAgent\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "hermes";
   else if (/^opencode\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "opencode";
   else if (/^codex_cli_rs\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "codex_cli";
+  else if (/^codex_exec\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "codex_cli";
   else if (/^T3 Code\/[A-Za-z0-9][A-Za-z0-9._+-]*(?:\s|$)/i.test(userAgent)) agentClient = "t3code";
   // Antigravity desktop sends `antigravity/hub/<ver> (...)`; the agy CLI talks through Google's GenAI SDK
   // with no originator. The SDK prefix alone is generic, so a caller with its own originator keeps its name.
