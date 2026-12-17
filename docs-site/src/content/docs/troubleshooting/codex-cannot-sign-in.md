@@ -131,9 +131,10 @@ as written by Codex CLI, `"api_key"`, or omitted `auth_mode`, with nullish
 `tokens` and a non-blank `OPENAI_API_KEY`) has no ChatGPT identity to collide
 with, so it does not block Pool OAuth collision checks or Pool-only pause and
 resume. A valid ChatGPT login continues to participate in collision checks and
-linked pause/resume normally, while malformed, unreadable, or incomplete auth
-files (such as `"chatgpt"` without valid tokens) still fail closed with a
-retryable refusal.
+linked pause/resume normally, while unreadable or malformed auth files and
+envelopes that lack both `tokens.access_token` and a valid API-key-only shape
+(such as `"chatgpt"` without an `access_token`) fail closed with a retryable
+refusal.
 
 After OAuth completes, account warmup normally probes `gpt-5.6-luna` first and
 retries with `gpt-5.5` and then `gpt-6-luna` on HTTP `400` or `404` responses
