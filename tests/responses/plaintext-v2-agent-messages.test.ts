@@ -10,6 +10,7 @@ import {
   restorePlaintextV2AgentMessageCallsInJsonResult,
   shouldPreparePlaintextV2AgentMessages,
 } from "../../src/responses/plaintext-v2-agent-messages";
+import { restoreRoutedNamespaceCallsInJson } from "../../src/responses/namespace-tool-compat";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 
 const createResponsesPassthroughAdapter = (...args: Parameters<typeof createResponsesPassthroughAdapterProduction>) =>
@@ -734,7 +735,7 @@ describe("plaintext v2 agent message route policy", () => {
     const initial = { type: "additional_tools", role: "developer", tools };
     const body = { input: [initial, { type: "message", role: "user", content: "delegate" }] };
     const before = structuredClone(body);
-    expect(shouldPreparePlaintextV2AgentMessages({ enabled: true, inboundWire: "responses", canonicalChatGpt: true, requestBody: body })).toBe(true);
+    expect(shouldPreparePlaintextV2AgentMessages({ enabled: true, inboundWire: "responses", supportedDestination: true, requestBody: body })).toBe(true);
     const prepared = preparePlaintextV2AgentMessages(body);
     expect(prepared.namespaceAliased).toBe(true);
     const result = prepared.body as { tools?: unknown; input: Array<typeof initial> };
@@ -751,12 +752,12 @@ describe("plaintext v2 agent message route policy", () => {
     ]) expect(preparePlaintextV2AgentMessages(rejected).namespaceAliased).toBe(false);
   });
 
-  test("requires an explicit opt-in, Responses inbound, canonical ChatGPT, and a v2 catalog", () => {
+  test("requires an explicit opt-in, Responses inbound, a supported destination, and a v2 catalog", () => {
     const requestBody = { tools: [{ type: "namespace", name: "collaboration", tools: [collaborationTool("spawn_agent")] }] };
     const baseline = {
       enabled: true,
       inboundWire: "responses",
-      canonicalChatGpt: true,
+      supportedDestination: true,
       requestBody,
     };
     expect(shouldPreparePlaintextV2AgentMessages(baseline)).toBe(true);
@@ -765,7 +766,7 @@ describe("plaintext v2 agent message route policy", () => {
     expect(preparePlaintextV2AgentMessages(additionalOnly).namespaceAliased).toBe(false);
     expect(shouldPreparePlaintextV2AgentMessages({ ...baseline, enabled: false })).toBe(false);
     expect(shouldPreparePlaintextV2AgentMessages({ ...baseline, inboundWire: "anthropic" })).toBe(false);
-    expect(shouldPreparePlaintextV2AgentMessages({ ...baseline, canonicalChatGpt: false })).toBe(false);
+    expect(shouldPreparePlaintextV2AgentMessages({ ...baseline, supportedDestination: false })).toBe(false);
     expect(shouldPreparePlaintextV2AgentMessages({
       ...baseline,
       requestBody: { tools: [collaborationTool("spawn_agent")] },
@@ -827,6 +828,38 @@ describe("canonical Responses adapter plaintext v2 integration", () => {
     expect(request.plaintextV2AgentMessageToolNames).toBeUndefined();
     expect(request.plaintextV2AgentMessageAliasedToolNames).toBeUndefined();
   });
+});
+
+test("the official API child reply round-trips through flat tool choice and client restoration only when opted in", () => {
+  const flag = "OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT";
+  const previous = process.env[flag];
+  try {
+    for (const [mode, experiment, path, compiled, authMode] of [
+      [true, "1", "/v1/responses", true, "key"], [true, "1", "/v1/responses", true, undefined],
+      [true, "0", "/v1/responses", false, "key"], [false, "1", "/v1/responses", false, "key"],
+      [true, "1", "/other", false, "key"], [true, "1", "/v1/responses", false, "oauth"],
+      [true, "1", "/v1/responses", false, "forward"],
+    ] as const) {
+      process.env[flag] = experiment;
+      const provider = { adapter: "openai-responses", ...(authMode ? { authMode } : {}), baseUrl: "https://api.openai.com", responsesPath: path };
+      const rawBody = { model: "test", input: "send test receipt", tools: [{ type: "namespace", name: "collaboration",
+        tools: [collaborationTool("spawn_agent"), collaborationTool("send_message")] }],
+        tool_choice: { type: "function", namespace: "collaboration", name: "send_message" } };
+      const req = createResponsesPassthroughAdapter(provider).buildRequest({ modelId: "test", context: { messages: [] },
+        stream: true, options: {}, _rawBody: rawBody, _plaintextV2AgentMessages: mode }, { headers: new Headers() });
+      const sent = JSON.parse(req.body);
+      const decl = sent.tools.find((tool: {name: string}) => tool.name === sent.tool_choice.name);
+      expect(decl.parameters.properties.message.encrypted).toBe(compiled ? undefined : true);
+      expect(decl.name).toBe(compiled ? "collaboration-optimize__deliver_delegated_message" : "collaboration__send_message");
+      const args = JSON.stringify({ message: "test receipt" });
+      const res = JSON.stringify({ output: [{ type: "function_call", name: decl.name, arguments: args }] });
+      const nested = restoreRoutedNamespaceCallsInJson(res, req.convertedRoutedNamespaceToolAliases!);
+      const client = restorePlaintextV2AgentMessageCallsInJson(nested, req.plaintextV2AgentMessageToolNames ?? new Set(), req.plaintextV2AgentMessageAliasedToolNames);
+      expect(JSON.parse(client).output[0]).toMatchObject({ namespace: "collaboration", name: "send_message", arguments: args });
+    }
+  } finally {
+    if (previous === undefined) delete process.env[flag]; else process.env[flag] = previous;
+  }
 });
 
 describe("plaintext V2 refusal boundaries", () => {
