@@ -185,9 +185,11 @@ describe("Mistral Vibe ACP pure parts", () => {
     expect(resolveVibeAcpBinary({ OPENCODEX_VIBE_ACP_BIN: "/opt/vibe/vibe-acp", HOME: home }, () => "/usr/bin/vibe-acp", "linux")).toBe("/opt/vibe/vibe-acp");
     expect(resolveVibeAcpBinary({ OPENCODEX_VIBE_ACP_BIN: "vibe-acp", HOME: home }, () => "/usr/bin/vibe-acp", "linux")).toBeUndefined();
     expect(resolveVibeAcpBinary({ HOME: home }, () => "/usr/bin/vibe-acp", "darwin")).toBe("/usr/bin/vibe-acp");
-    if (process.platform !== "win32") expect(resolveVibeAcpBinary({ HOME: home }, () => null, "darwin")).toBe(local);
-    chmodSync(local, 0o644);
-    expect(resolveVibeAcpBinary({ HOME: home }, () => null, "darwin")).not.toBe(local);
+    if (process.platform !== "win32") {
+      expect(resolveVibeAcpBinary({ HOME: home }, () => null, "darwin")).toBe(local);
+      chmodSync(local, 0o644);
+      expect(resolveVibeAcpBinary({ HOME: home }, () => null, "darwin")).not.toBe(local);
+    }
     expect(vibeAcpInstallCandidates({ HOME: home }, "win32")).toEqual([]);
   });
 
