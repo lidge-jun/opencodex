@@ -3,6 +3,7 @@ import { OAuthCallbackFlow, type OAuthCallbackFlowOptions } from "./callback-ser
 import { generatePKCE } from "./pkce";
 import type { OAuthController, OAuthCredentials } from "./types";
 import { BOUNDED_BODY_MAX_BYTES, readBoundedResponseBytes } from "../lib/bounded-body";
+import { cancelResponseBodyBestEffort } from "../lib/upstream-retry";
 
 export const ORCAROUTER_DEFAULT_API_BASE_URL = "https://api.orcarouter.ai";
 export const ORCAROUTER_DEFAULT_AUTH_BASE_URL = "https://www.orcarouter.ai";
@@ -169,6 +170,7 @@ export class OrcaRouterOAuthFlow extends OAuthCallbackFlow {
       throw new Error("OrcaRouter key exchange failed: network error", { cause: error });
     }
     if (!response.ok) {
+      cancelResponseBodyBestEffort(response);
       // The body is deliberately not reflected: authentication error payloads must
       // never turn a code, verifier, or accidentally returned key into console output.
       throw new Error(`OrcaRouter key exchange failed with HTTP ${response.status}`);

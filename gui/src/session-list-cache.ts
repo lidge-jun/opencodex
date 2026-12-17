@@ -2,6 +2,7 @@
  * SessionStorage helpers for non-secret GUI list/summary shapes (SWR seeds).
  * Never store API keys, tokens, or credentials here — XSS can read sessionStorage.
  */
+import { useMemo } from "react";
 
 /** Envelope marker: distinguishes a timestamped entry from a legacy raw value. */
 const CACHED_AT_KEY = "__ocxCachedAt";
@@ -49,6 +50,12 @@ export function readSessionListCacheEntry<T>(key: string): SessionListEntry<T> |
   } catch {
     return null;
   }
+}
+
+export function useSessionListCacheEntry<T>(key: string, active: boolean): SessionListEntry<T> | null {
+  // A kept-mounted tab can reseed after its resource is evicted.
+  const source = useMemo(() => ({ key, active }), [key, active]);
+  return useMemo(() => readSessionListCacheEntry<T>(source.key), [source]);
 }
 
 /** Write a seed with its write time so a revisit can decide whether to revalidate. */

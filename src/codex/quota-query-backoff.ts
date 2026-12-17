@@ -1,4 +1,5 @@
 import { getConfigDir } from "../config/paths";
+import { cancelResponseBodyBestEffort } from "../lib/upstream-retry";
 import { parseRetryAfterMs } from "./routing/cooldown-math";
 
 const BASE_DELAY_MS = 5 * 60_000;
@@ -61,6 +62,10 @@ export function pruneRemovedCodexPoolUsageAccounts(configuredIds: ReadonlySet<st
   }
 }
 
+function discardUnreadBody(response: Response | undefined): void {
+  if (response && !response.bodyUsed) cancelResponseBodyBestEffort(response);
+}
+
 /** Shared by main, pool and 401-replay usage reads. Cache bypass does not bypass pacing. */
 export async function fetchCodexUsage<T>(
   key: string,
@@ -71,7 +76,16 @@ export async function fetchCodexUsage<T>(
   if (schedule.unpaced) {
     onDispatch?.();
     const response = await (schedule.transport ?? fetch)("https://chatgpt.com/backend-api/wham/usage", init);
-    return { kind: "owner", response, settle: () => {} };
+    let settled = false;
+    return {
+      kind: "owner",
+      response,
+      settle: () => {
+        if (settled) return;
+        settled = true;
+        discardUnreadBody(response);
+      },
+    };
   }
   const pacingKey = scopedKey(schedule.pacingKey ?? baseQueryKey(key));
   key = scopedKey(key);
@@ -102,37 +116,41 @@ export async function fetchCodexUsage<T>(
   const settle = (usable: boolean, result?: T) => {
     if (!attempt.inFlight) return;
     attempt.inFlight = false;
-    if (attempts.get(key) === attempt) {
-      if (usable || response?.status === 401 || response?.status === 403) {
-        attempts.delete(key);
-        if (usable) {
-          sharedDeadlines.delete(pacingKey);
-          if (pacingKey !== key && attempts.get(pacingKey)?.inFlight === false)
-            attempts.delete(pacingKey);
+    try {
+      if (attempts.get(key) === attempt) {
+        if (usable || response?.status === 401 || response?.status === 403) {
+          attempts.delete(key);
+          if (usable) {
+            sharedDeadlines.delete(pacingKey);
+            if (pacingKey !== key && attempts.get(pacingKey)?.inFlight === false)
+              attempts.delete(pacingKey);
+          }
+        }
+        else {
+          const at = now();
+          const delay = schedule.recoveryProbe ? BASE_DELAY_MS : nextQuotaQueryDelay(previous?.delay);
+          const retryAfter = parseRetryAfterMs(response?.headers.get("retry-after"), at) ?? 0;
+          const settledBase = pacingKey === key ? previous : attempts.get(pacingKey);
+          const settledShared = sharedDeadlines.get(pacingKey);
+          const after = Math.max(previous?.after ?? 0, settledBase?.after ?? 0, settledShared?.after ?? 0,
+            at + Math.max(delay, retryAfter));
+          const retryAfterUntil = Math.max(previous?.retryAfterUntil ?? 0,
+            settledBase?.retryAfterUntil ?? 0, settledShared?.retryAfterUntil ?? 0, at + retryAfter);
+          attempts.set(key, { delay, after,
+            ...(attempt.poolAccountId ? { poolAccountId: attempt.poolAccountId } : {}),
+            ...(retryAfterUntil > 0 ? { retryAfterUntil } : {}), inFlight: false });
+          if (pacingKey !== key) {
+            if (!sharedDeadlines.has(pacingKey) && sharedDeadlines.size >= MAX_ENTRIES)
+              sharedDeadlines.delete(sharedDeadlines.keys().next().value!);
+            sharedDeadlines.set(pacingKey, { after, retryAfterUntil,
+              ...(attempt.poolAccountId ? { poolAccountId: attempt.poolAccountId } : {}) });
+          }
         }
       }
-      else {
-        const at = now();
-        const delay = schedule.recoveryProbe ? BASE_DELAY_MS : nextQuotaQueryDelay(previous?.delay);
-        const retryAfter = parseRetryAfterMs(response?.headers.get("retry-after"), at) ?? 0;
-        const settledBase = pacingKey === key ? previous : attempts.get(pacingKey);
-        const settledShared = sharedDeadlines.get(pacingKey);
-        const after = Math.max(previous?.after ?? 0, settledBase?.after ?? 0, settledShared?.after ?? 0,
-          at + Math.max(delay, retryAfter));
-        const retryAfterUntil = Math.max(previous?.retryAfterUntil ?? 0,
-          settledBase?.retryAfterUntil ?? 0, settledShared?.retryAfterUntil ?? 0, at + retryAfter);
-        attempts.set(key, { delay, after,
-          ...(attempt.poolAccountId ? { poolAccountId: attempt.poolAccountId } : {}),
-          ...(retryAfterUntil > 0 ? { retryAfterUntil } : {}), inFlight: false });
-        if (pacingKey !== key) {
-          if (!sharedDeadlines.has(pacingKey) && sharedDeadlines.size >= MAX_ENTRIES)
-            sharedDeadlines.delete(sharedDeadlines.keys().next().value!);
-          sharedDeadlines.set(pacingKey, { after, retryAfterUntil,
-            ...(attempt.poolAccountId ? { poolAccountId: attempt.poolAccountId } : {}) });
-        }
-      }
+      attempt.resolve?.(result);
+    } finally {
+      discardUnreadBody(response);
     }
-    attempt.resolve?.(result);
   };
   try {
     onDispatch?.();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { WorkspaceSuggestions } from "../components/route-board/WorkspaceSuggestions";
 import ComboWorkspace from "../components/ComboWorkspace";
 import { comboVisionSidecarTargets } from "../combo-capabilities";
@@ -12,7 +12,7 @@ import {
 } from "../combo-workspace-data";
 import { hostDocumentHidden, onHostVisibilityChange } from "../host-visibility";
 import { hideRedundantChatGptForwardProviders } from "../provider-workspace/catalog";
-import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
+import { useSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { Notice } from "../ui";
 import { useT } from "../i18n/shared";
 import { useDataSurface } from "../data-surface";
@@ -81,14 +81,6 @@ function responseSucceeded(data: unknown): boolean {
     && (data as { success?: unknown }).success === true;
 }
 
-function seedCombos(cacheKey: string): CachedCombosPage | null {
-  return readSessionListCacheEntry<CachedCombosPage>(cacheKey)?.data ?? null;
-}
-
-function seedCombosCachedAt(cacheKey: string): number | null {
-  return readSessionListCacheEntry<CachedCombosPage>(cacheKey)?.cachedAt ?? null;
-}
-
 export default function Combos({
   apiBase,
   active = true,
@@ -106,7 +98,8 @@ export default function Combos({
 }) {
   const t = useT();
   const cacheKey = `ocx.combos.workspace.v2:${apiBase}`;
-  const cached = useMemo(() => seedCombos(cacheKey), [cacheKey]);
+  const cachedEntry = useSessionListCacheEntry<CachedCombosPage>(cacheKey, active);
+  const cached = cachedEntry?.data ?? null;
 
   /*
    * The last coherent payload, kept so a hidden panel can keep rendering.
@@ -280,7 +273,7 @@ export default function Combos({
     {
       isEmpty: () => false,
       initialData: cached ?? undefined,
-      initialDataCachedAt: seedCombosCachedAt(cacheKey),
+      initialDataCachedAt: cachedEntry?.cachedAt ?? null,
       staleAfterMs: 60_000,
       pollMs: 60_000,
       enabled: active,

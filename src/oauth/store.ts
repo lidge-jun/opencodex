@@ -397,7 +397,7 @@ function loadAuthStoreInternal(): { store: AuthStore; hadLegacy: boolean } {
   return result;
 }
 
-export function loadAuthStore(): AuthStore {
+function readAuthStore(): AuthStore {
   // A passive ownership check (a Remote Link Child, #6959) must see an external replacement
   // without repairing, hardening, or publishing a roster. It cannot establish ownership of an
   // unreadable store, so a corrupt file reads as empty rather than being backed up here.
@@ -405,6 +405,27 @@ export function loadAuthStore(): AuthStore {
     try { return peekAuthStore(); } catch { return {}; }
   }
   return loadAuthStoreInternal().store;
+}
+
+let authStoreReadScope: { store?: AuthStore } | undefined;
+
+/**
+ * Share one lazy auth read across a synchronous routing decision, including its
+ * quota ownership checks. The snapshot ends before any async dispatch or write.
+ */
+export function withAuthStoreReadSnapshot<Args extends unknown[], Result>(
+  read: (...args: Args) => Result,
+): (...args: Args) => Result {
+  return (...args: Args) => {
+    if (authStoreReadScope) return read(...args);
+    authStoreReadScope = {};
+    try { return read(...args); } finally { authStoreReadScope = undefined; }
+  };
+}
+
+export function loadAuthStore(): AuthStore {
+  if (!authStoreReadScope) return readAuthStore();
+  return authStoreReadScope.store ??= readAuthStore();
 }
 
 /**

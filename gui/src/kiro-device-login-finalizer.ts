@@ -8,7 +8,9 @@ export type KiroStatusResult =
   | { kind: "retry" };
 export type KiroStatusRead = { result: Promise<KiroStatusResult>; cancel: () => void };
 type Listener = (outcome: KiroFinalOutcome) => void;
-const active = new Map<string, Promise<KiroFinalOutcome>>();
+type ActiveFlow = { result: Promise<KiroFinalOutcome>; outcome?: KiroFinalOutcome };
+const MAX_TERMINAL_FLOWS = 64;
+const active = new Map<string, ActiveFlow>();
 const terminal = new Map<string, KiroFinalOutcome>();
 const listeners = new Map<string, Set<Listener>>();
 const keyFor = (apiBase: string, flowId: string) => JSON.stringify([apiBase, flowId]);
@@ -100,7 +102,16 @@ export function subscribeKiroDeviceFinal(apiBase: string, listener: Listener): (
 
 function finish(apiBase: string, flowId: string, outcome: KiroFinalOutcome): KiroFinalOutcome {
   const key = keyFor(apiBase, flowId);
-  if (terminal.has(key)) return terminal.get(key)!;
+  const flight = active.get(key);
+  const known = flight?.outcome ?? terminal.get(key);
+  if (known) return known;
+  // A pending status read can outlive the shared FIFO entry.
+  if (flight) flight.outcome = outcome;
+  while (terminal.size >= MAX_TERMINAL_FLOWS) {
+    const oldest = terminal.keys().next().value;
+    if (oldest === undefined) break;
+    terminal.delete(oldest);
+  }
   terminal.set(key, outcome);
   for (const listener of listeners.get(apiBase) ?? []) listener(outcome);
   return outcome;
@@ -125,32 +136,41 @@ export function finalizeKiroDeviceFlow(apiBase: string, flowId: string, expiresA
   inFlight?: KiroStatusRead, capture?: ApiTargetCapture): Promise<KiroFinalOutcome> {
   const key = keyFor(apiBase, flowId);
   const prior = active.get(key);
-  if (prior) return prior;
+  if (prior) return prior.result;
   const known = terminal.get(key);
   if (known) return Promise.resolve(known);
   const deadline = Math.min(Date.now() + 16 * 60_000, (expiresAt ?? Date.now() + 15 * 60_000) + 60_000);
-  const run = (async () => {
+  let resolve!: (outcome: KiroFinalOutcome) => void;
+  let reject!: (error: unknown) => void;
+  const result = new Promise<KiroFinalOutcome>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  const flight: ActiveFlow = { result };
+  active.set(key, flight);
+  void (async () => {
     let pending = inFlight;
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && !flight.outcome) {
       const remaining = deadline - Date.now();
       const read = pending ?? readKiroDeviceStatus(apiBase, flowId, Math.min(45_000, remaining), capture);
       pending = undefined;
       const status = await awaitStatusRead(read, remaining);
-      if (terminal.has(key)) return terminal.get(key)!;
       if (status.kind === "missing") return finish(apiBase, flowId, "ended");
       if (status.kind === "view") {
         const result = observeKiroDeviceFinal(apiBase, flowId, status.view);
         if (result) return result;
       }
       const retryRemaining = deadline - Date.now();
-      if (retryRemaining <= 0) break;
+      if (flight.outcome || retryRemaining <= 0) break;
       await delay(Math.min(2_000, retryRemaining));
     }
     // A close can hand off after expiry. Do not leave that inherited transport alive merely
     // because there was no remaining loop iteration in which the deadline wrapper could cancel it.
     pending?.cancel();
     return finish(apiBase, flowId, "ended");
-  })().finally(() => { active.delete(key); });
-  active.set(key, run);
-  return run;
+  })().then(
+    outcome => { active.delete(key); resolve(outcome); },
+    error => { active.delete(key); reject(error); },
+  );
+  return flight.result;
 }

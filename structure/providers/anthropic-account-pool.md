@@ -100,8 +100,8 @@ Pool 2 selector leaves `anthropic2` only through an operator blocked-model redir
 
 `anthropicRoutingFor(instance)` in `src/oauth/anthropic-routing.ts` binds account
 selection, affinity, quorum, manual preference, cooldown and rotation to one
-instance. Legacy named exports mean the primary pool. Model routes widen only
-within that instance's roster. Pure protocol/model transformations remain shared.
+instance. Legacy named exports mean the primary pool. Model routes widen only within that instance's roster.
+Eligibility, cooldown and session selection share one auth-store snapshot with quota ownership checks. Dispatch and refresh check the current store. Pure protocol/model transformations remain shared.
 Responses dispatch, continuation, sidecar and native Messages share the [finite funded-roster
 and physical-send intersection](../transports/responses-spend.md#credential-hop-reservations).
 Cooldown writes cannot shrink that request's snapshot; new accounts cannot enlarge it.
