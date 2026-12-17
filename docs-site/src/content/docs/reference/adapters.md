@@ -1183,6 +1183,13 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   current OpenCodex API key retains the same way, scoped to that key and the request's `thread-id` header, and revoking the key retires
   its sessions. Keyless HTTP requests, reconnects, explicit branches, and frames whose metadata names another thread or forks away
   from the socket's thread start fresh.
+- The context in use reported to the client never falls below the size of the client's own transcript. A resumed
+  session receives only the new messages and a full replay is clipped to the 180,000-byte budget, so the CLI's own count
+  can be far below the history Codex holds and later replays in full to another model. Usage therefore reports the larger
+  of the CLI's checkpoint and an estimate of the whole request (system text, history, tool results and tool schemas) as
+  the context in use (`total_tokens`). Request logs and cost keep the CLI's own input and cache counts. When that
+  history nears the window, this preset still refuses Codex's automatic compaction, and the refusal asks the user to run
+  `/compact` or to route automatic compaction to another model with `compactionRouting` (its `triggers` must include `"auto"`).
 - For replay troubleshooting, enable provider debug with `ocx debug provider on`. When history is clipped, the
   `agy-acp:prompt-budget` diagnostic reports pre-clip ingress and post-clip prompt byte counts, block counts, image count, and whether the selected user anchor (the latest substantive user block, or the last nonblank metadata-only user block when no substantive user message exists) was
   preserved or clipped. The byte counts measure the flattened prompt text, where each inline image is a short placeholder; image payloads are sent as separate blocks and are limited by the per-image and total image caps instead. Every nonblank user block newer than the latest substantive request is kept as a priority block too, even when it looks like client metadata. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.
