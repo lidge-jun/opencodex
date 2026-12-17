@@ -1331,6 +1331,9 @@ If prerequisites are missing, observation stays off and the model proxy continue
 Saving this preference does not start or stop the current service. Use its separate service
 controls for immediate changes. If a save cannot be confirmed, refresh its status before retrying.
 
+To keep Send open while the ChatGPT account is exhausted and another provider is available, see
+[Codex Desktop routed mode](/guides/codex-desktop-routed-mode/).
+
 A running service does not establish that Codex is connected through it. A normal app launch or
 an app updater can omit the managed connection argument. Save drafts, close Codex, then use
 **Open Codex** in this panel to restore that connection. This control never closes the app for you.
