@@ -36,6 +36,7 @@
   "google-vertex-key-project.test.ts": "adapters/google",
   "google-stream-fragmentation.test.ts": "adapters/google",
   "provider-quota-abliteration.test.ts": "providers",
+  "provider-quota-bf16.test.ts": "providers",
   "claude-inbound-tool-loading.test.ts": "claude-integration",
   "claude-client-delivery.test.ts": "claude-integration",
   "claude-compact-guidance.test.ts": "claude-integration",
