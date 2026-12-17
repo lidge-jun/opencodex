@@ -195,6 +195,13 @@ read usage without validating pending accounts. Relay the dashboard recovery
 instruction to the user; do not mint a GUI session or call the provider directly
 to work around this boundary. This also applies when operating a headless host.
 
+### Codex reset credits and Grok reset coupons
+
+Use `ocx account reset-credits <id|main>` or `ocx account grok-reset-coupons [<id>]`
+for read-only inspection. To spend a credit or coupon, direct the user to the
+account's **Reset Credits** dialog or Grok ticket badge in the dashboard.
+A CLI `--consume --yes` confirmation is not a dashboard session.
+
 If a future action spends the user's identity, credits, or reputation, gate it
 the same way rather than relying on a prompt an agent can answer, and document
 it here.
