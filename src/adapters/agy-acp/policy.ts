@@ -6,12 +6,14 @@
  * unattended Codex turn that Codex itself labels (a memory-pipeline turn, an automatic compaction or a spawned thread), a
  * combo member or a combo's internal decision call, a route chosen by subagent fallback, and a
  * request the listener classified as remote. No heuristic beyond those is applied.
- * `OCX_AGY_ACP_DELEGATION=1` at process startup lifts both refusals for every admitted request.
+ * `OCX_AGY_ACP_DELEGATION=1` at process startup lifts both refusals for every admitted request. Config selector
+ * rules for this provider are unchanged.
  */
 import { detectMemoryModelPhase } from "../../server/responses/memory-models";
 import { isThreadSpawnRequest, isThreadSpawnTurnMetadata } from "../../server/effort-policy";
 import { currentRequestIsLocal } from "../../lib/request-peer-scope";
-import { AGY_ACP_DELEGATION } from "../../config/schema/agy-acp-references";
+
+const AGY_ACP_DELEGATION = process.env.OCX_AGY_ACP_DELEGATION === "1";
 
 export const AGY_ACP_INTERACTIVE_ONLY = "agy_acp_interactive_only";
 export const AGY_ACP_LOCAL_ONLY = "agy_acp_local_only";

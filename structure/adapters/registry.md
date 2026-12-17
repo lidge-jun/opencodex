@@ -116,8 +116,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   check before any probe or spawn. Chat preserves both ACP refusal codes. Direct unattended
   Compact turns are refused before reasoning retention can write an archive. In a combo, the
   preflight refusal excludes the candidate without treating it as an attempted send.
-  The interactive-only and local-only refusals in this entry, and the selector checks and load repairs that match
-  them, are defaults that the [delegation opt-in](#antigravity-acp-delegation-opt-in) lifts.
+  The interactive-only and local-only request refusals in this entry are defaults that the
+  [delegation opt-in](#antigravity-acp-delegation-opt-in) lifts. The selector checks and load repairs above apply in both modes.
   Each `session/prompt` reserves and reports one physical inference send from
   the shared request budget, including a retried turn. Model selection is phase-aware and fails closed when the selected Gemini or Claude model is not
   confirmed against the current complete selector, including after a reply that reuses an opaque model ID.
@@ -282,13 +282,14 @@ changing contract inheritance or generic Responses Lite handling; see
 ## Antigravity ACP delegation opt-in
 
 Setting `OCX_AGY_ACP_DELEGATION=1` at process startup (`AGY_ACP_DELEGATION` in
-`src/config/schema/agy-acp-references.ts`, read once) lifts both the interactive-only and local-only refusals in
-`src/adapters/agy-acp/policy.ts` for every request that authentication and admission accept. It also skips the
-matching config checks (combo targets, `decisionModel` and `agyAcpUnattendedTargetIssues`), so disk loads keep
-those selectors and candidate writes and the management routes accept them. Nothing selects the provider
-automatically. Provider field checks, authentication, admission, quotas and the client tool safeguards are unchanged.
-Every admitted client can then spend the selected Google login, so the opt-in is for one user's own clients.
-Unset, or with any other value, the policy and config checks are the defaults described above.
+`src/adapters/agy-acp/policy.ts`, read once at module load) makes `agyAcpPolicyRefusal` return no refusal, which lifts
+both the interactive-only and local-only refusals for every request that authentication and admission accept. Direct
+and hub-linked subagent turns that select the provider therefore run. Config rules do not change:
+`src/config/schema/agy-acp-references.ts` still rejects the provider as a combo target, combo `decisionModel` and
+unattended selector, disk loads still repair those selectors, and salvage still drops a hand-edited combo that names
+it. Opting out needs no config change for that reason. Provider field checks, authentication, admission, quotas and the
+client tool safeguards are unchanged. Every admitted client can then spend the selected Google login, so the opt-in is
+for one user's own clients. Unset, or with any other value, the policy is the default described above.
 
 ## Wrapper-cycle and runtime validation policy
 
