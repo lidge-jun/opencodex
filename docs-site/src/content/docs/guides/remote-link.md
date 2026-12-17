@@ -263,6 +263,8 @@ ocx link probe <alias> [--proxy-command <cmd> --ssh-user <user> --ssh-port <port
 ocx link add <alias> [--plant] [--expect-fingerprint SHA256:…] [--proxy-command <cmd> --ssh-user <user> --ssh-port <port> [--ssh-identity-file <path>]] [--exclusive] [--operation-id <id>] [--require-ephemeral] [--json]
 ocx link port [--json]
 ocx link issue --alias <alias> --tunnel-port <port> [--json]
+ocx link issue --ephemeral --instance-id <id> --generation <n> --lease-ttl <seconds> --tunnel-port <port> [--json]
+ocx link renew --instance-id <id> --generation <n> --lease-ttl <seconds> [--json]
 ocx link status [--json]
 ocx link diagnostics [--limit <n>] [--since <iso-time|epoch-ms>] [--json]
 ocx link revoke --link-id <id> [--operation-id <id>] [--json]
@@ -445,6 +447,18 @@ Unlike a full `ocx` Child, a clean detached `ocx-child` host needs no pre-runnin
 An `ocx-child` Child refreshes the Home catalog through `ocx sync` and never reads route intent. `ocx route to status` shows it as `route intent unsupported (ephemeral-child-no-route-intent)`. A route write naming it with `--device`, and `ocx route to sync --device` for it, are refused with `409 route_intent_unsupported` before anything changes; `ocx route to sync --device all` reports it `unsupported` without contacting it. Enrolling one saves no route intent, and `ocx sync` sends it the plain catalog sync even with `--overwrite-conflict`.
 
 Keep `OPENCODEX_HOME` and `CODEX_HOME` pointed at the same directories throughout the connection. If detach reports a restore or shutdown error, keep the Child's recovery files and resolve the error before retrying.
+
+### Disposable machines without SSH
+
+A machine that runs no SSH server and is destroyed and recreated often, such as a MicroVM, can link without any SSH at all when `ocx capabilities --contracts` lists `link.ephemeral/1`. Whatever creates the machine runs this on the Home for each new machine, with the machine's own id and a generation number that grows every time it is recreated:
+
+```bash
+ocx link issue --ephemeral --instance-id microvm-7 --generation 2 --lease-ttl 3600 --tunnel-port 19200 --json
+```
+
+The answer is one JSON line with `linkId`, `apiKeyId`, the link `key` and the Home's `listenerPort`. It is the only time the key is shown: the Home keeps only a fingerprint of it, so treat that line as a secret and pass `{"apiKeyId": …, "key": …}` to the machine without writing it to a log. A newer generation of the same instance replaces the older link and refuses its key at once; issuing the same or an older generation again is refused. The machine reaches the Home's link listener (`127.0.0.1:<listenerPort>` on the Home) through a port forward its host provides, at `127.0.0.1:<tunnel port>` on the machine, and connects with `ocx-child attach --link-id <linkId> --tunnel-port <tunnel port>`, reading the `{"apiKeyId", "key"}` object on stdin.
+
+Each link has a lease of 30 seconds to 30 days. `ocx link renew --instance-id <id> --generation <n> --lease-ttl <seconds>` extends it for the current generation. When the lease ends the Home refuses the key immediately and removes the link within a few seconds, so a machine that was destroyed without a revoke does not stay in the link list. `ocx link revoke --link-id <id>` removes it earlier. The key works only through the link listener; the Home's own API port refuses it. Before you downgrade OpenCodex on the Home, revoke these links: an older version cannot read them and keeps every link down until they are gone.
 
 ### Windows computers
 

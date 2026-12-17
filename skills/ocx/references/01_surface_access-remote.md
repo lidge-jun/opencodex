@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 55.
+Declared capabilities: 56.
 
 ### `ocx link probe`
 
@@ -90,15 +90,40 @@ State-changing: yes. JSON mode: `payload`.
 | Method | Route |
 |---|---|
 | POST | `/api/link/issue` |
+| POST | `/api/link/ephemeral` |
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--clients` | string | Initial device selection: listed clients start on for this device, and Codex and Claude Code start off unless listed; other clients inherit Home defaults. Omitted, the device inherits every Home default, including an off Codex or Claude Code. |
-| `--alias` | string | SSH host alias for the linked machine. |
-| `--tunnel-port` | number | Remote loopback port for the reverse tunnel. |
+| `--clients` | string | Initial device selection: listed clients start on for this device, and Codex and Claude Code start off unless listed; other clients inherit Home defaults. Omitted, the device inherits every Home default, including an off Codex or Claude Code. Not with --ephemeral. |
+| `--alias` | string | SSH host alias for the linked machine; required without --ephemeral, refused with it. |
+| `--tunnel-port` | number | Remote loopback port for the reverse tunnel, or the port the instance reaches this Home's link listener on with --ephemeral. |
+| `--ephemeral` | boolean | Issue an SSH-free leased link for one generation of an instance (contract link.ephemeral/1). |
+| `--instance-id` | string | With --ephemeral: the instance the link belongs to; also its alias. |
+| `--generation` | number | With --ephemeral: the instance's generation; a newer one replaces the previous link and shuts its key out at once. |
+| `--lease-ttl` | number | With --ephemeral: lease length in seconds (30-2592000); the link is refused and removed when it ends. |
 | `--json` | boolean | Emit the issue result as JSON. |
 
 - Human-only handoff: issues a credential and prints its plaintext once. Never capture it in an agent transcript. Requires loopback admin authority; tunnel port must be 1024-65535.
+- With --ephemeral no SSH runs: the Home stores only the key's fingerprint, admits the key on its link listener alone, refuses an older or repeated generation of the instance, and removes the link when its lease ends. The instance must reach the Home's loopback link listener through its own bridge.
+
+### `ocx link renew`
+
+Extend the lease of an ephemeral link's current generation.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/link/ephemeral/renew` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--instance-id` | string | The instance whose lease to extend. |
+| `--generation` | number | The instance's current generation; another generation is refused. |
+| `--lease-ttl` | number | New lease length in seconds from now (30-2592000). |
+| `--json` | boolean | Emit the renewal as JSON. |
+
+- Requires loopback admin authority. An expired lease cannot be renewed: issue a newer generation. Prints {linkId, lease}; no key.
 
 ### `ocx link status`
 
