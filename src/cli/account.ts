@@ -3,6 +3,9 @@ import { apiKeyQuotaText, quotaUnknownReasonText } from "./account-key-quota";
 import { redactSecretArgs } from "./secret-args";
 import { emptyAccountNextAction, recoveryAccountLabel } from "./account-next-actions";
 import { loadConfig } from "../config";
+import { codexUsageLimitResetAt } from "../codex/account-credit-use";
+import { isThirtyDayOnlyCodexPlan } from "../codex/plan";
+import { hasNonEmptyOverageAfterLimit, resetAtToMs, type StoredAccountQuota } from "../codex/quota-types";
 import { explainCodexUseOutcome, reportCodexAccountTargetError, resolveCodexUseTarget } from "./account-target";
 import { providerCodexAccountMode } from "../providers/registry";
 import type { OcxConfig } from "../types";
@@ -21,7 +24,7 @@ import {
   cmdRoutes,
   cmdStrategy,
 } from "./account-extended";
-import { accountClassificationConfig, apiError, apiJson, classifyAccount, fetchRows, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
+import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
   from "./account-api";
 
 export { classifyAccount } from "./account-api";
@@ -117,7 +120,75 @@ function displayId(id: string): string {
   return id === MAIN_CODEX_ID ? MAIN_ALIAS : id;
 }
 
-function statusText(row: AccountRow): string {
+type QuotaWindowState = "none" | "window_full" | "unavailable";
+
+function hasValidReset(resetAt: number | undefined): resetAt is number {
+  return typeof resetAt === "number" && Number.isFinite(resetAt) && resetAt > 0;
+}
+
+function classifyStandardWindow(percent: number | undefined, resetAt: number | undefined, now: number): QuotaWindowState {
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 100) return "none";
+  if (hasValidReset(resetAt)) {
+    return resetAtToMs(resetAt) > now ? "unavailable" : "none";
+  }
+  return "window_full";
+}
+
+/**
+ * Display-only status for standard quota windows on CLI rows.
+ * - Codex rows reuse routing's `codexUsageLimitResetAt` for current-window availability,
+ *   limiting the 30-day-only (`go`/`free`) weekly exclusion strictly to Codex plans.
+ * - Non-Codex OAuth rows inspect only standard windows (5-hour, weekly, monthly), ignoring
+ *   vendor-specific `customWindows` so per-model or per-pool readings never mislabel the row.
+ * - A 100% reading whose reset has already passed is ignored; a 100% reading without enough
+ *   time evidence to prove current blocking degrades to `window_full` (`quota-window-full`).
+ */
+function rowQuotaWindowState(row: AccountRow, now: number): QuotaWindowState {
+  const quota = row.quota ?? cachedStatusQuota(row);
+  if (row.type === "api-key" || row.quotaUnavailable || !quota) return "none";
+  if (hasNonEmptyOverageAfterLimit({
+    creditsAfterLimit: row.creditsAfterLimit,
+    credits: row.credits,
+    quotaCredits: quota.credits,
+    creditsUsd: quota.creditsUsd,
+  })) return "none";
+
+  const shortPercent = quota.fiveHourPercent ?? quota.shortPercent;
+  const shortResetAt = quota.fiveHourResetAt ?? quota.shortResetAt;
+
+  if (row.type === "codex") {
+    const codexQuota: StoredAccountQuota = {
+      ...(typeof shortPercent === "number" ? { shortPercent } : {}),
+      ...(typeof shortResetAt === "number" ? { shortResetAt } : {}),
+      ...(typeof quota.shortObservedAt === "number" ? { shortObservedAt: quota.shortObservedAt } : {}),
+      ...(typeof quota.weeklyPercent === "number" ? { weeklyPercent: quota.weeklyPercent } : {}),
+      ...(typeof quota.weeklyResetAt === "number" ? { weeklyResetAt: quota.weeklyResetAt } : {}),
+      ...(typeof quota.monthlyPercent === "number" ? { monthlyPercent: quota.monthlyPercent } : {}),
+      ...(typeof quota.monthlyResetAt === "number" ? { monthlyResetAt: quota.monthlyResetAt } : {}),
+      updatedAt: quota.updatedAt ?? now,
+    };
+    if (codexUsageLimitResetAt(codexQuota, row.plan, now) !== undefined) return "unavailable";
+    const governing: Array<[number | undefined, number | undefined]> = isThirtyDayOnlyCodexPlan(row.plan)
+      ? [[shortPercent, shortResetAt], [quota.monthlyPercent, quota.monthlyResetAt]]
+      : [[shortPercent, shortResetAt], [quota.weeklyPercent, quota.weeklyResetAt], [quota.monthlyPercent, quota.monthlyResetAt]];
+    return governing.some(([percent, resetAt]) => classifyStandardWindow(percent, resetAt, now) === "window_full")
+      ? "window_full"
+      : "none";
+  }
+
+  // Non-Codex OAuth rows never apply Codex's go/free 30-day-only rule and never promote
+  // vendor-specific `customWindows` into an account-wide unavailability claim.
+  const states = [
+    classifyStandardWindow(shortPercent, shortResetAt, now),
+    classifyStandardWindow(quota.weeklyPercent, quota.weeklyResetAt, now),
+    classifyStandardWindow(quota.monthlyPercent, quota.monthlyResetAt, now),
+  ];
+  if (states.includes("unavailable")) return "unavailable";
+  if (states.includes("window_full")) return "window_full";
+  return "none";
+}
+
+function statusText(row: AccountRow, now: number): string {
   const parts: string[] = [];
   // `paused` leads, and does NOT replace `selected`. A paused-but-selected account is the
   // state an operator most needs named -- requests route to it while the pool believes it is
@@ -133,6 +204,12 @@ function statusText(row: AccountRow): string {
     parts.push(row.skipReason ? `not-auto-selected(${row.skipReason})` : "not-auto-selected");
   if (row.validationPending) parts.push("validation-pending");
   if (row.health && row.health !== "Healthy" && !row.needsReauth && !row.validationPending) parts.push(row.health.toLowerCase());
+  const healthLower = row.health?.toLowerCase();
+  if (row.skipReason !== "quota_exhausted" && !healthLower?.includes("quota")) {
+    const quotaState = rowQuotaWindowState(row, now);
+    if (quotaState === "unavailable") parts.push("unavailable(quota-exhausted)");
+    else if (quotaState === "window_full") parts.push("quota-window-full");
+  }
   if (row.creditsAfterLimit === true) parts.push("paid-credits: on");
   if (row.selectionExcludedReason === "plan_excluded") {
     parts.push(`not-auto-selected(plan=${row.selectionExcludedPlan ?? row.plan ?? "unknown"})`);
@@ -169,7 +246,7 @@ function quotaText(row: AccountRow): string {
   return parts.length > 0 ? parts.join(" ") : "-";
 }
 
-export function formatAccountTable(rows: AccountRow[], withQuota = false): string {
+export function formatAccountTable(rows: AccountRow[], withQuota = false, now = Date.now()): string {
   const header = ["PROVIDER", "TYPE", "ID", "PLAN/LABEL", "PRIORITY", "STATUS"];
   if (withQuota) header.push("QUOTA");
   const data = rows.map(r => {
@@ -180,7 +257,7 @@ export function formatAccountTable(rows: AccountRow[], withQuota = false): strin
       displayId(r.id),
       r.type === "api-key" ? keyLabel ?? "-" : r.label ?? "-",
       priorityText(r),
-      statusText(r),
+      statusText(r, now),
     ];
     if (withQuota) cols.push(quotaText(r));
     return cols;

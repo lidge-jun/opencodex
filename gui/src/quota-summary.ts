@@ -147,23 +147,51 @@ function summaryWindows(quota: AccountQuota): QuotaSummaryWindow[] {
   });
 }
 
+/** Standard provider-wide quota windows eligible for full-window headline precedence (includes 30-day monthly). */
+const STANDARD_SUMMARY_WINDOW_KEYS: ReadonlySet<TKey> = new Set([
+  "quota.fiveHourLimit",
+  "quota.weeklyLimit",
+  "quota.monthlyLimit",
+]);
+
+function isExpiredWindow(window: QuotaSummaryWindow, now: number): boolean {
+  return window.resetAt !== undefined && window.resetAt <= now;
+}
+
+/**
+ * Whether a standard provider-wide window (5-hour, weekly, or 30-day monthly) is currently at 100%
+ * and its reset time has not already passed. Vendor-specific custom windows, per-model diagnostics,
+ * and credit balances are explicitly excluded so partial model/pool limits never displace standard
+ * provider-wide headlines.
+ */
+export function isActiveFullStandardWindow(window: QuotaSummaryWindow, now: number): boolean {
+  return window.modelId === undefined
+    && window.labelKey !== undefined
+    && STANDARD_SUMMARY_WINDOW_KEYS.has(window.labelKey)
+    && window.percent !== undefined
+    && window.percent >= 100
+    && !isExpiredWindow(window, now);
+}
+
 /** Critical credits displace the preferred regular window only when it is not critical. */
-function pickHeadline(windows: QuotaSummaryWindow[]): QuotaSummaryWindow | undefined {
+function pickHeadline(windows: QuotaSummaryWindow[], now: number): QuotaSummaryWindow | undefined {
   const measured = windows.filter(window => window.modelId === undefined && window.percent !== undefined);
-  const byLabel = new Map<TKey, QuotaSummaryWindow>();
-  for (const window of measured) {
-    if (window.labelKey !== undefined && !byLabel.has(window.labelKey)) byLabel.set(window.labelKey, window);
-  }
-  let regular: QuotaSummaryWindow | undefined;
-  for (const key of HEADLINE_ORDER) {
-    const hit = byLabel.get(key);
-    if (hit) {
-      regular = hit;
-      break;
+  const regularMeasured = measured.filter(
+    window => window.labelKey !== "quotaSummary.credits" && window.labelKey !== "quotaSummary.creditsUnavailable",
+  );
+  const pickOrdered = (pool: QuotaSummaryWindow[]): QuotaSummaryWindow | undefined => {
+    for (const key of HEADLINE_ORDER) {
+      const hit = pool.find(window => window.labelKey === key);
+      if (hit) return hit;
     }
-  }
-  if (!regular) regular = measured.find(window => window.labelKey !== "quotaSummary.credits");
-  const credits = byLabel.get("quotaSummary.credits");
+    return pool[0];
+  };
+  const activeFullStandard = regularMeasured.filter(window => isActiveFullStandardWindow(window, now));
+  const nonExpiredRegular = regularMeasured.filter(window => !(window.percent !== undefined && window.percent >= 100 && isExpiredWindow(window, now)));
+  const regular = activeFullStandard.length > 0
+    ? pickOrdered(activeFullStandard)
+    : (pickOrdered(nonExpiredRegular) ?? pickOrdered(regularMeasured) ?? measured.find(window => window.labelKey !== "quotaSummary.credits"));
+  const credits = measured.find(window => window.labelKey === "quotaSummary.credits");
   if (credits && credits.severity === "critical" && regular?.severity !== "critical") return credits;
   return regular ?? measured[0] ?? windows.find(window => window.unknownBudget);
 }
@@ -176,13 +204,14 @@ function pickHeadline(windows: QuotaSummaryWindow[]): QuotaSummaryWindow | undef
 export function buildQuotaSummary(
   reports: Record<string, ProviderQuotaReportView>,
   displayName: (provider: string) => string,
+  now = Date.now(),
 ): QuotaSummaryRow[] {
   const rows: QuotaSummaryRow[] = [];
   for (const [provider, report] of Object.entries(reports)) {
     const quota = accountQuotaFromReport(report);
     if (!quota) continue;
     const windows = summaryWindows(quota);
-    const headline = pickHeadline(windows);
+    const headline = pickHeadline(windows, now);
     if (!headline) continue;
     // A budget probe reports more than one meaningful window; its headline alone would hide
     // the window that actually ran out, so the row carries every window and the worst severity.
