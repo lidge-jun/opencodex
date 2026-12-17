@@ -9,7 +9,7 @@ de cuentas y los proveedores locales siguen en esa página.
 
 Para rotar cuentas de suscripción, consulta [`reset-near-weighted`](/es/reference/configuration/providers/#reset-near-weighted) en los grupos OAuth de Codex y Anthropic. Los grupos de claves API usan sus propios [ajustes de selección de claves](/es/reference/configuration/providers/).
 
-opencodex incluye 120 preajustes integrados: 96 con clave, 18 OAuth, cinco locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
+opencodex incluye 121 preajustes integrados: 97 con clave, 18 OAuth, cinco locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
 
 **[OpenDesign Go](https://go.open-design.ai/)** ofrece acceso a modelos por suscripción mediante una
 clave API del espacio de trabajo. Para utilizarlo:
@@ -482,6 +482,40 @@ Los argumentos de cada llamada a una herramienta pueden ocupar hasta 2 MiB una v
   pueden acumularse tras fallos repetidos.
 - **Errores de cuota e historial de conversaciones de la CLI:** cuando Antigravity CLI devuelve una cuota agotada como un aviso aislado `⚠` al finalizar con `end_turn`, OpenCodex devuelve HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`) con texto fijo en lugar de emitir el aviso como una respuesta normal del asistente, y nunca cambia de cuenta automáticamente. Un turno de seguimiento puede reutilizar la sesión de la CLI mientras siga abierta la misma conexión WebSocket y se conserve la misma conversación, o, por HTTP, cuando la solicitud lleva una clave API de OpenCodex vigente y la misma cabecera `thread-id` que el turno anterior. Las solicitudes HTTP sin clave, las reconexiones y las bifurcaciones explícitas inician una sesión nueva con el historial incluido en la solicitud, sujeto al límite de texto. `agy` guarda las bases de datos de las sesiones en su propio directorio (`~/.gemini/antigravity-cli/conversations/` para la cuenta predeterminada o `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` para un perfil nombrado). OpenCodex no depura automáticamente las bases de datos de conversación de la CLI; previsualiza qué entradas coinciden con `agy conversations clean --older-than 7d --dry-run`, revisa la lista y vuelve a ejecutar `agy conversations clean --older-than 7d` sin `--dry-run` confirmando el borrado (antepón `GEMINI_HOME=~/.gemini/opencodex-acp-profiles/<name>` para una cuenta nombrada).
 - **Delegación explícita de tareas:** Para delegar tareas locales completas desde Codex hacia Antigravity en un espacio de trabajo autorizado (separado del enrutamiento de modelos `antigravity-acp`), consulta [Delegación de tareas de Antigravity](/es/guides/antigravity-task-delegation/).
+
+## Mistral Vibe (ACP, local)
+
+El preajuste `mistral-vibe-acp` ejecuta tu agente local de Mistral Vibe (`vibe-acp`) para turnos interactivos. Es
+independiente del preajuste de API `mistral`: Vibe gestiona su propio inicio de sesión y OpenCodex nunca le da al agente
+una clave API de Mistral.
+
+```json
+{
+  "providers": {
+    "mistral-vibe-acp": {
+      "adapter": "vibe-acp",
+      "baseUrl": "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides"
+    }
+  }
+}
+```
+
+- **Requisitos:** instala Mistral Vibe (`uv tool install mistral-vibe`) e inicia sesión una vez ejecutando `vibe` en
+  el host del proxy. OpenCodex busca `vibe-acp` en `PATH` y después, en macOS y Linux, en `~/.local/bin`, `/usr/local/bin` y
+  `/opt/homebrew/bin`. Define `OPENCODEX_VIBE_ACP_BIN` con una ruta absoluta para usar otra ubicación.
+- **Sin clave:** la fila rechaza una clave API, un grupo de claves o un ajuste de cuenta. `ocx init` no pregunta por una
+  clave y `ocx login mistral-vibe-acp` muestra la instrucción de inicio de sesión. `MISTRAL_API_KEY` del entorno del proxy
+  nunca se pasa al agente, así que un turno de Vibe no puede pasar a la facturación de la API.
+- **Modelo:** el único modelo es `vibe`; cada turno usa el modelo configurado en Vibe.
+- **Sin alternativa:** si falta `vibe-acp` (`vibe_acp_unavailable`), Vibe no tiene sesión iniciada (`vibe_acp_auth_required`) o
+  la cuota está agotada (`vibe_acp_allowance_exhausted`), el turno termina con ese motivo. Nunca se reintenta en la API
+  de Mistral. Para facturar por API, selecciona el preajuste `mistral` en otra conversación.
+- **Solo interactivo:** las solicitudes de subagentes, memoria, compactación automática, combos, perfiles de enrutamiento
+  y alternativas se rechazan con `vibe_acp_interactive_only`, y los clientes remotos con `vibe_acp_local_only`.
+- **Herramientas:** cada turno se ejecuta en un espacio de trabajo privado vacío y OpenCodex rechaza toda solicitud de
+  permiso que envía Vibe. Eso no es un entorno aislado: Vibe se ejecuta como tu usuario, así que las herramientas que tu
+  política de aprobación de Vibe ejecuta sin preguntar (ediciones de archivos por defecto, todo con auto-approve) y los
+  servidores MCP configurados en Vibe siguen actuando.
 
 <a id="a6api-credit-quota"></a>
 

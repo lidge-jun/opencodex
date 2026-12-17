@@ -28,6 +28,7 @@ export function upstreamProtocolForAdapter(adapter: string): string {
       return "google-generate";
     case "agy-acp":
     case "cursor-acp":
+    case "vibe-acp":
       return "agent-client-protocol";
     default:
       return "openai-responses";
