@@ -298,6 +298,18 @@ Request logs retain `servedModel` when the upstream identifies the model that an
 shows `wire → served` when those identities differ; its tooltip preserves both values. Missing
 upstream model evidence remains absent rather than being inferred from the requested model.
 
+When a gateway names the endpoint that answered, request logs also retain `inferenceProvider` on
+the row and on each attempt. OpenRouter reports it in the `provider` field of every chat
+completion (for example `ModelRun`), so it is the one place that shows which inference provider
+served a request that OpenRouter routed itself. The value is limited to 64 characters, with control
+characters and credential patterns removed. Capture currently covers the OpenAI Chat adapter behind
+`/v1/responses`, which includes Codex. Requests that enter through the native
+`/v1/chat/completions` or `/v1/messages` handlers record no `inferenceProvider`, so an absent badge
+there does not show that OpenRouter omitted the field. A response that names no provider leaves the
+field absent. The dashboard's request table shows it as a translated "via &lt;provider&gt;" badge beside
+the model, the request detail lists it as an **Inference provider** value, and `ocx logs` prints
+`via=<provider>`.
+
 Failed request rows can include bounded `upstreamErrorType`, `upstreamErrorCode`, and
 `upstreamRequestId` diagnostics. On the Codex upstream WebSocket path, a bare error followed by
 EOF retains recognized rate-limit, overload, or client-refusal codes in the synthesized failed terminal.
