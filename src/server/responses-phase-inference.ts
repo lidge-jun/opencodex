@@ -146,6 +146,11 @@ function withSnapshotPhases(block: string, decisions: PhaseDecisions, lastToolIn
   return replaceSseDataPayload(block, JSON.stringify(patched));
 }
 
+/** Whether a provider's Responses passthrough streams get phase inference: only a literal `true` opts in. */
+export function providerInfersMessagePhase(provider: { readonly messagePhaseInference?: boolean }): boolean {
+  return provider.messagePhaseInference === true;
+}
+
 export function createResponsesPhaseInferenceBlockRewrite(budget: TranslatorBudget): SseBlockRewrite {
   // At most one message-done block is held at a time; the next block decides
   // its phase and is then processed itself. Malformed blocks pass through

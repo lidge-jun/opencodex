@@ -104,7 +104,7 @@ import {
   createResponsesItemIdPayloadRewrite,
   repairResponsesJsonItemIds,
 } from "../responses-item-id-repair";
-import { createResponsesPhaseInferenceBlockRewrite } from "../responses-phase-inference";
+import { createResponsesPhaseInferenceBlockRewrite, providerInfersMessagePhase } from "../responses-phase-inference";
 import {
   payloadRewriteAsBlockRewrite,
   composeSsePayloadRewrites,
@@ -1007,7 +1007,7 @@ export async function deliverPassthroughResponse(
         snapshotRepairEnabled
           ? createResponsesSnapshotBlockRewrite(nativeExchange.outboundRequestBody, translatorBudget)
           : undefined,
-        route.provider.messagePhaseInference === true
+        providerInfersMessagePhase(route.provider)
           ? createResponsesPhaseInferenceBlockRewrite(translatorBudget)
           : undefined,
         responseEffects.plaintextV2AgentMessageToolNames.size > 0

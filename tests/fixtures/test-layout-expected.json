@@ -806,6 +806,7 @@
   "ocx-launcher-runtime.test.ts": "cli",
   "ocx-launcher-source.test.ts": "cli",
   "ocx-run.test.ts": "cli",
+  "omlx-phase-policy.test.ts": "config",
   "opaque-proxy-tunnel-protocol.test.ts": "lib",
   "opaque-proxy-tunnel.test.ts": "lib",
   "optional-desktop-upstream.test.ts": "lib",
