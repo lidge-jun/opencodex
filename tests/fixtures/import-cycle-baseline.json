@@ -6,15 +6,11 @@
     "src/codex/catalog/bundled.ts",
     "src/codex/catalog/metadata.ts",
     "src/codex/catalog/parsing.ts",
-    "src/codex/inject.ts",
     "src/codex/inject/config-write-section.ts",
-    "src/codex/inject/restore.ts",
     "src/codex/journal.ts",
     "src/codex/main-account.ts",
     "src/codex/native-profile-manager.ts",
     "src/codex/native-profile-startup.ts",
-    "src/grok/inject.ts",
-    "src/integrations/native/ownership-preflight.ts",
     "src/oauth/anthropic-model-quota.ts",
     "src/oauth/anthropic-routing.ts",
     "src/oauth/devin.ts",
@@ -30,8 +26,6 @@
     "src/providers/quota/kiro-account-probe.ts",
     "src/providers/quota/report-cache.ts",
     "src/providers/quota/vendor-probes-key.ts",
-    "src/providers/quota/vendor-probes-oauth.ts",
-    "src/service.ts",
-    "src/service/cli.ts"
+    "src/providers/quota/vendor-probes-oauth.ts"
   ]
 }
