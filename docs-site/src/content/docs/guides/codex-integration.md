@@ -491,6 +491,8 @@ On macOS, OpenCodex checks `/Applications/ChatGPT.app` and then `~/Applications/
 
 If a previously discovered standalone CLI is older than 0.177.0, OpenCodex can switch to the verified native executable inside `CodexCLI.app` at 0.177.0 or later so GPT-6.3 Astra retains Persistent. A manual pin or a valid `CODEX_CLI_PATH` takes priority. Run `ocx status` to check the selected version and `ocx sync` to refresh the catalog.
 
+When a client catalog cannot be read by the selected CLI, OpenCodex can switch even a manual pin to a newer installed CLI whose reported reasoning levels support that catalog. A valid `CODEX_CLI_PATH` remains authoritative; if no compatible newer CLI is found, the catalog is kept unchanged and the error explains how to proceed.
+
 Execution checks also recognize `Codex.app` and `ChatGPT.app` at any location, including relocated
 bundles, explicit `CODEX_CLI_PATH` or configured runtime commands, and symlink aliases. A recognized
 name triggers verification; it does not grant trust. Before each execution, the canonical bundle

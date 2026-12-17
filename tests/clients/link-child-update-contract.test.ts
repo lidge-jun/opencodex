@@ -26,7 +26,7 @@ describe("oracle: every plan buildOrchestratedPlan can emit parses", () => {
     ["desktop-app-owned", { installer: "desktop-app" }, { installKind: "desktop-app", updateRoute: "owner-action", updateReason: "desktop-app-owned" }],
     ["source-checkout", { installer: "source" }, { installKind: "source", updateRoute: "owner-action", updateReason: "source-checkout" }],
     ["mise-managed", { installer: "mise" }, { installKind: "mise", updateRoute: "owner-action", updateReason: "mise-managed" }],
-    ["installer-unknown", { installer: "unknown" }, { installKind: "unknown", updateRoute: "owner-action", updateReason: "installer-unknown" }],
+    ["installer-unknown", { installer: "unknown", cliRoot: "/opt/ocx/package" }, { installKind: "unknown", updateRoute: "owner-action", updateReason: "installer-unknown" }],
     ["serving-install-unknown", { identity: { kind: "unknown" } }, { installKind: "bun", updateRoute: "none", updateReason: "refused:serving-install-unknown" }],
     ["cli-not-serving-install", { identity: { kind: "mismatch" } }, { installKind: "bun", updateRoute: "none", updateReason: "refused:cli-not-serving-install" }],
     ["runtime-ownership-refused", { ownershipPermits: false }, { installKind: "bun", updateRoute: "none", updateReason: "refused:runtime-ownership-refused" }],
@@ -57,6 +57,15 @@ describe("oracle: every plan buildOrchestratedPlan can emit parses", () => {
     expect(classifyChildUpdatePlan(plan, ctx)).toMatchObject({ installKind: "goat", updateRoute: "owner-action", updateReason: "goat" });
     const windows = parsedPlan(buildOrchestratedPlan({ ...base, installer: "unknown", cliRoot: "C:\\Users\\u\\.local\\share\\goat\\opencodex\\current" }));
     expect(classifyChildUpdatePlan(windows, ctx)).toMatchObject({ installKind: "goat" });
+  });
+
+  test("unknown standalone executable paths require owner action", () => {
+    for (const cliRoot of ["/opt/ocx/bin/ocx", "C:\\Program Files\\OpenCodex\\ocx.exe", "C:\\Tools\\ocx.EXE"]) {
+      const plan = parsedPlan(buildOrchestratedPlan({ ...base, installer: "unknown", cliRoot }));
+      expect(classifyChildUpdatePlan(plan, ctx)).toMatchObject({ installKind: "standalone", updateRoute: "owner-action", updateReason: "standalone-binary" });
+    }
+    const packageRoot = parsedPlan(buildOrchestratedPlan({ ...base, installer: "unknown", cliRoot: "/opt/ocx/package" }));
+    expect(classifyChildUpdatePlan(packageRoot, ctx)).toMatchObject({ installKind: "unknown", updateReason: "installer-unknown" });
   });
 
   test("target mismatch and launcher-bypassed rows", () => {
