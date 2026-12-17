@@ -979,6 +979,7 @@
   "service-restart-registration-guard.test.ts": "service",
   "service-restart-replacement.test.ts": "service",
   "service-runtime-preflight.test.ts": "service",
+  "service-scheduler-headless.test.ts": "service",
   "service-scheduler-restart-cleanup.test.ts": "service",
   "service-scheduler-restart-respawn-refusal.test.ts": "service",
   "service-secrets.test.ts": "service",

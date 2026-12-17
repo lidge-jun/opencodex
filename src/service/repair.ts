@@ -16,10 +16,10 @@ import type { WindowsLauncherExtension } from "./windows-scheduler-launcher";
 import type { ServiceOwnership, ServiceOwnershipResolution } from "./state";
 import { installSystemd } from "./systemd";
 import { writeWindowsSchedulerAssets, reregisterWindowsSchedulerTask, windowsSchedulerRegistrationMatchesSnapshot, restoreWindowsSchedulerTaskIfAbsent, startWindows, stopWindows, statusWindowsXml, snapshotWindowsSchedulerAssets } from "./windows-ops";
-import { probeWindowsSchedulerTask, SCHEDULER_SETTLE_DELAYS_MS, settleDelay } from "./windows-scheduler";
+import { probeWindowsSchedulerTask, rollbackWindowsSchedulerTaskOwnedByAttempt, SCHEDULER_SETTLE_DELAYS_MS, settleDelay } from "./windows-scheduler";
 import type { WindowsSchedulerTaskProbe } from "./windows-scheduler";
-import { windowsTaskActionMatches, taskXmlSection, taskXmlWithoutCommentsAndCdata, taskXmlElementCount, taskXmlOptionalValueEquals, windowsTaskRegistrationOwnedByAttempt, windowsTaskHasSessionRecoveryTriggers, windowsTaskRegistrationHealthy, windowsTaskRegistrationRefreshableLegacy } from "./windows-taskxml";
-import type { ExpectedWindowsTaskUserId } from "./windows-taskxml";
+import { windowsTaskActionMatches, taskXmlSection, taskXmlWithoutCommentsAndCdata, taskXmlElementCount, taskXmlOptionalValueEquals, windowsTaskRegistrationOwnedByAttempt, windowsTaskHasSessionRecoveryTriggers, windowsTaskRegistrationHealthy, windowsTaskRegistrationRefreshableLegacy, windowsTaskPrincipalMatches, windowsTaskLaunchMode, windowsTaskLaunchModesEqual, windowsTaskPreservedLaunchMode, windowsTaskHeadlessRewriteKeepsTriggers } from "./windows-taskxml";
+import type { ExpectedWindowsTaskUserId, WindowsTaskLaunchMode } from "./windows-taskxml";
 import { win32 } from "node:path";
 import { assertNoDesktopSupervision, createSupervisionLatch, type SupervisionInspector, type SupervisionLatch } from "./desktop-command-guard";
 import { prepareDisconnectedClientServiceRestart } from "./disconnected-client-restart";
@@ -79,7 +79,8 @@ export interface RepairServiceDeps extends RuntimePreflightDeps {
   diagnose?: () => ServiceDiagnostic;
   assertEnv?: () => void;
   assertAuth?: () => void;
-  writeSchedulerAssets?: (runtime: DurableBunRuntime, extension: WindowsLauncherExtension) => void;
+  /** Rewrites the on-disk assets; the task XML among them is rendered in the given launch mode. */
+  writeSchedulerAssets?: (runtime: DurableBunRuntime, extension: WindowsLauncherExtension, mode: WindowsTaskLaunchMode) => void;
   /** Captures the current scheduler assets and returns their restore; see snapshotWindowsSchedulerAssets. */
   snapshotSchedulerAssets?: () => () => void;
   stopScheduler?: () => void;
@@ -122,10 +123,18 @@ export interface RepairServiceDeps extends RuntimePreflightDeps {
   settleSchedulerRead?: (delayMs: number) => void | Promise<void>;
   /** Proves fixed-name task presence when its live XML is empty or unreadable. */
   probeScheduler?: () => WindowsSchedulerTaskProbe;
-  /** Re-registers the task from freshly staged XML. Used only when the definition is stale. */
-  reregisterScheduler?: (attemptNonce: string, expectedExistingXml: string, extension: WindowsLauncherExtension) => Promise<void>;
+  /**
+   * Re-registers the task from freshly staged XML in the given launch mode. Used only when the
+   * definition is stale; a headless (S4U, at-startup) registration is re-registered headless.
+   */
+  reregisterScheduler?: (attemptNonce: string, expectedExistingXml: string, extension: WindowsLauncherExtension, mode: WindowsTaskLaunchMode) => Promise<void>;
   /** Publishes the captured registration only when the fixed task name remains absent. */
   restoreSchedulerIfAbsent?: (registeredXml: string) => Promise<void>;
+  /**
+   * Deletes the fixed-name task only while it is still this repair attempt's replacement, and
+   * reports what remains (null once it is proven absent); see rollbackWindowsSchedulerTaskOwnedByAttempt.
+   */
+  rollbackSchedulerAttempt?: (attemptNonce: string) => Promise<string | null>;
   /** Resolves the account the registered triggers must match; null when it cannot be resolved. */
   resolveExpectedUserId?: (registeredXml: string) => ExpectedWindowsTaskUserId | null;
   /** Exact scheduler action values used by validation; defaults to the installed paths. */
@@ -366,19 +375,32 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
       : typeof expectedUserId === "string" ? [expectedUserId] : expectedUserId;
     const preferredSid = expectedValues[0];
     const triggers = taskXmlSection(taskXmlWithoutCommentsAndCdata(registeredXml), "Triggers");
-    // An exact legacy account name is safe to recognize, but rewrite it to the
-    // locale-independent SID while repair already owns the mutation boundary.
-    const identityUpgradeNeeded = registrationHealthy
-      && preferredSid !== undefined
-      && !windowsTaskHasSessionRecoveryTriggers(triggers, preferredSid);
-    // Omitted Priority also defaults to 7; background priority can starve health probes under CPU load.
-    const priorityUpgradeNeeded = registrationHealthy && taskXmlOptionalValueEquals(
-      taskXmlSection(taskXmlWithoutCommentsAndCdata(registeredXml), "Settings"), "Priority", "7",
-    );
     // A task installed before a Windows component change may still own the other
     // canonical launcher. Its action must match exactly before replacing its registration.
     const paths = deps.schedulerLauncher ? [preferredLauncher] : windowsLauncherPaths();
     const registeredLauncher = paths.find(path => windowsTaskActionMatches(registeredXml, path, deps.schedulerWscript));
+    // A headless (S4U, at-startup) registration is kept headless by every rewrite below: an
+    // InteractiveToken replacement cannot launch on a host nobody signs into (0x41303). Judged
+    // against the launcher it actually runs: a headless task still on the other canonical launcher
+    // is exactly what the launcher refresh below re-registers, and must not come back interactive.
+    const launchMode = windowsTaskPreservedLaunchMode(
+      registeredXml,
+      expectedUserId,
+      deps.schedulerWscript,
+      registeredLauncher ?? preferredLauncher,
+    );
+    // An exact legacy account name is safe to recognize, but rewrite it to the
+    // locale-independent SID while repair already owns the mutation boundary. A headless task
+    // names its account in the run-as principal instead of in trigger scopes.
+    const identityUpgradeNeeded = registrationHealthy
+      && preferredSid !== undefined
+      && (launchMode.kind === "headless"
+        ? !windowsTaskPrincipalMatches(registeredXml, [preferredSid])
+        : !windowsTaskHasSessionRecoveryTriggers(triggers, preferredSid));
+    // Omitted Priority also defaults to 7; background priority can starve health probes under CPU load.
+    const priorityUpgradeNeeded = registrationHealthy && taskXmlOptionalValueEquals(
+      taskXmlSection(taskXmlWithoutCommentsAndCdata(registeredXml), "Settings"), "Priority", "7",
+    );
     const refreshableLegacy = registeredLauncher !== undefined && (
       windowsTaskRegistrationRefreshableLegacy(registeredXml, deps.schedulerWscript, registeredLauncher)
       || (registeredLauncher !== preferredLauncher
@@ -386,15 +408,21 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
     );
     if (!registrationHealthy && !refreshableLegacy) {
       const scopedButUnresolved = expectedUserId === null
-        && taskXmlElementCount(
-          taskXmlSection(taskXmlWithoutCommentsAndCdata(registeredXml), "Triggers"),
-          "UserId",
-        ) > 0;
+        && (taskXmlElementCount(triggers, "UserId") > 0 || windowsTaskLaunchMode(registeredXml).kind === "headless");
       throw new Error(
         scopedButUnresolved
-          ? "The registered Task Scheduler triggers name an account, but the current Windows identity could not be resolved, so the registration could not be verified. "
+          ? "The registered Task Scheduler task names an account, but the current Windows identity could not be resolved, so the registration could not be verified. "
             + "It was preserved and not replaced; re-run repair once the account can be resolved."
           : "Task Scheduler registration is not a recognized legacy OpenCodex definition; it was preserved for manual review.",
+      );
+    }
+    // A re-registration renders only the canonical boot trigger. A headless task whose triggers
+    // hold anything else would silently lose those starts, so it is not rewritten (#9253).
+    if (launchMode.kind === "headless" && (!registrationHealthy || identityUpgradeNeeded || priorityUpgradeNeeded)
+      && !windowsTaskHeadlessRewriteKeepsTriggers(registeredXml)) {
+      throw new Error(
+        "The registered Task Scheduler task runs headless (S4U at startup) and has start triggers besides its boot trigger; refreshing its registration would drop them. "
+          + "It was preserved for manual review, and nothing was stopped or changed.",
       );
     }
     const verifyRegistrationBeforeStop = () => {
@@ -476,7 +504,7 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
     // leave it stopped: put the previous assets back and start the registration verified above,
     // which still runs them (the snapshot above), then report the original failure.
     try {
-      (deps.writeSchedulerAssets ?? writeWindowsSchedulerAssets)(runtime, launcherExtension);
+      (deps.writeSchedulerAssets ?? writeWindowsSchedulerAssets)(runtime, launcherExtension, launchMode);
     } catch (err) {
       const recoveryErrors: unknown[] = [];
       try { restoreAssets(); } catch (error) { recoveryErrors.push(error); }
@@ -514,7 +542,7 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
       // original failure instead.
       const attemptNonce = randomUUID();
       try {
-        await (deps.reregisterScheduler ?? reregisterWindowsSchedulerTask)(attemptNonce, registeredXml, launcherExtension);
+        await (deps.reregisterScheduler ?? reregisterWindowsSchedulerTask)(attemptNonce, registeredXml, launcherExtension, launchMode);
         let replacementXml = "";
         try {
           replacementXml = readSchedulerXml();
@@ -527,6 +555,13 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
         ) {
           throw new Error(
             "The refreshed Task Scheduler registration failed live shape or attempt-ownership verification.",
+          );
+        }
+        // A replacement in the other launch mode is a downgrade (or an unasked-for upgrade) of how
+        // the task gets its session; it is not the refresh this repair verified.
+        if (!windowsTaskLaunchModesEqual(windowsTaskLaunchMode(replacementXml), launchMode)) {
+          throw new Error(
+            "The refreshed Task Scheduler registration changed the task's launch mode (interactive or headless at startup).",
           );
         }
         startExpectedXml = replacementXml;
@@ -547,15 +582,34 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
             restartExpectedXml = registeredXml;
           } else if (currentXml.trim()) {
             const attemptOwned = windowsTaskRegistrationOwnedByAttempt(currentXml, attemptNonce);
-            if (attemptOwned && windowsTaskRegistrationHealthy(currentXml, undefined, replacementLauncher)) {
+            if (attemptOwned && windowsTaskRegistrationHealthy(currentXml, undefined, replacementLauncher)
+              && windowsTaskLaunchModesEqual(windowsTaskLaunchMode(currentXml), launchMode)) {
               restartExpectedXml = currentXml;
+            } else if (attemptOwned) {
+              // This attempt's own replacement, but unhealthy or in the other launch mode: starting it
+              // is refused, and keeping it leaves the service stopped. Remove it only while it is still
+              // this attempt's, then put back the registration captured before the stop; the snapshot
+              // check below verifies that before anything starts. Any step that cannot be proven
+              // preserves what is there and starts nothing.
+              try {
+                const residual = await (deps.rollbackSchedulerAttempt
+                  ?? ((nonce: string) => rollbackWindowsSchedulerTaskOwnedByAttempt(nonce, TASK, { allowUac: true })))(attemptNonce);
+                if (residual !== null) {
+                  throw new Error(`The failed repair left an unhealthy attempt-owned registration that could not be removed (${residual}); it was preserved and not started.`);
+                }
+                // Removed and proven absent: put back what the predecessor ran, then its registration.
+                restoreAssets();
+                assertNoDesktopSupervision(deps.inspectSupervision, latch);
+                await (deps.restoreSchedulerIfAbsent ?? restoreWindowsSchedulerTaskIfAbsent)(registeredXml);
+                restartExpectedXml = registeredXml;
+              } catch (error) {
+                recoveryErrors.push(error);
+              }
             } else {
               recoveryErrors.push(new Error(
-                attemptOwned
-                  ? "The failed repair left an unhealthy attempt-owned registration; it was preserved and not started."
-                  : windowsTaskRegistrationHealthy(currentXml, undefined, replacementLauncher)
-                    ? "A different healthy OpenCodex Task Scheduler registration appeared during repair; it was preserved and not started."
-                    : "A different or unhealthy Task Scheduler registration appeared during repair; it was preserved and not started.",
+                windowsTaskRegistrationHealthy(currentXml, undefined, replacementLauncher)
+                  ? "A different healthy OpenCodex Task Scheduler registration appeared during repair; it was preserved and not started."
+                  : "A different or unhealthy Task Scheduler registration appeared during repair; it was preserved and not started.",
               ));
             }
           } else {
