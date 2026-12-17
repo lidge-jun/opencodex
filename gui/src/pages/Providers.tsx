@@ -261,19 +261,21 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
   const [workspaceSelected, setWorkspaceSelected] = useState<string | null>(null);
   const [addIntent, setAddIntent] = useState<AddProviderIntent | null>(null);
   const [removeConfirmName, setRemoveConfirmName] = useState<string | null>(null);
-  // A destructive confirmation belongs to the target that opened it. Close it when the
-  // logical target changes so the next confirm cannot delete a same-named provider on
-  // the new server.
+  /** Kiro has no browser OAuth: Add Provider → Accounts opens the same sign-in chooser as the workspace. */
+  const [kiroLogin, setKiroLogin] = useState<{ addAccount: boolean } | null>(null);
+  const kiroLoginTriggerRef = useRef<HTMLButtonElement | null>(null);
+  // A destructive confirmation and the Kiro sign-in chooser belong to the target that opened
+  // them. Close them when the logical target changes so the next confirm cannot delete a
+  // same-named provider on the new server and the chooser cannot reopen against it. This runs
+  // here because a target without cached config renders the loading state, which unmounts the modals.
   const [removeConfirmIdentity, setRemoveConfirmIdentity] = useState(draftTargetKey);
   if (removeConfirmIdentity !== draftTargetKey) {
     setRemoveConfirmIdentity(draftTargetKey);
     setRemoveConfirmName(null);
+    setKiroLogin(null);
   }
   /** ChatGPT/Codex login from Add Provider → Accounts (uses /api/codex-auth, not /api/oauth). */
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
-  /** Kiro has no browser OAuth: Add Provider → Accounts opens the same sign-in chooser as the workspace. */
-  const [kiroLogin, setKiroLogin] = useState<{ addAccount: boolean } | null>(null);
-  const kiroLoginTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [modelsRefreshToken, setModelsRefreshToken] = useState(0);
   // `accountId` rides along so acknowledging the warning continues the SAME operation.
   // Without it, a reauth that reached the modal would resume as a plain login and target

@@ -21,6 +21,8 @@ let testWindow: Window;
 let host: HTMLElement;
 let root: Root | null;
 let posts: Array<{ path: string; body: Record<string, unknown> }>;
+/** When set, /api/config waits on this promise, so a target switch shows the page's loading state. */
+let configGate: Promise<void> | null;
 
 async function flush(): Promise<void> {
   await act(async () => {
@@ -45,6 +47,7 @@ beforeEach(() => {
   });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   posts = [];
+  configGate = null;
   Object.defineProperty(globalThis, "fetch", {
     configurable: true,
     value: async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -53,7 +56,10 @@ beforeEach(() => {
         posts.push({ path: url.pathname.slice(API_BASE.length), body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
         return Response.json({ url: "", instructions: "No kiro-cli token found." });
       }
-      if (url.pathname === `${API_BASE}/api/config`) return Response.json({ port: 10100, defaultProvider: "kiro", providers: {} });
+      if (url.pathname === `${API_BASE}/api/config`) {
+        if (configGate) await configGate;
+        return Response.json({ port: 10100, defaultProvider: "kiro", providers: {} });
+      }
       if (url.pathname === `${API_BASE}/api/oauth/providers`) return Response.json({ providers: ["kiro"] });
       if (url.pathname === `${API_BASE}/api/oauth/status`) return Response.json({ loggedIn: false });
       if (url.pathname === `${API_BASE}/api/provider-presets`) return Response.json({ providers: [] });
@@ -86,11 +92,15 @@ function buttonWithText(scope: ParentNode, text: string): HTMLButtonElement {
   return button as HTMLButtonElement;
 }
 
-async function openKiroFromAccountsTab(): Promise<HTMLDialogElement> {
+function renderProviders(targetKey?: string): void {
+  root!.render(<LanguageProvider><Providers apiBase={API_BASE} targetKey={targetKey} /></LanguageProvider>);
+}
+
+async function openKiroFromAccountsTab(targetKey?: string): Promise<HTMLDialogElement> {
   const { createRoot } = await import("react-dom/client");
   await act(async () => {
     root = createRoot(host);
-    root.render(<LanguageProvider><Providers apiBase={API_BASE} /></LanguageProvider>);
+    renderProviders(targetKey);
   });
   await flush();
   await flush();
@@ -121,4 +131,22 @@ test("the chooser's Kiro CLI choice closes it and runs the generic Kiro login", 
   await flush();
   expect(testWindow.document.querySelector("dialog.kiro-device-dialog")).toBeNull();
   expect(posts.filter(post => post.path === "/api/oauth/login").map(post => post.body.provider)).toEqual(["kiro"]);
+});
+
+// A relay re-paired to a hub with no cached config shows the page's loading state, which unmounts
+// the modals. The chooser belongs to the old target and must not reopen once the new config loads.
+test("the chooser stays closed after a switch to a target whose config is still loading", async () => {
+  await openKiroFromAccountsTab("hub-a");
+  let releaseConfig!: () => void;
+  configGate = new Promise(resolve => { releaseConfig = resolve; });
+  await act(async () => { renderProviders("hub-b"); });
+  await flush();
+  expect(host.querySelector(".providers-workspace--boot")).toBeTruthy();
+  expect(testWindow.document.querySelector("dialog.kiro-device-dialog")).toBeNull();
+  await act(async () => { releaseConfig(); });
+  await flush();
+  await flush();
+  expect(host.querySelector(".providers-workspace--boot")).toBeNull();
+  expect(testWindow.document.querySelector("dialog.kiro-device-dialog")).toBeNull();
+  expect(posts.filter(post => post.path === "/api/oauth/login")).toEqual([]);
 });

@@ -93,17 +93,16 @@ export function ProvidersPageModals({
   onCancelOauthTos: () => void;
   onContinueOauthTos: () => void;
 }) {
-  // The Codex and Kiro login dialogs belong to the logical target that opened them. A relay
-  // keeps the same apiBase across a re-pair, so close them on a target change instead of
-  // leaving A's flow on screen under B.
+  // The Codex login modal belongs to the logical target that opened it. A relay keeps
+  // the same apiBase across a re-pair, so close it on a target change instead of leaving
+  // A's flow on screen under B. The page closes the Kiro chooser itself (Providers.tsx).
   const codexIdentity = targetKey ?? apiBase;
   const codexFrameIdentityRef = useRef(codexIdentity);
   useEffect(() => {
     if (codexFrameIdentityRef.current === codexIdentity) return;
     codexFrameIdentityRef.current = codexIdentity;
     onCloseCodexLogin();
-    onCloseKiroLogin();
-  }, [codexIdentity, onCloseCodexLogin, onCloseKiroLogin]);
+  }, [codexIdentity, onCloseCodexLogin]);
   return (
     <>
       {modelsNotice && <ProviderModelsNotice {...modelsNotice} />}
