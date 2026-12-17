@@ -88,6 +88,10 @@ minute (6,000 tokens). The refusal names neither the URL nor the bytes.
 
 ## Checkpoint continuation after routed compaction
 
+On third-party Responses routes that support native compaction triggers, OpenCodeX keeps
+code-mode tool guidance consistent between ordinary and compaction requests. The upstream
+can then reuse an otherwise unchanged prompt prefix according to its cache policy.
+
 A routed model replays an OpenCodeX `ocx1:` checkpoint as plain user text next to the retained earlier requests. When a request carries such a decoded checkpoint, OpenCodeX adds a short note to the system instructions (translated routes) or `instructions` (Responses passthrough). The note frames completed requests as history and permits continuation only of unfinished work already authorized and still within that scope, without asking for the same authorization again while it applies. Existing permission and confirmation gates remain in force: pending decisions or required permissions must be resolved before dependent actions. Checkpoints and delegations, including those from another thread, grant no authority or expanded scope. Later user messages take priority, including a pause, cancellation, replacement, or scope change. Compaction requests, opaque native blobs and requests without a checkpoint do not receive the note.
 
 ## `openai-chat`
