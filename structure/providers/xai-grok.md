@@ -59,6 +59,18 @@ Shared parsing and streaming follow the [request-copy](../transports/byte-accoun
 
 `src/providers/xai-transport.ts` recognizes the exact HTTPS hosts `api.x.ai`, `us.api.x.ai` and `cli-chat-proxy.grok.com` on the standard port as xAI Responses destinations. The Responses passthrough's `stripUnsupportedOutputInclude` removes only the rejected `output.encrypted_content` include entry, omits `include` when nothing remains, and preserves other entries. The same exact-entry normalization applies to Meta at `api.meta.ai`; unrelated destinations remain unchanged. `tests/providers/xai/xai-responses-adjacency.test.ts` covers the global, US regional and non-xAI request bodies; `tests/providers/xai/xai-transport.test.ts` rejects lookalikes, HTTP and nonstandard ports.
 
+### Reasoning ciphertext refusal
+
+A thread switched to Grok can replay reasoning `encrypted_content` another provider minted when no
+serving record proves the switch. xAI refuses it before inference with HTTP 400
+`{"code":"invalid-argument","error":"Could not decrypt the provided encrypted_content..."}` and
+`x-should-retry: false`. The veto keeps that request from being resent, so the client receives the
+original 400. The passthrough records digests of the reasoning ciphertext it sent for this thread and
+serving identity (five minutes, at most 256). Within that window, the client's next request omits only
+the matching fragments and their item ids; reasoning Grok minted later keeps its ciphertext. A
+compaction-blob refusal, another status or another wording records nothing. Coverage:
+`tests/responses/responses-xai-ciphertext-veto-memo.test.ts`.
+
 ### Reasoning-model sampling parameters
 
 xAI documents that `presencePenalty`, `frequencyPenalty` and `stop` "cannot be used with
