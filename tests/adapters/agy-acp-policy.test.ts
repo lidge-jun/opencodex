@@ -1,6 +1,7 @@
 /** Antigravity ACP use policy, the request-peer scope and the pipeline preflight (plan 080). */
 import { describe, expect, test } from "bun:test";
 import { agyAcpPolicyRefusal } from "../../src/adapters/agy-acp/policy";
+import { repoPath } from "../helpers/repo-root";
 import { classifyRequestPeer, currentRequestIsLocal, runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { agyAcpPreflightResponse } from "../../src/server/responses/agy-acp-preflight";
 import { isPolicyCandidateRefusal } from "../../src/server/responses/policy-request-scope";
@@ -178,5 +179,69 @@ describe("use policy", () => {
     }));
     expect(refused?.status).toBe(403);
     expect(await refused?.json()).toMatchObject({ error: { code: "agy_acp_interactive_only" } });
+  });
+});
+
+describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
+  // The flag is read once at module load, so each case runs in a fresh process.
+  const script = `
+    const { agyAcpPolicyRefusal } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/policy.ts"))});
+    const { agyAcpPreflightResponse } = await import(${JSON.stringify(repoPath("src/server/responses/agy-acp-preflight.ts"))});
+    const { agyAcpConfigIssues } = await import(${JSON.stringify(repoPath("src/config/schema/agy-acp-references.ts"))});
+    const { sanitizeAgyAcpForLoad } = await import(${JSON.stringify(repoPath("src/config/load-degrade.ts"))});
+    const meta = (value) => ({ "x-codex-turn-metadata": JSON.stringify(value) });
+    const refusal = (signals) => agyAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals })?.code ?? null;
+    const runtime = [
+      refusal({ headers: new Headers({ "x-codex-parent-thread-id": "p" }) }),
+      refusal({ headers: new Headers({ "x-openai-subagent": "collab_spawn" }), inboundTransport: "websocket" }),
+      refusal({ headers: new Headers(meta({ request_kind: "memory" })) }),
+      refusal({ body: { client_metadata: meta({ request_kind: "compaction", compaction: { trigger: "auto" } }) }, inboundTransport: "websocket" }),
+      refusal({ comboAttempt: true }), refusal({ internalDecisionCall: true }), refusal({ subagentFallback: true }),
+      refusal({ unattendedHttpTurn: true }), refusal({ local: false }), refusal({ local: undefined }),
+      agyAcpPreflightResponse({ adapterName: "agy-acp", requestHeaders: new Headers({ "x-codex-parent-thread-id": "p" }),
+        forwardHeaders: new Headers(), body: {}, comboAttempt: true, internalDecisionCall: false, subagentFallback: true, logCtx: {} })?.status ?? null,
+    ];
+    const acp = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] };
+    const config = () => ({
+      defaultProvider: "google",
+      providers: { google: { adapter: "google", models: ["gemini-4-argon"] }, "antigravity-acp": { ...acp, apiKey: "k" } },
+      combos: { mix: { targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }], decisionModel: "antigravity-acp/gemini-3.8-flash" } },
+      subagentModelFallback: ["antigravity-acp/gemini-3.8-flash"],
+      memoryModels: { extract: { model: "antigravity-acp/gemini-3.8-flash" } },
+      compactionRouting: { model: "antigravity-acp/gemini-3.8-flash", triggers: ["auto"] },
+      syncCodexSubagentDefaults: true, injectionModel: "antigravity-acp/gemini-3.8-flash",
+      shadowCallIntercept: { enabled: true, model: "antigravity-acp/gemini-3.8-flash" },
+    });
+    const issues = agyAcpConfigIssues(config()).map(issue => issue.path.join("."));
+    const loaded = config();
+    sanitizeAgyAcpForLoad(loaded, () => {});
+    console.log(JSON.stringify({ runtime, issues, loaded }));`;
+  const run = (value?: string) => {
+    const env = { ...process.env };
+    if (value === undefined) delete env.OCX_AGY_ACP_DELEGATION; else env.OCX_AGY_ACP_DELEGATION = value;
+    const result = Bun.spawnSync([process.execPath, "-e", script], { env });
+    expect(result.stderr.toString()).not.toContain("error");
+    return JSON.parse(result.stdout.toString()) as { runtime: (string | number | null)[]; issues: string[]; loaded: Record<string, unknown> };
+  };
+
+  test("set to 1, both categorical refusals and their config checks are lifted; provider field checks remain", () => {
+    const on = run("1");
+    expect(on.runtime).toEqual(Array(on.runtime.length).fill(null));
+    expect(on.issues).toEqual(["providers.antigravity-acp.apiKey"]);
+    expect(on.loaded).toMatchObject({
+      subagentModelFallback: ["antigravity-acp/gemini-3.8-flash"], memoryModels: { extract: { model: "antigravity-acp/gemini-3.8-flash" } },
+      compactionRouting: { triggers: ["auto"] }, syncCodexSubagentDefaults: true, shadowCallIntercept: { enabled: true },
+    });
+    expect((on.loaded.providers as Record<string, Record<string, unknown>>)["antigravity-acp"]?.apiKey).toBeUndefined();
+  });
+
+  test("absent or any other value keeps stock behavior", () => {
+    for (const value of [undefined, "true"]) {
+      const off = run(value);
+      expect(off.runtime).toEqual([...Array(8).fill("agy_acp_interactive_only"), "agy_acp_local_only", "agy_acp_local_only", 403]);
+      expect(off.issues).toEqual(expect.arrayContaining(["combos.mix.decisionModel", "combos.mix.targets.0.provider", "subagentModelFallback.0",
+        "injectionModel", "compactionRouting.model", "memoryModels.extract.model", "shadowCallIntercept.model"]));
+      expect(off.loaded).toMatchObject({ subagentModelFallback: [], syncCodexSubagentDefaults: false, shadowCallIntercept: { enabled: false } });
+    }
   });
 });

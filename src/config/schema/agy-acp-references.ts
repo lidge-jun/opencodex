@@ -15,6 +15,11 @@ import { COMBO_NAMESPACE, preservesPhysicalComboProvider } from "../../combos/id
 
 export const AGY_ACP_PROVIDER_ID = "antigravity-acp";
 export const AGY_ACP_ADAPTER = "agy-acp";
+/**
+ * Process-startup opt-in (`OCX_AGY_ACP_DELEGATION=1`) that lifts this provider's interactive-only and
+ * local-only rules: the runtime policy (`src/adapters/agy-acp/policy.ts`) and the matching config checks.
+ */
+export const AGY_ACP_DELEGATION = process.env.OCX_AGY_ACP_DELEGATION === "1";
 
 type ProviderLike = {
   disabled?: unknown;
@@ -199,7 +204,7 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
       issues.push({ path: ["customModels", row.index, "modelId"], message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
     }
   }
-  for (const [id, combo] of comboEntries(config)) {
+  for (const [id, combo] of AGY_ACP_DELEGATION ? [] : comboEntries(config)) {
     // A JEV decision model runs an automated decision call on every request through the combo.
     if (typeof combo.decisionModel === "string" && [...selectorCandidateProviders(config, combo.decisionModel)].some(name => acp.has(name))) {
       issues.push({ path: ["combos", id, "decisionModel"], message: "The Antigravity CLI (ACP) provider cannot decide for a combo: it serves interactive, user-directed turns only." });
@@ -218,7 +223,7 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
 /** Selectors the adapter refuses for unattended helpers and subagents. */
 export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   const issues: AgyAcpConfigIssue[] = [];
-  if (!providerEntries(config).some(([name, provider]) => isAgyAcpProvider(name, provider))) return issues;
+  if (AGY_ACP_DELEGATION || !providerEntries(config).some(([name, provider]) => isAgyAcpProvider(name, provider))) return issues;
   const selectsAcp = (selector: unknown): boolean =>
     typeof selector === "string" && [...selectorCandidateProviders(config, selector)].some(name => {
       const provider = config.providers?.[name];

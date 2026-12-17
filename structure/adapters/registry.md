@@ -105,6 +105,11 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   label in the upgrade's turn metadata still refuses frames without explicit user provenance. An HTTP memory label in the header is sufficient even
   when the body metadata is malformed. For WebSocket memory turns, the frame's metadata decides independently
   of memory headers from the handshake.
+  Setting `OCX_AGY_ACP_DELEGATION=1` at process startup (`AGY_ACP_DELEGATION` in
+  `src/config/schema/agy-acp-references.ts`) lifts both the interactive-only and local-only refusals for every
+  admitted request, and skips the matching config checks (combo targets, `decisionModel` and
+  `agyAcpUnattendedTargetIssues`), so disk loads keep those selectors. Provider field checks, authentication,
+  admission and client tool safeguards are unchanged. Unset or any other value, the policy is stock.
   The policy also refuses combo members, a combo's internal
   decision call (`IncomingMeta.internalDecisionCall`, set only by the JEV decision invoke), routes chosen by subagent
   fallback (`IncomingMeta.subagentFallback`, set only where request-prepare's fallback moves the route), and requests

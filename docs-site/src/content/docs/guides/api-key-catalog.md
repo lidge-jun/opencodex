@@ -1029,6 +1029,18 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   An undeclared loopback relay or SSH port forward can appear local when it passes no recognized forwarding headers.
   Declare the reverse proxy for the public listener or keep this port out of the relay. Keep the other local listeners
   out of relays, since the declared-proxy setting applies only to the public listener.
+- Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both restrictions above, for a single user's own authorized
+  clients. Codex subagent and spawned-thread turns, memory and automatic compaction turns, combo members and decision
+  calls, subagent fallback and connections classified as remote then reach this provider whenever the proxy's
+  authentication and admission accept them. Configuration also accepts the provider in each role listed above, and
+  config loads keep those settings. Nothing selects the provider automatically. Authentication, admission, quotas and
+  the disabled built-in `agy` file, command and subagent tools are unchanged. The proxy reads the variable once at
+  startup, and any other value keeps the default behavior.
+  **Warning:** with this set, every client the proxy admits, including hub links and holders of a proxy API key, can
+  spend the selected Google login. The setting does not change Google's terms. Keep it to one person's own clients,
+  and do not use it to share or pool the login or to serve another agent loop or inference backend.
+  To opt back out, unset the variable and restart the proxy. The refusals return, and the roles listed above are again
+  ignored when the config loads and rejected when it is saved.
 - **Outbound proxy and CA trust:** Offline `agy --version` probes run on the minimal scoped environment allowlist.
   Networked `agy acp --sandbox` subprocesses (inference turns and live model discovery) always inherit custom CA trust
   variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) while excluding OpenCodex credentials and unrelated host
