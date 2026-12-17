@@ -981,6 +981,17 @@ export const configSchema = z.object({
         message: retainModelsError,
       });
     }
+    const embeddingModelsError = nonBlankStringArrayConfigError(
+      (provider as { embeddingModels?: unknown }).embeddingModels,
+      "embeddingModels",
+    );
+    if (embeddingModelsError) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["providers", redactSecretString(name), "embeddingModels"],
+        message: embeddingModelsError,
+      });
+    }
     const toolReasoningOptOutError = nonBlankStringArrayConfigError(
       (provider as { omitReasoningEffortWithToolsModels?: unknown }).omitReasoningEffortWithToolsModels,
       "omitReasoningEffortWithToolsModels",

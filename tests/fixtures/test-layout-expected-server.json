@@ -65,6 +65,7 @@
   "decision-routes.test.ts": "server",
   "developer-role-rejection-boundary.test.ts": "server",
   "distributed-key-401.test.ts": "server",
+  "embeddings-route.test.ts": "server",
   "error-fidelity.test.ts": "server",
   "errors-adapter-failure.test.ts": "server",
   "fallback-routes.test.ts": "server",

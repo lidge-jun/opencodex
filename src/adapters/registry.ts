@@ -27,6 +27,7 @@ import type { OcxProviderConfig } from "../types";
 import { createAdapterTierMetadata } from "../providers/fastwire";
 import { withInputMediaGuard } from "./input-media-guard";
 import { withCommandCodeDecisionModelGuard } from "./command-code-decision-guard";
+import { withEmbeddingModelGuard } from "./embedding-model-guard";
 
 export type AdapterCacheRetention = "none" | "short" | "long";
 
@@ -256,6 +257,7 @@ export function createRegisteredAdapter(
     withInputMediaGuard(adapter, wire, provider);
   }
   withCommandCodeDecisionModelGuard(adapter, provider);
+  withEmbeddingModelGuard(adapter, provider);
   const buildRequest = adapter.buildRequest.bind(adapter);
   adapter.buildRequest = (parsed, incoming) => {
     const attachTierMetadata = (request: Awaited<ReturnType<ProviderAdapter["buildRequest"]>>) => {
