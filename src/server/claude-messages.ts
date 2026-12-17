@@ -8,6 +8,7 @@ import { classifyUpstreamCondition } from "../lib/upstream-condition";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { recordLocalFailureDetail, type FailureDetail } from "./request-log-failure-detail";
 import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
+import { recordSessionInspectorPayload, rememberSessionInspectorIngress, wrapSessionInspectorResponse } from "../session-inspector/request-log-hook";
 /**
  * Anthropic Messages inbound (/v1/messages + /v1/messages/count_tokens) for Claude Code.
  *
@@ -424,6 +425,18 @@ async function anthropicNativePassthrough(
     onWireSend();
     return fetch(...args);
   }, fetch);
+  if (pathname === "/v1/messages") {
+    recordSessionInspectorPayload(logCtx, {
+      // Record the body that is actually sent: Auto speed may have removed its tier.
+      body: auto?.body ?? body,
+      headers,
+      endpointUrl: `${base}${pathname}`,
+      provider: "anthropic-native",
+      model,
+      wireFormatHint: "anthropic",
+      payloadSource: "outbound",
+    });
+  }
   const result = await fetchWithHeaderDeadline(
     targetUrl,
     { method: "POST", headers, body: JSON.stringify(auto?.body ?? body) },
@@ -461,7 +474,7 @@ async function anthropicNativePassthrough(
   const bodyGuard = resolvePassthroughBodyGuard(config, req.signal);
   if (upstream.ok && contentType.includes("text/event-stream") && upstream.body) {
     const frames = new MessagesSseFrameContext();
-    return new Response(tapAnthropicSseForLog(upstream.body, logCtx, finalize, bodyGuard, frames, createMessagesSseErrorFilter(frames)), {
+    return wrapSessionInspectorResponse(logCtx, new Response(tapAnthropicSseForLog(upstream.body, logCtx, finalize, bodyGuard, frames, createMessagesSseErrorFilter(frames)), {
       status: upstream.status,
       headers: {
         ...rateLimitHeaders,
@@ -469,7 +482,7 @@ async function anthropicNativePassthrough(
         "Cache-Control": "no-cache",
         "Connection": "keep-alive",
       },
-    });
+    }), "anthropic");
   }
   // Non-stream (count_tokens, errors, stream:false): relay verbatim under the same
   // idle/size bounds — headers are NOT yet sent here, so real statuses are available.
@@ -516,10 +529,10 @@ async function anthropicNativePassthrough(
   const retryAfter = formatClientRetryAfter(upstream.headers.get("retry-after"));
   if (upstream.ok) {
     finalize(upstream.status, { closeReason: "non_stream" });
-    return new Response(text, {
+    return wrapSessionInspectorResponse(logCtx, new Response(text, {
       status: upstream.status,
       headers: { ...rateLimitHeaders, "Content-Type": messagesSuccessContentType(upstream.headers), ...(retryAfter ? { "Retry-After": retryAfter } : {}) },
-    });
+    }), "anthropic");
   }
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { /* non-JSON errors keep original recognition evidence */ }
@@ -872,6 +885,7 @@ async function handleClaudeMessagesWithBudget(
       logCtx.surface = "claude-desktop";
       recordDesktopRequest();
     }
+    rememberSessionInspectorIngress(logCtx, req.headers);
     // Correlate before native passthrough so Anthropic-credential turns still filter/total (#330 / #522).
     if (isRec(anthropicBody)) {
       const claudeConversationId = conversationIdFromClaudeMetadata(

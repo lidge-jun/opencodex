@@ -168,6 +168,19 @@ Si no se pueden incluir algunos registros de uso, las vistas de Uso, Dashboard, 
 
 La selección de cuenta se comparte con el enrutamiento de solicitudes. Elegir manualmente una cuenta OAuth se aplica a la siguiente solicitud, incluso si hay un grupo habilitado. Una cuenta válida no se sustituye solo porque otra cuenta OAuth genérica tenga más cuota disponible. Si la cuenta devuelve 429, la conmutación automática todavía puede seleccionar otra cuenta utilizable aunque el grupo esté desactivado. Una selección automática confirmada se refleja de inmediato en el dashboard, sin esperar al temporizador de actualización de cuotas. Las solicitudes ya enviadas al proveedor conservan sus credenciales originales.
 
+<a id="inspecting-sessions-and-subagents"></a>
+
+### Inspeccionar sesiones y subagentes
+
+Abre **Uso y registros → Sesiones** para inspeccionar prompts, respuestas, llamadas a herramientas y estimaciones de caché. La captura empieza desactivada. Actívala antes de enviar las solicitudes que quieras comparar. Un enlace desde Registros puede abrir una sesión capturada, pero no puede recuperar una solicitud hecha antes de que empezara la captura.
+
+La lista de sesiones agrupa los subagentes capturados bajo su sesión principal. En la línea temporal de solicitudes, despliega **Subagentes** para abrir un hijo o usa **Sesión principal** para volver. Cada agente tiene su propia línea temporal y su recuento de tokens. Un hijo sigue accesible cuando su sesión principal ya no está en el historial conservado.
+
+Una solicitud puede enviar solo los mensajes más recientes. El inspector sigue un ID de respuesta o de mensaje registrado y puede deducir un vínculo a partir de un resultado de herramienta inequívoco. Marca el historial incierto o parcial. En [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create), revisa la solicitud actual para ver las instrucciones y las herramientas. Los [hilos de Messages](https://platform.claude.com/docs/en/build-with-claude/message-threads) conservan el prompt de sistema inicial y las herramientas. La vista reconstruida es una estimación basada en lo que observó el proxy. La vista de JSON sin procesar, cuando está disponible, muestra la solicitud capturada antes de la reconstrucción, sujeta a la redacción y a los límites de tamaño. Un cambio en el prefijo por sí solo no demuestra que un proveedor haya fallado en su caché.
+
+El material capturado puede incluir mensajes privados y resultados de herramientas. La redacción solo cubre patrones conocidos. La persistencia en disco guarda archivos comprimidos y sin cifrar en `OPENCODEX_HOME/session-inspector/sessions`. Desactivar la captura detiene las nuevas grabaciones. Usa los controles de eliminar o borrar todo para quitar las capturas anteriores. Si la solicitud más reciente y su respuesta superan el límite de disco incluso comprimidas, se conservan solo en memoria.
+
+
 <a id="filtering-request-logs"></a>
 
 ### Filtrar registros de solicitudes
