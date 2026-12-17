@@ -174,6 +174,9 @@ import {
 } from "../../codex/loopback-target";
 import { slugsEquivalent } from "../../providers/slug-codec";
 import { applyCompactFastTier } from "./compact-fast-tier";
+import { blueAccountSelection, compactDaybreakGuard, prepareDaybreakSelection } from "./codex-daybreak-wire";
+import { CodexDaybreakGrantError, CodexDaybreakSelectionError } from "../../codex/daybreak-model-choice";
+import { beginDaybreakObservation } from "../../usage/daybreak-program";
 import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
 import {
@@ -235,7 +238,6 @@ import { rebindPoolCreditPolicy } from "../../codex/pool-credit-policy";
 import { clientCancelledResponse } from "./core-errors";
 
 import {
-  isCodexDaybreakAlias,
   decodeRequestErrorResponse,
   handleResponses,
   preAuthUpstreamHostCircuitKey,
@@ -473,6 +475,7 @@ async function resolveAlternateCompactContext(args: {
   config: OcxConfig;
   route: { provider: OcxProviderConfig; codexAccountMode?: CodexAccountMode };
   selectedModelId: string | undefined;
+  nativeBlue?: boolean;
   serviceTier?: string;
   excludeAccountId: string | null;
   turnAdmissionLease?: AdmissionLease;
@@ -485,6 +488,7 @@ async function resolveAlternateCompactContext(args: {
     authCtx = await resolveCodexAuthContext(req.headers, config, route.codexAccountMode, {
       admission: args.admission,
       serviceTier: args.serviceTier,
+      ...(args.nativeBlue ? { daybreakSelection: { model: selectedModelId, native: true } } : {}),
       ...(selectedModelId ? { modelId: selectedModelId } : {}),
       excludeAccountId,
       requestScopedMainCredential: hasForwardableCodexBearer(req.headers, config),
@@ -641,7 +645,8 @@ async function handleResponsesCompactInTurn(
     return formatErrorResponse(404, "invalid_request_error", err instanceof Error ? err.message : String(err));
   }
   const selectedModelId = route.modelId;
-  const daybreakCompact = isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(selectedModelId);
+  const { nativeBlue, aliasBlue: daybreakCompact, restored } = prepareDaybreakSelection(req, route, config, logCtx, raw,
+    admission?.kind === "loopback" && !options.compactionRoutingOverride ? compactRequestedModel : undefined);
   logCtx.requestedModel = compactRequestedModel;
   logCtx.model = selectedModelId;
   logCtx.routeDecision = route.routeDecision;
@@ -693,12 +698,13 @@ async function handleResponsesCompactInTurn(
   const customReserveForward = selectedModelId === NATIVE_RESERVE_MODEL
     && isCodexReserveRequestEligible(config, admission)
     && isCanonicalOpenAiForwardProvider(route.provider);
+  const compactAccountMode = route.codexAccountMode ?? (nativeBlue ? "direct" : undefined);
   const substituteMainCredential = admission?.source === "bearer"
-    && (route.codexAccountMode !== undefined || customReserveForward);
-  const requestScopedMainCredential = route.codexAccountMode !== undefined
+    && (compactAccountMode !== undefined || customReserveForward);
+  const requestScopedMainCredential = compactAccountMode !== undefined
     && !substituteMainCredential
     && hasForwardableCodexBearer(req.headers, config);
-  if (route.codexAccountMode === "direct" && !substituteMainCredential) {
+  if (compactAccountMode === "direct" && !substituteMainCredential) {
     try { validateForwardAdmissionCredential(req.headers, config); }
     catch (err) {
       if (err instanceof ForwardAdmissionCredentialError) return formatErrorResponse(401, "authentication_error", err.message);
@@ -766,12 +772,13 @@ async function handleResponsesCompactInTurn(
     let compactProvider = route.provider;
     let headers = new Headers({ "content-type": "application/json" });
     try {
-      if (route.codexAccountMode || customReserveForward) {
-        if (route.codexAccountMode) authCtx = await resolveCodexAuthContext(req.headers, config, route.codexAccountMode, {
+      if (compactAccountMode || customReserveForward) {
+        if (compactAccountMode) authCtx = await resolveCodexAuthContext(req.headers, config, compactAccountMode, {
           serviceTier: compactFastRow ? "priority" : compactTier,
           admission,
           accountId: route.codexAccountId,
           modelId: selectedModelId,
+          ...(nativeBlue ? { daybreakSelection: blueAccountSelection(selectedModelId, true, logCtx) } : {}),
           substituteMainCredentialForDirect: substituteMainCredential,
           requestScopedMainCredential,
           beginCodexAccountSelection: codexAccountSelectionForTurn(turnAdmissionLease),
@@ -850,6 +857,7 @@ async function handleResponsesCompactInTurn(
       return formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message);
     }
     const { reasoning: _reasoning, ...compactBodyRaw } = raw as typeof raw & { reasoning?: unknown };
+    if (restored) Object.assign(compactBodyRaw, { access_programs: restored });
     const requireCompactPlaintextReasoning = !isOpenAiOperatedResponsesDestination(compactProvider)
       && requiresPlaintextReasoningReplay(compactProvider);
     // The regular /v1/responses path applies sanitizeReasoningInputContent via the adapter's
@@ -1027,7 +1035,7 @@ async function handleResponsesCompactInTurn(
       readCompactResponseBytes(upstream, signal, config.stallTimeoutSec);
     const retainCompactRetryResponse = (response: Response) =>
       retainPacedRetryResponse(response, req.signal, readCompactRetryBody);
-    const sendCompactAttempt = (
+    const sendCompactAttempt = async (
       sendProvider: OcxProviderConfig,
       sendHeaders: Headers,
       recovery: "normal" | "single",
@@ -1048,6 +1056,10 @@ async function handleResponsesCompactInTurn(
         if (sendAuthCtx.kind === "main" && callerAuth && wireHeaders.get("authorization") === callerAuth && routing) wireHeaders.set(name, routing);
       }
       sendHeaders = wireHeaders;
+      const beforeDispatch = nativeBlue
+        ? await compactDaybreakGuard(new Headers(wireHeaders), route.modelId, substituteMainCredential, sendAuthCtx, config, selectedModelId, admission)
+        : isCanonicalOpenAiForwardProvider(sendProvider) ? createCodexAuthDispatchGuard(sendAuthCtx, config, selectedModelId, admission) : undefined;
+      let requestedBlue = false;
       const buildCompactSendBody = () => {
         if (gatewayReplayParsed) bindRouteReasoningReplayScope({
           parsed: gatewayReplayParsed, providerName: route.providerName, provider: sendProvider,
@@ -1080,16 +1092,21 @@ async function handleResponsesCompactInTurn(
         }
         // A queued key selection can refresh the destination; project only for this send.
         const projected = isOpenAiOperatedResponsesDestination(sendProvider) ? repairUrlCitationAnnotations(replayBody) : stripCanonicalOnlyInputItems(stripCanonicalOnlyTopLevelFields(replayBody));
-        replayBody = (isCanonicalOpenAiForwardProvider(sendProvider) ? projected : stripCanonicalOnlyChatgptTopLevelFields(projected)) as typeof replayBody;
+        const canonical = isCanonicalOpenAiForwardProvider(sendProvider);
+        replayBody = (canonical ? projected : stripCanonicalOnlyChatgptTopLevelFields(projected)) as typeof replayBody;
         // Only an explicit `false` lowers custom tools here; with no declaration, native compact
         // forwards every custom tool and its history exactly as before this capability existed.
-        if (sendProvider.supportsResponsesCustomTools === false && !isCanonicalOpenAiForwardProvider(sendProvider)) {
+        if (sendProvider.supportsResponsesCustomTools === false && !canonical) {
           replayBody = rewriteRoutedCustomToolsForUpstream(
             replayBody, sendProvider.supportsResponsesCustomTools,
           ).body as typeof replayBody;
           validateFinalCustomToolCompatibility(replayBody, sendProvider.supportsResponsesCustomTools);
         }
-        if (isCanonicalOpenAiForwardProvider(sendProvider)) applyCodexRoutingHint(wireHeaders, { ...replayBody as Record<string, unknown>, model: route.modelId });
+        const programs = (replayBody as Record<string, unknown>).access_programs;
+        requestedBlue = canonical && typeof programs === "object" && programs !== null
+          && "cyber" in programs && programs.cyber === "daybreak_blue";
+        if (nativeBlue && !requestedBlue) throw new CodexDaybreakSelectionError("The compact request lost its Daybreak Blue selection.");
+        if (canonical) applyCodexRoutingHint(wireHeaders, { ...replayBody as Record<string, unknown>, model: route.modelId });
         return replayBody;
       };
       const doFetch = (upstreamRecovery?: UpstreamSendRecovery) => fetchWithHeaderTimeout(
@@ -1108,8 +1125,7 @@ async function handleResponsesCompactInTurn(
           providerName: route.providerName, account: () => codexPoolAccountEgressRoute(config, sendAuthCtx),
           modelId: route.modelId,
           accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: sendAuthCtx }, headers),
-          beforeDispatch: isCanonicalOpenAiForwardProvider(sendProvider)
-            ? createCodexAuthDispatchGuard(sendAuthCtx, config, selectedModelId, admission) : undefined,
+          beforeDispatch,
           dispatchOverride: sendProvider.authMode !== "forward" && sendProvider.apiKey
             ? async (_input, init, execute, reacquirePacing) => {
               for (let attempt = 0; !providerApiKeySelectionIsCurrent(config, route.providerName, sendProvider); attempt++) {
@@ -1155,7 +1171,11 @@ async function handleResponsesCompactInTurn(
                 { ...init, headers: sendHeaders, body: JSON.stringify({ ...buildCompactSendBody() as typeof compactBody, model: route.modelId }) },
                 init.signal ?? req.signal, connectMs(), false, physicalFetch);
             } : undefined,
-          onPhysicalDispatch: () => { noteCredentialAttemptSend(logCtx, route, sendProvider, receipt?.recovery ?? upstreamRecovery); receipt?.onDispatch?.(); },
+          onPhysicalDispatch: () => {
+            noteCredentialAttemptSend(logCtx, route, sendProvider, receipt?.recovery ?? upstreamRecovery);
+            receipt?.onDispatch?.();
+            beginDaybreakObservation(logCtx, requestedBlue);
+          },
         }),
         // Every credential-bearing forward send gets manual redirects, not only
         // pool sends: direct mode carries the caller's credential too (#914).
@@ -1189,6 +1209,9 @@ async function handleResponsesCompactInTurn(
     let outcomeCtx = authCtx;
     const localDispatchRefusal = (error: unknown): Response | undefined => {
       const cause = unwrapUpstreamRetryEvidenceError(error);
+      if (nativeBlue && cause instanceof CodexDaybreakGrantError && !logCtx.daybreakProgramOutcome) {
+        logCtx.daybreakProgramReason = "no_eligible_account";
+      }
       const response = (cause instanceof RoutedCustomToolCompatError
         ? formatErrorResponse(400, "invalid_request_error", redactSecretString(cause.message))
         : cause instanceof InvalidRetainedCompactionEnvelopeError
@@ -1428,7 +1451,7 @@ async function handleResponsesCompactInTurn(
           admission,
           config,
           route,
-          selectedModelId,
+          selectedModelId, nativeBlue,
           serviceTier: compactFastRow ? "priority" : compactTier,
           excludeAccountId: authCtx.accountId,
           turnAdmissionLease,
@@ -1540,7 +1563,7 @@ async function handleResponsesCompactInTurn(
         admission,
         config,
         route,
-        selectedModelId,
+        selectedModelId, nativeBlue,
         serviceTier: compactFastRow ? "priority" : compactTier,
         excludeAccountId: authCtx.accountId,
         turnAdmissionLease,
