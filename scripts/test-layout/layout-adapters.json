@@ -37,6 +37,7 @@
   "google-stream-fragmentation.test.ts": "adapters/google",
   "provider-quota-abliteration.test.ts": "providers",
   "claude-inbound-tool-loading.test.ts": "claude-integration",
+  "claude-client-delivery.test.ts": "claude-integration",
   "claude-compact-guidance.test.ts": "claude-integration",
   "command-code-plan-denial.test.ts": "providers",
   "command-code-decision-model.test.ts": "providers",
@@ -75,5 +76,6 @@
   "antigravity-claude-tool-ids.test.ts": "adapters/google",
   "cursor-acp-protocol.test.ts": "adapters",
   "cursor-acp-adapter.test.ts": "adapters",
-  "openai-chat-inference-provider.test.ts": "adapters/openai"
+  "openai-chat-inference-provider.test.ts": "adapters/openai",
+  "openai-chat-tool-calling.test.ts": "adapters/openai"
 }

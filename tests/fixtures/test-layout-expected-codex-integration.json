@@ -430,6 +430,7 @@
   "messaging-local-lifecycle.test.ts": "codex-integration",
   "messaging-local-send.test.ts": "codex-integration",
   "messaging-local-socket.test.ts": "codex-integration",
+  "messaging-mcp-handoff.test.ts": "codex-integration",
   "messaging-mcp-queue.test.ts": "codex-integration",
   "messaging-mcp-replies.test.ts": "codex-integration",
   "messaging-mcp-resume.test.ts": "codex-integration",

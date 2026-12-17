@@ -31,6 +31,7 @@ import type { AttemptTierOutcome, CacheAffinityLogReason, CacheAffinityOutcome, 
 import { normalizeRouteDecisionTrace, type RouteDecisionTraceV1 } from "../routing/trace";
 import { parseProtocolTraceV1, type ProtocolTraceV1 } from "../protocols/dto";
 import { requestBodyField, type RequestBodyFacts } from "./request-body";
+import { clientDeliveryField, type ClientDeliveryFacts } from "./client-delivery";
 import { inferenceProviderField, type InferenceProviderFields } from "./inference-provider";
 import { ACCOUNT_LOG_LABEL_RE, CODEX_ACCOUNT_LOG_LABEL_RE } from "../codex/account-label";
 import { claudeCompatibilityReason, normalizeClaudeFeatureCodes, type ClaudeFeatureCode } from "../claude/compatibility";
@@ -38,6 +39,7 @@ import type { UpstreamCondition } from "../lib/upstream-condition";
 import { errorDetailFor, normalizeLogErrorCode } from "./error-detail";
 import { validProviderCost } from "./provider-cost";
 import type { CodexWsStageRecord, CodexWsTerminalEvent } from "../server/responses/codex-ws-wire";
+import { attemptWireField, type AttemptWire } from "./attempt-wire";
 import {
   ATTEMPT_RECOVERY_KIND_ROSTER,
   ATTEMPT_RECOVERY_WITHHELD_ROSTER,
@@ -184,6 +186,8 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
    * account identifiers.
    */
   codexWsStage?: CodexWsStageRecord;
+  /** #9434: transport, pacing wait, time to headers or first event, and bytes of the send that served it. */
+  wire?: AttemptWire;
   /**
    * What this attempt delivered, as five bounded counts (#3983). Absent on attempts whose
    * transport does not pass through the Responses bridge and on pre-instrumentation rows.
@@ -422,6 +426,8 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
   protocolTrace?: ProtocolTraceV1;
   /** The request body as received (#3023): wire bytes, Content-Encoding, decoded bytes. Absent on older rows. */
   requestBody?: RequestBodyFacts;
+  /** How a Claude Messages response reached the client (#9692): counters and offsets only. */
+  clientDelivery?: ClientDeliveryFacts;
   /**
    * How far this request got and why it failed (#2366). Projected from the attempt that ended
    * the request so every surface reads the answer off the same row. Absent on a completed
@@ -852,6 +858,7 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
       : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
     ...(codexWsStage ? { codexWsStage } : {}),
+    ...attemptWireField(attempt.wire),
     ...inferenceProviderField(attempt),
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),
@@ -1176,7 +1183,7 @@ function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageEntry {
     ...(jevDecision ? { jevDecision } : {}),
     ...(claudeCompatibility ? { claudeCompatibility } : {}),
     ...(protocolTrace ? { protocolTrace } : {}),
-    ...requestBodyField(entry.requestBody),
+    ...requestBodyField(entry.requestBody), ...clientDeliveryField(entry.clientDelivery),
     ...normalizeRequestFailureAttribution(entry),
   };
   if (normalized.attemptNormalizationDropped !== true && (entry.attemptNormalizationDropped === true

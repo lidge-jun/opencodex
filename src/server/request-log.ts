@@ -17,6 +17,7 @@ export {
   usageFromResponsesPayload,
 };
 import { randomBytes } from "node:crypto";
+import { finalizeSessionInspectorLog } from "../session-inspector/request-log-hook";
 import { clientNameField, normalizeRecordedClient, type UsageClient } from "../usage/client";
 import { daybreakProgramFields, observeDaybreakProgram, type DaybreakProgramFields } from "../usage/daybreak-program";
 import { anthropicAccountTagField, stampApiKeyAccountLabel, usesApiKeyAccount } from "../providers/label";
@@ -120,6 +121,8 @@ import { generationWindowFields, recordGenerationEvent } from "./request-log-gen
 import { bindInferenceProviderLog, inferenceProviderField, type InferenceProviderFields } from "./request-log-inference-provider";
 import type { RequestMetricsRecorder } from "./request-metrics";
 import { requestBodyField, requestBodyLogField, type RequestBodyEntryField, type RequestBodyLogContext } from "./request-body-facts";
+import { clientDeliveryField } from "../usage/client-delivery";
+import type { ClientDeliveryEntryField, ClientDeliveryLogContext } from "./client-delivery";
 import type {
   CacheDiagnosticDraft,
   CacheDiagnosticFinalFacts,
@@ -143,7 +146,7 @@ export function cacheDiagnosticsObserving(): boolean {
   return cacheDiagnosticHooks()?.enabled() === true;
 }
 
-export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyLogContext, CommittedComboLogFields, InferenceProviderFields, RoutedProviderLogField {
+export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyLogContext, CommittedComboLogFields, InferenceProviderFields, ClientDeliveryLogContext, RoutedProviderLogField {
   model: string;
   provider: string;
   client?: UsageClient;
@@ -333,6 +336,7 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   jevDecision?: PersistedJevDecisionV1;
   /** Opt-in shadow evidence, normalized again at the logging boundary. */
   claudeCompatibility?: PersistedClaudeCompatibilityLog;
+  sessionInspectorTurnId?: string;
 }
 
 export function observeCacheDiagnosticInbound(
@@ -354,7 +358,7 @@ export function rebindCacheDiagnosticBody(
   cacheDiagnosticHooks()?.rebind(body, draft);
 }
 
-export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField, InferenceProviderFields, RoutedProviderLogField {
+export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField, InferenceProviderFields, ClientDeliveryEntryField, RoutedProviderLogField {
   requestId: string;
   client?: UsageClient;
   clientName?: string;
@@ -556,7 +560,7 @@ export function requestLogEntryFromPersistedUsage(entry: PersistedUsageEntry): R
     ...(entry.firstOutputMs !== undefined ? { firstOutputMs: entry.firstOutputMs } : {}),
     ...(entry.genStartMs !== undefined ? { genStartMs: entry.genStartMs } : {}),
     ...(entry.lastOutputMs !== undefined ? { lastOutputMs: entry.lastOutputMs } : {}),
-    ...(isKnownUsageSurface(entry.surface) ? { surface: entry.surface } : {}), ...linkLogField(entry.link), ...requestBodyField(entry.requestBody),
+    ...(isKnownUsageSurface(entry.surface) ? { surface: entry.surface } : {}), ...linkLogField(entry.link), ...requestBodyField(entry.requestBody), ...clientDeliveryField(entry.clientDelivery),
     ...(entry.conversationId ? { conversationId: entry.conversationId } : {}),
     ...(isCodexUsageAccountLogLabel(entry.accountLogLabel)
       ? { accountLogLabel: entry.accountLogLabel }
@@ -775,7 +779,7 @@ export function addRequestLog(entry: RequestLogEntry) {
       // spreading it, so a field missing here reaches /api/logs and never
       // reaches usage.jsonl — which is where the per-key rollup reads from.
       ...(entry.apiKeyId ? { apiKeyId: entry.apiKeyId } : {}), ...(isKnownAdmissionKind(entry.admissionKind) ? { admissionKind: entry.admissionKind } : {}), ...routedProviderField(entry),
-      ...(isKnownInboundProtocol(entry.inboundProtocol) ? { inboundProtocol: entry.inboundProtocol } : {}), ...linkLogField(entry.link), ...requestBodyField(entry.requestBody),
+      ...(isKnownInboundProtocol(entry.inboundProtocol) ? { inboundProtocol: entry.inboundProtocol } : {}), ...linkLogField(entry.link), ...requestBodyField(entry.requestBody), ...clientDeliveryField(entry.clientDelivery),
       ...(isCodexUsageAccountLogLabel(entry.accountLogLabel)
         ? { accountLogLabel: entry.accountLogLabel }
         : {}),
@@ -1327,6 +1331,19 @@ export function interceptFinalRequestLog(logCtx: RequestLogContext, onRequest: (
   finalRequestLogInterceptors.set(logCtx, onRequest);
 }
 
+/** Whether an outer owner already intercepts this context's final-log requests. */
+export function hasFinalRequestLogInterceptor(logCtx: RequestLogContext): boolean {
+  return finalRequestLogInterceptors.has(logCtx);
+}
+
+/** Remove an interceptor, only if it is still the one this owner installed. */
+export function releaseFinalRequestLogInterceptor(
+  logCtx: RequestLogContext,
+  onRequest: (status: number, meta?: FinalRequestLogMetaArg) => void,
+): void {
+  if (finalRequestLogInterceptors.get(logCtx) === onRequest) finalRequestLogInterceptors.delete(logCtx);
+}
+
 /** The outer owner's write: request-level status from the outer outcome, the physical attempt's from the inner one. */
 export function commitInterceptedFinalRequestLog(
   requestId: string, start: number, logCtx: RequestLogContext, status: number, meta: FinalRequestLogMetaArg | undefined,
@@ -1474,6 +1491,7 @@ function writeFinalRequestLog(
     cacheProvenance,
     ...(logCtx.cacheDiagnosticDraft ? { draft: logCtx.cacheDiagnosticDraft } : {}),
   });
+  finalizeSessionInspectorLog(logCtx, { isCombo, status: effectiveStatus, durationMs, usage: loggedUsage });
   // Provider cache affinity: this is the one seam every request passes exactly
   // once with its terminal status, the credential that ultimately served (the
   // entry id captured beside the account label at each stamp, rotations
@@ -1504,7 +1522,7 @@ function writeFinalRequestLog(
     ...(logCtx.surface ? { surface: logCtx.surface } : {}),
     ...(logCtx.apiKeyId ? { apiKeyId: logCtx.apiKeyId } : {}),
     ...(logCtx.admissionKind ? { admissionKind: logCtx.admissionKind } : {}), ...(logCtx.routedProvider && !isCombo ? { routedProvider: logCtx.routedProvider } : {}),
-    ...(logCtx.inboundProtocol ? { inboundProtocol: logCtx.inboundProtocol } : {}), ...linkLogField(logCtx.link), ...requestBodyLogField(logCtx),
+    ...(logCtx.inboundProtocol ? { inboundProtocol: logCtx.inboundProtocol } : {}), ...linkLogField(logCtx.link), ...requestBodyLogField(logCtx), ...clientDeliveryField(logCtx.clientDelivery),
     ...(logCtx.localTerminalReason
       ? { localTerminalReason: sanitizeLogMetadataString(logCtx.localTerminalReason) }
       : {}),
@@ -1728,6 +1746,7 @@ export function noteProviderAttemptSend(
     const completed = { ...attempt, recoveryKinds: [...attempt.recoveryKinds],
       ...(attempt.usage ? { usage: { ...attempt.usage } } : {}),
       ...(attempt.deliverySummary ? { deliverySummary: { ...attempt.deliverySummary } } : {}),
+      ...(attempt.wire ? { wire: { ...attempt.wire } } : {}),
       ...(attempt.tierOutcome ? { tierOutcome: { ...attempt.tierOutcome } } : {}) };
     const attempts = logCtx.attempts ??= [attempt];
     const index = attempts.indexOf(attempt);

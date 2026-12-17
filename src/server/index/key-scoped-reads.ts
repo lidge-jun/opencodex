@@ -1,6 +1,7 @@
 /**
  * Dispatcher arm for the reads a client makes about its own data key: the hub usage it has
- * produced, the quota windows of the provider it is scoped to, and its own policy status. Each
+ * produced, the upstream account behind its relayed Codex quota, the quota windows of the provider
+ * it is scoped to, and its own policy status. Each
  * handler admits the presenting key and checks the origin itself, and each is imported on first
  * use, so a proxy nobody queries this way loads none of them.
  */
@@ -21,6 +22,8 @@ export function dispatchKeyScopedRead(
   switch (url.pathname) {
     case "/v1/usage":
       return import("../hub-usage").then(({ handleHubUsage }) => handleHubUsage(req, config, policy));
+    case "/v1/upstream-account":
+      return import("../hub-upstream-account").then(({ handleHubUpstreamAccount }) => handleHubUpstreamAccount(req, config, policy));
     case "/v1/usage/windows":
       return import("../hub-usage-windows").then(({ handleHubUsageWindows }) => handleHubUsageWindows(req, config, policy));
     case "/v1/key/info":

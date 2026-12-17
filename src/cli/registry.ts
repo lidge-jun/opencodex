@@ -11,9 +11,9 @@ export interface CliCommandEntry {
 
 export const CLI_COMMANDS: CliCommandEntry[] = [
   {
-    name: "batch", usage: "ocx batch <submit|list|status|results> [options]",
-    summary: "Send independent text tasks to OpenAI Batch and retrieve results later.",
-    details: ["Off unless openaiBatch.enabled is true. Uses the configured official OpenAI API project over a direct connection. Submit is billable and refuses agent-driven runs; --dry-run never uploads. No running proxy or open chat required."],
+    name: "batch", usage: "ocx batch <submit|review|approve|list|status|results> [options]",
+    summary: "Review, submit and retrieve independent text tasks with OpenAI Batch.",
+    details: ["Review and dry runs work offline. Live commands use the active key of the local official OpenAI provider and require openaiBatch.enabled and a direct route. Paid submit and approve refuse agent-driven runs. Approve also requires an interactive confirmation that defaults to No. No running proxy or open chat required."],
   },
   {
     name: "codex-provider",
@@ -568,7 +568,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   {
     name: "export",
     usage: `ocx export --client <${EXPORT_CLIENT_IDS.join("|")}> [--model-names <alias|routed>] [--json] [--out <path>] [--force]`,
-    summary: "Print a client config (OpenCode, Pi, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Command Code, Prime Agent, Aside, Raycast, omo, Cline, Kilo, Factory Droid, Qoder, Qoder CN, WorkBuddy, WorkBuddy AI, Gentle Shell, T3 Code) wired to the running proxy.",
+    summary: "Print a client config (OpenCode, Pi, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Command Code, Prime Agent, Aside, Raycast, omo, Cline, Kilo, Factory Droid, Qoder, Qoder CN, WorkBuddy, WorkBuddy AI, Gentle Shell, T3 Code, GitHub Copilot Desktop App, GitHub Copilot CLI) wired to the running proxy.",
     details: [
       "--json prints the generated document as JSON on stdout; use --out for the client's native format.",
       "--out <path> writes the native config there and refuses to replace an existing file without --force.",
@@ -577,6 +577,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "Gentle Shell uses its persistent selected home; use integration client enable --client gentle-shell for a journaled write, or Pi for link/shared homes.",
       "T3 Code exports providerInstances.opencodex for settings.json, a Claude provider instance routed through the proxy; use integration client enable --client t3code for a journaled write.",
       "GitHub Copilot Desktop App exports reference JSON only; use integration client enable --client github-copilot-app for the journaled SQLite write.",
+      "GitHub Copilot CLI exports an opencodex provider and its models for the CLI's providers.json; use integration client enable --client github-copilot for a journaled write.",
       "The config never contains a real key; it carries a documented env reference or a non-secret loopback placeholder.",
       "The destination path is printed for merging by hand — ocx never writes your real client config.",
       "Hermes and Command Code accept --model-names alias|routed; explicit naming uses a passive cached roster and can refuse while cold or stale. Omission keeps the existing routed export flow without changing managed policy.",

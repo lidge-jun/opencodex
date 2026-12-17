@@ -30,6 +30,8 @@ import { responsesHasInstructionImage } from "../../adapters/claude-cli/instruct
 import { markResponseNonReplayable } from "../../lib/upstream-retry";
 import { agyAcpPreflightResponse } from "./agy-acp-preflight";
 import { commandCodeDecisionRouteRefusal } from "./command-code-decision-refusal";
+import { runTurnAdapterSseResponses } from "./core-lifetime";
+import { wrapSessionInspectorResponse } from "../../session-inspector/request-log-hook";
 
 /** Compose request phases while retaining the original admission-finally ownership. */
 export async function handleResponsesInner(
@@ -164,7 +166,10 @@ export async function handleResponsesInner(
       );
     };
     const response = await execute();
-    return retention ? retention.deliver(response) : response;
+    const delivered = retention ? retention.deliver(response) : response;
+    const wrapped = wrapSessionInspectorResponse(logCtx, delivered, "openai-responses");
+    if (wrapped !== delivered && runTurnAdapterSseResponses.has(delivered)) runTurnAdapterSseResponses.add(wrapped);
+    return wrapped;
   } catch (error) {
     retention?.dispose();
     if (error instanceof InvalidRetainedCompactionSummary) return formatErrorResponse(502, "invalid_compaction_summary", error.message);

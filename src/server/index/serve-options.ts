@@ -1277,10 +1277,10 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         return runAdmittedHttpTurn(req, policy, async turnAdmissionLease => {
           let response: Response;
           try {
-            response = await handleResponsesCompact(req, config, logCtx, turnAdmissionLease, admission, {
+            response = await (await import("../hub-upstream-account")).settleExternalResponsesTurn(admission, async () => await handleResponsesCompact(req, config, logCtx, turnAdmissionLease, admission, {
               advisorAdmissionPolicy,
               onRequestBodyRead: () => disableResponsesRequestTimeout(req, requestServer),
-            });
+            }));
           } catch (error) {
             response = reasoningArchiveErrorResponse(error)
               ?? formatErrorResponse(500, "server_error", "Unexpected compact request failure");
@@ -1470,7 +1470,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         return runAdmittedHttpTurn(sessionReq, policy, async turnAdmissionLease => {
           let response: Response;
           try {
-            response = await handleResponses(sessionReq, config, logCtx, {
+            response = await (await import("../hub-upstream-account")).settleExternalResponsesTurn(admission, async () => await handleResponses(sessionReq, config, logCtx, {
               turnAdmissionLease,
               admission,
               advisorAdmissionPolicy,
@@ -1487,7 +1487,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
               onNativePassthroughCancel: () => {
                 finalizeNativePassthroughLog(499, { closeReason: "client_cancel" });
               },
-            });
+            }));
           } catch (error) {
             const archiveError = reasoningArchiveErrorResponse(error);
             if (archiveError) return withRequestLogId(

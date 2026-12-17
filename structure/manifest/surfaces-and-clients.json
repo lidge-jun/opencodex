@@ -41,6 +41,18 @@
     ]
   },
   {
+    "path": "session-inspector.md",
+    "tier": 5,
+    "title": "Session Inspector",
+    "scope": "Opt-in local session prompt/context capture, wire-order parsing, cache breakpoint and prefix divergence analysis, and the Sessions dashboard tab.",
+    "documents": [
+      "src/session-inspector/",
+      "src/server/management/session-inspector-routes.ts",
+      "gui/src/pages/Sessions.tsx",
+      "gui/src/components/session-inspector/"
+    ]
+  },
+  {
     "path": "dashboard-and-usage.md",
     "tier": 5,
     "title": "Dashboard Surfaces And Usage",
@@ -318,6 +330,16 @@
     "tier": 5,
     "title": "GitHub Copilot Desktop App Client Integration",
     "scope": "SQLite provider and model row ownership, catalog refresh, active sessions, and rollback.",
+    "documents": [
+      "src/clients/",
+      "src/integrations/"
+    ]
+  },
+  {
+    "path": "clients/github-copilot.md",
+    "tier": 5,
+    "title": "GitHub Copilot CLI Client Integration",
+    "scope": "GitHub Copilot CLI providers.json OpenAI-provider ownership, model rows and loopback placeholder rules.",
     "documents": [
       "src/clients/",
       "src/integrations/"

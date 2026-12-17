@@ -868,6 +868,7 @@ Point opencodex at a local OpenAI-compatible server — usually with a blank key
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (Responses API, the preset turns on message phase inference) |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## Any OpenAI-compatible endpoint
 
@@ -944,10 +945,15 @@ no per-model override, leaving a valid provider-wide target as fallback. Whateve
 keep the root selector, or upstream behavior when that is unset. Removing the root selector leaves
 provider stamps alone, and removing a provider selector clears only that provider's stamps.
 
-Provider fields are available through configuration, `PATCH /api/providers?name=<provider>`, and
-the dashboard raw JSON provider editor; dedicated provider form controls are not present. The
-global override is available in Model settings. The canonical `openai` provider rejects provider
-reviewer fields. Field-by-field rules live in the
+Provider fields are available through configuration, `PATCH /api/providers?name=<provider>`, the
+dashboard raw JSON provider editor, and the **Auto-review model** panel in a provider's
+**Settings** tab. The panel sets the provider reviewer and a reviewer per model, and shows each
+model's effective reviewer with the setting that supplies it: a model override, the provider
+reviewer, the global override, Codex's `config.toml`, the catalog's own value, or native Codex
+reviewer selection. Clearing the provider reviewer keeps the per-model choices, and clearing one
+model keeps the others. The panel reads `GET /api/auto-review-settings/effective`, which runs the
+same resolution as the catalog sync. The global override is available in Model settings. The
+canonical `openai` provider rejects provider reviewer fields and has no panel. Field-by-field rules live in the
 [provider configuration reference](/reference/configuration/providers/#auto-review-approval-model-selection).
 
 ## Rate limits in the providers overview

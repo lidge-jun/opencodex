@@ -153,6 +153,8 @@ sends no pings. All three keep the client's idle deadline on purpose.
 
 In the dashboard request log, **Stream interrupted** means the upstream WebSocket closed abnormally (1006) after the proxy relayed response events and before it observed a terminal event. The request details show this distinction. To inspect subsequent activity, use the filter beside the conversation ID and clear any status filter. The resulting rows belong to the same conversation, which can include multiple turns. Their timing and sizes alone cannot establish an automatic retry or successful recovery.
 
+Each attempt in the request details also names the transport that served it. `WSS` shows whether the socket was reused, whether the frame was a full create or an incremental frame, the frame size, and the time from send to the first WebSocket event. `HTTPS/SSE` shows the WebSocket fallback reason when the send tried the socket first, the body size as sent with its coding, and the time from send to response headers. Both show the local pacing wait when the provider is paced. These intervals include network and upstream time, and they are measured apart from TTFT, the first visible output. A value that was not measured reads Unavailable. `ocx logs get <request-id> --json` shows the same fields in the attempt's `wire` record and the request's `requestBody.receiveMs`.
+
 ## Why the first reconnect row can be absent
 
 The public Codex `rust-v0.158.0-alpha.2.1` source gates the ordinary stream-retry

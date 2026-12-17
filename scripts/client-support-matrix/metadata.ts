@@ -224,6 +224,11 @@ export const EXPORT_CLIENT_METADATA: Readonly<Record<string, ExportClientMetadat
     test: { file: "tests/clients/desktop-copilot-client.test.ts", title: "exports GitHub Copilot Desktop App Responses settings and filters the catalog", mentions: ["buildGithubCopilotAppClientConfig"] },
     guide: "guides/github-copilot-app",
   },
+  "github-copilot": {
+    label: "GitHub Copilot CLI",
+    protocolFields: [{ path: "providers.*.type", values: OPENAI_FAMILY }],
+    test: { file: "tests/clients/copilot-cli-client.test.ts", title: "the provider routes Copilot's OpenAI provider through the proxy with a non-secret placeholder", mentions: ["github-copilot", "Copilot"] },
+  },
 };
 
 /**

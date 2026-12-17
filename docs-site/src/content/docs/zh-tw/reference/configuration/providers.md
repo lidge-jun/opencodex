@@ -319,7 +319,7 @@ Pool 2 帳號只能透過瀏覽器 OAuth 新增。與 `anthropic` 不同，Pool 
 
 路由在 adapter 之前解析供應商端點。對於多數內建，registry 端點勝過設定的 `baseUrl`。四種項目類型保留設定的 URL：
 
-- 啟用覆寫的供應商：`ollama`、`vllm`、`lm-studio`、`omlx`、`litellm`、`qwen-cloud` 與
+- 啟用覆寫的供應商：`ollama`、`vllm`、`lm-studio`、`omlx`、`rapid-mlx`、`litellm`、`qwen-cloud` 與
   `alibaba-token-plan-intl`；
 - 由使用者填入的 registry 模板，如 `azure-openai` 與 `cloudflare-ai-gateway`；
 - 提升的固定 API-key 預設，保留較舊的同名自訂目的地；以及

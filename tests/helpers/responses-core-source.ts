@@ -118,6 +118,8 @@ export const RESPONSES_CORE_MODULES = [
   "pacing-overload.ts",
   // Reached from core.ts, the Combo loop and the physical send: Combo admission checked again at the send.
   "send-admission.ts",
+  // Reached from fetch-helpers.ts and the Codex WebSocket exchange: each send's wire record (#9434).
+  "attempt-wire-marks.ts",
   "reset-replay.ts",
   "passthrough-delivery.ts",
   // Reached from passthrough-delivery.ts: buffered combo children must honor a required tool_choice (#7456).

@@ -7,7 +7,9 @@ import { STOP_HISTORY_DEFERRED_EXIT_CODE, STOP_HISTORY_INCOMPLETE_EXIT_CODE } fr
 import { probeProxyEndpoint, probeProxyLiveness } from "../../src/update/proxy-liveness-probe.mjs";
 import { decidePostStopUpdate, stopFailedWithProxyDown, stoppedProxyGuidance } from "../../src/update/stop-decision.mjs";
 import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, dashboardStopMarker, readDashboardProxyDown, readDashboardStopReason, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
-import { runGuiUpdateWorker, updateJobPath } from "../../src/update/job";
+import { runGuiUpdateWorker, UPDATE_TIMEOUT_MS, updateJobPath, WINDOWS_SERVICE_REPAIR_TIMEOUT_MS } from "../../src/update/job";
+import { WINDOWS_NPM_INSTALL_TIMEOUT_MS } from "../../src/update/npm-install.mjs";
+import { WINDOWS_UPDATE_STOP_DEADLINE_MS } from "../../src/service/windows-stop-budget";
 import { createTempHome } from "../helpers/temp-home";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
 
@@ -141,6 +143,57 @@ describe("Windows dashboard pre-update stop reporting", () => {
       });
       const job = JSON.parse(readFileSync(updateJobPath(), "utf8"));
       expect(job).toMatchObject({ status: "failed", exitCode: 1, error: dashboardStopFailureMessage(null, "service") });
+    } finally {
+      temp.remove();
+    }
+  });
+
+  test("the dashboard worker's limit covers the update's own steps in the order the launcher runs them", () => {
+    // The launcher stops the proxy, installs (the supervisor then confirms the process tree), runs
+    // one service repair and only then reads the updated status. A worker limit below that sum killed
+    // a slow host's update after the proxy had stopped and before recovery ran. The repair has no
+    // timeout of its own in the launcher, so it is counted at the worker's own repair cap.
+    expect(read("src/update/npm-install.mjs")).toContain("const JOIN_MS = 10000;");
+    expect(read("bin/ocx.mjs")).toContain("const UPDATED_STATUS_PROBE_MS = 60_000;");
+    expect(UPDATE_TIMEOUT_MS).toBeGreaterThanOrEqual(
+      WINDOWS_UPDATE_STOP_DEADLINE_MS + WINDOWS_NPM_INSTALL_TIMEOUT_MS + 10_000 + WINDOWS_SERVICE_REPAIR_TIMEOUT_MS + 60_000,
+    );
+    // Both Windows install entry points take their default from that one constant.
+    const npmInstall = read("src/update/npm-install.mjs");
+    expect(npmInstall.split("timeoutMs = WINDOWS_NPM_INSTALL_TIMEOUT_MS").length - 1).toBe(2);
+    expect(npmInstall).not.toMatch(/timeoutMs = \d/);
+  });
+
+  test("a dashboard job the worker had to stop at its limit says the proxy may be down and how to recover", async () => {
+    const temp = createTempHome("ocx-update-timed-out-");
+    try {
+      await runGuiUpdateWorker("update-timed-out", "latest", true, {
+        checkForUpdateFn: () => ({
+          currentVersion: "2.7.40", latestVersion: "2.7.41", channel: "latest", installer: "pnpm",
+          updateAvailable: true, canUpdate: true, command: "node /old/bin/ocx.mjs update --tag latest",
+          releaseNotesUrl: "https://github.com/lidge-jun/opencodex/releases/latest",
+        }),
+        resolvePnpmOwnerFn: () => ({ ok: true as const, owner: {
+          commandPath: "/pnpm/owner/bin/pnpm", packagePath: "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex",
+          globalDir: "/pnpm/owner/global", globalRoot: "/pnpm/owner/global/v11", globalBinDir: "/pnpm/owner/bin",
+        } }),
+        resolvePnpmActiveLauncherFn: () => "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex/bin/ocx.mjs",
+        integrityFn: () => ({ ok: true as const, integrity: "sha512-testfixturevalue000000000" }),
+        serviceHomeAuthorityFn: () => ({ kind: "absent" }),
+        launcherSupportsUpdateHomeFn: () => true,
+        trayHandoffFn: () => ({ installed: false, running: false, stopBeforeReplacement: false,
+          refreshAfterReplacement: false, restoreOnFailure: false, installArgs: ["tray", "install", "--no-start"] }),
+        // A killed spawn: no exit status, no token-bound stop line, only the timeout.
+        runCommandFn: () => ({ status: null, signal: "SIGTERM" as const, timedOut: true }),
+      });
+      const job = JSON.parse(readFileSync(updateJobPath(), "utf8"));
+      expect(job.status).toBe("failed");
+      expect(job.error).toBe(
+        `The update did not finish within the dashboard's ${UPDATE_TIMEOUT_MS / 1000} s limit and was stopped before it could finish or recover. `
+        + "If it had already stopped the proxy, it did not start it again, and Codex may still be routed to it. "
+        + "Run 'ocx status'; if the proxy is not answering, run 'ocx service restart' (or 'ocx start' without a background service) to serve again, "
+        + "or 'ocx stop' to return Codex to its native setup. Then run 'ocx update' in a terminal to see each step.",
+      );
     } finally {
       temp.remove();
     }

@@ -98,7 +98,7 @@ three answers rather than two. `live` enters the ownership and takeover-consent 
 recorded and configured endpoint was definitively dead, and **only that authorises starting a
 runtime**. Everything else is unknown — a non-zero exit, a timeout, output that will not parse, a
 schema this shell does not know, a missing binary — and unknown fails the state with a diagnostic
-and a retry. It is never read as absence, because that reading is what put a second proxy next to
+and a retry; a timeout also names Retry or a manual `ocx start` (#9340). It is never read as absence, because that reading is what put a second proxy next to
 the one already running. This replaces a file that read `runtime-port.json`, fell back to 10100 and
 started there, so a user with a configured `config.port` was started on a port they had not
 chosen; the probe budgets that decision needs live in the CLI, where they were tuned.

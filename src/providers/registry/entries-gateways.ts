@@ -64,6 +64,10 @@ import {
   ABLITERATEDLLM_MODELS,
   ABLITERATEDLLM_MODEL_CONTEXT_WINDOWS,
   ABLITERATEDLLM_MODEL_INPUT_MODALITIES,
+  NODECODE_MODELS,
+  NODECODE_MODEL_CONTEXT_WINDOWS,
+  NODECODE_MODEL_MAX_OUTPUT_TOKENS,
+  NODECODE_MODEL_INPUT_MODALITIES,
   ANTHROPIC_MODELS,
   ANTHROPIC_MODEL_CONTEXT_WINDOWS,
   ANTHROPIC_MODEL_INPUT_MODALITIES,
@@ -630,6 +634,33 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     },
     note: "Pay-as-you-go API gateway with one key for OpenAI, Anthropic, Google, DeepSeek, GLM, Kimi, Grok and other chat models, billed at a discount on each model's official rate. Create an API key at modapi.ai/keys. Live discovery lists the chat models your key can call; image, video, speech, embedding and rerank models are left out. claude-sonnet-5-5 is the default. Chat Completions only.",
   },
+  {
+    // Nodecode (Foresight Labs, Netherlands, KvK 97182214; https://nodecode.ai/terms and
+    // https://nodecode.ai/privacy), checked 2026-12-10 against https://nodecode.ai/docs/cyber and
+    // https://nodecode.ai/openapi.json. First-party host for its abliterated open-weights model
+    // nodecode-cyber-v1 (not an aggregator/reseller). GET /v1/models answers 200 without a key for
+    // catalog browsing, returns 401 invalid_api_key for an empty or invalid Bearer token, and
+    // returns 200 for a valid sk-nc- key, so key validation works through the standard Bearer probe.
+    // Live discovery is off (liveModels: false) because /v1/models also lists nodecode-decide-v1
+    // (classifier) and nodecode-image-v1 (kind: "image"). Every client routes over Chat Completions.
+    // The env reference derived from the id is ${NODECODE_API_KEY}.
+    id: "nodecode",
+    label: "Nodecode",
+    adapter: "openai-chat",
+    baseUrl: "https://api.nodecode.ai/v1",
+    authKind: "key",
+    dashboardUrl: "https://nodecode.ai/account/keys",
+    liveModels: false,
+    preserveCustomDestination: true,
+    defaultModel: "nodecode-cyber-v1",
+    models: NODECODE_MODELS,
+    modelContextWindows: NODECODE_MODEL_CONTEXT_WINDOWS,
+    modelMaxOutputTokens: NODECODE_MODEL_MAX_OUTPUT_TOKENS,
+    modelInputModalities: NODECODE_MODEL_INPUT_MODALITIES,
+    reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+    reasoningEffortMap: { none: "none", minimal: "minimal" },
+    note: "Pay-per-token API for Cyber v1 (nodecode-cyber-v1), an abliterated open-weight coding and security model operated by Foresight Labs (EU, Dutch KvK 97182214) with memory-only zero data retention. Create an API key at nodecode.ai/account/keys. GET /v1/models validates Bearer keys (401 on invalid keys); live discovery is off because /v1/models also lists classifier and image models. Sends every client through Chat Completions.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
@@ -1001,11 +1032,10 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     note: "Runs Claude subscription traffic through Anthropic's own harness: the official Claude Code CLI headlessly (`claude -p`), one turn per request. OpenCodex stores no Claude token and injects none into CLI requests (quota admission only reads it in memory) — the CLI signs in and bills the account itself, which is why this row is keyless and an API key saved here never reaches the harness (use `anthropic-apikey` for key billing). The sign-in is the one of the user this proxy runs as, so every request served through this row — by any client of this proxy — spends that same account; OpenCodex neither pools nor multiplexes Claude sign-ins. Requires the CLI (`npm i -g @anthropic-ai/claude-code`) and a signed-in session (`claude` -> /login). v1 disables CLI tools (--tools \"\", --strict-mcp-config) so the client retains tool ownership; text, reasoning and native image input are supported. Subscription routing authorization flagged for maintainer review.",
   },
   {
-    // The official Antigravity CLI over the Agent Client Protocol (`agy acp`), the owner-approved
-    // alternative to credential replay (#8480, plan 080). Like claude-cli it is keyless rather than
-    // `local`: traffic still reaches Google, through the CLI's own sign-in. One account (the CLI's),
-    // no rotation, local requests only, Gemini only, interactive use only; config validation and
-    // the adapter's policy gate enforce those. The existing google-antigravity provider is unchanged.
+    // The official Antigravity CLI over ACP (`agy acp`), the owner-approved alternative to credential
+    // replay (#8480, plan 080). Keyless like claude-cli, not `local`: traffic reaches Google through the
+    // CLI's own sign-in, one account, no rotation. The adapter allows only local, interactive turns by
+    // default and config keeps it out of combos and automatic selectors. google-antigravity is unchanged.
     id: "antigravity-acp",
     label: "Antigravity CLI (ACP, local)",
     adapter: "agy-acp",
@@ -1034,7 +1064,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     // ACP prompts carry inline image blocks when the session advertises promptCapabilities.image.
     inputModalities: ["text", "image"],
     reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
-    note: "Drives the official Antigravity CLI (`agy acp`, 1.5.3 or newer) as a local child process over the Agent Client Protocol. The CLI owns its Google sign-in (`agy acp --login`); OpenCodex never reads or stores it, so no key or account belongs on this row. Google permits the unmodified CLI through supported interfaces, including ACP clients and calls to the CLI as a tool or subagent. This OpenCodex preset limits use to local, interactive, user-directed turns and refuses subagent, spawned-thread and Codex memory turns, combo members and decision calls, subagent-fallback routing and requests classified as remote from the observed connection. An undeclared loopback relay that forwards no recognized forwarding headers can appear local. On the public listener, declare a reverse proxy in dashboardTrustedProxy or keep this port out of the relay. OpenCodex serves Gemini and Claude models only. Use a Gemini API key or Gemini Enterprise Agent Platform for programmatic or shared workloads. Each turn runs in an empty private workspace with `--sandbox` and refuses every CLI permission request; host client tools are relayed through the capture-only MCP helper, inline image attachments require ACP image capability, and allow rules in your own agy settings still apply.",
+    note: "Drives the official Antigravity CLI (`agy acp`, 1.5.3 or newer) as a local child process over the Agent Client Protocol. The CLI owns its Google sign-in (`agy acp --login`); OpenCodex never reads or stores it, so no key or account belongs on this row. Google permits the unmodified CLI through supported interfaces, including ACP clients and calls to the CLI as a tool or subagent. By default, this OpenCodex preset limits use to local, interactive, user-directed turns and refuses subagent, spawned-thread and Codex memory turns, combo members and decision calls, subagent-fallback routing and requests classified as remote from the observed connection. An undeclared loopback relay that forwards no recognized forwarding headers can appear local. On the public listener, declare a reverse proxy in dashboardTrustedProxy or keep this port out of the relay. Starting the proxy with OCX_AGY_ACP_DELEGATION=1 lifts these request refusals, and every client the proxy admits can then spend this account's quota. Config validation still refuses it as a direct combo member, combo decision model, subagent fallback or other automatic selector, though an existing redirect can resolve to it, and every new or resumed session disables agy's local built-in tools. OpenCodex serves Gemini and Claude models only. Use a Gemini API key or Gemini Enterprise Agent Platform for programmatic or shared workloads. Each session runs with `--sandbox` in a private workspace that starts empty and can be reused by a matching follow-up turn, and refuses every CLI permission request; host client tools are relayed through the capture-only MCP helper, inline image attachments require ACP image capability, and allow rules in your own agy settings still apply.",
   },
   CURSOR_ACP_REGISTRY_ENTRY,
 ];

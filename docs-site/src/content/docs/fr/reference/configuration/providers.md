@@ -382,7 +382,7 @@ Les entrées `codexAccounts[]` exigent `id`, `email` et `isMain` ; `plan`,
 Le routage résout le point de terminaison du fournisseur avant l'adaptateur. Pour la plupart des fournisseurs intégrés, le point de terminaison du registre
 prime sur la valeur `baseUrl` configurée. Quatre types d'entrée conservent l'URL configurée :
 
-- Fournisseurs compatibles : `ollama`, `vllm`, `lm-studio`, `omlx`, `litellm`, `qwen-cloud` et
+- Fournisseurs compatibles : `ollama`, `vllm`, `lm-studio`, `omlx`, `rapid-mlx`, `litellm`, `qwen-cloud` et
   `alibaba-token-plan-intl` ;
 - les modèles de registre renseignés par l'utilisateur, comme `azure-openai` et `cloudflare-ai-gateway` ;
 - la promotion des préréglages fixes à clé API, qui préserve une ancienne destination personnalisée portant le même nom ;

@@ -1365,6 +1365,8 @@ fields; `null` resets context/blocklist/compact-window values.
 [Anthropic Verification Portal](https://portal.anthropic.com/verify) and sign in to the affected account.
 OpenCodex keeps the HTTP 403 and records `account_verification_required` in its request logs for this notice.
 
+**A Claude Code response looks stuck** — Open the request in the dashboard Logs and check **Client delivery** (#9692). `stream` shows what Claude Code asked for (`true`, `false`, `omitted` or `unknown`). **Collected JSON** means OpenCodex returns the whole answer at the end, so no progress before completion is expected. A collected answer sent to a streaming client in one piece shows as a single SSE event stream, where buffering is also expected. On an **SSE stream**, the text delta count and the first and last text times (from the request start) show when OpenCodex queued visible text for Claude Code; heartbeats, thinking and tool input are not counted. These are counters and times only. They describe what the proxy queued, not what Claude Code displayed. Requests recorded before this field say **Not recorded for this request**. Native Anthropic passthrough, managed native Messages routes and the direct Antigravity lane record only the `stream` value, so their delivery shows as not measured.
+
 ### Windows Desktop apply reports `client_lifecycle_lock_failed`
 
 Update OpenCodex if Desktop apply stalls while many old lock files are present. Lifecycle acquisition
