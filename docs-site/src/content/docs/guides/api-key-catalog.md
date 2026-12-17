@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 116 built-in presets: 94 key-based, 18 OAuth, three local, and one default
+opencodex ships 117 built-in presets: 94 key-based, 18 OAuth, four local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -408,6 +408,27 @@ or `mimo-v2.6-flash` on `xiaomi-mimo`). Xiaomi retires `mimo-v2.5` and `mimo-v2.
 with no redirect, so switch a saved V2.5 default before then; opencodex does not rewrite it for you.
 
 **Reasoning capabilities.** Model metadata describes three independent capabilities: `supportsReasoning`, `supportsThinkingToggle`, and `supportsReasoningEffort`. An omitted value is unknown; `false` is an explicit declaration. `defaultThinkingEnabled` records the default switch state, while `reasoningEfforts` lists actual strength choices. Per-model declarations live in the provider's `modelCapabilities` map; reasoning axes merge over registry defaults using case-insensitive model IDs, with operator values taking precedence. `/v1/models` exposes the corresponding `supports_reasoning`, `supports_thinking_toggle`, `supports_reasoning_effort`, and `default_thinking_enabled` fields under `capabilities`, without inventing an effort list for fixed-strength models.
+
+**Bedrock Responses compatibility.** Some Responses endpoints reject `output.encrypted_content` in `include` or `search_content_types` in hosted web-search declarations. For a model that rejects either field, add its exact model entry to `modelCapabilities`:
+
+```json
+{
+  "modelCapabilities": {
+    "global.amazon.ergo-1.0": {
+      "responsesOutputEncryptedContent": false,
+      "responsesWebSearchContentTypes": false
+    }
+  }
+}
+```
+
+These two settings match the model ID with exact spelling and case. Use `PATCH /api/providers?name=<provider>` to change either boolean; set one to `null` to clear just that override. A false value removes only its corresponding field from the final Responses request. Other search options and encrypted reasoning items stay intact. The catalog declares hosted search as `text` for the restricted native Responses model, while sidecar routes keep `text_and_image`; `supports_search_tool` remains enabled for deferred tool discovery.
+For custom catalog rows, the exact model entry also sets the Codex `web_search_tool_type`, whether the row
+stands alone or replaces a discovered provider model.
+
+Trusted OpenAI API entries keep this restriction. A combo advertises text-only hosted search if any eligible member requires it.
+
+Before downgrading, back up your configuration. Older versions may discard `responsesOutputEncryptedContent` and `responsesWebSearchContentTypes` when they save it.
 
 Legacy configurations with an explicit empty effort list and no reasoning capability declarations retain `capabilities.supports_reasoning: false` in `/v1/models` discovery. An explicit `supportsReasoning: true` or `supportsThinkingToggle: true` still advertises thinking when the effort list is empty.
 

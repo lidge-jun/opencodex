@@ -181,6 +181,14 @@ refusal outranks a generic sibling error. Bare error frames and wrapped failed t
 `retryable: false` bypass caller-supplied recovery classifiers, including opaque-state recovery.
 Usage ownership remains with the native tap or bridge when present.
 
+A vetoed opaque-state refusal is never rebuilt or resent. For xAI's exact HTTP 400 reasoning
+decrypt refusal, `rememberVetoedReasoningCiphertextRejection` in
+`src/server/responses/core-opaque-recovery.ts` records digests of the reasoning ciphertext that
+request sent, keyed to the thread and serving identity for five minutes, and the original failure
+is returned unchanged. A later request from the client omits only those fragments and their item
+ids. Other statuses and wordings record nothing. See
+[xAI ciphertext refusals](../providers/xai-grok.md#reasoning-ciphertext-refusal).
+
 When an emergency compaction attempt carries a replay veto, compaction recovery publishes a
 fixed HTTP or buffered failed-terminal envelope with the applicable client retry directive. Only exact public error
 codes can survive projection.

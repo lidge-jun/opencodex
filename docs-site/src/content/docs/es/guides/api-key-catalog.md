@@ -9,7 +9,7 @@ de cuentas y los proveedores locales siguen en esa página.
 
 Para rotar cuentas de suscripción, consulta [`reset-near-weighted`](/es/reference/configuration/providers/#reset-near-weighted) en los grupos OAuth de Codex y Anthropic. Los grupos de claves API usan sus propios [ajustes de selección de claves](/es/reference/configuration/providers/).
 
-opencodex incluye 116 preajustes integrados: 94 con clave, 18 OAuth, tres locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
+opencodex incluye 117 preajustes integrados: 94 con clave, 18 OAuth, cuatro locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
 
 **[OpenDesign Go](https://go.open-design.ai/)** ofrece acceso a modelos por suscripción mediante una
 clave API del espacio de trabajo. Para utilizarlo:
@@ -176,7 +176,27 @@ El preajuste integrado de DeepSeek también enruta `deepseek-v4-flash` por su en
 
 El preajuste de DeepSeek incluye `deepseek-flash` (el predeterminado), `deepseek-v4-flash`, `deepseek-v4-pro` y `deepseek-v4-flash-vision-exp`. DeepSeek dejó de ofrecer `deepseek-chat` y `deepseek-reasoner` el 24 de julio de 2026, y su [referencia de la API](https://api-docs.deepseek.com/api/create-chat-completion) solo acepta `deepseek-flash` y `deepseek-v4-pro` (consultado el 2026-11-26), por lo que las instalaciones nuevas ya no los incluyen. Una lista de modelos guardada conserva lo que ya contiene.
 
-**Capacidades de razonamiento.** Los metadatos distinguen `supportsReasoning`, `supportsThinkingToggle` y `supportsReasoningEffort`. Un valor omitido es desconocido; `false` es una declaración explícita. `defaultThinkingEnabled` registra el estado predeterminado del interruptor y `reasoningEfforts` enumera los niveles de intensidad reales. Las declaraciones por modelo se guardan en `modelCapabilities`; los ejes se combinan con el registro sin distinguir mayúsculas en el identificador, y prevalece lo configurado por el operador. `/v1/models` publica `supports_reasoning`, `supports_thinking_toggle`, `supports_reasoning_effort` y `default_thinking_enabled` dentro de `capabilities`, sin inventar niveles para modelos de intensidad fija.
+**Capacidades de razonamiento.** Los metadatos distinguen `supportsReasoning`, `supportsThinkingToggle` y `supportsReasoningEffort`. Un valor omitido es desconocido; `false` es una declaración explícita. `defaultThinkingEnabled` registra el estado predeterminado del interruptor y `reasoningEfforts` enumera los niveles de intensidad reales. Las declaraciones por modelo se guardan en `modelCapabilities`; los ejes de razonamiento se combinan con el registro sin distinguir mayúsculas en el identificador, y prevalece lo configurado por el operador. `/v1/models` publica `supports_reasoning`, `supports_thinking_toggle`, `supports_reasoning_effort` y `default_thinking_enabled` dentro de `capabilities`, sin inventar niveles para modelos de intensidad fija.
+
+**Compatibilidad de Responses con Bedrock.** Algunos endpoints de Responses rechazan `output.encrypted_content` en `include` o `search_content_types` en las declaraciones de búsqueda web alojada. Para un modelo que rechace alguno de estos campos, añada su entrada exacta a `modelCapabilities`:
+
+```json
+{
+  "modelCapabilities": {
+    "global.amazon.ergo-1.0": {
+      "responsesOutputEncryptedContent": false,
+      "responsesWebSearchContentTypes": false
+    }
+  }
+}
+```
+
+Estos dos ajustes comparan el identificador del modelo respetando exactamente las mayúsculas y minúsculas. Use `PATCH /api/providers?name=<provider>` para cambiar cualquiera de los booleanos; asigne `null` a uno para borrar solo esa anulación. Un valor `false` elimina únicamente el campo correspondiente de la solicitud Responses final. Las demás opciones de búsqueda y los elementos de razonamiento cifrados se conservan. El catálogo declara la búsqueda alojada como `text` para el modelo nativo de Responses con esta restricción; las rutas del sidecar conservan `text_and_image`, y `supports_search_tool` sigue habilitado para descubrir herramientas de forma diferida.
+En las filas personalizadas del catálogo, la entrada exacta del modelo también determina `web_search_tool_type` de Codex, tanto si la fila aparece sola como si reemplaza un modelo descubierto del proveedor.
+
+Las entradas de confianza de la API de OpenAI conservan esta restricción. Un combo anuncia búsquedas web alojadas solo de texto si alguno de sus miembros elegibles lo requiere.
+
+Guarde una copia de la configuración antes de volver a una versión anterior. Las versiones anteriores pueden eliminar `responsesOutputEncryptedContent` y `responsesWebSearchContentTypes` al guardar la configuración.
 
 Las configuraciones antiguas con una lista de esfuerzos explícitamente vacía y sin declaraciones de capacidades siguen publicando `capabilities.supports_reasoning: false` en `/v1/models`. Un `supportsReasoning: true` o `supportsThinkingToggle: true` explícito todavía anuncia pensamiento aunque la lista esté vacía.
 

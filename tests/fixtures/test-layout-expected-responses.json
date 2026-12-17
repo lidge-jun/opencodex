@@ -60,6 +60,7 @@
   "compaction-continuation-wire.test.ts": "responses",
   "compaction-event-ownership.test.ts": "responses",
   "compaction-history-framing.test.ts": "responses",
+  "compaction-overflow-shrink.test.ts": "responses",
   "compaction-portable-history.test.ts": "responses",
   "compaction-progress.test.ts": "responses",
   "continuation-dedup.test.ts": "responses",
@@ -338,6 +339,7 @@
   "responses-web-search-thinking-signature-recovery.test.ts": "responses",
   "responses-websocket-workflow-ceiling.test.ts": "responses",
   "responses-workflow-send-ceiling.test.ts": "responses",
+  "responses-xai-ciphertext-veto-memo.test.ts": "responses",
   "responses-xai-continuation-passthrough.test.ts": "responses",
   "responses-xai-request-compat.test.ts": "responses",
   "search-empty-completion.test.ts": "responses",
@@ -379,6 +381,5 @@
   "ws-steering-stability.test.ts": "responses",
   "ws-upstream-reuse.test.ts": "responses",
   "ws-upstream-socks5.test.ts": "responses",
-  "ws-upstream.test.ts": "responses",
-  "compaction-overflow-shrink.test.ts": "responses"
+  "ws-upstream.test.ts": "responses"
 }
