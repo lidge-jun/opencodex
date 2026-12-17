@@ -24,22 +24,27 @@ export function rosterDaybreakModels(roster: {
   confirmed: boolean;
   models: ReadonlySet<string>;
   accessProgramsByModel?: ReadonlyMap<string, CodexAvailableAccessPrograms>;
-}): string[] {
-  if (!roster.confirmed || !roster.models.has(DAYBREAK_BLUE_ALIAS)) return [];
+}, nativeModel?: string): string[] {
+  // A concrete native request needs the exact model's program grant, not a separate alias listing.
+  if (!roster.confirmed || !roster.models.has(nativeModel ?? DAYBREAK_BLUE_ALIAS)) return [];
+  if (nativeModel !== undefined) return isConcreteCodexDaybreakModelId(nativeModel)
+    && roster.accessProgramsByModel?.get(nativeModel)?.cyber?.includes("daybreak_blue") ? [nativeModel] : [];
   return [...roster.models].filter(model => isConcreteCodexDaybreakModelId(model)
     && roster.accessProgramsByModel?.get(model)?.cyber?.includes("daybreak_blue"));
 }
 
 export class CodexDaybreakSelectionError extends Error {}
+/** A missing grant is distinct from a malformed selector or a changed request. */
+export class CodexDaybreakGrantError extends CodexDaybreakSelectionError {}
 
 /** Limit ordinary Pool selection before affinity, quotas and preference order select the serving account. */
-export function daybreakAccountRanks(snapshot: CodexModelEntitlementSnapshot, preferred?: string): ReadonlyMap<string, number> {
+export function daybreakAccountRanks(snapshot: CodexModelEntitlementSnapshot, preferred?: string, native = false): ReadonlyMap<string, number> {
   const bestByAccount = new Map<string, string>();
   for (const [accountId, models] of snapshot.modelsByAccount) {
     const choices = rosterDaybreakModels({
       confirmed: snapshot.confirmedAccountIds.has(accountId), models,
       accessProgramsByModel: snapshot.accessProgramsByAccount?.get(accountId),
-    });
+    }, native ? preferred : undefined);
     const best = preferred === undefined ? sortCodexDaybreakModels(choices)[0] : choices.includes(preferred) ? preferred : undefined;
     if (best) bestByAccount.set(accountId, best);
   }
@@ -47,14 +52,14 @@ export function daybreakAccountRanks(snapshot: CodexModelEntitlementSnapshot, pr
   return new Map([...bestByAccount].map(([id, model]) => [id, ranks.get(model)!]));
 }
 
-export function daybreakEligibleAccounts(snapshot: CodexModelEntitlementSnapshot, preferred?: string): ReadonlySet<string> {
-  return new Set(daybreakAccountRanks(snapshot, preferred).keys());
+export function daybreakEligibleAccounts(snapshot: CodexModelEntitlementSnapshot, preferred?: string, native = false): ReadonlySet<string> {
+  return new Set(daybreakAccountRanks(snapshot, preferred, native).keys());
 }
 
 export function selectCodexDaybreakModel(models: readonly string[], requested?: string): string {
   const model = requested === undefined ? sortCodexDaybreakModels(models)[0]
     : models.includes(requested) ? requested : undefined;
-  if (!model) throw new CodexDaybreakSelectionError(requested
+  if (!model) throw new CodexDaybreakGrantError(requested
     ? "The selected Codex account has no confirmed Daybreak Blue access for the requested model."
     : "The selected Codex account has no confirmed model offering Daybreak Blue.");
   return model;

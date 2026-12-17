@@ -125,7 +125,7 @@
     "path": "pricing.md",
     "tier": 5,
     "title": "Model Price Overrides",
-    "scope": "User price policies, prompt-length rate selection, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
+    "scope": "User price policies, prompt-length rate selection, provider pricing registrations, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
     "documents": [
       "src/config/live-reconcile.ts",
       "src/cli/models-runtime.ts",
@@ -138,6 +138,8 @@
       "src/usage/user-cost-validation.ts",
       "src/usage/price-catalog.ts",
       "src/usage/price-catalog-version.ts",
+      "src/usage/provider-pricing.ts",
+      "src/usage/provider-cost.ts",
       "src/server/management/model-row-price.ts",
       "gui/src/components/ModelPriceDialog.tsx"
     ]
@@ -306,6 +308,16 @@
     "tier": 5,
     "title": "T3 Code Client Integration",
     "scope": "T3 Code settings.json Claude provider-instance ownership, proxy environment, custom models and loopback marker rules.",
+    "documents": [
+      "src/clients/",
+      "src/integrations/"
+    ]
+  },
+  {
+    "path": "clients/github-copilot-app.md",
+    "tier": 5,
+    "title": "GitHub Copilot Desktop App Client Integration",
+    "scope": "SQLite provider and model row ownership, catalog refresh, active sessions, and rollback.",
     "documents": [
       "src/clients/",
       "src/integrations/"

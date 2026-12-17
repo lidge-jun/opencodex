@@ -22,10 +22,12 @@ export type ChildItemState = typeof CHILD_ITEM_STATES[number];
 /**
  * requested: the restart went out (its effect is not confirmed). unsupported: Windows, ocx-child or an ephemeral Child.
  * not-run: the sync before it did not reach synced, or the restarting call was refused before an ocx was selected.
- * skipped: withheld because a relayed model request was in flight (A2, reason restart-skipped:link-active).
+ * skipped: withheld because a relayed model request was in flight (A2, reason restart-skipped:link-active), or because
+ * the Child found its SSH Codex app-server not idle and sent no signal (reason restart-skipped:child-busy).
  */
 export type ChildRestartOutcome = "requested" | "unsupported" | "not-run" | "skipped";
 export const RESTART_SKIPPED = "restart-skipped:link-active";
+export const RESTART_SKIPPED_CHILD_BUSY = "restart-skipped:child-busy";
 
 export interface ChildJobItem {
   linkId: string;

@@ -10,6 +10,7 @@ import type { OcxRoutingProfileConfig } from "./routing-profile";
 import type { OcxComboSpeedTier } from "./combo-speed-tier";
 import type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
 import type { OcxApiKeyPolicy } from "./api-key-policy";
+import type { OcxAgyDelegationConfig } from "../agy-delegation/types";
 export type { AnthropicAccountPoolConfig, AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackKind, OcxFallbackSwitches } from "./fallback";
 export type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
@@ -271,7 +272,7 @@ export interface OcxRemoteGuiConfig {
   allowInsecureHttp?: boolean;
 }
 
-export type OcxConnectedClientId = "codex" | "claude" | "claude-desktop" | "grok" | import("../clients/client-ids").ExportClientId;
+export type OcxConnectedClientId = import("../clients/client-ids").RouteClientId;
 
 /**
  * Redaction policy for management and CLI projections (#3859).
@@ -352,6 +353,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   metricsExport?: { enabled?: boolean };
   /** Opt-in operator CLI for OpenAI Batch jobs (`ocx batch`); off unless `enabled` is true. */
   openaiBatch?: { enabled?: boolean };
+  /** Opt-in explicit Antigravity CLI task delegation (`ocx agy-task`); off unless `enabled` is true. */
+  agyDelegation?: OcxAgyDelegationConfig;
   telemetry?: OcxTelemetryConfig;
   /**
    * Opt-in recovery of a managed service proxy that stays alive but stops answering /healthz:
@@ -449,6 +452,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * the generated native tier on the next catalog write.
    */
   ultraFastTier?: boolean;
+  /** Add a local quota-paced tier to speed-capable models. Explicit client choices win. */
+  autoSpeed?: { enabled: boolean; defaultSpeed?: "inherit" | "auto"; quotaReservePercent?: number };
   /** Optional subset of roster-confirmed accounts for Ultra Fast Pool requests. */
   ultraFastAccountIds?: string[];
   /**
@@ -532,8 +537,9 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   subagentModelsVersion?: number;
   /**
    * Display-only order for the Codex picker, independent of subagentModels.
-   * Routed-only lists order non-featured routed rows; featured and native rows keep
-   * their normal positions. Including a bare native id opts into ordering the complete
+   * Manual routed-only lists order non-featured routed rows; featured and native rows keep
+   * their normal positions. A saved preset applies to all current routed rows, including
+   * featured rows. Including a bare native id opts into ordering the complete
    * picker: listed ids appear first in array order, followed by unlisted rows in their
    * natural priority order. Exact catalog ids take precedence over equivalent raw/encoded
    * routed ids; empty entries are ignored. The separate natural priority used by
@@ -542,7 +548,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * Unset or empty leaves catalog priorities unchanged.
    */
   modelPickerOrder?: string[];
-  /** Saved preset provenance; snapshots are not recomputed during catalog discovery. */
+  /** Saved routed picker preset; applied again when the visible model set changes. */
   modelPickerOrderMode?: "alphabetical" | "provider" | "most-used";
   /**
    * Priority-ordered fallback models for spawned sub-agents. When the requested
@@ -676,6 +682,12 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   };
   /** Opt-in failure-only recovery; never replaces the initial compaction model. */
   compactionRecovery?: { enabled: boolean; model: string; allowDevinInvalidArgument?: boolean };
+  /**
+   * Opt-in (default off). When a routed compaction fails with a classified context overflow, retry
+   * it once on the same route with oversized tool outputs shortened and the oldest droppable items
+   * left out, the remedy codex-rs applies to local compaction. Runs before `compactionRecovery`.
+   */
+  compactionOverflowShrink?: boolean;
   /** Explicit opt-in (enabled === true), default off, for routed v1/v2 readable reasoning retention.
    * Defaults: 20% of the compacting model's context window and 100,000 tokens (the smaller limit).
    * Unknown windows use maxTokens alone; overflow is archived locally with a path notice.

@@ -308,6 +308,9 @@ model's endpoints through `GET /api/providers/openrouter-endpoints`, which fetch
 The dashboard must not import `src/types/provider.ts`: its inline adapter type imports pull the server
 tree into the GUI type check, which is why the preference type lives in the contract module.
 
+OpenRouter names the endpoint that answered in the `provider` field of every chat completion (a display name such as `ModelRun`), and `inferenceProvider` logs it. `observeChatResponseFacts` (`src/adapters/openai-chat/response-facts.ts`) reads the field from each streamed chunk and each buffered body and hands it to the response observer that already carries the service-tier echo. `src/usage/inference-provider.ts` bounds the value to 64 characters with control characters and credential patterns removed, and `bindInferenceProviderLog` (`src/server/request-log-inference-provider.ts`) binds the observer to the request context and the live attempt once per physical send. A retry whose response names no provider clears the value, an earlier attempt keeps its own, and a late chunk from a replaced send cannot overwrite the current one. The request row reads the serving attempt, so a provider that a combo child names after it commits still lands on the row and a stale parent value is never used. Rebinding the same observer for a resent cached request starts fresh, and a buffered completion wrapped in a `{ data }` envelope is read from the wrapped completion with the envelope as fallback. The value is an observation of the response and never part of a request. It reaches the in-memory row, `usage.jsonl`, each attempt, the Logs badge, tooltip and detail view, and the `via=` column of `ocx logs`.
+
+
 ## Serialized tool-call content
 
 Some Chat gateways expose one model-produced call twice: as a complete

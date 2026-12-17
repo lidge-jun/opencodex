@@ -21,7 +21,7 @@ Codex account panels expose no Spark quota toggle or setting and retain quota re
 Dashboard localization uses the English `gui/src/i18n/en.ts` catalog as the complete key and
 placeholder contract. Every registered locale supplies the same keys, including Vietnamese, Brazilian Portuguese (`pt`, HTML `pt-BR`) and Spanish (`es`, HTML `es`).
 Spanish browser variants select `es` before and after mount unless a supported `ocx-lang` preference is saved, and quota dates use `es-ES`. The shared dashboard covers both browser and Desktop; native shell copy is separate.
-Locale-specific Compatibility Lab, log-guard, routing, vision, status-code and quota-formatting maps remain total rather than silently falling back to English. The Dashboard registers Qoder for export and managed integration under the [Qoder settings ownership contract](clients/qoder.md#qoder-settings-ownership). T3 Code is registered the same way under the [T3 Code settings ownership contract](clients/t3code.md#t3-code-settings-ownership).
+Locale-specific Compatibility Lab, log-guard, routing, vision, status-code and quota-formatting maps remain total rather than silently falling back to English. The Dashboard registers Qoder for export and managed integration under the [Qoder settings ownership contract](clients/qoder.md#qoder-settings-ownership). T3 Code is registered the same way under the [T3 Code settings ownership contract](clients/t3code.md#t3-code-settings-ownership). The [GitHub Copilot Desktop App integration](clients/github-copilot-app.md#row-ownership) uses the same management interface but exports reference JSON only.
 
 The Models catalog names three distinct delivery states. A successful management mutation confirms
 only that the catalog is saved on the hub. `gui/src/api-targets.ts` carries the local machine's
@@ -428,11 +428,12 @@ The shared Responses path follows the [bounded multipart recovery contract](suba
 Data keys authorize only the data matrix and authenticated catalog. Admin credentials authorize ordinary management and key rotation but cannot mint, exchange, or refresh a `gui-session`. Pairing grants are digest-only, origin-bound, one-use, capped at 128 live grants, burned after five grant failures, and source-limited after ten failures in ten minutes with at most 1,024 source buckets. `POST /api/session/logout` invalidates only the current origin/CSRF-authorized browser session; for a remembered device, a successful logout additionally forgets that device record and every session derived from it.
 
 ### Model picker ordering settings
-
+`AutoSpeedSetting.tsx` in the shared model settings panel reads and updates the Auto choice, default and reserve via `/api/settings`. `logs-speed-label.ts` localizes Auto and the selected and sent speeds across badges, tooltips, details, attempts and forecasts. The upstream tier echo stays verbatim. `logs-model-title.ts` localizes the reason, including insufficient history for the selected model, native Standard sends and requests sent without the selected speed. In `Logs.tsx`, Auto labels and routed model names wrap in request details so the selected tier, upstream echo, planning limit and per-window projections remain readable.
 `GET /api/subagent-models` retains `chosen`, `available`, and `catalogState`, and adds routed-only
-`pickerAvailable`, saved `pickerOrder`, and nullable `pickerOrderMode`. `available` still includes
-saved disabled/missing roster choices; it is not the eligible-picker set. Bare aliases are excluded
-from the routed preset surface because a bare id activates complete Codex-picker ordering.
+`pickerAvailable`, effective `pickerOrder`, and nullable `pickerOrderMode`. GET projects presets
+over current candidates without mutating config. `available` retains disabled/missing roster choices;
+bare aliases are excluded because a bare id activates complete Codex-picker ordering. An older
+order without preset provenance remains Custom rather than becoming a policy by coincidence.
 
 PUT accepts `models` and/or `pickerOrder`; `pickerOrderMode` requires `pickerOrder` and accepts
 `alphabetical`, `provider`, `most-used`, or null. Roster arrays keep their existing exact string
@@ -444,11 +445,10 @@ materialized as existing config rebase provenance, so failed persistence restore
 fields without contaminating the live object's pending-deletion state. Absent fields are not
 copied back from a snapshot taken before discovery, preserving concurrent roster changes.
 
-Only roster writes sync Claude agent definitions/auto-apply Desktop profiles. Picker writes
-converge the Codex catalog once and return its disposition. The Models UI owns a separate bounded
-picker data resource so failure cannot erase the ordinary model inventory; Apply publishes through
-the resource's generation fence, and Most used reads usage only on explicit Apply. Stored mode
-survives availability drift, while complete/native custom orders await explicit replacement.
+Only roster writes sync Claude agent definitions/auto-apply Desktop profiles. Picker writes converge
+the Codex catalog once and return its disposition. The Models UI uses a bounded picker resource and
+generation-fenced Apply. Most used refreshes when the visible routed set changes; incomplete usage
+keeps the prior snapshot for retry. Stored mode survives drift; custom orders await replacement.
 
 The shared atomic replacement publisher also identifies explicit Remote Workspace file writes as `remote-workspace`. Remote Workspace uses a separate, explicitly enabled server surface with structural WebSocket callbacks and awaited per-server cleanup; [its contract](remote-workspace.md) owns that integration and records its isolated owner and support limits.
 

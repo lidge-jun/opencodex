@@ -1,3 +1,4 @@
+import { normalizeJevQuotaPacingReport } from "../lib/jev-quota-pacing-report";
 import type { FailureDetail } from "../lib/failure-detail";
 import { boundedModelIdentity, knownModelIdentity } from "../lib/model-identity";
 import { daybreakProgramFields, type DaybreakProgramFields } from "./daybreak-program";
@@ -30,10 +31,12 @@ import type { AttemptTierOutcome, CacheAffinityLogReason, CacheAffinityOutcome, 
 import { normalizeRouteDecisionTrace, type RouteDecisionTraceV1 } from "../routing/trace";
 import { parseProtocolTraceV1, type ProtocolTraceV1 } from "../protocols/dto";
 import { requestBodyField, type RequestBodyFacts } from "./request-body";
+import { inferenceProviderField, type InferenceProviderFields } from "./inference-provider";
 import { ACCOUNT_LOG_LABEL_RE, CODEX_ACCOUNT_LOG_LABEL_RE } from "../codex/account-label";
 import { claudeCompatibilityReason, normalizeClaudeFeatureCodes, type ClaudeFeatureCode } from "../claude/compatibility";
 import type { UpstreamCondition } from "../lib/upstream-condition";
 import { errorDetailFor, normalizeLogErrorCode } from "./error-detail";
+import { validProviderCost } from "./provider-cost";
 import type { CodexWsStageRecord, CodexWsTerminalEvent } from "../server/responses/codex-ws-wire";
 import {
   ATTEMPT_RECOVERY_KIND_ROSTER,
@@ -117,7 +120,7 @@ export function isKnownCacheTelemetryProvenance(value: unknown): value is CacheT
   return typeof value === "string" && KNOWN_CACHE_PROVENANCE.has(value as CacheTelemetryProvenance);
 }
 
-export interface PersistedUsageAttempt {
+export interface PersistedUsageAttempt extends InferenceProviderFields {
   ordinal: number;
   provider: string;
   /** Absent on historic attempts and routes whose subscription attribution is unknown. */
@@ -286,7 +289,7 @@ export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | u
   };
 }
 
-export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields {
+export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields, InferenceProviderFields {
   requestedAlias?: string;
   requestId: string;
   /** Best-effort classified client; absent only for records predating attribution. */
@@ -606,6 +609,7 @@ export function usageStatusForFinalLog(usage: OcxUsage | undefined): UsageStatus
 
 function normalizeUsageValue(usage: OcxUsage | undefined): OcxUsage | undefined {
   if (!usage) return undefined;
+  const providerCost = validProviderCost(usage.providerCost);
   return {
     inputTokens: usage.inputTokens,
     outputTokens: usage.outputTokens,
@@ -625,6 +629,7 @@ function normalizeUsageValue(usage: OcxUsage | undefined): OcxUsage | undefined 
     // Persist invalid readings as a JSON-safe negative sentinel, so they cannot become
     // indistinguishable from a missing reading after serialization.
     ...(usage.providerCredits !== undefined ? { providerCredits: isNonNegativeFiniteNumber(usage.providerCredits) ? usage.providerCredits : -1 } : {}),
+    ...(providerCost ? { providerCost } : {}),
     ...(usage.estimated ? { estimated: true } : {}),
   };
 }
@@ -705,7 +710,9 @@ function normalizeAttemptTierOutcome(raw: unknown): AttemptTierOutcome | null {
   if ("responseTierAuthoritative" in outcome && typeof outcome.responseTierAuthoritative !== "boolean") return null;
   const wireValue = sanitizeLogMetadataString(outcome.wireValue);
   const responseServiceTier = boundedServiceTier(outcome.responseServiceTier);
+  const jevQuotaPacing = normalizeJevQuotaPacingReport(outcome.jevQuotaPacing);
   return {
+    ...(jevQuotaPacing ? { jevQuotaPacing } : {}),
     ...(outcome.canonical === "priority" ? { canonical: "priority" as const } : {}),
     ...(outcome.wireKind === null
       || outcome.wireKind === "service-tier"
@@ -845,6 +852,7 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
       : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
     ...(codexWsStage ? { codexWsStage } : {}),
+    ...inferenceProviderField(attempt),
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),
   };
@@ -1129,6 +1137,7 @@ function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageEntry {
       : {}),
     ...(responseServiceTier ? { responseServiceTier } : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
+    ...inferenceProviderField(entry),
     status: entry.status,
     durationMs: entry.durationMs,
     ...(isNonNegativeFiniteNumber(entry.firstOutputMs)

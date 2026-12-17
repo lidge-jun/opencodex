@@ -9,9 +9,9 @@ of the attempts), so it bounds tiers and drops upstream fields itself even for a
 through the disk reader. A row keeps:
 
 - `errorCode` from the literal `LOG_ERROR_CODES` vocabulary or a proxy-formatted `http_NNN`; any other
-  value (an upstream code that reached a writer) collapses to the status fallback (`invalid_request_error`,
-  `invalid_api_key`, `permission_denied`, `rate_limit_exceeded`, `client_closed_request`,
-  `server_is_overloaded`, `upstream_server_error`, `http_NNN`, else `upstream_error`). Attempt codes are
+  value (an upstream code that reached a writer) collapses to the status fallback (`invalid_request_error`, `invalid_api_key`, `permission_denied`, `rate_limit_exceeded`, `client_closed_request`,
+  `server_is_overloaded`, `upstream_server_error`, `http_NNN`, else `upstream_error`). Both replay-refusal codes are in the vocabulary, so a [Chat refusal](replay-refusals.md#client-projection) delivered as an HTTP error keeps its code on the 429 row with `failureCause: transport-ambiguous` while the client body is typed `upstream_error`, not a rate limit;
+  only the in-process refusal marker makes that row's `terminalSource` `synthetic`, because a code read from a wire body is upstream evidence another process may have written. Attempt codes are
   normalized the same way, and upstream text fields removed from attempts, in place. `classifyError`
   keeps Meta's Muse Code subscription refusal in `subscription_required` rather than
   `permission_denied`: a 403 whose whole `error.message` is that sentence names a plan restriction on
@@ -124,9 +124,9 @@ A recorded response service tier is a member of `RESPONSE_SERVICE_TIERS` in
 `ultrafast`, case-folded); any other value is omitted. `boundedServiceTier` applies at capture (the
 Responses payload in `src/server/request-log.ts`, both FastWire observers in `src/providers/fastwire.ts`), in
 the live projection for the row and every nested `tierOutcome`, and in `normalizeUsageEntry`. Fast
-confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast without being recorded.
+confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast without being recorded. Native Chat and Messages report [Auto at Standard](../transports/responses.md#routed-service-tier-capability) only when the physical send begins. Direct and Combo attempts record it on the attempt, caller-forward Messages on the request. A local queue refusal has no sent tier.
 
-For a canonical Daybreak alias that explicitly requests the Blue program, `daybreakProgramOutcome` records a separate verdict from the response’s `access_programs.cyber`. Missing evidence stays `unconfirmed`; an explicit Blue or standard value gives `confirmed_blue` or `reported_standard`. Contradictory observations give `conflicting`. The log and persisted usage carry only these four values. Each policy fallback candidate starts with a fresh verdict. A locally skipped candidate leaves the retained response’s verdict intact. Program observation does not change HTTP completion or cause replay. Covered by `tests/usage/request-log-identity-bounds.test.ts` and `tests/routing/routing-policy-fallback.test.ts`.
+On Codex login, `src/usage/daybreak-program.ts` records a bounded `daybreakProgramReason` for an absent Blue selector, explicit standard selection, missing eligible account, no dispatch or omitted outbound selection. Each admitted Blue send (base model or alias) replaces that reason with a fresh `daybreakProgramOutcome` from the projected compact body or the adapter’s outbound flag. Only response metadata (`access_programs.cyber`) can change `unconfirmed` to `confirmed_blue`, `reported_standard` or `conflicting`. Logs and persisted usage accept only these closed values. A skipped policy candidate preserves the previous verdict. Observation never triggers a replay or changes HTTP status. See `tests/usage/request-log-identity-bounds.test.ts`, `tests/routing/routing-policy-fallback.test.ts` and `tests/responses/codex-ws-recovery-budget.test.ts`.
 
 An upstream-reported model is kept only when it equals a model id this proxy already knows, because no identifier grammar can tell a prefixless credential from a model name. `knownModelIdentity` in
 `src/lib/model-identity.ts` applies `boundedModelIdentity` (`[A-Za-z0-9._:/@-]`, at most 128 characters,
@@ -276,9 +276,9 @@ The shared builders live in `src/combos/resolve.ts`, `src/server/admission-model
 only as `Error.cause`. Chat request-read failures keep typed local size/encoding messages; other
 stream, decompression and parse exceptions use `Invalid JSON body`.
 The undeclared-tool guard records its fixed sentence in a WeakMap keyed by the request's
-log context. `UNDECLARED_TOOL_CALL_MESSAGE` contains no tool name: the shared guard, native Messages,
-Responses bridge and passthrough refusals all emit `routed provider emitted undeclared client tool; only request-declared tools may be called`.
-No upstream tool name enters that refusal or its request-log diagnostic. The converter accepts that exact message only in the same request with its registered type/code
+log context. `UNDECLARED_TOOL_CALL_MESSAGE` contains no tool name: the shared guard, native Messages, combo-attempt bridge and passthrough refusals all emit
+`routed provider emitted undeclared client tool; only request-declared tools may be called`, and no upstream tool name enters those refusals or their request-log diagnostic.
+Only the direct-request Responses bridge refusal (#9710) appends `(called tool: <name>)`, after classification on the fixed sentence, for a plain identifier of at most 64 `[A-Za-z0-9_.-]` characters that `redactSecretString` leaves unchanged and that has no 16+ character mixed letter-digit segment. The converter accepts that exact message only in the same request with its registered type/code
 (or the proxy classifier's corresponding field values); a copied message cannot authorize arbitrary
 error fields. The explicit
 collector sink carries its local ownership into buffered delivery. Recovery and continuation

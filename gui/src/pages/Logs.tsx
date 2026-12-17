@@ -27,8 +27,9 @@ import { DEFAULT_LOG_FILTER_STATE, extractLogFilterOptions, filterLogs, hasActiv
 
 import type { LogsTab } from "./logs-tab-keydown";
 import { logsTabKeyDown, readTabFromHash, selectLogsTab } from "./logs-tab-keydown";
-import { isModelRerouted, modelTitle, type ModelTitleTierOutcome } from "./logs-model-title";
-import { speedLabel } from "./logs-speed-label";
+import { isModelRerouted, modelTitle, quotaPacingLabel, type ModelTitleTierOutcome } from "./logs-model-title";
+import { autoSpeedName, speedLabel } from "./logs-speed-label";
+import { reasoningEffortDisplay } from "./logs-effort-label";
 import { decodeRateLabelKeys } from "./logs-decode-rate";
 import { failureAttributionLabels, failureDetailLabel, failureSummary, isInterruptedWebSocketDelivery, upstreamConditionLabel } from "./logs-failure-summary";
 import "./logs-decode-rate.css";
@@ -142,6 +143,7 @@ interface LogFailureAttribution {
 }
 
 interface LogAttempt extends LogFailureAttribution {
+  tierOutcome?: ModelTitleTierOutcome;
   codexWsStage?: {
     sent: boolean;
     closeCode: number | null;
@@ -153,6 +155,7 @@ interface LogAttempt extends LogFailureAttribution {
   model: string;
   adapter: string;
   accountLogLabel?: string;
+  inferenceProvider?: string;
   status: number;
   durationMs: number;
   sendCount: number;
@@ -201,8 +204,11 @@ export interface LogEntry extends LogFailureAttribution {
   tierOutcome?: ModelTitleTierOutcome;
   resolvedModel?: string;
   servedModel?: string;
+  /** Inference provider the gateway (OpenRouter) named in its response. */
+  inferenceProvider?: string;
   wireModel?: string;
   daybreakProgramOutcome?: "unconfirmed" | "confirmed_blue" | "reported_standard" | "conflicting";
+  daybreakProgramReason?: "not_requested" | "standard_requested" | "no_eligible_account" | "not_dispatched" | "not_forwarded";
   modelSupportsServiceTier?: boolean;
   status: number;
   durationMs: number;
@@ -283,28 +289,6 @@ function displayContextTokenTotal(log: LogEntry): number | undefined {
   const contextTotal = log.usage?.contextTotalTokens;
   if (typeof contextTotal !== "number") return base;
   return Math.max(base ?? 0, contextTotal) || undefined;
-}
-
-interface ReasoningLogFields {
-  requestedEffort?: string;
-  effectiveEffort?: string;
-  reasoningWireField?: string;
-  reasoningWireValue?: string | number | boolean;
-}
-
-function effortLabel(log: ReasoningLogFields): string {
-  const requested = log.requestedEffort?.replace(/\s*->\s*/g, " → ");
-  const effective = log.effectiveEffort;
-  if (!requested) return effective ?? "-";
-  // requestedEffort may already contain a cap/clamp chain (for example max->high).
-  // Only append the adapter result when it differs from that chain's terminal value.
-  if (!effective || requested === effective || requested.split(" → ").at(-1) === effective) return requested;
-  return `${requested} → ${effective}`;
-}
-
-function reasoningWireLabel(log: ReasoningLogFields): string | undefined {
-  if (!log.reasoningWireField || log.reasoningWireValue === undefined) return undefined;
-  return `${log.reasoningWireField}=${log.reasoningWireValue}`;
 }
 
 function servedModelLabel(log: { model: string; resolvedModel?: string; servedModel?: string; wireModel?: string }): ReactNode {
@@ -934,10 +918,11 @@ export default function Logs({ apiBase }: { apiBase: string }) {
               )}
               {virtualRows.map(virtualRow => {
                 const log = filteredLogs[filteredLogs.length - 1 - virtualRow.index];
-                const reasoningWire = reasoningWireLabel(log);
+                const reasoningDisplay = reasoningEffortDisplay(log, t);
                 const decodeRate = log.displayMetrics?.decodeTokPerSecond;
                 const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
                 const when = formatLogDateParts(log.timestamp, localeTag, serverTimeZone);
+                const speed = speedLabel(log, t);
                 const detailLabel = `${t("logs.details")}: ${log.requestId ?? log.status}`;
                 return (
                <tr
@@ -968,12 +953,17 @@ export default function Logs({ apiBase }: { apiBase: string }) {
                        <span className="text-fg-muted">{formatProviderDisplayName(log.provider, t)}</span>
                        <span aria-hidden className="text-fg-subtle">·</span>
                        <span className="min-w-0 font-mono text-[12.5px] break-words text-fg">{servedModelLabel(log)}</span>
+                       {log.inferenceProvider && (
+                         <span className="badge badge-muted whitespace-nowrap" title={t("logs.col.inferenceProvider")}>
+                           {t("logs.badge.inferenceProvider", { provider: log.inferenceProvider })}
+                         </span>
+                       )}
                        {log.shadowCallRewrittenFrom && (
                          <span className="badge badge-muted whitespace-nowrap" title={t("logs.badge.interceptedHelperTitle")}>
                            {t("logs.badge.interceptedHelper", { model: log.shadowCallRewrittenFrom })}
                          </span>
                        )}
-                       {speedLabel(log) && <span className="badge badge-amber">{speedLabel(log)}</span>}
+                       {speed && <span className="badge badge-amber">{speed}</span>}
                        <ProtocolBadge trace={log.protocolTrace} t={t} />
                      </span>
                      {isInterruptedWebSocketDelivery(log) && (
@@ -985,7 +975,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
                   {/* The wire field (reasoning_effort=high) stays in the title and the detail
                       dialog; as a second line it repeated the label and, in mono, outgrew the
                       column and painted over the next cell. */}
-                  {columns.effort && <td className="mono log-reasoning-cell" title={reasoningWire}>{effortLabel(log)}</td>}
+                  {columns.effort && <td className="mono log-reasoning-cell" title={reasoningDisplay.title}>{reasoningDisplay.label}</td>}
                   {columns.tokens && (
                   <td className="text-right font-mono tabular-nums" title={tokensTitle(log, t)}>
                     {(() => {
@@ -1119,9 +1109,15 @@ function LogDetailDialog({
   const unavailableCredit = cost?.kind === "unavailable" && cost.reason === "credit_cost_unrepresentable";
   const decodeRate = detail.displayMetrics?.decodeTokPerSecond;
   const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
-  const reasoningWire = reasoningWireLabel(detail);
+  const reasoningDisplay = reasoningEffortDisplay(detail, t);
   const detailFailure = failureAttributionLabels(detail, t);
+  const daybreak = detail.daybreakProgramOutcome ?? detail.daybreakProgramReason;
   const summary = failureSummary(detail, detailInfo, t);
+  const modelDetailGrid = cn(
+    "log-detail-grid",
+    detail.tierOutcome?.jevQuotaPacing &&
+      "grid-cols-[fit-content(40%)_minmax(0,1fr)] [overflow-wrap:anywhere] [&_button]:max-w-full [&_button]:whitespace-normal",
+  );
   // A row seeded by an older build or served by an older proxy can still carry token-price
   // reasons beside a credit basis. Filter them at the one place that renders them, so the list
   // never contradicts the basis printed above it.
@@ -1162,13 +1158,13 @@ function LogDetailDialog({
 
         <section className="log-detail-section" aria-labelledby="log-detail-basic">
           <h4 id="log-detail-basic" className="log-detail-section-title">{t("logs.detail.section.basic")}</h4>
-          <div className="log-detail-grid">
+          <div className={modelDetailGrid}>
             <span className="muted">{t("logs.col.time")}</span><span className="mono">{formatLogDateTime(detail.timestamp, localeTag, serverTimeZone)}</span>
             <span className="muted">{t("logs.detail.outcome.label")}</span>
             <span>{t(outcomeKey(detail))}</span>
-            {detail.daybreakProgramOutcome && <>
+            {daybreak && <>
               <span className="muted">{t("logs.detail.daybreak.label")}</span>
-              <span>{t(`logs.detail.daybreak.${detail.daybreakProgramOutcome}`)}</span>
+              <span>{t(`logs.detail.daybreak.${daybreak}`)}</span>
             </>}
             {detailFailure.cause && (
               <>
@@ -1223,8 +1219,32 @@ function LogDetailDialog({
             )}
             <span className="muted">{t("logs.col.model")}</span><span className="mono">{servedModelLabel(detail)}</span>
             <span className="muted">{t("logs.col.provider")}</span><span>{formatProviderDisplayName(detail.provider, t)}</span>
+            {detail.inferenceProvider && (<><span className="muted">{t("logs.col.inferenceProvider")}</span><span>{detail.inferenceProvider}</span></>)}
+            {detail.tierOutcome?.jevQuotaPacing && (
+              <>
+                <span className="muted">{t("cws.jev.quotaPacing")}</span>
+                <span>{quotaPacingLabel(detail.tierOutcome.jevQuotaPacing, t)}</span>
+                {detail.tierOutcome.jevQuotaPacing.plannedTier && <>
+                  <span className="muted">{t("models.autoSpeed.picked")}</span>
+                  <span>{autoSpeedName(detail.tierOutcome.jevQuotaPacing.plannedTier, t)}
+                    {detail.responseServiceTier && <> · {t("logs.modelTooltip.responseTier")} {detail.responseServiceTier}</>}
+                  </span>
+                </>}
+                {detail.tierOutcome.jevQuotaPacing.forecast && <>
+                  <span className="muted">{t("models.autoSpeed.forecast", { limit: detail.tierOutcome.jevQuotaPacing.forecast.ceiling })}</span>
+                  <div>{detail.tierOutcome.jevQuotaPacing.forecast.windows.map(row => (
+                    <div key={row.window}>
+                      <strong>{t(row.window === "5h" ? "codexAuth.fiveHour" : row.window === "weekly" ? "hardLockBanner.weekly" : "hardLockBanner.monthly")}</strong>
+                      {" "}{row.used}% → {autoSpeedName("standard", t)} {row.standard}%
+                      {row.fast !== undefined && <> · {autoSpeedName("fast", t)} {row.fast}%</>}
+                      {row.ultrafast !== undefined && <> · {autoSpeedName("ultrafast", t)} {row.ultrafast}%</>}
+                    </div>
+                  ))}</div>
+                </>}
+              </>
+            )}
             {(detail.requestedEffort || detail.effectiveEffort) && (
-              <><span className="muted">{t("logs.col.effort")}</span><span className="mono">{effortLabel(detail)}{reasoningWire ? ` (${reasoningWire})` : ""}</span></>
+              <><span className="muted">{t("logs.col.effort")}</span><span className="mono" title={reasoningDisplay.title}>{reasoningDisplay.label}{reasoningDisplay.wire ? ` (${reasoningDisplay.wire})` : ""}</span></>
             )}
             {detail.errorCode && (<><span className="muted">{t("logs.col.error")}</span><span className="mono">{detail.errorCode}</span></>)}
             {upstreamConditionLabel(detail.upstreamCondition, t) && (<><span className="muted">{t("logs.col.upstreamReason")}</span><span>{upstreamConditionLabel(detail.upstreamCondition, t)}</span></>)}
@@ -1235,7 +1255,7 @@ function LogDetailDialog({
         <section className="log-detail-section" aria-labelledby="log-detail-route">
           <h4 id="log-detail-route" className="log-detail-section-title">{t("logs.detail.route.section")}</h4>
           {detail.routeDecision ? (
-            <div className="log-detail-grid">
+            <div className={modelDetailGrid}>
               <span className="muted">{t("logs.detail.route.kind")}</span><span className="mono">{detail.routeDecision.routeKind ?? "–"}</span>
               {detail.routeDecision.profile?.id && (
                 <><span className="muted">{t("logs.detail.route.profile")}</span>
@@ -1397,7 +1417,7 @@ function LogDetailDialog({
                   const attemptBilling = attemptCost?.kind === "value" ? attemptCost.estimate.billing : undefined;
                   const decodeRate = attempt.displayMetrics?.decodeTokPerSecond;
                   const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
-                  const attemptReasoningWire = reasoningWireLabel(attempt);
+                  const attemptReasoning = reasoningEffortDisplay(attempt, t);
                   // A credit-billed attempt has no token allocation, so its resolved token key
                   // explains nothing about the amount; only a token-priced leg names one.
                   const matched = attemptCost?.kind === "value" && !attemptCost.estimate.billing
@@ -1423,11 +1443,17 @@ function LogDetailDialog({
                             {t("logs.detail.attempt.account")} <span className="mono">{attempt.accountLogLabel}</span>
                           </div>
                         )}
+                        {attempt.inferenceProvider && (
+                          <div className="muted text-caption log-detail-break">
+                            {t("logs.col.inferenceProvider")} <span className="mono">{attempt.inferenceProvider}</span>
+                          </div>
+                        )}
+                        {attempt.tierOutcome?.jevQuotaPacing && <div className="muted">{quotaPacingLabel(attempt.tierOutcome.jevQuotaPacing, t)}</div>}
                         {(attempt.requestedEffort || attempt.effectiveEffort) && (
                           <>
                             <br />
-                            <span className="mono muted text-caption log-detail-break">
-                              {effortLabel(attempt)}{attemptReasoningWire ? ` (${attemptReasoningWire})` : ""}
+                            <span className="mono muted text-caption log-detail-break" title={attemptReasoning.title}>
+                              {attemptReasoning.label}{attemptReasoning.wire ? ` (${attemptReasoning.wire})` : ""}
                             </span>
                           </>
                         )}

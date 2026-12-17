@@ -12,13 +12,13 @@ const source = readFileSync(join(import.meta.dir, "../src/pages/Logs.tsx"), "utf
  */
 describe("Logs table effort cell", () => {
   test("renders the effort label only, with the wire field as the cell title", () => {
-    const cell = source.match(/<td className="mono log-reasoning-cell" title=\{reasoningWire\}>([^]*?)<\/td>/);
+    const cell = source.match(/<td className="mono log-reasoning-cell" title=\{reasoningDisplay\.title\}>([^]*?)<\/td>/);
     expect(cell).not.toBeNull();
-    expect(cell![1].trim()).toBe("{effortLabel(log)}");
-    expect(cell![1]).not.toContain("reasoningWire");
+    expect(cell![1].trim()).toBe("{reasoningDisplay.label}");
+    expect(cell![1]).not.toContain("wire");
   });
 
   test("the detail dialog still shows the wire field next to the label", () => {
-    expect(source).toContain('{effortLabel(detail)}{reasoningWire ? ` (${reasoningWire})` : ""}');
+    expect(source).toContain('{reasoningDisplay.label}{reasoningDisplay.wire ? ` (${reasoningDisplay.wire})` : ""}');
   });
 });

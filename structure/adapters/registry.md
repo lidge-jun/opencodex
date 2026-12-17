@@ -69,7 +69,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   unowned turn, or an explicit continuation selector starts a fresh session.
   Closing the socket or switching its conversation retires that generation's retained children and workspaces.
   A frame whose metadata names another thread, or forks away from the handshake thread, also retires the generation and
-  starts fresh; frames of the handshake thread itself, including a forked thread's own follow-ups, keep it.
+  starts fresh; frames of the handshake thread itself, including a forked thread's own follow-ups, keep it. A `history_initialization: "new"` frame retires the generation once per turn: Codex Desktop repeats it on every tool round, so a repeat whose turn metadata names the same `turn_id`, `request_kind: "turn"` and the handshake thread with no fork parent, with no other frame in between, keeps the generation (`src/server/ws-bridge.ts`; #9734).
   Within that scope, tool continuations match a proxy-minted random call ID and the canonical history before that call,
   including each tool result's call ID and error flag (a compacted, pruned, edited or reassociated prefix retires the kept
   session and starts fresh); end-turn continuations match the model,
@@ -196,6 +196,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   `tests/adapters/agy-acp-recovery.test.ts`, `tests/adapters/agy-acp-idle-resume.test.ts`,
   `tests/config/agy-acp-config.test.ts`,
   `tests/server/server-agy-acp.test.ts` covers all three HTTP surfaces and frame-local automatic compaction.
+  Explicit local task delegation (`src/agy-delegation/`, `ocx agy-task`) reuses the leaf binary, env, process, redaction, and ACP framing modules separately from `adapter.ts` and leaves these provider routing restrictions unchanged; see [Explicit Antigravity Task Delegation](../agy-delegation.md).
 - `devin` is direct for a related reason. It streams Cognition's
   `ApiServerService/GetChatMessage` over Connect-RPC from `runTurn` with hand-written protobuf
   framing, so like Cursor it never travels the `buildRequest`/`parseStream` path. Login is

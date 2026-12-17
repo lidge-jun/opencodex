@@ -9,7 +9,7 @@ de cuentas y los proveedores locales siguen en esa página.
 
 Para rotar cuentas de suscripción, consulta [`reset-near-weighted`](/es/reference/configuration/providers/#reset-near-weighted) en los grupos OAuth de Codex y Anthropic. Los grupos de claves API usan sus propios [ajustes de selección de claves](/es/reference/configuration/providers/).
 
-opencodex incluye 116 preajustes integrados: 94 con clave, 18 OAuth, tres locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
+opencodex incluye 118 preajustes integrados: 95 con clave, 18 OAuth, cuatro locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
 
 **[OpenDesign Go](https://go.open-design.ai/)** ofrece acceso a modelos por suscripción mediante una
 clave API del espacio de trabajo. Para utilizarlo:
@@ -95,6 +95,7 @@ No inicia sesión en una cuenta de OpenDesign ni muestra las ventanas de cuota d
 | AI/ML API | `https://api.aimlapi.com/v1` |
 | cheapaimodel | `https://api.cheapaimodel.ai/v1` |
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
+| ModAPI | `https://modapi.ai/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -176,7 +177,27 @@ El preajuste integrado de DeepSeek también enruta `deepseek-v4-flash` por su en
 
 El preajuste de DeepSeek incluye `deepseek-flash` (el predeterminado), `deepseek-v4-flash`, `deepseek-v4-pro` y `deepseek-v4-flash-vision-exp`. DeepSeek dejó de ofrecer `deepseek-chat` y `deepseek-reasoner` el 24 de julio de 2026, y su [referencia de la API](https://api-docs.deepseek.com/api/create-chat-completion) solo acepta `deepseek-flash` y `deepseek-v4-pro` (consultado el 2026-11-26), por lo que las instalaciones nuevas ya no los incluyen. Una lista de modelos guardada conserva lo que ya contiene.
 
-**Capacidades de razonamiento.** Los metadatos distinguen `supportsReasoning`, `supportsThinkingToggle` y `supportsReasoningEffort`. Un valor omitido es desconocido; `false` es una declaración explícita. `defaultThinkingEnabled` registra el estado predeterminado del interruptor y `reasoningEfforts` enumera los niveles de intensidad reales. Las declaraciones por modelo se guardan en `modelCapabilities`; los ejes se combinan con el registro sin distinguir mayúsculas en el identificador, y prevalece lo configurado por el operador. `/v1/models` publica `supports_reasoning`, `supports_thinking_toggle`, `supports_reasoning_effort` y `default_thinking_enabled` dentro de `capabilities`, sin inventar niveles para modelos de intensidad fija.
+**Capacidades de razonamiento.** Los metadatos distinguen `supportsReasoning`, `supportsThinkingToggle` y `supportsReasoningEffort`. Un valor omitido es desconocido; `false` es una declaración explícita. `defaultThinkingEnabled` registra el estado predeterminado del interruptor y `reasoningEfforts` enumera los niveles de intensidad reales. Las declaraciones por modelo se guardan en `modelCapabilities`; los ejes de razonamiento se combinan con el registro sin distinguir mayúsculas en el identificador, y prevalece lo configurado por el operador. `/v1/models` publica `supports_reasoning`, `supports_thinking_toggle`, `supports_reasoning_effort` y `default_thinking_enabled` dentro de `capabilities`, sin inventar niveles para modelos de intensidad fija.
+
+**Compatibilidad de Responses con Bedrock.** Algunos endpoints de Responses rechazan `output.encrypted_content` en `include` o `search_content_types` en las declaraciones de búsqueda web alojada. Para un modelo que rechace alguno de estos campos, añada su entrada exacta a `modelCapabilities`:
+
+```json
+{
+  "modelCapabilities": {
+    "global.amazon.ergo-1.0": {
+      "responsesOutputEncryptedContent": false,
+      "responsesWebSearchContentTypes": false
+    }
+  }
+}
+```
+
+Estos dos ajustes comparan el identificador del modelo respetando exactamente las mayúsculas y minúsculas. Use `PATCH /api/providers?name=<provider>` para cambiar cualquiera de los booleanos; asigne `null` a uno para borrar solo esa anulación. Un valor `false` elimina únicamente el campo correspondiente de la solicitud Responses final. Las demás opciones de búsqueda y los elementos de razonamiento cifrados se conservan. El catálogo declara la búsqueda alojada como `text` para el modelo nativo de Responses con esta restricción; las rutas del sidecar conservan `text_and_image`, y `supports_search_tool` sigue habilitado para descubrir herramientas de forma diferida.
+En las filas personalizadas del catálogo, la entrada exacta del modelo también determina `web_search_tool_type` de Codex, tanto si la fila aparece sola como si reemplaza un modelo descubierto del proveedor.
+
+Las entradas de confianza de la API de OpenAI conservan esta restricción. Un combo anuncia búsquedas web alojadas solo de texto si alguno de sus miembros elegibles lo requiere.
+
+Guarde una copia de la configuración antes de volver a una versión anterior. Las versiones anteriores pueden eliminar `responsesOutputEncryptedContent` y `responsesWebSearchContentTypes` al guardar la configuración.
 
 Las configuraciones antiguas con una lista de esfuerzos explícitamente vacía y sin declaraciones de capacidades siguen publicando `capabilities.supports_reasoning: false` en `/v1/models`. Un `supportsReasoning: true` o `supportsThinkingToggle: true` explícito todavía anuncia pensamiento aunque la lista esté vacía.
 
@@ -458,6 +479,7 @@ Los argumentos de cada llamada a una herramienta pueden ocupar hasta 2 MiB una v
   detener el proceso anterior y no se consigue, el turno devuelve un error. Los directorios conservados
   pueden acumularse tras fallos repetidos.
 - **Errores de cuota e historial de conversaciones de la CLI:** cuando Antigravity CLI devuelve una cuota agotada como un aviso aislado `⚠` al finalizar con `end_turn`, OpenCodex devuelve HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`) con texto fijo en lugar de emitir el aviso como una respuesta normal del asistente, y nunca cambia de cuenta automáticamente. Un turno de seguimiento puede reutilizar la sesión de la CLI mientras siga abierta la misma conexión WebSocket y se conserve la misma conversación, o, por HTTP, cuando la solicitud lleva una clave API de OpenCodex vigente y la misma cabecera `thread-id` que el turno anterior. Las solicitudes HTTP sin clave, las reconexiones y las bifurcaciones explícitas inician una sesión nueva con el historial incluido en la solicitud, sujeto al límite de texto. `agy` guarda las bases de datos de las sesiones en su propio directorio (`~/.gemini/antigravity-cli/conversations/` para la cuenta predeterminada o `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` para un perfil nombrado). OpenCodex no depura automáticamente las bases de datos de conversación de la CLI; previsualiza qué entradas coinciden con `agy conversations clean --older-than 7d --dry-run`, revisa la lista y vuelve a ejecutar `agy conversations clean --older-than 7d` sin `--dry-run` confirmando el borrado (antepón `GEMINI_HOME=~/.gemini/opencodex-acp-profiles/<name>` para una cuenta nombrada).
+- **Delegación explícita de tareas:** Para delegar tareas locales completas desde Codex hacia Antigravity en un espacio de trabajo autorizado (separado del enrutamiento de modelos `antigravity-acp`), consulta [Delegación de tareas de Antigravity](/es/guides/antigravity-task-delegation/).
 
 <a id="a6api-credit-quota"></a>
 
@@ -604,6 +626,8 @@ Esa cabecera se elimina si el preajuste se configura con otro origen.
 **cheapaimodel** es una pasarela de pago por token para modelos abiertos DeepSeek, GLM y Kimi, y Grok, operada por LINKOVA PTE. LTD. Crea una [clave API](https://console.cheapaimodel.ai/keys) con saldo prepago USD y elige el preajuste en init/dashboard u `ocx provider add cheapaimodel`, con clave o `${CHEAPAIMODEL_API_KEY}`. Usa `https://api.cheapaimodel.ai/v1` y [Chat Completions](https://cheapaimodel.ai/docs/api/create-chat-completion) para todos los clientes, no sus rutas Responses/Messages. Descubre por [`GET /v1/models`](https://cheapaimodel.ai/docs/api/list-models), que devuelve 401 sin clave válida. Incluye `deepseek-v4-1-flash`, predeterminado, `glm-5.3`, `glm-5.3-flash`, `kimi-k3` y `grok-4.7`. GLM 5.3 es solo texto; sus imágenes van al sidecar. Kimi K3 usa muestreo propio y no recibe `temperature` ni `top_p`. Se aplican sus [términos](https://cheapaimodel.ai/terms) y [privacidad](https://cheapaimodel.ai/privacy).
 
 **AbliteratedLLM** es una API de pago por token para modelos abiertos abliterados (sin rechazos) y de serie, con saldo prepago en USD por tarjeta o criptomoneda. Crea una [clave API](https://abliteratedllm.dev/dashboard/keys) y elige **AbliteratedLLM** en `ocx init` o **Añadir proveedor**, o ejecuta `ocx provider add abliteratedllm`, con la clave o la referencia `${ABLITERATEDLLM_API_KEY}`. El preajuste usa [Chat Completions](https://abliteratedllm.dev/docs/chat-completions) en `https://api.abliteratedllm.dev/v1` para todos los clientes, no sus rutas Responses (sin estado) ni Anthropic Messages, y usa una lista de modelos predefinida: el [`GET /v1/models`](https://abliteratedllm.dev/docs/models) público responde sin clave y no puede validarla, así que el descubrimiento en vivo está desactivado. `glm-5.3-flash-abliterated` es el predeterminado. El 2026-11-15, `GET /v1/models` listaba 15 modelos: `glm-5.3-flash-abliterated`, el único abliterado (marcado `variant: "abliterated"`), y 14 con `provider_label: "Stock model"`, los pesos originales de cada fabricante. Ninguno llevaba la etiqueta "Official DeepSeek API", la que la política de privacidad usa para las solicitudes reenviadas a la API propia de DeepSeek; los modelos listados, incluidos los de DeepSeek, se ejecutan en Fireworks AI con retención cero de datos. `glm-5.3` y `glm-5.3-fast` son solo texto, así que sus imágenes van al sidecar de visión. `reasoning_effort` se envía como `low`, `medium` o `high`; los niveles superiores se envían como `high`. Se aplican las [condiciones](https://abliteratedllm.dev/terms) y la [política de privacidad](https://abliteratedllm.dev/privacy) de AbliteratedLLM.
+
+**ModAPI** es una pasarela API de pago por uso con una sola clave para modelos de chat de OpenAI, Anthropic, Google, DeepSeek, GLM, Kimi, Grok y otros, facturados con descuento sobre la tarifa oficial de cada modelo. Crea una [clave API](https://modapi.ai/keys), elige **ModAPI** en `ocx init` o en el selector **Añadir proveedor** del panel, o ejecuta `ocx provider add modapi`, y pasa la clave directamente o como la referencia `${MODAPI_API_KEY}`. El preajuste envía todos los clientes por Chat Completions en `https://modapi.ai/v1`. El descubrimiento en vivo lee `GET /v1/models`, que responde 401 sin una clave válida, así que también valida la clave. Conserva las filas cuyo `supported_endpoint_types` incluye `openai` y deja fuera los modelos de imagen, vídeo, voz, embeddings y rerank. `claude-sonnet-5-5` es el predeterminado. El preajuste no declara ventanas de contexto, modalidades de entrada ni niveles de razonamiento; configúralos en el editor del proveedor si los necesitas. Consulta la [documentación de ModAPI](https://modapi.ai/docs/) y los [precios](https://modapi.ai/pricing).
 
 El rechazo HTTP 403 de Meta a una clave Muse Code fuera de su cliente es una restricción del plan sobre una credencial válida, no caducidad ni rechazo de clave. Volver a iniciar sesión no lo soluciona; usa `meta-model` con clave de pago por uso. La protección frente a una respuesta vacía de otros gateways conserva un snapshot con `output_text` agregado; ausente, null o vacío aún permite el reintento acotado. No cambia los demás proveedores ni sus políticas.
 

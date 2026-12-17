@@ -124,9 +124,9 @@ describe("stale model roster migration", () => {
       expect(result.changed).toBe(true);
       expect(row.models).toEqual(MINIMAX_MODELS);
       expect(row.baseUrl).toBe(baseUrl);
-      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 123, [PREVIEW]: 1_000_000 });
-      expect(row.modelMaxOutputTokens).toEqual({ "MiniMax-M3": 456, [PREVIEW]: 524_288 });
-      expect(row.modelDefaultReasoningEfforts).toEqual({ "MiniMax-M3": "low", [PREVIEW]: "max" });
+      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 123, [PREVIEW]: 1_000_000, "MiniMax-M4": 1_000_000 });
+      expect(row.modelMaxOutputTokens).toEqual({ "MiniMax-M3": 456, [PREVIEW]: 524_288, "MiniMax-M4": 262_144 });
+      expect(row.modelDefaultReasoningEfforts).toEqual({ "MiniMax-M3": "low", [PREVIEW]: "max", "MiniMax-M4": "max" });
       expect(projectStaleModelRosters(config).changed).toBe(false);
     });
   });
@@ -160,6 +160,20 @@ describe("stale model roster migration", () => {
     expect(config.providers!["meta-model"]!.models).toEqual(models);
   });
 
+  test.each(["minimax", "minimax-cn"])("exposes M4 on the %s preset and upgrades its previous saved seed", (provider) => {
+    const m4 = "MiniMax-M4";
+    const entry = PROVIDER_REGISTRY.find(row => row.id === provider)!;
+    expect(entry.models).toContain(m4);
+    expect(entry.modelInputModalities?.[m4]).toEqual(["text", "image"]);
+    expect(entry.modelContextWindows?.[m4]).toBe(1_000_000);
+    expect(entry.modelMaxOutputTokens?.[m4]).toBe(262_144);
+    const saved = minimaxConfig(provider, { models: [PREVIEW, ...MINIMAX_MODELS_BEFORE_M31], modelMaxOutputTokens: {} });
+    const projection = projectStaleModelRosters(saved);
+    expect(projection.config.providers![provider]!.models).toEqual(entry.models);
+    expect(projection.config.providers![provider]!.modelMaxOutputTokens?.[m4]).toBe(262_144);
+    expect(projectStaleModelRosters(projection.config).changed).toBe(false);
+  });
+
   test("adds the preview to an untouched saved MiniMax seed on both presets", () => {
     // A config saved since 2026-07-10 carries exactly this eight-id copy, and enrichment
     // never rewrites a present list. MiniMax's /v1/models omits the preview, so without
@@ -175,9 +189,9 @@ describe("stale model roster migration", () => {
       expect(projection.changed).toBe(true);
       expect(row.models).toEqual(MINIMAX_MODELS);
       expect(row.models![0]).toBe(PREVIEW);
-      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 1_000_000, [PREVIEW]: 1_000_000 });
-      expect(row.modelDefaultReasoningEfforts).toEqual({ "MiniMax-M3": "medium", [PREVIEW]: "max" });
-      expect(projection.warnings.join(" ")).toContain(`added ${PREVIEW} to the saved "${provider}" model list`);
+      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 1_000_000, [PREVIEW]: 1_000_000, "MiniMax-M4": 1_000_000 });
+      expect(row.modelDefaultReasoningEfforts).toEqual({ "MiniMax-M3": "medium", [PREVIEW]: "max", "MiniMax-M4": "max" });
+      expect(projection.warnings.join(" ")).toContain(`added ${PREVIEW}, MiniMax-M4 to the saved "${provider}" model list`);
     }
   });
 
@@ -196,7 +210,7 @@ describe("stale model roster migration", () => {
       models: [...MINIMAX_MODELS_BEFORE_M31],
       modelDefaultReasoningEfforts: { [PREVIEW]: "low" },
     }));
-    expect(projection.config.providers!.minimax!.modelDefaultReasoningEfforts).toEqual({ [PREVIEW]: "low" });
+    expect(projection.config.providers!.minimax!.modelDefaultReasoningEfforts).toEqual({ [PREVIEW]: "low", "MiniMax-M4": "max" });
   });
 
   test("fills the Flash output limit into an existing partial output map", () => {
@@ -207,7 +221,7 @@ describe("stale model roster migration", () => {
       modelMaxOutputTokens: { "MiniMax-M3": 128_000 },
     }));
     expect(projection.config.providers!.minimax!.modelMaxOutputTokens).toEqual({
-      "MiniMax-M3": 128_000, [PREVIEW]: 524_288,
+      "MiniMax-M3": 128_000, [PREVIEW]: 524_288, "MiniMax-M4": 262_144,
     });
   });
 
@@ -272,11 +286,10 @@ describe("stale model roster migration", () => {
 
 describe("MiniMax preview catalog retention", () => {
   test("a live /models roster that omits the preview does not drop the configured row", () => {
-    // Probed 2026-09-30: GET /v1/models lists M3 and the M2.x family only, while chat
-    // completions serve the preview to Token Plan keys.
+    // Flash is served to Token Plan keys even when a key-scoped roster omits it.
     for (const name of ["minimax", "minimax-cn"]) {
       const provider = { adapter: "openai-chat", baseUrl: "https://api.minimax.io/v1" } as OcxProviderConfig;
-      const live = MINIMAX_MODELS_BEFORE_M31.map(id => ({ id, provider: name }));
+      const live = MINIMAX_MODELS.filter(id => id !== PREVIEW).map(id => ({ id, provider: name }));
       const configured = MINIMAX_MODELS.map(id => ({ id, provider: name }));
       const { models, droppedConfiguredIds } = mergeConfiguredModelsIntoLiveCatalog({ name, provider, models: live, configured });
       expect(models.map(model => model.id)).toContain(PREVIEW);

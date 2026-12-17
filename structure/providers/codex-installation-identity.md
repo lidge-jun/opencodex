@@ -6,6 +6,10 @@ Responses rotation carries request-local visited slot and member-plus-workspace 
 Duplicate slots for the same member identity leave candidacy before ranking while distinct Team/Business members sharing a workspace remain eligible. Each selected credential
 passes the existing generation, caller scope, account policy and dispatch checks.
 
+For canonical Codex login, a concrete model with an explicit Blue selector requires a confirmed grant for that model, including on compact sends and account replacements. `src/server/responses/codex-daybreak-wire.ts` binds the check to the prepared credential and rechecks its current grant at dispatch. A caller-owned main candidate uses its own roster. Neither a thread preference nor another account's catalog grants access.
+
+When a native loopback turn omits its program, `src/codex/thread-daybreak.ts` checks the indexed, unarchived thread in the effective Codex SQLite home. Only the thread's own ID, matching model and OpenAI provider can supply its current enabled preference. An explicit program takes precedence. Each eligible request uses a short read-only transaction, with no preference retained across turns. This selects a program before account selection and leaves credential ownership and grant checks intact.
+
 `src/codex/installation-id.ts` derives a stable UUIDv4-layout identity from the canonical
 ChatGPT account ID using HMAC-SHA256 with a private, persistent 32-byte
 `codex-installation-secret` under the OpenCodex config home and the domain
@@ -136,6 +140,8 @@ lease follows the active turn through terminal output and cancellation; an admis
 framed as the same local 429, including its workflow-refusal header.
 The optional availability probe in `src/server/claude-messages.ts` treats an installation-identity
 failure as helper unavailability, allowing an independent native Messages route to continue.
+Caller-forward Messages applies [Auto at Standard](../transports/responses.md#routed-service-tier-capability)
+to a copy of the request body. The caller's authentication and identity headers remain unchanged.
 `src/codex/affinity-debug.ts` reports only process-local keyed equality tags, never raw identities.
 The regression contracts are in `tests/codex-integration/codex-installation-id.test.ts`,
 `tests/codex-integration/codex-installation-wire.test.ts`,

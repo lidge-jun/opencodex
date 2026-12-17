@@ -108,6 +108,7 @@ import { registerTurn, unregisterTurn } from "./lifecycle";
 import { attachRequestSpendTracker } from "./responses/request-spend";
 import { workflowRefusalResponse, workflowSendCeilingRefusalResponse } from "./workflow-refusal";
 import type { ComboProtocolSource } from "./responses/core-combo-native";
+import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
 import type { ProtocolEnvelope } from "../protocols/envelope";
 import { protocolTraceSuppressed } from "../protocols/trace";
 import { nativeChatReplayScope, bindNativeChatReplayScope, nativeChatReasoningCapture } from "./chat-native-reasoning";
@@ -238,6 +239,7 @@ export interface NativeChatExecution extends HandleNativeChatOptions {
   comboDispatchPermit?: SingleUseDispatchPermit;
   /** The shared observer records a Combo child's refusal on its parent's context. */
   workflowRefusalContext?: Pick<RequestLogContext, "localTerminalReason">;
+  onWireSend?: () => void;
   /** Replaces the request-relative first-output mark; a combo child records its own. */
   onFirstOutput?: () => void;
   /** The lease a streamed body holds; defaults to `logIds.turnAdmissionLease`. */
@@ -311,6 +313,7 @@ export function createNativeChatComboSource(input: {
       comboDispatchPermit: child.comboDispatchPermit,
       comboSpeedTiers: child.comboSpeedTiers,
       workflowRefusalContext: input.workflowRefusalContext,
+      onWireSend: child.onWireSend,
       onFirstOutput: child.onFirstOutput,
       ...(child.turnAdmissionLease ? { turnAdmissionLease: child.turnAdmissionLease } : {}),
       ...(input.admission ? { admission: input.admission } : {}),
@@ -358,6 +361,8 @@ export async function runNativeChatAttempt(
   logCtx.requestedServiceTier = typeof execution.chatBody.service_tier === "string"
     ? execution.chatBody.service_tier
     : undefined;
+  const auto = prepareNativeAutoSpeed(config, execution.chatBody);
+  const onWireSend = execution.onWireSend ?? nativeAutoSendObserver(attempt, auto?.report);
 
   const upstream = new AbortController();
   const cleanupAbort = linkAbortSignal(upstream, req.signal);
@@ -429,7 +434,7 @@ export async function runNativeChatAttempt(
     const allowed = execution.comboSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
     const callerTier = typeof execution.chatBody.service_tier === "string" ? execution.chatBody.service_tier : undefined;
     const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy);
-    const chatBody = blocked ? { ...execution.chatBody } : execution.chatBody;
+    const chatBody = auto?.body ?? (blocked ? { ...execution.chatBody } : execution.chatBody);
     if (blocked) delete chatBody.service_tier;
     const request = buildOpenAIChatPassthroughRequest(
       activeProvider,
@@ -437,7 +442,7 @@ export async function runNativeChatAttempt(
       route.modelId,
       requestedStream,
       fastPolicy,
-      blocked ? false : config.fastMode,
+      blocked || auto ? false : config.fastMode,
       route.providerName,
       replayScope,
       undefined,
@@ -555,6 +560,7 @@ export async function runNativeChatAttempt(
           providerFetch(activeProvider, undefined, {
             providerName: route.providerName,
             modelId: route.modelId,
+            onWireSend,
             onPhysicalDispatch: comboReceipt
               ? () => { if (!physicalBudget.spendEnforced) settleNonEnforcedSend(request.url); }
               : undefined,
@@ -885,6 +891,15 @@ export async function runNativeChatAttempt(
     );
     if (replayRefusal) {
       classified.code = refusalCode;
+      // Same verdict as the translated surface: this 429 is the proxy's own no-replay
+      // decision, not a provider rate-limit window, so the type names the upstream error.
+      classified.type = "upstream_error";
+      // The row says the same thing, keeping the code as received. Only a refusal this
+      // process built from a reset it observed is a synthetic terminal; a code read from
+      // the upstream body stays upstream evidence.
+      logCtx.errorCode = refusalCode;
+      logCtx.causeHint = "transport-ambiguous";
+      if (isReplayRefusalResponse(response)) logCtx.terminalSource = "synthetic";
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);

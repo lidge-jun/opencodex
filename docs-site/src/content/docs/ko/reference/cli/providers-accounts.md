@@ -259,8 +259,8 @@ priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|r
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Codex 재설정 크레딧을 조회합니다.
+grok-reset-coupons [<id>] [--json]  Grok 재설정 쿠폰을 조회합니다.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -435,29 +435,26 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json`은 `{ ok: true, id: string | null, label?: string }`를 반환하며 키를 절대 포함하지 않습니다.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-계정의 Codex reset credits를 확인합니다. credit을 소비하는 동작은 파괴적이므로 `--consume`와 `--yes`를 둘 다 요구합니다.
+Codex 재설정 크레딧을 조회합니다. 관리자 토큰으로 조회할 수 있습니다. 호환성을 위해 유지되는 `--consume --yes` 옵션으로는 사용할 수 없습니다.
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-xAI / Grok 계정의 남은 reset coupon을 확인하거나 하나를 교환합니다.
+크레딧을 사용하려면 OCX 대시보드에서 해당 계정의 **Reset Credits**를 여세요.
 
-`--consume` 없이 실행하면 사용 가능한 쿠폰 토큰과 유효 기간을 반환합니다:
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
+
+Grok 재설정 쿠폰을 조회합니다. 관리자 토큰으로 조회할 수 있습니다. 호환성을 위해 유지되는 `--consume --yes` 옵션으로는 사용할 수 없습니다.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-reset coupon을 교환하면 billing 상태가 변경되고 쿠폰 토큰 하나를 영구적으로 소진합니다. `--consume`에는 `--yes`가 엄격하게 요구됩니다:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-`--operation-id <uuid>`(유효한 UUIDv4여야 함)를 전달하면 멱등한 정산이 보장됩니다. 네트워크가 끊기거나 명령이 재시도되더라도 동일한 operation id는 쿠폰을 다시 소진하는 대신 저장된 결과를 재생합니다.
+쿠폰을 사용하려면 OCX 대시보드의 **Providers > xAI Grok > Accounts**에서 해당 계정의 티켓 배지를 선택하세요.
 
 ### `ocx account main <subcommand>`
 

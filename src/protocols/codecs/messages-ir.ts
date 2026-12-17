@@ -37,6 +37,7 @@ import {
   systemMessageText,
 } from "../../claude/inbound";
 import { toolsToResponses } from "../../claude/inbound-content-options";
+import { claudeTranslatedMessages } from "../../claude/compact-guidance";
 import { AnthropicRequestError, isRec, type Rec } from "../../claude/inbound-records";
 import { hasRoutedIdentity, nameRoutedIdentity } from "../../adapters/identity";
 import type { TranslatorBudget } from "../../lib/translator-budget";
@@ -430,7 +431,7 @@ export function messagesConversationToIr(
     flush();
   };
 
-  for (const message of raw.messages) {
+  for (const message of claudeTranslatedMessages(raw as Rec & { messages: unknown[] }, cc)) {
     if (!isRec(message)) throw markProxyError(new AnthropicRequestError("each message must be an object"));
     if (message.role === "user") userContent(message.content);
     else if (message.role === "assistant") assistantContent(message.content);

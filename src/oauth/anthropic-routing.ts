@@ -40,6 +40,7 @@ import { retainedUtf8Bytes } from "../lib/admission";
 import { resolveAnthropicModelRouteForInstance, routeCandidates, type AnthropicRouteDecision } from "./anthropic-model-routes";
 import type { ProviderQuota } from "../providers/quota-types";
 import { clearAllAnthropicCooldownGenerations, anthropicCooldownRecoveryFor } from "../providers/quota/anthropic-cooldown-recovery";
+import { anthropicInactiveSessionPercent } from "../providers/quota/anthropic-family-headers";
 import { subscribeAccountSelections, subscribeOAuthAccountPauseChanges, subscribeOAuthAccountRoutingPolicyChanges } from "../lib/account-selection-events";
 import { effectiveAnthropicAccountThresholdForInstance } from "./anthropic-account-threshold";
 
@@ -466,7 +467,8 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       || anthropicCooldownGeneration(claim.accountId) !== claim.cooldownGeneration
       || !Number.isFinite(quota.updatedAt) || quota.updatedAt < claim.claimedAt) return "superseded";
     const percentOf = (window: AnthropicQuotaWindow): number | undefined => {
-      const percent = window === "five-hour" ? quota.fiveHourPercent : quota.weeklyPercent;
+      // An explicitly inactive session publishes no meter; recovery still judges it by its real percent.
+      const percent = window === "five-hour" ? quota.fiveHourPercent ?? anthropicInactiveSessionPercent(quota) : quota.weeklyPercent;
       return typeof percent === "number" && Number.isFinite(percent) && percent >= 0 ? percent : undefined;
     };
     if (!windows.length) {

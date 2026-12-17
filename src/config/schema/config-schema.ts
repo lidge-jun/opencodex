@@ -3,6 +3,7 @@ import { dashboardTrustedProxySchema } from "../dashboard-trusted-proxy";
 import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
 import { validRemainingQuotaAccountIds } from "../../codex/account-use-remaining";
 import * as z from "zod/v4";
+import { autoSpeedSchema } from "./auto-speed";
 import { isToolLoadingModelSelectors } from "../../claude/inbound-tool-loading";
 import { accountPauseStateSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
@@ -152,6 +153,15 @@ export const configSchema = z.object({
   metricsExport: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
   // Same contract: a malformed hand edit leaves the Batch CLI off; live writes reject it.
   openaiBatch: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
+  // Malformed hand edits disable opt-in Antigravity task delegation; live writes reject them in diagnostics.ts.
+  agyDelegation: z.object({
+    enabled: z.boolean().optional(),
+    binaryPath: z.string().min(1).optional(),
+    allowedWorkspaces: z.array(z.string().min(1)).max(64).optional(),
+    defaultTimeoutMs: z.number().int().min(5_000).max(1_800_000).optional(),
+    maxConcurrentTasks: z.number().int().min(1).max(4).optional(),
+    executionMode: z.enum(["default", "plan", "accept-edits", "auto"]).optional(),
+  }).strict().optional().catch(undefined),
   telemetry: telemetryConfigSchema.optional().catch(undefined),
   // Same contract as metricsExport: a malformed hand edit leaves recovery off; live writes reject it.
   serviceHealthRecovery: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
@@ -260,6 +270,8 @@ export const configSchema = z.object({
   compactionAdditionalInstructions: compactionAdditionalInstructionsSchema.optional().catch(undefined),
   compactionRouting: compactionRoutingSchema.optional().catch(undefined),
   compactionRecovery: compactionRecoverySchema.optional().catch(undefined),
+  // Only a literal true enables the same-route overflow shrink; a bad hand edit leaves it off.
+  compactionOverflowShrink: z.boolean().optional().catch(undefined),
   // A bad hand edit disables only this block; writes validate the catch-free leaf first.
   reasoningRetention: reasoningRetentionSchema.optional().catch(undefined),
   nativeReasoningRetention: nativeReasoningRetentionSchema.optional().catch(undefined),
@@ -291,6 +303,7 @@ export const configSchema = z.object({
   // Ultra Fast is opt-in for the same reason and degrades the same way: a malformed hand
   // edit turns the tier off rather than rejecting the config that carries it.
   ultraFastTier: z.boolean().optional().catch(false),
+  autoSpeed: autoSpeedSchema.optional().catch(undefined),
   // An absent allowlist leaves the eligible pool unrestricted. An invalid one disables it.
   ultraFastAccountIds: z.preprocess(salvageUltraFastAccountIds, ultraFastAccountIdsSchema),
   // Default-on policy (#5694): absence and malformed hand edits both mean "on", and only an

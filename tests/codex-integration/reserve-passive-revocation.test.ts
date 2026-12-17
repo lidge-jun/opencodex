@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fetchMainAccountInfo } from "../../src/codex/auth-api";
-import { resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
+import { initializeMainAccountPolicyBinding, resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
 import { setMainAccountPlan } from "../../src/codex/main-account";
 import {
   captureMainQuotaWriter,
@@ -11,7 +11,9 @@ import {
   getMainQuotaCredentialGeneration,
   observeMainQuotaCredential,
 } from "../../src/codex/main-account-cache";
-import { clearAccountQuota } from "../../src/codex/quota";
+import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-lock";
+import { workspaceToken } from "../helpers/native-workspace-token";
+import { clearAccountQuota, getMainPolicyQuota } from "../../src/codex/quota";
 import {
   getMainReserveAuthorization,
   isMainReserveAuthorizationLive,
@@ -151,4 +153,31 @@ describe("passive WHAM Reserve revocation producer", () => {
       await pending;
     }
   });
+});
+
+test("a native rollover publishes current-workspace quota, hard-lock and Reserve revocation evidence", async () => {
+  const path = join(directory, "auth.json");
+  const bearer = workspaceToken(ACCOUNT, "pro");
+  writeFileSync(path, JSON.stringify({ tokens: { id_token: workspaceToken("old-workspace", "team"),
+    access_token: bearer, account_id: ACCOUNT } }));
+  expect(initializeMainAccountPolicyBinding(path)).toBe(true);
+  const requests: Headers[] = [];
+  globalThis.fetch = Object.assign(async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    requests.push(headers);
+    if (headers.has("x-openai-codex-luna-reserve")) return Response.json({ rate_limit: { allowed: false },
+      rate_limit_upsell: { banner_type: "luna_reserve" },
+      additional_rate_limits: [{ limit_name: "gpt-reserve", rate_limit: { allowed: true } }] });
+    return Response.json({ plan_type: "pro", rate_limit: { allowed: true,
+      primary_window: { used_percent: 98, limit_window_seconds: 18_000 } } });
+  }, { preconnect: previousFetch.preconnect });
+  const token = { accessToken: bearer, chatgptAccountId: ACCOUNT };
+  const authorization = await getMainReserveAuthorization({ token, writer: captureMainQuotaWriter(ACCOUNT),
+    observeOrdinaryQuota: () => {} });
+  expect(isMainReserveAuthorizationLive(authorization, token)).toBe(true);
+  expect((await fetchMainAccountInfo(true)).quota?.shortPercent).toBe(98);
+  expect(requests.map(headers => headers.get("chatgpt-account-id"))).toEqual([ACCOUNT, ACCOUNT]);
+  expect(getMainPolicyQuota()?.shortPercent).toBe(98);
+  expect(getMainAccountHardLockStatus({ codexMainAccountHardLock: true }).state).toBe("blocked");
+  expect(isMainReserveAuthorizationLive(authorization, token)).toBe(false);
 });

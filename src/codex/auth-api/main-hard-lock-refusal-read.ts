@@ -19,7 +19,7 @@ import { codexAccountFetch } from "../account-egress-runtime";
 import { withWorkspaceCreditBalance } from "../workspace-credit-balance";
 import {
   getMainPolicyQuota, getMainPolicyUsageObservedAt, getMainPolicyWindowObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence,
-  parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
+  parseMainPolicyUsageQuota, parseObservedUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
 } from "../quota";
 import { CODEX_CREDITS_FRESHNESS_MS, hasSpendableCodexCredits } from "../quota-types";
 import { mainCreditsHoldResetAt } from "../request-owned-main-pin";
@@ -327,6 +327,7 @@ async function readCallerMainUsage(
   try {
     if (!admission.response.ok) return false;
     const data = await admission.response.json() as WhamUsageResponse;
+    const observedAt = Date.now();
     if (data === null || typeof data !== "object" || Array.isArray(data)) return false;
     // The main login may have changed while the read was in flight; never publish across it.
     const stillCurrent = () => isMainQuotaDispatchLive(dispatch)
@@ -349,7 +350,7 @@ async function readCallerMainUsage(
       ? { ...data, credits: enriched.credits }
       : data;
     observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(usage), dispatch.writer, writerGeneration);
-    const quota = parseUsageQuota(usage);
+    const quota = parseObservedUsageQuota(usage, observedAt);
     if (!quota) return false;
     const policyQuota = parseMainPolicyUsageQuota(usage);
     setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, quota, writerGeneration, dispatch.writer, policyQuota,

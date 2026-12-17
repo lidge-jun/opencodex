@@ -227,6 +227,21 @@ describe("restart guard (A2, M8)", () => {
     expect(ssh.kinds()).toEqual(["sync"]);
   });
 
+  test("a Child whose SSH Codex app-server is not idle withholds the restart and the sync still succeeds", async () => {
+    // The Child's restarting pinned sync exits 0 and names the idle refusal with one exact line (no signal was sent).
+    const withheld: SshRunResult = { ...SYNCED, stderr: "ocx-fanout:selected:2.98.0\nThe SSH Codex app-server could not be confirmed idle. No stop was requested for it.\nocx-fanout:restart-withheld:codex-busy\n" };
+    const auto = fakeSsh({ sync: [SYNCED], restart: [withheld] });
+    expect(await run(runSyncItem, record(), job("sync", "app-server", "auto"), makeEnv(auto).env))
+      .toEqual({ state: "succeeded", reason: "restart-skipped:child-busy", sync: { state: "synced", reason: null }, restart: { requested: "app-server", outcome: "skipped" } });
+    expect(auto.kinds()).toEqual(["sync", "restart"]);
+    const manual = fakeSsh({ sync: [SYNCED], restart: [withheld] });
+    expect(await run(runRestartCodexItem, record(), job("restart-codex", "app-server"), makeEnv(manual).env))
+      .toMatchObject({ state: "busy", reason: "restart-skipped:child-busy", sync: { state: "synced" }, restart: { outcome: "skipped" } });
+    // Only a restarting sync may carry the line; on a plain sync it is noise and the restart still counts as requested.
+    const plainLine = fakeSsh({ sync: [withheld], restart: [SYNCED] });
+    expect(await run(runSyncItem, record(), job("sync", "app-server"), makeEnv(plainLine).env)).toMatchObject({ state: "succeeded", reason: null, restart: { outcome: "requested" } });
+  });
+
   test("restart-codex on a busy link sends nothing", async () => {
     const ssh = fakeSsh({ sync: [SYNCED], restart: [SYNCED] });
     expect(await run(runRestartCodexItem, record(), job("restart-codex", "app-server"), makeEnv(ssh, { activity: () => ({ idle: false, inFlight: 2 }) }).env))
