@@ -340,6 +340,13 @@
       "documents": ["src/server/"]
     },
     {
+      "path": "data-planes/embeddings.md",
+      "tier": 3,
+      "title": "Embeddings Data Plane",
+      "scope": "OpenAI-compatible POST /v1/embeddings, embeddingModels, and chat exclusion.",
+      "documents": ["src/server/", "src/adapters/registry.ts", "src/codex/catalog/provider-models.ts", "src/codex/catalog/model-visibility.ts", "src/config/schema/leaf-validators.ts", "src/lib/destination-policy.ts"]
+    },
+    {
       "path": "data-planes/search.md",
       "tier": 3,
       "title": "Search Data Plane",

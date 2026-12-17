@@ -67,6 +67,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   selectedModels: "list",
   initialModelSelection: "none",
   retainModels: "list",
+  embeddingModels: "list",
   newModelPolicy: "none",
   modelPreset: "none",
   contextWindow: "none",

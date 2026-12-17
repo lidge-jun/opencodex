@@ -207,6 +207,7 @@ Por separado, en cada cable de entrada, una llamada con espacio de nombres `defa
 | --- | --- | --- | --- |
 | OpenAI Responses | `POST /v1/responses` | Responses JSON | Responses SSE o Responses JSON marcos de texto sobre WebSocket |
 | OpenAI Chat Completions | `POST /v1/chat/completions` | `chat.completion` JSON | `chat.completion.chunk` SSE terminado en `[DONE]` |
+| OpenAI Embeddings | `POST /v1/embeddings` | Embeddings JSON | No se aplica |
 | Anthropic Messages | `POST /v1/messages` | Anthropic `message` JSON | Anthropic Messages SSE |
 | Anthropic recuento de tokens | `POST /v1/messages/count_tokens` | `{ "input_tokens": number }` | No se requiere |
 | Descubrimiento del modelo | `GET /v1/models` | Catálogo o instantánea de escritorio explícita | No se requiere |
@@ -479,6 +480,12 @@ El texto de rechazo permanece separado del texto de respuesta: las finalizacione
 Debido a que la ruta de ejecución interna está basada en Responses, un adaptador de proveedor puede imponer un conjunto de características más estrecho. Por ejemplo, una característica de solicitud que no puede ser representada por el adaptador seleccionado se devuelve como un error en lugar de cambiar silenciosamente su significado.
 
 <a id="post-v1messages-and-count_tokens"></a>
+
+## `POST /v1/embeddings`
+
+`POST /v1/embeddings` atiende una solicitud de embeddings compatible con OpenAI para un `provider/model` explícito. El adaptador del proveedor debe ser `openai-chat`, y el id nativo debe ser una entrada exacta de `embeddingModels`. Un id de modelo sin proveedor, un id de combo, un proveedor desconocido o un modelo que no está en la lista responden `404` con `model_not_found` y no se envían aguas arriba. Un proveedor cuyo `authMode` es `oauth` o `forward` es rechazado. Los combos de embeddings quedan fuera de alcance, y la entrada de Link no expone esta ruta. El socket de loopback sin autenticación la sirve igual que `POST /v1/chat/completions`.
+
+La admisión coincide con Chat Completions: se aceptan el bearer de `Authorization` y `x-opencodex-api-key`, y se rechaza `x-api-key`. El alcance de modelos de una clave configurada se aplica al proveedor y al id nativo resueltos. El cuerpo JSON puede incluir `model`, `input`, `dimensions`, `encoding_format` (`float` o `base64`) y `user`. Cualquier otro campo se rechaza. `model` se sustituye por el id nativo antes del envío, y los valores de `Authorization`, `x-api-key` y `x-opencodex-api-key` del cliente no se reenvían. La credencial del proveedor se envía como `Authorization`. Un destino privado o de metadatos se rechaza salvo que `allowPrivateNetwork` esté activo, y no se envía nada. Un cuerpo JSON de éxito del proveedor se devuelve sin cambios. Cualquier otro estado aguas arriba, incluido un redirect, se convierte en un error fijo. No se hace eco del cuerpo, del texto de estado ni de `Location`. `prompt_tokens` y `total_tokens` del objeto `usage` aguas arriba se guardan en el registro de la solicitud como tokens de entrada y totales, con cero tokens de salida. El uso ausente no se estima y la solicitud no se reintenta.
 
 ## `POST /v1/messages` y `count_tokens`
 
