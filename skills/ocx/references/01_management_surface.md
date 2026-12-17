@@ -26,7 +26,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | Chapter | Declared capabilities |
 |---|---|
 | [lifecycle](01_surface_lifecycle.md) | 14 |
-| [providers-models](01_surface_providers-models.md) | 59 |
+| [providers-models](01_surface_providers-models.md) | 61 |
 | [accounts](01_surface_accounts.md) | 45 |
 | [agents-routing](01_surface_agents-routing.md) | 79 |
 | [integrations](01_surface_integrations.md) | 45 |
@@ -398,6 +398,14 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx batch submit`
 
 [State-changing task](01_surface_providers-models.md#ocx-batch-submit)
+
+### `ocx batch review`
+
+[Read-oriented task](01_surface_providers-models.md#ocx-batch-review)
+
+### `ocx batch approve`
+
+[State-changing task](01_surface_providers-models.md#ocx-batch-approve)
 
 ### `ocx batch list`
 
@@ -1745,6 +1753,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 424
-- of those, state-changing: 265
+- declared capabilities: 426
+- of those, state-changing: 266
 - head-resolved invocations: 2
