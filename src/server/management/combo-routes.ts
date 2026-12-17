@@ -79,6 +79,7 @@ import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import { shadowCallTargetError } from "./shadow-call-validation";
 import { decisionModelRouteError, normalizeDecisionModelSelector } from "./decision-model-validation";
 import { comboConfigIssues, resolveComboId } from "../../combos/types";
+import { agyAcpConfigIssues } from "../../config/schema/agy-acp-references";
 import { COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS } from "../../combos";
 
 
@@ -492,6 +493,12 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
     if (invalid) {
       const field = invalid.path[0];
       return jsonResponse({ error: invalid.message, ...(typeof field === "string" ? { field } : {}) }, 400);
+    }
+    // A config load drops a combo whose target or decisionModel selects Antigravity ACP, so refuse it here too.
+    const acpIssue = agyAcpConfigIssues(prospectiveConfig).find(issue => issue.path[0] === "combos" && issue.path[1] === id);
+    if (acpIssue) {
+      const field = acpIssue.path[2];
+      return jsonResponse({ error: acpIssue.message, ...(typeof field === "string" ? { field } : {}) }, 400);
     }
     for (const [otherId, combo] of Object.entries(nextCombos)) {
       if (typeof combo.decisionModel !== "string") continue;
