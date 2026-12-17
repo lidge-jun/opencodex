@@ -176,35 +176,45 @@ export const ZAI_GLM_5X_REASONING_EFFORTS: Record<string, string[]> = {
 // 261021 MiniMax-M3.1-Flash: current global/CN text route, 1M context, thinking always on
 // (effort none or thinking disabled answers 400), omitted effort = max. It returns thinking as
 // reasoning_content and ignores reasoning_split. The live /v1/models roster may omit it.
+export const MINIMAX_M4 = "MiniMax-M4";
 export const MINIMAX_M31_FLASH = "MiniMax-M3.1-Flash";
 /** The preview id MiniMax retired when M3.1-Flash went GA (2026-10-19); see MODEL_RENAMES. */
 export const MINIMAX_M31_FLASH_PREVIEW_RETIRED = "MiniMax-M3.1-Flash-Preview";
 /** MiniMax's published M3.1-Flash output ceiling (512K). */
 export const MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS = 524_288;
-export const MINIMAX_MODELS = [
-  MINIMAX_M31_FLASH,
+export const MINIMAX_MODELS_BEFORE_M31 = [
   "MiniMax-M3",
   "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
   "MiniMax-M2.5", "MiniMax-M2.5-highspeed",
   "MiniMax-M2.1", "MiniMax-M2.1-highspeed",
   "MiniMax-M2",
 ];
-/** The eight-id roster every MiniMax preset seeded before Flash landed. */
-export const MINIMAX_MODELS_BEFORE_M31 = MINIMAX_MODELS.filter(id => id !== MINIMAX_M31_FLASH);
+export const MINIMAX_MODELS_BEFORE_M4 = [MINIMAX_M31_FLASH, ...MINIMAX_MODELS_BEFORE_M31];
+export const MINIMAX_MODELS = [MINIMAX_M31_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
 /** Models that honour reasoning_split and answer with structured reasoning_details. */
 export const MINIMAX_REASONING_SPLIT_MODELS = MINIMAX_MODELS_BEFORE_M31;
 export const MINIMAX_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
-  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH ? 1_000_000 : 204_800]),
+  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH || id === MINIMAX_M4 ? 1_000_000 : 204_800]),
 );
 /** MiniMax's OpenAI-compatible M3 endpoints accept image_url; keep video off Codex's input enum. */
 export const MINIMAX_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
   "MiniMax-M3": ["text", "image"],
   [MINIMAX_M31_FLASH]: ["text", "image"],
+  [MINIMAX_M4]: ["text", "image"],
 };
 export const MINIMAX_M3_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** Identity efforts on the wire; no map, so none omits the field instead of disabling thinking. */
 export const MINIMAX_M31_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const MINIMAX_M31_DEFAULT_REASONING_EFFORT = "max";
+export const MINIMAX_MODEL_MAX_OUTPUT_TOKENS = { [MINIMAX_M31_FLASH]: MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS, [MINIMAX_M4]: 262_144 };
+export const MINIMAX_MODEL_REASONING_EFFORTS = {
+  "MiniMax-M3": MINIMAX_M3_REASONING_EFFORTS,
+  [MINIMAX_M31_FLASH]: MINIMAX_M31_REASONING_EFFORTS,
+  [MINIMAX_M4]: MINIMAX_M31_REASONING_EFFORTS,
+};
+export const MINIMAX_MODEL_DEFAULT_REASONING_EFFORTS = {
+  "MiniMax-M3": "medium", [MINIMAX_M31_FLASH]: MINIMAX_M31_DEFAULT_REASONING_EFFORT, [MINIMAX_M4]: "max",
+};
 export const MINIMAX_M3_REASONING_EFFORT_MAP: Record<string, string> = {
   none: "disabled",
   minimal: "disabled",
