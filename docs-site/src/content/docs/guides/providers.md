@@ -868,6 +868,7 @@ Point opencodex at a local OpenAI-compatible server — usually with a blank key
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (Responses API, the preset turns on message phase inference) |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## Any OpenAI-compatible endpoint
 

@@ -342,8 +342,8 @@ olmayan bir makineden oturum açmak bundan etkilenmez.
 
 ## 3. API anahtarı kataloğu
 
-opencodex 118 yerleşik önayar ile birlikte gelir: 95 anahtar tabanlı, 18
-OAuth, dört yerel ve bir varsayılan ChatGPT iletme önayarı. Kontrol panelinin
+opencodex 119 yerleşik önayar ile birlikte gelir: 95 anahtar tabanlı, 18
+OAuth, beş yerel ve bir varsayılan ChatGPT iletme önayarı. Kontrol panelinin
 **Sağlayıcı ekle** seçicisi bir anahtar sağlayıcısının kontrol panelini açar,
 anahtarı doğrular ve saklar; doğrulama sağlayıcıya özgüdür. Dikkate değer
 girdiler:
@@ -766,6 +766,7 @@ anahtarla:
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (Responses API, önayar mesaj fazı çıkarımını açar) |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## Herhangi bir OpenAI uyumlu uç nokta
 
