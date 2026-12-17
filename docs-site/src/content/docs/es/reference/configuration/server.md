@@ -280,8 +280,11 @@ x-opencodex-api-key: your-secret-token
 | `/v1/messages/count_tokens` | aceptado | aceptado | aceptado |
 | `/v1/models` | aceptado | aceptado | aceptado |
 | `/v1/usage/windows` | aceptado | aceptado | no aceptado |
+| `/v1/upstream-account` | no aceptado | aceptado | no aceptado |
 
 Las ventanas de cuota requieren una clave configurada para un solo proveedor y todos sus modelos. Consulta [Uso desde un cliente conectado](/es/guides/remote-hub/#usage-from-a-connected-client).
+
+En un hub, `GET /v1/upstream-account` devuelve `upstreamAccountKey`, `observedAt` y `resetAt` de la cuenta del pool de Codex detrás de los encabezados de cuota que se reenviaron por última vez a la clave configurada que llama, mientras esos tiempos de reinicio sigan en el futuro; si no, responde 404. No admite parámetros, y un hijo enlazado la reenvía con su clave de enlace.
 
 Responses y Chat Completions aceptan una credencial reconocida del plano de datos en `x-opencodex-api-key` o, si ese encabezado dedicado falta o queda vacío tras quitar los espacios, en `Authorization: Bearer`. Un encabezado dedicado no vacío tras quitar los espacios tiene prioridad aunque sea inválido: un bearer válido no corrige ese rechazo. Un bearer ajeno no concede admisión al proxy, y estas rutas no aceptan `x-api-key`. Las `apiKeys` generadas por el dashboard y el token compartido de datos se comparan en tiempo constante; las credenciales administrativas no conceden admisión a modelos.
 

@@ -40,6 +40,8 @@ type ResponsesTerminalReporter = (status: ResponsesTerminalStatus) => void;
 type ResponsesPayloadObserver = (payload: string) => void;
 
 export interface WsData {
+  /** One-shot, called synchronously right before the next frame is written (#9414 upstream-account commit). */
+  beforeFirstSend?: () => void;
   client?: UsageClient;
   responsesActivity?: CodexWebSocketActivity;
   nativeControl?: NativeResponseControl;
@@ -355,6 +357,8 @@ export function buildWarmupCompletionFrames(frame: Record<string, unknown>): str
 
 export function sendTextFrame(ws: ServerWebSocket<WsData>, payload: string): void {
   if (ws.readyState !== OPEN) throw new WsSendDroppedError();
+  const beforeSend = ws.data.beforeFirstSend;
+  if (beforeSend) { ws.data.beforeFirstSend = undefined; beforeSend(); }
   const result = ws.send(payload);
   if (result === 0) throw new WsSendDroppedError();
   // Bun returns -1 when queued with backpressure. That is accepted; a later 0 is the hard failure.

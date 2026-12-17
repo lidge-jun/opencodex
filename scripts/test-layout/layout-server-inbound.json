@@ -63,5 +63,6 @@
   "messages-sse-continuation.test.ts": "claude-integration",
   "claude-native-passthrough-parity.test.ts": "claude-integration",
   "sse-payload-rewrite-continuation.test.ts": "responses",
-  "concurrent-limit-dispatch.test.ts": "server"
+  "concurrent-limit-dispatch.test.ts": "server",
+  "hub-upstream-account.test.ts": "server"
 }
