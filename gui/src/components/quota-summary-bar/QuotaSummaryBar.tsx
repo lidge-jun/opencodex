@@ -146,11 +146,17 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
   const [clock, setClock] = useState(Date.now);
   const effectiveNow = now ?? Math.max(clock, parentClock ?? 0);
   const currentTime = Math.max(effectiveNow, row.passive ? row.updatedAt ?? 0 : 0);
+  // The bar rebuilds row objects on every render (each poll included), so the effect keys on
+  // this number rather than `row.windows`; keying on the array restarted the passive
+  // 60-second interval on every parent render and froze its "Observed Xm ago" age.
+  const fullWindowResets = row.windows.flatMap(window =>
+    isActiveFullStandardWindow(window, currentTime) && window.resetAt !== undefined && window.resetAt > currentTime ? [window.resetAt] : []);
+  const nextFullWindowResetAt = fullWindowResets.length > 0 ? Math.min(...fullWindowResets) : undefined;
   useEffect(() => {
     if (now !== undefined) return;
     const resets = [
       ...(row.passive?.windows.flatMap(item => item.resetAt !== undefined && item.resetAt > Date.now() ? [item.resetAt] : []) ?? []),
-      ...row.windows.flatMap(window => isActiveFullStandardWindow(window, Date.now()) && window.resetAt !== undefined && window.resetAt > Date.now() ? [window.resetAt] : []),
+      ...(nextFullWindowResetAt !== undefined && nextFullWindowResetAt > Date.now() ? [nextFullWindowResetAt] : []),
     ];
     const hasMuseCountdown = !row.passive && row.provider === "meta-muse" && row.headline.resetAt !== undefined;
     if (!row.passive && !hasMuseCountdown && resets.length === 0) return;
@@ -173,7 +179,7 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
       if (interval !== undefined) window.clearInterval(interval);
       if (timeout !== undefined) window.clearTimeout(timeout);
     };
-  }, [row.provider, row.headline.resetAt, row.passive, row.windows, clock, now]);
+  }, [row.provider, row.headline.resetAt, row.passive, nextFullWindowResetAt, clock, now]);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   /** Touch has no hover: the first tap opens the detail here, the second one navigates. */
