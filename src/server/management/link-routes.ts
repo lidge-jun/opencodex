@@ -408,8 +408,12 @@ async function resumeRetirementBeforeReplay(
   // A plain --force took this operation's receipt over and stopped (or died) before committing anything: the record is still
   // listed and its key still present, so the force removed nothing and this operation takes its receipt back and finishes
   // from its own evidence. Once the force has revoked the key or removed the record, the receipt stays the force's.
+  // A lease's key is its record (link.ephemeral/1): it is intact while that exact record is still listed.
+  const keyIntact = (held: LinkRetirement): boolean => held.link.lease
+    ? readStoreFor(ctx).links.some(link => JSON.stringify(link) === JSON.stringify(held.link))
+    : (ctx.config.apiKeys ?? []).some(key => key.id === held.link.apiKeyId);
   if (receipt && receipt.operationId === undefined && receipt.formerOwner === operation.id && receipt.mode === removalMode(force, purge)
-    && recordListed && (ctx.config.apiKeys ?? []).some(key => key.id === receipt!.link.apiKeyId)) {
+    && recordListed && keyIntact(receipt)) {
     try {
       if (reownLinkRetirement(receipt, operation.id)) receipt = readLinkRetirement(id);
     } catch { return fail("link_remove_failed", "The link retirement could not be updated.", 503); }
@@ -674,9 +678,12 @@ async function removeReserved(
           }
         }
         if (active && (ctx.config.apiKeys ?? []).some(key => key.id === record.apiKeyId) && !revokeKeyIdempotent(ctx, record.apiKeyId)) return "revoke_failed" as const;
-        journal.done("key_revoked");
+        // An ephemeral lease's key is its record (link.ephemeral/1): it is revoked only once the record is gone.
+        const keyGoesWithRecord = Boolean(active && record.lease);
+        if (!keyGoesWithRecord) journal.done("key_revoked");
         if (!intend("record_removed")) return "journal_failed" as const;
         if (active) writeStoreFor(ctx, { ...latest, links: latest.links.filter(link => link.id !== id) });
+        if (keyGoesWithRecord) journal.done("key_revoked");
         journal.done("record_removed");
         reconcileHomeRouteDevices(readStoreFor(ctx).links.map(link => link.id));
         return "ok" as const;

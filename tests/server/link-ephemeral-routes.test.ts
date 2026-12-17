@@ -13,6 +13,10 @@ import type { SshRunner } from "../../src/link/ssh-runner";
 import { claimLinkRetirement, clearLinkRetirement } from "../../src/link/retirement";
 import { tombstonesPath } from "../../src/link/tombstones";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
+import { findOperation, readOperationsJournal } from "../../src/link/operations-journal";
+import { homeHasLinks } from "../../src/routing/home-route-capture";
+import { linkStorePath } from "../../src/link/paths";
+import { writeLinkStore } from "../../src/link/store";
 import { admissibleLinkStore, leaseAdmissionKeys, leaseKeyFingerprint } from "../../src/link/ephemeral-lease";
 import { requestPolicyView, resolveApiAuth } from "../../src/server/auth-cors";
 
@@ -36,8 +40,9 @@ function harness(initial: LinkStore = { version: 1, listenerPort: 18181, links: 
     start() {}, ensureStarted: async () => { events.push("supervisor"); }, reload: async () => { events.push("reload"); },
     stopLink: async id => { events.push("stop:" + id); }, status: () => [], stop: async () => {},
   };
+  const hooks: { onEnsureStarted?: () => Promise<void> } = {};
   const listener = {
-    ensureStarted: async () => { events.push("listener"); },
+    ensureStarted: async () => { events.push("listener"); const hook = hooks.onEnsureStarted; hooks.onEnsureStarted = undefined; await hook?.(); },
     status: () => ({ state: "listening" as const, port: current.listenerPort, reason: null }),
     close: async () => { events.push("close"); },
     onAuthenticatedCatalog: () => () => {},
@@ -73,7 +78,7 @@ function harness(initial: LinkStore = { version: 1, listenerPort: 18181, links: 
   };
   const issue = (instanceId: string, generation: number, leaseTtlSeconds = 600, tunnelPort = 19200) =>
     call("/api/link/ephemeral", { instanceId, generation, leaseTtlSeconds, tunnelPort });
-  return { cfg, deps, events, ssh, clock, call, issue, get store() { return current; } };
+  return { cfg, deps, events, ssh, clock, call, issue, hooks, get store() { return current; } };
 }
 
 const keyIds = (cfg: OcxConfig) => (cfg.apiKeys ?? []).map(key => key.id);
@@ -90,7 +95,7 @@ describe("POST /api/link/ephemeral", () => {
     });
     expect(record).toEqual({
       id: record.id, alias: "vm-a", direction: "client-initiated", hostKeyFingerprint: null, tunnelPort: 19200,
-      apiKeyId: answer.body!.apiKeyId, createdAt: new Date(NOW).toISOString(),
+      apiKeyId: answer.body!.apiKeyId, createdAt: new Date(NOW).toISOString(), childKind: "ephemeral",
       lease: { instanceId: "vm-a", generation: 1, expiresAt: new Date(NOW + 600_000).toISOString(), keyFingerprint: leaseKeyFingerprint(answer.body!.key) },
     });
     // The key is stored nowhere on the Home: not a config key, not in links.json.
@@ -173,6 +178,59 @@ describe("POST /api/link/ephemeral", () => {
     const answer = await h.call("/api/link/ephemeral", { instanceId: "vm-a", generation: 1, leaseTtlSeconds: 600, tunnelPort: 19200 }, "gui-session");
     expect(answer.status).toBe(403);
     expect(h.store.links).toEqual([]);
+  });
+
+  test("a key is never handed out once a newer generation replaced it or its lease ran out during the wait", async () => {
+    const h = harness();
+    let second: Awaited<ReturnType<typeof h.issue>> | undefined;
+    h.hooks.onEnsureStarted = async () => { second = await h.issue("vm-a", 2); };
+    const first = await h.issue("vm-a", 1);
+    expect(first.status).toBe(409);
+    expect(first.body).toEqual({ error: { code: "link_superseded", message: expect.any(String) } });
+    expect(second!.status).toBe(200);
+    expect(h.store.links.map(link => link.lease!.generation)).toEqual([2]);
+    h.hooks.onEnsureStarted = async () => { h.clock.now = NOW + 30_000; };
+    const late = await h.issue("vm-b", 1, 30);
+    expect(late.status).toBe(409);
+    expect(late.body!.error.code).toBe("lease_expired");
+    expect(JSON.stringify(late.body)).not.toContain("ocx_data_");
+  });
+
+  test("a bodyless revoke removes an ephemeral link without SSH or a tombstone", async () => {
+    const h = harness();
+    const first = await h.issue("vm-a", 1);
+    const answer = await h.call("/api/link/" + first.body!.linkId, undefined, "admin-token", "DELETE");
+    expect(answer.status).toBe(200);
+    expect(h.store.links).toEqual([]);
+    expect(existsSync(tombstonesPath()) ? JSON.parse(readFileSync(tombstonesPath(), "utf8")).tombstones : []).toEqual([]);
+    expect(h.ssh).toEqual([]);
+  });
+
+  test("a journalled revoke records the lease key revoked only once its record is gone", async () => {
+    const h = harness();
+    const first = await h.issue("vm-a", 1);
+    h.deps.linkOperationMarkHook = (effect, phase) => { if (effect === "record_removed" && phase === "intent") throw new Error("journal write failed"); };
+    const failed = await h.call("/api/link/" + first.body!.linkId, { operationId: "op-lease-1" }, "admin-token", "DELETE");
+    expect(failed.status).not.toBe(200);
+    // The lease (and so its key) is still listed: the journal must not claim the key was revoked.
+    expect(h.store.links.map(link => link.id)).toEqual([first.body!.linkId]);
+    const op = findOperation(readOperationsJournal(), "op-lease-1");
+    expect(op?.effects.some(effect => effect.effect === "key_revoked" && effect.phase === "done")).toBe(false);
+    h.deps.linkOperationMarkHook = undefined;
+    const second = await h.issue("vm-b", 1);
+    const ok = await h.call("/api/link/" + second.body!.linkId, { operationId: "op-lease-2" }, "admin-token", "DELETE");
+    expect(ok.status).toBe(200);
+    const effects = findOperation(readOperationsJournal(), "op-lease-2")!.effects.map(effect => effect.effect + ":" + effect.phase);
+    expect(effects.indexOf("key_revoked:done")).toBeGreaterThan(effects.indexOf("record_removed:intent"));
+  });
+
+  test("a Home whose only links are leases protects no route defaults (the ocx-child reads no route intent)", () => {
+    writeLinkStore(linkStorePath(), { version: 1, listenerPort: null, links: [{
+      id: "lnk_00000000000000bb", alias: "vm-a", direction: "client-initiated", hostKeyFingerprint: null, tunnelPort: 19200,
+      apiKeyId: "lease-key", createdAt: "2026-12-16T00:00:00.000Z", childKind: "ephemeral",
+      lease: { instanceId: "vm-a", generation: 1, expiresAt: new Date(NOW + 60_000).toISOString(), keyFingerprint: "a".repeat(64) },
+    }] });
+    expect(homeHasLinks()).toBe(false);
   });
 
   test("the plain revoke removes an ephemeral link without SSH or a tombstone", async () => {

@@ -61,7 +61,7 @@ export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRout
     const issuedAt = now();
     const record: LinkRecord = {
       id: newLinkId(), alias: instanceId, direction: "client-initiated", hostKeyFingerprint: null, tunnelPort,
-      apiKeyId: key.id, createdAt: new Date(issuedAt).toISOString(),
+      apiKeyId: key.id, createdAt: new Date(issuedAt).toISOString(), childKind: "ephemeral",
       lease: { instanceId, generation, expiresAt: leaseExpiresAt(issuedAt, ttl), keyFingerprint: key.fingerprint },
     };
     // One locked write replaces the previous generation: from its rename on, the old record, and with it the old key,
@@ -101,11 +101,16 @@ export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRout
       await state.supervisor.reload();
       const bound = readStoreFor(ctx);
       if (!port(bound.listenerPort)) throw new Error("link listener did not bind");
-      // A newer generation (or a revoke) that landed meanwhile already shut this key out: do not hand out a dead key.
-      if (!bound.links.some(link => link.id === record.id)) return fail("link_superseded", "A newer generation or a revoke replaced this link before it was ready; its key was never valid for use.", 409);
+      // The waits above can be long (a listener close drains its streams). Hand out the key only while this exact link
+      // still holds it and its lease has not run out, and report the lease as it stands now (a renewal may have moved it).
+      const live = bound.links.find(link => link.id === record.id);
+      if (!live?.lease || live.apiKeyId !== record.apiKeyId || live.lease.keyFingerprint !== key.fingerprint) {
+        return fail("link_superseded", "A newer generation or a revoke replaced this link before it was ready; its key was never valid for use.", 409);
+      }
+      if (leaseExpired(live, now())) return fail("lease_expired", "The lease ran out before the link was ready; issue a newer generation.", 409);
       return Response.json({
         linkId: record.id, apiKeyId: record.apiKeyId, key: key.key, listenerPort: bound.listenerPort,
-        lease: leaseStatus(record.lease!), replacedLinkId: prior?.id ?? null,
+        lease: leaseStatus(live.lease), replacedLinkId: prior?.id ?? null,
       }, { headers: { "cache-control": "no-store" } });
     } catch {
       const compensation = await compensateNewLink(ctx, state, record);
@@ -133,7 +138,8 @@ export async function renewEphemeralLease(ctx: ManagementContext, state: LinkRou
       outcome = withConfigMutationLockSync(() => {
         const current = readStoreFor(ctx);
         const record = findLeaseRecord(current, instanceId);
-        if (!record) return "not_found";
+        // Bound to the link reserved above: a replacement since then is another link, whatever its generation.
+        if (!record || record.id !== existing!.id) return "not_found";
         if (record.lease!.generation !== generation) return "mismatch";
         // An expired lease is final: it was refused from its expiry on, and the sweep removes it.
         if (leaseExpired(record, now())) return "expired";
@@ -149,6 +155,12 @@ export async function renewEphemeralLease(ctx: ManagementContext, state: LinkRou
     if (outcome === "removal") return removalInProgress();
     // The supervisor re-reads the store so its lease timer sees the new expiry.
     try { await state.supervisor.reload(); } catch { /* the next sweep tick re-reads the store itself */ }
-    return Response.json({ linkId: outcome.id, lease: leaseStatus(outcome.lease!) }, { headers: { "cache-control": "no-store" } });
+    // Answer the lease as it stands after that wait, never one a revoke, a replacement or the sweep has ended.
+    let live: LinkRecord | undefined;
+    try { live = readStoreFor(ctx).links.find(link => link.id === outcome.id); } catch { live = undefined; }
+    if (!live?.lease || live.lease.generation !== generation || leaseExpired(live, now())) {
+      return fail("link_superseded", "The link was replaced, revoked or expired while the renewal finished.", 409);
+    }
+    return Response.json({ linkId: live.id, lease: leaseStatus(live.lease) }, { headers: { "cache-control": "no-store" } });
   } finally { release(); }
 }

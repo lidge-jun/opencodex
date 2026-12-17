@@ -142,12 +142,13 @@ function parseRecord(value: unknown, index: number): LinkRecord {
   const explicitRoute = raw.explicitRoute === undefined ? undefined : parseExplicitRoute(raw.explicitRoute);
   if (explicitRoute === null) fail("explicitRoute");
   if (explicitRoute && raw.exclusive !== true) fail("exclusive");
-  // A lease belongs to a link the Home never reaches over SSH and is named by its instance: no host key, no route, no
-  // platform or Child kind an SSH operation could act on.
+  // A lease belongs to a link the Home never reaches over SSH and is named by its instance: no host key, no route and no
+  // platform an SSH operation could act on. Its Child is an ocx-child, so it is recorded as one (childKind "ephemeral"):
+  // every route-intent path then leaves it alone, and every SSH path stops first at its client-initiated direction.
   const lease = raw.lease === undefined ? undefined : parseLinkLease(raw.lease);
   if (lease === null) fail("lease");
   if (lease && (raw.direction !== "client-initiated" || fingerprint !== null || raw.alias !== lease.instanceId
-    || raw.remotePlatform !== undefined || raw.childKind !== undefined)) fail("lease");
+    || raw.remotePlatform !== undefined || raw.childKind !== "ephemeral")) fail("lease");
   return {
     id: raw.id as string,
     alias: raw.alias as string,

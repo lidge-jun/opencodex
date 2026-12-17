@@ -18,7 +18,7 @@ const NOW = Date.parse("2026-12-17T00:00:00.000Z");
 function leased(id: string, instanceId: string, generation: number, expiresAt = new Date(NOW + 60_000).toISOString()): LinkRecord {
   return {
     id, alias: instanceId, direction: "client-initiated", hostKeyFingerprint: null, tunnelPort: 19002,
-    apiKeyId: id + "-key", createdAt: "2026-12-16T00:00:00.000Z", lease: { instanceId, generation, expiresAt, keyFingerprint: leaseKeyFingerprint(id + "-secret") },
+    apiKeyId: id + "-key", createdAt: "2026-12-16T00:00:00.000Z", childKind: "ephemeral", lease: { instanceId, generation, expiresAt, keyFingerprint: leaseKeyFingerprint(id + "-secret") },
   };
 }
 
@@ -53,7 +53,9 @@ describe("links.json lease records", () => {
       { ...base, lease: { ...base.lease, keyFingerprint: "ABC" } },
       { ...base, lease: { instanceId: "vm-a", generation: 1, expiresAt: base.lease!.expiresAt } },
       { ...base, lease: null },
-      { ...base, childKind: "ephemeral" },
+      { ...base, childKind: "full" },
+      { ...base, childKind: undefined },
+      { ...base, remotePlatform: "posix" },
     ];
     for (const record of refused) expect(() => parse([record])).toThrow();
   });

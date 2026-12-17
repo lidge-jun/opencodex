@@ -53,6 +53,8 @@ export interface LinkSupervisor {
   start(): void;
   ensureStarted(): Promise<void>;
   reload(): Promise<void>;
+  /** True once started and until stopped; a caller that must not start tunnels (the lease fallback sweep) checks it. */
+  running?(): boolean;
   stopLink(linkId: string): Promise<void>;
   /** Reserve a link against reconnects and automatic spawns for a removal transaction. */
   holdLink?(linkId: string): () => void;
@@ -972,6 +974,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     connectionGeneration(linkId) {
       return children.has(linkId) ? connectionNames.get(linkId) : undefined;
     },
+    running: () => started && !stopping,
     ensureStarted() {
       return runLifecycle(begin);
     },

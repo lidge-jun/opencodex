@@ -90,7 +90,7 @@ async function issue(instanceId: string, generation: number, leaseTtlSeconds = 6
  * Relay Auth v2 as the Child performs it: the challenge and the data request on one TCP connection, because a proof
  * never authorizes another socket. Returns the two status codes and whether the Home's proof verified.
  */
-async function relayAuth(port: number, link: Issued, key = link.key): Promise<{ challenge: number; proofVerified: boolean; data: number | null }> {
+async function relayAuth(port: number, link: Issued, key = link.key, between?: () => Promise<void>): Promise<{ challenge: number; proofVerified: boolean; data: number | null }> {
   const fingerprint = serviceApiTokenFingerprint(key);
   const nonce = randomBytes(32).toString("hex");
   const query = new URLSearchParams({ version: LINK_RELAY_AUTH_VERSION, key: link.apiKeyId, link: link.linkId, nonce,
@@ -122,6 +122,7 @@ async function relayAuth(port: number, link: Issued, key = link.key): Promise<{ 
     if (!challenge) return { challenge: 0, proofVerified: false, data: null };
     const proofVerified = challenge.status === 204 && challenge.headers.get("x-opencodex-link-proof") === expected;
     if (challenge.status !== 204) return { challenge: challenge.status, proofVerified, data: null };
+    await between?.();
     socket.write("GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " + key + "\r\n" + LINK_RELAY_SESSION_HEADER + ": " + nonce + "\r\n\r\n");
     const data = await nextResponse();
     return { challenge: challenge.status, proofVerified, data: data?.status ?? null };
@@ -142,7 +143,10 @@ test("an ephemeral link authenticates with Relay Auth v2, a new generation shuts
   expect(configuredKeyIds()).toEqual([]);
   expect(readFileSync(linkStorePath(), "utf8")).not.toContain(g1.key);
 
-  const g2 = await issue("microvm-7", 2);
+  // A session g1 proved before the replacement is refused when its data request arrives after it.
+  let g2!: Issued;
+  expect(await relayAuth(g1.listenerPort, g1, g1.key, async () => { g2 = await issue("microvm-7", 2); }))
+    .toEqual({ challenge: 204, proofVerified: true, data: 404 });
   expect(g2.replacedLinkId).toBe(g1.linkId);
   expect(g2.listenerPort).toBe(g1.listenerPort);
   // The previous generation is refused on every path the moment the new one is issued.

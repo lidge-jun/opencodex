@@ -36,7 +36,7 @@ import type { LinkActivitySnapshot } from "../../link/child-activity";
 import type { CatalogRevisionMonitor } from "../../link/child-catalog-freshness";
 import type { ChildOpsHostBinding } from "../../link/child-ops-host";
 import { createRouteProofRegistry } from "../../link/route-proof";
-import { sweepExpiredEphemeralLinks, type LeaseAdmissionKey } from "../../link/ephemeral-lease";
+import { hasExpiredLease, hasLeaseRecords, LEASE_SWEEP_INTERVAL_MS, sweepExpiredEphemeralLinks, type LeaseAdmissionKey } from "../../link/ephemeral-lease";
 import { readLinkStore, writeLinkStore } from "../../link/store";
 import { linkStorePath } from "../../link/paths";
 import { readLinkRetirement } from "../../link/retirement";
@@ -128,7 +128,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
    * sockets, let the supervisor re-read the store, and close the listener when no link is left. A record an unfinished
    * removal holds (or whose receipt cannot be read) is left to that removal. Nothing here opens SSH.
    */
-  const sweepExpiredLeases = async (): Promise<void> => {
+  const sweepLeases = (): string[] => {
     const removed = withConfigMutationLockSync(() => sweepExpiredEphemeralLinks({
       readStore: readLeaseStore,
       writeStore: next => (linkDeps.writeStore ?? writeLinkStore)(leaseStorePath, next),
@@ -136,9 +136,13 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
       now: Date.now(),
     }));
     for (const id of removed) linkListener.closeLinkSockets(id);
+    if (removed.length > 0) console.warn(`[link] lease expired; removed ${removed.length} ephemeral link(s)`);
+    return removed;
+  };
+  const sweepExpiredLeases = async (): Promise<void> => {
+    const removed = sweepLeases();
     await supervisor.reload();
     if (removed.length > 0) {
-      console.warn(`[link] lease expired; removed ${removed.length} ephemeral link(s)`);
       if (readLeaseStore().links.length === 0) {
         await linkListener.close();
         // An issue that wrote its link while this closed restarts the listener rather than finding it gone.
@@ -146,6 +150,26 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
         syncChildOpsHost();
       }
     }
+  };
+  /**
+   * Lease cleanup while the supervisor is not running (the link listener could not bind its saved port at start): a
+   * destroyed instance's link still leaves links.json. It runs only while a lease exists, yields to the supervisor's own
+   * timer once that runs, and never reloads the supervisor, which would start Home-initiated tunnels.
+   */
+  let leaseFallback: ReturnType<typeof setInterval> | undefined;
+  const stopLeaseFallback = (): void => { if (leaseFallback !== undefined) { clearInterval(leaseFallback); leaseFallback = undefined; } };
+  const leaseFallbackTick = (): void => {
+    let current: ReturnType<typeof readLeaseStore>;
+    try { current = readLeaseStore(); } catch { return; }
+    if (!hasLeaseRecords(current)) { stopLeaseFallback(); return; }
+    if (supervisor.running?.() || !hasExpiredLease(current, Date.now())) return;
+    try { sweepLeases(); } catch (error) { console.warn(`[link] lease sweep failed: ${error instanceof Error ? error.name : "unknown"}`); }
+  };
+  const startLeaseFallback = (): void => {
+    if (leaseFallback !== undefined) return;
+    try { if (!hasLeaseRecords(readLeaseStore())) return; } catch { return; }
+    leaseFallback = setInterval(leaseFallbackTick, LEASE_SWEEP_INTERVAL_MS);
+    leaseFallback.unref?.();
   };
   const supervisor = createLinkSupervisor({
     // Tunnel state changes and their causes reach <configDir>/link/diagnostics.jsonl (bounded).
@@ -268,7 +292,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
       if (linkListenerOwnsTarget(linkListener.status())) {
         supervisor.start();
         syncChildOpsHost();
-      }
+      } else startLeaseFallback();
       supervisorStop = () => supervisor.stop();
       claudeIntercept.start({
         startProxy: ctx.startProxy,
@@ -311,6 +335,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
     },
     async stop() {
       let failure: unknown;
+      stopLeaseFallback();
       // First, before any other await. The local control socket's ownership record is released
       // synchronously inside this call, and the shutdown that follows can take a long time: a
       // supervisor stop over SSH, a link drain, the intercept pair. The public listener is already
