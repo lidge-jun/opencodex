@@ -200,8 +200,10 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     // Whether each session frame, without and with a staged client tool catalog, disables agy's local built-ins.
     const mcp = [{ name: "opencodex", command: "bun", args: [], env: [] }];
     const blocksBuiltins = (frame) => frame.params._meta.antigravity.disabledTools.includes("run_command");
+    // The last frame is the explicit agy task runner's own session/new, which keeps agy's native tools.
     const frames = [sessionNewFrame(1, "/tmp/w", "", [], "session", "1.5.30"), sessionNewFrame(1, "/tmp/w", "", mcp, "session", "1.5.30"),
-      sessionResumeFrame(2, "s", "/tmp/w", [], "1.5.30"), sessionResumeFrame(2, "s", "/tmp/w", mcp, "1.5.30")].map(blocksBuiltins);
+      sessionResumeFrame(2, "s", "/tmp/w", [], "1.5.30"), sessionResumeFrame(2, "s", "/tmp/w", mcp, "1.5.30"),
+      sessionNewFrame(1, "/tmp/w", undefined, [], "session", "1.5.30", { explicitTask: true })].map(blocksBuiltins);
     const meta = (value) => ({ "x-codex-turn-metadata": JSON.stringify(value) });
     const parent = { "x-codex-parent-thread-id": "p" };
     const refusal = (signals) => agyAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals })?.code ?? null;
@@ -271,11 +273,11 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     const expected = [...Array(9).fill(interactive), "agy_acp_local_only", "agy_acp_local_only", 403];
     expect(stock.runtime).toEqual(expected);
     expect(run("true").runtime).toEqual(expected);
-    expect(stock.frames).toEqual([false, true, false, true]);
+    expect(stock.frames).toEqual([false, true, false, true, false]);
   });
 
-  test("set to 1, new and resumed sessions disable agy's local built-ins even without client tools", () => {
-    expect(run("1").frames).toEqual([true, true, true, true]);
+  test("set to 1, provider sessions disable agy's local built-ins even without client tools; an explicit task keeps them", () => {
+    expect(run("1").frames).toEqual([true, true, true, true, false]);
   });
 
   test("the test preload clears an inherited opt-in before modules load", () => {

@@ -78,17 +78,20 @@ export const AGY_CLIENT_TOOL_DISABLED_BUILTINS = [
   "read_resource",
 ] as const;
 
-/** Startup opt-in shared with `./policy`: lifts the request refusals and always disables the built-ins above. */
+/**
+ * Startup opt-in shared with `./policy`: lifts the request refusals and disables the built-ins above on every
+ * provider session. An explicit `agy` task (`src/agy-delegation/`) keeps its native tools even when it inherits the flag.
+ */
 export const AGY_ACP_DELEGATION = process.env.OCX_AGY_ACP_DELEGATION === "1";
 
-export function agyDisabledTools(version?: string, hasClientTools = false): string[] {
+export function agyDisabledTools(version?: string, hasClientTools = false, explicitTask = false): string[] {
   const parsed = version === undefined ? undefined : parseAgyVersion(version);
   const disabled: string[] = [];
   if (parsed && versionAtLeast(parsed, [1, 4, 2]) && !versionAtLeast(parsed, [1, 4, 6])) {
     disabled.push("run_workflow");
   }
   disabled.push("schedule");
-  if (hasClientTools || AGY_ACP_DELEGATION) {
+  if (hasClientTools || (AGY_ACP_DELEGATION && !explicitTask)) {
     for (const tool of AGY_CLIENT_TOOL_DISABLED_BUILTINS) {
       if (!disabled.includes(tool)) disabled.push(tool);
     }
@@ -119,8 +122,9 @@ export function sessionNewFrame(
   mcpServers: readonly object[] = [],
   systemPromptMode: AcpSystemPromptMode = "session",
   version?: string,
+  options: { explicitTask?: boolean } = {},
 ): Frame {
-  const antigravity: Frame = { disabledTools: agyDisabledTools(version, mcpServers.length > 0) };
+  const antigravity: Frame = { disabledTools: agyDisabledTools(version, mcpServers.length > 0, options.explicitTask) };
   const params: Frame = { cwd, mcpServers, _meta: { antigravity } };
   if (systemPrompt) {
     if (systemPromptMode === "antigravity_meta") {

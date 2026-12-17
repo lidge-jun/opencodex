@@ -1213,7 +1213,7 @@ async function driveDelegationSession(params: {
         return;
       }
       onProgress?.({ phase: "initializing", toolCallsObserved });
-      sendRequest("session/new", id => sessionNewFrame(id, workspacePath, undefined, [], "session", cliVersion));
+      sendRequest("session/new", id => sessionNewFrame(id, workspacePath, undefined, [], "session", cliVersion, { explicitTask: true }));
       return;
     }
     if (kind === "session/new") {
