@@ -335,6 +335,8 @@ export interface ModelCapabilities extends ReasoningCapabilities {
   mistralMaxImages?: number;
   /** Images one Chat request may carry for this model at any destination; outranks `mistralMaxImages`. */
   maxImagesPerRequest?: number;
+  /** False marks a Chat model served without a tool-call parser: no tools are sent upstream (#9556). */
+  toolCalling?: boolean;
   /** Exact-model Responses custom-tool support; absent inherits the provider contract. */
   responsesCustomTools?: boolean;
   /** Whether this exact Responses model accepts output.encrypted_content in include. */
