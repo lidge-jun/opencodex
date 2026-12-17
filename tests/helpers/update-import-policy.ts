@@ -85,7 +85,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { reclaimListenPort, type ReclaimListenPortOptions } from \"../server/port-reclaim\";"
   ],
   "src/update/guarded-runtime-ops.ts": [
-    "import { isProcessAlive, waitForExit } from \"../lib/process-control\";",
+    "import { confirmForcedStop, isProcessAlive, startIdentityOf, waitForExit } from \"../lib/process-control\";",
     "import { atomicWriteFile } from \"../config/atomic-write\";",
     "import { removePid, removeRuntimePort } from \"../config/process-state\";",
     "import { dropWindowsTcpRowsForLocalPort } from \"../server/windows-tcp-drop\";",
