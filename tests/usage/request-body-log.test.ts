@@ -34,6 +34,9 @@ afterEach(() => {
   if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
 });
 
+// #9434: how long the shared reader spent reading, decoding and parsing the body; a whole, bounded ms count.
+const readTime = expect.any(Number);
+
 const body = JSON.stringify({ model: "no-such-provider/no-such-model", input: "hello ".repeat(400), stream: false });
 const plain = new TextEncoder().encode(body);
 
@@ -65,8 +68,8 @@ describe("request log rows carry the request body as received (#3023)", () => {
     expect(compressed).not.toBeNull();
     // The first body goes before the Child has heard its Home; the second is compressed.
     expect(rows.map(row => row.requestBody)).toEqual([
-      { wireBytes: plain.byteLength, encoding: "identity", decodedBytes: plain.byteLength },
-      { wireBytes: compressed!.byteLength, encoding: "zstd", decodedBytes: plain.byteLength },
+      { wireBytes: plain.byteLength, encoding: "identity", decodedBytes: plain.byteLength, receiveMs: readTime },
+      { wireBytes: compressed!.byteLength, encoding: "zstd", decodedBytes: plain.byteLength, receiveMs: readTime },
     ]);
   });
 
@@ -93,9 +96,9 @@ describe("request log rows carry the request body as received (#3023)", () => {
     }
     const logged = rows.filter(row => row.requestBody !== undefined).map(row => row.requestBody);
     expect(logged).toEqual([
-      { wireBytes: plain.byteLength, encoding: "identity", decodedBytes: plain.byteLength },
-      { wireBytes: zstdCompressSync(plain).byteLength, encoding: "zstd", decodedBytes: plain.byteLength },
-      { wireBytes: gzipSync(plain).byteLength, encoding: "gzip", decodedBytes: plain.byteLength },
+      { wireBytes: plain.byteLength, encoding: "identity", decodedBytes: plain.byteLength, receiveMs: readTime },
+      { wireBytes: zstdCompressSync(plain).byteLength, encoding: "zstd", decodedBytes: plain.byteLength, receiveMs: readTime },
+      { wireBytes: gzipSync(plain).byteLength, encoding: "gzip", decodedBytes: plain.byteLength, receiveMs: readTime },
     ]);
     expect(rows).toHaveLength(3);
     // The same facts reach usage.jsonl and come back on hydration.
@@ -124,8 +127,8 @@ describe("request log rows carry the request body as received (#3023)", () => {
       stop();
     }
     expect(rows.map(row => [row.inboundProtocol, row.requestBody])).toEqual([
-      ["chat", { wireBytes: wire.byteLength, encoding: "zstd", decodedBytes: plain.byteLength }],
-      ["messages", { wireBytes: wire.byteLength, encoding: "zstd", decodedBytes: plain.byteLength }],
+      ["chat", { wireBytes: wire.byteLength, encoding: "zstd", decodedBytes: plain.byteLength, receiveMs: readTime }],
+      ["messages", { wireBytes: wire.byteLength, encoding: "zstd", decodedBytes: plain.byteLength, receiveMs: readTime }],
     ]);
   });
 
@@ -136,6 +139,13 @@ describe("request log rows carry the request body as received (#3023)", () => {
     expect(future).toMatchObject(row);
     expect(future).not.toHaveProperty("fieldFromTheFuture");
     expect(future?.requestBody).toEqual({ wireBytes: 10, encoding: "zstd", decodedBytes: 30 });
+    // A read time is kept only as a whole, bounded ms count; a bad one leaves the byte facts in place.
+    expect(normalizePersistedUsageRow({ ...row, requestBody: { wireBytes: 10, encoding: "zstd", decodedBytes: 30, receiveMs: 12 } })?.requestBody)
+      .toEqual({ wireBytes: 10, encoding: "zstd", decodedBytes: 30, receiveMs: 12 });
+    for (const receiveMs of [-1, 1.5, "12", 86_400_001]) {
+      expect(normalizePersistedUsageRow({ ...row, requestBody: { wireBytes: 10, encoding: "zstd", decodedBytes: 30, receiveMs } })?.requestBody)
+        .toEqual({ wireBytes: 10, encoding: "zstd", decodedBytes: 30 });
+    }
     for (const bad of [{ wireBytes: -1, encoding: "zstd", decodedBytes: 1 }, { wireBytes: 1, encoding: "br", decodedBytes: 1 }, "10 bytes", { wireBytes: 1.5, encoding: "identity", decodedBytes: 1 }]) {
       const parsed = normalizePersistedUsageRow({ ...row, requestBody: bad });
       expect(parsed).toMatchObject(row);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n, LOCALES, type TFn } from "../i18n/shared";
 import { formatProviderDisplayName } from "../provider-icons";
@@ -30,6 +30,7 @@ import { DEFAULT_LOG_FILTER_STATE, extractLogFilterOptions, filterLogs, hasActiv
 import type { LogsTab } from "./logs-tab-keydown";
 import { logsTabKeyDown, readTabFromHash, selectLogsTab } from "./logs-tab-keydown";
 import { isModelRerouted, modelTitle, quotaPacingLabel, type ModelTitleTierOutcome } from "./logs-model-title";
+import { attemptWireSummary, requestTimingRows, type LogAttemptWire } from "./logs-attempt-wire";
 import { autoSpeedName, speedLabel } from "./logs-speed-label";
 import { reasoningEffortDisplay } from "./logs-effort-label";
 import { decodeRateLabelKeys } from "./logs-decode-rate";
@@ -152,6 +153,8 @@ interface LogAttempt extends LogFailureAttribution {
     relayedEvents: number;
     terminalEvent: string | null;
   };
+  /** #9434: transport, pacing wait, time to headers or first event, and bytes of the send that served it. */
+  wire?: LogAttemptWire;
   ordinal: number;
   provider: string;
   model: string;
@@ -233,6 +236,8 @@ export interface LogEntry extends LogFailureAttribution {
   usage?: UsageBreakdown;
   totalTokens?: number;
   firstOutputMs?: number;
+  /** #9434: request body read, decode and parse time; the byte facts are not shown here. */
+  requestBody?: { receiveMs?: number };
   attempts?: LogAttempt[];
   attemptNormalizationDropped?: boolean;
   displayMetrics?: LogDisplayMetrics;
@@ -1117,6 +1122,7 @@ function LogDetailDialog({
   const detailFailure = failureAttributionLabels(detail, t);
   const daybreak = detail.daybreakProgramOutcome ?? detail.daybreakProgramReason;
   const summary = failureSummary(detail, detailInfo, t);
+  const timingRows = requestTimingRows(detail, t);
   const modelDetailGrid = cn(
     "log-detail-grid",
     detail.tierOutcome?.jevQuotaPacing &&
@@ -1316,7 +1322,11 @@ function LogDetailDialog({
             {detail.firstOutputMs !== undefined && (
               <><span className="muted">{t("logs.detail.ttft")}</span><span className="mono">{detail.firstOutputMs}ms</span></>
             )}
+            {timingRows.map(row => (
+              <Fragment key={row.key}><span className="muted">{row.label}</span><span className="mono">{row.value}</span></Fragment>
+            ))}
           </div>
+          {timingRows.length > 0 && <p className="log-detail-notes-line muted">{t("logs.detail.wire.note")}</p>}
           {detail.displayMetrics?.tokPerSecond.kind === "unavailable" && (
             <p className="log-detail-notes-line muted">{t(metricReasonKey(detail.displayMetrics.tokPerSecond.reason))}</p>
           )}
@@ -1433,6 +1443,7 @@ function LogDetailDialog({
                     ? attemptCost.estimate.price
                     : undefined;
                   const attemptFailure = failureAttributionLabels(attempt, t);
+                  const wireSummary = attemptWireSummary(attempt.wire, t, localeCode);
                   // The derived cause leads, because it is the one value in this row that says
                   // WHY in a vocabulary an operator can act on. `errorCode` stays behind it
                   // rather than being dropped: it is the exact wire code, which is what a bug
@@ -1458,6 +1469,7 @@ function LogDetailDialog({
                           </div>
                         )}
                         {attempt.tierOutcome?.jevQuotaPacing && <div className="muted">{quotaPacingLabel(attempt.tierOutcome.jevQuotaPacing, t)}</div>}
+                        {wireSummary && <div className="muted text-caption log-detail-break">{wireSummary}</div>}
                         {(attempt.requestedEffort || attempt.effectiveEffort) && (
                           <>
                             <br />

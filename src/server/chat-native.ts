@@ -91,6 +91,7 @@ import type { RouteResult } from "../router";
 import type { OcxComboSpeedTier, OcxConfig, OcxProviderConfig } from "../types";
 import { comboBlocksSpeedTier, routeComboSpeedTiers } from "../combos/speed";
 import { fetchWithHeaderTimeout, physicalSendObserverInit, providerFetch, safeHostLabel, sendWithConnectionPolicy } from "./responses/fetch-helpers";
+import { adoptAttemptWire } from "./responses/attempt-wire-marks";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs, resolveJsonBodyReadTimeoutMs } from "../stall-timeout";
 import { linkAbortSignal } from "./responses";
@@ -642,6 +643,7 @@ export async function runNativeChatAttempt(
                   resolveConnectTimeoutMs(config.connectTimeoutMs, { localUpstream }),
                   requestedStream, physicalFetch,
                 );
+                adoptAttemptWire(dispatched, logCtx);
               } finally {
                 try { if (physicalBudget.spendEnforced) spendReport(1); }
                 finally { spendReport.close?.(); }

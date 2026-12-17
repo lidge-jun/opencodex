@@ -41,6 +41,8 @@ import { inheritTlsContextProof, isTlsContextTransparentExecutor, markTlsContext
 import { outboundCredentials } from "../../lib/outbound-credential-registry";
 import { replayRefusalResponse } from "../../lib/upstream-retry";
 import { compressUpstreamRequestBody, isCanonicalCodexResponsesUrl } from "./request-compression";
+import { attemptBodyEncoding, sentBodyBytes, wireElapsedMs } from "../../usage/attempt-wire";
+import { markAttemptWire } from "./attempt-wire-marks";
 import { redeemOutboundTurnState, TURN_STATE_BINDING_INIT, turnStateBinding } from "../turn-state-handles";
 import { EXECUTOR_PHYSICAL_SEND_RECEIPT, inheritAdapterSupportExecutor, isPhysicalSendReceiptExecutor, markPhysicalSendReceiptExecutor, registerAdapterSupportExecutor } from "../../lib/executor-physical-send-receipt";
 import { assertSendAdmission, assertTurnReplayAdmission } from "./send-admission";
@@ -296,7 +298,17 @@ export function sendWithConnectionPolicy(
   (init as Record<symbol, ((body: BodyInit | null | undefined) => void) | undefined> | undefined)?.[PHYSICAL_DISPATCH]?.(body);
   (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_OBSERVER]?.(target, headers);
   (init as { [HTTP_WIRE_SEND]?: (body: BodyInit | null | undefined) => void } | undefined)?.[HTTP_WIRE_SEND]?.(body);
-  return physicalFetch(input, sendInit);
+  // #9434: the bytes and coding this send actually puts on the wire, and its time to headers.
+  const requestBytes = sentBodyBytes(sendInit.body);
+  const bodyEncoding = attemptBodyEncoding(headers.get("content-encoding"));
+  const sentAt = performance.now();
+  return physicalFetch(input, sendInit).then(response => {
+    if (response instanceof Response) {
+      markAttemptWire(response, { transport: "https", responseHeadersMs: wireElapsedMs(sentAt, performance.now()),
+        ...(requestBytes !== undefined ? { requestBytes } : {}), ...(bodyEncoding ? { bodyEncoding } : {}) });
+    }
+    return response;
+  });
 }
 
 interface CodexWsExecutor { provider: OcxProviderConfig; http: typeof globalThis.fetch }
@@ -797,9 +809,14 @@ export async function fetchWithHeaderTimeout(
       ...(dispatched ? {} : { [EXECUTOR_PHYSICAL_SEND_RECEIPT]: () => { priorReceipt?.(); dispatched = true; } }),
     };
     try {
-      return pacing.fetchWithPacingSlot
+      const response = pacing.fetchWithPacingSlot
         ? await pacing.fetchWithPacingSlot(slot, url, dispatchInit)
         : await sendTrackingRequestSlot(slot, () => fetchExecutor(url, dispatchInit));
+      // #9434: the queue time of the slot this send held, beside what the send itself measured.
+      if (slot?.queuedMs !== undefined && response instanceof Response) {
+        markAttemptWire(response, { pacingWaitMs: wireElapsedMs(0, slot.queuedMs) });
+      }
+      return response;
     } catch (error) {
       // Inspect the caller before outer cleanup can abort its controller. A dispatched POST
       // may already run upstream; our own header deadline must not authorize another send.

@@ -10,6 +10,7 @@ import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
 import { shadowFollowCopy } from "./shadow-follow-copy";
+import { logWireCopy } from "./log-wire-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -171,6 +172,7 @@ export const zhTW: Record<TKey, string> = {
   ...modelsV2Copy("zh-TW"),
   ...modelsOverallCopy("zh-TW"),
   ...shadowFollowCopy("zh-TW"),
+  ...logWireCopy("zh-TW"),
   ...accountsV2Copy("zh-TW"),
   ...subagentsV2Copy("zh-TW"),
   ...usageV2Copy("zh-TW"),

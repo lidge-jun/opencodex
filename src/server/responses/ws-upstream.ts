@@ -28,6 +28,8 @@ import { codexWsExchange } from "./codex-ws-exchange";
 import { TURN_STATE_BINDING_INIT } from "../turn-state-handles";
 import { CodexWsSession } from "./codex-ws-session";
 import { codexWsPool, codexWsReuseIdentity } from "./codex-ws-pool";
+import type { AttemptWsFallback } from "../../usage/attempt-wire";
+import { markAttemptWire } from "./attempt-wire-marks";
 import { codexWsCreateFrameExceedsLimit, type CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
 import { isLoopbackUrl, rewriteWebSocketDial } from "../../plugins/upstream-hooks";
 import { outboundCredentials } from "../../lib/outbound-credential-registry";
@@ -158,6 +160,14 @@ export function shouldUseCodexWsUpstream(
   }
 }
 
+/** #9434: an HTTPS answer to a send that had already taken a socket session names why the socket did not serve it. */
+function wsFellBack(response: Promise<Response>, reason: AttemptWsFallback): Promise<Response> {
+  return response.then(served => {
+    if (served instanceof Response) markAttemptWire(served, { transport: "https", wsFallback: reason });
+    return served;
+  });
+}
+
 /** Select the bounded WS lane or HTTP fallback, forwarding receipts at physical dispatch. */
 export async function codexWsUpstreamFetch(
   url: string,
@@ -271,16 +281,16 @@ export async function codexWsUpstreamFetch(
     session = pooled ?? new CodexWsSession(dial.url, dial.headers, false, undefined, dial.proxy);
     if (!session.busy && !session.reserve()) {
       session.dispose();
-      return sseFallback(url, init);
+      return wsFellBack(sseFallback(url, init), "session-unavailable");
     }
   } catch {
-    return sseFallback(url, init);
+    return wsFellBack(sseFallback(url, init), "session-unavailable");
   }
   const incrementalPlan = incrementalEligible ? prepareIncrementalFrame(session, frameText, caller) : undefined;
   const outboundPrepared = incrementalPlan ? { ...prepared, frameText: incrementalPlan.frameText } : prepared;
   if (codexWsCreateFrameExceedsLimit(outboundPrepared.frameText)) {
     session.dispose();
-    return sseFallback(url, init);
+    return wsFellBack(sseFallback(url, init), "frame-too-large");
   }
   return codexWsExchange({
     session, url, init, prepared: outboundPrepared, incrementalPlan, sseFallback, onQuota, beforeDispatch: frameGuard,

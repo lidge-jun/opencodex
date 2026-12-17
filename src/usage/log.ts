@@ -39,6 +39,7 @@ import type { UpstreamCondition } from "../lib/upstream-condition";
 import { errorDetailFor, normalizeLogErrorCode } from "./error-detail";
 import { validProviderCost } from "./provider-cost";
 import type { CodexWsStageRecord, CodexWsTerminalEvent } from "../server/responses/codex-ws-wire";
+import { attemptWireField, type AttemptWire } from "./attempt-wire";
 import {
   ATTEMPT_RECOVERY_KIND_ROSTER,
   ATTEMPT_RECOVERY_WITHHELD_ROSTER,
@@ -183,6 +184,8 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
    * account identifiers.
    */
   codexWsStage?: CodexWsStageRecord;
+  /** #9434: transport, pacing wait, time to headers or first event, and bytes of the send that served it. */
+  wire?: AttemptWire;
   /**
    * What this attempt delivered, as five bounded counts (#3983). Absent on attempts whose
    * transport does not pass through the Responses bridge and on pre-instrumentation rows.
@@ -844,6 +847,7 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
       : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
     ...(codexWsStage ? { codexWsStage } : {}),
+    ...attemptWireField(attempt.wire),
     ...inferenceProviderField(attempt),
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),
