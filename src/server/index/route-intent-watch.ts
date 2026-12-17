@@ -4,6 +4,7 @@ import { homeRouteIntentWatch, ROUTE_INTENT_AFTER_HEADER, ROUTE_INTENT_WAKE_HEAD
 import { projectChildRouteIntent } from "../../routing/home-route-intent";
 import { linkStorePath } from "../../link/paths";
 import { readLinkStore } from "../../link/store";
+import { admissibleLinkStore } from "../../link/ephemeral-lease";
 
 function refused(status: number, error: string): Response {
   return Response.json({ error }, { status, headers: { "cache-control": "no-store" } });
@@ -22,7 +23,7 @@ export async function readLinkRouteIntent(req: Request, config: OcxConfig, versi
   }
   try {
     const ownedLink = () => {
-      const links = readLinkStore(linkStorePath()).links.filter(link => link.apiKeyId === admittedKeyId);
+      const links = admissibleLinkStore(readLinkStore(linkStorePath()), Date.now()).links.filter(link => link.apiKeyId === admittedKeyId);
       return links.length === 1 ? links[0]!.id : null;
     };
     const linkId = ownedLink();

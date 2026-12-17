@@ -52,5 +52,6 @@
   "responses-configuration-update-effort-log.test.ts": "responses",
   "responses-compaction-preturn-429-fallback.test.ts": "responses",
   "responses-pool-traversal.test.ts": "responses",
-  "persistent-request-path.test.ts": "responses"
+  "persistent-request-path.test.ts": "responses",
+  "responses-compaction-code-mode-cache.test.ts": "responses"
 }

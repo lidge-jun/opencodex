@@ -103,9 +103,9 @@ Native routed Responses code-mode turns also receive the shared result-emission 
 instructions and the lowered exec input description: a bare awaited helper return is discarded by
 the host, so visible results need `text(...)` or `notify(...)` in that first call. Paired exec outputs
 containing only an empty completion/failure wrapper use the shared explanatory annotation. The
-whole result is examined; populated text, image/file parts, unpaired results, shell-only catalogs,
-compaction and OpenAI-operated destinations are untouched. This does not rewrite valid JavaScript
-or reconstruct output that the code-mode host never emitted.
+normalizer skips populated or multimodal results, unpaired calls, shell-only catalogs, portable compaction and OpenAI-operated destinations.
+Routed native v2 compaction uses the ordinary code-mode normalization to keep instructions, tool descriptions and replayed results cacheable. The trigger stays at the end of the input.
+Normalization preserves valid JavaScript and cannot reconstruct output that the host never emitted.
 
 Routed code-mode turns also carry the host contract for the nested helpers, stated in the same three
 injection sites as the result-emission rule (shared catalog nudge, Cursor code-mode guidance, native
