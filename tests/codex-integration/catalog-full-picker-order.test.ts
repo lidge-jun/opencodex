@@ -19,6 +19,9 @@ import { CODEX_FORWARD_BASE_URL } from "../../src/providers/openai-tiers";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { buildCatalogEntries, effectiveSubagentRoster } from "../../src/codex/catalog/sync";
 import { buildCatalogEntriesFromObservedState, mergeCatalogEntriesFromObservedState, CANONICAL_NATIVE_CATALOG_CONTENT_POLICY, applyFullModelPickerOrder, deriveEntry, mergeCatalogEntriesForSync, SPAWN_PRIORITY_FIELD } from "../../src/codex/catalog/sync";
+import { appendUsageEntry } from "../../src/usage/log";
+import { resetUsageAggregateCacheForTests } from "../../src/server/management/usage-aggregate-cache";
+import { resetPickerSnapshotCacheForTests } from "../../src/codex/catalog/picker-order-policy-runtime";
 
 test("native-first picker order preserves Go subagent ranks and is repeatable", () => {
   const rows: any[] = [
@@ -235,6 +238,8 @@ describe("picker ordering through production catalog writers", () => {
     writeFileSync(join(codexHome, "config.toml"),
       'model_catalog_json = "custom-catalog.json"\n[features]\nmulti_agent_v2 = true\n');
     resetCatalogRuntimeStateForTests();
+    resetPickerSnapshotCacheForTests();
+    resetUsageAggregateCacheForTests();
     resetCodexRuntimeResolveCacheForTests();
     resetCodexModelEntitlementCacheForTests();
     const native = deriveEntry(null, "gpt-5.5", "Native fixture", 9);
@@ -270,6 +275,8 @@ describe("picker ordering through production catalog writers", () => {
         else process.env[key] = value;
       });
       resetCatalogRuntimeStateForTests();
+      resetPickerSnapshotCacheForTests();
+      resetUsageAggregateCacheForTests();
       resetCodexRuntimeResolveCacheForTests();
       resetCodexModelEntitlementCacheForTests();
       phase("cleanup:remove:start");
@@ -404,6 +411,60 @@ describe("picker ordering through production catalog writers", () => {
       const retained = await writeCatalog(writer, retainedMalformed, true);
       expect(retained).toEqual(expectedRetained);
       expect(roster(retained, control.subagentModels!)).toEqual(expectedRetainedRoster);
+    }, 30_000);
+
+    test(`${writer} reapplies provider ordering after routed models change`, async () => {
+      const featured = slugs.slice(0, 2);
+      const next = config(featured, [slugs[5]!, slugs[0]!, 'gone/model']);
+      next.modelPickerOrderMode = 'provider';
+      const sortedRouted = (rows: RawEntry[]) => rows
+        .filter(row => typeof row.slug === 'string' && row.slug.startsWith('opencode-go/') && row.visibility === 'list')
+        .toSorted((a, b) => Number(a.priority) - Number(b.priority)).map(row => row.slug);
+      const initial = await writeCatalog(writer, next);
+      expect(sortedRouted(initial)).toEqual(slugs);
+      expect(effectiveSubagentRoster(featured, 'v2', initial).candidates.slice(0, 2).map(row => row.model)).toEqual(featured);
+
+      const updatedIds = ['ordering-0', ...ids.filter(id => id !== 'ordering-c')];
+      next.providers['opencode-go']!.models = updatedIds;
+      const changed = await writeCatalog(writer, next);
+      expect(sortedRouted(changed)).toEqual(updatedIds.map(id => routedSlug('opencode-go', id)));
+      expect(effectiveSubagentRoster(featured, 'v2', changed).candidates.slice(0, 2).map(row => row.model)).toEqual(featured);
+      expect(next.modelPickerOrder).toEqual([slugs[5]!, slugs[0]!, 'gone/model']);
+    }, 30_000);
+
+    test(`${writer} refreshes the usage snapshot only when the model set changes`, async () => {
+      const next = config(slugs.slice(0, 2), slugs.slice(0, 5));
+      next.modelPickerOrderMode = 'most-used';
+      const add = (model: string, id: string) => appendUsageEntry({
+        requestId: id, timestamp: Date.now(), provider: 'opencode-go', model, status: 200, durationMs: 1, usageStatus: 'reported',
+      });
+      add(ids[5]!, 'f-1'); add(ids[5]!, 'f-2'); add(ids[1]!, 'b-1');
+      const sortedRouted = (rows: RawEntry[]) => rows
+        .filter(row => typeof row.slug === 'string' && row.slug.startsWith('opencode-go/') && row.visibility === 'list')
+        .toSorted((a, b) => Number(a.priority) - Number(b.priority)).map(row => row.slug);
+      const firstOrder = [slugs[5]!, slugs[1]!, slugs[0]!, slugs[2]!, slugs[3]!, slugs[4]!];
+      expect(sortedRouted(await writeCatalog(writer, next))).toEqual(firstOrder);
+      expect(loadConfig().modelPickerOrder).toEqual(firstOrder);
+      add(ids[0]!, 'a-1'); add(ids[0]!, 'a-2'); add(ids[0]!, 'a-3');
+      expect(sortedRouted(await writeCatalog(writer, next))).toEqual(firstOrder);
+      next.providers['opencode-go']!.models!.push('ordering-0');
+      const refreshed = await writeCatalog(writer, next);
+      const expected = [slugs[0]!, slugs[5]!, slugs[1]!, routedSlug('opencode-go', 'ordering-0'), slugs[2]!, slugs[3]!, slugs[4]!];
+      expect(sortedRouted(refreshed)).toEqual(expected);
+      expect(loadConfig().modelPickerOrder).toEqual(expected);
+    }, 30_000);
+
+    test(`${writer} keeps the usage snapshot when discovery is degraded`, async () => {
+      const saved = [...slugs].reverse();
+      const next = config(slugs.slice(0, 2), saved);
+      next.modelPickerOrderMode = 'most-used';
+      await writeCatalog(writer, next);
+      next.providers['opencode-go']!.liveModels = true;
+      next.providers['opencode-go']!.models = [];
+      const rows = await writeCatalog(writer, next, true);
+      expect(rows.filter(row => saved.includes(String(row.slug)))
+        .toSorted((a, b) => Number(a.priority) - Number(b.priority)).map(row => row.slug)).toEqual(saved);
+      expect(loadConfig().modelPickerOrder).toEqual(saved);
     }, 30_000);
 
     test(`${writer} applies full display order without changing five eligible Go candidates`, async () => {

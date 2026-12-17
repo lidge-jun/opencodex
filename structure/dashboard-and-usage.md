@@ -430,9 +430,10 @@ Data keys authorize only the data matrix and authenticated catalog. Admin creden
 ### Model picker ordering settings
 
 `GET /api/subagent-models` retains `chosen`, `available`, and `catalogState`, and adds routed-only
-`pickerAvailable`, saved `pickerOrder`, and nullable `pickerOrderMode`. `available` still includes
-saved disabled/missing roster choices; it is not the eligible-picker set. Bare aliases are excluded
-from the routed preset surface because a bare id activates complete Codex-picker ordering.
+`pickerAvailable`, effective `pickerOrder`, and nullable `pickerOrderMode`. GET projects presets
+over current candidates without mutating config. `available` retains disabled/missing roster choices;
+bare aliases are excluded because a bare id activates complete Codex-picker ordering. An older
+order without preset provenance remains Custom rather than becoming a policy by coincidence.
 
 PUT accepts `models` and/or `pickerOrder`; `pickerOrderMode` requires `pickerOrder` and accepts
 `alphabetical`, `provider`, `most-used`, or null. Roster arrays keep their existing exact string
@@ -444,11 +445,10 @@ materialized as existing config rebase provenance, so failed persistence restore
 fields without contaminating the live object's pending-deletion state. Absent fields are not
 copied back from a snapshot taken before discovery, preserving concurrent roster changes.
 
-Only roster writes sync Claude agent definitions/auto-apply Desktop profiles. Picker writes
-converge the Codex catalog once and return its disposition. The Models UI owns a separate bounded
-picker data resource so failure cannot erase the ordinary model inventory; Apply publishes through
-the resource's generation fence, and Most used reads usage only on explicit Apply. Stored mode
-survives availability drift, while complete/native custom orders await explicit replacement.
+Only roster writes sync Claude agent definitions/auto-apply Desktop profiles. Picker writes converge
+the Codex catalog once and return its disposition. The Models UI uses a bounded picker resource and
+generation-fenced Apply. Most used refreshes when the visible routed set changes; incomplete usage
+keeps the prior snapshot for retry. Stored mode survives drift; custom orders await replacement.
 
 The shared atomic replacement publisher also identifies explicit Remote Workspace file writes as `remote-workspace`. Remote Workspace uses a separate, explicitly enabled server surface with structural WebSocket callbacks and awaited per-server cleanup; [its contract](remote-workspace.md) owns that integration and records its isolated owner and support limits.
 
