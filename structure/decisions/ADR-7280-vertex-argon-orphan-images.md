@@ -13,3 +13,9 @@
 - Consequences: no history mutation, invented success, configuration or retry. Text-only and
   standalone orphans keep their prior shape; other Google routes are unchanged. The existing
   Vertex regression file covers duplicates, mismatches, missing results and route isolation.
+- Amendment: live probes across Vertex `gemini-4-neon`, `gemini-4-argon`, `gemini-4-carbon`,
+  and `gemini-4-hydrogen` showed text-only sibling parts beside `functionResponse` trigger the
+  same HTTP 400 ("Requests ending with a model turn are not supported"), for example when a tool
+  emits duplicate text outputs for one `call_id` or an unmatched adjacent orphan result. For
+  Vertex Gemini 3+ (`nestToolResultImages`), any non-empty adjacent orphan batch now moves to the
+  following user turn. Standalone orphans and other routes remain unchanged.
