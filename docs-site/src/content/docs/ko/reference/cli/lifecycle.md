@@ -521,6 +521,53 @@ ocx update --tag preview
 새 버전은 [Release workflow](https://github.com/lidge-jun/opencodex/actions/workflows/release.yml)가
 npm에 게시하면 사용할 수 있게 됩니다.
 
+#### Windows에서 업데이트가 중단될 때
+
+**데스크톱 앱(MSI)**의 설치 버전과 대상 버전을 확인하려면 PowerShell에서 데스크톱 앱에 포함된
+`ocx.exe`를 직접 실행하세요. 기본 설치 경로의 명령은 다음과 같습니다.
+
+```powershell
+& "C:\Program Files\OpenCodex\ocx.exe" update --desktop --check --json
+```
+
+다른 폴더에 설치했다면 `opencodex-desktop.exe`와 같은 폴더의 `ocx.exe` 경로를 사용하세요.
+이 명령은 설치를 시작하지 않습니다. `outcome`이 `up-to-date`이면 현재 설치할 새 버전이 없습니다.
+
+**npm·pnpm·Bun 패키지** 업데이트에서 파일 교체 전에 프록시를 중지해야 할 때, Windows의 기본 중지 한도는
+75초입니다. 일반 `ocx stop`의 기본값은 60초입니다. 두 경우 모두 유효한 `OCX_STOP_DEADLINE_MS` 값이 있으면
+그 값을 사용하고, `ocx stop`에 직접 지정한 `--deadline-ms`가 최우선입니다.
+패키지 업데이트가 시작한 중지에서만 등록된 예약 작업의 프로세스 목록을 한 번 더 읽을 수 있습니다.
+첫 조회가 시간 초과나 접근 거부 없이 끝났지만 쓸 수 있는 목록이 없고, 이후 중지·검증 시간을 확보한 뒤에도
+조회에 쓸 시간이 5초 이상 남아 있어야 합니다. 직접 실행한 `ocx stop`에서는 이 조회를 재시도하지 않습니다.
+
+대시보드에서 중지 검증이 실패하면 표시된 사유를 확인하세요. 프록시를 설치한 Windows 계정에서 진행합니다.
+
+- **접근 거부(`access-denied`)**. 관리자 권한으로 등록된 예약 작업을 중지할 수 없다면 같은 계정으로
+  PowerShell을 관리자 권한으로 열고 `ocx stop`을 실행하세요. 중지가 확인된 뒤 업데이트를 다시 시도하세요.
+- **검증 시간 부족(`unverified-budget`)**. `ocx stop --deadline-ms <밀리초>`는 해당 중지 명령에만 적용됩니다.
+  `ocx update`가 실행하는 중지 명령에는 별도의 기본 한도 75초가 적용되므로 수동 중지가 성공해도 업데이트가
+  거부될 수 있습니다. 업데이트의 한도를 늘리려면 새 PowerShell 창에서 아래 예시처럼 환경 변수를 설정한 뒤
+  같은 창에서 업데이트하세요. 예시는 120초이며, 필요한 시간은 서비스 구성에 따라 달라집니다.
+- **프록시가 응답하지 않음**. [Windows 업데이트 복구 안내(영문)](/troubleshooting/update-failed/)에 따라
+  서비스 상태부터 확인하세요.
+
+검증 시간이 부족할 때만 다음 예시를 사용하세요.
+
+```powershell
+$env:OCX_STOP_DEADLINE_MS = "120000"
+ocx update
+```
+
+업데이트가 끝나면 예시에 사용한 창을 닫으세요. 업데이터가 직접 시작한 프록시는 창을 닫아도 상속받은 값을 유지합니다.
+서비스를 설치하지 않아 업데이트가 정상적으로 프록시를 다시 시작한 경우와 서비스 복구에 실패해 대신 직접 시작한 경우가
+모두 해당합니다. 이 값을 해제하려면 진행 중인 작업이 끝난 뒤 같은 계정으로 `OCX_STOP_DEADLINE_MS`가 설정되지 않은
+새 PowerShell 창을 여세요. `ocx service status`로 상태를 확인하고 해당 환경 변수 없이 프록시를 다시 시작하세요.
+
+- 서비스를 사용하지 않는 경우에는 기존 프록시의 중지를 확인한 뒤 원래 포트로 `ocx start`를 실행하세요.
+  중지에 더 많은 시간이 필요하면 `ocx stop --deadline-ms <밀리초>`를 사용하세요.
+- 서비스 복구 실패로 `UNSUPERVISED` 경고가 표시됐다면 `ocx service repair`로 서비스가 다시 프록시를 관리하게 하세요.
+  프록시를 하나 더 실행하지 말고 `ocx status`로 결과를 확인하세요.
+
 ## Remote Hub 클라이언트 라이프사이클
 
 `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, `ocx connect rotate --pairing-code-stdin`을 사용합니다. `ocx disconnect`는 오프라인에서도 로컬 상태를 복원하지만 허브 키는 폐기하지 않습니다. 연결 중에는 `ocx connect revoke --admin-token-stdin`으로 저장된 `apiKeyId`를 폐기할 수 있고, 연결을 끊은 뒤에는 허브의 **연결 → API 키**를 사용해야 합니다. 비밀값은 stdin으로만 전달하고 argv에 넣지 마세요.
