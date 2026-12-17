@@ -11,7 +11,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { repairService, type RepairServiceDeps } from "../../src/service/repair";
 import { deriveWindowsServiceDiagnostic, resolveWindowsTaskDiagnosticUserId } from "../../src/service/diagnostics";
-import { assertHeadlessSchedulerReinstallAllowed, commitWindowsInstall, existingWindowsSchedulerLaunchMode, stageWindowsSchedulerRegistrationXml } from "../../src/service/windows-ops";
+import { assertHeadlessSchedulerReinstallAllowed, commitWindowsInstall, existingWindowsSchedulerLaunchMode, planWindowsSchedulerReinstall, stageWindowsSchedulerRegistrationXml } from "../../src/service/windows-ops";
+import type { WindowsSchedulerTaskProbe } from "../../src/service/windows-scheduler";
 import { windowsLauncherVbsPath } from "../../src/service/state";
 import { windowsWscript } from "../../src/service/windows-wscript";
 import { WindowsSchtasksError } from "../../src/lib/windows-elevation";
@@ -19,6 +20,7 @@ import { resolveCurrentWindowsPrincipal, setWindowsPrincipalRunnerForTests } fro
 import {
   buildWindowsTaskXml,
   readWindowsSchedulerXmlState,
+  windowsTaskHeadlessRewriteKeepsTriggers,
   windowsTaskLaunchMode,
   windowsTaskPreservedLaunchMode,
   windowsTaskRegistrationHealthy,
@@ -202,10 +204,32 @@ describe("headless (S4U, at-startup) registration recognition", () => {
     ["a task time limit", exportedHeadlessXml().replace("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>", "<ExecutionTimeLimit>PT72H</ExecutionTimeLimit>")],
     ["parallel instances", exportedHeadlessXml().replace("IgnoreNew", "Parallel")],
     ["a Data block", exportedHeadlessXml().replace("</Task>", "<Data><Triggers/></Data></Task>")],
+    // First-match shadowing: the checked values are the first ones, so a second copy must not pass.
+    ["a second Settings section that allows parallel, disabled starts", exportedHeadlessXml().replace("</Settings>",
+      "</Settings>\n  <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><Enabled>false</Enabled><ExecutionTimeLimit>PT72H</ExecutionTimeLimit></Settings>")],
+    ["a second MultipleInstancesPolicy", exportedHeadlessXml({ settingsExtra: "<MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>" })],
+    ["a second ExecutionTimeLimit", exportedHeadlessXml({ settingsExtra: "<ExecutionTimeLimit>PT72H</ExecutionTimeLimit>" })],
+    ["a prefixed Settings section", exportedHeadlessXml().replace("<Settings>", "<t:Settings>").replace("</Settings>", "</t:Settings>")],
+    // A trigger attribute is never written by Windows; a self-closing one would read as undelayed.
+    ["a self-closing BootTrigger that carries its delay as an attribute", exportedHeadlessXml().replace(/<BootTrigger>[\s\S]*?<\/BootTrigger>/, '<BootTrigger Delay="PT30S" />')],
+    ["a BootTrigger with an attribute", exportedHeadlessXml().replace("<BootTrigger>", '<BootTrigger id="boot">')],
   ])("rejects a headless registration with %s", (_label, xml) => {
     expect(healthy(xml)).toBe(false);
     expect(windowsTaskRegistrationMatchesForStop(xml, launcher, IDS)).toBe(false);
     expect(windowsTaskPreservedLaunchMode(xml, IDS, wscript, launcher)).toEqual(WINDOWS_TASK_INTERACTIVE_MODE);
+  });
+
+  test("the interactive shape refuses the same duplicated settings", () => {
+    const interactive = buildWindowsTaskXml(undefined, launcher, undefined, SID);
+    expect(healthy(interactive)).toBe(true);
+    for (const tampered of [
+      interactive.replace("</Settings>", "</Settings>\n  <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy></Settings>"),
+      interactive.replace("<Priority>4</Priority>", "<Priority>4</Priority><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>"),
+      interactive.replace("<Priority>4</Priority>", "<Priority>4</Priority><ExecutionTimeLimit>PT72H</ExecutionTimeLimit>"),
+    ]) {
+      expect(healthy(tampered)).toBe(false);
+      expect(windowsTaskRegistrationMatchesForStop(tampered, launcher, IDS)).toBe(false);
+    }
   });
 
   test.each(["S-1-5-18", "NT AUTHORITY\\SYSTEM", "S-1-5-19", "S-1-5-20"])(
@@ -349,7 +373,7 @@ describe("repair and restart keep a headless registration headless", () => {
     expect(effects).toEqual(["stop", `assets:${JSON.stringify(HEADLESS)}`, `reregister:${JSON.stringify(HEADLESS)}`, "start", "state"]);
   });
 
-  test("a refresh that came back interactive is refused and not started", async () => {
+  test("a refresh that came back interactive is removed, and the captured headless task is restored and started", async () => {
     const effects: string[] = [];
     const stale = headlessRegistered.replace("<Priority>4</Priority>", "<Priority>7</Priority>");
     let current = stale;
@@ -360,11 +384,68 @@ describe("repair and restart keep a headless registration headless", () => {
         // A replacement that downgraded the launch mode, owned by this very attempt.
         current = buildWindowsTaskXml(undefined, undefined, nonce, SID);
       },
+      rollbackSchedulerAttempt: async nonce => {
+        effects.push("rollback");
+        // The rollback removes the task only while it is still this attempt's replacement.
+        expect(current).toContain(nonce);
+        current = "";
+        return null;
+      },
+      restoreSchedulerIfAbsent: async previousXml => {
+        effects.push("restore");
+        expect(current).toBe("");
+        current = previousXml;
+      },
+    }, effects)).then(() => null, (caught: unknown) => caught);
+    // The refresh still fails and says why, but the service is not left stopped: the downgraded
+    // registration is gone and the verified predecessor (the headless task) runs again.
+    expect(String(error)).toContain("launch mode");
+    expect(effects).toEqual(["stop", `assets:${JSON.stringify(HEADLESS)}`, "reregister:headless", "rollback", "restore", "start"]);
+    expect(windowsTaskLaunchMode(current)).toEqual(HEADLESS);
+  });
+
+  test("a downgraded refresh whose removal cannot be proven is preserved and nothing is restored or started", async () => {
+    const effects: string[] = [];
+    const stale = headlessRegistered.replace("<Priority>4</Priority>", "<Priority>7</Priority>");
+    let current = stale;
+    const error = await repairService(deps({
+      readSchedulerXml: () => current,
+      reregisterScheduler: async nonce => { effects.push("reregister"); current = buildWindowsTaskXml(undefined, undefined, nonce, SID); },
+      rollbackSchedulerAttempt: async () => { effects.push("rollback"); return "Residual scheduler state: task opencodex-proxy is still present after rollback."; },
+      restoreSchedulerIfAbsent: async () => { effects.push("restore"); },
     }, effects)).then(() => null, (caught: unknown) => caught);
     expect(error).toBeInstanceOf(AggregateError);
-    expect((error as AggregateError).errors[0]).toMatchObject({ message: expect.stringContaining("launch mode") });
-    // The downgraded registration is neither accepted nor started.
-    expect(effects).toEqual(["stop", `assets:${JSON.stringify(HEADLESS)}`, "reregister:headless"]);
+    expect((error as AggregateError).errors.map(String).join("\n")).toContain("could not be removed");
+    expect(effects).toEqual(["stop", `assets:${JSON.stringify(HEADLESS)}`, "reregister", "rollback"]);
+  });
+
+  test("a headless task still on the other canonical launcher is refreshed headless, not downgraded", async () => {
+    const effects: string[] = [];
+    const jsLauncher = launcher.replace(/\.vbs$/i, ".js");
+    // Registered with the .js launcher while this host now prefers .vbs (the reverse of a VBScript-less host).
+    const otherLauncher = buildWindowsTaskXml(undefined, jsLauncher, undefined, SID, HEADLESS);
+    expect(windowsTaskPreservedLaunchMode(otherLauncher, IDS)).toEqual(HEADLESS);
+    let attemptNonce = "";
+    await repairService(deps({
+      readSchedulerXml: () => attemptNonce ? buildWindowsTaskXml(undefined, undefined, attemptNonce, SID, HEADLESS) : otherLauncher,
+      reregisterScheduler: async (nonce, _previousXml, _extension, mode) => { effects.push(`reregister:${JSON.stringify(mode)}`); attemptNonce = nonce; },
+    }, effects));
+    expect(effects).toEqual(["stop", `assets:${JSON.stringify(HEADLESS)}`, `reregister:${JSON.stringify(HEADLESS)}`, "start", "state"]);
+  });
+
+  test("a headless task with other start triggers is not re-registered, because the rewrite would drop them", async () => {
+    const effects: string[] = [];
+    const withLogon = exportedHeadlessXml({ triggersExtra: "\n    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>" });
+    expect(windowsTaskHeadlessRewriteKeepsTriggers(withLogon)).toBe(false);
+    expect(windowsTaskHeadlessRewriteKeepsTriggers(exportedHeadlessXml())).toBe(true);
+    // A refresh is due (background priority), so repair would re-register it: refused before any stop.
+    const stale = withLogon.replace("<Priority>4</Priority>", "<Priority>7</Priority>");
+    await expect(repairService(deps({ readSchedulerXml: () => stale, schedulerWscript: wscript, schedulerLauncher: launcher }, effects)))
+      .rejects.toThrow("refreshing its registration would drop them");
+    expect(effects).toEqual([]);
+    // A current one is only started again: its registration is not rewritten, so nothing is lost.
+    await repairService(deps({ readSchedulerXml: () => withLogon, schedulerWscript: wscript, schedulerLauncher: launcher }, effects));
+    expect(effects).toEqual(["stop", `assets:${JSON.stringify(HEADLESS)}`, "start", "state"]);
   });
 
   test("an elevated headless task is still refused for manual review before anything stops", async () => {
@@ -399,28 +480,99 @@ describe("install over an existing registration keeps a headless task headless",
   test("the preserved mode follows the registered task, and only a recognized headless task of this account is kept", () => {
     expect(existingWindowsSchedulerLaunchMode(() => exportedHeadlessXml())).toEqual(HEADLESS);
     expect(existingWindowsSchedulerLaunchMode(() => buildWindowsTaskXml(undefined, undefined, undefined, SID))).toEqual(WINDOWS_TASK_INTERACTIVE_MODE);
-    expect(existingWindowsSchedulerLaunchMode(() => "")).toEqual(WINDOWS_TASK_INTERACTIVE_MODE);
-    expect(existingWindowsSchedulerLaunchMode(() => { throw new Error("query failed"); })).toEqual(WINDOWS_TASK_INTERACTIVE_MODE);
     const foreign = exportedHeadlessXml({ principal: `<UserId>${FOREIGN_SID}</UserId><LogonType>S4U</LogonType>` });
     expect(existingWindowsSchedulerLaunchMode(() => foreign)).toEqual(WINDOWS_TASK_INTERACTIVE_MODE);
   });
 
-  function install(readSchedulerXml: () => string, create: () => string = () => "") {
+  test("an unreadable definition takes the fresh shape only when the task is proven absent", () => {
+    const plan = (read: () => string, status: WindowsSchedulerTaskProbe["status"]) => planWindowsSchedulerReinstall({
+      readSchedulerXml: read, probeScheduler: () => (status === "unknown" ? { status, detail: "query failed" } : { status }),
+    });
+    for (const read of [() => "", () => { throw new Error("query failed"); }]) {
+      expect(plan(read, "absent")).toEqual({ mode: WINDOWS_TASK_INTERACTIVE_MODE, registeredXml: "" });
+      expect(() => plan(read, "present")).toThrow("definition could not be read");
+      expect(() => plan(read, "unknown")).toThrow("presence could not be verified (query failed)");
+    }
+  });
+
+  function install(
+    readSchedulerXml: () => string,
+    create: () => string = () => "",
+    { probe = "absent" as WindowsSchedulerTaskProbe["status"], writeAssets = () => {} }: { probe?: WindowsSchedulerTaskProbe["status"]; writeAssets?: () => void } = {},
+  ) {
     const order: string[] = [];
     let error: unknown = null;
     try {
       commitWindowsInstall(runtime, {
         recordSchedulerOwnership: () => true, removeNativeService: () => {},
         readSchedulerXml,
+        probeScheduler: () => (probe === "unknown" ? { status: probe, detail: "query failed" } : { status: probe }),
         snapshotSchedulerAssets: () => { order.push("snapshot"); return () => { order.push("restore"); }; },
         stopScheduler: () => { order.push("stop"); },
-        writeSchedulerAssets: (_runtime, _extension, mode) => { order.push(`assets:${mode.kind}`); },
+        writeSchedulerAssets: (_runtime, _extension, mode) => { order.push(`assets:${mode.kind}`); writeAssets(); },
         schedulerCommand: args => { order.push(args[0]!); return args[0] === "/create" ? create() : ""; },
         writeState: () => { order.push("state"); },
       });
     } catch (caught) { error = caught; }
     return { order, error };
   }
+
+  test("an install over a task whose definition cannot be read stops and replaces nothing", () => {
+    for (const probe of ["present", "unknown"] as const) {
+      const { order, error } = install(() => "", undefined, { probe });
+      expect(order).toEqual([]);
+      expect(String(error)).toContain("launch mode");
+    }
+    expect(() => assertHeadlessSchedulerReinstallAllowed({ readSchedulerXml: () => "", probeScheduler: () => ({ status: "present" }), elevated: () => true }))
+      .toThrow("definition could not be read");
+    // Proven absence is the fresh interactive install, as before.
+    expect(install(() => "", undefined, { probe: "absent" }).order).toEqual(["stop", "assets:interactive", "/create", "/run", "state"]);
+  });
+
+  test("a refused install removes no native service and records no ownership either", () => {
+    const effects: string[] = [];
+    expect(() => commitWindowsInstall(runtime, {
+      readSchedulerXml: () => "", probeScheduler: () => ({ status: "present" }),
+      recordSchedulerOwnership: () => { effects.push("ownership"); return true; },
+      removeNativeService: () => { effects.push("remove-native"); },
+      stopScheduler: () => { effects.push("stop"); },
+    })).toThrow("definition could not be read");
+    expect(effects).toEqual([]);
+  });
+
+  test("an install over a headless task with other start triggers stops and replaces nothing", () => {
+    const withLogon = exportedHeadlessXml({ triggersExtra: "\n    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>" });
+    const { order, error } = install(() => withLogon);
+    expect(order).toEqual([]);
+    expect(String(error)).toContain("would drop them");
+  });
+
+  test("any failure after the stop restores and restarts the verified predecessor, with guidance only for a denial", () => {
+    const writeFailure = new Error("EBUSY: the launcher is in use");
+    const failedWrite = install(() => exportedHeadlessXml(), undefined, { writeAssets: () => { throw writeFailure; } });
+    expect(failedWrite.order).toEqual(["snapshot", "stop", "assets:headless", "restore", "/run"]);
+    expect(failedWrite.error).toBe(writeFailure);
+    expect(writeFailure.message).toContain("was not replaced; its previous assets were restored and it was restarted");
+    expect(writeFailure.message).not.toContain("administrator");
+
+    const other = new WindowsSchtasksError("create", "other", "Task Scheduler command failed (exit code 1)");
+    const failedCreate = install(() => exportedHeadlessXml(), () => { throw other; });
+    expect(failedCreate.order).toEqual(["snapshot", "stop", "assets:headless", "/create", "restore", "/run"]);
+    expect(other.message).not.toContain("administrator");
+  });
+
+  test("a create that did replace the task is never restored over or restarted, and nothing claims it survived", () => {
+    const other = new WindowsSchtasksError("create", "other", "Task Scheduler command failed (exit code 1)");
+    let replaced = false;
+    const { order, error } = install(
+      () => (replaced ? buildWindowsTaskXml(undefined, undefined, undefined, SID) : exportedHeadlessXml()),
+      () => { replaced = true; throw other; },
+    );
+    expect(order).toEqual(["snapshot", "stop", "assets:headless", "/create"]);
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as Error).message).toContain("not restored over it");
+    expect((error as Error).message).not.toContain("was not replaced");
+  });
 
   test("renders the headless shape for an existing headless task and the interactive one otherwise", () => {
     expect(install(() => exportedHeadlessXml()).order).toEqual(["snapshot", "stop", "assets:headless", "/create", "/run", "state"]);

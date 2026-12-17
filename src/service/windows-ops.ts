@@ -22,7 +22,7 @@ import { writeServiceApiTokenFile } from "./guards";
 import { TASK, preferredWindowsLauncherExtension, preferredWindowsLauncherPath, windowsLauncherPaths, windowsTaskXmlPath, serviceStatePath, writeServiceInstallState, serviceSourceDir, cliEntry } from "./state";
 import { decodeSchtasksOutput, querySchtasks, schtasks, type WindowsSchedulerTaskProbe, schtasksErrorDetail, probeWindowsSchedulerTask, rollbackWindowsSchedulerTaskOwnedByAttempt } from "./windows-scheduler";
 import { buildWindowsLauncherJscript, type WindowsLauncherExtension } from "./windows-scheduler-launcher";
-import { buildWindowsServiceScript, buildWindowsSchtasksCreateArgs, buildWindowsSchtasksCreateArgsForXml, buildWindowsLauncherVbs, resolvedWindowsTaskSid, buildWindowsTaskXmlDocument, windowsTaskRegistrationOwnedByAttempt, windowsTaskRegistrationHealthy, cachedWindowsTaskUserIds, windowsTaskLaunchMode, windowsTaskPreservedLaunchMode, WINDOWS_TASK_INTERACTIVE_MODE, type WindowsTaskLaunchMode } from "./windows-taskxml";
+import { buildWindowsServiceScript, buildWindowsSchtasksCreateArgs, buildWindowsSchtasksCreateArgsForXml, buildWindowsLauncherVbs, resolvedWindowsTaskSid, buildWindowsTaskXmlDocument, windowsTaskRegistrationOwnedByAttempt, windowsTaskRegistrationHealthy, cachedWindowsTaskUserIds, windowsTaskLaunchMode, windowsTaskPreservedLaunchMode, windowsTaskHeadlessRewriteKeepsTriggers, WINDOWS_TASK_INTERACTIVE_MODE, type WindowsTaskLaunchMode } from "./windows-taskxml";
 
 /** The `--port <n>` baked into the Task Scheduler wrapper. Windows scheduler backend. */
 export function windowsListenPort(deps: { readScript?: () => string } = {}): number | null {
@@ -675,6 +675,8 @@ export interface WindowsServiceInstallDeps extends RuntimePreflightDeps {
   writeSchedulerAssets?: (runtime: DurableBunRuntime, extension: WindowsLauncherExtension, mode: WindowsTaskLaunchMode) => void;
   /** Reads the registration an install over an existing task replaces; empty when absent. */
   readSchedulerXml?: () => string;
+  /** Proves fixed-name task presence when that registration reads empty or unreadable. */
+  probeScheduler?: () => WindowsSchedulerTaskProbe;
   /** Captures the current scheduler assets and returns their restore; see snapshotWindowsSchedulerAssets. */
   snapshotSchedulerAssets?: () => () => void;
   schedulerCommand?: typeof schtasks;
@@ -693,32 +695,78 @@ export function installWindows(selected?: DurableBunRuntime, deps: WindowsServic
 }
 
 /**
- * The launch mode an install over an existing registration keeps.
+ * What an install over the fixed-name task keeps, decided before anything is stopped.
  *
  * `install` replaces whatever is registered under the fixed task name. A recognized headless
  * (S4U, at-startup) OpenCodex task of this account stays headless: replacing it with the
  * interactive shape leaves a host nobody signs into with a task that cannot launch (0x41303).
- * Anything else — absent, interactive, unreadable, foreign — gets the interactive shape, as before.
+ * Absent, interactive and foreign registrations get the interactive shape, as before.
+ *
+ * Refused, with nothing stopped or changed:
+ * - a registration that exists (or whose presence is unknown) but whose definition could not be
+ *   read: its launch mode cannot be preserved, and overwriting it blind could turn a boot-started
+ *   service into one that needs a sign-in. Only proven absence takes the fresh shape;
+ * - a headless registration with start triggers besides its single boot trigger: the rewrite
+ *   renders only the canonical trigger set and would silently drop the operator's other starts.
  */
-export function existingWindowsSchedulerLaunchMode(readXml: () => string = statusWindowsXml): WindowsTaskLaunchMode {
-  let xml = "";
-  try { xml = readXml(); } catch { return WINDOWS_TASK_INTERACTIVE_MODE; }
+export interface WindowsSchedulerReinstallPlan {
+  mode: WindowsTaskLaunchMode;
+  /** The definition read before the stop; empty only when the task is proven absent. */
+  registeredXml: string;
+}
+
+export interface WindowsSchedulerReinstallPlanDeps {
+  readSchedulerXml?: () => string;
+  probeScheduler?: () => WindowsSchedulerTaskProbe;
+}
+
+export const WINDOWS_SCHEDULER_UNREADABLE_REINSTALL = "The registered opencodex-proxy task exists, but its definition could not be read from this terminal, so its launch mode (interactive, or headless at startup) cannot be preserved. "
+  + "Nothing was stopped or changed. Run 'ocx service install' from an elevated terminal, where the definition is readable.";
+
+export const WINDOWS_SCHEDULER_EXTRA_TRIGGERS_REINSTALL = "The registered opencodex-proxy task runs headless (S4U at startup) and has start triggers besides its boot trigger; re-registering it would drop them. "
+  + "It was preserved for manual review, and nothing was stopped or changed.";
+
+export function planWindowsSchedulerReinstall(deps: WindowsSchedulerReinstallPlanDeps = {}): WindowsSchedulerReinstallPlan {
+  let registeredXml = "";
+  try { registeredXml = (deps.readSchedulerXml ?? statusWindowsXml)(); } catch { registeredXml = ""; }
+  if (!registeredXml.trim()) {
+    // statusWindowsXml answers "" for a failed query too, so empty is not absence: probe it.
+    let probe: WindowsSchedulerTaskProbe;
+    try {
+      probe = (deps.probeScheduler ?? (() => probeWindowsSchedulerTask(TASK)))();
+    } catch {
+      probe = { status: "unknown", detail: "presence probe failed" };
+    }
+    if (probe.status === "absent") return { mode: WINDOWS_TASK_INTERACTIVE_MODE, registeredXml: "" };
+    throw new Error(probe.status === "present"
+      ? WINDOWS_SCHEDULER_UNREADABLE_REINSTALL
+      : `The opencodex-proxy task's definition could not be read and its presence could not be verified (${probe.detail}), so its launch mode cannot be preserved. Nothing was stopped or changed.`);
+  }
   // Only a headless shape needs the account, so nothing else pays for the identity lookup.
-  if (windowsTaskLaunchMode(xml).kind !== "headless") return WINDOWS_TASK_INTERACTIVE_MODE;
-  const sid = resolvedWindowsTaskSid();
-  return windowsTaskPreservedLaunchMode(xml, cachedWindowsTaskUserIds() ?? [sid]);
+  if (windowsTaskLaunchMode(registeredXml).kind !== "headless") return { mode: WINDOWS_TASK_INTERACTIVE_MODE, registeredXml };
+  const mode = windowsTaskPreservedLaunchMode(registeredXml, cachedWindowsTaskUserIds() ?? [resolvedWindowsTaskSid()]);
+  if (mode.kind === "headless" && !windowsTaskHeadlessRewriteKeepsTriggers(registeredXml)) {
+    throw new Error(WINDOWS_SCHEDULER_EXTRA_TRIGGERS_REINSTALL);
+  }
+  return { mode, registeredXml };
+}
+
+/** The launch mode an install over the registration keeps; see planWindowsSchedulerReinstall. */
+export function existingWindowsSchedulerLaunchMode(readXml: () => string = statusWindowsXml): WindowsTaskLaunchMode {
+  return planWindowsSchedulerReinstall({ readSchedulerXml: readXml }).mode;
 }
 
 /**
- * Refuse, before install preparation stops anything, a reinstall that must re-register a headless
- * task from a token that cannot: a BootTrigger + S4U task can only be registered by an
- * administrator, and finding that out at `/create` leaves the proxy stopped. An unknown token
- * state proceeds; `commitWindowsInstall` then recovers the predecessor if `/create` is denied.
+ * Refuse, before install preparation stops anything, a reinstall that cannot keep what is
+ * registered (planWindowsSchedulerReinstall), or that must re-register a headless task from a
+ * token that cannot: a BootTrigger + S4U task can only be registered by an administrator, and
+ * finding that out at `/create` leaves the proxy stopped. An unknown token state proceeds;
+ * `commitWindowsInstall` then recovers the predecessor if the reinstall fails after the stop.
  */
 export function assertHeadlessSchedulerReinstallAllowed(
-  deps: { readSchedulerXml?: () => string; elevated?: () => boolean | null } = {},
+  deps: WindowsSchedulerReinstallPlanDeps & { elevated?: () => boolean | null } = {},
 ): void {
-  if (existingWindowsSchedulerLaunchMode(deps.readSchedulerXml).kind !== "headless") return;
+  if (planWindowsSchedulerReinstall(deps).mode.kind !== "headless") return;
   if ((deps.elevated ?? isCurrentWindowsProcessElevated)() !== false) return;
   throw new Error(
     "The registered opencodex-proxy task runs headless (S4U at startup), and re-registering that shape requires administrator rights. "
@@ -728,58 +776,72 @@ export function assertHeadlessSchedulerReinstallAllowed(
 
 /** Internal commit boundary: the caller has admitted this frozen runtime before cleanup. */
 export function commitWindowsInstall(runtime: DurableBunRuntime, deps: WindowsServiceInstallDeps = {}): void {
+  // Decided before any change: the mode decides the XML the assets below are rendered with, and a
+  // registration that cannot be kept is refused while it still runs and nothing else was touched.
+  const readXml = deps.readSchedulerXml ?? statusWindowsXml;
+  const { mode, registeredXml } = planWindowsSchedulerReinstall({ readSchedulerXml: readXml, probeScheduler: deps.probeScheduler });
   (deps.recordSchedulerOwnership ?? recordWindowsSchedulerOwnership)();
   (deps.removeNativeService ?? removeNativeWindowsServiceForScheduler)();
-  // Read before the stop: the mode decides the XML the assets below are rendered with.
-  const readXml = deps.readSchedulerXml ?? statusWindowsXml;
-  let registeredXml = "";
-  try { registeredXml = readXml(); } catch { /* unreadable: interactive, as before */ }
-  const mode = existingWindowsSchedulerLaunchMode(() => registeredXml);
-  // A headless reinstall can still be denied at `/create` when the token state was unknown up
-  // front; keep what the predecessor runs so that denial can put it back.
+  // A headless reinstall can still fail after the stop (a /create denied when the token state was
+  // unknown up front, a failed asset write); keep what the predecessor runs so it can be put back.
   const restoreAssets = mode.kind === "headless" ? (deps.snapshotSchedulerAssets ?? snapshotWindowsSchedulerAssets)() : null;
   // End a running task BEFORE rewriting the assets it is executing — cmd.exe reading the
   // script mid-rewrite runs a torn batch file, and its open handle can fail the write.
   try { (deps.stopScheduler ?? stopWindows)(); } catch { /* not running */ }
-  (deps.writeSchedulerAssets ?? writeWindowsSchedulerAssets)(runtime, preferredWindowsLauncherExtension(), mode);
   const command = deps.schedulerCommand ?? schtasks;
   try {
+    (deps.writeSchedulerAssets ?? writeWindowsSchedulerAssets)(runtime, preferredWindowsLauncherExtension(), mode);
     command(buildWindowsSchtasksCreateArgs(windowsServiceScriptPath()));
   } catch (error) {
-    // A BootTrigger + S4U task can only be registered by an administrator, so a non-elevated
-    // install that would have silently downgraded the task now names what it needs instead.
-    // The structured error is kept, so callers still recognize the access denial.
-    if (restoreAssets && error instanceof WindowsSchtasksError && error.reason === "access-denied") {
-      error.message += " The registered task runs headless (S4U at startup), and re-registering that shape requires administrator rights; "
-        + "run 'ocx service install' from an elevated terminal. The existing registration was not replaced.";
-      // The denied create left the predecessor registered; it was only stopped. Put back the
-      // assets it runs and start it again, but only while it is still the registration read above:
-      // checked before the restore, so another writer's assets are never overwritten, and again
-      // before `/run`.
-      const assertPredecessorUnchanged = (assets: string) => {
-        let currentXml = "";
-        try { currentXml = readXml(); } catch { /* unreadable: refused below */ }
-        if (!windowsSchedulerRegistrationMatchesSnapshot(currentXml, registeredXml)) {
-          throw new Error(`The Task Scheduler registration changed or became unreadable during the install; it was preserved and not restarted, and ${assets}.`);
-        }
-      };
-      try {
-        assertPredecessorUnchanged("the scheduler assets were not restored over it");
-        restoreAssets();
-        assertPredecessorUnchanged("the previous scheduler assets had already been restored");
-        command(["/run", "/tn", TASK]);
-      } catch (recoveryError) {
-        // The CLI prints only the outer message, so it carries both the guidance and the cause.
-        const cause = recoveryError instanceof Error ? recoveryError.message : String(recoveryError);
-        throw new AggregateError([error, recoveryError], `${error.message} The previous registration was not restarted: ${cause}`);
-      }
-      error.message += " Its previous assets were restored and it was restarted.";
-    }
-    throw error;
+    if (!restoreAssets) throw error;
+    recoverHeadlessWindowsReinstall(error, registeredXml, readXml, restoreAssets, command);
   }
   command(["/run", "/tn", TASK]);
   if (deps.writeState) deps.writeState("scheduler", runtime);
   else writeServiceInstallState("scheduler", undefined, {}, runtime);
+}
+
+/**
+ * A headless reinstall failed after the stop: whatever failed (the asset write or /create), the
+ * predecessor was stopped and may be running torn assets. Put back the assets it runs and start it
+ * again, but only while the live registration is still the one read before the stop: checked
+ * before the restore, so a /create that did replace it or another writer's registration is never
+ * touched, and again before /run. Every message follows that verified state; nothing claims the
+ * registration survived before the check has shown it. Always throws: the install did not happen.
+ */
+function recoverHeadlessWindowsReinstall(
+  error: unknown,
+  registeredXml: string,
+  readXml: () => string,
+  restoreAssets: () => void,
+  command: typeof schtasks,
+): never {
+  const failure = error instanceof Error ? error : new Error(String(error));
+  // A BootTrigger + S4U task can only be registered by an administrator, so name that for a denial.
+  // The structured error is kept, so callers still recognize the access denial.
+  if (failure instanceof WindowsSchtasksError && failure.reason === "access-denied") {
+    failure.message += " The registered task runs headless (S4U at startup), and re-registering that shape requires administrator rights; "
+      + "run 'ocx service install' from an elevated terminal.";
+  }
+  const assertPredecessorUnchanged = (assets: string) => {
+    let currentXml = "";
+    try { currentXml = readXml(); } catch { /* unreadable: refused below */ }
+    if (!windowsSchedulerRegistrationMatchesSnapshot(currentXml, registeredXml)) {
+      throw new Error(`The Task Scheduler registration changed or became unreadable during the install; it was preserved and not restarted, and ${assets}.`);
+    }
+  };
+  try {
+    assertPredecessorUnchanged("the scheduler assets were not restored over it");
+    restoreAssets();
+    assertPredecessorUnchanged("the previous scheduler assets had already been restored");
+    command(["/run", "/tn", TASK]);
+  } catch (recoveryError) {
+    // The CLI prints only the outer message, so it carries both the guidance and the cause.
+    const cause = recoveryError instanceof Error ? recoveryError.message : String(recoveryError);
+    throw new AggregateError([failure, recoveryError], `${failure.message} The previous registration was not restarted: ${cause}`);
+  }
+  failure.message += " The existing registration was not replaced; its previous assets were restored and it was restarted.";
+  throw failure;
 }
 
 /**

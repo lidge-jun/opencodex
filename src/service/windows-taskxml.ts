@@ -1,6 +1,6 @@
 import { WINDOWS_WRAPPER_PROTOCOL_ENV, WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE } from "./windows-wrapper-exit";
 import { readFileSync } from "node:fs";
-import { TASK, windowsServiceScriptPath, preferredWindowsLauncherPath, windowsTaskXmlPath } from "./state";
+import { TASK, windowsServiceScriptPath, preferredWindowsLauncherPath, windowsLauncherPaths, windowsTaskXmlPath } from "./state";
 import { windowsWscript } from "./windows-wscript";
 import { join } from "node:path";
 import { BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV } from "../lib/bun-runtime";
@@ -713,7 +713,14 @@ function windowsTaskCommonHealthy(
   // We never emit Data, so its presence alone disqualifies the registration. Both
   // forms are rejected because taskXmlElementCount() ignores prefixed tags.
   if (taskXmlElementCount(scrubbed, "Data") > 0 || taskXmlHasPrefixedTag(scrubbed, "Data")) return false;
+  // The same first-match shadowing applies to the settings themselves: a second <Settings>, or a
+  // second policy or time limit inside it, could carry Parallel, a time limit or a disabled task
+  // past the checks below. Exactly one of each, unprefixed (#9253).
+  if (taskXmlHasPrefixedTag(scrubbed, "Settings") || taskXmlElementCount(scrubbed, "Settings") !== 1) return false;
   const settings = taskXmlSection(scrubbed, "Settings");
+  for (const tag of ["MultipleInstancesPolicy", "ExecutionTimeLimit"]) {
+    if (taskXmlHasPrefixedTag(settings, tag) || taskXmlElementCount(settings, tag) !== 1) return false;
+  }
   return (taskXmlOptionalValueEquals(settings, "Enabled", "true")
       || (allowDisabled && taskXmlDecodedValueEquals(settings, "Enabled", "false")))
     && /<MultipleInstancesPolicy>\s*IgnoreNew\s*<\/MultipleInstancesPolicy>/i.test(settings)
@@ -801,8 +808,10 @@ function windowsTaskHeadlessLaunchMode(xml: string): WindowsTaskHeadlessLaunchMo
   const triggers = taskXmlSection(scrubbed, "Triggers");
   if (taskXmlHasPrefixedTag(triggers, "BootTrigger") || taskXmlElementCount(triggers, "BootTrigger") !== 1) return null;
   // Windows exports an undelayed, default-enabled AtStartup trigger as a self-closing
-  // <BootTrigger />: an empty body, so enabled with no delay.
-  const bootMatch = /<BootTrigger(?:\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/BootTrigger>)/i.exec(triggers);
+  // <BootTrigger />: an empty body, so enabled with no delay. No attributes: a self-closing
+  // trigger carrying one (`<BootTrigger Delay="PT30S" />`) would read as undelayed and lose it
+  // on a rewrite, and Windows itself writes none.
+  const bootMatch = /<BootTrigger\s*(?:\/>|>([\s\S]*?)<\/BootTrigger>)/i.exec(triggers);
   if (!bootMatch) return null;
   const boot = bootMatch[1] ?? "";
   if (!taskXmlOptionalValueEquals(boot, "Enabled", "true")
@@ -853,6 +862,19 @@ export function windowsTaskLaunchMode(xml: string): WindowsTaskLaunchMode {
   return windowsTaskHeadlessLaunchMode(xml) ?? WINDOWS_TASK_INTERACTIVE_MODE;
 }
 
+/**
+ * Whether a rewrite of this headless registration loses no start trigger: its `<Triggers>` holds
+ * the single boot trigger and nothing else. Recognition tolerates extra triggers (they only add
+ * start times for the same launcher), but a re-registration renders only the canonical boot
+ * trigger, so repair and install refuse to rewrite a registration this is false for, rather than
+ * silently drop the operator's other starts. Any remainder fails, prefixed tags included.
+ */
+export function windowsTaskHeadlessRewriteKeepsTriggers(xml: string): boolean {
+  const triggers = taskXmlSection(taskXmlWithoutCommentsAndCdata(xml), "Triggers");
+  const boot = /<BootTrigger\s*(?:\/>|>[\s\S]*?<\/BootTrigger>)/i.exec(triggers);
+  return boot !== null && triggers.replace(boot[0], "").trim() === "";
+}
+
 export function windowsTaskLaunchModesEqual(a: WindowsTaskLaunchMode, b: WindowsTaskLaunchMode): boolean {
   return a.kind === "headless" ? b.kind === "headless" && a.bootDelay === b.bootDelay : b.kind === "interactive";
 }
@@ -862,15 +884,22 @@ export function windowsTaskLaunchModesEqual(a: WindowsTaskLaunchMode, b: Windows
  * headless OpenCodex task of the expected account — enabled or not, since a rewrite re-enables
  * it — and interactive otherwise. Rewriting a headless task to InteractiveToken leaves a
  * sessionless host with a task that never launches.
+ *
+ * The action is matched against every canonical launcher (`.vbs` and `.js`), not only the one
+ * this host now prefers: a headless task still running the older launcher is exactly what a
+ * launcher refresh re-registers, and judging it against the preferred launcher alone would
+ * re-register it as InteractiveToken.
  */
 export function windowsTaskPreservedLaunchMode(
   xml: string,
   expectedUserId: ExpectedWindowsTaskUserId | null,
   wscript = windowsWscript(),
-  launcher = preferredWindowsLauncherPath(),
+  launchers: string | readonly string[] = windowsLauncherPaths(),
 ): WindowsTaskLaunchMode {
   const headless = windowsTaskHeadlessLaunchMode(xml);
-  return headless && windowsTaskHeadlessRegistrationHealthy(xml, wscript, launcher, expectedUserId ?? undefined, { allowDisabled: true })
+  if (!headless) return WINDOWS_TASK_INTERACTIVE_MODE;
+  const candidates = typeof launchers === "string" ? [launchers] : launchers;
+  return candidates.some(launcher => windowsTaskHeadlessRegistrationHealthy(xml, wscript, launcher, expectedUserId ?? undefined, { allowDisabled: true }))
     ? headless
     : WINDOWS_TASK_INTERACTIVE_MODE;
 }
