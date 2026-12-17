@@ -508,17 +508,24 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
   const serviceBun = serviceState?.kind === "state" ? serviceState.state.bunPath : null;
   // Registration alone does not show who owns the listener. Require this home's
   // attested PID and a live launchd job whose command and process tree match.
+  // A connected client is attached, never restarted. A launcher install runs another
+  // executable, so its command cannot prove the job runs this bundle.
   if (args.json && bundle?.platform === "darwin" && live?.source === "runtime" && live.pid !== null
+    && live.role !== "client"
     && json.versionSkew?.relation === "cli-newer" && json.versionSkew.remedy
     && supervision?.kind === "none" && (ownership.kind === "none"
       || (ownership.kind === "owned" && ownership.ownership.owner === "cli"))
     && serviceState?.kind === "state" && serviceState.state.opencodexHome === configHome
+    && !serviceState.state.launcherPath
     && service?.state === "registered" && service.runtime === "this-cli"
     && serviceBun && sameExecutable(serviceBun, bundle.ocx, "darwin")) {
     const state = serviceState.state;
+    // The plist is per user, not per home, and may pin another home. Compare the job
+    // against the homes this gate just checked, which `service restart` would bake.
+    const homes = { codexHome: state.codexHome, opencodexHome: state.opencodexHome };
     const manager = (io.inspectManager ?? inspectGuardedManagerTarget)(live.pid, live.port, {
       platform: "darwin",
-      expectedCommand: port => expectedLaunchdCommand(port, { state, entry: { bun: serviceBun, cli: null } }),
+      expectedCommand: port => expectedLaunchdCommand(port, { state, entry: { bun: serviceBun, cli: null }, homes }),
     });
     if (manager.kind === "bound" && manager.backend === "launchd") json.restartBundledService = true;
   }

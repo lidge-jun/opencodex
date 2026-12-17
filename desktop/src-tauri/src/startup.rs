@@ -884,6 +884,7 @@ async fn run(app: &AppHandle, started: Instant) {
     );
     if cfg!(target_os = "macos")
         && answer.restart_bundled_service
+        && answer.liveness.role.as_deref() != Some("client")
         && app
             .try_state::<Startup>()
             .is_some_and(|startup| startup.mode() == Mode::Launch)

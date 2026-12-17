@@ -95,8 +95,10 @@ and other platforms keep the exact-version package update.
 
 On macOS, startup also handles a proxy left running after an app bundle replacement.
 `ocx resolve --json` sets `restartBundledService` only when the older listener is attested to
-the resolved home, the service registration names this bundle's executable, and the live
-launchd job's command and process tree bind it to that listener. A normal launch runs the
+the resolved home and is not a connected client, the service registration names this bundle's
+executable directly (a launcher install never qualifies), and the live launchd job's command,
+compared with the homes the registration records rather than the per-user plist, and its
+process tree bind it to that listener. A normal launch runs the
 bundled `ocx service restart` for that home once. It attaches as a guest once resolve reports
 a new attested PID serving the bundle version on the original home and port. A failed
 restart or verification leaves startup on the diagnostic page with the manual recovery
