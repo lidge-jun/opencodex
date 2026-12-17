@@ -89,6 +89,15 @@ Relay the warning and let the user run the command themselves or use the
 dashboard. The management API cannot tell an agent holding the admin token from
 the CLI, so for that route this rule is the boundary.
 
+### Antigravity task delegation
+
+Explicit Antigravity task delegation (`ocx agy-task`) is opt-in and off by
+default. An agent must never enable delegation, disable it, or widen
+`allowedWorkspaces` or `binaryPath` on the user's behalf: `ocx agy-task enable`,
+`ocx agy-task disable`, and `ocx agy-task config` refuse agent-driven runs with
+`agent_consent_required`. Relay the setup command so the human operator can
+explicitly authorize the desired workspace directories.
+
 ## Where things are installed
 
 An agent asked to install, inspect, repair, or remove opencodex needs to know what is written

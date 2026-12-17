@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 73.
+Declared capabilities: 79.
 
 ### `ocx agent subagents force`
 
@@ -218,6 +218,123 @@ Drives no management route.
 | `--json` | boolean | Emit a versioned Claude Code session directory. |
 
 - macOS/Linux only. Invokes the selected local CLI once. Returns only UUID, interactive/background kind and busy/waiting/idle status. Does not test reachability or send a message.
+
+### `ocx agy-task status`
+
+Usage: `ocx agy-task status [--json]`
+
+Inspect Antigravity task delegation settings, resolved binary, and Codex MCP snippet.
+
+State-changing: no. JSON mode: `payload`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit structured JSON. |
+
+- Opt-in and local-only; disabled by default and separate from `antigravity-acp` model routing.
+
+### `ocx agy-task enable`
+
+Usage: `ocx agy-task enable [--workspace <abs>]... [--agy-bin <abs>] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]`
+
+Enable explicit Antigravity task delegation and authorize workspace roots (human terminal only).
+
+State-changing: yes. JSON mode: `payload`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--workspace` | string | Absolute directory path to authorize (repeatable). |
+| `--agy-bin` | string | Optional absolute path to `agy` or `agy.exe`. |
+| `--timeout-ms` | number | Default timeout in ms (5000-1800000). |
+| `--max-concurrent` | number | Maximum concurrent tasks (1-4). |
+| `--mode` | string | Maximum authorized ACP execution mode (default\|plan\|accept-edits\|auto). |
+| `--json` | boolean | Emit structured JSON. |
+
+- Refuses agent-driven and CI runs with agent_consent_required.
+
+### `ocx agy-task disable`
+
+Usage: `ocx agy-task disable [--json]`
+
+Disable explicit Antigravity task delegation (human terminal only).
+
+State-changing: yes. JSON mode: `payload`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit structured JSON. |
+
+- Refuses agent-driven and CI runs with agent_consent_required.
+
+### `ocx agy-task config`
+
+Usage: `ocx agy-task config [--add-workspace <abs>]... [--remove-workspace <abs>]... [--agy-bin <abs|->] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]`
+
+Update authorized workspaces, binary path, timeout, or concurrency for Antigravity task delegation (human terminal only).
+
+State-changing: yes. JSON mode: `payload`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--add-workspace` | string | Authorize an additional workspace directory. |
+| `--remove-workspace` | string | Remove an authorized workspace directory. |
+| `--agy-bin` | string | Set absolute `agy` binary path, or `-` to clear. |
+| `--timeout-ms` | number | Default timeout in ms (5000-1800000). |
+| `--max-concurrent` | number | Maximum concurrent tasks (1-4). |
+| `--mode` | string | Maximum authorized ACP execution mode (default\|plan\|accept-edits\|auto). |
+| `--json` | boolean | Emit structured JSON. |
+
+- Refuses agent-driven and CI runs with agent_consent_required.
+
+### `ocx agy-task run`
+
+Usage: `ocx agy-task run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--model <id>] [--effort <level>] [--timeout-ms <ms>] [--mode <default|plan|accept-edits|auto>] [--json]`
+
+Delegate one complete engineering task to the official Antigravity CLI inside an authorized workspace.
+
+State-changing: yes. JSON mode: `payload`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--workspace` | string | Absolute path to an authorized workspace or worktree. |
+| `--task` | string | Task description. |
+| `--task-stdin` | boolean | Read task description from stdin. |
+| `--constraint` | string | Optional constraint (repeatable). |
+| `--acceptance` | string | Optional acceptance criterion (repeatable). |
+| `--model` | string | Optional supported Antigravity model identifier. |
+| `--effort` | string | Optional reasoning effort (minimal\|low\|medium\|high\|xhigh\|max). |
+| `--timeout-ms` | number | Execution timeout in ms (5000-1800000). |
+| `--mode` | string | Optional narrowing execution mode (cannot exceed configured executionMode). |
+| `--json` | boolean | Emit structured task result JSON. |
+
+- Requires human opt-in and an authorized workspace. Launches `agy acp --sandbox` directly and never enables `--dangerously-skip-permissions`.
+
+### `ocx agy-task mcp`
+
+Usage: `ocx agy-task mcp [--agy-bin <abs>] [--allow-workspace <abs>]...`
+
+Serve the local stdio MCP tool `delegate_antigravity_task` for Codex.
+
+State-changing: yes. JSON mode: `none`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--agy-bin` | string | Optional explicit absolute path to `agy` or `agy.exe`. |
+| `--allow-workspace` | string | Optional host-authorized workspace directory (repeatable). |
+
+- Local stdio MCP only; inert at startup and re-reads live config on each call.
 
 ### `ocx advisor`
 
