@@ -1576,6 +1576,17 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     return jsonResponse({ enabled: override.enabled === true, model: override.model?.trim() ?? "" });
   }
 
+  // #9489: the reviewer each synced catalog row resolves to and the setting that supplies it,
+  // computed by the catalog writer's own resolution. Read-only; the selectors are catalog slugs.
+  if (url.pathname === "/api/auto-review-settings/effective" && req.method === "GET") {
+    const [{ readCurrentCodexCatalog }, { describeAutoReviewModels }] = await Promise.all([
+      import("../../codex/catalog/bundled"),
+      import("../../codex/catalog/auto-review"),
+    ]);
+    const rows = describeAutoReviewModels(readCurrentCodexCatalog()?.models, config);
+    return jsonResponse({ rows, selectors: rows.map(row => row.slug) });
+  }
+
   if (url.pathname === "/api/auto-review-settings" && req.method === "PUT") {
     let raw: unknown;
     try { raw = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }

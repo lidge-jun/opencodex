@@ -739,8 +739,9 @@ diverged from that shape needs one manual sync. Provider stamps are never touche
 the whole map; use a map entry of `null` or `""` to remove that model while preserving other
 entries. Unrelated provider saves preserve previously configured values.
 
-These fields are available in `config.json`, the provider management API, and the Dashboard raw
-JSON provider editor. Dedicated form controls are not present. Native root stamps record the
+These fields are available in `config.json`, the provider management API, the Dashboard raw
+JSON provider editor, and the **Auto-review model** panel in a provider's **Settings** tab, which
+also shows each model's effective reviewer and its source. Native root stamps record the
 previous value and restore it on removal when the stamped value has not been changed externally.
 
 ### Discovered model display names
