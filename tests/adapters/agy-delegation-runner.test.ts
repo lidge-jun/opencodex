@@ -291,7 +291,7 @@ describe("agy-delegation runner and workspace security", () => {
     expect(result.status).toBe("completed");
     expect(spawnedArgs).toEqual(["acp", "--sandbox"]);
     expect(spawnedArgs).not.toContain("--dangerously-skip-permissions");
-    expect(spawnedCwd).toBe(realpathSync(repoDir));
+    expect(spawnedCwd).toBe(realpathSync.native(repoDir));
     expect(spawnedEnv.GEMINI_API_KEY).toBeUndefined();
     expect(spawnedEnv.OPENCODEX_API_AUTH_TOKEN).toBeUndefined();
     expect(scripted.receivedInit[0]?.clientCapabilities).toEqual({});
@@ -977,7 +977,7 @@ describe("agy-delegation runner and workspace security", () => {
     // 3. Per-workspace overlap lock (same or nested workspace rejected with workspace_busy)
     {
       const limiter = createAgyDelegationLimiter();
-      const held = limiter.tryAcquire(2, realpathSync(ws));
+      const held = limiter.tryAcquire(2, realpathSync.native(ws));
       expect(held.ok).toBe(true);
       const nestedBusy = await runAgyDelegatedTask(
         { task: "Nested task", workspace: sub },
@@ -1004,9 +1004,9 @@ describe("agy-delegation runner and workspace security", () => {
             realpath: async target => {
               if (target === ws) {
                 realpathCalls++;
-                return realpathCalls <= 2 ? realpathSync(ws) : realpathSync(sub);
+                return realpathCalls <= 2 ? realpathSync.native(ws) : realpathSync.native(sub);
               }
-              return realpathSync(target);
+              return realpathSync.native(target);
             },
             isDirectory: async () => true,
           },
@@ -1311,8 +1311,8 @@ describe("agy-delegation runner and workspace security", () => {
     mkdirSync(configDir, { recursive: true });
     mkdirSync(wsActive, { recursive: true });
     mkdirSync(wsOther, { recursive: true });
-    const realWsActive = realpathSync(wsActive);
-    const realWsOther = realpathSync(wsOther);
+    const realWsActive = realpathSync.native(wsActive);
+    const realWsOther = realpathSync.native(wsOther);
     const cfg = resolveAgyDelegationConfig(
       { enabled: true, allowedWorkspaces: [wsActive, wsOther], executionMode: "auto", maxConcurrentTasks: 2 },
       configDir,
@@ -1585,7 +1585,7 @@ describe("agy-delegation runner and workspace security", () => {
     const ws = join(root, "ws");
     mkdirSync(configDir, { recursive: true });
     mkdirSync(ws, { recursive: true });
-    const realWs = realpathSync(ws);
+    const realWs = realpathSync.native(ws);
     const cfg = resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws], executionMode: "auto" }, configDir);
     const lockDir = join(configDir, "agy-delegation-locks");
     const lockStatePath = join(lockDir, "active.json");
