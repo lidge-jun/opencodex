@@ -149,6 +149,7 @@ import {
 import { recordKeyAttemptFailure } from "./request-log-key-failure";
 import { recordObservedServedModel } from "../usage/log";
 import { fetchWithHeaderTimeout, physicalSendObserverInit, providerFetch, safeHostLabel, sendWithConnectionPolicy } from "./responses/fetch-helpers";
+import { adoptAttemptWire } from "./responses/attempt-wire-marks";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs, resolveJsonBodyReadTimeoutMs } from "../stall-timeout";
 import { anthropicBillingPhysicalFetch } from "../providers/anthropic-billing-ownership";
@@ -924,6 +925,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
                 resolveConnectTimeoutMs(config.connectTimeoutMs, { localUpstream }),
                 requestedStream, physicalFetch,
               );
+              adoptAttemptWire(dispatched, logCtx);
             } finally {
               try { if (physicalBudget.spendEnforced) spendReport(1); }
               finally {

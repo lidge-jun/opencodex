@@ -234,8 +234,11 @@ describe("Responses fetch-helper import boundary", () => {
       // Import-free plugin rewrite slot (src/plugins/upstream-hooks.ts).
       "../../plugins/upstream-hooks",
       "../../providers/request-pacing",
+      // #9434 per-send wire record: an import-free normalizer, and its Response marks (request-pacing only).
+      "../../usage/attempt-wire",
       // Turn-state handle redemption at the send (src/server/turn-state-handles.ts); node: built-ins only.
       "../turn-state-handles",
+      "./attempt-wire-marks",
       // Opt-in request-body codec at the final send (#7247); runtime imports are node: built-ins only.
       // Opt-in incremental Codex WS upload gate; the flag itself lives in src/config.
       "./codex-ws-incremental",

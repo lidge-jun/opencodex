@@ -10,6 +10,7 @@ import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
 import { shadowFollowCopy } from "./shadow-follow-copy";
+import { logWireCopy } from "./log-wire-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
 import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
@@ -174,6 +175,7 @@ export const tr: Record<TKey, string> = {
   ...modelsV2Copy("tr"),
   ...modelsOverallCopy("tr"),
   ...shadowFollowCopy("tr"),
+  ...logWireCopy("tr"),
   ...accountsV2Copy("tr"),
   ...subagentsV2Copy("tr"),
   ...usageV2Copy("tr"),
