@@ -170,6 +170,7 @@ import {
   isEncryptedFunctionOutputRejection, retainedReasoningStreamCandidate, retainedReasoningStreamRejection,
   outboundResponsesBodyCarriesEncryptedFunctionOutput,
   resetStreamedOpaqueBlobLogContext,
+  rememberVetoedReasoningCiphertextRejection,
   consoleGoUploadRejectionBody,
   CONSOLE_GO_UPLOAD_RETRY_DELAY_MS,
   refusedReasoningEffortDowngrade, withRawBodyReasoningEffort,
@@ -1723,6 +1724,12 @@ export async function preparePassthroughExchange(
         upstreamResponse = opaqueBlobRecovery.response;
         continue passthroughRecovery;
       }
+    } else if (upstreamResponse.status === 400 && isAutomaticReplayBlocked(upstreamResponse)) {
+      // A vetoed refusal keeps its original failure and is never resent. Only the client's next
+      // request may omit the ciphertext this destination refused (#9701).
+      await rememberVetoedReasoningCiphertextRejection({
+        response: upstreamResponse, outboundBody: request.body, parsed, signal: upstream.signal,
+      });
     }
 
     const recoveryContentType = upstreamResponse.headers.get("content-type")?.toLowerCase() ?? "";
