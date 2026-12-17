@@ -3271,7 +3271,7 @@ export const zh: Record<TKey, string> = {
   "modal.freeTierTitle": "免费层级",
   "modal.subscriptionCliTitle": "订阅 CLI，而非 API 密钥",
   "modal.subscriptionCliWarning": "此提供商不使用 API 密钥。它调用本机已登录的官方 {cli}（{cmd}），并向该 {plan} 订阅账户计费。OpenCodex 不为其存储任何密钥，在此输入的密钥也永远不会被使用。如需按 API 密钥计费，请改为添加 {apiProvider}。",
-  "modal.subscriptionCliWarningAgy": "此提供商使用在代理主机上已登录的官方 Antigravity CLI（{cmd}）。使用费用计入对应的 Google Antigravity 账户。Google 允许通过受支持的接口使用未经修改的 CLI，包括将其作为工具或子代理调用。此 OpenCodex 预设将使用范围限制为由用户主导的交互式轮次。OpenCodex 拒绝子代理轮次、组合和子代理回退路由，并根据观测到的连接判断请求是否来自本地。如果未声明的回环中继没有传递转发标头，远程请求可能看起来像本地请求。对于公开监听器，请在 dashboardTrustedProxy 中声明反向代理，或避免转发此端口。无需 API 密钥，也不会存储密钥。如需以编程方式执行任务或供多人使用，请添加 {apiProvider}。",
+  "modal.subscriptionCliWarningAgy": "此提供商使用在代理主机上已登录的官方 Antigravity CLI（{cmd}）。使用费用计入对应的 Google Antigravity 账户。Google 允许通过受支持的接口使用未经修改的 CLI，包括将其作为工具或子代理调用。默认情况下，此 OpenCodex 预设将使用范围限制为由用户主导的交互式轮次。OpenCodex 拒绝子代理轮次、组合和子代理回退路由，并根据观测到的连接判断请求是否来自本地。如果未声明的回环中继没有传递转发标头，远程请求可能看起来像本地请求。对于公开监听器，请在 dashboardTrustedProxy 中声明反向代理，或避免转发此端口。如果使用 OCX_AGY_ACP_DELEGATION=1 启动代理，选择此提供商的请求将不再因轮次类型或本地判断而被拒绝，代理接受的所有客户端都可以消耗此账户的配额。此外，即使没有客户端工具，新建和恢复的会话也会禁用 agy 内置的文件、命令和子代理工具。组合和子代理回退路由无法直接选择此提供商，但现有的重定向仍然有效。无需 API 密钥，也不会存储密钥。如需以编程方式执行任务或供多人使用，请添加 {apiProvider}。",
   "modal.freeTierDefault": "无需 API 密钥，开箱即用。",
   "modal.tab.accounts": "账户",
   "modal.tab.free": "免费",
