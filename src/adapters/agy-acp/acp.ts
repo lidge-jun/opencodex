@@ -15,7 +15,7 @@
 import { parseDataUrl } from "../image";
 import { parseAgyVersion, versionAtLeast } from "./binary";
 import { classifyAgyPromptError, type AgyRecoveryPlan } from "./recovery";
-import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxUsage } from "../../types";
+import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxToolResultMessage, OcxUsage } from "../../types";
 
 /** Hard ceiling on a single buffered stdout line. */
 export const MAX_ACP_LINE_BYTES = 8 * 1024 * 1024;
@@ -204,6 +204,37 @@ function fence(label: string, body: string): string {
 export function acpSystemText(parsed: OcxParsedRequest): string {
   return parsed.context.systemPrompt?.filter(line => line.trim().length > 0).join("\n") ?? "";
 }
+
+/**
+ * A tool result as the model reads it. Content parts arrive when the output carried media: text and the image
+ * markers acpPromptBlocks left in place are kept verbatim, every other part becomes its text marker. Encoding
+ * the parts as JSON instead escaped line breaks, quotes and Windows path separators, and inlined base64 payloads.
+ */
+function toolResultText(content: OcxToolResultMessage["content"] | undefined): string {
+  if (content === undefined) return "";
+  if (typeof content === "string") return content;
+  return content.map(part => {
+    switch (part.type) {
+      case "text":
+      case "document":
+      case "audio":
+        return part.text;
+      case "image":
+        return "[image]";
+      case "video":
+        return "[video]";
+      default:
+        return "";
+    }
+  }).join("\n");
+}
+
+/**
+ * Opens a replay that had to drop or shorten older history, so the model can tell a budget cut from a lost
+ * message. Fixed text keeps the budget arithmetic exact and carries nothing from the conversation.
+ */
+export const ACP_TRUNCATION_NOTICE =
+  "[truncated] Earlier conversation history was omitted or shortened to fit the replay budget. Continue from the latest turn below.\n";
 
 const MIN_CLIPPED_BLOCK_BYTES = 256;
 
@@ -509,7 +540,7 @@ export function buildAcpPrompt(
     const priority = index === latestUser || trailingUser(index) || index === priorUser || index === priorReply
       || index === pairedCall || index === messages.length - 1;
     if (message.role === "toolResult") {
-      const body = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
+      const body = toolResultText(message.content);
       const status = message.isError ? " error" : "";
       add(fence("Tool", `[result${status} id=${message.toolCallId}]\n${body}`), priority, { toolCallId: message.toolCallId });
       continue;
@@ -552,7 +583,7 @@ export function buildAcpPrompt(
 
   // Keep the decision, approved scope, paired call and outcome in order under pressure.
   // Reserve space for both ends of each anchor (a command result often ends with its exit status).
-  const header = "[truncated]\n";
+  const header = ACP_TRUNCATION_NOTICE;
   let remaining = budgetBytes - Buffer.byteLength(header, "utf8");
   const priority = blocks.flatMap((block, index) => block.priority ? [index] : []);
   const available = remaining - priority.length * 2;

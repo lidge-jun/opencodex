@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, mkdirSync, realpathSync, statSync, writeFileSync, chmodSync, renameSync, symlinkSync, utimesSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { acpPromptBlocks, acpTerminal, buildAcpPrompt, classifyFrame, MAX_ACP_PROMPT_BYTES, permissionCancelledFrame } from "../../src/adapters/agy-acp/acp";
+import { ACP_TRUNCATION_NOTICE, acpPromptBlocks, acpTerminal, buildAcpPrompt, classifyFrame, MAX_ACP_PROMPT_BYTES, permissionCancelledFrame } from "../../src/adapters/agy-acp/acp";
 import { matchValue, parseConfigOptions, proveModel } from "../../src/adapters/agy-acp/options";
 import { AcpTurnOutput } from "../../src/adapters/agy-acp/output-redaction";
 import { agyInstallCandidates, clearAgyVersionCacheForTests, parseAgyVersion, probeAgyVersion, readAgyExecutable, resolveAgyBinary, versionAtLeast } from "../../src/adapters/agy-acp/binary";
@@ -99,7 +99,7 @@ describe("frames", () => {
     } as unknown as OcxParsedRequest;
     const output = buildAcpPrompt(parsed, false);
     expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
-    expect(output.startsWith("[truncated]\n")).toBe(true);
+    expect(output.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
     // Boundary call-mid + clipped result stays paired, while unkept call-old and ancient chitchat are omitted.
     expect(output).toContain("[call exec id=call-mid]");
     expect(output).toContain("[result id=call-mid]\nHEAD_MID");
