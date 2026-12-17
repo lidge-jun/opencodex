@@ -120,5 +120,9 @@ describe("subscription CLI warning copy", () => {
       // The built-in tool sentence is the only place the lowercase CLI name appears.
       expect(warning, locale).toMatch(/(?:^|[^A-Za-z])agy(?:[^A-Za-z]|$)/);
     }
+    // English is canonical: it states which tools, which sessions, and that no client tools are needed.
+    expect(en["modal.subscriptionCliWarningAgy"]).toContain(
+      "disables agy's built-in file, command and subagent tools on new and resumed sessions, even without client tools",
+    );
   });
 });
