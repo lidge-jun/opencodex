@@ -29,6 +29,7 @@ import type { LogsTab } from "./logs-tab-keydown";
 import { logsTabKeyDown, readTabFromHash, selectLogsTab } from "./logs-tab-keydown";
 import { isModelRerouted, modelTitle, quotaPacingLabel, type ModelTitleTierOutcome } from "./logs-model-title";
 import { autoSpeedName, speedLabel } from "./logs-speed-label";
+import { reasoningEffortDisplay } from "./logs-effort-label";
 import { decodeRateLabelKeys } from "./logs-decode-rate";
 import { failureAttributionLabels, failureDetailLabel, failureSummary, isInterruptedWebSocketDelivery, upstreamConditionLabel } from "./logs-failure-summary";
 import "./logs-decode-rate.css";
@@ -288,28 +289,6 @@ function displayContextTokenTotal(log: LogEntry): number | undefined {
   const contextTotal = log.usage?.contextTotalTokens;
   if (typeof contextTotal !== "number") return base;
   return Math.max(base ?? 0, contextTotal) || undefined;
-}
-
-interface ReasoningLogFields {
-  requestedEffort?: string;
-  effectiveEffort?: string;
-  reasoningWireField?: string;
-  reasoningWireValue?: string | number | boolean;
-}
-
-function effortLabel(log: ReasoningLogFields): string {
-  const requested = log.requestedEffort?.replace(/\s*->\s*/g, " → ");
-  const effective = log.effectiveEffort;
-  if (!requested) return effective ?? "-";
-  // requestedEffort may already contain a cap/clamp chain (for example max->high).
-  // Only append the adapter result when it differs from that chain's terminal value.
-  if (!effective || requested === effective || requested.split(" → ").at(-1) === effective) return requested;
-  return `${requested} → ${effective}`;
-}
-
-function reasoningWireLabel(log: ReasoningLogFields): string | undefined {
-  if (!log.reasoningWireField || log.reasoningWireValue === undefined) return undefined;
-  return `${log.reasoningWireField}=${log.reasoningWireValue}`;
 }
 
 function servedModelLabel(log: { model: string; resolvedModel?: string; servedModel?: string; wireModel?: string }): ReactNode {
@@ -939,7 +918,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
               )}
               {virtualRows.map(virtualRow => {
                 const log = filteredLogs[filteredLogs.length - 1 - virtualRow.index];
-                const reasoningWire = reasoningWireLabel(log);
+                const reasoningDisplay = reasoningEffortDisplay(log, t);
                 const decodeRate = log.displayMetrics?.decodeTokPerSecond;
                 const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
                 const when = formatLogDateParts(log.timestamp, localeTag, serverTimeZone);
@@ -996,7 +975,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
                   {/* The wire field (reasoning_effort=high) stays in the title and the detail
                       dialog; as a second line it repeated the label and, in mono, outgrew the
                       column and painted over the next cell. */}
-                  {columns.effort && <td className="mono log-reasoning-cell" title={reasoningWire}>{effortLabel(log)}</td>}
+                  {columns.effort && <td className="mono log-reasoning-cell" title={reasoningDisplay.title}>{reasoningDisplay.label}</td>}
                   {columns.tokens && (
                   <td className="text-right font-mono tabular-nums" title={tokensTitle(log, t)}>
                     {(() => {
@@ -1130,7 +1109,7 @@ function LogDetailDialog({
   const unavailableCredit = cost?.kind === "unavailable" && cost.reason === "credit_cost_unrepresentable";
   const decodeRate = detail.displayMetrics?.decodeTokPerSecond;
   const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
-  const reasoningWire = reasoningWireLabel(detail);
+  const reasoningDisplay = reasoningEffortDisplay(detail, t);
   const detailFailure = failureAttributionLabels(detail, t);
   const daybreak = detail.daybreakProgramOutcome ?? detail.daybreakProgramReason;
   const summary = failureSummary(detail, detailInfo, t);
@@ -1265,7 +1244,7 @@ function LogDetailDialog({
               </>
             )}
             {(detail.requestedEffort || detail.effectiveEffort) && (
-              <><span className="muted">{t("logs.col.effort")}</span><span className="mono">{effortLabel(detail)}{reasoningWire ? ` (${reasoningWire})` : ""}</span></>
+              <><span className="muted">{t("logs.col.effort")}</span><span className="mono" title={reasoningDisplay.title}>{reasoningDisplay.label}{reasoningDisplay.wire ? ` (${reasoningDisplay.wire})` : ""}</span></>
             )}
             {detail.errorCode && (<><span className="muted">{t("logs.col.error")}</span><span className="mono">{detail.errorCode}</span></>)}
             {upstreamConditionLabel(detail.upstreamCondition, t) && (<><span className="muted">{t("logs.col.upstreamReason")}</span><span>{upstreamConditionLabel(detail.upstreamCondition, t)}</span></>)}
@@ -1438,7 +1417,7 @@ function LogDetailDialog({
                   const attemptBilling = attemptCost?.kind === "value" ? attemptCost.estimate.billing : undefined;
                   const decodeRate = attempt.displayMetrics?.decodeTokPerSecond;
                   const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
-                  const attemptReasoningWire = reasoningWireLabel(attempt);
+                  const attemptReasoning = reasoningEffortDisplay(attempt, t);
                   // A credit-billed attempt has no token allocation, so its resolved token key
                   // explains nothing about the amount; only a token-priced leg names one.
                   const matched = attemptCost?.kind === "value" && !attemptCost.estimate.billing
@@ -1473,8 +1452,8 @@ function LogDetailDialog({
                         {(attempt.requestedEffort || attempt.effectiveEffort) && (
                           <>
                             <br />
-                            <span className="mono muted text-caption log-detail-break">
-                              {effortLabel(attempt)}{attemptReasoningWire ? ` (${attemptReasoningWire})` : ""}
+                            <span className="mono muted text-caption log-detail-break" title={attemptReasoning.title}>
+                              {attemptReasoning.label}{attemptReasoning.wire ? ` (${attemptReasoning.wire})` : ""}
                             </span>
                           </>
                         )}
