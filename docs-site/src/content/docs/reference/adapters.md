@@ -1168,8 +1168,10 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   the CLI advertises either `sessionCapabilities.systemPrompt` or `_meta.antigravity.systemPrompt.append`. The flattened
   prompt bounds total text (including any fallback instruction prefix) to 180,000 UTF-8 bytes so multi-byte histories stay
   within the CLI's request budget, preserves recent anchors and paired tool calls/results contiguously from newest
-  backwards, and adds a `[truncated]` marker when older history is cut. When the CLI lacks separate system prompt
-  support, the system block is prepended to the flattened prompt and shares that UTF-8 budget.
+  backwards, and opens with a fixed `[truncated]` notice when older history is cut, telling the model that earlier history
+  was omitted or shortened to fit the budget. A tool result that carries media is replayed as its own text, with image
+  blocks in place and document, audio and video parts as short markers, never as JSON or encoded data. When the CLI
+  lacks separate system prompt support, the system block is prepended to the flattened prompt and shares that UTF-8 budget.
 - With automatic tool choice, a client tool catalog over the bridge's 128-tool limit still works when it is a Codex
   code-mode catalog (one freeform `exec` that advertises `ALL_TOOLS`, and no separate shell tool): only `exec` (and
   `wait`) is listed for the model, which calls the other helpers inside `exec`. Any other oversized catalog fails
