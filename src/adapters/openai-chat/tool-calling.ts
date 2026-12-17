@@ -1,5 +1,5 @@
 import type { OcxProviderConfig } from "../../types";
-import { declaredModelCapabilities } from "../../providers/reasoning-capabilities";
+import { declaredModelCapabilities } from "../../providers/declared-model-capabilities";
 
 /**
  * A Chat model served without a tool-call parser (#9556). vLLM-style servers refuse any request that
