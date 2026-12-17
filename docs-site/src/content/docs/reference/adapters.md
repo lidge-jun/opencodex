@@ -1186,7 +1186,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   after client-side compaction) retires the kept session and starts fresh. An HTTP Chat Completions or Responses request that carries a
   current OpenCodex API key retains the same way, scoped to that key and the request's `thread-id` header, and revoking the key retires
   its sessions. Keyless HTTP requests, reconnects, explicit branches, and frames whose metadata names another thread or forks away
-  from the socket's thread start fresh.
+  from the socket's thread start fresh. A frame that starts a new history (`history_initialization: "new"`) also starts fresh. Codex Desktop repeats that marker on every tool round of the turn, so a repeat that immediately follows it on the same socket, for the socket's thread, the same `turn_id` and `request_kind: "turn"` with no fork parent, keeps the socket's retention scope; the kept session is still matched against the model, system text and history as above.
 - The context in use reported to the client never falls below the size of the client's own transcript. A resumed
   session receives only the new messages and a full replay is clipped to the 180,000-byte budget, so the CLI's own count
   can be far below the history Codex holds and later replays in full to another model. Usage therefore reports the larger
