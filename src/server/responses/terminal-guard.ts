@@ -355,7 +355,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
         if (recoverBrowser && (awaitingBrowserAnswer || !analysisEnabled)) {
           yield { type: "error", status: 502, code: "terminal_continuation_failed",
             message: "Provider ended the browser turn without an answer", errorType: "server_error",
-            usage: mergeUsage(accumulatedUsage, event.usage, continuations > 0) };
+            usage: mergeUsage(accumulatedUsage, event.usage, continuationSent()) };
           return;
         }
         const analysis = analysisEnabled && !browser?.matched && !awaitingBrowserAnswer

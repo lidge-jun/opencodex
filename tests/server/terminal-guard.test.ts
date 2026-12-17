@@ -620,6 +620,28 @@ describe("Codex browser completion", () => {
     }
   });
 
+  test.each([[2, 3, 5], [2, undefined, undefined]])(
+    "a browser re-ask that ends without an answer keeps a charge only when both sent legs reported one (%s, %s)",
+    async (first, second, total) => {
+      const charged = (input: number | undefined): AdapterEvent => ({ type: "done", stopReason: "end_turn", usage: {
+        inputTokens: 10, outputTokens: 2,
+        ...(input === undefined ? {} : { providerCredits: input, providerCost: { input, output: 0, cacheRead: 0, cacheWrite: 0 } }),
+      } });
+      let sends = 0;
+      const output: AdapterEvent[] = [];
+      for await (const event of guardTerminalEventStream({
+        parsed: browserRequest(), adapterName: "anthropic", inboundWire: "responses",
+        firstEvents: (async function* () { yield text(marker); yield charged(first); })(),
+        continuation: () => (async function* () { sends++; yield text(marker); yield charged(second); })(),
+        continuationSends: () => sends,
+      })) output.push(event);
+      expect(sends).toBe(1);
+      const terminal = output.at(-1) as Extract<AdapterEvent, { type: "error" }>;
+      expect(terminal).toMatchObject({ type: "error", code: "terminal_continuation_failed", usage: { inputTokens: 20, outputTokens: 4 } });
+      expect(terminal.usage?.providerCost).toEqual(total === undefined ? undefined : { input: total, output: 0, cacheRead: 0, cacheWrite: 0 });
+    },
+  );
+
   test("leaves examples, old browser turns, and other client protocols alone", async () => {
     const prior = browserRequest();
     prior.context.messages.push({ role: "user", content: "Show me the marker.", timestamp: 3 });
