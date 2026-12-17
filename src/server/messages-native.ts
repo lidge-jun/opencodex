@@ -120,6 +120,7 @@ import {
 } from "./messages-shared";
 import { beginInferenceAttempt, type InferenceAttempt } from "./inference/attempt";
 import type { ComboProtocolSource } from "./responses/core-combo-native";
+import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
 import type { ProtocolEnvelope } from "../protocols/envelope";
 import { observeNativeMessagesReplayBoundary, preflightNativeMessagesResponse } from "./messages-native-preflight";
 import { createFinalRequestLog, type FinalRequestLogMeta } from "./inference/final-log";
@@ -232,6 +233,7 @@ interface NativeMessagesExecution extends HandleNativeMessagesOptions {
   sendBudget?: RequestExecutionBudget;
   comboDispatchPermit?: SingleUseDispatchPermit;
   turnAdmissionLease?: AdmissionLease;
+  onWireSend?: () => void;
   onFirstOutput?: () => void;
 }
 
@@ -249,6 +251,7 @@ export function createNativeMessagesComboSource(input: Omit<HandleNativeMessages
       selector: { ...input.selector, routeSelector: String(child.body.model ?? "") },
       finishLog: child.finishLog, sendBudget: child.sendBudget,
       comboDispatchPermit: child.comboDispatchPermit, turnAdmissionLease: child.turnAdmissionLease,
+      onWireSend: child.onWireSend,
       onFirstOutput: child.onFirstOutput,
     }, child.attemptHandle),
   };
@@ -541,6 +544,8 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   attemptHandle.seal(logCtx.accountLogLabel);
   recordAttemptRequestedEffort(logCtx);
   const { attempt } = attemptHandle;
+  const auto = prepareNativeAutoSpeed(config, body);
+  const onWireSend = options.onWireSend ?? nativeAutoSendObserver(attempt, auto?.report);
   const bindUsage = (usage: OcxUsage | undefined) => {
     if (!usage) return;
     if (!recordKeyWireAttemptUsage(logCtx, usage)) {
@@ -710,7 +715,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   const buildActiveRequest = () => {
     // Exact combo replay preserves TTL-less breakpoints; an explicit operator TTL still wins.
     const wireConfig = options.sendBudget && config.cacheRetention === undefined ? { ...config, cacheRetention: "short" as const } : config;
-    const built = buildAnthropicMessagesPassthroughRequest(activeProvider, route.modelId, body, wireConfig, {
+    const built = buildAnthropicMessagesPassthroughRequest(activeProvider, route.modelId, auto?.body ?? body, wireConfig, {
       callerAnthropicBeta: options.callerAnthropicBeta,
       providerAccountUuid: oauthBinding?.providerAccountUuid,
       clientIdentity: options.clientIdentity,
@@ -806,6 +811,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
           providerName: route.providerName,
           modelId: route.modelId,
           turnReplayBodyTap: false,
+          onWireSend,
           onPhysicalDispatch: options.sendBudget && options.comboDispatchPermit ? () => {
             if (!physicalBudget.spendEnforced) {
               // As native Chat: an observe-only start was already claimed before the send.

@@ -581,7 +581,7 @@ expire at reset or six hours after detection. Main-card/settings DTOs and live C
 only window kind, previous/current percentage and observation time; the notice says possible usage
 outside opencodex because a long-running request can also explain the rise.
 
-**JEV advisory publication.** Codex account-store load/persist, native-main cache transitions and accepted quota producers feed [loaded advisory quota](jev-decision.md#loaded-advisory-quota) only through the opt-in slot `src/lib/decision-quota-sink.ts`, a no-op unless a live JEV combo enables signals; these owner-observed generations stay separate from display caches and serving-account selection, and Codex header/WHAM parsers keep an explicit invalid reset invalid without changing display, durable history or hard-policy parsing.
+**Advisory quota publication.** Codex account-store reads and writes, native-main cache transitions and accepted quota producers use `src/lib/decision-quota-sink.ts` under the [shared Auto speed and JEV activation rule](jev-decision.md#loaded-advisory-quota). These owner-observed generations stay separate from display caches and serving-account selection. Codex header and WHAM parsers preserve invalid resets without changing display, durable history or hard-policy parsing.
 
 ## Permanent refusal auto-pause
 
@@ -595,3 +595,5 @@ queued sends. Confirmed permanent refusals preserve credentials instead of forci
 refresh; threshold-triggered retries retain fixed-selector, file and send-budget guards.
 
 Ultra Fast roster resolution uses a locally selected version raised to the Ultra Fast floor, independent of caller headers and exempt from caller-version miss limits. The per-account cache keeps both locally trusted version keys when evicting caller-selected versions. Cached Ultra Fast models are display evidence only; dispatch resolves the current credential again. When no eligible retry account remains, the original upstream response is retained.
+
+After account selection, Auto checks the live credential against the fingerprint of a confirmed, unexpired roster at that same trusted Ultra Fast version. It never uses the display list as a grant or fetches another roster to upgrade a request. A full quota window keeps Auto at Standard even when the account may use credits. Every Auto Ultrafast send, including a Pool retry, rechecks the allowlist, quota and cached grant after the queue wait and against the final headers. Losing permission refuses the prepared send locally without moving to another target or cooling the Combo for the next request.

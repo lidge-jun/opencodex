@@ -17,7 +17,7 @@ import { openRouterProviderPayload, resolveOpenRouterRouting } from "../provider
 import { resolveVercelGatewayRouting, vercelGatewayProviderPayload } from "../providers/vercel-gateway-routing";
 import { fastPolicyForModel } from "../providers/service-tier";
 import { applyGithubCopilotContextTier } from "../providers/github-copilot-context";
-import { createAdapterTierMetadata, decideTier, emittedFastWire, type AdapterTierMetadata } from "../providers/fastwire";
+import { captureServiceTier, createAdapterTierMetadata, decideTier, emittedFastWire, type AdapterTierMetadata } from "../providers/fastwire";
 import {
   isTranslatorBudgetExceededError,
   retainTranslatedEventBatch,
@@ -237,11 +237,12 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         }
         if (parsed.stream) body.stream_options = { include_usage: true };
         applyChatDestinationPolicy(body, provider);
-        const bodyJson = JSON.stringify(applyGithubCopilotContextTier(body, provider, parsed.modelId, incoming?.providerName));
+        const wireBody = applyGithubCopilotContextTier(body, provider, parsed.modelId, incoming?.providerName);
+        const bodyJson = JSON.stringify(wireBody);
         const tierLog = createAdapterTierMetadata(
           parsed.options.tierObservation,
           parsed.options.tierDecision,
-          ...emittedFastWire(parsed, body),
+          ...emittedFastWire(parsed, wireBody),
         );
         if (isDebugEnabled()) {
           let host = "upstream";
@@ -262,6 +263,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           method: "POST",
           headers,
           body: bodyJson,
+          outboundServiceTier: captureServiceTier(bodyJson, wireBody),
           ...(reasoningLog ? { reasoningLog } : {}),
           ...(tierLog ? { tierLog } : {}),
         };

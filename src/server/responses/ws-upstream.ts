@@ -177,6 +177,7 @@ export async function codexWsUpstreamFetch(
   caller?: string,
   recoverPhysicalSend?: (send: () => Promise<void>, estimatedInputTokens: number) => Promise<boolean>,
   providerName?: string,
+  onFrameSent?: (serviceTier: unknown, model?: unknown) => void,
 ): Promise<Response> {
   const prepared = prepareCodexWsRequest(url, init);
   if (!prepared) return sseFallback(url, prepareCodexHttpInit(url, init));
@@ -286,7 +287,7 @@ export async function codexWsUpstreamFetch(
     nativeControl: control,
     // The exchange reports the frame that actually leaves: the delta for an incremental send,
     // the full create for its cache-miss recovery (#8453 replay guard).
-    beforeContinuation, onPhysicalDispatch, onContinuationDispatch,
+    beforeContinuation, onPhysicalDispatch, onContinuationDispatch, onFrameSent,
     recoverPhysicalSend: recoverPhysicalSend && (send => recoverPhysicalSend(send, estimateTokens(frameText, prepared.model))),
     preOutputRefusalHold,
     bunVersion: typeof runtime === "string" ? runtime : runtime.version,
