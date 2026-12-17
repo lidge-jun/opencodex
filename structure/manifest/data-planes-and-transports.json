@@ -491,6 +491,8 @@
       "src/server/management/link-enrollment.ts",
       "src/server/management/link-recover-route.ts",
       "src/cli/link-recover.ts",
+      "src/cli/link-ephemeral.ts",
+      "src/server/management/link-ephemeral-routes.ts",
       "native/ocx-child/",
       "src/lib/gui-pair-intent.ts",
       "src/lib/windows-owner-acl.ts",

@@ -109,7 +109,7 @@ import {
   markTrustedHubManagementRequest,
   jsonResponse,
   admissionFields,
-  resolveApiAuth,
+  resolveApiAuth, linkAdmissionOptions,
   resolveResponsesApiAuth,
   resolveFilteredReplayPrincipal,
   resolveContextPrincipal,
@@ -356,7 +356,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }
       }
       const url = requestUrl;
-      const admissionOptions = { linkIngress: policy.linkIngress?.allowedKeyIds };
+      const admissionOptions = linkAdmissionOptions(policy);
       markActivity(`${req.method} ${url.pathname}`);
 
       // Readiness is exact-GET on the literal /readyz path. Compare the DECODED
