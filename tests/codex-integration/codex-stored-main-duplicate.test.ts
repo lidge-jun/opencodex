@@ -413,10 +413,14 @@ describe("stored Pool duplicate of native main", () => {
   });
 });
 
-test("owned API-key-only login retires the prior ChatGPT collision", () => {
+test.each(["api_key", "apikey"] as const)("owned API-key-only login (%s) retires the prior ChatGPT collision", authMode => {
   native();
   expect(codexAccountUnusableReason(config, poolId)).toBe("duplicate_main");
-  writeFileSync(join(process.env.CODEX_HOME!, "auth.json"), JSON.stringify({ auth_mode: "api_key", OPENAI_API_KEY: "fake-native-key" }));
+  writeFileSync(join(process.env.CODEX_HOME!, "auth.json"), JSON.stringify({
+    auth_mode: authMode,
+    OPENAI_API_KEY: "fake-native-key",
+    tokens: null,
+  }));
   reconcileMainCodexAccountRuntimeState();
   expect(codexAccountUnusableReason(config, poolId)).toBeUndefined();
 });

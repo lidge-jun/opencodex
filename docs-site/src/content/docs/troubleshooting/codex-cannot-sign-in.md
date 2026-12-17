@@ -126,6 +126,26 @@ launched, use the device flow instead:
 ocx account login openai --device
 ```
 
+A valid native API-key login in `$CODEX_HOME/auth.json` (`"auth_mode": "apikey"`
+as written by Codex CLI, `"api_key"`, or omitted `auth_mode`, with nullish
+`tokens` and a non-blank `OPENAI_API_KEY`) has no ChatGPT identity to collide
+with, so it does not block Pool OAuth collision checks or Pool-only pause and
+resume. A valid ChatGPT login continues to participate in collision checks and
+linked pause/resume normally, while unreadable or malformed auth files and
+envelopes that lack both `tokens.access_token` and a valid API-key-only shape
+(such as `"chatgpt"` without an `access_token`) fail closed with a retryable
+refusal.
+
+After OAuth completes, account warmup normally probes `gpt-5.6-luna` first and
+retries with `gpt-5.5` and then `gpt-6-luna` on HTTP `400` or `404` responses
+(for example, model-provisioning rejections on workspaces that have retired 5.x
+models). Authentication failures (`401`/`403`), rate limits (`429`), and request
+timeouts stop fallback immediately rather than retrying other models. When the
+authenticated usage lookup confirms an exhausted quota, login instead saves the
+account as **Validation pending** without sending a warmup model request,
+leaving it unavailable for routing until validated (see
+[Codex account warmup](/guides/codex-integration/#codex-account-warmup)).
+
 See [Codex Integration](/guides/codex-integration/) for what the injection
 writes and how routing is chosen.
 

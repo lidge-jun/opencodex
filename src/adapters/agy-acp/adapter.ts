@@ -54,6 +54,7 @@ import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuota
 import { AgyToolCatalogError, stageClientTools } from "./client-tools";
 import { createAcpImageWorkBudget, fitAcpImages, type AcpImageWorkBudget } from "./images";
 import { agyAcpPolicyRefusal } from "./policy";
+import { clientTranscriptTokens, floorTranscriptUsage } from "./transcript-usage";
 
 /** Identity only: the transport is stdio. Never fetched. */
 export const AGY_ACP_IDENTITY_URL = "https://antigravity.google/docs/cli/acp";
@@ -524,7 +525,9 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       yield failure("agy_acp_protocol", "runTurn only");
     },
 
-    async runTurn(parsed: OcxParsedRequest, incoming: IncomingMeta, emit: (event: AdapterEvent) => void) {
+    async runTurn(parsed: OcxParsedRequest, incoming: IncomingMeta, emitToClient: (event: AdapterEvent) => void) {
+      // agy reports its own (resumed or clipped) session; the client must see its full transcript (./transcript-usage.ts).
+      const emit = floorTranscriptUsage(emitToClient, () => clientTranscriptTokens(parsed, provider));
       // First, before any probe or spawn: the use policy (defense in depth behind the pipeline preflight).
       const refusal = agyAcpPolicyRefusal({
         headers: incoming.headers, body: parsed._rawBody, comboAttempt: incoming.comboAttempt,
