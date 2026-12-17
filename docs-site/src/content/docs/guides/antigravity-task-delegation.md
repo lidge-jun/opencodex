@@ -5,7 +5,7 @@ description: Opt-in local task delegation from Codex to the official Antigravity
 
 OpenCodex can delegate complete local engineering tasks from Codex to the unmodified official Antigravity CLI (`agy acp --sandbox`). Antigravity runs as an independent agent in an authorized workspace or worktree using its own reasoning, tools, sign-in, and permission engine, and returns a structured summary with independently observed git changes for Codex to review.
 
-This workflow is **separate from the `antigravity-acp` model-routing provider**. OpenCodex's existing `antigravity-acp` restrictions (`agy_acp_interactive_only` and `agy_acp_local_only`) remain unchanged.
+This workflow is **separate from the `antigravity-acp` model-routing provider**. That provider's two request restrictions (`agy_acp_interactive_only` and `agy_acp_local_only`) apply by default, and starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts them. Its configuration selector rules apply either way (see [Antigravity CLI (ACP, local)](/guides/api-key-catalog/#antigravity-cli-acp-local)).
 
 ## Prerequisites and policy
 
