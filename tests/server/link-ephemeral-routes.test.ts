@@ -36,7 +36,9 @@ function harness(initial: LinkStore = { version: 1, listenerPort: 18181, links: 
     run: async argv => { ssh.push(argv.join(" ")); throw new Error("ssh must not run"); },
     spawnTunnel: argv => { ssh.push(argv.join(" ")); throw new Error("ssh must not run"); },
   };
+  const supervisorState = { running: true };
   const supervisor: LinkSupervisor = {
+    running: () => supervisorState.running,
     start() {}, ensureStarted: async () => { events.push("supervisor"); }, reload: async () => { events.push("reload"); },
     stopLink: async id => { events.push("stop:" + id); }, status: () => [], stop: async () => {},
   };
@@ -78,7 +80,7 @@ function harness(initial: LinkStore = { version: 1, listenerPort: 18181, links: 
   };
   const issue = (instanceId: string, generation: number, leaseTtlSeconds = 600, tunnelPort = 19200) =>
     call("/api/link/ephemeral", { instanceId, generation, leaseTtlSeconds, tunnelPort });
-  return { cfg, deps, events, ssh, clock, call, issue, hooks, get store() { return current; } };
+  return { cfg, deps, events, ssh, clock, call, issue, hooks, supervisorState, get store() { return current; } };
 }
 
 const keyIds = (cfg: OcxConfig) => (cfg.apiKeys ?? []).map(key => key.id);
@@ -196,6 +198,31 @@ describe("POST /api/link/ephemeral", () => {
     expect(JSON.stringify(late.body)).not.toContain("ocx_data_");
   });
 
+  test("a purge of a lease is refused before anything changes: there is no machine to clean", async () => {
+    const h = harness();
+    const first = await h.issue("vm-a", 1);
+    const answer = await h.call("/api/link/" + first.body!.linkId, { purge: true }, "admin-token", "DELETE");
+    expect(answer.status).toBe(409);
+    expect(answer.body!.error.code).toBe("purge_unsupported");
+    expect(h.store.links.map(link => link.id)).toEqual([first.body!.linkId]);
+    expect(h.ssh).toEqual([]);
+  });
+
+  test("renewing or removing a lease never starts a stopped supervisor (a Home whose listener could not bind)", async () => {
+    const h = harness();
+    const first = await h.issue("vm-a", 1);
+    h.supervisorState.running = false;
+    const before = h.events.filter(event => event === "reload").length;
+    expect((await h.call("/api/link/ephemeral/renew", { instanceId: "vm-a", generation: 1, leaseTtlSeconds: 900 })).status).toBe(200);
+    expect((await h.call("/api/link/" + first.body!.linkId, undefined, "admin-token", "DELETE")).status).toBe(200);
+    expect(h.events.filter(event => event === "reload").length).toBe(before);
+    expect(h.store.links).toEqual([]);
+    h.supervisorState.running = true;
+    await h.issue("vm-b", 1);
+    expect((await h.call("/api/link/ephemeral/renew", { instanceId: "vm-b", generation: 1, leaseTtlSeconds: 900 })).status).toBe(200);
+    expect(h.events.filter(event => event === "reload").length).toBeGreaterThan(before);
+  });
+
   test("a bodyless revoke removes an ephemeral link without SSH or a tombstone", async () => {
     const h = harness();
     const first = await h.issue("vm-a", 1);
@@ -279,6 +306,8 @@ describe("lease key admission", () => {
     const issued = (await h.issue("vm-a", 3, 600)).body!;
     const plain = await h.call("/api/link/status", undefined, "admin-token", "GET");
     expect(plain.body!.links[0]).not.toHaveProperty("lease");
+    // No planted Child to purge or restore: the dashboard must not offer either for a lease row.
+    expect(plain.body!.links[0]).not.toHaveProperty("childKind");
     const leased = await h.call("/api/link/status?lease=1", undefined, "admin-token", "GET");
     expect(leased.body!.links[0]).toMatchObject({ id: issued.linkId, direction: "client-initiated", lease: { instanceId: "vm-a", generation: 3, expiresAt: new Date(NOW + 600_000).toISOString() } });
     expect(JSON.stringify(leased.body)).not.toContain(leaseKeyFingerprint(issued.key));

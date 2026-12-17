@@ -153,8 +153,11 @@ export async function renewEphemeralLease(ctx: ManagementContext, state: LinkRou
     if (outcome === "mismatch") return fail("lease_generation_mismatch", "Another generation of this instance holds the lease.", 409);
     if (outcome === "expired") return fail("lease_expired", "The lease has expired; issue a newer generation.", 409);
     if (outcome === "removal") return removalInProgress();
-    // The supervisor re-reads the store so its lease timer sees the new expiry.
-    try { await state.supervisor.reload(); } catch { /* the next sweep tick re-reads the store itself */ }
+    // The supervisor re-reads the store so its lease timer sees the new expiry. Never while it is stopped: its reload would
+    // start it, and with it every Home-initiated tunnel, on a Home whose listener could not bind (the fallback sweep runs).
+    if (state.supervisor.running?.() !== false) {
+      try { await state.supervisor.reload(); } catch { /* the next sweep tick re-reads the store itself */ }
+    }
     // Answer the lease as it stands after that wait, never one a revoke, a replacement or the sweep has ended.
     let live: LinkRecord | undefined;
     try { live = readStoreFor(ctx).links.find(link => link.id === outcome.id); } catch { live = undefined; }

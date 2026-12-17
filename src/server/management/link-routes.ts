@@ -276,6 +276,8 @@ async function remove(ctx: ManagementContext, state: LinkRouteState, id: string)
   if (!releaseLink) return fail("link_operation_in_progress", "A Child operation is running on this link; wait for it to finish, then remove the link.", 409);
   // The body is judged after the reservation, as it was before revokes were journalled (404, then 409, then 400).
   if (!valid) { releaseLink(); return fail("invalid_body", "force and purge must be booleans and cannot both be true.", 400); }
+  // An ephemeral lease (link.ephemeral/1) has no machine this Home reaches, so nothing could be purged: refuse before any change.
+  if (purge && target.record.lease) { releaseLink(); return fail("purge_unsupported", "An ephemeral lease link has no machine this Home can clean; revoke it without --purge.", 409); }
   try {
     // Enrollment and revoke of one alias are serialized: a force revoke cannot run between a purge and its receipt.
     // Also whenever a tombstone names this alias: recover may run against that machine under the alias lock.
@@ -700,7 +702,8 @@ async function removeReserved(
       state.listener.closeLinkSockets?.(id);
       clearCompensationFailed(id, compensationPath());
       state.compensationFailures?.delete(id);
-      await state.supervisor.reload();
+      // Removing a lease needs no tunnel change; a stopped supervisor is not started by it (link.ephemeral/1).
+      if (!record.lease || state.supervisor.running?.() !== false) await state.supervisor.reload();
       await reconcileLinkListener(ctx, state.listener);
       try { journal.beforeReceiptCleared?.(); } catch {
         return fail("operation_journal_failed", "The link removal finished, but its operation journal could not be updated; repeat the request.", 500);

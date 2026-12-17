@@ -107,3 +107,19 @@ test("ocx link status asks for leases and validates them strictly", async () => 
     expect(await runLinkCommand(["status", "--json"], deps(fakeFetch(status({ ...lease, generation: 0 }), [])))).toBe(1);
   } finally { output.restore(); }
 });
+
+test("a forced revoke of a lease points at the instance, not at a tombstone recovery", async () => {
+  const store = { version: 1 as const, listenerPort: 19100, links: [{
+    id: issued.linkId, alias: "microvm-7", direction: "client-initiated" as const, hostKeyFingerprint: null, tunnelPort: 19200,
+    apiKeyId: issued.apiKeyId, createdAt: "2026-12-17T00:00:00.000Z", childKind: "ephemeral" as const,
+    lease: { ...lease, keyFingerprint: "a".repeat(64) },
+  }] };
+  const output = capture();
+  try {
+    const code = await runLinkCommand(["revoke", "--link-id", issued.linkId, "--force", "--yes", "--json"], { ...deps(fakeFetch({ linkId: issued.linkId }, [])), readStore: () => store });
+    expect(code).toBe(0);
+    const printed = JSON.parse(output.stdout.join("\n"));
+    expect(printed.recovery).toContain("ephemeral lease");
+    expect(printed.recovery).not.toContain("ocx link recover");
+  } finally { output.restore(); }
+});

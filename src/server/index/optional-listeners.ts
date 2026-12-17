@@ -162,7 +162,8 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
     let current: ReturnType<typeof readLeaseStore>;
     try { current = readLeaseStore(); } catch { return; }
     if (!hasLeaseRecords(current)) { stopLeaseFallback(); return; }
-    if (supervisor.running?.() || !hasExpiredLease(current, Date.now())) return;
+    if (supervisor.running?.()) { stopLeaseFallback(); return; }
+    if (!hasExpiredLease(current, Date.now())) return;
     try { sweepLeases(); } catch (error) { console.warn(`[link] lease sweep failed: ${error instanceof Error ? error.name : "unknown"}`); }
   };
   const startLeaseFallback = (): void => {
@@ -323,6 +324,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
       stopJevQuotaActivation = startJevQuotaActivation(ctx.config);
     },
     abortStart() {
+      stopLeaseFallback();
       try { localControl.abort(); } catch { /* the startup error is the one worth reporting */ }
     },
     ensureStarted: () => linkListener.ensureStarted().then(() => syncChildOpsHost()),

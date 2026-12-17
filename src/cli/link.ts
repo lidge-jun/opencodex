@@ -402,10 +402,13 @@ async function runRevoke(args: string[], deps: LinkCliDeps): Promise<void> {
   // The Child type the forced revoke's step depends on; unknown for a link saved before the Home recorded it, a link the store does
   // not list, or a store the CLI cannot read (then no tombstone may have been kept, and the machine may run either install).
   let childKind: "ephemeral" | "full" | "unknown" = "unknown";
+  let leased = false;
   if (force) {
     try {
       const store = (deps.readStore ?? (() => readLinkStore(linkStorePath())))();
-      const kind = store.links.find(l => l.id === linkId)?.childKind;
+      const listed = store.links.find(l => l.id === linkId);
+      const kind = listed?.childKind;
+      leased = listed?.lease !== undefined;
       if (kind === "ephemeral" || kind === "full") childKind = kind;
     } catch { /* the unknown-type step covers a store that cannot be read */ }
   }
@@ -446,7 +449,10 @@ async function runRevoke(args: string[], deps: LinkCliDeps): Promise<void> {
     remoteCleanup = "unverified";
   }
   if (force) {
-    const recovery = childKind === "ephemeral"
+    const recovery = leased
+      // link.ephemeral/1: the Home keeps no tombstone and has no route to the instance; its key stopped working with the record.
+      ? "This was an ephemeral lease link: its key is refused from now on and there is nothing on this Home to recover. Detach the instance's ocx-child or destroy the instance."
+      : childKind === "ephemeral"
       // Never a bare local disconnect: a forced revoke is also the remedy when the Child now belongs to another link, a hub or
       // another Home, and a disconnect run there would remove that link. The link-bound recover checks ownership itself.
       ? `Run ocx link recover --link-id ${linkId} once the machine answers: it acts only when the machine's records name this link or nothing at all, and refuses a machine another link owns.`

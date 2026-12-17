@@ -370,7 +370,8 @@ export function projectLinkStatus(
     direction: record.direction,
     ...stateDetails(record, byId.get(record.id), compensation),
     tunnelPort: record.tunnelPort,
-    ...(record.childKind ? { childKind: record.childKind } : {}),
+    // A lease row (link.ephemeral/1) is no planted Child the Home can purge or restore: its kind stays internal.
+    ...(record.childKind && !record.lease ? { childKind: record.childKind } : {}),
     ...(record.exclusive ? { exclusive: true as const } : {}),
     ...(record.explicitRoute ? { explicitRoute: { ...record.explicitRoute } } : {}),
     ...parity(record.id),
