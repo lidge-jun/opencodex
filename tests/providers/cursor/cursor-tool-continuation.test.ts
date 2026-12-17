@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { create, fromBinary } from "@bufbuild/protobuf";
-import { handleCursorNativeKv } from "../../../src/adapters/cursor/native-exec";
+import { handleCursorNativeKv, releaseCursorBlobRequestScope } from "../../../src/adapters/cursor/native-exec";
 import { CURSOR_GROK_CODE_MODE_CONTINUATION_GUIDANCE, encodeCursorRunRequest } from "../../../src/adapters/cursor/protobuf-request";
 import {
   AgentClientMessageSchema,
@@ -424,6 +424,12 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     }
   }
 
+  function prepareTraceFixture(request: Parameters<typeof prepareCursorRunRequest>[0]) {
+    const { bytes, wireTools, blobRequestScope } = prepareCursorRunRequest(request);
+    releaseCursorBlobRequestScope(blobRequestScope);
+    return { bytes, wireTools };
+  }
+
   function runSyntheticPipeline(opts: {
     targetTool?: string;
     body: Record<string, unknown>;
@@ -436,7 +442,7 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     const turn = claimCursorClientToolTraceTurn(request);
     expect(turn).toBeDefined();
     turn!.beginAttempt();
-    const prepared = prepareCursorRunRequest(request);
+    const prepared = prepareTraceFixture(request);
     const runMsg = fromBinary(AgentClientMessageSchema, prepared.bytes);
     const wireNames = runMsg.message.case === "runRequest"
       ? (runMsg.message.value.mcpTools?.mcpTools ?? []).map(t => t.toolName || t.name)
@@ -600,7 +606,7 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     const parsed = parseRequest({ model: "cursor/gemini-4-argon", input: "Dotted", tools: namespaceTools } as never);
     const req = createCursorRequest(parsed);
     req._clientToolTraceTurn = claimCursorClientToolTraceTurn(req);
-    const prepared = prepareCursorRunRequest(req);
+    const prepared = prepareTraceFixture(req);
     req._clientToolTraceTurn!.beginAttempt();
     req._clientToolTraceTurn!.noteWireTools(prepared.wireTools);
     req._clientToolTraceTurn!.markUpstreamOpened();
@@ -655,7 +661,7 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     const step1Req = createCursorRequest(step1Parsed);
     const turn1 = claimCursorClientToolTraceTurn(step1Req)!;
     turn1.beginAttempt();
-    turn1.noteWireTools(prepareCursorRunRequest(step1Req).wireTools);
+    turn1.noteWireTools(prepareTraceFixture(step1Req).wireTools);
     turn1.markUpstreamOpened();
     // Model called `write` instead of targeted `read`.
     turn1.noteStructuredTool("write");
@@ -689,7 +695,7 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     })!;
     expect(step2Turn).toBeDefined();
     step2Turn.beginAttempt();
-    step2Turn.noteWireTools(prepareCursorRunRequest(step1Req).wireTools);
+    step2Turn.noteWireTools(prepareTraceFixture(step1Req).wireTools);
     step2Turn.markUpstreamOpened();
     step2Turn.noteTransportText();
     const step2Entry = step2Turn.finalize();
@@ -769,7 +775,7 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     const turn = claimCursorClientToolTraceTurn(req)!;
     req._clientToolTraceTurn = turn;
     turn.beginAttempt();
-    turn.noteWireTools(prepareCursorRunRequest(req).wireTools);
+    turn.noteWireTools(prepareTraceFixture(req).wireTools);
     turn.markUpstreamOpened();
     turn.noteStructuredTool("ocx_client_read");
     turn.noteRelayedTool("read", "call_functions_read");
@@ -803,7 +809,7 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     const otherTurn = claimCursorClientToolTraceTurn(otherReq)!;
     otherReq._clientToolTraceTurn = otherTurn;
     otherTurn.beginAttempt();
-    otherTurn.noteWireTools(prepareCursorRunRequest(otherReq).wireTools);
+    otherTurn.noteWireTools(prepareTraceFixture(otherReq).wireTools);
     otherTurn.markUpstreamOpened();
     otherTurn.noteStructuredTool("mcp__other__read");
     otherTurn.noteRelayedTool("mcp__other__read", "call_other_read");
@@ -818,6 +824,58 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
       observedFrames: { structuredTool: false, assistantText: false, upstreamError: false },
     });
     resetCursorClientToolTraceForTests();
+  });
+
+  test("keeps a literal client prefix distinct from the selected tool's wire prefix", () => {
+    const tools = ["read", "ocx_client_read"].map(name => ({
+      type: "function", name, description: name, parameters: { type: "object", properties: {} },
+    }));
+    try {
+      for (const [targetTool, matched] of [["functions.read", false], ["functions.ocx_client_read", true]] as const) {
+        armCursorClientToolTrace({ targetTool });
+        const req = createCursorRequest(parseRequest({ model: "cursor/gemini-4-argon", input: "Read", tools } as never));
+        const turn = claimCursorClientToolTraceTurn(req)!;
+        req._clientToolTraceTurn = turn;
+        turn.beginAttempt();
+        turn.noteWireTools(prepareTraceFixture(req).wireTools);
+        turn.markUpstreamOpened();
+        turn.noteStructuredTool("ocx_client_ocx_client_read");
+        turn.noteRelayedTool("ocx_client_read", "literal");
+        expect(turn.finalize()).toMatchObject({
+          observedFrames: { structuredTool: matched },
+          relay: matched ? "tool" : "none",
+          reasonCode: matched ? "ok" : "other_tool_called",
+        });
+      }
+    } finally {
+      resetCursorClientToolTraceForTests();
+    }
+  });
+
+  test("enforces the deadline on completion without polling and renews after the first tool call", () => {
+    let now = 1_000_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      armCursorClientToolTrace();
+      const first = claimCursorClientToolTraceTurn({ conversationId: "expires" })!;
+      first.noteRelayedTool("read", "one");
+      now += 4 * 60_000;
+      expect(first.finalize()?.autoDisarmed).toBe(false);
+      now += 2 * 60_000;
+      const continuation = claimCursorClientToolTraceTurn({
+        conversationId: "expires",
+        rawMessages: [{ role: "toolResult", toolCallId: "one", toolName: "read", content: "ok", isError: false, timestamp: now }],
+      })!;
+      continuation.noteRelayedTool("read", "two");
+      now += 3 * 60_000;
+      expect(continuation.finalize()).toBeUndefined();
+      const view = getCursorClientToolTraceView();
+      expect(view.armed).toBe(false);
+      expect(view.entries.map(entry => entry.stepOrdinal)).toEqual([1]);
+    } finally {
+      clock.mockRestore();
+      resetCursorClientToolTraceForTests();
+    }
   });
 
   test("consumes matched continuation call IDs while keeping parallel calls eligible", () => {
@@ -855,7 +913,8 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
 
     // A stale resubmission answering A again cannot claim a new step even though B/C are pending.
     expect(continuationFor(conversationId, "call_A")).toBeUndefined();
-    expect(getCursorClientToolTraceView().armed).toBe(false);
+    const fresh = continuationFor(conversationId, "call_C")!;
+    expect(fresh.finalize()?.stepOrdinal).toBe(3);
 
     // An outstanding parallel call (B) remains eligible for its own continuation.
     resetCursorClientToolTraceForTests();

@@ -498,7 +498,7 @@ export class LiveCursorTransport implements CursorTransport {
   sawAssistantText = false;
   firstFrameAt?: number;
   firstFrameLogged = false;
-  private traceSession?: ActiveCursorClientToolTraceTurn;
+  traceSession?: ActiveCursorClientToolTraceTurn;
   /** Stable session identifier sent as x-session-id; mirrors IDE session semantics. */
   readonly sessionId: string;
   /** Per-transport owner for native-exec / background shells. Must not share conversationId. */
@@ -664,7 +664,6 @@ export class LiveCursorTransport implements CursorTransport {
       : claimCursorClientToolTraceTurn(request);
     this.traceSession?.beginAttempt();
     try {
-      if (resume) this.traceSession?.markUpstreamOpened();
       state = resume
         ? resumeHeldCursorRun(this, request, signal, resume, { push, fail: onTurnFail, finish: onTurnFinish, parkComplete })
         : await this.startTurn(request, signal, push, onTurnFail, onTurnFinish, parkComplete);
@@ -1171,7 +1170,6 @@ export class LiveCursorTransport implements CursorTransport {
       fail(signal.reason instanceof Error ? signal.reason : new Error("Cursor request was aborted"));
       return;
     }
-    this.traceSession?.markUpstreamOpened();
     this.turnStartedAt = Date.now();
     this.framesReceived = 0;
     this.checkpointGraceExtended = false;
@@ -1192,6 +1190,8 @@ export class LiveCursorTransport implements CursorTransport {
     let stream: http2.ClientHttp2Stream | undefined;
     if (!useHttp1) {
       this.input.onRunDispatch?.();
+      // Local send admission passed; failures from the dial onward are upstream.
+      this.traceSession?.markUpstreamOpened();
       session = http2.connect(baseUrl);
       this.session = session;
       // The run request is buffered until the HTTP/2 session connects. Failures before `connect`
@@ -1218,6 +1218,21 @@ export class LiveCursorTransport implements CursorTransport {
         "x-session-id": this.sessionId,
       });
       this.stream = stream;
+    }
+    if (useHttp1) {
+      const dispatch = this.input.onRunDispatch;
+      if (!dispatch) {
+        this.traceSession?.markUpstreamOpened();
+      } else if (this.traceSession) {
+        // HTTP/1.1 admits the RunSSE fetch inside the connection; mark only after that admission.
+        this.input = {
+          ...this.input,
+          onRunDispatch: () => {
+            dispatch();
+            this.traceSession?.markUpstreamOpened();
+          },
+        };
+      }
     }
 
     const binding: CursorStreamBinding = { state, push, fail, finish, signal, parkComplete };
@@ -1279,7 +1294,9 @@ export class LiveCursorTransport implements CursorTransport {
         const plan = planMcpArgsHandling(execMsg, state);
         if (plan.handledByResponsesBridge) {
           this.noteClientToolActivity();
-          this.traceSession?.noteStructuredTool(execMsg.message.value.toolName || execMsg.message.value.name || undefined);
+          if (!state.terminated) {
+            this.traceSession?.noteStructuredTool(execMsg.message.value.toolName || execMsg.message.value.name || undefined);
+          }
           for (const event of plan.events) push(event);
           if (this.heldRunKey && !plan.cancelCursorRun) this.heldPending.push(heldCursorExecFrom(execMsg));
           if (plan.cancelCursorRun) this.cancelCursorRun();
@@ -1346,6 +1363,15 @@ export class LiveCursorTransport implements CursorTransport {
     const beganAwaitingNativeClientToolArgs = update?.case === "toolCallCompleted"
       && !awaitedNativeArgsBeforeMapping
       && state.openToolCalls.get(update.value.callId)?.awaitingNativeArgs === true;
+    // Observe structured client-tool frames independently of mapped output and progress
+    // heartbeats: a plain completion for a selected but unadvertised tool is dropped by the
+    // mapper and is not a progress frame, yet it still records structured return evidence.
+    if (
+      !state.terminated
+      && (completesOpenClientTool || isClientToolFrame(message) || beganAwaitingNativeClientToolArgs)
+    ) {
+      this.traceSession?.noteStructuredTool(incomingToolName);
+    }
     if (mapped.length > 0) {
       // A client tool call announced/committed via interactionUpdate (toolCallStarted/partialToolCall/
       // toolCallCompleted) changes the call set, so revoke any finalize armed by an earlier drain.
@@ -1354,7 +1380,6 @@ export class LiveCursorTransport implements CursorTransport {
       const clientToolFrame = completesOpenClientTool || isClientToolFrame(message);
       if (clientToolFrame) {
         this.noteClientToolActivity();
-        this.traceSession?.noteStructuredTool(incomingToolName);
       }
       for (const event of mapped) push(event);
       if (
@@ -1374,7 +1399,6 @@ export class LiveCursorTransport implements CursorTransport {
     if (!state.terminated && (isCursorProgressFrame(message) || beganAwaitingNativeClientToolArgs)) {
       if (isClientToolFrame(message) || beganAwaitingNativeClientToolArgs) {
         this.noteClientToolActivity();
-        this.traceSession?.noteStructuredTool(incomingToolName);
       }
       push({ type: "heartbeat" });
     }

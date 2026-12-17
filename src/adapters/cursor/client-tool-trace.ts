@@ -1,7 +1,7 @@
 /**
  * Single-request metadata trace for Codex client tools on the Cursor adapter (#8866).
  *
- * Opt-in, local-only diagnostic trace armed for at most ONE turn (plus only that turn's
+ * Opt-in, process-local diagnostic trace armed for at most ONE turn (plus only that turn's
  * correlated tool-result continuations), then automatically disarmed. Captures stage
  * classifications only (ingress declaration, Cursor wire registration, upstream return
  * frames, and downstream Responses relay) without prompts, arguments, tool outputs,
@@ -127,6 +127,7 @@ interface TraceState {
   targetTool?: string;
   boundConversationTag?: string;
   pendingToolCallTags: Set<string>;
+  lastConsumedTags?: ReadonlySet<string>;
   nextStepOrdinal: number;
   inFlight: boolean;
 }
@@ -148,7 +149,7 @@ function correlationTag(value: string): string {
 }
 
 function expireIfStale(now = Date.now()): void {
-  if (state.armed && now - state.armedAt > ARMED_TTL_MS) {
+  if (state.armed && now - state.armedAt >= ARMED_TTL_MS) {
     state = {
       epoch: ++currentEpoch,
       armed: false,
@@ -262,51 +263,36 @@ function matchesTargetToolIdentity(
   return tool.wireName === targetTool || normalized === targetTool || semantic === targetTool;
 }
 
-function observedToolNameVariants(observedName: string): string[] {
-  const normalized = normalizeCursorWireName(observedName);
-  const semantic = clientSemanticToolNameFromCursorWire(normalized);
-  const semanticNormalized = normalizeCursorWireName(semantic);
-  const semanticClient = clientSemanticToolNameFromCursorWire(semanticNormalized);
-  return [observedName, normalized, semantic, semanticNormalized, semanticClient];
-}
-
-/**
- * Resolve the selected target against the declared catalog once. Observations match only the
- * aliases of the declared tool(s) the target selected (wire and client aliases), so a
- * `functions.read` target matches the flattened bare `read` tool without turning `functions.`
- * into a global prefix strip or matching a same-named tool in another namespace.
+/** Match the advertised wire name separately from the decoded client name.
+ * A client tool can itself be called ocx_client_read. Its wire name then has two prefixes.
  */
 function resolveObservedToolAliases(
   ingress: CursorClientToolTraceIngress | undefined,
   targetTool: string | undefined,
-): ReadonlySet<string> | undefined {
+) {
   if (!targetTool || !ingress) return undefined;
-  const matching = ingress.declaredTools.filter(tool => matchesTargetToolIdentity(tool, targetTool));
-  if (matching.length === 0) return undefined;
-  const aliases = new Set<string>([targetTool]);
-  for (const tool of matching) {
-    aliases.add(namespacedToolName(tool.namespace, tool.name));
-    aliases.add(dottedToolName(tool.namespace, tool.name));
-    if (!tool.namespace) {
-      aliases.add(tool.name);
-      aliases.add(`functions.${tool.name}`);
-    }
-    const wireName = cursorToolWireName(tool, ingress.declaredTools);
-    aliases.add(wireName);
-    for (const variant of observedToolNameVariants(wireName)) aliases.add(variant);
+  const client = new Set<string>();
+  const wire = new Set<string>();
+  for (const tool of ingress.declaredTools) {
+    if (!matchesTargetToolIdentity(tool, targetTool)) continue;
+    client.add(namespacedToolName(tool.namespace, tool.name));
+    client.add(dottedToolName(tool.namespace, tool.name));
+    if (!tool.namespace) client.add(`functions.${tool.name}`);
+    wire.add(cursorToolWireName(tool, ingress.declaredTools));
   }
-  return aliases;
+  return wire.size ? { client, wire } : undefined;
 }
 
 function matchesObservedToolString(
   observedName: string,
   targetTool: string,
-  aliases?: ReadonlySet<string>,
+  aliases: ReturnType<typeof resolveObservedToolAliases>,
+  fromWire: boolean,
 ): boolean {
-  const variants = observedToolNameVariants(observedName);
-  if (aliases) return variants.some(variant => aliases.has(variant));
-  const normalized = variants[1]!;
-  const semantic = variants[2]!;
+  if (!fromWire) return aliases ? aliases.client.has(observedName) : observedName === targetTool;
+  const normalized = normalizeCursorWireName(observedName);
+  const semantic = clientSemanticToolNameFromCursorWire(normalized);
+  if (aliases) return aliases.wire.has(normalized) || (semantic === normalized && aliases.client.has(normalized));
   const targetNormalized = normalizeCursorWireName(targetTool);
   const targetSemantic = clientSemanticToolNameFromCursorWire(targetNormalized);
   if (
@@ -476,12 +462,11 @@ export function claimCursorClientToolTraceTurn(request: {
   } else if (state.boundConversationTag !== convTag) {
     return undefined;
   } else {
-    const matchedTags = new Set(
-      trailingIds
-        .map(id => correlationTag(id))
-        .filter(tag => state.pendingToolCallTags.has(tag)),
-    );
+    const tags = trailingIds.map(correlationTag);
+    const matchedTags = new Set(tags.filter(tag => state.pendingToolCallTags.has(tag)));
     if (matchedTags.size === 0) {
+      // Replaying the last delivery must not cancel a newer pending result.
+      if (tags.length && tags.every(tag => state.lastConsumedTags?.has(tag))) return undefined;
       // Same conversation started a fresh turn or submitted an unrelated tool result: disarm cleanly.
       state = {
         epoch: ++currentEpoch,
@@ -495,6 +480,7 @@ export function claimCursorClientToolTraceTurn(request: {
     }
     // A logical continuation consumes the call IDs its results answer; other outstanding
     // parallel calls stay eligible for their own continuations.
+    state.lastConsumedTags = matchedTags;
     for (const tag of matchedTags) state.pendingToolCallTags.delete(tag);
     state.nextStepOrdinal += 1;
   }
@@ -523,9 +509,9 @@ export function claimCursorClientToolTraceTurn(request: {
   const attemptToolCallTags = new Set<string>();
 
   const isOwnerValid = (): boolean => !finalized && state.epoch === ownerEpoch;
-  const matchesTool = (toolName?: string): boolean => {
+  const matchesTool = (toolName: string | undefined, fromWire: boolean): boolean => {
     if (!capturedTargetTool) return true;
-    return toolName !== undefined && matchesObservedToolString(toolName, capturedTargetTool, capturedTargetAliases);
+    return toolName !== undefined && matchesObservedToolString(toolName, capturedTargetTool, capturedTargetAliases, fromWire);
   };
 
   const handle: ActiveCursorClientToolTraceTurn = {
@@ -562,7 +548,7 @@ export function claimCursorClientToolTraceTurn(request: {
     },
     noteStructuredTool(toolName?: string) {
       if (!isOwnerValid()) return;
-      if (matchesTool(toolName)) matchedStructuredTool = true;
+      if (matchesTool(toolName, true)) matchedStructuredTool = true;
     },
     noteIncomingAssistantText() {
       if (isOwnerValid()) assistantText = true;
@@ -586,7 +572,7 @@ export function claimCursorClientToolTraceTurn(request: {
       }
       anyRelayedTool = true;
       if (callId) attemptToolCallTags.add(correlationTag(callId));
-      if (matchesTool(toolName)) matchedRelayedTool = true;
+      if (matchesTool(toolName, false)) matchedRelayedTool = true;
     },
     noteAdapterError(reason) {
       if (!isOwnerValid()) return;
@@ -600,7 +586,9 @@ export function claimCursorClientToolTraceTurn(request: {
     finalize() {
       if (finalized) return undefined;
       finalized = true;
-      // Epoch guard (#5): ignore late completion after disarm/reset or replacement capture.
+      const now = Date.now();
+      expireIfStale(now);
+      // Ignore late completion after expiry, reset or replacement.
       if (state.epoch !== ownerEpoch) return undefined;
 
       state.inFlight = false;
@@ -617,7 +605,7 @@ export function claimCursorClientToolTraceTurn(request: {
           inFlight: false,
         };
       } else {
-        state.armedAt = Date.now();
+        state.armedAt = now;
         for (const tag of attemptToolCallTags) {
           state.pendingToolCallTags.add(tag);
         }
@@ -639,7 +627,7 @@ export function claimCursorClientToolTraceTurn(request: {
         stepOrdinal,
         autoDisarmed,
         seq: ++nextSeq,
-        at: Date.now(),
+        at: now,
       });
       recordTraceEntry(entry);
       return entry;

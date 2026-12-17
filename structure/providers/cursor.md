@@ -548,7 +548,7 @@ replays history. Coverage: `tests/providers/cursor/cursor-held-run.test.ts`.
 
 ## Single-turn client-tool metadata trace (#8866)
 
-`src/adapters/cursor/client-tool-trace.ts` provides an opt-in, local-only single-turn metadata trace
+`src/adapters/cursor/client-tool-trace.ts` provides an opt-in, process-local single-turn metadata trace
 exposed strictly through `GET/PUT /api/debug` (`cursorClientToolTrace`). When armed (optionally
 naming one target tool), `src/adapters/cursor/request-builder.ts` snapshots ingress metadata and
 `src/adapters/cursor.ts` binds the logical turn once (`_clientToolTraceIngress`,
@@ -561,5 +561,6 @@ correlating only trailing `toolResult` continuations matching relayed call IDs, 
 completions by capture epoch, and disarming automatically when a step yields no relayed tool call.
 Trace rows are never copied to `/api/debug/logs` or logs and store no prompts, arguments, schemas,
 raw frames, headers, credentials, or session/account identifiers; the view retains at most the eight
-most recent entries and expires five minutes after arming or the last advanced step. Coverage lives in
+most recent entries. Arming and each completed step that awaits results start a five-minute window.
+Expired steps cannot record an entry or renew that window. Coverage lives in
 `tests/providers/cursor/cursor-tool-continuation.test.ts` and `tests/server/api-debug.test.ts`.

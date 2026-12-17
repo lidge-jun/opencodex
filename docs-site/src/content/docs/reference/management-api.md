@@ -383,18 +383,21 @@ timing method unknown)** and a visible explanation of the timing method when a r
 
 `PUT /api/debug` accepts `cursorClientToolTrace` as a boolean (`true` to arm, `false` to disarm
 and clear entries) or an object `{ "arm": true, "targetTool": "..." }` (where `targetTool`
-accepts `1..128` `[A-Za-z0-9_.:/-]` characters), as well as `{ "reset": "cursorClientToolTrace" }`
-(or `reset: true`). Once armed, the trace retains per-step entry metadata (`seq`, `at`,
+accepts `1..128` `[A-Za-z0-9_.:/-]` characters). `{ "reset": "cursorClientToolTrace" }`
+disarms and clears only this trace. The global `reset: true` also clears the runtime overrides for
+`debug`, `usage`, `injection` and `claude`. Once armed, the trace retains per-step entry metadata (`seq`, `at`,
 `stepOrdinal`, `hasTargetTool`), stage classifications (`declared`, `cursorWire`, `cursorReturn`,
 `relay`, `nestedToolAvailability`, `reasonCode`, `autoDisarmed`), and `observedFrames` flags
 (`structuredTool`, `assistantText`, `upstreamError`) for one bound Cursor turn and its matching
 `toolResult` continuations, automatically disarming once a step does not relay a client tool call.
 The view retains at most the eight most recent entries; older entries are dropped.
-A capture expires five minutes after it was armed or advanced by a completed continuation step:
-the next `GET /api/debug` or turn claim observes the expiry, disarms the capture, and advances the
-capture epoch, so an in-flight step whose later completion arrives after that observation records
-no entry. `GET /api/debug` returns `cursorClientToolTrace` independently of provider debug, and
-entries are never copied to `/api/debug/logs`.
+The five-minute timer starts when the trace is armed. Each completed step that keeps the turn
+open restarts the timer, including the initial step. A step that finishes at or after the deadline
+records no entry and cannot renew the capture, even if nobody polls `GET /api/debug`.
+`GET /api/debug` returns `cursorClientToolTrace` independently of provider debug, and
+entries are never copied to `/api/debug/logs`. The trace is shared across the process.
+Anyone authorized to use these management endpoints, including a remote administrator,
+can read or control it according to their permissions.
 
 Timeline model identifiers split at the first slash, so nested native ids such as
 `github-models/openai/gpt-4.1` are supported. Provider exclusions apply before excess series are
