@@ -50,6 +50,7 @@ import { mainHardLockRetryAt } from "./main-hard-lock-retry";
 import { formatMainHardLockMessage, type MainHardLockRefusalDetails } from "./main-account-hard-lock-message";
 import { providerCodexAccountMode } from "../providers/registry";
 import type { MainHardLockRefusalCaller } from "./auth-api/main-hard-lock-refusal-read";
+import { isQuotaDispatchCurrent, nextQuotaDispatchSequence, publishQuotaDispatch } from "./auth-api/pool-quota-probe";
 import { daybreakAccountRanks } from "./daybreak-model-choice";
 import type { CodexCooldownSource, CodexQuotaScope } from "./routing";
 import { maskAccountId } from "../lib/privacy";
@@ -610,15 +611,18 @@ async function authorizeReserveCredential(
     || !matchesMainQuotaCredential(token.accessToken, token.chatgptAccountId)) {
     throw new CodexReserveUnavailableError();
   }
+  let sequence = 0;
   const authorization = isMainReserveAuthorizationLive(existing, token) ? existing
     : await getMainReserveAuthorization({
       token, writer, signal,
-      /** Publish the ordinary usage observed during the reserve capability read: parse it once and reuse that observation as the advisory decision evidence when it is a valid history observation. */
+      onDispatch() { sequence = nextQuotaDispatchSequence(); },
       observeOrdinaryQuota(data, capturedWriter) {
-          observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(data), capturedWriter, writerGeneration);
+        if (!isQuotaDispatchCurrent(sequence) || writerGeneration !== captureConfigGeneration()) return;
+        observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(data), capturedWriter, writerGeneration);
         const parsed = parseUsageQuota(data);
-        setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, parsed, writerGeneration,
-          capturedWriter, parseMainPolicyUsageQuota(data), undefined, false, false, isValidWhamHistoryObservation(data) ? parsed : null);
+        const acceptedTopology = setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, parsed, writerGeneration,
+          capturedWriter, parseMainPolicyUsageQuota(data), undefined, false, false, isValidWhamHistoryObservation(data) ? parsed : null, { data });
+        if (parsed || acceptedTopology) publishQuotaDispatch(sequence);
       },
     });
   // The capability read also publishes ordinary quota. A new 99% reading or cooldown wins.
