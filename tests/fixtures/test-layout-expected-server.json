@@ -78,6 +78,7 @@
   "gemini-native.test.ts": "server",
   "health-scoring.test.ts": "server",
   "hub-usage-windows.test.ts": "server",
+  "hub-upstream-account.test.ts": "server",
   "hub-usage.test.ts": "server",
   "inbound-body-admission.test.ts": "server",
   "inbound-body-budget.test.ts": "server",
