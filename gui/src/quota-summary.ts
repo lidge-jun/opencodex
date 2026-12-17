@@ -180,8 +180,12 @@ function pickHeadline(windows: QuotaSummaryWindow[], now: number): QuotaSummaryW
     window => window.labelKey !== "quotaSummary.credits" && window.labelKey !== "quotaSummary.creditsUnavailable",
   );
   const pickOrdered = (pool: QuotaSummaryWindow[]): QuotaSummaryWindow | undefined => {
+    const byKey = new Map<string, QuotaSummaryWindow>();
+    for (const window of pool) {
+      if (window.labelKey && !byKey.has(window.labelKey)) byKey.set(window.labelKey, window);
+    }
     for (const key of HEADLINE_ORDER) {
-      const hit = pool.find(window => window.labelKey === key);
+      const hit = byKey.get(key);
       if (hit) return hit;
     }
     return pool[0];
