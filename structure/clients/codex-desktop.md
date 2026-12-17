@@ -396,12 +396,15 @@ off with a generic diagnostic; shutdown cancels this optional wait without delay
 observation starts, startup activates the `routed-provider-capacity` policy with account-wide
 consent; a refusal or activation error leaves observation running and warns that only the policy
 did not start, with the refusal reason or a generic `activation-failed` code. It changes
-nothing when observation does not start, and the dashboard startup toggle preserves it.
+nothing when observation does not start. The dashboard's auto-start switch omits the field and
+preserves it; the dashboard's routed switch saves it and then changes a running service's mode
+(see Dashboard controls).
 
 `service.ts` shares one runtime between startup and management. Server shutdown retains
 the asynchronous teardown, waits for in-flight startup, and prevents a late start after stop.
 The saved preference does not launch Codex, enroll or renew certificates, or resume a trial.
-The dashboard's startup toggle changes only this next-process preference. Its settings API
+A settings write changes only these next-process preferences; the auto-start switch does nothing
+else, and only the routed switch follows its write with a live mode change. The settings API
 requires local GUI provenance, explicit boolean intent and a revision of the displayed field.
 `startup-settings.ts` uses the existing config mutation lock/rebase writer, then reads back
 the real file. Unrelated concurrent fields survive. `adoptPersistedDesktopCompatibility`
