@@ -981,28 +981,6 @@ describe("combo management API", () => {
     });
   });
 
-  test("PUT refuses an Antigravity ACP combo target or decisionModel that a config load would reject", async () => {
-    await withTempHome(async () => {
-      const acp = { adapter: "agy-acp" as const, baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] };
-      const config = baseConfig({ combos: undefined, providers: { ...baseConfig().providers, "antigravity-acp": acp } });
-      saveConfig(config);
-      const target = await comboApi(config, "PUT", "/api/combos", {
-        id: "via-acp",
-        combo: { targets: [{ provider: "a", model: "m1" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
-      });
-      expect(target?.status).toBe(400);
-      expect(await responseJson(target)).toMatchObject({ field: "targets", error: expect.stringContaining("cannot be a combo target") });
-      const judge = await comboApi(config, "PUT", "/api/combos", {
-        id: "judge",
-        combo: { strategy: "jev", decisionModel: "antigravity-acp/gemini-3.8-flash", targets: [{ provider: "a", model: "m1" }, { provider: "b", model: "m2" }] },
-      });
-      expect(judge?.status).toBe(400);
-      expect(await responseJson(judge)).toMatchObject({ field: "decisionModel", error: expect.stringContaining("cannot decide for a combo") });
-      expect(config.combos).toBeUndefined();
-      expect(readConfigDiagnostics().config.combos ?? {}).toEqual({});
-    });
-  });
-
   test("defaultEffortMode force round-trips sparsely and invalid policy never mutates config", async () => {
     await withTempHome(async () => {
       const config = baseConfig({ combos: undefined });

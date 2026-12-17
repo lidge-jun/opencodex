@@ -3,7 +3,9 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getConfigPath, getDefaultConfig, loadConfig, readConfigDiagnostics, validateConfigCandidate } from "../../src/config";
+import { getConfigPath, getDefaultConfig, loadConfig, readConfigDiagnostics, saveConfig, validateConfigCandidate } from "../../src/config";
+import { handleManagementAPI } from "../../src/server/management-api";
+import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 import { configSchema } from "../../src/config/schema/config-schema";
 import { warnAndBackupInvalidConfig } from "../../src/config/salvage";
 import { installIsolatedCodexHome } from "../helpers/isolated-codex-home";
@@ -275,6 +277,36 @@ describe("antigravity-acp configuration", () => {
       expect(messages(validateConfigCandidate(judge(decisionModel)))).toContain("cannot decide for a combo");
     }
     expect(validateConfigCandidate(judge("google/gemini-3.8-flash")).ok).toBe(true);
+  });
+
+  test("PUT /api/combos refuses an ACP target or decisionModel that a config load would drop", async () => {
+    const home = mkdtempSync(join(tmpdir(), "ocx-agy-acp-combo-put-"));
+    const previousHome = process.env.OPENCODEX_HOME;
+    const codexHome = installIsolatedCodexHome("ocx-agy-acp-combo-put-codex-");
+    process.env.OPENCODEX_HOME = home;
+    try {
+      const live = config({ combos: undefined });
+      saveConfig(live);
+      const savedBytes = readFileSync(getConfigPath(), "utf8");
+      const put = async (id: string, combo: unknown) => {
+        const req = new Request("http://localhost/api/combos", { method: "PUT", headers: { host: "localhost", "content-type": "application/json" }, body: JSON.stringify({ id, combo }) });
+        const response = (await handleManagementAPI(req, new URL(req.url), live, { createManagementConvergeCodex: catalogConvergenceFactory() }))!;
+        return { status: response.status, body: await response.json() as Record<string, unknown> };
+      };
+      expect(await put("via-acp", { targets: [{ provider: "google", model: "gemini-4-argon" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] }))
+        .toMatchObject({ status: 400, body: { field: "targets", error: expect.stringContaining("cannot be a combo target") } });
+      expect(await put("judge", { strategy: "jev", decisionModel: "antigravity-acp/gemini-3.8-flash", targets: [{ provider: "google", model: "gemini-4-argon" }, { provider: "google", model: "gemini-3.8-flash" }] }))
+        .toMatchObject({ status: 400, body: { field: "decisionModel", error: expect.stringContaining("cannot decide for a combo") } });
+      expect(live.combos).toBeUndefined();
+      // Compare raw bytes: a diagnostics read would sanitize an ACP combo away and hide a bad write.
+      expect(readFileSync(getConfigPath(), "utf8")).toBe(savedBytes);
+      expect((await put("plain", { targets: [{ provider: "google", model: "gemini-4-argon" }] })).status).toBe(200);
+    } finally {
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      codexHome.restore();
+      await removeTreeAfterBackgroundWork(home);
+    }
   });
 
   test("no account binding fields either", () => {
