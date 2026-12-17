@@ -6,6 +6,7 @@ import {
   addFinalRequestLog, addRequestLog, clearRequestLogsForTests, getRequestLogEntries, requestLogEntryFromPersistedUsage,
   type RequestLogContext, type RequestLogEntry,
 } from "../../src/server/request-log";
+import { captureUpstreamError } from "../../src/server/request-log-payload";
 import { recordLocalFailureDetail, recordUpstreamValidationDetail } from "../../src/server/request-log-failure-detail";
 import {
   appendUsageEntry, readUsageEntries, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageEntry,
@@ -28,6 +29,17 @@ const UPSTREAM_TEXT = {
   upstreamErrorType: "invalid_request_error",
   upstreamRequestId: PROVIDER_KEY,
 };
+
+test("guards malformed upstream text and does not overwrite the first reason", () => {
+  const logCtx: RequestLogContext = { model: "test", provider: "mock" };
+  const fakeSecret = ["sk", "proj", "redaction-fixture"].join("-");
+  captureUpstreamError(logCtx, `plain upstream problem ${fakeSecret}`);
+  const first = logCtx.upstreamError;
+  expect(first).toContain("plain upstream problem");
+  expect(first).not.toContain("redaction-fixture");
+  captureUpstreamError(logCtx, "later upstream problem");
+  expect(logCtx.upstreamError).toBe(first);
+});
 
 function withHome<T>(run: () => T): T {
   const previous = process.env.OPENCODEX_HOME;
