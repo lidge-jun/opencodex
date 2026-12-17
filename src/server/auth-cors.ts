@@ -5,7 +5,7 @@ import { providerRelativeSendPathConfigError } from "../config/provider-relative
 import { isConcreteCodexDaybreakModelId } from "../providers/model-discovery-limits";
 import { contextTierRecordConfigError, modelCapabilitiesConfigError, providerInputModalitiesConfigError } from "../config/provider-validation";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { matchLeaseKey, type LeaseAdmissionKey } from "../link/ephemeral-lease";
+import { matchLeaseKey, type LeaseAdmissionKey } from "../lib/link-lease-keys";
 import { initialModelSelection } from "../providers/initial-model-selection";
 import { extractAccountId } from "../oauth/chatgpt";
 import { formatErrorResponse } from "../bridge";

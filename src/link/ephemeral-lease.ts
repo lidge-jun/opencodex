@@ -10,7 +10,10 @@
  *
  * Free of import-time side effects; store.ts validates the record shape through parseLinkLease.
  */
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { leaseKeyFingerprint, type LeaseAdmissionKey } from "../lib/link-lease-keys";
+
+export { leaseKeyFingerprint, matchLeaseKey, type LeaseAdmissionKey } from "../lib/link-lease-keys";
 import type { LinkRecord, LinkStore } from "./store";
 
 export const LEASE_TTL_MIN_SECONDS = 30;
@@ -35,11 +38,6 @@ export type LinkLeaseStatus = Omit<LinkLease, "keyFingerprint">;
 const INSTANCE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const FINGERPRINT = /^[0-9a-f]{64}$/;
 const LEASE_KEYS = new Set(["instanceId", "generation", "expiresAt", "keyFingerprint"]);
-
-/** The SHA-256 hex Relay Auth v2 keys its proofs with (same as serviceApiTokenFingerprint, without its config import). */
-export function leaseKeyFingerprint(key: string): string {
-  return createHash("sha256").update(key).digest("hex");
-}
 
 export function isInstanceId(value: unknown): value is string {
   return typeof value === "string" && INSTANCE_ID.test(value);
@@ -96,22 +94,9 @@ export function admissibleLinkStore(store: LinkStore, now: number): LinkStore {
   return hasExpiredLease(store, now) ? { ...store, links: store.links.filter(link => !leaseExpired(link, now)) } : store;
 }
 
-export interface LeaseAdmissionKey { keyId: string; fingerprint: string }
-
 /** The keys of the admissible leases, for link-ingress admission. Pass an admissible store. */
 export function leaseAdmissionKeys(store: LinkStore): LeaseAdmissionKey[] {
   return store.links.flatMap(link => link.lease ? [{ keyId: link.apiKeyId, fingerprint: link.lease.keyFingerprint }] : []);
-}
-
-/** The lease key a presented token is, compared by fingerprint in constant time; null when it is none of them. */
-export function matchLeaseKey(token: string, keys: readonly LeaseAdmissionKey[]): string | null {
-  if (keys.length === 0) return null;
-  const presented = Buffer.from(leaseKeyFingerprint(token), "hex");
-  let matched: string | null = null;
-  for (const key of keys) {
-    if (timingSafeEqual(presented, Buffer.from(key.fingerprint, "hex")) && matched === null) matched = key.keyId;
-  }
-  return matched;
 }
 
 export function findLeaseRecord(store: LinkStore, instanceId: string): LinkRecord | undefined {

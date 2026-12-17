@@ -829,11 +829,17 @@ export async function handleLinkRoutes(ctx: ManagementContext, suppliedState?: L
     return issue(ctx);
   }
   // link.ephemeral/1: SSH-free leased links for instances that come and go (link-ephemeral-routes.ts).
-  if ((url.pathname === "/api/link/ephemeral" || url.pathname === "/api/link/ephemeral/renew") && req.method === "POST") {
+  if (url.pathname === "/api/link/ephemeral" && req.method === "POST") {
     const denied = auth(ctx, "admin");
     if (denied) return denied;
-    const { issueEphemeralLink, renewEphemeralLease } = await import("./link-ephemeral-routes");
-    return url.pathname === "/api/link/ephemeral" ? issueEphemeralLink(ctx, state) : renewEphemeralLease(ctx, state);
+    const { issueEphemeralLink } = await import("./link-ephemeral-routes");
+    return issueEphemeralLink(ctx, state);
+  }
+  if (url.pathname === "/api/link/ephemeral/renew" && req.method === "POST") {
+    const denied = auth(ctx, "admin");
+    if (denied) return denied;
+    const { renewEphemeralLease } = await import("./link-ephemeral-routes");
+    return renewEphemeralLease(ctx, state);
   }
   // Before the DELETE matcher, which would read "operations" as a link id.
   if (path === "/api/link/operations" || path.startsWith("/api/link/operations/")) {

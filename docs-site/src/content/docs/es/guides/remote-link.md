@@ -276,6 +276,8 @@ ocx link probe <alias> [--proxy-command <cmd> --ssh-user <user> --ssh-port <port
 ocx link add <alias> [--plant] [--expect-fingerprint SHA256:…] [--proxy-command <cmd> --ssh-user <user> --ssh-port <port> [--ssh-identity-file <path>]] [--exclusive] [--operation-id <id>] [--require-ephemeral] [--json]
 ocx link port [--json]
 ocx link issue --alias <alias> --tunnel-port <port> [--json]
+ocx link issue --ephemeral --instance-id <id> --generation <n> --lease-ttl <seconds> --tunnel-port <port> [--json]
+ocx link renew --instance-id <id> --generation <n> --lease-ttl <seconds> [--json]
 ocx link status [--json]
 ocx link diagnostics [--limit <n>] [--since <iso-time|epoch-ms>] [--json]
 ocx link revoke --link-id <id> [--operation-id <id>] [--json]
@@ -501,6 +503,18 @@ En un Child completo, `ocx disconnect` reinicia el runtime cliente activo para s
 En un Home con bind `0.0.0.0`, el token administrativo no autoriza el listener público ni el de gestión vía Tailscale para leer enlaces. macOS/Linux ofrecen `<OPENCODEX_HOME>/run/control-<port>.sock`, socket privado que solo sirve `GET /api/link/status` con token; la CLI lo elige automáticamente. Windows y versiones anteriores conservan TCP, que devuelve `403` en este caso.
 
 <a id="lightweight-child-cleanup"></a>
+
+### Máquinas desechables sin SSH
+
+Una máquina que no ejecuta un servidor SSH y que se destruye y se recrea a menudo, como una MicroVM, puede enlazarse sin SSH cuando `ocx capabilities --contracts` incluye `link.ephemeral/1`. Lo que crea la máquina ejecuta esto en Home para cada máquina nueva, con el id propio de la máquina y un número de generación que crece cada vez que se recrea:
+
+```bash
+ocx link issue --ephemeral --instance-id microvm-7 --generation 2 --lease-ttl 3600 --tunnel-port 19200 --json
+```
+
+La respuesta es una línea JSON con `linkId`, `apiKeyId`, la `key` del enlace y el `listenerPort` de Home. Es la única vez que se muestra la clave: Home solo guarda una huella de ella, así que trate esa línea como un secreto y pase `{"apiKeyId": …, "key": …}` a la máquina sin escribirla en un registro. Una generación más nueva de la misma instancia sustituye el enlace anterior y rechaza su clave de inmediato; volver a emitir la misma generación o una anterior se rechaza. La máquina llega al listener de enlaces de Home (`127.0.0.1:<listenerPort>` en Home) mediante un reenvío de puertos que proporciona su anfitrión, en `127.0.0.1:<tunnel port>` dentro de la máquina, y se conecta con `ocx-child attach --link-id <linkId> --tunnel-port <tunnel port>`, leyendo el objeto `{"apiKeyId", "key"}` por stdin.
+
+Cada enlace tiene una concesión de 30 segundos a 30 días. `ocx link renew --instance-id <id> --generation <n> --lease-ttl <seconds>` la amplía para la generación actual. Cuando la concesión termina, Home rechaza la clave de inmediato y elimina el enlace en pocos segundos, así que una máquina destruida sin revocación no queda en la lista de enlaces. `ocx link revoke --link-id <id>` la elimina antes. La clave solo funciona a través del listener de enlaces; el puerto de la API de Home la rechaza. Antes de volver a una versión anterior de OpenCodex en Home, revoque estos enlaces: una versión anterior no puede leerlos y mantiene todos los enlaces caídos hasta que desaparezcan.
 
 ### Desconexión y recuperación del Child
 
