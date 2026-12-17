@@ -99,6 +99,7 @@
   "claude-auth-detect.test.ts": "claude-integration",
   "claude-auth-mode.test.ts": "claude-integration",
   "claude-authmode-migration.test.ts": "claude-integration",
+  "claude-auto-mode-review.test.ts": "claude-integration",
   "claude-bridge-pool-dispatch.test.ts": "claude-integration",
   "claude-bridge-pool-session.test.ts": "claude-integration",
   "claude-chat-tool-dispatch-routes.test.ts": "claude-integration",

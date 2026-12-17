@@ -102,6 +102,7 @@ import { AnthropicAccountCooldownError, formatAnthropicProviderForLog, anthropic
 import { configuredAnthropicInstance } from "../providers/anthropic-instance";
 import { resolveProtocolSettings } from "../protocols/settings";
 import { addProtocolEntryReason, markProtocolBlocked } from "../protocols/trace";
+import { reportAutoModeReviewUnavailable, requestsAutoModeReview } from "../claude/auto-mode-review";
 import type { OcxProviderTransport } from "../providers/xai-transport";
 import { preservesPhysicalComboProvider, resolveComboId } from "../combos";
 import { captureRouteStaticPolicy, routedProviderConfig, routeModel, type RouteResult } from "../router";
@@ -722,6 +723,10 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       logDroppedAnthropicBetas({ droppedNames: built.droppedBetaNames, droppedUnrecognized: built.droppedUnrecognizedBetas });
     }
     if (built.strippedOpaqueState) addProtocolEntryReason(logCtx, "opaque-state-stripped");
+    // The review pair goes out only to first-party Anthropic for a recognized client.
+    if (requestsAutoModeReview(options.callerAnthropicBeta, body) && !Object.hasOwn(built.wireBody, "safeguards")) {
+      reportAutoModeReviewUnavailable(logCtx, "native");
+    }
     return built;
   };
   const rebuildFor = (provider: OcxProviderConfig) => {
