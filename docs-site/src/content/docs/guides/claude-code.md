@@ -102,11 +102,14 @@ Unrecognized names and invalid values are omitted; missing observations are not 
 Tests check the forwarded-header contract used by Claude Code statusLine consumers, including
 fractional utilization and reset times. Account selection and retry behavior are unchanged.
 
-Usage reads support Ultra (formerly Max 20x). Pro, Max 5x and Team retain their measured
-five-hour and weekly meters whichever one is currently binding. An Ultra null five-hour limit
-leaves that meter absent unless Anthropic marks a finite session meter active. Current `limits`
-counters take precedence over legacy duplicates; shared usage can affect routing even when
-inactive, while only active model-specific weekly limits affect that model family. An inactive
+Usage reads support Ultra (formerly Max 20x). Pro, Max 5x and Team keep their measured weekly
+meter whichever limit is currently binding. When Anthropic marks the session limit inactive, no
+five-hour meter is shown and that session does not affect routing or exhaustion; the legacy
+five-hour reading cannot restore it, although cooldown recovery still uses the session's real
+percent when that legacy reading is present. An Ultra null five-hour limit leaves that meter absent unless Anthropic marks a finite
+session meter active. Current `limits` counters take precedence over legacy duplicates; the
+shared weekly limit affects routing even when inactive, while only active model-specific weekly
+limits affect that model family. An inactive
 model-specific limit, such as Fable while the shared week is the binding limit, still appears on
 the account's quota bars tagged "Not in effect now". A Fable bar also shows the share Anthropic
 reports, for example "Up to 50% of your weekly limit". A plan whose usage has no Fable row shows
