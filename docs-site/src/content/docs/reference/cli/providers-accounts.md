@@ -753,8 +753,8 @@ priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|r
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes [--credit-id <credit-id> --operation-id <uuid>]]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Inspect Codex reset credits.
+grok-reset-coupons [<id>] [--json]  Inspect Grok reset coupons.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -1331,52 +1331,28 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json` returns `{ ok: true, id: string | null, label?: string }` and never includes the key.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Inspect Codex reset credits for an account. Consuming a credit is destructive and requires both
-`--consume` and `--yes`.
+Inspect Codex reset credits. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
 
-To bind a later spend to the account you inspected, run `ocx account reset-credits main --confirm-account --json`.
-Keep the returned `accountReceipt` and pass it with `--consume --yes --account-receipt <receipt>`.
-This also works with a pool slot ID or a selected credit. If the slot changes to a different account or
-member, the server refuses the spend. Inspection fails if the server cannot supply a receipt.
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-To spend one particular credit, pass its ID from the inspection output with
-`--consume --yes --credit-id <credit-id> --operation-id <uuid>`. Without `--credit-id`, the server chooses which credit
-to spend. `--credit-id` is valid only with a confirmed consume; an empty or malformed value is
-refused before any request is sent. A proxy too old to support choosing a credit answers with an
-error, and the CLI does not fall back to a consume that would let that proxy pick the credit.
-The operation ID must be a UUIDv4. Preserve it and the credit ID, and reuse both on retries of the same redemption.
+To redeem, open **Reset Credits** for the account in the OCX dashboard. The read-only `--confirm-account` option requires an `accountReceipt` for the inspected account; if the server cannot supply one, inspection fails. A receipt does not authorize spending.
 
-After a confirmed `reset`, fresh usage can recover the same account's eligible existing
-shared reset-derived cooldown. Paused accounts, accounts needing reauthentication and
-cooldowns owned by an in-flight probe remain excluded from this recovery. A failed or busy
-usage refresh after confirmed consumption does not require another credit: check usage
-again instead of repeating `--consume`. Consume success does not guarantee routability;
-see the [management API recovery contract](/reference/management-api/#codex-authentication-delegation)
-for reset/replay, freshness and scope limits.
+After a confirmed reset, refresh usage to check availability rather than spending another credit. See the [management API recovery contract](/reference/management-api/#codex-authentication-delegation).
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Inspects remaining reset coupons or redeems one for an xAI / Grok account.
-
-When invoked without `--consume`, returns the available coupon tokens and validity windows:
+Inspect remaining Grok reset coupons and their validity windows. Omit the account ID to inspect the selected xAI account. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-Redeeming a reset coupon mutates billing state and permanently exhausts one coupon token. `--consume` strictly requires `--yes`:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-Pass `--operation-id <uuid>` (must be a valid UUIDv4) to guarantee idempotent settlement. If the network drops or the command is retried, identical operation IDs replay the durably recorded outcome instead of consuming a second coupon.
-
-The command exits nonzero unless the settled code is `redeemed` (including a replayed `redeemed`). When the outcome is unconfirmed (a missing or unrecognized settled code, `attempt_unresolved`, `attempt_in_progress`, `attempt_reconcile_failed`, `operation_state_changed`, `operation_token_mismatch`, `attempt_mark_failed`, or `ledger_unavailable`/`capacity` with an operation ID), it prints the `--operation-id` to preserve; rerun with that same ID instead of starting a new operation. A recorded refusal (`auth_failed`, `fetch_resets_failed`, `no_coupons_available`, `coupon_unavailable`, or `token_unresolved`), such as a replayed failure, prints `Coupon was not redeemed (<code>)`; any other settled code counts as unconfirmed.
+To redeem, open **Providers > xAI Grok > Accounts** in the OCX dashboard and select the account’s ticket badge.
 
 ### `ocx account main <subcommand>`
 

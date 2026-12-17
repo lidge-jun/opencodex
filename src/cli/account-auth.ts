@@ -50,8 +50,11 @@ const USAGE = `Usage:
   ocx account login <provider> [--id <account-id>] [--reauth] [--device] [--method builder-id|google|github] [--open-browser on|off] [--add-account on|off] [--code -] [--no-wait] [--json] [--accept-antigravity-risk]
   ocx account code <provider> [--flow <flow-id>] [--json]   (reads the code from stdin)
   ocx account cancel <provider> [--flow <flow-id>] [--json] (--flow required for codex)
-  ocx account reset-credits <account-id|main> [--confirm-account | --consume --yes [--account-receipt <receipt>] [--credit-id <credit-id>] [--operation-id <uuid>]] [--json]
-  ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <token-id>] [--operation-id <uuid>]] [--json]
+  ocx account reset-credits <account-id|main> [--confirm-account] [--json]
+  ocx account grok-reset-coupons [<account-id>] [--json]
+
+Reset credits and coupons: inspect here; redeem in the OCX dashboard.
+The legacy --consume --yes flags cannot authorize redemption.
 
 --device runs the device-code login instead of the browser callback (codex and
 xai): use it when the proxy has no browser or nothing can reach its localhost
@@ -527,6 +530,18 @@ async function cancel(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   printData(result, wantsJson, [`Cancelled ${provider} login.`]);
 }
 
+async function requestRedemption(path: string, body: object, dashboardAction: string, deps: RuntimeApiDeps): Promise<unknown> {
+  try {
+    return await runtimeRequest(path, { method: "POST", body: JSON.stringify(body) }, deps);
+  } catch (error) {
+    if (error instanceof RuntimeApiError && error.status === 403 &&
+        (error.body as { error?: { code?: unknown } } | null)?.error?.code === "session_required") {
+      throw new RuntimeApiError(`The CLI cannot redeem with --consume --yes. ${dashboardAction}`, error.status, error.body);
+    }
+    throw error;
+  }
+}
+
 async function resetCredits(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const args = [...argv];
   const rawId = args.shift()?.trim();
@@ -543,7 +558,7 @@ async function resetCredits(argv: string[], deps: RuntimeApiDeps): Promise<void>
     throw new CliUsageError("--account-receipt requires --consume and a receipt from --confirm-account", USAGE);
   }
   if (!rawId) throw new CliUsageError("account id is required", USAGE);
-  if (consume && !yes) throw new CliUsageError("consuming a reset credit requires --yes", USAGE);
+  if (consume && !yes) throw new CliUsageError("legacy --consume requires --yes; redeem credits in the OCX dashboard", USAGE);
   if (operationId !== undefined && !consume) {
     throw new CliUsageError("--operation-id requires --consume", USAGE);
   }
@@ -570,17 +585,12 @@ async function resetCredits(argv: string[], deps: RuntimeApiDeps): Promise<void>
     ? "/api/codex-auth/reset-credits/consume"
     : "/api/codex-auth/reset-credits/consume-selected";
   const result = consume
-    ? await runtimeRequest(consumePath, {
-      method: "POST",
-      // Spread, not `operationId: undefined`: the server distinguishes an absent
-      // key (legacy random id) from a caller who asked for a stable identity.
-      body: JSON.stringify({
-        accountId,
-        ...(accountReceipt === undefined ? {} : { accountReceipt }),
-        ...(creditId === undefined ? {} : { creditId }),
-        ...(operationId === undefined ? {} : { operationId }),
-      }),
-    }, deps)
+    ? await requestRedemption(consumePath, {
+      accountId,
+      ...(accountReceipt === undefined ? {} : { accountReceipt }),
+      ...(creditId === undefined ? {} : { creditId }),
+      ...(operationId === undefined ? {} : { operationId }),
+    }, "Open Reset Credits for this account in the OCX dashboard to redeem a credit.", deps)
     : await runtimeRequest(`/api/codex-auth/reset-credits?accountId=${encodeURIComponent(accountId)}${confirmAccount ? "&confirmAccount=1" : ""}`, {}, deps);
   if (confirmAccount && (!result || typeof result !== "object" || !("accountReceipt" in result) || !isResetCreditAccountReceipt(result.accountReceipt))) {
     throw new Error("The server could not confirm the reset-credit account.");
@@ -613,7 +623,7 @@ async function grokResetCoupons(argv: string[], deps: RuntimeApiDeps): Promise<v
   // Before rejectArgs: takeOption splices its two tokens out of `args`.
   const tokenId = takeOption(args, "--token-id");
   const operationId = takeOption(args, "--operation-id");
-  if (consume && !yes) throw new CliUsageError("consuming a Grok reset coupon requires --yes", USAGE);
+  if (consume && !yes) throw new CliUsageError("legacy --consume requires --yes; redeem coupons in the OCX dashboard", USAGE);
   if (operationId !== undefined && !consume) {
     throw new CliUsageError("--operation-id requires --consume", USAGE);
   }
@@ -630,9 +640,8 @@ async function grokResetCoupons(argv: string[], deps: RuntimeApiDeps): Promise<v
   let result: unknown;
   try {
     result = consume
-      ? await runtimeRequest("/api/grok/reset-coupons/consume", {
-        method: "POST", body: JSON.stringify({ accountId, tokenId, operationId: effectiveOperationId }),
-      }, deps)
+      ? await requestRedemption("/api/grok/reset-coupons/consume", { accountId, tokenId, operationId: effectiveOperationId },
+        "Open Providers > xAI Grok > Accounts in the OCX dashboard and select the account's ticket badge to redeem a coupon.", deps)
       : await runtimeRequest(`/api/grok/reset-coupons${accountId ? `?accountId=${encodeURIComponent(accountId)}` : ""}`, {}, deps);
   } catch (error) {
     const apiError = error instanceof RuntimeApiError ? error : undefined;
