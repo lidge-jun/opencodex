@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 119 built-in presets: 95 key-based, 18 OAuth, five local, and one default
+opencodex ships 120 built-in presets: 96 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -125,6 +125,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | cheapaimodel | `https://api.cheapaimodel.ai/v1` |
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
 | ModAPI | `https://modapi.ai/v1` |
+| Nodecode | `https://api.nodecode.ai/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -311,6 +312,23 @@ validates the key. Discovery keeps the rows whose `supported_endpoint_types` inc
 out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default. The preset
 declares no context windows, input modalities or reasoning levels; set them in the provider editor
 if you need them. See the [ModAPI docs](https://modapi.ai/docs/) and [pricing](https://modapi.ai/pricing).
+
+**[Nodecode](https://nodecode.ai/abliterated)** is a pay-per-token API for Cyber v1
+(`nodecode-cyber-v1`), an abliterated open-weight coding and security model operated by Foresight
+Labs (based in the EU, Dutch KvK 97182214) with memory-only zero data retention. Create an
+[API key](https://nodecode.ai/account/keys) (`sk-nc-` prefix), then select **Nodecode** in
+`ocx init` or the dashboard's **Add provider** picker, or run `ocx provider add nodecode` and
+supply the key directly or as `${NODECODE_API_KEY}`. The preset sends every client through Chat
+Completions at `https://api.nodecode.ai/v1` (documented in the
+[Cyber v1 docs](https://nodecode.ai/docs/cyber) and [OpenAPI spec](https://nodecode.ai/openapi.json)),
+rather than the service's Responses or Anthropic Messages endpoints. `GET /v1/models` rejects an
+invalid Bearer key with `401`, so key validation works during login; live discovery is off
+(`liveModels: false`) because `/v1/models` also lists a classifier model (`nodecode-decide-v1`) and
+an image model (`nodecode-image-v1`). `nodecode-cyber-v1` is seeded with a 1,048,576-token context
+window, 131,072 max output tokens, text and image input, tool calling, and `reasoning_effort`
+across `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. Nodecode's
+[terms](https://nodecode.ai/terms) and [privacy policy](https://nodecode.ai/privacy) apply to
+requests sent to this service.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values

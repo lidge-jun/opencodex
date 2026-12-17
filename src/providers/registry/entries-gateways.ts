@@ -64,6 +64,10 @@ import {
   ABLITERATEDLLM_MODELS,
   ABLITERATEDLLM_MODEL_CONTEXT_WINDOWS,
   ABLITERATEDLLM_MODEL_INPUT_MODALITIES,
+  NODECODE_MODELS,
+  NODECODE_MODEL_CONTEXT_WINDOWS,
+  NODECODE_MODEL_MAX_OUTPUT_TOKENS,
+  NODECODE_MODEL_INPUT_MODALITIES,
   ANTHROPIC_MODELS,
   ANTHROPIC_MODEL_CONTEXT_WINDOWS,
   ANTHROPIC_MODEL_INPUT_MODALITIES,
@@ -629,6 +633,33 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
       },
     },
     note: "Pay-as-you-go API gateway with one key for OpenAI, Anthropic, Google, DeepSeek, GLM, Kimi, Grok and other chat models, billed at a discount on each model's official rate. Create an API key at modapi.ai/keys. Live discovery lists the chat models your key can call; image, video, speech, embedding and rerank models are left out. claude-sonnet-5-5 is the default. Chat Completions only.",
+  },
+  {
+    // Nodecode (Foresight Labs, Netherlands, KvK 97182214; https://nodecode.ai/terms and
+    // https://nodecode.ai/privacy), checked 2026-12-10 against https://nodecode.ai/docs/cyber and
+    // https://nodecode.ai/openapi.json. First-party host for its abliterated open-weights model
+    // nodecode-cyber-v1 (not an aggregator/reseller). GET /v1/models answers 200 without a key for
+    // catalog browsing, returns 401 invalid_api_key for an empty or invalid Bearer token, and
+    // returns 200 for a valid sk-nc- key, so key validation works through the standard Bearer probe.
+    // Live discovery is off (liveModels: false) because /v1/models also lists nodecode-decide-v1
+    // (classifier) and nodecode-image-v1 (kind: "image"). Every client routes over Chat Completions.
+    // The env reference derived from the id is ${NODECODE_API_KEY}.
+    id: "nodecode",
+    label: "Nodecode",
+    adapter: "openai-chat",
+    baseUrl: "https://api.nodecode.ai/v1",
+    authKind: "key",
+    dashboardUrl: "https://nodecode.ai/account/keys",
+    liveModels: false,
+    preserveCustomDestination: true,
+    defaultModel: "nodecode-cyber-v1",
+    models: NODECODE_MODELS,
+    modelContextWindows: NODECODE_MODEL_CONTEXT_WINDOWS,
+    modelMaxOutputTokens: NODECODE_MODEL_MAX_OUTPUT_TOKENS,
+    modelInputModalities: NODECODE_MODEL_INPUT_MODALITIES,
+    reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+    reasoningEffortMap: { none: "none", minimal: "minimal" },
+    note: "Pay-per-token API for Cyber v1 (nodecode-cyber-v1), an abliterated open-weight coding and security model operated by Foresight Labs (EU, Dutch KvK 97182214) with memory-only zero data retention. Create an API key at nodecode.ai/account/keys. GET /v1/models validates Bearer keys (401 on invalid keys); live discovery is off because /v1/models also lists classifier and image models. Sends every client through Chat Completions.",
   },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
