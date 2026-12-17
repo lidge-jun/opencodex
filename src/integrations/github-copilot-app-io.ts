@@ -201,9 +201,16 @@ function mutationRefusal(current: Observation, next: CopilotAppDocument): Integr
 class UnsafeCopilotMutationError extends Error {}
 
 function writeRows(db: Database, current: CopilotAppDocument, next: CopilotAppDocument, now: string): void {
-  const beforeChanges = db.query<{ n: number }, []>("SELECT total_changes() AS n").get()?.n ?? 0;
   const previous = current.model_providers?.opencodex;
   const provider = next.model_providers?.opencodex;
+  if (!previous && !provider) {
+    // Restoring an empty projection onto an empty one (an enable that was already undone) owns no rows.
+    if (Object.keys(current.provider_models?.opencodex ?? {}).length || Object.keys(next.provider_models?.opencodex ?? {}).length) {
+      throw new Error(UNSAFE_STORE);
+    }
+    return;
+  }
+  const beforeChanges = db.query<{ n: number }, []>("SELECT total_changes() AS n").get()?.n ?? 0;
   const providerId = provider?.id ?? previous?.id;
   if (!providerId || (previous && provider && provider.id !== previous.id)) throw new Error(UNSAFE_STORE);
   if (!previous && (db.query("SELECT 1 FROM main.provider_models WHERE provider_id = ? LIMIT 1").get(providerId)

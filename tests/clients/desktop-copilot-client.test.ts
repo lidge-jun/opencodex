@@ -159,6 +159,25 @@ test("uses WAL transactions for preview, enable, owned refresh, disable and undo
   expect(owned()).toEqual(firstRows);
 });
 
+// Undo of an enable leaves no managed rows, which is also the enable's own snapshot. Restoring that
+// operation again is an empty-to-empty transition: it must succeed without touching any row.
+test("restoring an enable onto a database that already has no managed rows changes nothing", () => {
+  const { path, input, store } = fixture();
+  const app = openFixtureDb(path);
+  const rows = () => ({
+    providers: app.query("SELECT id, name, settings_json FROM model_providers ORDER BY id").all(),
+    models: app.query("SELECT id, provider_id, model_id FROM provider_models ORDER BY id").all(),
+  });
+  const untouched = rows();
+  expect(applyIntegration(input)).toMatchObject({ ok: true, changed: true });
+  const enableId = store.listOperations(input.clientId)[0]!.opId;
+  expect(restoreIntegration({ ...input, opId: enableId })).toMatchObject({ ok: true });
+  expect(rows()).toEqual(untouched);
+  expect(previewIntegration(input, { operation: "restore", opId: enableId, confirmDrift: true }).canApply).toBe(true);
+  expect(restoreIntegration({ ...input, opId: enableId, confirmDrift: true })).toMatchObject({ ok: true });
+  expect(rows()).toEqual(untouched);
+});
+
 test("preserves active-session models across refresh and prunes them after archive without removing the linked provider", async () => {
   const { path, input, store } = fixture();
   const app = openFixtureDb(path);

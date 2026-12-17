@@ -2765,7 +2765,7 @@ export const tr: Record<TKey, string> = {
   "integrations.dialog.deleteEntry.confirm": "Kaydı sil",
   "integrations.restore.title": "Bu anlık görüntü geri yüklensin mi?",
   "integrations.restore.body": "Mevcut dosya önce yedeklenir.",
-  "integrations.restore.copilotBody": "OpenCodex yalnızca yönetilen sağlayıcı ve model satırlarını yedekler ve geri yükler. SQLite veritabanını (data.db) yedeklemez veya değiştirmez.",
+  "integrations.restore.copilotBody": "OpenCodex yalnızca yönetilen sağlayıcı ve model satırlarını yedekler ve geri yükler. SQLite veritabanının (data.db) yedeğini almaz ve dosyanın yerine yenisini koymaz.",
   "integrations.restore.driftTitle": "Daha yeni düzenlemeler algılandı",
   "integrations.restore.driftBody": "Bu anlık görüntüden sonra yapılan değişiklikler yedeklenecektir.",
   "integrations.restore.confirm": "Geri Yükle",
