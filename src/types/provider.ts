@@ -334,6 +334,10 @@ export interface ModelCapabilities extends ReasoningCapabilities {
   maxImagesPerRequest?: number;
   /** Exact-model Responses custom-tool support; absent inherits the provider contract. */
   responsesCustomTools?: boolean;
+  /** Whether this exact Responses model accepts output.encrypted_content in include. */
+  responsesOutputEncryptedContent?: boolean;
+  /** Whether this exact Responses model accepts search_content_types on hosted web_search. */
+  responsesWebSearchContentTypes?: boolean;
 }
 
 /**
