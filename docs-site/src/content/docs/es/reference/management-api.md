@@ -336,10 +336,16 @@ Los valores `/api/logs` `displayMetrics.decodeTokPerSecond` exitosos llevan `tim
 `PUT /api/debug` acepta `cursorClientToolTrace` como booleano (`true` para armar, `false` para desarmar
 y borrar entradas) o como objeto `{ "arm": true, "targetTool": "..." }` (donde `targetTool`
 acepta `1..128` caracteres `[A-Za-z0-9_.:/-]`), así como `{ "reset": "cursorClientToolTrace" }`
-(o `reset: true`). Una vez armada, la traza captura solo clasificaciones de etapa (`declared`,
-`cursorWire`, `cursorReturn`, `relay`, `nestedToolAvailability`, `reasonCode`, `autoDisarmed`) para
-un turno vinculado de Cursor y sus continuaciones coincidentes de `toolResult`, desarmándose automáticamente
-cuando un paso no retransmite una llamada de herramienta del cliente. `GET /api/debug` devuelve `cursorClientToolTrace`
+(o `reset: true`). Una vez armada, la traza retiene metadatos por paso (`seq`, `at`, `stepOrdinal`,
+`hasTargetTool`), clasificaciones de etapa (`declared`, `cursorWire`, `cursorReturn`, `relay`,
+`nestedToolAvailability`, `reasonCode`, `autoDisarmed`) y marcas de `observedFrames` (`structuredTool`,
+`assistantText`, `upstreamError`) para un turno vinculado de Cursor y sus continuaciones coincidentes
+de `toolResult`, desarmándose automáticamente cuando un paso no retransmite una llamada de herramienta
+del cliente. La vista conserva como máximo las ocho entradas más recientes; las anteriores se descartan.
+La captura caduca a los cinco minutos de armarse o de avanzar mediante un paso de
+continuación completado: el siguiente `GET /api/debug` o la siguiente solicitud de turno observa el
+vencimiento, desarma la captura y avanza la época de la captura, de modo que la finalización tardía
+de un paso en curso posterior a esa observación no registra ninguna entrada. `GET /api/debug` devuelve `cursorClientToolTrace`
 con independencia de la depuración del proveedor, y las entradas nunca se copian en `/api/debug/logs`.
 
 Los identificadores del modelo de línea de tiempo se dividen en la primera barra, por lo que se admiten los identificadores nativos anidados, como `github-models/openai/gpt-4.1`. Las exclusiones del proveedor se aplican antes de que el exceso de series se pliegue en `other`; el objeto aditivo `appliedFilters` se hace eco de los filtros de modelo/proveedor normalizados. La cubeta final incluye el intervalo parcial actual. Los ajustes complementarios no se aplican implícitamente a las llamadas generales API.

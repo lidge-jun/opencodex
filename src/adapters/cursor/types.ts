@@ -86,6 +86,11 @@ export interface CursorRunRequest {
   _clientToolTraceIngress?: CursorClientToolTraceIngress;
   /** Internal handle carrying the active trace turn across retries; never serialized on the wire. */
   _clientToolTraceTurn?: ActiveCursorClientToolTraceTurn;
+  /**
+   * Internal: the logical turn owner already decided trace eligibility for this request.
+   * Physical attempts and remints reuse that decision instead of claiming a newly armed capture.
+   */
+  _clientToolTraceDecided?: boolean;
 }
 
 export interface CursorRequestMessage {

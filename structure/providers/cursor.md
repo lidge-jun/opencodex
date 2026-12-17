@@ -548,8 +548,9 @@ replays history. Coverage: `tests/providers/cursor/cursor-held-run.test.ts`.
 
 `src/adapters/cursor/client-tool-trace.ts` provides an opt-in, local-only single-turn metadata trace
 exposed strictly through `GET/PUT /api/debug` (`cursorClientToolTrace`). When armed (optionally
-naming one target tool), `src/adapters/cursor/request-builder.ts` binds the logical turn alongside
-ingress metadata (`_clientToolTraceIngress`, `_clientToolTraceTurn`; un-sampled requests report
+naming one target tool), `src/adapters/cursor/request-builder.ts` snapshots ingress metadata and
+`src/adapters/cursor.ts` binds the logical turn once (`_clientToolTraceIngress`,
+`_clientToolTraceTurn`, `_clientToolTraceDecided`; un-sampled requests report
 `declared: "unobserved"`), `src/adapters/cursor/protobuf-request.ts` records exact filtered
 wire registrations (`wireTools`, preserving `freeform` kind), and `src/adapters/cursor/live-transport.ts`
 plus `src/adapters/cursor.ts` track attempt-level wire/upstream frames (including pre-mapper text,
@@ -557,5 +558,6 @@ clean `END_STREAM` emissions, post-guard text relay, and `local_prepare_error` v
 correlating only trailing `toolResult` continuations matching relayed call IDs, rejecting stale
 completions by capture epoch, and disarming automatically when a step yields no relayed tool call.
 Trace rows are never copied to `/api/debug/logs` or logs and store no prompts, arguments, schemas,
-raw frames, headers, credentials, or session/account identifiers. Coverage lives in
+raw frames, headers, credentials, or session/account identifiers; the view retains at most the eight
+most recent entries and expires five minutes after arming or the last advanced step. Coverage lives in
 `tests/providers/cursor/cursor-tool-continuation.test.ts` and `tests/server/api-debug.test.ts`.

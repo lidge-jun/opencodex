@@ -262,9 +262,51 @@ function matchesTargetToolIdentity(
   return tool.wireName === targetTool || normalized === targetTool || semantic === targetTool;
 }
 
-function matchesObservedToolString(observedName: string, targetTool: string): boolean {
+function observedToolNameVariants(observedName: string): string[] {
   const normalized = normalizeCursorWireName(observedName);
   const semantic = clientSemanticToolNameFromCursorWire(normalized);
+  const semanticNormalized = normalizeCursorWireName(semantic);
+  const semanticClient = clientSemanticToolNameFromCursorWire(semanticNormalized);
+  return [observedName, normalized, semantic, semanticNormalized, semanticClient];
+}
+
+/**
+ * Resolve the selected target against the declared catalog once. Observations match only the
+ * aliases of the declared tool(s) the target selected (wire and client aliases), so a
+ * `functions.read` target matches the flattened bare `read` tool without turning `functions.`
+ * into a global prefix strip or matching a same-named tool in another namespace.
+ */
+function resolveObservedToolAliases(
+  ingress: CursorClientToolTraceIngress | undefined,
+  targetTool: string | undefined,
+): ReadonlySet<string> | undefined {
+  if (!targetTool || !ingress) return undefined;
+  const matching = ingress.declaredTools.filter(tool => matchesTargetToolIdentity(tool, targetTool));
+  if (matching.length === 0) return undefined;
+  const aliases = new Set<string>([targetTool]);
+  for (const tool of matching) {
+    aliases.add(namespacedToolName(tool.namespace, tool.name));
+    aliases.add(dottedToolName(tool.namespace, tool.name));
+    if (!tool.namespace) {
+      aliases.add(tool.name);
+      aliases.add(`functions.${tool.name}`);
+    }
+    const wireName = cursorToolWireName(tool, ingress.declaredTools);
+    aliases.add(wireName);
+    for (const variant of observedToolNameVariants(wireName)) aliases.add(variant);
+  }
+  return aliases;
+}
+
+function matchesObservedToolString(
+  observedName: string,
+  targetTool: string,
+  aliases?: ReadonlySet<string>,
+): boolean {
+  const variants = observedToolNameVariants(observedName);
+  if (aliases) return variants.some(variant => aliases.has(variant));
+  const normalized = variants[1]!;
+  const semantic = variants[2]!;
   const targetNormalized = normalizeCursorWireName(targetTool);
   const targetSemantic = clientSemanticToolNameFromCursorWire(targetNormalized);
   if (
@@ -434,8 +476,12 @@ export function claimCursorClientToolTraceTurn(request: {
   } else if (state.boundConversationTag !== convTag) {
     return undefined;
   } else {
-    const matchesPendingCall = trailingIds.some(id => state.pendingToolCallTags.has(correlationTag(id)));
-    if (!matchesPendingCall) {
+    const matchedTags = new Set(
+      trailingIds
+        .map(id => correlationTag(id))
+        .filter(tag => state.pendingToolCallTags.has(tag)),
+    );
+    if (matchedTags.size === 0) {
       // Same conversation started a fresh turn or submitted an unrelated tool result: disarm cleanly.
       state = {
         epoch: ++currentEpoch,
@@ -447,6 +493,9 @@ export function claimCursorClientToolTraceTurn(request: {
       };
       return undefined;
     }
+    // A logical continuation consumes the call IDs its results answer; other outstanding
+    // parallel calls stay eligible for their own continuations.
+    for (const tag of matchedTags) state.pendingToolCallTags.delete(tag);
     state.nextStepOrdinal += 1;
   }
 
@@ -455,6 +504,7 @@ export function claimCursorClientToolTraceTurn(request: {
   const stepOrdinal = state.nextStepOrdinal;
   const capturedTargetTool = state.targetTool;
   const capturedIngress = request._clientToolTraceIngress;
+  const capturedTargetAliases = resolveObservedToolAliases(capturedIngress, capturedTargetTool);
   let adapterOwned = false;
   let finalized = false;
 
@@ -475,7 +525,7 @@ export function claimCursorClientToolTraceTurn(request: {
   const isOwnerValid = (): boolean => !finalized && state.epoch === ownerEpoch;
   const matchesTool = (toolName?: string): boolean => {
     if (!capturedTargetTool) return true;
-    return toolName !== undefined && matchesObservedToolString(toolName, capturedTargetTool);
+    return toolName !== undefined && matchesObservedToolString(toolName, capturedTargetTool, capturedTargetAliases);
   };
 
   const handle: ActiveCursorClientToolTraceTurn = {
@@ -530,15 +580,13 @@ export function claimCursorClientToolTraceTurn(request: {
     noteRelayedTool(toolName: string, callId?: string, viaTransport = false) {
       if (!isOwnerValid()) return;
       if (viaTransport && adapterOwned) {
-        // Wait for adapter delivery after guards; structured presence is recorded separately via noteStructuredTool().
+        // Wait for adapter delivery after guards; structured presence is only recorded by the
+        // frame observer via noteStructuredTool(), never inferred from a relayed call.
         return;
       }
       anyRelayedTool = true;
       if (callId) attemptToolCallTags.add(correlationTag(callId));
-      if (matchesTool(toolName)) {
-        if (!viaTransport) matchedStructuredTool = true;
-        matchedRelayedTool = true;
-      }
+      if (matchesTool(toolName)) matchedRelayedTool = true;
     },
     noteAdapterError(reason) {
       if (!isOwnerValid()) return;

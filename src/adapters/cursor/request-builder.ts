@@ -35,7 +35,6 @@ import {
 } from "./checkpoint-store";
 import { extractCursorImageUrls } from "./images";
 import {
-  claimCursorClientToolTraceTurn,
   isCursorClientToolTraceArmed,
   snapshotCursorClientToolIngress,
 } from "./client-tool-trace";
@@ -558,10 +557,9 @@ export function createCursorRequest(
     ...(parsed.options.parallelToolCalls !== undefined ? { parallelToolCalls: parsed.options.parallelToolCalls } : {}),
   };
   if (isCursorClientToolTraceArmed()) {
-    const ingress = snapshotCursorClientToolIngress(catalog, originalChoice);
-    request._clientToolTraceIngress = ingress;
-    const claimed = claimCursorClientToolTraceTurn(request);
-    if (claimed) request._clientToolTraceTurn = claimed;
+    // Snapshot only: the logical turn owner claims the single-turn trace, so building a request
+    // that will not run (for example a post-turn remint) cannot consume a capture.
+    request._clientToolTraceIngress = snapshotCursorClientToolIngress(catalog, originalChoice);
   }
   const resolved = resolveCursorCheckpoint(parsed, request, options);
   if ("reason" in resolved) {

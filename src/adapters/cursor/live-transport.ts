@@ -656,7 +656,11 @@ export class LiveCursorTransport implements CursorTransport {
     };
     const resume = this.heldResume;
     this.heldResume = undefined;
-    this.traceSession = claimCursorClientToolTraceTurn(request);
+    // Adapter runs decide capture eligibility once at logical turn start; only standalone
+    // transport runs claim here.
+    this.traceSession = request._clientToolTraceDecided
+      ? request._clientToolTraceTurn
+      : claimCursorClientToolTraceTurn(request);
     this.traceSession?.beginAttempt();
     try {
       if (resume) this.traceSession?.markUpstreamOpened();
@@ -1310,7 +1314,8 @@ export class LiveCursorTransport implements CursorTransport {
     // A completion may carry only callId. Capture its ownership before mapping removes the open
     // call, because the embedded-tool classifier cannot identify that valid compact frame.
     const update = message.message.case === "interactionUpdate" ? message.message.value.message : undefined;
-    if (update?.case === "textDelta" && update.value.text.length > 0) {
+    if (!state.terminated && update?.case === "textDelta" && update.value.text.length > 0) {
+      // Post-terminal frames are ignored by the mapper and must not enter the completed step.
       this.traceSession?.noteIncomingAssistantText();
     }
     if (update?.case === "turnEnded") {

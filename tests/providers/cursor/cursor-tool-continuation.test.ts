@@ -7,7 +7,8 @@ import {
   GetBlobArgsSchema,
   KvServerMessageSchema,
 } from "../../../src/adapters/cursor/gen/agent_pb";
-import type { OcxMessage } from "../../../src/types";
+import type { AdapterEvent, OcxMessage, OcxParsedRequest } from "../../../src/types";
+import type { CursorServerMessage } from "../../../src/adapters/cursor/types";
 
 function blobData(blobId: Uint8Array): Uint8Array {
   const reply = fromBinary(AgentClientMessageSchema, handleCursorNativeKv(create(KvServerMessageSchema, {
@@ -398,7 +399,14 @@ import {
   AgentServerMessageSchema,
   InteractionUpdateSchema,
   TextDeltaUpdateSchema,
+  TurnEndedUpdateSchema,
 } from "../../../src/adapters/cursor/gen/agent_pb";
+import type { ProviderAdapter } from "../../../src/adapters/base";
+import { CURSOR_INCOMPLETE_TOOL_CALL_MESSAGE_PREFIX } from "../../../src/adapters/cursor/cursor-errors";
+import {
+  clearCursorIncompleteToolRemintForTests,
+  clearCursorThreadContinuityForTests,
+} from "../../../src/adapters/cursor/thread-continuity";
 import {
   armCursorClientToolTrace,
   claimCursorClientToolTraceTurn,
@@ -591,6 +599,7 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     armCursorClientToolTrace({ targetTool: "mcp__codex_app.send_message_to_thread" });
     const parsed = parseRequest({ model: "cursor/gemini-4-argon", input: "Dotted", tools: namespaceTools } as never);
     const req = createCursorRequest(parsed);
+    req._clientToolTraceTurn = claimCursorClientToolTraceTurn(req);
     const prepared = prepareCursorRunRequest(req);
     req._clientToolTraceTurn!.beginAttempt();
     req._clientToolTraceTurn!.noteWireTools(prepared.wireTools);
@@ -691,6 +700,7 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     // Non-matching toolCallId or subsequent user turn disarms an active continuation wait.
     armCursorClientToolTrace({ targetTool: "read" });
     const waitReq = createCursorRequest(step1Parsed);
+    waitReq._clientToolTraceTurn = claimCursorClientToolTraceTurn(waitReq);
     waitReq._clientToolTraceTurn!.beginAttempt();
     waitReq._clientToolTraceTurn!.markUpstreamOpened();
     waitReq._clientToolTraceTurn!.noteRelayedTool("read", "call_read_expected");
@@ -710,6 +720,7 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     resetCursorClientToolTraceForTests();
     armCursorClientToolTrace({ targetTool: "read" });
     const req = createCursorRequest(parseRequest({ model: "cursor/gemini-4-argon", input: "Check", tools: namespaceTools } as never));
+    req._clientToolTraceTurn = claimCursorClientToolTraceTurn(req);
     const staleTurn = req._clientToolTraceTurn!;
     staleTurn.beginAttempt();
 
@@ -725,6 +736,7 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     disarmCursorClientToolTrace();
     armCursorClientToolTrace({ targetTool: "send_message_to_thread" });
     const localFailReq = createCursorRequest(parseRequest({ model: "cursor/gemini-4-argon", input: "Local fail", tools: namespaceTools } as never));
+    localFailReq._clientToolTraceTurn = claimCursorClientToolTraceTurn(localFailReq);
     localFailReq._clientToolTraceTurn!.beginAttempt();
     localFailReq._clientToolTraceTurn!.noteThrownError();
     expect(localFailReq._clientToolTraceTurn!.finalize()).toMatchObject({
@@ -739,9 +751,330 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     resetCursorClientToolTraceForTests();
   });
 
+  test("resolves functions.read target aliases for return and relay observations without matching another namespace", () => {
+    resetCursorClientToolTraceForTests();
+    const functionsTools = [
+      {
+        type: "namespace",
+        name: "functions",
+        description: "Codex built-in functions",
+        tools: [
+          { type: "function", name: "read", description: "Read a file", parameters: { type: "object", properties: {} } },
+        ],
+      },
+    ];
+    armCursorClientToolTrace({ targetTool: "functions.read" });
+    const parsed = parseRequest({ model: "cursor/gemini-4-argon", input: "Read", tools: functionsTools } as never);
+    const req = createCursorRequest(parsed);
+    const turn = claimCursorClientToolTraceTurn(req)!;
+    req._clientToolTraceTurn = turn;
+    turn.beginAttempt();
+    turn.noteWireTools(prepareCursorRunRequest(req).wireTools);
+    turn.markUpstreamOpened();
+    turn.noteStructuredTool("ocx_client_read");
+    turn.noteRelayedTool("read", "call_functions_read");
+    const entry = turn.finalize();
+    expect(entry).toMatchObject({
+      declared: "direct",
+      cursorWire: "direct",
+      cursorReturn: "tool",
+      relay: "tool",
+      nestedToolAvailability: "known",
+      reasonCode: "ok",
+      autoDisarmed: false,
+      observedFrames: { structuredTool: true, assistantText: false, upstreamError: false },
+    });
+
+    // A same-named tool under a different namespace must not satisfy functions.read.
+    resetCursorClientToolTraceForTests();
+    const otherTools = [
+      {
+        type: "namespace",
+        name: "mcp__other",
+        description: "Other namespace",
+        tools: [
+          { type: "function", name: "read", description: "Other read", parameters: { type: "object", properties: {} } },
+        ],
+      },
+    ];
+    armCursorClientToolTrace({ targetTool: "functions.read" });
+    const otherParsed = parseRequest({ model: "cursor/gemini-4-argon", input: "Other", tools: otherTools } as never);
+    const otherReq = createCursorRequest(otherParsed);
+    const otherTurn = claimCursorClientToolTraceTurn(otherReq)!;
+    otherReq._clientToolTraceTurn = otherTurn;
+    otherTurn.beginAttempt();
+    otherTurn.noteWireTools(prepareCursorRunRequest(otherReq).wireTools);
+    otherTurn.markUpstreamOpened();
+    otherTurn.noteStructuredTool("mcp__other__read");
+    otherTurn.noteRelayedTool("mcp__other__read", "call_other_read");
+    const otherEntry = otherTurn.finalize();
+    expect(otherEntry).toMatchObject({
+      declared: "absent",
+      cursorWire: "absent",
+      cursorReturn: "unobserved",
+      relay: "none",
+      reasonCode: "not_declared",
+      autoDisarmed: false,
+      observedFrames: { structuredTool: false, assistantText: false, upstreamError: false },
+    });
+    resetCursorClientToolTraceForTests();
+  });
+
+  test("consumes matched continuation call IDs while keeping parallel calls eligible", () => {
+    resetCursorClientToolTraceForTests();
+    const tools = [
+      { type: "function", name: "read", description: "Read file", parameters: { type: "object", properties: {} } },
+      { type: "function", name: "write", description: "Write file", parameters: { type: "object", properties: {} } },
+    ];
+    const parsed = parseRequest({ model: "cursor/gemini-4-argon", input: "Turn 1", tools } as never);
+    const req = createCursorRequest(parsed);
+    const conversationId = req.conversationId;
+    armCursorClientToolTrace({ targetTool: "read" });
+    const turn1 = claimCursorClientToolTraceTurn(req)!;
+    req._clientToolTraceTurn = turn1;
+    turn1.beginAttempt();
+    turn1.markUpstreamOpened();
+    turn1.noteStructuredTool("read");
+    turn1.noteRelayedTool("read", "call_A");
+    turn1.noteRelayedTool("read", "call_B");
+    expect(turn1.finalize()?.autoDisarmed).toBe(false);
+
+    const continuationFor = (conversation: string, callId: string) => claimCursorClientToolTraceTurn({
+      conversationId: conversation,
+      rawMessages: [{ role: "toolResult", toolCallId: callId, toolName: "read", content: "ok", isError: false, timestamp: 3 }],
+    });
+
+    // Step 2 answers A and relays C; A is consumed, B and C stay outstanding.
+    const turn2 = continuationFor(conversationId, "call_A")!;
+    expect(turn2).toBeDefined();
+    turn2.beginAttempt();
+    turn2.markUpstreamOpened();
+    turn2.noteStructuredTool("read");
+    turn2.noteRelayedTool("read", "call_C");
+    expect(turn2.finalize()?.autoDisarmed).toBe(false);
+
+    // A stale resubmission answering A again cannot claim a new step even though B/C are pending.
+    expect(continuationFor(conversationId, "call_A")).toBeUndefined();
+    expect(getCursorClientToolTraceView().armed).toBe(false);
+
+    // An outstanding parallel call (B) remains eligible for its own continuation.
+    resetCursorClientToolTraceForTests();
+    armCursorClientToolTrace({ targetTool: "read" });
+    const parallelReq = createCursorRequest(parsed);
+    const parallelConv = parallelReq.conversationId;
+    const parallelStep1 = claimCursorClientToolTraceTurn(parallelReq)!;
+    parallelReq._clientToolTraceTurn = parallelStep1;
+    parallelStep1.beginAttempt();
+    parallelStep1.markUpstreamOpened();
+    parallelStep1.noteStructuredTool("read");
+    parallelStep1.noteRelayedTool("read", "call_A");
+    parallelStep1.noteRelayedTool("read", "call_B");
+    expect(parallelStep1.finalize()?.autoDisarmed).toBe(false);
+
+    const parallelStep2 = continuationFor(parallelConv, "call_A")!;
+    expect(parallelStep2).toBeDefined();
+    parallelStep2.beginAttempt();
+    parallelStep2.markUpstreamOpened();
+    parallelStep2.noteStructuredTool("read");
+    parallelStep2.noteRelayedTool("read", "call_C");
+    expect(parallelStep2.finalize()?.autoDisarmed).toBe(false);
+
+    const parallelStep3 = continuationFor(parallelConv, "call_B")!;
+    expect(parallelStep3).toBeDefined();
+    parallelStep3.beginAttempt();
+    parallelStep3.markUpstreamOpened();
+    parallelStep3.noteRelayedTool("read", "call_D");
+    expect(parallelStep3.finalize()?.stepOrdinal).toBe(3);
+    resetCursorClientToolTraceForTests();
+  });
+
+  test("records text released by the echo filter at done", async () => {
+    resetCursorClientToolTraceForTests();
+    const adapter = createCursorAdapter(
+      { adapter: "cursor", baseUrl: "https://api2.cursor.sh", apiKey: "test-token" },
+      {
+        createTransport: () => ({
+          async *run(): AsyncGenerator<CursorServerMessage> {
+            yield { type: "text", text: "[" } satisfies CursorServerMessage;
+            yield { type: "done" } satisfies CursorServerMessage;
+          },
+          writeClient() {},
+        }),
+      },
+    );
+    armCursorClientToolTrace({ targetTool: "read" });
+    const body: OcxParsedRequest = {
+      modelId: "cursor/kimi-k3",
+      context: {
+        messages: [
+          { role: "user", content: "go", timestamp: 1 },
+          { role: "assistant", content: "calling", timestamp: 2 },
+          { role: "toolResult", toolCallId: "call_1", toolName: "read", content: "x", isError: false, timestamp: 3 },
+        ],
+        tools: [{ name: "read", description: "Read file", parameters: { type: "object", properties: {} } }],
+      },
+      stream: false,
+      options: {},
+      _cursorConversationId: "cursor_flush_echo_fixture",
+      _cursorIdentityScope: "acct-flush-echo",
+    };
+    try {
+      const events: AdapterEvent[] = [];
+      await adapter.runTurn?.(body, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, event => events.push(event));
+      expect(events.some(event => event.type === "text_delta" && event.text === "[")).toBe(true);
+      const view = getCursorClientToolTraceView();
+      expect(view.entries).toHaveLength(1);
+      expect(view.entries[0]).toMatchObject({
+        declared: "direct",
+        cursorReturn: "text",
+        relay: "text",
+        observedFrames: { structuredTool: false, assistantText: true, upstreamError: false },
+        reasonCode: "assistant_text_without_structured_tool",
+        autoDisarmed: true,
+      });
+    } finally {
+      resetCursorClientToolTraceForTests();
+      await adapter.close?.();
+    }
+  });
+
+  test("keeps a logical turn's trace decision across retries so a late-arm cannot be consumed", async () => {
+    resetCursorClientToolTraceForTests();
+    const server = http2.createServer();
+    const sessions = new Set<http2.ServerHttp2Session>();
+    server.on("session", session => {
+      sessions.add(session);
+      session.on("close", () => sessions.delete(session));
+    });
+    server.on("stream", stream => {
+      stream.on("data", () => {});
+      stream.respond({ ":status": 200, "content-type": "application/connect+proto" });
+      const ended = create(AgentServerMessageSchema, {
+        message: {
+          case: "interactionUpdate",
+          value: create(InteractionUpdateSchema, {
+            message: { case: "turnEnded", value: create(TurnEndedUpdateSchema, {}) },
+          }),
+        },
+      });
+      stream.write(encodeConnectFrame(toBinary(AgentServerMessageSchema, ended)));
+      stream.write(encodeConnectFrame(new TextEncoder().encode("{}"), { endStream: true }));
+      stream.end();
+    });
+    const listening = Promise.withResolvers<void>();
+    server.listen(0, "127.0.0.1", () => listening.resolve());
+    await listening.promise;
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("expected tcp address");
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    let adapter: ProviderAdapter | undefined;
+    try {
+      let transports = 0;
+      adapter = createCursorAdapter(
+        { adapter: "cursor", baseUrl, apiKey: "test-token" },
+        {
+          createTransport: input => {
+            transports += 1;
+            if (transports === 1) {
+              return {
+                requestCommitted: () => false,
+                async *run(): AsyncGenerator<CursorServerMessage> {
+                  armCursorClientToolTrace({ targetTool: "read" });
+                  throw new Error("connect ECONNREFUSED 127.0.0.1:9");
+                },
+                writeClient() {},
+              };
+            }
+            return createLiveCursorTransport({ ...input, clientToolFinalizeGraceMs: 10, firstFrameTimeoutMs: 2_000 });
+          },
+        },
+      );
+      const readTools = [{ type: "function", name: "read", description: "Read file", parameters: { type: "object", properties: {} } }];
+      const retryBody = parseRequest({ model: "cursor/gemini-4-argon", input: "Retry turn", tools: readTools } as never);
+      await adapter.runTurn?.(retryBody, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, () => {});
+      expect(transports).toBeGreaterThanOrEqual(2);
+      const afterRetry = getCursorClientToolTraceView();
+      expect(afterRetry.armed).toBe(true);
+      expect(afterRetry.entries).toHaveLength(0);
+
+      const nextBody = parseRequest({ model: "cursor/gemini-4-argon", input: "Next turn", tools: readTools } as never);
+      await adapter.runTurn?.(nextBody, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, () => {});
+      const captured = getCursorClientToolTraceView();
+      expect(captured.armed).toBe(false);
+      expect(captured.entries).toHaveLength(1);
+      expect(captured.entries[0]).toMatchObject({ declared: "direct", cursorWire: "direct", autoDisarmed: true });
+    } finally {
+      resetCursorClientToolTraceForTests();
+      await adapter?.close?.();
+      for (const session of sessions) session.destroy();
+      const closed = Promise.withResolvers<void>();
+      server.close(() => closed.resolve());
+      await closed.promise;
+    }
+  });
+
+  test("does not claim a capture while building an incomplete-tool remint that never runs", async () => {
+    resetCursorClientToolTraceForTests();
+    clearCursorIncompleteToolRemintForTests();
+    clearCursorThreadContinuityForTests();
+    let attempts = 0;
+    const adapter = createCursorAdapter(
+      { adapter: "cursor", baseUrl: "https://api2.cursor.sh", apiKey: "test-token" },
+      {
+        createTransport: () => ({
+          async *run(): AsyncGenerator<CursorServerMessage> {
+            attempts += 1;
+            if (attempts === 1) {
+              armCursorClientToolTrace({ targetTool: "read" });
+              yield {
+                type: "error",
+                message: `${CURSOR_INCOMPLETE_TOOL_CALL_MESSAGE_PREFIX} call_abc. Arguments may be truncated; the call was not committed.`,
+              } satisfies CursorServerMessage;
+              return;
+            }
+            yield { type: "done" } satisfies CursorServerMessage;
+          },
+          writeClient() {},
+        }),
+        rekeyContextUsage: () => {},
+      },
+    );
+    const body: OcxParsedRequest = {
+      modelId: "cursor/grok-4.6",
+      context: {
+        messages: [{ role: "user", content: "hello", timestamp: 1 }],
+        tools: [{ name: "read", description: "Read file", parameters: { type: "object", properties: {} } }],
+      },
+      stream: false,
+      options: {},
+      _cursorIdentityScope: "acct-trace-remint",
+      _clientThreadId: "trace-remint-thread",
+    };
+    try {
+      const firstEvents: AdapterEvent[] = [];
+      await adapter.runTurn?.(body, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, event => firstEvents.push(event));
+      expect(attempts).toBe(1);
+      expect(firstEvents.some(event => event.type === "error")).toBe(true);
+      const afterRemint = getCursorClientToolTraceView();
+      expect(afterRemint.armed).toBe(true);
+      expect(afterRemint.entries).toHaveLength(0);
+
+      await adapter.runTurn?.(body, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, () => {});
+      const captured = getCursorClientToolTraceView();
+      expect(captured.armed).toBe(false);
+      expect(captured.entries).toHaveLength(1);
+      expect(captured.entries[0]).toMatchObject({ declared: "direct", autoDisarmed: true });
+    } finally {
+      resetCursorClientToolTraceForTests();
+      clearCursorIncompleteToolRemintForTests();
+      clearCursorThreadContinuityForTests();
+      await adapter.close?.();
+    }
+  });
+
   test("collects live frames across LiveCursorTransport + END_STREAM and createCursorAdapter retries", async () => {
     // 1) Offline http2 fixture driving LiveCursorTransport with textual tool marker + clean END_STREAM.
-    let mode: "text_fallback_end_stream" | "mcp_args_direct" = "text_fallback_end_stream";
+    let mode: "text_fallback_end_stream" | "mcp_args_direct" | "post_terminal_text" = "text_fallback_end_stream";
     const server = http2.createServer();
     const sessions = new Set<http2.ServerHttp2Session>();
     server.on("session", session => {
@@ -766,6 +1099,28 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
           },
         });
         stream.write(encodeConnectFrame(toBinary(AgentServerMessageSchema, marker)));
+      } else if (mode === "post_terminal_text") {
+        const ended = create(AgentServerMessageSchema, {
+          message: {
+            case: "interactionUpdate",
+            value: create(InteractionUpdateSchema, {
+              message: { case: "turnEnded", value: create(TurnEndedUpdateSchema, {}) },
+            }),
+          },
+        });
+        const lateText = create(AgentServerMessageSchema, {
+          message: {
+            case: "interactionUpdate",
+            value: create(InteractionUpdateSchema, {
+              message: {
+                case: "textDelta",
+                value: create(TextDeltaUpdateSchema, { text: "late post-terminal text" }),
+              },
+            }),
+          },
+        });
+        stream.write(encodeConnectFrame(toBinary(AgentServerMessageSchema, ended)));
+        stream.write(encodeConnectFrame(toBinary(AgentServerMessageSchema, lateText)));
       } else {
         stream.write(encodeConnectFrame(toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
           message: {
@@ -854,6 +1209,61 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
         observedFrames: { structuredTool: true, assistantText: false, upstreamError: false },
         reasonCode: "ok",
         autoDisarmed: false,
+      });
+
+      // Case C: the same textual fallback through createCursorAdapter stays text, never structured.
+      mode = "text_fallback_end_stream";
+      resetCursorClientToolTraceForTests();
+      armCursorClientToolTrace({ targetTool: "send_message_to_thread" });
+      const parsedC = parseRequest({
+        model: "cursor/gemini-4-argon",
+        input: "Adapter textual fallback",
+        tools: namespaceTools,
+      } as never);
+      const emittedC: string[] = [];
+      await adapter.runTurn(
+        parsedC,
+        { headers: new Headers(), translatorBudget: createTestTranslatorBudget() },
+        ev => { emittedC.push(ev.type); },
+      );
+      expect(emittedC).toContain("tool_call_start");
+      const entryC = getCursorClientToolTraceView().entries[0]!;
+      expect(entryC).toMatchObject({
+        declared: "direct",
+        cursorWire: "direct",
+        cursorReturn: "text",
+        relay: "tool",
+        observedFrames: { structuredTool: false, assistantText: true, upstreamError: false },
+        reasonCode: "ok",
+        autoDisarmed: false,
+      });
+
+      // Case D: a textDelta after turnEnded is ignored by the mapper and excluded from the step.
+      mode = "post_terminal_text";
+      resetCursorClientToolTraceForTests();
+      armCursorClientToolTrace({ targetTool: "read" });
+      const reqPost = createCursorRequest(parseRequest({
+        model: "cursor/gemini-4-argon",
+        input: "Post-terminal text",
+        tools: [{ type: "function", name: "read", description: "Read file", parameters: { type: "object", properties: {} } }],
+      } as never));
+      const transportPost = createLiveCursorTransport({
+        provider: { adapter: "cursor", baseUrl, apiKey: "test-token" },
+        translatorBudget: createTestTranslatorBudget(),
+        firstFrameTimeoutMs: 2_000,
+      });
+      try {
+        for await (const _msg of transportPost.run(reqPost)) { /* drain */ }
+      } finally {
+        await transportPost.close?.();
+      }
+      const entryD = getCursorClientToolTraceView().entries[0]!;
+      expect(entryD).toMatchObject({
+        declared: "direct",
+        cursorWire: "direct",
+        cursorReturn: "unobserved",
+        relay: "none",
+        observedFrames: { structuredTool: false, assistantText: false, upstreamError: false },
       });
     } finally {
       resetCursorClientToolTraceForTests();

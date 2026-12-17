@@ -68,7 +68,8 @@ import {
   type CursorTransportFactory,
 } from "./cursor/transport";
 import { cursorLiveRosterScope } from "./cursor/catalog";
-import type { ActiveCursorClientToolTraceTurn } from "./cursor/client-tool-trace";
+import { claimCursorClientToolTraceTurn, type ActiveCursorClientToolTraceTurn } from "./cursor/client-tool-trace";
+import type { CursorRunRequest } from "./cursor/types";
 import { cursorUsesPlainToolWording } from "./cursor/tool-wording";
 
 export const CURSOR_API_URL = "https://api2.cursor.sh";
@@ -213,12 +214,18 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
         }
         const inheritedCheckpointRef = _parsed._providerContinuation?.cursor?.checkpointRef;
         const previousConversationId = _parsed._cursorConversationId;
-        let request = {
+        // Eligibility is decided once at logical turn start. Physical retries and remint
+        // rebuilds carry this decision (and any claimed handle) instead of re-claiming a
+        // capture the operator armed after this turn had already started.
+        let request: CursorRunRequest = {
           ...createCursorRequest(_parsed, { liveRosterScope }),
           _cursorIdentityScope: _parsed._cursorIdentityScope?.trim() || "local",
+          _clientToolTraceDecided: true,
         };
-        traceTurn = request._clientToolTraceTurn;
-        traceTurn?.markAdapterOwned();
+        const claimedTraceTurn = claimCursorClientToolTraceTurn(request);
+        traceTurn = claimedTraceTurn;
+        if (claimedTraceTurn) request._clientToolTraceTurn = claimedTraceTurn;
+        claimedTraceTurn?.markAdapterOwned();
         requestSizeContext = cursorRequestSizeContext(request);
         // The builder may derive a stable provider id from the client thread when Responses state
         // is unavailable. Rekey only existing state; there is nothing to migrate on a fresh turn,
@@ -494,7 +501,11 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
                   const suffix = midstreamFilter?.finish();
                   // A fenced marker released by hold overflow is unproven code: remint to be safe.
                   if (midstreamFilter?.matched || midstreamFilter?.unverifiedMarker) sawMidstreamEnvelopeEcho = true;
-                  if (suffix) emit({ type: "text_delta", text: suffix });
+                  if (suffix) {
+                    // Emitted directly (not re-filtered), but it still reached the client as text.
+                    traceTurn?.noteRelayedText();
+                    emit({ type: "text_delta", text: suffix });
+                  }
                   // The observer is diagnostic only: the fence-aware filter's verdict decides the
                   // remint, so a quoted marker in a closed code block does not rotate the thread.
                   const midstreamFindings = midstreamObserver?.findings() ?? [];
@@ -538,12 +549,13 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
           );
         };
 
-        const remintConversationId = (failedConversationId: string) => {
+        const remintConversationId = (failedConversationId: string): CursorRunRequest => {
           lastTransport = undefined;
           _parsed._cursorConversationId = undefined;
-          const next = {
+          const next: CursorRunRequest = {
             ...createCursorRequest(_parsed, { forceFreshConversation: true, liveRosterScope }),
             _cursorIdentityScope: _parsed._cursorIdentityScope?.trim() || "local",
+            _clientToolTraceDecided: true,
             ...(traceTurn ? { _clientToolTraceTurn: traceTurn } : {}),
           };
           traceTurn?.updateConversationId(next.conversationId);

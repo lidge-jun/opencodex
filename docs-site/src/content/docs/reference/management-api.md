@@ -384,11 +384,17 @@ timing method unknown)** and a visible explanation of the timing method when a r
 `PUT /api/debug` accepts `cursorClientToolTrace` as a boolean (`true` to arm, `false` to disarm
 and clear entries) or an object `{ "arm": true, "targetTool": "..." }` (where `targetTool`
 accepts `1..128` `[A-Za-z0-9_.:/-]` characters), as well as `{ "reset": "cursorClientToolTrace" }`
-(or `reset: true`). Once armed, the trace captures only stage classifications (`declared`,
-`cursorWire`, `cursorReturn`, `relay`, `nestedToolAvailability`, `reasonCode`, `autoDisarmed`) for
-one bound Cursor turn and its matching `toolResult` continuations, automatically disarming once a
-step does not relay a client tool call. `GET /api/debug` returns `cursorClientToolTrace` independently
-of provider debug, and entries are never copied to `/api/debug/logs`.
+(or `reset: true`). Once armed, the trace retains per-step entry metadata (`seq`, `at`,
+`stepOrdinal`, `hasTargetTool`), stage classifications (`declared`, `cursorWire`, `cursorReturn`,
+`relay`, `nestedToolAvailability`, `reasonCode`, `autoDisarmed`), and `observedFrames` flags
+(`structuredTool`, `assistantText`, `upstreamError`) for one bound Cursor turn and its matching
+`toolResult` continuations, automatically disarming once a step does not relay a client tool call.
+The view retains at most the eight most recent entries; older entries are dropped.
+A capture expires five minutes after it was armed or advanced by a completed continuation step:
+the next `GET /api/debug` or turn claim observes the expiry, disarms the capture, and advances the
+capture epoch, so an in-flight step whose later completion arrives after that observation records
+no entry. `GET /api/debug` returns `cursorClientToolTrace` independently of provider debug, and
+entries are never copied to `/api/debug/logs`.
 
 Timeline model identifiers split at the first slash, so nested native ids such as
 `github-models/openai/gpt-4.1` are supported. Provider exclusions apply before excess series are
