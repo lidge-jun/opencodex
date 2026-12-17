@@ -1,5 +1,6 @@
 import { recordUpstreamReplayVerdict } from "../lib/turn-replay-receipt";
 import { sealCredentialRefusal } from "./credential-recovery-attempt";
+import { recordSessionInspectorPayload, wrapSessionInspectorResponse } from "../session-inspector/request-log-hook";
 import { MessagesSseFrameContext, messagesSseEchoRenamedError, messagesSseFrameHooks } from "../lib/messages-sse-error-presentation";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import type { MessagesFailureVerdictSink } from "../claude/failure-verdict";
@@ -912,6 +913,15 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
                 String(input), physicalInit, { providerName: route.providerName, provider: activeProvider },
               )) as typeof fetch;
               localUpstream = isLocalUpstream(wire.url);
+              recordSessionInspectorPayload(logCtx, {
+                body: wire.body,
+                headers,
+                endpointUrl: wire.url,
+                provider: route.providerName,
+                model: route.modelId,
+                wireFormatHint: "anthropic",
+                payloadSource: "outbound",
+              });
               dispatched = await fetchWithHeaderTimeout(
                 wire.url,
                 applyUpstreamRecoveryInit({ ...init, method: "POST", headers, body: wire.body,
@@ -1250,7 +1260,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
           return fail(502, "upstream Messages stream failed before output", "api_error");
         }
       }
-      return delivered;
+      return wrapSessionInspectorResponse(logCtx, delivered, "anthropic");
     }
     // A non-streaming caller whose upstream streamed anyway: fold the stream into one message.
     const tapState: { closeReason?: FinalRequestLogMeta["closeReason"]; meta?: FinalRequestLogMeta } = {};
@@ -1320,7 +1330,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       }) : message;
       const collectedResponse = retainUpstreamMessagesRequestId(Response.json(clientMessage, { status: finalStatus }), response.headers);
       if (committed && finalStatus >= 400) markResponseNonReplayable(collectedResponse);
-      return collectedResponse;
+      return wrapSessionInspectorResponse(logCtx, collectedResponse, "anthropic");
     } catch (error) {
       committed ||= replay.committed || replay.pending;
       cleanupAbort();
@@ -1390,12 +1400,12 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   const serialized = JSON.stringify(message);
   finishLog(200);
   if (requestedStream) {
-    return retainUpstreamMessagesRequestId(new Response(messageAsSse(message), {
+    return retainUpstreamMessagesRequestId(wrapSessionInspectorResponse(logCtx, new Response(messageAsSse(message), {
       status: 200,
       headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
-    }), response.headers);
+    }), "anthropic"), response.headers);
   }
-  return retainUpstreamMessagesRequestId(new Response(serialized, { status: 200, headers: { "Content-Type": "application/json" } }), response.headers);
+  return retainUpstreamMessagesRequestId(wrapSessionInspectorResponse(logCtx, new Response(serialized, { status: 200, headers: { "Content-Type": "application/json" } }), "anthropic"), response.headers);
 }
 
 /** A folded stream error that refuses an oversized input (same gate as the SSE rewrite). */

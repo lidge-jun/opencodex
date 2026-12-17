@@ -1,4 +1,5 @@
 import { sealCredentialRefusal } from "./credential-recovery-attempt";
+import { recordSessionInspectorPayload, wrapSessionInspectorResponse } from "../session-inspector/request-log-hook";
 import { retainAdapterFailureResponse } from "./responses/image-context-recovery";
 import { recordUpstreamProviderErrorDetail } from "./request-log-failure-detail";
 import { normalizeNativeChatContent } from "../adapters/openai-chat/native-content";
@@ -449,6 +450,15 @@ export async function runNativeChatAttempt(
       translatorBudget,
     );
     observeAdvisorNativeReasoning(req.headers, logCtx, request.body);
+    recordSessionInspectorPayload(logCtx, {
+      body: request.body,
+      headers: request.headers,
+      endpointUrl: request.url,
+      provider: route.providerName,
+      model: route.modelId,
+      wireFormatHint: "openai-chat",
+      payloadSource: "outbound",
+    });
     return request;
   };
   try {
@@ -1020,14 +1030,14 @@ export async function runNativeChatAttempt(
       },
     });
     if (requestedStream) {
-      return new Response(stream, {
+      return wrapSessionInspectorResponse(logCtx, new Response(stream, {
         status: 200,
         headers: {
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
         },
-      });
+      }), "openai-chat");
     }
     try {
       const completion = await collectChatCompletion(stream, requestedModel, translatorBudget, failureVerdictSink, collectorSource);
@@ -1112,12 +1122,12 @@ export async function runNativeChatAttempt(
       : JSON.stringify(completion);
     if (!requestedStream) translatorBudget.chargeRetained(Buffer.byteLength(serialized) * 2, { kind: "live_transient" });
     finishLog(200);
-    return new Response(serialized, {
+    return wrapSessionInspectorResponse(logCtx, new Response(serialized, {
       status: 200,
       headers: requestedStream
         ? { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" }
         : { "Content-Type": "application/json" },
-    });
+    }), "openai-chat");
   } catch (error) {
     if (isTranslatorBudgetExceededError(error)) {
       return failReceived(502, "upstream translation buffer exceeded the safe limit", "upstream_error", "translation_buffer_limit");

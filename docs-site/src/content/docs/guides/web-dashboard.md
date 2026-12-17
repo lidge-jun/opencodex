@@ -251,6 +251,32 @@ separately from **Unknown** and **Other**. Selecting one app hides this breakdow
 that does not supply the breakdown shows it as unavailable; an empty breakdown means no app
 usage in the report.
 
+### Inspecting sessions and subagents
+
+Open **Usage & Logs → Sessions** to inspect prompts, responses, tool calls and cache estimates.
+Capture starts off. Enable it before sending the requests you want to compare. A link from
+Logs can open a captured session, but cannot recover a request made before capture started.
+
+The session list groups captured subagents under their parent. In the request timeline,
+expand **Subagents** to open a child or use **Parent session** to go back. Each agent has its
+own timeline and token counts. A child remains accessible when its parent is no longer in
+the retained history.
+
+A request can send only the latest messages. The inspector follows a recorded response or
+message ID and can infer a link from an unambiguous tool result. It labels uncertain or
+partial history. For [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create),
+check the current request for instructions and tools. [Messages threads](https://platform.claude.com/docs/en/build-with-claude/message-threads)
+retain the initial system prompt and tools. The reconstructed view is an estimate based on
+what the proxy observed. The raw JSON view, when available, shows the captured request
+before reconstruction, subject to redaction and size limits. A prefix change alone does
+not establish that a provider missed its cache.
+
+Captured material may include private messages and tool output. Redaction covers known
+patterns only. Disk persistence stores compressed, unencrypted files under
+`OPENCODEX_HOME/session-inspector/sessions`. Turning off capture stops new recordings.
+Use the delete or clear controls to remove previous captures. If the newest request and its
+response exceed the disk limit even after compression, they stay in memory only.
+
 ### Filtering request logs
 
 In **Logs**, open a Codex login request and check **Basic information → Daybreak Blue request** alongside the served model. A saved chat preference does not prove that the client requested Blue on this turn. The row explains whether the incoming request omitted Blue, selected Standard, lacked a confirmed eligible account, stopped before dispatch, or lost the selection before transmission. After a Blue send, only the response can confirm Blue, report standard, omit confirmation, or report conflicting values. HTTP 200 alone and older records without this field cannot establish which program ran.
