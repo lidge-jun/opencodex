@@ -1351,5 +1351,7 @@
   "z-handler-activation.test.ts": "images",
   "zz-ci-api-usage-isolation.test.ts": "ci-workflows",
   "zz-ci-storage-policy-isolation.test.ts": "ci-workflows",
-  "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows"
+  "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows",
+  "cli-agy-task.test.ts": "cli",
+  "agy-delegation-config.test.ts": "config"
 }

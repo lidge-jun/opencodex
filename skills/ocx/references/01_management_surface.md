@@ -28,7 +28,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | [lifecycle](01_surface_lifecycle.md) | 14 |
 | [providers-models](01_surface_providers-models.md) | 59 |
 | [accounts](01_surface_accounts.md) | 45 |
-| [agents-routing](01_surface_agents-routing.md) | 73 |
+| [agents-routing](01_surface_agents-routing.md) | 79 |
 | [integrations](01_surface_integrations.md) | 45 |
 | [observe-system](01_surface_observe-system.md) | 105 |
 | [access-remote](01_surface_access-remote.md) | 56 |
@@ -742,6 +742,30 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx message claude-sessions`
 
 [Read-oriented task](01_surface_agents-routing.md#ocx-message-claude-sessions)
+
+### `ocx agy-task status`
+
+[Read-oriented task](01_surface_agents-routing.md#ocx-agy-task-status)
+
+### `ocx agy-task enable`
+
+[State-changing task](01_surface_agents-routing.md#ocx-agy-task-enable)
+
+### `ocx agy-task disable`
+
+[State-changing task](01_surface_agents-routing.md#ocx-agy-task-disable)
+
+### `ocx agy-task config`
+
+[State-changing task](01_surface_agents-routing.md#ocx-agy-task-config)
+
+### `ocx agy-task run`
+
+[State-changing task](01_surface_agents-routing.md#ocx-agy-task-run)
+
+### `ocx agy-task mcp`
+
+[State-changing task](01_surface_agents-routing.md#ocx-agy-task-mcp)
 
 ### `ocx advisor`
 
@@ -1721,6 +1745,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 418
-- of those, state-changing: 260
+- declared capabilities: 424
+- of those, state-changing: 265
 - head-resolved invocations: 2
