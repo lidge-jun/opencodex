@@ -28,6 +28,7 @@ import { isSelectableCodexPoolAccount, MAIN_CODEX_ACCOUNT_ID } from "../codex/ac
 import { codexAccountLogLabel } from "../codex/account-label";
 import { getProviderRegistryEntry } from "../providers/registry";
 import { priceCatalogVersion } from "./price-catalog-version";
+import { providerPricingVersion } from "./provider-pricing";
 
 const EMPTY: readonly ExpectedPriceOverlay[] = [];
 
@@ -374,11 +375,11 @@ export function activeUserCostOverlays(): readonly ExpectedPriceOverlay[] {
 
 /**
  * Monotonic version bumped on pricing-identity changes (overlay rows, provider set, multipliers,
- * subscription set, and the online price catalog); used by the estimator memo key and the
- * usage caches. Both counters only grow, so their sum changes whenever either does.
+ * subscription set, provider pricing registrations, and the online price catalog). The estimator
+ * memo and usage caches use this sum of monotonic counters.
  */
 export function userCostOverlayVersion(): number {
-  return version + priceCatalogVersion();
+  return version + priceCatalogVersion() + providerPricingVersion();
 }
 
 /** Per-provider `priceMultiplier` from the last refresh, keyed by configured provider name. */

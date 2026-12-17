@@ -4,6 +4,7 @@ import { sumCreditReadings } from "../../usage/credit-billing";
 import { releaseTranslatedEvent, retainTranslatedEventBatch, type TranslatorBudget } from "../../lib/translator-budget";
 import type { InboundWire } from "../../providers/registry";
 import { namespacedToolName } from "../../types";
+import { sumProviderCosts, withIncompleteCharges } from "../../usage/provider-cost";
 import type {
   AdapterEvent,
   OcxAssistantMessage,
@@ -235,6 +236,12 @@ export interface GuardedEventStreamOptions {
   parsed: OcxParsedRequest;
   firstEvents: AsyncIterable<AdapterEvent>;
   continuation: (parsed: OcxParsedRequest) => AsyncIterable<AdapterEvent> | Promise<AsyncIterable<AdapterEvent>>;
+  /**
+   * Physical sends made by this request's continuations so far. A lazy continuation can be
+   * refused before it sends, and then it owes no charge reading. Without this callback, every
+   * continuation that was created counts as sent.
+   */
+  continuationSends?: () => number;
   adapterName?: string;
   inboundWire?: InboundWire;
   /** Buffered translations own event leases even when one text block becomes two. */
@@ -265,8 +272,7 @@ export function isTerminalGuardPassthroughOnly(event: AdapterEvent): boolean {
 export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undefined, firstIsAttempt = false): OcxUsage | undefined {
   if (!first || !second) {
     const usage = first ?? second;
-    const providerCredits = firstIsAttempt ? sumCreditReadings([first?.providerCredits, second?.providerCredits]) : usage?.providerCredits;
-    return usage && { ...usage, ...(providerCredits !== undefined ? { providerCredits } : {}) };
+    return firstIsAttempt ? withIncompleteCharges(usage) : usage;
   }
   const sumOptional = (key: keyof OcxUsage): number | undefined => {
     const left = first[key];
@@ -281,6 +287,7 @@ export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undef
   const cacheCreation1hInputTokens = sumOptional("cacheCreation1hInputTokens");
   const reasoningOutputTokens = sumOptional("reasoningOutputTokens");
   const providerCredits = sumCreditReadings([first.providerCredits, second.providerCredits]);
+  const providerCost = sumProviderCosts([first.providerCost, second.providerCost]);
   const inputTokens = first.inputTokens + second.inputTokens;
   const outputTokens = first.outputTokens + second.outputTokens;
   return {
@@ -293,6 +300,7 @@ export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undef
     ...(cacheCreation1hInputTokens !== undefined ? { cacheCreation1hInputTokens } : {}),
     ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
     ...(providerCredits !== undefined ? { providerCredits } : {}),
+    ...(providerCost ? { providerCost } : {}),
     ...(first.estimated || second.estimated ? { estimated: true } : {}),
   };
 }
@@ -313,11 +321,15 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
   const maxContinuations = Math.max(0, Math.min(2, Math.floor(options.maxAutoContinuations ?? 1)));
   let parsed = options.parsed;
   let continuations = 0;
+  let sendsBeforeLeg = 0;
   let accumulatedUsage: OcxUsage | undefined;
   let source: AsyncIterable<AdapterEvent> = options.firstEvents;
   const browserTurn = options.adapterName === "anthropic" && (options.inboundWire ?? "responses") === "responses"
     && maxContinuations > 0 && hasCurrentBrowserResult(parsed);
   let awaitingBrowserAnswer = false;
+  /** Whether the current leg is a continuation that reached the provider. */
+  const continuationSent = (): boolean => continuations > 0
+    && (options.continuationSends === undefined || options.continuationSends() > sendsBeforeLeg);
 
   while (true) {
     let browser = browserTurn ? new BrowserCompletion() : undefined;
@@ -343,7 +355,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
         if (recoverBrowser && (awaitingBrowserAnswer || !analysisEnabled)) {
           yield { type: "error", status: 502, code: "terminal_continuation_failed",
             message: "Provider ended the browser turn without an answer", errorType: "server_error",
-            usage: mergeUsage(accumulatedUsage, event.usage, continuations > 0) };
+            usage: mergeUsage(accumulatedUsage, event.usage, continuationSent()) };
           return;
         }
         const analysis = analysisEnabled && !browser?.matched && !awaitingBrowserAnswer
@@ -351,13 +363,14 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
           : { decision: "pass" as const };
         const normalStop = event.stopReason !== "max_tokens" && event.stopReason !== "content_filter";
         if (normalStop && (recoverBrowser || analysis.decision === "continue") && continuations < maxContinuations) {
-          accumulatedUsage = mergeUsage(accumulatedUsage, event.usage, continuations > 0);
+          accumulatedUsage = mergeUsage(accumulatedUsage, event.usage, continuationSent());
           continuations += 1;
           awaitingBrowserAnswer = recoverBrowser;
           parsed = buildContinuationRequest(parsed, seen, recoverBrowser ? BROWSER_ANSWER_NUDGE : TERMINAL_GUARD_NUDGE);
           seen.length = 0;
           retainedText = "";
           if (!recoverBrowser) yield { type: "assistant_boundary" };
+          sendsBeforeLeg = options.continuationSends?.() ?? 0;
           try {
             source = await options.continuation(parsed);
           } catch (error) {
@@ -373,7 +386,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
         if (normalStop && analysis.decision === "continue" && options.adapterName === "openai-chat") {
           yield { type: "error", status: 502, code: "terminal_continuation_failed",
             message: "Provider announced work again without calling a tool", errorType: "server_error",
-            usage: mergeUsage(accumulatedUsage, event.usage, continuations > 0) };
+            usage: mergeUsage(accumulatedUsage, event.usage, continuationSent()) };
           return;
         }
         if (options.onHiddenUsage && accumulatedUsage && event.usage && !isTruncatedStopReason(event.stopReason)) {
@@ -381,13 +394,13 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
           yield event;
           return;
         }
-        const usage = mergeUsage(accumulatedUsage, event.usage, continuations > 0);
+        const usage = mergeUsage(accumulatedUsage, event.usage, continuationSent());
         yield usage ? { ...event, usage } : event;
         return;
       }
       if (event.type === "incomplete" || event.type === "error") {
         terminalSeen = true;
-        const usage = mergeUsage(accumulatedUsage, event.usage, continuations > 0);
+        const usage = mergeUsage(accumulatedUsage, event.usage, continuationSent());
         yield usage ? { ...event, usage } : event;
         return;
       }
