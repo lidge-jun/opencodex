@@ -270,6 +270,7 @@ orphans and other routes retain their existing representation.
 > Decision record: [ADR-7279](../decisions/ADR-7279-vertex-argon-tool-images.md)
 > Decision record: [ADR-7280](../decisions/ADR-7280-vertex-argon-orphan-images.md)
 > Decision record: [ADR-8969](../decisions/ADR-8969-vertex-gemini3plus-tool-images.md)
+> Decision record: [ADR-9735](../decisions/ADR-9735-vertex-gemini3plus-text-only-orphans.md)
 
 ## Google opening functionCall repair
 
