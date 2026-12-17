@@ -134,6 +134,24 @@ describe("provider config validation leaf", () => {
     }
   });
 
+  test("toolCalling is a boolean declaration that PATCH can clear (#9556)", () => {
+    const base = { adapter: "openai-chat", baseUrl: "https://api.gbcloud.ai/v1", authMode: "key" };
+    for (const declaration of [false, true]) {
+      const candidate = { ...base, modelCapabilities: { "NIA/qwen4-35b-a3b": { toolCalling: declaration } } };
+      expect(providerConfigSchema.safeParse(candidate).success).toBe(true);
+      expect(providerManagementConfigError("nia", candidate)).toBeNull();
+    }
+    for (const declaration of ["false", 0, null, {}]) {
+      const candidate = { ...base, modelCapabilities: { m: { toolCalling: declaration } } };
+      expect(providerConfigSchema.safeParse(candidate).success).toBe(false);
+      expect(providerManagementConfigError("nia", candidate)).toContain("modelCapabilities toolCalling must be a boolean");
+    }
+    expect(mergeModelCapabilities({ m: { toolCalling: false, maxImagesPerRequest: 4 } }, { m: { toolCalling: null } }))
+      .toEqual({ m: { maxImagesPerRequest: 4 } });
+    expect(sanitizeModelCapabilitiesForLoad({ m: { toolCalling: false }, broken: { toolCalling: "no", contextTier: "default" } }))
+      .toEqual({ m: { toolCalling: false }, broken: { contextTier: "default" } });
+  });
+
   test("accepts only credential-free HTTP(S) base URLs", () => {
     expect(providerBaseUrlConfigError("https://example.test/v1")).toBeNull();
     expect(providerBaseUrlConfigError("file:///tmp/provider")).toBe("baseUrl must be an http(s) URL");
