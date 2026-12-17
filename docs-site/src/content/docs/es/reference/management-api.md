@@ -314,7 +314,7 @@ Los valores `/api/logs` `displayMetrics.decodeTokPerSecond` exitosos llevan `tim
 | Método y ruta | Finalidad | Errores notables |
 | --- | --- | --- |
 | `GET /api/logs` | Registros de solicitud en memoria filtrados por consulta | — |
-| `GET, PUT /api/debug` | Leer indicadores de depuración; establecer, borrar o restablecer categorías de captura | 400 actualización no válida o vacía |
+| `GET, PUT /api/debug` | Leer indicadores de depuración y la vista de traza de un solo turno; activar o restablecer capturas (`debug`, `usage`, `injection`, `claude`, `cursorClientToolTrace`) | 400 actualización no válida, `targetTool` no permitido o vacía |
 | `GET /api/debug/logs` | Leer entradas de registro de proveedor/debug limitadas | — |
 | `GET /api/debug/usage-logs` | Leer entradas de depuración de uso limitadas | — |
 | `GET /api/debug/injection-logs` | Leer las entradas de depuración de inyección de guía limitadas | — |
@@ -334,6 +334,26 @@ Los valores `/api/logs` `displayMetrics.decodeTokPerSecond` exitosos llevan `tim
 | `GET, PUT /api/storage/cleanup-policy` | Leer o actualizar la política de limpieza programada y el estado del trabajo | 400 Política inválida |
 | `POST /api/storage/cleanup-policy/run` | Iniciar una ejecución manual de política de limpieza | 409 `already_running`; 500 `cleanup_failed` |
 | `GET /api/storage/cleanup-policy/test-stream` | Solo prueba de la política de flujo de gancho | 404 `not_found` cuando no está disponible |
+
+`PUT /api/debug` acepta `cursorClientToolTrace` como booleano (`true` para armar, `false` para desarmar
+y borrar entradas) o como objeto `{ "arm": true, "targetTool": "..." }` (donde `targetTool`
+acepta `1..128` caracteres `[A-Za-z0-9_.:/-]`). El objetivo nombra una herramienta declarada por el cliente
+(por ejemplo `read`, `functions.read` o `mcp__fs.read`) o el nombre de cable de Cursor con el que se anuncia
+(por ejemplo `ocx_client_read`); la forma de cable solo se aplica cuando ninguna herramienta declarada tiene
+exactamente ese nombre. `{ "reset": "cursorClientToolTrace" }` desarma y borra solo esta traza. El restablecimiento global `reset: true` también elimina los ajustes
+temporales de `debug`, `usage`, `injection` y `claude`. Una vez armada, la traza retiene metadatos por paso (`seq`, `at`, `stepOrdinal`,
+`hasTargetTool`), clasificaciones de etapa (`declared`, `cursorWire`, `cursorReturn`, `relay`,
+`nestedToolAvailability`, `reasonCode`, `autoDisarmed`) y marcas de `observedFrames` (`structuredTool`,
+`assistantText`, `upstreamError`) para un turno vinculado de Cursor y sus continuaciones coincidentes
+de `toolResult`, desarmándose automáticamente cuando un paso no retransmite una llamada de herramienta
+del cliente. La vista conserva como máximo las ocho entradas más recientes; las anteriores se descartan.
+El plazo de cinco minutos comienza al armar la traza. Cada paso completado que mantiene abierto
+el turno reinicia el plazo, incluido el paso inicial. Si un paso termina al vencer el plazo o después,
+no se registra ni se renueva la captura, aunque nadie consulte `GET /api/debug`.
+`GET /api/debug` devuelve `cursorClientToolTrace`
+con independencia de la depuración del proveedor, y las entradas nunca se copian en `/api/debug/logs`.
+La traza se comparte en todo el proceso. Quienes tengan acceso autorizado a estos puntos de
+administración, incluidos los administradores remotos, pueden leerla o controlarla según sus permisos.
 
 Los identificadores del modelo de línea de tiempo se dividen en la primera barra, por lo que se admiten los identificadores nativos anidados, como `github-models/openai/gpt-4.1`. Las exclusiones del proveedor se aplican antes de que el exceso de series se pliegue en `other`; el objeto aditivo `appliedFilters` se hace eco de los filtros de modelo/proveedor normalizados. La cubeta final incluye el intervalo parcial actual. Los ajustes complementarios no se aplican implícitamente a las llamadas generales API.
 
