@@ -34,6 +34,8 @@ import type {
   CodexRestartResponse,
 } from "../lib/codex-restart-contract";
 import { getServerListenPort } from "../server/lifecycle";
+import { inspectMacSshAppServer, isMacDesktopCodexAppServer, restartMacSshAppServer } from "./app-server-macos-ssh";
+import type { SshAppServerIo, SshAppServerResult } from "./app-server-macos-ssh";
 import type { DesktopPickerState } from "./desktop-app/picker-freshness";
 
 async function defaultRestartDesktopApp(): Promise<CodexDesktopRestartSummary> {
@@ -76,6 +78,8 @@ async function readPickerState(io: CodexRestartServiceIo): Promise<DesktopPicker
 }
 
 export interface CodexRestartServiceIo {
+  /** Injected Unix socket lifecycle for macOS restart tests. */
+  macSsh?: SshAppServerIo;
   /** Desktop-restart seam, so a route test cannot terminate the developer's own Codex. */
   restartDesktopApp?: () => Promise<CodexDesktopRestartSummary>;
   /** Whether the desktop picker predates the catalog; decides if the shell must restart. */
@@ -148,7 +152,8 @@ export function performCodexRestart(
   io: CodexRestartServiceIo = {},
 ): Promise<CodexRestartResponse> {
   if (inFlight) return inFlight;
-  const run = runCodexRestart(io).finally(() => {
+  const useMacLifecycle = io.macSsh !== undefined || (process.platform === "darwin" && Object.keys(io).length === 0);
+  const run = (useMacLifecycle ? runMacCodexRestart(io) : runCodexRestart(io)).finally(() => {
     inFlight = null;
   });
   inFlight = run;
@@ -160,7 +165,59 @@ export function resetCodexRestartInFlightForTests(): void {
   inFlight = null;
 }
 
-async function runCodexRestart(io: CodexRestartServiceIo): Promise<CodexRestartResponse> {
+function combineMacRestart(local: CodexRestartResponse, ssh: SshAppServerResult): CodexRestartResponse {
+  if (ssh.kind === "absent") return local;
+  if (ssh.kind === "unknown") {
+    return {
+      ...local, sshAppServer: "unverified",
+      code: local.code === "nothing_running" ? "enumeration_unavailable" : local.code,
+    };
+  }
+  const { pid } = ssh;
+  if (ssh.kind === "restarted") {
+    return {
+      ...local,
+      requested: [pid, ...local.requested],
+      stopped: [pid, ...local.stopped],
+      code: local.code === "nothing_running" ? "stopped" : local.code,
+      sshAppServer: "restarted",
+      sshAppServerPid: pid,
+      ...(ssh.forced ? { sshAppServerForced: true } : {}),
+    };
+  }
+  const stopped = ssh.kind === "unreachable";
+  return {
+    ...local, success: false,
+    requested: ssh.kind === "busy" ? local.requested : [pid, ...local.requested],
+    stopped: stopped ? [pid, ...local.stopped] : local.stopped,
+    surviving: stopped ? local.surviving : [pid, ...local.surviving],
+    failed: stopped ? [pid, ...local.failed] : local.failed,
+    code: "partially_stopped",
+    sshAppServer: stopped ? "replacement_unverified" : ssh.kind === "busy" ? "busy" : "unverified",
+    sshAppServerPid: pid,
+  };
+}
+
+async function runMacCodexRestart(io: CodexRestartServiceIo): Promise<CodexRestartResponse> {
+  const shared = await inspectMacSshAppServer(io.macSsh);
+  let rotation: SshAppServerResult = shared.kind === "owned" ? { kind: "absent" } : shared;
+  const list = io.listProcesses ?? listCodexAppServerProcesses;
+  // Desktop children are restarted by their desktop parent when it relaunches.
+  // Never signal code-mode workers or unrelated stdio consumers (editors, bots).
+  const macIo: CodexRestartServiceIo = {
+    ...io,
+    listProcesses: processIo => list(processIo).filter(isMacDesktopCodexAppServer),
+  };
+  const outcome = await runCodexRestart(macIo, async () => {
+    if (shared.kind === "owned") rotation = await restartMacSshAppServer(shared.owner, io.macSsh);
+  });
+  return combineMacRestart(outcome, rotation);
+}
+
+async function runCodexRestart(
+  io: CodexRestartServiceIo,
+  restartSsh?: () => Promise<void>,
+): Promise<CodexRestartResponse> {
   // Refresh the catalog FIRST. A user pressing "restart Codex" wants the new
   // roster; stopping app-servers before the write would hand the replacement the
   // same stale file it just lost.
@@ -178,6 +235,7 @@ async function runCodexRestart(io: CodexRestartServiceIo): Promise<CodexRestartR
   // taken before the write above would otherwise be replayed after it.
   (io.resetStateCache ?? resetCodexAppServerCatalogStateCache)();
   const before = (io.collectState ?? collectCodexAppServerCatalogState)(io.processIo ?? {});
+  if (restartSsh) await restartSsh();
 
   // Decided here, before the early returns, because the model picker lives in the DESKTOP
   // app: "no app-server is running" is not a reason to leave a stale roster on screen.
@@ -248,7 +306,9 @@ async function runCodexRestart(io: CodexRestartServiceIo): Promise<CodexRestartR
       candidates.map(process => process.pid),
     )
     : new Map<number, number | null>();
+  const desktopStopped = new Set(desktop.stopped);
   const targets = candidates.filter(process => {
+    if (desktopStopped.has(process.pid)) return false;
     const classified = classifiedStarts.get(process.pid) ?? null;
     const current = startsNow.get(process.pid) ?? null;
     // An unreadable start time on either side means we cannot prove sameness.
