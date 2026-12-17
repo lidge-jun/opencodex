@@ -586,6 +586,7 @@
   "hub-gated-local-clients.test.ts": "cli",
   "hub-invite.test.ts": "cli",
   "import-cycle-ratchet.test.ts": "ci-workflows",
+  "inference-provider-log.test.ts": "usage",
   "init-backup-cleanup.test.ts": "service",
   "init-eof.test.ts": "service",
   "install-scripts.test.ts": "ci-workflows",

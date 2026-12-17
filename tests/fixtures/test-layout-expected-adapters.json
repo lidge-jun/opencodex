@@ -179,6 +179,7 @@
   "openai-chat-google-thought-signature.test.ts": "adapters/openai",
   "openai-chat-hardening.test.ts": "adapters/openai",
   "openai-chat-image-normalization.test.ts": "adapters/openai",
+  "openai-chat-inference-provider.test.ts": "adapters/openai",
   "openai-chat-inline-think-tags.test.ts": "adapters/openai",
   "openai-chat-invalid-tool-call-diagnostics.test.ts": "adapters/openai",
   "openai-chat-mistral-content.test.ts": "adapters/openai",

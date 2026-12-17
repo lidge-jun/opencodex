@@ -71,5 +71,6 @@
   "openai-chat-google-thought-signature.test.ts": "adapters/openai",
   "antigravity-claude-tool-ids.test.ts": "adapters/google",
   "cursor-acp-protocol.test.ts": "adapters",
-  "cursor-acp-adapter.test.ts": "adapters"
+  "cursor-acp-adapter.test.ts": "adapters",
+  "openai-chat-inference-provider.test.ts": "adapters/openai"
 }
