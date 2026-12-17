@@ -25,6 +25,9 @@ la aplicación de escritorio comprueba si ya hay un proxy en ejecución; si aun 
 no se puede demostrar que no hay ninguno, el rechazo `liveness_unknown` indica
 los puntos de conexión que no se pudieron verificar y sugiere iniciar el proxy
 manualmente con `ocx start`.
+Si la CLI incluida no responde antes del plazo de inicio de la aplicación de
+escritorio, la página de error lo indica y sugiere elegir Retry o iniciar el proxy
+manualmente de la misma forma.
 
 WSL 2 con red en modo reflejado (`networkingMode=mirrored`) puede agotar el
 tiempo de espera del mismo modo en un puerto `127.0.0.1` libre. En ese modo
