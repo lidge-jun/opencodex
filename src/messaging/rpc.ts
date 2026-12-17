@@ -20,6 +20,8 @@ interface Pending {
 }
 
 /** Default metadata/queue connection; lifecycle access requires a separate explicit factory. */
+export const MAX_LOCAL_RPC_PENDING = 4;
+
 export class LocalMessageRpc implements LocalMetadataClient {
   private nextId = 0;
   private allowResume = false;
@@ -205,7 +207,7 @@ export class LocalMessageRpc implements LocalMetadataClient {
   private request(method: Method, params: Record<string, unknown>, onWritten?: () => void): Promise<unknown> {
     this.budget.throwIfEnded();
     if (this.closed || this.socket.readyState !== 1) throw new LocalMessagingError("daemon_unavailable", "Local Codex connection is closed.");
-    if (this.pending.size >= 4) throw new LocalMessagingError("rpc_limit", "Local Codex metadata concurrency limit exceeded.");
+    if (this.pending.size >= MAX_LOCAL_RPC_PENDING) throw new LocalMessagingError("rpc_limit", "Local Codex metadata concurrency limit exceeded.");
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const timer = this.budget.stageTimer(this.rpcTimeoutMs,

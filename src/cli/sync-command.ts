@@ -2,7 +2,7 @@ import type { CliDispatchDeps } from "./dispatch";
 import type { OwnedIntegrationRefreshOutcome } from "../integrations/owned-refresh";
 import { syncModelsToCodex } from "../codex/sync";
 import { HUB_GATED_SKIP_MESSAGE } from "../codex/desired-state";
-import { handleRestartScopeAfterWrite, readRestartScope, type RestartScope } from "./restart-scope";
+import { connectedSyncRestartReport, handleRestartScopeAfterWrite, readRestartScope, type RestartScope } from "./restart-scope";
 import { terminalSafeError, terminalSafeText } from "./runtime-api";
 import { parseSyncFanoutFlags } from "./sync-flags";
 import { projectLocalSyncResult } from "./local-sync-result";
@@ -104,7 +104,15 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
             if (expectation) console.error(OPTIONAL_CLIENT_WARNINGS_MARKER);
           }
         }
-        await handleConnectedSyncCatalogWrite(result, restartScope);
+        // The same pinned Link Child command is used by the unattended scheduler.
+        const scope = expectation ? { ...restartScope, allowForce: false } : restartScope;
+        const restart = await handleConnectedSyncCatalogWrite(result, scope);
+        const restartReport = connectedSyncRestartReport(restart, Boolean(expectation));
+        if (restartReport === "withheld") {
+          // The Home reads this exact line from a restarting pinned sync (src/link/sync-fanout-classify.ts).
+          const { RESTART_WITHHELD_MARKER } = await import("../link/sync-fanout-classify");
+          console.error(RESTART_WITHHELD_MARKER);
+        } else if (restartReport === "incomplete") process.exitCode = 1;
         if (result.applyRecordFailed) {
           console.error("The Home's Codex settings were applied, but the apply record could not be written; the client runtime was not restarted. Run 'ocx sync' again.");
           process.exitCode = 1;
@@ -188,7 +196,8 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
     const requestedConfigRestart = (restartScope.appServers || restartScope.desktopApp)
       && synced.ok && synced.configChanged === true;
     if (synced.catalogWritten || synced.cacheSynced || requestedConfigRestart) {
-      await handleRestartScopeAfterWrite(restartScope, console);
+      const restart = await handleRestartScopeAfterWrite(restartScope, console);
+      if (restart.restartIncomplete) code = 1;
     }
     // `ocx sync` is a direct CLI path; it does not call the management
     // `/api/sync` route. Refresh already-connected file integrations here too,
@@ -305,7 +314,7 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
 async function handleConnectedSyncCatalogWrite(
   result: { catalogWritten: boolean; cacheSynced: boolean },
   scope: RestartScope,
-): Promise<void> {
+) {
   if (!result.catalogWritten && !result.cacheSynced) return;
-  await handleRestartScopeAfterWrite(scope, console);
+  return await handleRestartScopeAfterWrite(scope, console);
 }

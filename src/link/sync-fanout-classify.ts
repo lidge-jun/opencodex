@@ -8,12 +8,18 @@ import { OPTIONAL_CLIENT_WARNINGS_MARKER, OPTIONAL_CLIENT_WARNINGS_REASON } from
  */
 export const REMOTE_LINK_SYNC_MESSAGE = "Remote Link Home catalog synchronized.";
 export const STALE_REMOTE_CATALOG_MESSAGE = "Home unavailable; retained and applied the last-known-good remote catalog (stale).";
+/**
+ * Printed alone on stderr by a restarting pinned sync whose SSH Codex app-server was not idle, so no signal was sent.
+ * An older Home ignores it and reports the restart as requested, which is what it reported before the Child checked.
+ */
+export const RESTART_WITHHELD_MARKER = "ocx-fanout:restart-withheld:codex-busy";
 
 /**
  * executable is present only when a restarting pinned sync reported that it selected ocx-child, which ignores the
- * restart flags. Callers building ocx.sync.fanout/1 output must drop it.
+ * restart flags. restartWithheld is present only when a synced restarting pinned sync printed
+ * RESTART_WITHHELD_MARKER. Callers building ocx.sync.fanout/1 output must drop both.
  */
-export type ChildVerdict = { state: "synced" | "skipped" | "failed"; reason: string | null; executable?: "ocx-child" };
+export type ChildVerdict = { state: "synced" | "skipped" | "failed"; reason: string | null; executable?: "ocx-child"; restartWithheld?: true };
 const failure = (reason: string): ChildVerdict => ({ state: "failed", reason });
 const skipped = (reason: string): ChildVerdict => ({ state: "skipped", reason });
 const minimum = parseStrictSemver("2.93.0")!;
@@ -87,7 +93,8 @@ export function classifySyncResult(result: { code: number; stdout: string; stder
   if (kinds.length > 1 || (kinds.length === 1 && (kinds[0]!.value !== "ocx-child" || kinds[0]!.index < selectedAt))) return failure("child-output-invalid");
   const kind = (verdict: ChildVerdict): ChildVerdict => kinds.length === 1 ? { ...verdict, executable: "ocx-child" } : verdict;
   // A synced Child whose only route problems were optional clients says so with one exact line.
-  const synced: ChildVerdict = { state: "synced", reason: lines.includes(OPTIONAL_CLIENT_WARNINGS_MARKER) ? OPTIONAL_CLIENT_WARNINGS_REASON : null };
+  const synced: ChildVerdict = { state: "synced", reason: lines.includes(OPTIONAL_CLIENT_WARNINGS_MARKER) ? OPTIONAL_CLIENT_WARNINGS_REASON : null,
+    ...(options.expectSelectedKind === true && lines.includes(RESTART_WITHHELD_MARKER) ? { restartWithheld: true as const } : {}) };
   const outputLines = stdout.split(/\r?\n/);
   const delimiters = outputLines.flatMap((line, index) => line === "ocx-fanout:stdout-begin" ? [index] : []);
   if (delimiters.length !== 1) return failure("child-output-invalid");

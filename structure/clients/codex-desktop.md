@@ -19,6 +19,30 @@ evidence, because injection rewrites identical bytes.
 `src/cli/capabilities.ts` and `src/cli/system-command.ts` warn that unsaved client state
 may be lost and report which outcome happened.
 The unconfirmed path sends no restart request; JSON output preserves refused outcomes.
+
+On macOS the explicit dashboard restart handles the default SSH control socket separately.
+The listener PID, its start time and the socket are rechecked before every signal.
+The request gives Codex five seconds to drain, sends a second TERM for Codex's forced
+shutdown, and after another three seconds uses SIGKILL only if the same server still owns
+the socket. It waits up to another 1.5 seconds to confirm exit after SIGKILL. Pinned Link
+Child calls can run unattended: they require observed idle state and send at most one TERM,
+waiting up to five seconds for exit. The idle probe reads loaded threads within the local
+RPC concurrency limit. A failed idle probe sends no signal (`withheld`); the pinned sync then
+stays successful and prints `ocx-fanout:restart-withheld:codex-busy`, which the Home maps to a
+skipped restart (`restart-skipped:child-busy`). Lock contention, an owner change and every
+unverified outcome still fail the pinned sync. Only a process whose `--listen` is the default
+control socket can be selected as the SSH server.
+The request verifies the replacement listener before reporting success; it reuses an SSH
+reconnect or starts Codex through its own daemon manager after the old process exits. The
+daemon-start invocation uses the standard Codex execution trust check.
+The dashboard skips non-bundle stdio servers and code-mode workers while selecting the
+default SSH server by control socket ownership. Explicit CLI catalog restarts preserve
+the existing matching process set outside the separately managed SSH listener.
+An SSH refusal leaves the catalog sync and local desktop restart decision in place. When
+the CLI cannot verify the SSH step, Unix listeners are excluded from its generic signal path.
+The response retains the pre-signal classifier reading and reports the SSH and local
+outcomes independently.
+
 `tests/codex-integration/codex-app-server-restart-service.test.ts` and
 `tests/clients/desktop-app-restart.test.ts` cover the decision.
 
