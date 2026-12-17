@@ -1051,6 +1051,14 @@
     "version": 1,
     "entries": [
       {
+        "id": "antigravity-acp-delegation-opt-in",
+        "owner": {
+          "document": "adapters/registry.md",
+          "anchor": "antigravity-acp-delegation-opt-in"
+        },
+        "dependents": ["config.md", "transports/inventory.md"]
+      },
+      {
         "id": "reasoning-effort-diagnostic-limits",
         "owner": {
           "document": "transports/responses-combo-boundaries.md",
