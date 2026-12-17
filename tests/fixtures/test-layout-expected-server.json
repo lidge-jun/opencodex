@@ -350,6 +350,7 @@
   "server-telemetry-profile-routes.test.ts": "server",
   "server-telemetry-routes.test.ts": "server",
   "server-terminal-refusal-wiring.test.ts": "server",
+  "server-vibe-acp.test.ts": "server",
   "server-videos-routes.test.ts": "server",
   "server-videos.test.ts": "server",
   "server-workflow-budget-settings.test.ts": "server",

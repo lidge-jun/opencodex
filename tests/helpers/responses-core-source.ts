@@ -153,6 +153,8 @@ export const RESPONSES_CORE_MODULES = [
   "policy-refusal.ts",
   // Reached from core-pipeline.ts: the Antigravity ACP use-policy preflight (plan 080, #8480).
   "agy-acp-preflight.ts",
+  // Reached from core-pipeline.ts: the Mistral Vibe ACP use-policy preflight, which wraps the Antigravity one (#9569).
+  "vibe-acp-preflight.ts",
 ] as const;
 
 export type ResponsesCoreModule = typeof RESPONSES_CORE_MODULES[number];

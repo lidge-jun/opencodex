@@ -166,6 +166,25 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     },
   },
   {
+    // Mistral Vibe over the Agent Client Protocol (`vibe-acp`), separate from the Mistral API row
+    // above (#9569). Keyless like antigravity-acp: traffic reaches Mistral through Vibe's own sign-in,
+    // the child never receives a Mistral API key, and a Vibe failure never falls back to the API.
+    id: "mistral-vibe-acp",
+    label: "Mistral Vibe (ACP, local)",
+    adapter: "vibe-acp",
+    // Identity only: the transport is stdio and this URL is never fetched.
+    baseUrl: "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides",
+    authKind: "key",
+    keyOptional: true,
+    dashboardUrl: "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides",
+    // One selectable model: the agent model configured in Vibe itself. v1 does not switch models.
+    defaultModel: "vibe",
+    models: ["vibe"],
+    liveModels: false,
+    inputModalities: ["text"],
+    note: "Drives Mistral Vibe's local ACP agent (`vibe-acp`, installed with `uv tool install mistral-vibe`) for local, interactive, user-directed turns; subagent, memory, automatic compaction, combo, routing-profile and fallback requests are refused. Vibe owns its sign-in (run `vibe` once); OpenCodex stores no credential, never passes a Mistral API key to the agent, and this row accepts no key. Each turn uses the model configured in Vibe and runs in an empty private workspace. OpenCodex declines every tool permission request Vibe sends, but that is not a sandbox: Vibe runs as your user, so tools your Vibe approval policy runs without asking (file edits by default, everything under auto-approve) and MCP servers configured in Vibe still act. A missing `vibe-acp`, a signed-out Vibe or an exhausted allowance ends the turn with that reason; it is never retried on the Mistral API. Which Mistral allowance a turn consumes follows Vibe's own sign-in. Set OPENCODEX_VIBE_ACP_BIN to an absolute path if `vibe-acp` is not on the proxy's PATH.",
+  },
+  {
     id: "minimax", label: "MiniMax — Coding Plan", baseUrl: "https://api.minimax.io/v1", adapter: "openai-chat", authKind: "key",
     dashboardUrl: "https://platform.minimax.io", defaultModel: MINIMAX_M31_FLASH, models: MINIMAX_MODELS,
     modelContextWindows: MINIMAX_MODEL_CONTEXT_WINDOWS, modelMaxOutputTokens: MINIMAX_MODEL_MAX_OUTPUT_TOKENS,

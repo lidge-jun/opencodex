@@ -243,6 +243,7 @@
   "vertex-adc-verified.test.ts": "adapters/google",
   "vertex-catalog.test.ts": "adapters/google",
   "vertex-model-discovery.test.ts": "adapters/google",
+  "vibe-acp-adapter.test.ts": "adapters",
   "video-input-guard.test.ts": "adapters",
   "workbuddy-adapter.test.ts": "adapters",
   "zai-input.test.ts": "adapters/openai",

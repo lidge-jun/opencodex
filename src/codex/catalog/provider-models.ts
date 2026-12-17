@@ -307,7 +307,8 @@ async function fetchProviderModelsUncached(
   };
   // Static catalogs never need an OAuth refresh or an upstream model request. Clear any
   // discovery failure left by an older live configuration even when the account is logged out.
-  if (prov.liveModels === false) {
+  // The local Mistral Vibe ACP adapter has no model listing at all: its URL is identity only.
+  if (prov.liveModels === false || prov.adapter === "vibe-acp") {
     clearProviderDiscoveryStatus(name);
     if (name === "kiro") {
       const ids = [...configuredIds];

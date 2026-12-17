@@ -77,6 +77,8 @@
   "antigravity-claude-tool-ids.test.ts": "adapters/google",
   "cursor-acp-protocol.test.ts": "adapters",
   "cursor-acp-adapter.test.ts": "adapters",
+  "vibe-acp-adapter.test.ts": "adapters",
+  "server-vibe-acp.test.ts": "server",
   "openai-chat-inference-provider.test.ts": "adapters/openai",
   "openai-chat-tool-calling.test.ts": "adapters/openai"
 }

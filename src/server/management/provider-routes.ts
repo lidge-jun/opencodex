@@ -1632,7 +1632,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       }
       return jsonResponse(await probeJevDecisionProvider(config, name, { signal: req.signal }));
     }
-    if (prov.liveModels === false) {
+    if (prov.liveModels === false || prov.adapter === "vibe-acp") {
       // No live discovery endpoint. Only Vertex ADC still has a credential to verify; every other
       // static catalog must stay before credential resolution/network access (e.g. Antigravity).
       const { staticCatalogConnectionTest } = await import("./static-catalog-probe");

@@ -11,7 +11,7 @@ import { getObservedMainQuotaIdentityKey } from "../../codex/main-account-cache"
 import { handleMainHardLockUnlockRequest, mainHardLockOverridesSnapshot, MAIN_HARD_LOCK_RESUME_KEY, MAIN_HARD_LOCK_UNLOCK_KEY } from "./main-hard-lock-unlock-route";
 import { compactionAdditionalInstructionsSchema, compactionRoutingSchema, MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS, memoryModelsSchema, reasoningRetentionSchema } from "../../config/schema/leaf-validators";
 import { routedCompactionPrompt } from "../../responses/compaction";
-import { agyAcpUnattendedTargetIssues } from "../../config/schema/agy-acp-references";
+import { localAcpProvidersUnattendedTargetIssues } from "../../config/schema/vibe-acp-references";
 import { compactionRecoverySchema } from "../../config/schema/compaction-recovery";
 import { mainAccountHardLockFallbackSchema } from "../../config/schema/main-account-hard-lock-fallback";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
@@ -713,7 +713,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         return jsonResponse({ error: "Compaction recovery settings have changed", code: "compaction_recovery_conflict" }, 409);
       }
       if (memoryModels?.success || compactionRouting?.success) {
-        const issue = agyAcpUnattendedTargetIssues({
+        const issue = localAcpProvidersUnattendedTargetIssues({
           ...config,
           ...(memoryModels?.success ? { memoryModels: memoryModels.data } : {}),
           ...(compactionRouting?.success ? { compactionRouting: compactionRouting.data } : {}),
