@@ -36,6 +36,7 @@ import { AnthropicRequestError, isRec, type Rec } from "./inbound-records";
 import { resolveInboundModel, effortForThinkingBudget, effortFromOutputConfig, formatFromOutputConfig } from "./inbound-model-options";
 import { systemToInstructions, toolsToResponses, toolChoiceToResponses } from "./inbound-content-options";
 import { stabilizeClaudeInstructionsForPromptCache } from "./inbound-cache-stabilize";
+import { claudeTranslatedMessages } from "./compact-guidance";
 import { decodeReasoningEnvelope, encodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../responses/reasoning-envelope";
 import { inlineDocumentMarker } from "../responses/inline-document";
 import { createTranslatorBudget, type TranslatorBudget } from "../lib/translator-budget";
@@ -473,7 +474,7 @@ function translateAnthropicRequest(
     callIds: blockedSkillCallIds(raw.messages, blockedNames),
     names: blockedNames,
   };
-  for (const msg of raw.messages) {
+  for (const msg of claudeTranslatedMessages(raw, cc)) {
     if (!isRec(msg)) throw markProxyError(new AnthropicRequestError("each message must be an object"));
     if (msg.role === "user") userMessageToItems(msg.content, input, elide);
     else if (msg.role === "assistant") assistantMessageToItems(msg.content, input, budget, raw.model, nativeReasoningReplay);

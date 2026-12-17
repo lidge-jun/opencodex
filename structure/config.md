@@ -542,7 +542,7 @@ The Cline client keeps connection settings and models in a separate native file 
 
 `claudeCode.stabilizePromptCache` is a default-off operator setting for
 [translated instruction stabilization](data-planes/inbound-compat.md#opt-in-claude-instruction-stabilization).
-Config JSON preserves the boolean; only literal true activates the role-changing transform.
+Config JSON preserves the boolean; only literal true activates the role-changing transform. `claudeCode.compactGuidance` follows the same literal-true rule for [compact length guidance](data-planes/claude-tool-loading.md#opt-in-claude-code-compact-guidance) on translated Messages routes.
 
 The lightweight top-level CLI help counts Cline CLI among the fifteen registered export clients; registry parity remains covered by the client help and integration tests.
 Pool quota producers and account commands follow the [bounded raw-observation contract](providers/openai-accounts.md#bounded-pool-quota-observations), separate from the latest display snapshot and capacity estimates.

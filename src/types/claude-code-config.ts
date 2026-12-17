@@ -25,6 +25,12 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
    * Default: false; only literal true enables it. Native passthrough is unchanged.
    */
   stabilizePromptCache?: boolean;
+  /**
+   * Opt-in length guidance for Claude Code `/compact` on translated routes (#9691): a recognized
+   * compact prompt gets one paragraph asking for a concise summary that still keeps pending work.
+   * Default: false; only literal true enables it. Native passthrough is unchanged.
+   */
+  compactGuidance?: boolean;
   /** Opt-in translated Messages admission; unset keeps legacy behavior. Native passthrough is exempt. */
   compatibility?: "shadow" | "enforce";
   /** Kill switch for the /v1/messages inbound (GUI "Claude ON" toggle). Default: enabled. */
