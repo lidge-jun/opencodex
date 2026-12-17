@@ -54,7 +54,9 @@ export function initializeFrame(id: JsonRpcId, clientVersion: string): Frame {
 export type AcpSystemPromptMode = "session" | "antigravity_meta";
 
 /**
- * Built-in `agy` tools disabled whenever client tools are staged via the `opencodex` MCP server.
+ * Built-in `agy` tools disabled whenever client tools are staged via the `opencodex` MCP server, and on every
+ * routed-provider session when `OCX_AGY_ACP_DELEGATION=1` admits unattended or remote turns (the adapter passes
+ * `restrictLocalBuiltins`). Explicit `agy-task` delegation builds its own frames and keeps the CLI's tools.
  * Prevents the model from invoking `agy`'s local file/command/subagent tools against its empty
  * private workspace (which triggers refused `session/request_permission` asks, #9683), while
  * keeping `search_web` available when the client does not supply its own web search tool.
@@ -76,6 +78,10 @@ export const AGY_CLIENT_TOOL_DISABLED_BUILTINS = [
   "list_resources",
   "read_resource",
 ] as const;
+
+/** Startup opt-in shared with `./policy` and the adapter: lifts the request refusals, and the adapter then disables
+ * the built-ins above on every routed-provider session. */
+export const AGY_ACP_DELEGATION = process.env.OCX_AGY_ACP_DELEGATION === "1";
 
 export function agyDisabledTools(version?: string, hasClientTools = false): string[] {
   const parsed = version === undefined ? undefined : parseAgyVersion(version);
@@ -115,8 +121,9 @@ export function sessionNewFrame(
   mcpServers: readonly object[] = [],
   systemPromptMode: AcpSystemPromptMode = "session",
   version?: string,
+  restrictLocalBuiltins = false,
 ): Frame {
-  const antigravity: Frame = { disabledTools: agyDisabledTools(version, mcpServers.length > 0) };
+  const antigravity: Frame = { disabledTools: agyDisabledTools(version, mcpServers.length > 0 || restrictLocalBuiltins) };
   const params: Frame = { cwd, mcpServers, _meta: { antigravity } };
   if (systemPrompt) {
     if (systemPromptMode === "antigravity_meta") {
@@ -128,8 +135,11 @@ export function sessionNewFrame(
   return { jsonrpc: "2.0", id, method: "session/new", params };
 }
 
-export function sessionResumeFrame(id: JsonRpcId, sessionId: string, cwd: string, mcpServers: readonly object[] = [], version?: string): Frame {
-  return { jsonrpc: "2.0", id, method: "session/resume", params: { sessionId, cwd, mcpServers, _meta: { antigravity: { disabledTools: agyDisabledTools(version, mcpServers.length > 0) } } } };
+export function sessionResumeFrame(
+  id: JsonRpcId, sessionId: string, cwd: string, mcpServers: readonly object[] = [], version?: string, restrictLocalBuiltins = false,
+): Frame {
+  const disabledTools = agyDisabledTools(version, mcpServers.length > 0 || restrictLocalBuiltins);
+  return { jsonrpc: "2.0", id, method: "session/resume", params: { sessionId, cwd, mcpServers, _meta: { antigravity: { disabledTools } } } };
 }
 
 export function setConfigOptionFrame(id: JsonRpcId, sessionId: string, configId: string, value: string): Frame {
