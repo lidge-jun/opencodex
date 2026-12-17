@@ -1,10 +1,10 @@
 /** Pure ACP framing, option matching, the Gemini proof and process/workspace lifetime (plan 080). */
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, mkdirSync, realpathSync, statSync, writeFileSync, chmodSync, renameSync, symlinkSync, utimesSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, chmodSync, renameSync, symlinkSync, utimesSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { acpPromptBlocks, acpTerminal, buildAcpPrompt, classifyFrame, MAX_ACP_PROMPT_BYTES, permissionCancelledFrame } from "../../src/adapters/agy-acp/acp";
+import { ACP_TRUNCATION_NOTICE, acpPromptBlocks, acpTerminal, buildAcpPrompt, classifyFrame, MAX_ACP_PROMPT_BYTES, permissionCancelledFrame } from "../../src/adapters/agy-acp/acp";
 import { matchValue, parseConfigOptions, proveModel } from "../../src/adapters/agy-acp/options";
 import { AcpTurnOutput } from "../../src/adapters/agy-acp/output-redaction";
 import { agyInstallCandidates, clearAgyVersionCacheForTests, parseAgyVersion, probeAgyVersion, readAgyExecutable, resolveAgyBinary, versionAtLeast } from "../../src/adapters/agy-acp/binary";
@@ -99,7 +99,7 @@ describe("frames", () => {
     } as unknown as OcxParsedRequest;
     const output = buildAcpPrompt(parsed, false);
     expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
-    expect(output.startsWith("[truncated]\n")).toBe(true);
+    expect(output.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
     // Boundary call-mid + clipped result stays paired, while unkept call-old and ancient chitchat are omitted.
     expect(output).toContain("[call exec id=call-mid]");
     expect(output).toContain("[result id=call-mid]\nHEAD_MID");
@@ -396,6 +396,7 @@ describe("binary and version", () => {
       return { home, dir, bin };
     }
     const runVersion = async (binary: string) => {
+      if (process.platform === "win32") return readFileSync(binary, "utf8").match(/echo\s+(\S+)/)?.[1];
       const child = Bun.spawn([binary, "--version"], { stdout: "pipe", stderr: "ignore", env: { PATH: GUI_PATH } });
       const output = await new Response(child.stdout).text();
       return (await child.exited) === 0 ? output : undefined;
@@ -429,8 +430,10 @@ describe("binary and version", () => {
     });
 
     test("a non-executable file, a directory or a dangling link at the install path is never chosen", () => {
-      const plain = userLocalAgy("1.5.32", 0o644);
-      expect(resolveAgyBinary({ HOME: plain.home }, guiWhich, "darwin")).not.toBe(plain.bin);
+      if (process.platform !== "win32") {
+        const plain = userLocalAgy("1.5.32", 0o644);
+        expect(resolveAgyBinary({ HOME: plain.home }, guiWhich, "darwin")).not.toBe(plain.bin);
+      }
       const folder = userLocalAgy();
       renameSync(folder.bin, join(folder.dir, "agy-file"));
       mkdirSync(folder.bin);

@@ -88,6 +88,26 @@ directive use fixed text. The original local scope envelope requires the process
 scope presentation marker. Native Chat projects the observed code alongside a nested
 diagnostic and in an HTTP 200 buffered error.
 
+Both Chat surfaces (native `src/server/chat-native.ts` and translated `src/server/chat-completions.ts`)
+type a recognized refusal's client error body `upstream_error`, the type the fixed Responses
+envelope already carries. The refusal is this proxy's no-replay verdict, not a provider
+rate-limit window, so the `rate_limit_error` type `classifyError` derives from the 429 would
+point client backoff at a window nobody observed. The status, code and retry directive above are
+unchanged. For a refusal delivered as an HTTP error, both surfaces copy the refusal code onto the
+request-log row as received: `LOG_ERROR_CODES` lists both codes, so neither collapses to
+`rate_limit_exceeded`. Native Chat's HTTP 200 buffered error still logs `upstream_reset_replay_refused` for either code.
+Both rows record `failureCause: transport-ambiguous`. The condition differs by surface: the
+translated row carries the refusal code as structured upstream evidence, so it derives
+`upstream_failed`; native Chat stores only the message, so its row falls back to the 429 status
+and reads `rate_limited`. That native condition is a known follow-up. `terminalSource: synthetic` needs the
+in-process marker that only the synthesizing transport sets (see
+[resend and quota evidence](#resend-and-quota-evidence)): native Chat reads it with
+`isReplayRefusalResponse` on the response it holds, and translated Chat leaves it to the deferred
+logger. A refusal code read from a wire body, such as a failed Responses envelope relayed from
+another proxy or a Home link, stays upstream evidence. Identical bytes can come from a process
+that wrote the refusal itself, so the code alone cannot show that this process wrote the terminal.
+`tests/server/replay-refusal-parity.test.ts` covers both surfaces, both codes and both provenances.
+
 ## Resend and quota evidence
 
 The synthesizing transport owns the in-process replay-refusal marker. Formatters carry it

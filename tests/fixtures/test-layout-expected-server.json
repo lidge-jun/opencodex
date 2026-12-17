@@ -154,6 +154,7 @@
   "management-desktop-compatibility-runtime-routes.test.ts": "server",
   "management-desktop-compatibility-settings.test.ts": "server",
   "management-droid-reasoning-defaults.test.ts": "server",
+  "management-entitlement-consent.test.ts": "server",
   "management-export-model-names.test.ts": "server",
   "management-gcp-credential-input.test.ts": "server",
   "management-google-tool-schema-policy.test.ts": "server",

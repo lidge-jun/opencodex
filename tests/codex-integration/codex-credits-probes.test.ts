@@ -18,6 +18,7 @@ import { captureConfigGeneration, reconcileStateGeneration } from "../../src/lib
 import { resetLifecycleDrainStateForTests } from "../../src/server/lifecycle";
 import type { CodexAccount, OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { workspaceToken } from "../helpers/native-workspace-token";
 
 let testDir: string;
 let previousHome: string | undefined;
@@ -291,6 +292,32 @@ describe("main credits publication", () => {
     }) as typeof fetch;
     await fetchMainAccountInfoSnapshot(true, config());
     expect(paths.filter(path => path.endsWith("/remaining_balance"))).toHaveLength(1);
+    expect(getAccountQuota("__main__")?.credits?.balance).toBe(18.25);
+  });
+
+  test("a verified workspace rollover looks up the Team balance with the current workspace plan", async () => {
+    // Absent-file startup leaves no cached plan, so the Team lookup falls back to the token plan.
+    expect(getMainAccountPlan()).toBeUndefined();
+    // The retained ID token still names the earlier personal workspace; the access token and envelope moved to Team.
+    writeFileSync(join(process.env.CODEX_HOME!, "auth.json"), JSON.stringify({ tokens: {
+      id_token: workspaceToken("fixture-previous-personal", "plus"),
+      access_token: workspaceToken("fixture-main-identity", "team"),
+      account_id: "fixture-main-identity",
+    } }));
+    const requests: Array<{ path: string; account: string | null }> = [];
+    globalThis.fetch = (async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      requests.push({ path, account: new Headers(init?.headers).get("chatgpt-account-id") });
+      if (path.endsWith("/remaining_balance")) return Response.json({ balance: "18.25" });
+      return Response.json({
+        account_id: "fixture-main-identity",
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+        spend_control: { reached: false },
+      });
+    }) as typeof fetch;
+    await fetchMainAccountInfoSnapshot(true, config());
+    expect(requests.filter(request => request.path.endsWith("/remaining_balance"))).toHaveLength(1);
+    expect(new Set(requests.map(request => request.account))).toEqual(new Set(["fixture-main-identity"]));
     expect(getAccountQuota("__main__")?.credits?.balance).toBe(18.25);
   });
 });

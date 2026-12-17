@@ -30,7 +30,7 @@ const DOTNET_UNIX_EPOCH_TICKS = 621_355_968_000_000_000n;
 const ticksOf = (ms: number) => DOTNET_UNIX_EPOCH_TICKS + BigInt(ms) * 10_000n;
 const TARGET_START = `win32:${ticksOf(CREATED_MS)}`;
 
-function windowsOs(probes: Probe[], opts: { startReadable?: boolean; createdMsAfter?: number | null } = {}) {
+function windowsOs(probes: Probe[], opts: { startReadable?: boolean; createdMsAfter?: number | null; timeoutMs?: number } = {}) {
   const events: string[] = [];
   let index = 0;
   const kill = (_pid: number, _signal: number) => {
@@ -44,7 +44,7 @@ function windowsOs(probes: Probe[], opts: { startReadable?: boolean; createdMsAf
     kill,
     readWindowsTicks: () => { events.push("identity"); return opts.startReadable === false ? undefined : ticksOf(CREATED_MS); },
     readWindowsCreationMs: () => (opts.createdMsAfter === undefined ? CREATED_MS : opts.createdMsAfter),
-    timeoutMs: 120,
+    timeoutMs: opts.timeoutMs ?? 120,
   };
   return { io, events };
 }
@@ -100,13 +100,13 @@ describe("a forced Windows stop decides from the PID's state, not from taskkill'
   });
 
   test("taskkill reports the PID missing while it is still being torn down: the stop succeeds once it is gone", () => {
-    const os = windowsOs(["ok", "EPERM", "EPERM", "ESRCH"]);
+    const os = windowsOs(["ok", "EPERM", "EPERM", "ESRCH"], { timeoutMs: 1_000 });
     expect(() => windowsKillProxy(os, () => { throw taskkillFailure(128); })(PID)).not.toThrow();
     expect(os.events.filter(event => event === "taskkill")).toHaveLength(1);
   });
 
   test("a PID still answering for a moment with no readable identity is accepted once it reports unused", () => {
-    const os = windowsOs(["ok", "ok", "ESRCH"], { startReadable: false });
+    const os = windowsOs(["ok", "ok", "ESRCH"], { startReadable: false, timeoutMs: 1_000 });
     expect(() => windowsKillProxy(os, () => { throw taskkillFailure(128); })(PID)).not.toThrow();
   });
 

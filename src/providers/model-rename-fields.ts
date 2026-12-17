@@ -142,6 +142,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   openaiChatEofTolerance: "none",
   foldDeveloperRoleToSystem: "none",
   singleLeadingSystemMessage: "none",
+  omitImageDetail: "none",
   promptCacheKey: "none",
   cacheAffinity: "none",
   chatServiceTier: "none",

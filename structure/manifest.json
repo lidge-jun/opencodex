@@ -50,7 +50,7 @@
       "tier": 3,
       "title": "Upstream Timeouts",
       "scope": "Local header and JSON body deadlines, cancellation and optional OpenCode timeout export.",
-      "documents": ["src/stall-timeout.ts", "src/lib/abort.ts", "src/lib/local-upstream.ts", "src/lib/bounded-body.ts", "src/server/responses/compact-response-body.ts", "src/server/", "src/web-search/header-deadline.ts", "src/clients/config-export.ts", "src/config/schema/leaf-validators.ts", "src/types/config.ts"]
+      "documents": ["src/stall-timeout.ts", "src/lib/abort.ts", "src/lib/local-upstream.ts", "src/lib/bounded-body.ts", "src/server/responses/compact-response-body.ts", "src/server/", "src/web-search/header-deadline.ts", "src/clients/config-export.ts", "src/clients/config-export/opencode.ts", "src/config/schema/leaf-validators.ts", "src/types/config.ts"]
     },
     {
       "path": "quota-snapshots.md",
@@ -878,6 +878,9 @@
       "scope": "T3 Code settings.json Claude provider-instance ownership, proxy environment, custom models and loopback marker rules.",
       "documents": ["src/clients/", "src/integrations/"]
     },
+    { "path": "clients/github-copilot-app.md", "tier": 5, "title": "GitHub Copilot Desktop App Client Integration",
+      "scope": "SQLite provider and model row ownership, catalog refresh, active sessions, and rollback.",
+      "documents": ["src/clients/", "src/integrations/"] },
     {
       "path": "desktop-shell.md",
       "tier": 6,
@@ -1045,7 +1048,8 @@
       "title": "Telemetry",
       "scope": "Anonymous daily usage telemetry contract, consent state, install identity, ledger aggregation, scheduler, management API, CLI, and Cloudflare Worker collector.",
       "documents": ["src/telemetry/", "src/types/telemetry.ts", "src/server/management/telemetry-routes.ts", "src/cli/telemetry.ts", "src/config/telemetry-carry.ts", "src/server/management/consent-session.ts", "src/server/background-lifecycle.ts", "services/telemetry-collector/"]
-    }
+    },
+    {"path":"agy-delegation.md","tier":4,"title":"Explicit Antigravity Task Delegation","scope":"Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing.","documents":["src/agy-delegation/","src/cli/agy-task-command.ts"]}
   ],
   "contracts": {
     "version": 1,

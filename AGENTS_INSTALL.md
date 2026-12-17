@@ -89,6 +89,15 @@ Relay the warning and let the user run the command themselves or use the
 dashboard. The management API cannot tell an agent holding the admin token from
 the CLI, so for that route this rule is the boundary.
 
+### Antigravity task delegation
+
+Explicit Antigravity task delegation (`ocx agy-task`) is opt-in and off by
+default. An agent must never enable delegation, disable it, or widen
+`allowedWorkspaces` or `binaryPath` on the user's behalf: `ocx agy-task enable`,
+`ocx agy-task disable`, and `ocx agy-task config` refuse agent-driven runs with
+`agent_consent_required`. Relay the setup command so the human operator can
+explicitly authorize the desired workspace directories.
+
 ## Where things are installed
 
 An agent asked to install, inspect, repair, or remove opencodex needs to know what is written
@@ -194,6 +203,13 @@ dashboard **Refresh quotas** action authorizes it. CLI and raw-admin refreshes
 read usage without validating pending accounts. Relay the dashboard recovery
 instruction to the user; do not mint a GUI session or call the provider directly
 to work around this boundary. This also applies when operating a headless host.
+
+### Codex reset credits and Grok reset coupons
+
+Use `ocx account reset-credits <id|main>` or `ocx account grok-reset-coupons [<id>]`
+for read-only inspection. To spend a credit or coupon, direct the user to the
+account's **Reset Credits** dialog or Grok ticket badge in the dashboard.
+A CLI `--consume --yes` confirmation is not a dashboard session.
 
 If a future action spends the user's identity, credits, or reputation, gate it
 the same way rather than relying on a prompt an agent can answer, and document

@@ -1,11 +1,10 @@
 /** Home policy only. No filesystem paths, listener facts, credentials or profile slots. */
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
-import { EXPORT_CLIENT_IDS } from "../clients/client-ids";
+import { ROUTE_CLIENT_IDS, type RouteClientId } from "../clients/client-ids";
 import type { OcxConfig } from "../types";
 
-export const ROUTE_CLIENT_IDS = ["codex", "claude", "claude-desktop", "grok", ...EXPORT_CLIENT_IDS] as const;
-export type RouteClientId = (typeof ROUTE_CLIENT_IDS)[number];
+export { ROUTE_CLIENT_IDS, type RouteClientId } from "../clients/client-ids";
 export interface RouteClientIntent {
   enabled: boolean;
   modelNames?: "alias" | "routed";

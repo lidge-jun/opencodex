@@ -153,6 +153,7 @@ interface LogAttempt extends LogFailureAttribution {
   model: string;
   adapter: string;
   accountLogLabel?: string;
+  inferenceProvider?: string;
   status: number;
   durationMs: number;
   sendCount: number;
@@ -201,8 +202,11 @@ export interface LogEntry extends LogFailureAttribution {
   tierOutcome?: ModelTitleTierOutcome;
   resolvedModel?: string;
   servedModel?: string;
+  /** Inference provider the gateway (OpenRouter) named in its response. */
+  inferenceProvider?: string;
   wireModel?: string;
   daybreakProgramOutcome?: "unconfirmed" | "confirmed_blue" | "reported_standard" | "conflicting";
+  daybreakProgramReason?: "not_requested" | "standard_requested" | "no_eligible_account" | "not_dispatched" | "not_forwarded";
   modelSupportsServiceTier?: boolean;
   status: number;
   durationMs: number;
@@ -968,6 +972,11 @@ export default function Logs({ apiBase }: { apiBase: string }) {
                        <span className="text-fg-muted">{formatProviderDisplayName(log.provider, t)}</span>
                        <span aria-hidden className="text-fg-subtle">·</span>
                        <span className="min-w-0 font-mono text-[12.5px] break-words text-fg">{servedModelLabel(log)}</span>
+                       {log.inferenceProvider && (
+                         <span className="badge badge-muted whitespace-nowrap" title={t("logs.col.inferenceProvider")}>
+                           {t("logs.badge.inferenceProvider", { provider: log.inferenceProvider })}
+                         </span>
+                       )}
                        {log.shadowCallRewrittenFrom && (
                          <span className="badge badge-muted whitespace-nowrap" title={t("logs.badge.interceptedHelperTitle")}>
                            {t("logs.badge.interceptedHelper", { model: log.shadowCallRewrittenFrom })}
@@ -1121,6 +1130,7 @@ function LogDetailDialog({
   const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
   const reasoningWire = reasoningWireLabel(detail);
   const detailFailure = failureAttributionLabels(detail, t);
+  const daybreak = detail.daybreakProgramOutcome ?? detail.daybreakProgramReason;
   const summary = failureSummary(detail, detailInfo, t);
   // A row seeded by an older build or served by an older proxy can still carry token-price
   // reasons beside a credit basis. Filter them at the one place that renders them, so the list
@@ -1166,9 +1176,9 @@ function LogDetailDialog({
             <span className="muted">{t("logs.col.time")}</span><span className="mono">{formatLogDateTime(detail.timestamp, localeTag, serverTimeZone)}</span>
             <span className="muted">{t("logs.detail.outcome.label")}</span>
             <span>{t(outcomeKey(detail))}</span>
-            {detail.daybreakProgramOutcome && <>
+            {daybreak && <>
               <span className="muted">{t("logs.detail.daybreak.label")}</span>
-              <span>{t(`logs.detail.daybreak.${detail.daybreakProgramOutcome}`)}</span>
+              <span>{t(`logs.detail.daybreak.${daybreak}`)}</span>
             </>}
             {detailFailure.cause && (
               <>
@@ -1223,6 +1233,7 @@ function LogDetailDialog({
             )}
             <span className="muted">{t("logs.col.model")}</span><span className="mono">{servedModelLabel(detail)}</span>
             <span className="muted">{t("logs.col.provider")}</span><span>{formatProviderDisplayName(detail.provider, t)}</span>
+            {detail.inferenceProvider && (<><span className="muted">{t("logs.col.inferenceProvider")}</span><span>{detail.inferenceProvider}</span></>)}
             {(detail.requestedEffort || detail.effectiveEffort) && (
               <><span className="muted">{t("logs.col.effort")}</span><span className="mono">{effortLabel(detail)}{reasoningWire ? ` (${reasoningWire})` : ""}</span></>
             )}
@@ -1421,6 +1432,11 @@ function LogDetailDialog({
                         {typeof attempt.accountLogLabel === "string" && ACCOUNT_LOG_LABEL_RE.test(attempt.accountLogLabel) && (
                           <div className="muted text-caption log-detail-break">
                             {t("logs.detail.attempt.account")} <span className="mono">{attempt.accountLogLabel}</span>
+                          </div>
+                        )}
+                        {attempt.inferenceProvider && (
+                          <div className="muted text-caption log-detail-break">
+                            {t("logs.col.inferenceProvider")} <span className="mono">{attempt.inferenceProvider}</span>
                           </div>
                         )}
                         {(attempt.requestedEffort || attempt.effectiveEffort) && (

@@ -586,6 +586,7 @@
   "hub-gated-local-clients.test.ts": "cli",
   "hub-invite.test.ts": "cli",
   "import-cycle-ratchet.test.ts": "ci-workflows",
+  "inference-provider-log.test.ts": "usage",
   "init-backup-cleanup.test.ts": "service",
   "init-eof.test.ts": "service",
   "install-scripts.test.ts": "ci-workflows",
@@ -978,6 +979,7 @@
   "service-restart-registration-guard.test.ts": "service",
   "service-restart-replacement.test.ts": "service",
   "service-runtime-preflight.test.ts": "service",
+  "service-scheduler-headless.test.ts": "service",
   "service-scheduler-restart-cleanup.test.ts": "service",
   "service-scheduler-restart-respawn-refusal.test.ts": "service",
   "service-secrets.test.ts": "service",
@@ -1349,5 +1351,7 @@
   "z-handler-activation.test.ts": "images",
   "zz-ci-api-usage-isolation.test.ts": "ci-workflows",
   "zz-ci-storage-policy-isolation.test.ts": "ci-workflows",
-  "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows"
+  "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows",
+  "cli-agy-task.test.ts": "cli",
+  "agy-delegation-config.test.ts": "config"
 }

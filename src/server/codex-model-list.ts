@@ -48,6 +48,7 @@ export function buildCodexModelList({
     suppressedBareNativeSlugs, new Set(), limits, accountNativeSlugs,
     accountNativeSlugsBySelector, config.keepNativeChatGptOnV1 === true, config.modelPickerOrder,
     nativeSource, resolveRoutedCatalogDefaults(config), resolveMultiAgentModeByModel(config),
+    config.modelPickerOrderMode,
   );
   if (roster) applyNativeRosterCapabilities(entries, roster.snapshot, roster.accountTargets, limits);
   return { models: omitDisabledNativeCatalogEntries(applyNativeVisibility(entries, disabledModels, accountSelectors.length > 0, new Set(accountNativeSlugs)), config) };

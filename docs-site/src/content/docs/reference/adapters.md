@@ -1168,8 +1168,10 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   the CLI advertises either `sessionCapabilities.systemPrompt` or `_meta.antigravity.systemPrompt.append`. The flattened
   prompt bounds total text (including any fallback instruction prefix) to 180,000 UTF-8 bytes so multi-byte histories stay
   within the CLI's request budget, preserves recent anchors and paired tool calls/results contiguously from newest
-  backwards, and adds a `[truncated]` marker when older history is cut. When the CLI lacks separate system prompt
-  support, the system block is prepended to the flattened prompt and shares that UTF-8 budget.
+  backwards, and opens with a fixed `[truncated]` notice when older history is cut, telling the model that earlier history
+  was omitted or shortened to fit the budget. A tool result that carries media is replayed as its own text, with image
+  blocks in place and document, audio and video parts as short markers, never as JSON or encoded data. When the CLI
+  lacks separate system prompt support, the system block is prepended to the flattened prompt and shares that UTF-8 budget.
 - With automatic tool choice, a client tool catalog over the bridge's 128-tool limit still works when it is a Codex
   code-mode catalog (one freeform `exec` that advertises `ALL_TOOLS`, and no separate shell tool): only `exec` (and
   `wait`) is listed for the model, which calls the other helpers inside `exec`. Any other oversized catalog fails
@@ -1186,7 +1188,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   after client-side compaction) retires the kept session and starts fresh. An HTTP Chat Completions or Responses request that carries a
   current OpenCodex API key retains the same way, scoped to that key and the request's `thread-id` header, and revoking the key retires
   its sessions. Keyless HTTP requests, reconnects, explicit branches, and frames whose metadata names another thread or forks away
-  from the socket's thread start fresh.
+  from the socket's thread start fresh. A frame that starts a new history (`history_initialization: "new"`) also starts fresh. Codex Desktop repeats that marker on every tool round of the turn, so a repeat that immediately follows it on the same socket, for the socket's thread, the same `turn_id` and `request_kind: "turn"` with no fork parent, keeps the socket's retention scope; the kept session is still matched against the model, system text and history as above.
 - The context in use reported to the client never falls below the size of the client's own transcript. A resumed
   session receives only the new messages and a full replay is clipped to the 180,000-byte budget, so the CLI's own count
   can be far below the history Codex holds and later replays in full to another model. Usage therefore reports the larger
