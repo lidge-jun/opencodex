@@ -303,9 +303,10 @@ the row and on each attempt. OpenRouter reports it in the `provider` field of ev
 completion (for example `ModelRun`), so it is the one place that shows which inference provider
 served a request that OpenRouter routed itself. The value is limited to 64 characters, with control
 characters and credential patterns removed. Capture currently covers the OpenAI Chat adapter behind
-`/v1/responses`, which includes Codex. Requests that enter through the native
-`/v1/chat/completions` or `/v1/messages` handlers record no `inferenceProvider`, so an absent badge
-there does not show that OpenRouter omitted the field. A response that names no provider leaves the
+the Responses pipeline: `/v1/responses`, which includes Codex, and `/v1/chat/completions` or
+`/v1/messages` requests that are translated into it, combo routes included. A request that a native
+`/v1/chat/completions` or `/v1/messages` handler forwards as is records no `inferenceProvider`, so an
+absent badge there does not show that OpenRouter omitted the field. A response that names no provider leaves the
 field absent. The dashboard's request table shows it as a translated "via &lt;provider&gt;" badge beside
 the model, the request detail lists it as an **Inference provider** value, and `ocx logs` prints
 `via=<provider>`.
