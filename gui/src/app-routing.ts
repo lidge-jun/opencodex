@@ -162,6 +162,7 @@ export const INTEGRATION_TAB_HASHES = [
   "integrations/workbuddy-ai",
   "integrations/t3code",
   "integrations/github-copilot-app",
+  "integrations/github-copilot",
 ] as const;
 
 /**

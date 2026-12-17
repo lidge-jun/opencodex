@@ -27,6 +27,7 @@ export const FILE_INTEGRATION_CLIENTS = [
   "gentle-shell",
   "t3code",
   "github-copilot-app",
+  "github-copilot",
 ] as const;
 
 export type FileIntegrationClientId = (typeof FILE_INTEGRATION_CLIENTS)[number];
@@ -301,6 +302,9 @@ const PLAN_SCHEMA_PATHS = new Set([
   "providerInstances.opencodex",
   "model_providers.opencodex",
   "provider_models.opencodex",
+  // GitHub Copilot keeps its provider and model rows in two arrays; model rows
+  // share the `models.*` template above.
+  "providers.[name=opencodex]",
   "llm-pi-ai.providers.opencodex",
   "custom_provider.opencodex",
   "providers.[id=opencodex]",
