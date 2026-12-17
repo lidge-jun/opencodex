@@ -934,6 +934,14 @@ export function malformedPlaintextV2AgentMessagesWarning(value: unknown): string
 export function warnDegradedPlaintextV2AgentMessages(value: unknown): void {
   const warning = malformedPlaintextV2AgentMessagesWarning(value);
   if (warning) console.warn(`⚠️  config.json ${warning}. Other settings were preserved.`);
+  const azureWarning = malformedPlaintextV2AzureResponsesWarning(value);
+  if (azureWarning) console.warn(`⚠️  config.json ${azureWarning}. Other settings were preserved.`);
+}
+
+export function malformedPlaintextV2AzureResponsesWarning(value: unknown): string | null {
+  const raw = rawConfigRecord(value);
+  if (!raw || raw.plaintextV2AzureResponses === undefined || typeof raw.plaintextV2AzureResponses === "boolean") return null;
+  return "plaintextV2AzureResponses ignored: expected a boolean";
 }
 
 export function malformedMultiAgentModeByModelWarning(value: unknown): string | null {

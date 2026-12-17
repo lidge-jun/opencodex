@@ -275,7 +275,7 @@ export function warnPlaintextV2AgentMessagesStartup(
 ): void {
   if (!isPlaintextV2AgentMessagesEnabled(config)) return;
   console.warn("⚠️  Experimental plaintext V2 agent messages are enabled.");
-  console.warn("   Eligible ChatGPT collaboration calls may carry plaintext message arguments. HTTPS remains encrypted, but task text may be retained in Codex history, selected providers, and local response/debug state.");
+  console.warn("   Eligible collaboration calls may carry plaintext message arguments. HTTPS remains encrypted, but task text may be retained in Codex history, selected providers, and local response/debug state.");
   console.warn("   This depends on undocumented ChatGPT and Codex behavior; it does not decrypt existing tasks.");
 }
 

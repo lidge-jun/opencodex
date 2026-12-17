@@ -1270,6 +1270,25 @@ describe("opencodex config defaults", () => {
     }
   });
 
+  test("Azure plaintext V2 is separately opt-in and degrades malformed values", () => {
+    const base = { port: 12345, providers: { custom: {
+      adapter: "openai-responses", baseUrl: "https://example.test/v1",
+    } }, defaultProvider: "custom" };
+    expect(getDefaultConfig().plaintextV2AzureResponses).toBeUndefined();
+    writeConfig({ ...base, plaintextV2AzureResponses: true });
+    expect(loadConfig().plaintextV2AzureResponses).toBe(true);
+    expect(validateConfigCandidate({ ...base, plaintextV2AzureResponses: true })).toMatchObject({ ok: true });
+    for (const invalid of [null, "true", 1, {}]) {
+      writeConfig({ ...base, plaintextV2AzureResponses: invalid });
+      const diagnostics = readConfigDiagnostics();
+      expect(diagnostics.config.plaintextV2AzureResponses).toBeUndefined();
+      expect(diagnostics.warnings).toContain("plaintextV2AzureResponses ignored: expected a boolean");
+      expect(validateConfigCandidate({ ...base, plaintextV2AzureResponses: invalid })).toMatchObject({
+        ok: false, error: expect.stringContaining("plaintextV2AzureResponses"),
+      });
+    }
+  });
+
   test("native subagent-default sync is opt-in and ignores malformed opt-ins without falling back", () => {
     const base = {
       port: 12345,

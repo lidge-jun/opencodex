@@ -161,7 +161,7 @@ Derleyici mevcut V2 oturumları dahil sonraki uygun isteklerde geçerli ayarı i
 Çağıran Responses protokolünü kullanmalı ve son hedef kurallı ChatGPT Codex iletimi
 olmalıdır: `adapter: "openai-responses"`, `authMode: "forward"` ve tam olarak
 `https://chatgpt.com/backend-api/codex`. API anahtarlı OpenAI sağlayıcıları, özel
-uyumlu ağ geçitleri, diğer sağlayıcılara rotalar ve Responses dışı çağıranlar hariçtir.
+uyumlu ağ geçitleri, diğer sağlayıcılara rotalar ve Responses dışı çağıranlar ek Azure tercihi olmadan hariçtir. `plaintextV2AzureResponses: true` ayrıca etkinleştirildiğinde API anahtarlı Azure OpenAI Responses HTTPS `*.openai.azure.com` rotaları da uygundur; sınırlar için İngilizce kaynağa bakın.
 Mevcut şifreli metin çözülmez, kayıtlı geçmiş yeniden yazılmaz ve devre dışı bırakma
 geçmişte, sağlayıcı isteklerinde veya yerel yanıt/hata ayıklama durumunda tutulmuş
 kopyaları silmez. [Alt ajan yüzeyleri](/tr/guides/sub-agent-surface/) ve

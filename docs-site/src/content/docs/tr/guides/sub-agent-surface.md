@@ -370,6 +370,6 @@ saklanan kopyaları silmez. Çağıran Responses protokolünü kullanmalı ve so
 `adapter: "openai-responses"`, `authMode: "forward"` ve tam
 `https://chatgpt.com/backend-api/codex` adresine sahip kurallı ChatGPT rotası olmalıdır;
 API anahtarlı OpenAI sağlayıcıları, özel ağ geçitleri, diğer sağlayıcılar ve Responses
-dışı çağıranlar hariçtir. Görev metni Codex geçmişinde, sağlayıcı isteklerinde ve
+dışı çağıranlar ek Azure tercihi olmadan hariçtir. `plaintextV2AzureResponses: true` ayrıca etkinleştirildiğinde API anahtarlı Azure OpenAI Responses HTTPS `*.openai.azure.com` rotaları da uygundur. Görev metni Codex geçmişinde, sağlayıcı isteklerinde ve
 yerel yanıt/hata ayıklama durumunda kalabilir; HTTPS şifrelemesi korunur.
 Ayrıntılar için [ajan yapılandırmasına](/tr/reference/configuration/agents/#düz-metin-v2-ajan-mesajları) bakın.

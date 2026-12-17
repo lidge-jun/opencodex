@@ -3,6 +3,7 @@ import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterP
 import {
   PlaintextV2AgentMessageRestoreOverflowError,
   createPlaintextV2AgentMessageCallRestoreRewrite,
+  isAzureOpenAiPlaintextV2Provider,
   PLAINTEXT_V2_COLLABORATION_NAMESPACE,
   preparePlaintextV2AgentMessages,
   restorePlaintextV2AgentMessageCalls,
@@ -928,4 +929,82 @@ test("malformed namespace types cannot bypass private identity restoration", () 
     const payload = JSON.stringify({ type: "function_call", namespace, name: "start_delegated_task", arguments: "{}" });
     expect(restorePlaintextV2AgentMessageCallsInJsonResult(payload, new Set(["spawn_agent"])).overflowed).toBe(true);
   }
+});
+
+const names = new Set(["spawn_agent", "send_message", "followup_task"]);
+const provider = { adapter: "openai-responses", authMode: "key", baseUrl: "https://example.openai.azure.com/openai/v1" };
+const tool = { type: "function", name: "spawn_agent", parameters: {
+  type: "object", properties: { message: { type: "string", encrypted: true } }, required: ["message"],
+} };
+const request = { tools: [{ type: "namespace", name: "collaboration", tools: [tool] }] };
+const call = (message: string) => ({
+  type: "function_call", namespace: "collaboration-optimize", name: "start_delegated_task",
+  call_id: "call-1", arguments: JSON.stringify({ task_name: "worker", message }),
+});
+
+describe("Azure Responses plaintext V2 delivery", () => {
+  test("requires an HTTPS Azure OpenAI key route and the explicit Azure setting", () => {
+    expect(isAzureOpenAiPlaintextV2Provider(provider)).toBe(true);
+    expect(isAzureOpenAiPlaintextV2Provider({ ...provider, authMode: "forward" })).toBe(false);
+    expect(isAzureOpenAiPlaintextV2Provider({ ...provider, adapter: "openai-chat" })).toBe(false);
+    expect(isAzureOpenAiPlaintextV2Provider({ ...provider, baseUrl: "http://example.openai.azure.com" })).toBe(false);
+    expect(isAzureOpenAiPlaintextV2Provider({ ...provider, baseUrl: "https://example.openai.azure.com.attacker.test" })).toBe(false);
+    expect(shouldPreparePlaintextV2AgentMessages({ enabled: true, inboundWire: "responses", canonicalChatGpt: false,
+      azureOpenAi: false, requestBody: request })).toBe(false);
+    expect(shouldPreparePlaintextV2AgentMessages({ enabled: true, inboundWire: "responses", canonicalChatGpt: false,
+      azureOpenAi: true, requestBody: request })).toBe(true);
+    expect(shouldPreparePlaintextV2AgentMessages({ enabled: false, inboundWire: "responses", canonicalChatGpt: false,
+      azureOpenAi: true, requestBody: request })).toBe(false);
+  });
+
+  test("marks a complete Azure plaintext call only after restoring its authorised alias", () => {
+    const prepared = preparePlaintextV2AgentMessages(request);
+    expect(prepared.namespaceAliased).toBe(true);
+    const result = restorePlaintextV2AgentMessageCalls(call("Reply TEST_OK"), names, names, true).value as Record<string, unknown>;
+    expect(result).toMatchObject({ name: "spawn_agent", namespace: "collaboration", encrypted_function_args: [] });
+    expect(JSON.parse(result.arguments as string).message).toBe("Reply TEST_OK");
+    expect(restorePlaintextV2AgentMessageCalls(call("Reply TEST_OK"), names, names).value).not.toHaveProperty("encrypted_function_args");
+  });
+
+  test("never marks ciphertext, incomplete arguments, explicit encryption, or foreign tools as plaintext", () => {
+    const samples = [
+      call("gAAAA" + "x".repeat(100)),
+      call("gB" + "x".repeat(100)),
+      { ...call("x"), arguments: "" },
+      { ...call("x"), arguments: "{" },
+      { ...call("x"), arguments: JSON.stringify({ message: "" }) },
+      { ...call("x"), encrypted_function_args: null },
+      { ...call("x"), encrypted_function_args: ["message"] },
+      { ...call("x"), namespace: "foreign" },
+      { ...call("x"), name: "spawn_agent" },
+      { ...call("x"), name: "unknown" },
+    ];
+    for (const sample of samples) {
+      const result = restorePlaintextV2AgentMessageCalls(sample, names, names, true).value as Record<string, unknown>;
+      expect(Array.isArray(result.encrypted_function_args) && result.encrypted_function_args.length === 0).toBe(false);
+    }
+  });
+
+  test.each([
+    ["deliver_delegated_message", "send_message"],
+    ["continue_delegated_task", "followup_task"],
+  ])("marks the authorized %s alias", (alias, name) => {
+    const result = restorePlaintextV2AgentMessageCalls({ ...call("hello"), name: alias }, names, names, true).value;
+    expect(result).toMatchObject({ name, namespace: "collaboration", encrypted_function_args: [] });
+  });
+
+  test("refuses a contradictory upstream plaintext marker on Fernet-looking ciphertext", () => {
+    const result = restorePlaintextV2AgentMessageCalls({ ...call("gAAAA" + "x".repeat(100)), encrypted_function_args: [] }, names, names, true);
+    expect(result.overflowed).toBe(true);
+  });
+
+  test("marks a finished streamed call while leaving the incomplete added event alone", () => {
+    const rewrite = createPlaintextV2AgentMessageCallRestoreRewrite(names, names, true);
+    const added = JSON.parse(rewrite(JSON.stringify({ type: "response.output_item.added", output_index: 0,
+      item: { ...call("x"), arguments: "" } })));
+    expect(added.item).not.toHaveProperty("encrypted_function_args");
+    const done = JSON.parse(rewrite(JSON.stringify({ type: "response.output_item.done", output_index: 0,
+      item: call("Reply TEST_OK") })));
+    expect(done.item).toMatchObject({ name: "spawn_agent", namespace: "collaboration", encrypted_function_args: [] });
+  });
 });

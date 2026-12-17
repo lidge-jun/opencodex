@@ -537,6 +537,15 @@ describe("V2 routed agent-message ciphertext guard", () => {
       encryptedHistory,
       { type: "message", role: "user", content: "Current readable turn." },
     ])).toBe(false);
+    expect(hasUnreadableEncryptedAgentTask([
+      encryptedHistory,
+      { type: "message", role: "user", content: "Current readable turn." },
+      { type: "message", role: "developer", content: "Current instructions." },
+    ])).toBe(false);
+    expect(hasUnreadableEncryptedAgentTask([
+      readableCurrent,
+      { type: "message", role: "developer", content: "Current instructions." },
+    ])).toBe(false);
   });
 
   test("still blocks an unreadable current task after readable history", () => {
@@ -547,6 +556,7 @@ describe("V2 routed agent-message ciphertext guard", () => {
     for (const trailingMetadata of [
       { type: "compaction_trigger" },
       { type: "additional_tools", tools: [] },
+      { type: "message", role: "developer", content: "Current instructions." },
     ]) {
       expect(hasUnreadableEncryptedAgentTask([
         { type: "message", role: "user", content: "old readable turn" },
@@ -554,6 +564,23 @@ describe("V2 routed agent-message ciphertext guard", () => {
         trailingMetadata,
       ])).toBe(true);
     }
+  });
+
+  test.each(["xai/grok-4.5", "combo/mixed"])("rejects an unreadable current task followed by developer instructions on %s", async model => {
+    const config = mixedComboConfig();
+    config.combos!.mixed!.targets = [{ provider: "xai", model: "grok-4.5" }];
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => { fetchCalls += 1; throw new Error("unexpected dispatch"); }) as typeof fetch;
+    const input = [...agentMessage([
+      { type: "input_text", text: ROUTING_ENVELOPE },
+      { type: "encrypted_content", encrypted_content: FERNET_TASK },
+    ]), { type: "message", role: "developer", content: [{ type: "input_text", text: "Current instructions." }] }];
+    const response = await post(config, model, input);
+    const raw = await response.text();
+    expect(response.status).toBe(400);
+    expect(JSON.parse(raw).error.code).toBe("unreadable_encrypted_agent_task");
+    expect(raw).not.toContain(FERNET_TASK);
+    expect(fetchCalls).toBe(0);
   });
 
   test("treats string content as plaintext, not as an encrypted-content slot", () => {

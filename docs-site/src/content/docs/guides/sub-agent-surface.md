@@ -441,7 +441,8 @@ OpenAI models retain their real context windows.
 The experimental `plaintextV2AgentMessages` field is unset in a fresh config. Explicit `true` or the separately selected `v2-plaintext` mode enables the compiler. That mode also selects V2 for new chats without enabling the global override; leaving it preserves the independent field. Compilation follows the current setting on subsequent eligible requests, including existing V2 sessions. Existing ciphertext is not decrypted or stored history rewritten, and disabling does not delete retained copies. The caller must use the Responses wire, and the final destination must use
 `adapter: "openai-responses"`, `authMode: "forward"`, and the exact base URL
 `https://chatgpt.com/backend-api/codex`. OpenAI API-key providers, custom compatible gateways,
-routes to other providers, and non-Responses callers are excluded. For an eligible new native
+routes to other providers, and non-Responses callers are excluded unless the separate Azure
+`plaintextV2AzureResponses` opt-in is enabled for an eligible Azure Responses route. For an eligible new native
 ChatGPT v2 tool call, the option assigns request-scoped aliases to the namespace and three reserved
 message-tool names, removes the message marker, and restores the original identities in the
 response. It handles

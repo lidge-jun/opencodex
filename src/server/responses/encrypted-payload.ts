@@ -266,12 +266,15 @@ export function hasUnreadableEncryptedAgentTask(input: unknown): boolean {
   // current input tail. Historical
   // agent messages may be adjacent in full-history bodies; they must not poison the
   // later task. compaction_trigger/additional_tools/configuration_update are trailing
-  // metadata rather than a newer user turn; Codex may record an effort update after the task.
+  // metadata rather than a newer user turn; Codex may record an effort update or a
+  // developer instruction after the task without making that task historical.
   let index = input.length - 1;
   while (index >= 0) {
     const item = input[index];
-    const type = item && typeof item === "object" ? (item as { type?: unknown }).type : undefined;
-    if (type !== "compaction_trigger" && type !== "additional_tools" && type !== "configuration_update") break;
+    const record = item && typeof item === "object" ? item as { type?: unknown; role?: unknown } : undefined;
+    const type = record?.type;
+    if (type !== "compaction_trigger" && type !== "additional_tools" && type !== "configuration_update"
+      && !(type === "message" && record?.role === "developer")) break;
     index -= 1;
   }
   const item = input[index];

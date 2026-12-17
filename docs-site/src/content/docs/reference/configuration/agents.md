@@ -65,6 +65,7 @@ still depends on upstream support for your account.
 | `effortCap?` | `string` | — | Hard ceiling for qualifying v2 main turns and marked spawned-child turns. Accepts `low` through `ultra`. |
 | `subagentEffortCap?` | `string` | — | Additional ceiling for spawned-child turns only. When both caps apply, the lower wins. |
 | `plaintextV2AgentMessages?` | `boolean` | — (unset) | Experimental opt-in. Explicit `true` or `multiAgentMode: "v2-plaintext"` asks eligible native ChatGPT v2 parents to emit `spawn_agent`, `send_message`, and `followup_task` message arguments as plaintext. See [Plaintext v2 agent messages](#plaintext-v2-agent-messages). |
+| `plaintextV2AzureResponses?` | `boolean` | — (unset) | Separate experimental opt-in to apply plaintext V2 delivery to key-auth Azure OpenAI Responses routes. Also requires plaintext V2 to be enabled for the selected model. |
 | `agentTaskRecovery?` | `object` | — | Experimental opt-in recovery for backend-encrypted v2 tasks sent to routed providers. Disabled unless `enabled: true`; see [Encrypted v2 task recovery](#encrypted-v2-task-recovery). |
 
 Manage the surface with the dashboard or
@@ -205,8 +206,20 @@ on a mid-thread model switch.
 The caller must use the Responses wire, and the final destination must use the canonical ChatGPT
 Codex forward transport: `adapter: "openai-responses"`, `authMode: "forward"`, and the exact base URL
 `https://chatgpt.com/backend-api/codex`. OpenAI API-key providers, custom OpenAI-compatible
-gateways, routes whose final destination is another provider, and non-Responses callers are never
-rewritten.
+gateways and non-Responses callers are not rewritten by this setting alone.
+
+To use this with an Azure OpenAI Responses parent, separately enable
+`plaintextV2AzureResponses: true`. The Azure route must use key authentication, the
+`openai-responses` adapter, and an HTTPS `*.openai.azure.com` endpoint. The option does not
+change provider authentication or grant ChatGPT account privileges. It restores the empty
+plaintext marker on completed authorized tool calls with a readable message when Azure omits it.
+Existing ciphertext is not decrypted. Other provider routes remain unchanged.
+
+```bash
+ocx config set plaintextV2AgentMessages true
+ocx config set plaintextV2AzureResponses true
+ocx service restart
+```
 
 For an eligible v2 request, opencodex recognizes the catalog by a top-level `collaboration`
 namespace with a direct `spawn_agent` child. The catalog can be in top-level `tools`, or in the
@@ -221,7 +234,7 @@ that change, opencodex checks top-level and `additional_tools` catalogs, nested 
 fixed aliases. Any conflict leaves the entire request unchanged. OpenCodex restores only the
 request-scoped aliases in JSON, SSE, and WebSocket responses before Codex receives the tool call.
 The `encrypted_function_args: []` field is preserved so compatible Codex clients recognize the
-message as plaintext.
+message as plaintext; the Azure opt-in can also add it under the conditions above.
 
 This path adds no recovery request and therefore does not spend the extra ChatGPT quota used by a
 cache miss in `agentTaskRecovery`. It cannot change tasks that are already encrypted. If the request

@@ -128,6 +128,7 @@ import {
 } from "../grok-upstream-envelope-echo";
 import {
   createPlaintextV2AgentMessageCallRestoreRewrite,
+  isAzureOpenAiPlaintextV2Provider,
   restorePlaintextV2AgentMessageCallsInJsonResult,
   PLAINTEXT_V2_AGENT_MESSAGE_RESTORE_OVERFLOW_MESSAGE,
 } from "../../responses/plaintext-v2-agent-messages";
@@ -1007,6 +1008,7 @@ export async function deliverPassthroughResponse(
         responseEffects.plaintextV2AgentMessageToolNames.size > 0
           ? payloadRewriteAsBlockRewrite(createPlaintextV2AgentMessageCallRestoreRewrite(
             responseEffects.plaintextV2AgentMessageToolNames, responseEffects.plaintextV2AgentMessageAliasedToolNames,
+            parsed._plaintextV2AgentMessages === true && isAzureOpenAiPlaintextV2Provider(route.provider),
           ))
           : undefined,
         createResponsesFieldBackfillBlockRewrite(),
@@ -1611,6 +1613,7 @@ export async function deliverPassthroughResponse(
         const normalizedJson = normalizeFunctionCompletionJson(restoredToolSearch);
         const plaintextRestore = restorePlaintextV2AgentMessageCallsInJsonResult(
           normalizedJson, responseEffects.plaintextV2AgentMessageToolNames, responseEffects.plaintextV2AgentMessageAliasedToolNames,
+          parsed._plaintextV2AgentMessages === true && isAzureOpenAiPlaintextV2Provider(route.provider),
         );
         plaintextV2RestoreFailed = plaintextRestore.overflowed;
         const repaired = plaintextRestore.value;

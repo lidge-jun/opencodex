@@ -25,12 +25,26 @@ export function shouldPreparePlaintextV2AgentMessages(args: {
   enabled: boolean;
   inboundWire: string;
   canonicalChatGpt: boolean;
+  azureOpenAi?: boolean;
   requestBody: unknown;
 }): boolean {
   return args.enabled
     && args.inboundWire === "responses"
-    && args.canonicalChatGpt
+    && (args.canonicalChatGpt || args.azureOpenAi === true)
     && hasPlaintextV2CollaborationCatalog(args.requestBody);
+}
+
+/** Azure compatibility does not grant native ChatGPT identity or credential forwarding. */
+export function isAzureOpenAiPlaintextV2Provider(provider: { adapter?: string; authMode?: string; baseUrl?: string }): boolean {
+  if (provider.adapter !== "openai-responses" || (provider.authMode !== undefined && provider.authMode !== "key")) return false;
+  if (typeof provider.baseUrl !== "string") return false;
+  try {
+    const url = new URL(provider.baseUrl);
+    return url.protocol === "https:" && !url.username && !url.password
+      && url.hostname.toLowerCase().endsWith(".openai.azure.com");
+  } catch {
+    return false;
+  }
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -570,8 +584,40 @@ type RestoreOutcome = {
 type RestoreContext = {
   toolNames: ReadonlySet<string>;
   aliasedAgentMessageToolNames: ReadonlySet<string>;
+  markAzurePlaintext: boolean;
   remainingIdentities: number;
 };
+
+function azureMessageText(value: Record<string, unknown>): string | undefined {
+  if (typeof value.arguments !== "string" || value.arguments.length > 1024 * 1024) return undefined;
+  try {
+    const args: unknown = JSON.parse(value.arguments);
+    return isPlainObject(args) && typeof args.message === "string" ? args.message : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function looksEncryptedAzureMessage(message: string): boolean {
+  return message.includes("gAAAA") || /(?:^|[^A-Za-z0-9_-])g[A-Za-z0-9_-]{96,}/.test(message);
+}
+
+function isAzureMessageAlias(value: Record<string, unknown>, childName: string, context: RestoreContext): boolean {
+  const alias = PLAINTEXT_V2_AGENT_MESSAGE_TOOL_ALIASES.get(childName);
+  return context.markAzurePlaintext && context.aliasedAgentMessageToolNames.has(childName)
+    && alias !== undefined && (value.name === alias
+      || value.name === PLAINTEXT_V2_COLLABORATION_NAME_PREFIX + alias
+      || value.name === PLAINTEXT_V2_COLLABORATION_DOTTED_NAME_PREFIX + alias);
+}
+
+function canMarkAzurePlaintext(value: Record<string, unknown>, childName: string, context: RestoreContext): boolean {
+  if (!isAzureMessageAlias(value, childName, context)
+    || (value.type !== "function_call" && value.type !== "response.function_call_arguments.done")
+    || Object.hasOwn(value, "encrypted_function_args")) return false;
+  const message = azureMessageText(value);
+  // A Fernet-looking assignment is never relabelled as plaintext.
+  return message !== undefined && message.trim().length > 0 && !looksEncryptedAzureMessage(message);
+}
 
 const unchanged = (value: unknown): RestoreOutcome => ({ value, changed: false, overflow: false });
 
@@ -682,6 +728,11 @@ function restoreToolIdentity(
   const privateIdentity = value.namespace === PLAINTEXT_V2_COLLABORATION_NAMESPACE
     || (typeof value.name === "string" && hasPrivateToolName(value.name));
   if (!privateIdentity) return unchanged(value);
+  if (isAzureMessageAlias(value, childName, context)
+    && Array.isArray(value.encrypted_function_args) && value.encrypted_function_args.length === 0) {
+    const message = azureMessageText(value);
+    if (message !== undefined && looksEncryptedAzureMessage(message)) return { ...unchanged(value), overflow: true };
+  }
   // Codex dispatches by the namespace/name pair; qualified names are literal
   // names there. Only namespace member declarations inherit their container.
   return {
@@ -689,6 +740,7 @@ function restoreToolIdentity(
       ...value,
       name: childName,
       ...(!namespaceMember || value.namespace !== undefined ? { namespace: COLLABORATION_NAMESPACE } : {}),
+      ...(canMarkAzurePlaintext(value, childName, context) ? { encrypted_function_args: [] } : {}),
     },
     changed: true,
     overflow: false,
@@ -764,6 +816,7 @@ export function restorePlaintextV2AgentMessageCalls(
   value: unknown,
   toolNames: ReadonlySet<string>,
   aliasedAgentMessageToolNames: ReadonlySet<string> = toolNames,
+  markAzurePlaintext = false,
 ): { value: unknown; changed: boolean; overflowed: boolean } {
   if (toolNames.size === 0 || !isPlainObject(value)) {
     return { value, changed: false, overflowed: false };
@@ -771,6 +824,7 @@ export function restorePlaintextV2AgentMessageCalls(
   const context: RestoreContext = {
     toolNames,
     aliasedAgentMessageToolNames,
+    markAzurePlaintext,
     remainingIdentities: MAX_RESTORED_TOOL_IDENTITIES,
   };
 
@@ -803,6 +857,7 @@ export function restorePlaintextV2AgentMessageCallsInJsonResult(
   payload: string,
   toolNames: ReadonlySet<string>,
   aliasedAgentMessageToolNames: ReadonlySet<string> = toolNames,
+  markAzurePlaintext = false,
 ): { value: string; changed: boolean; overflowed: boolean } {
   if (toolNames.size === 0 || payload === "[DONE]") {
     return { value: payload, changed: false, overflowed: false };
@@ -818,6 +873,7 @@ export function restorePlaintextV2AgentMessageCallsInJsonResult(
     value,
     toolNames,
     aliasedAgentMessageToolNames,
+    markAzurePlaintext,
   );
   if (restored.overflowed) return { value: payload, changed: false, overflowed: true };
   return restored.changed
@@ -829,11 +885,13 @@ export function restorePlaintextV2AgentMessageCallsInJson(
   payload: string,
   toolNames: ReadonlySet<string>,
   aliasedAgentMessageToolNames: ReadonlySet<string> = toolNames,
+  markAzurePlaintext = false,
 ): string {
   const restored = restorePlaintextV2AgentMessageCallsInJsonResult(
     payload,
     toolNames,
     aliasedAgentMessageToolNames,
+    markAzurePlaintext,
   );
   if (restored.overflowed) throw new PlaintextV2AgentMessageRestoreOverflowError();
   return restored.value;
@@ -842,6 +900,7 @@ export function restorePlaintextV2AgentMessageCallsInJson(
 export function createPlaintextV2AgentMessageCallRestoreRewrite(
   toolNames: ReadonlySet<string>,
   aliasedAgentMessageToolNames: ReadonlySet<string> = toolNames,
+  markAzurePlaintext = false,
 ): (payload: string) => string {
   type Binding = { namespace: string; name: string; keys: Set<string> };
   const bindings = new Map<string, Binding>();
@@ -849,7 +908,7 @@ export function createPlaintextV2AgentMessageCallRestoreRewrite(
   return payload => {
     if (refused) throw new PlaintextV2AgentMessageRestoreOverflowError();
     try {
-      const restored = restorePlaintextV2AgentMessageCallsInJson(payload, toolNames, aliasedAgentMessageToolNames);
+      const restored = restorePlaintextV2AgentMessageCallsInJson(payload, toolNames, aliasedAgentMessageToolNames, markAzurePlaintext);
       if (payload === "[DONE]" || toolNames.size === 0) return restored;
       const value = JSON.parse(restored) as Record<string, unknown>;
       const bind = (item: unknown, outputIndex?: unknown): void => {

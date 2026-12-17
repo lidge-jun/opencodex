@@ -90,7 +90,7 @@ opencodex 会跳过已禁用、不可路由、不健康、处于冷却中，或�
 调用方必须使用 Responses
 格式，最终目标必须采用规范的 ChatGPT Codex 转发配置，即 `adapter: "openai-responses"`、
 `authMode: "forward"` 和准确的基础地址 `https://chatgpt.com/backend-api/codex`。OpenAI API key
-provider、自定义 OpenAI 兼容网关、最终发往其他 provider 的请求，以及非 Responses 调用都不会被改写。
+provider、自定义 OpenAI 兼容网关、最终发往其他 provider 的请求，以及非 Responses 调用在未启用 Azure 附加选项时不会被改写。另行设置 `plaintextV2AzureResponses: true` 后，使用 API key 和 HTTPS `*.openai.azure.com` 的 Azure OpenAI Responses 路由也符合条件；限制详见英文版。
 
 对于符合条件的 v2 请求，opencodex 只识别工具目录顶层的 `collaboration` namespace，而且它必须直接包含
 `spawn_agent`。目录可以位于顶层 `tools`；如果该字段不存在，也可以位于首个输入项的 developer
