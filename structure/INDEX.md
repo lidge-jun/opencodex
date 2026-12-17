@@ -293,6 +293,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/cli/gateway-client-command.ts` | [`clients/antigravity-gateway.md`](clients/antigravity-gateway.md) |
 | `src/cli/link-apply-restart.ts` | [`remote-link.md`](remote-link.md) |
 | `src/cli/link-child-ops.ts` | [`remote-link.md`](remote-link.md) |
+| `src/cli/link-ephemeral.ts` | [`remote-link.md`](remote-link.md) |
 | `src/cli/link-local-control.ts` | [`remote-link.md`](remote-link.md) |
 | `src/cli/link-recover.ts` | [`remote-link.md`](remote-link.md) |
 | `src/cli/link-routes.ts` | [`remote-link.md`](remote-link.md) |
@@ -563,6 +564,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/management/gateway-client-routes.ts` | [`clients/antigravity-gateway.md`](clients/antigravity-gateway.md) |
 | `src/server/management/link-child-ops-routes.ts` | [`remote-link.md`](remote-link.md) |
 | `src/server/management/link-enrollment.ts` | [`remote-link.md`](remote-link.md) |
+| `src/server/management/link-ephemeral-routes.ts` | [`remote-link.md`](remote-link.md) |
 | `src/server/management/link-recover-route.ts` | [`remote-link.md`](remote-link.md) |
 | `src/server/management/link-route-edit.ts` | [`remote-link.md`](remote-link.md) |
 | `src/server/management/link-routes.ts` | [`remote-link.md`](remote-link.md) |

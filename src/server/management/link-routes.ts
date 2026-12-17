@@ -13,7 +13,7 @@ import { loadHostCandidates } from "../../link/ssh-config";
 import { effectiveLinkRoutes, newLinkId, type LinkStore } from "../../link/store";
 import { claimLinkRetirement, clearLinkRetirement, disownLinkRetirement, readLinkRetirement, reownLinkRetirement, type LinkRetirement, type LinkRetirementMode } from "../../link/retirement";
 import { sshFailureHint, sshRunnerErrorHint } from "../../link/ssh-runner";
-import { attachLinkPeers, attachLinkRelayHealth, attachLinkRoutes, attachLinkTransport, attachLinkTunnelDiagnostics, projectLinkStatus, type LinkStatusDto } from "../../link/status-projection";
+import { attachLinkLeases, attachLinkPeers, attachLinkRelayHealth, attachLinkRoutes, attachLinkTransport, attachLinkTunnelDiagnostics, projectLinkStatus, type LinkStatusDto } from "../../link/status-projection";
 import { homeLinkChildParity } from "../../link/child-parity";
 import { codexSettingsDigest, projectHomeCodexSettings } from "../../link/codex-settings";
 import { localLinkPeer } from "../../link/compatibility";
@@ -782,6 +782,8 @@ export async function handleLinkRoutes(ctx: ManagementContext, suppliedState?: L
     }
     // The same opt-in for the route each multi-route link uses and why the others rest.
     if (url.searchParams.get("routes") === "1") attachLinkRoutes(dto, supervisorStates);
+    // The same opt-in for each ephemeral row's lease (link.ephemeral/1).
+    if (url.searchParams.get("lease") === "1") attachLinkLeases(dto, store);
     // The same opt-in for each row's live link WebSocket counters and hold count (design 9.3).
     if (url.searchParams.get("transport") === "1") {
       attachLinkTransport(dto, linkId => state.listener.linkTransport?.(linkId) ?? null, linkId => {
@@ -825,6 +827,13 @@ export async function handleLinkRoutes(ctx: ManagementContext, suppliedState?: L
     const denied = auth(ctx, "admin");
     if (denied) return denied;
     return issue(ctx);
+  }
+  // link.ephemeral/1: SSH-free leased links for instances that come and go (link-ephemeral-routes.ts).
+  if ((url.pathname === "/api/link/ephemeral" || url.pathname === "/api/link/ephemeral/renew") && req.method === "POST") {
+    const denied = auth(ctx, "admin");
+    if (denied) return denied;
+    const { issueEphemeralLink, renewEphemeralLease } = await import("./link-ephemeral-routes");
+    return url.pathname === "/api/link/ephemeral" ? issueEphemeralLink(ctx, state) : renewEphemeralLease(ctx, state);
   }
   // Before the DELETE matcher, which would read "operations" as a link id.
   if (path === "/api/link/operations" || path.startsWith("/api/link/operations/")) {

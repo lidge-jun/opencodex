@@ -18,6 +18,7 @@ import { LINK_ROUTES_USAGE, runLinkRoutes } from "./link-routes";
 import { LINK_OPERATIONS_USAGE, runLinkOperations } from "./link-operations";
 import { LINK_DIAGNOSTICS_USAGE, runLinkDiagnostics } from "./link-diagnostics";
 import { LINK_RECOVER_USAGE, runLinkRecover } from "./link-recover";
+import { LINK_EPHEMERAL_USAGE, runEphemeralIssue, runLinkRenew, validateLinkLease } from "./link-ephemeral";
 import { validateChildOps, validateLinkWs, type LinkChildOpsView, type LinkWsView } from "./link-status-child";
 import { assertSshAlias } from "../link/ssh-argv";
 import { boundHint } from "../link/ssh-runner";
@@ -50,6 +51,7 @@ export const LINK_USAGE = `Usage:
   ocx link add <alias> [--plant] [--expect-fingerprint SHA256:…] [--proxy-command <cmd> --ssh-user <user> --ssh-port <port> [--ssh-identity-file <path>]] [--exclusive] [--operation-id <id>] [--require-ephemeral] [--json]
   ocx link port [--json]
   ocx link issue --alias <alias> --tunnel-port <port> [--clients <id,...>] [--json]
+${LINK_EPHEMERAL_USAGE.join("\n")}
   ocx link status [--json]
   ${LINK_DIAGNOSTICS_USAGE}
   ocx link revoke --link-id <id> [--purge] [--force --yes] [--operation-id <id>] [--json]
@@ -65,6 +67,7 @@ ${LINK_CAPTURE_USAGE.join("\n")}
 Forced revoke skips remote cleanup. On a full install run ocx disconnect --expect-link <id> there, which acts only while the machine is connected to this link; for a lightweight Child run ocx link recover --link-id <id> on this Home.
 An explicit route (--proxy-command, --ssh-user and --ssh-port, with --exclusive) reaches ssh on the command line for every command and tunnel of the link, so ssh_config cannot change it; an exclusive link refuses route edits. --ssh-identity-file <path> makes ssh offer that private key alone (no agent, no default key) for every command and tunnel of the link.
 Recover cleans an ephemeral Child a forced revoke or an interrupted enrollment left behind, over the link's pinned SSH trust.
+Issue --ephemeral links one generation of an instance that may be recreated at any time, with no SSH: a newer generation replaces the instance's link and shuts the previous key out at once, and the lease (renew extends it) removes the link when it runs out.
 Cleanup reports each Child's platform with disconnect guidance; it changes nothing.
 Diagnostics reads this computer's bounded link diagnostics file directly; it contacts no proxy and writes nothing.
 Check reads each Home-initiated Child's installed version and update route; it changes no install.
@@ -189,7 +192,7 @@ export function validateStatus(value: unknown): LinkStatusPayload {
     if (!isRecord(candidate)) throw new Error(`invalid link API response: link ${index}`);
     // The OCX-6 parity fields are optional on the wire (an older runtime omits them) and always
     // present in this output, null when absent.
-    assertKeys(candidate, ["id", "alias", "direction", "state", "since", "reason", "tunnelPort"], [...PARITY_KEYS, "peer", "tunnel", "relayHealth", "childKind", "exclusive", "explicitRoute", "child", "ws", "traffic", "routes", "route", "routeBlocked"], `link ${index}`);
+    assertKeys(candidate, ["id", "alias", "direction", "state", "since", "reason", "tunnelPort"], [...PARITY_KEYS, "peer", "tunnel", "relayHealth", "childKind", "exclusive", "explicitRoute", "child", "ws", "traffic", "routes", "route", "routeBlocked", "lease"], `link ${index}`);
     const parity = validateParity(candidate, index);
     if (typeof candidate.id !== "string" || !LINK_ID.test(candidate.id)
       || !validString(candidate.alias) || (candidate.direction !== "hub-initiated" && candidate.direction !== "client-initiated")
@@ -218,6 +221,7 @@ export function validateStatus(value: unknown): LinkStatusPayload {
       ...(candidate.child !== undefined ? { child: validateChildOps(candidate.child, index) } : {}),
       ...(candidate.ws !== undefined ? { ws: validateLinkWs(candidate.ws, index) } : {}),
       ...(candidate.traffic !== undefined ? { traffic: validateLinkTraffic(candidate.traffic, index) } : {}),
+      ...(candidate.lease !== undefined ? { lease: validateLinkLease(candidate.lease, index) } : {}),
       ...validateRoutes(candidate, index),
     };
   });
@@ -339,6 +343,7 @@ async function runPort(args: string[], deps: LinkCliDeps): Promise<void> {
 }
 
 async function runIssue(args: string[], deps: LinkCliDeps): Promise<void> {
+  if (takeFlag(args, "--ephemeral")) return runEphemeralIssue(args, deps, linkRequest, LINK_USAGE);
   takeJsonFlag(args);
   const alias = takeOption(args, "--alias");
   const rawClients = takeOption(args, "--clients");
@@ -375,7 +380,7 @@ async function runStatus(args: string[], deps: LinkCliDeps): Promise<void> {
   }
   // Older runtimes ignore unsupported query parameters and omit those fields.
   const result = validateStatus(await viaLocalControlSocket(baseUrl, deps,
-    statusDeps => linkRequest<unknown>("/api/link/status?compatibility=1&diagnostics=1&children=1&transport=1&traffic=1&routes=1&relayHealth=1", {}, statusDeps)));
+    statusDeps => linkRequest<unknown>("/api/link/status?compatibility=1&diagnostics=1&children=1&transport=1&traffic=1&routes=1&relayHealth=1&lease=1", {}, statusDeps)));
   console.log(JSON.stringify(result));
 }
 
@@ -502,6 +507,7 @@ export async function runLinkCommand(rawArgs: string[], deps: LinkCliDeps = {}):
     if (command === "probe" || command === "add") await runLinkEnrollment(command, args, deps, linkRequest, LINK_USAGE);
     else if (command === "port") await runPort(args, deps);
     else if (command === "issue") await runIssue(args, deps);
+    else if (command === "renew") await runLinkRenew(args, deps, linkRequest, LINK_USAGE);
     else if (command === "status") await runStatus(args, deps);
     else if (command === "diagnostics") await runLinkDiagnostics(args, deps, LINK_USAGE);
     else if (command === "revoke") await runRevoke(args, deps);
@@ -515,7 +521,7 @@ export async function runLinkCommand(rawArgs: string[], deps: LinkCliDeps = {}):
     else if (command === "routes") await runLinkRoutes(args, deps, linkRequest, LINK_USAGE);
     else if (command === "operations") await runLinkOperations(args, deps, linkRequest, LINK_USAGE);
     else if (command === "activity") await runLinkActivity(args, deps, linkRequest, LINK_USAGE);
-    else throw new CliUsageError("link requires one of: probe, add, port, issue, status, diagnostics, revoke, recover, reconnect, routes, operations, cleanup, check, update, sync, restart-codex, capture, policy, activity", LINK_USAGE);
+    else throw new CliUsageError("link requires one of: probe, add, port, issue, renew, status, diagnostics, revoke, recover, reconnect, routes, operations, cleanup, check, update, sync, restart-codex, capture, policy, activity", LINK_USAGE);
   });
   return code === 0 ? verdictExit : code;
 }

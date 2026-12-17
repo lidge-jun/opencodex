@@ -158,11 +158,13 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "link",
-    usage: "ocx link <port|issue|status|diagnostics|revoke|reconnect|cleanup|check|update|sync|restart-codex|capture|policy>",
+    usage: "ocx link <port|issue|renew|status|diagnostics|revoke|reconnect|cleanup|check|update|sync|restart-codex|capture|policy>",
     summary: "Allocate and manage a loopback remote home link.",
     details: [
       "Port: ocx link port [--json]",
       "Issue: ocx link issue --alias <alias> --tunnel-port <port> [--json]",
+      "Ephemeral: ocx link issue --ephemeral --instance-id <id> --generation <n> --lease-ttl <seconds> --tunnel-port <port> [--json]",
+      "Renew: ocx link renew --instance-id <id> --generation <n> --lease-ttl <seconds> [--json]",
       "Status: ocx link status [--json]",
       "Diagnostics: ocx link diagnostics [--limit <n>] [--since <iso-time|epoch-ms>] [--json]",
       "Revoke: ocx link revoke --link-id <id> [--force --yes] [--json]",

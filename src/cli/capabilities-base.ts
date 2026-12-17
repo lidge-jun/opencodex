@@ -50,11 +50,20 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     command: ["link","issue"],
     summary: "Issue one link credential and record its tunnel metadata.",
-    routes: [{"method":"POST","path":"/api/link/issue"}],
-    flags: [{"name":"--clients","value":"string","summary":"Initial device selection: listed clients start on for this device, and Codex and Claude Code start off unless listed; other clients inherit Home defaults. Omitted, the device inherits every Home default, including an off Codex or Claude Code."},{"name":"--alias","value":"string","required":true,"summary":"SSH host alias for the linked machine."},{"name":"--tunnel-port","value":"number","required":true,"summary":"Remote loopback port for the reverse tunnel."},{"name":"--json","value":"boolean","summary":"Emit the issue result as JSON."}],
+    routes: [{"method":"POST","path":"/api/link/issue"},{"method":"POST","path":"/api/link/ephemeral"}],
+    flags: [{"name":"--clients","value":"string","summary":"Initial device selection: listed clients start on for this device, and Codex and Claude Code start off unless listed; other clients inherit Home defaults. Omitted, the device inherits every Home default, including an off Codex or Claude Code. Not with --ephemeral."},{"name":"--alias","value":"string","summary":"SSH host alias for the linked machine; required without --ephemeral, refused with it."},{"name":"--tunnel-port","value":"number","required":true,"summary":"Remote loopback port for the reverse tunnel, or the port the instance reaches this Home's link listener on with --ephemeral."},{"name":"--ephemeral","value":"boolean","summary":"Issue an SSH-free leased link for one generation of an instance (contract link.ephemeral/1)."},{"name":"--instance-id","value":"string","summary":"With --ephemeral: the instance the link belongs to; also its alias."},{"name":"--generation","value":"number","summary":"With --ephemeral: the instance's generation; a newer one replaces the previous link and shuts its key out at once."},{"name":"--lease-ttl","value":"number","summary":"With --ephemeral: lease length in seconds (30-2592000); the link is refused and removed when it ends."},{"name":"--json","value":"boolean","summary":"Emit the issue result as JSON."}],
     mutates: true,
     json: "payload",
-    details: ["Human-only handoff: issues a credential and prints its plaintext once. Never capture it in an agent transcript. Requires loopback admin authority; tunnel port must be 1024-65535."],
+    details: ["Human-only handoff: issues a credential and prints its plaintext once. Never capture it in an agent transcript. Requires loopback admin authority; tunnel port must be 1024-65535.","With --ephemeral no SSH runs: the Home stores only the key's fingerprint, admits the key on its link listener alone, refuses an older or repeated generation of the instance, and removes the link when its lease ends. The instance must reach the Home's loopback link listener through its own bridge."],
+  },
+  {
+    command: ["link","renew"],
+    summary: "Extend the lease of an ephemeral link's current generation.",
+    routes: [{"method":"POST","path":"/api/link/ephemeral/renew"}],
+    flags: [{"name":"--instance-id","value":"string","required":true,"summary":"The instance whose lease to extend."},{"name":"--generation","value":"number","required":true,"summary":"The instance's current generation; another generation is refused."},{"name":"--lease-ttl","value":"number","required":true,"summary":"New lease length in seconds from now (30-2592000)."},{"name":"--json","value":"boolean","summary":"Emit the renewal as JSON."}],
+    mutates: true,
+    json: "payload",
+    details: ["Requires loopback admin authority. An expired lease cannot be renewed: issue a newer generation. Prints {linkId, lease}; no key."],
   },
   {
     command: ["link","status"],
