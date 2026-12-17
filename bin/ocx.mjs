@@ -90,6 +90,10 @@ const PKG = "@bitkyc08/opencodex";
 const dashboardStopToken = takeDashboardStopToken(process.argv, process.platform);
 const UPDATE_RECOVERY_READY_MS = 30_000;
 const UPDATE_RECOVERY_POLL_MS = 100;
+// The updated launcher's `ocx status --json` is the full diagnostic (service, Codex, logins). A slow
+// Windows host measured it at 19.6 s idle, and longer while a just-repaired proxy starts, so a 20 s
+// cap called a serving service unverified (#9270). Still bounded: a read that hangs ends here.
+const UPDATED_STATUS_PROBE_MS = 60_000;
 const UPDATE_RECOVERY_SLEEP = new Int32Array(new SharedArrayBuffer(4));
 try {
   process.cwd();
@@ -472,7 +476,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     try {
       const st = probeSpawnSync(process.execPath, [launcherPath, "status", "--json"], {
         encoding: "utf8",
-        timeout: 20_000,
+        timeout: UPDATED_STATUS_PROBE_MS,
         windowsHide: true,
       });
       if (st.status !== 0 || typeof st.stdout !== "string" || !st.stdout.trim()) return null;
@@ -731,7 +735,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         try {
           const st = probeSpawnSync(process.execPath, [postUpdateLauncher, "status", "--json"], {
             encoding: "utf8",
-            timeout: 20_000,
+            timeout: UPDATED_STATUS_PROBE_MS,
             windowsHide: true,
           });
           if (st.status === 0 && typeof st.stdout === "string" && st.stdout.trim()) {
