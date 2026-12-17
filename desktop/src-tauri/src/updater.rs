@@ -332,12 +332,16 @@ impl InstallFailure {
         }
     }
 
-    fn restart(readiness: RestartReadiness) -> Self {
+    fn restart(readiness: RestartReadiness, tray_available: bool) -> Self {
         let reason = readiness.describe();
+        let message = format!(
+            "The update was downloaded and verified, but {reason}. Installation has not started."
+        );
         Self {
-            message: format!(
-                "The update was downloaded and verified, but {reason}. Installation has not started."
-            ),
+            message: match readiness.recovery(tray_available) {
+                Some(step) => format!("{message} {step}"),
+                None => message,
+            },
             ..Self::new(reason)
         }
     }
@@ -507,7 +511,10 @@ pub async fn install(app: &AppHandle, update: Update) -> Result<(), InstallFailu
         // Not an ending after all: the app goes back to running, so a close hides again, Quit
         // works and Install can be retried. A drain somebody else owns is left alone.
         recover_after_failed_install(app);
-        return Err(InstallFailure::restart(readiness));
+        let tray_available = app
+            .try_state::<ExitCoordinator>()
+            .is_some_and(|coordinator| coordinator.hides_to_tray());
+        return Err(InstallFailure::restart(readiness, tray_available));
     }
 
     if let Err(error) = crate::process_spawn::with_spawn(|| update.install(package)) {
@@ -1042,7 +1049,7 @@ mod tests {
     #[test]
     fn service_preparation_failure_keeps_the_installer_blocked_without_claiming_a_live_runtime() {
         let failure =
-            super::InstallFailure::restart(super::RestartReadiness::ServicePreparationFailed);
+            super::InstallFailure::restart(super::RestartReadiness::ServicePreparationFailed, true);
         assert_eq!(
             failure.retry_reason,
             "background service preparation failed"
@@ -1054,10 +1061,30 @@ mod tests {
     }
 
     #[test]
+    fn a_drain_that_did_not_stop_the_runtime_names_the_tray_stop_recovery() {
+        // #9674: the page used to stop at "the runtime did not stop", and a retry met the runtime
+        // the supervisor had brought back. The tray retry keeps its short reason; the page adds the
+        // one step the app offers, and no manual installer (the runtime may still be serving).
+        let failure = super::InstallFailure::restart(super::RestartReadiness::DrainFailed, true);
+        assert_eq!(failure.retry_reason, "the runtime did not stop");
+        assert!(!failure.manual_download);
+        let page = serde_json::to_value(failure).unwrap();
+        assert_eq!(page["message"], "The update was downloaded and verified, but the runtime did not stop. Installation has not started. Choose Stop proxy in the tray menu, then select Install update again.");
+        assert_eq!(page["manualDownload"], false);
+        assert_eq!(page.as_object().unwrap().len(), 2);
+        // A session without a tray keeps the plain refusal: there is no Stop item to name.
+        let trayless = super::InstallFailure::restart(super::RestartReadiness::DrainFailed, false);
+        assert_eq!(serde_json::to_value(trayless).unwrap()["message"], "The update was downloaded and verified, but the runtime did not stop. Installation has not started.");
+        // The step names controls that exist: the tray's Stop item and the page's install button.
+        assert!(include_str!("tray.rs").contains(r#""stop-proxy", "Stop proxy""#));
+        assert!(include_str!("../../ui/update.html").contains(">Install update</button>"));
+    }
+
+    #[test]
     fn rediscovering_the_failed_version_keeps_its_reason_until_retry() {
         let gate = CheckGeneration::default();
         let installing = AtomicBool::new(false);
-        let failure = super::InstallFailure::restart(super::RestartReadiness::DrainFailed);
+        let failure = super::InstallFailure::restart(super::RestartReadiness::DrainFailed, true);
         assert_eq!(failure.retry_reason, "the runtime did not stop");
         assert!(!failure.manual_download);
         gate.inspect(|| gate.queue_ui(UiProjection::Retry("2.66.0".into(), failure.retry_reason)));

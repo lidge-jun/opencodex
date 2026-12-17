@@ -214,6 +214,7 @@ captured stopped intent. A quit's drain is never aborted.
 
 The tray keeps a retry reason while the same version is pending. Both the tray and update page
 distinguish runtime and service preparation failures without exposing raw diagnostics.
+After an unfinished drain the page adds `RestartReadiness::recovery`: tray Stop, then install (#9674).
 
 Without the window, `ocx update --desktop` installs the same signed Windows MSI from the bundled
 `ocx.exe` and restarts the runtime still serving the old version; the app's own updater path is
