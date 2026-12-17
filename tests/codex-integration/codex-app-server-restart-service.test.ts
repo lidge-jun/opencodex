@@ -18,7 +18,7 @@ import { resetCodexAppServerCatalogStateCache } from "../../src/codex/app-server
 import type { CodexAppServerProcess } from "../../src/codex/app-server-processes";
 import type { SshAppServerIo, SshAppServerOwner } from "../../src/codex/app-server-macos-ssh";
 import { areLoadedSshThreadsIdle } from "../../src/codex/app-server-macos-ssh";
-import { handleRestartScopeAfterWrite } from "../../src/cli/restart-scope";
+import { connectedSyncRestartReport, handleRestartScopeAfterWrite } from "../../src/cli/restart-scope";
 import { isCodexRestartResponse } from "../../src/lib/codex-restart-contract";
 import { MAX_LOCAL_RPC_PENDING } from "../../src/messaging/rpc";
 
@@ -877,6 +877,29 @@ describe("macOS dashboard restart of the SSH control socket", () => {
     }, ssh, noLocalServers);
     expect(events).toEqual([]);
     expect(result.restartIncomplete).toBe(true);
+    expect(result.restartWithheld).toBe(true);
+    // A pinned sync reports that refusal to its Home; the interactive CLI still fails.
+    expect(connectedSyncRestartReport(result, true)).toBe("withheld");
+    expect(connectedSyncRestartReport(result, false)).toBe("incomplete");
+  });
+
+  test("an owner change or an unverified outcome is never reported as an idle refusal", async () => {
+    const changed = fixture();
+    const other: SshAppServerOwner = { pid: 77, startedAtMs: 300, socket: "/tmp/control.sock" };
+    let reads = 0;
+    const original = changed.ssh.owner;
+    // The first read selects the owner; the rotation's own read then sees another server on the socket.
+    changed.ssh.owner = async () => reads++ === 0 ? original() : { kind: "owned", owner: other };
+    const busy = await handleRestartScopeAfterWrite({ appServers: true, desktopApp: false, allowForce: false }, { log() {}, error() {} }, changed.ssh, noLocalServers);
+    expect(changed.events).toEqual([]);
+    expect([busy.restartIncomplete, busy.restartWithheld]).toEqual([true, undefined]);
+    expect(connectedSyncRestartReport(busy, true)).toBe("incomplete");
+
+    const timedOut = fixture();
+    timedOut.ssh.stop = ({ pid }, signal) => { timedOut.events.push(`stop:${pid}:${signal}`); };
+    const pending = await handleRestartScopeAfterWrite({ appServers: true, desktopApp: false, allowForce: false }, { log() {}, error() {} }, timedOut.ssh, noLocalServers);
+    expect(connectedSyncRestartReport(pending, true)).toBe("incomplete");
+    expect(connectedSyncRestartReport({}, true)).toBe("complete");
   });
 
   test("a scheduled link restart never escalates after an idle server times out", async () => {

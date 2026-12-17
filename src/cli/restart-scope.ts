@@ -65,7 +65,22 @@ export interface RestartScopeOutcome {
   appServers?: AfterCatalogWriteAppServerResult;
   desktopApp?: DesktopAppRestartResult;
   restartIncomplete?: boolean;
+  /** The incomplete SSH restart was an unattended idle refusal that sent no signal. */
+  restartWithheld?: boolean;
   sshAppServerRestarted?: boolean;
+}
+
+/**
+ * How a connected sync reports its post-write restart. A pinned Link sync (the Home's scheduler and Child operations)
+ * reports an idle refusal, which sent no signal, to the Home instead of failing the sync. Every other incomplete
+ * restart, and any restart outside a pinned sync, fails the command.
+ */
+export function connectedSyncRestartReport(
+  restart: RestartScopeOutcome | undefined,
+  pinned: boolean,
+): "complete" | "withheld" | "incomplete" {
+  if (!restart?.restartIncomplete) return "complete";
+  return pinned && restart.restartWithheld ? "withheld" : "incomplete";
 }
 
 /**
@@ -89,11 +104,13 @@ export async function handleRestartScopeAfterWrite(
   let filter: Parameters<typeof afterCatalogWriteHandleAppServers>[0]["includeProcess"];
   let restartedSsh = false;
   let restartIncomplete = false;
+  let restartWithheld = false;
   if (useMacLifecycle) {
     const ssh = await import("../codex/app-server-macos-ssh");
     const view = await ssh.inspectMacSshAppServer(macSsh);
     const outcome = view.kind === "owned" ? await ssh.restartMacSshAppServer(view.owner, macSsh, scope.allowForce) : view;
     restartIncomplete = outcome.kind !== "absent" && outcome.kind !== "restarted";
+    restartWithheld = outcome.kind === "withheld";
     const excludedSshPids = new Set<number>();
     if (view.kind === "owned") excludedSshPids.add(view.owner.pid);
     if ("pid" in outcome) excludedSshPids.add(outcome.pid);
@@ -106,10 +123,10 @@ export async function handleRestartScopeAfterWrite(
         ? "The previous SSH Codex app-server was forced to exit. Its replacement accepted a connection."
         : "The previous SSH Codex app-server exited and its replacement accepted a connection.");
     } else if (outcome.kind !== "absent") {
-      log.error(outcome.kind === "busy"
-        ? scope.allowForce === false
-          ? "The SSH Codex app-server could not be confirmed idle. No stop was requested for it."
-          : "The SSH Codex app-server changed or another restart is in progress. Check its status before retrying."
+      log.error(outcome.kind === "withheld"
+        ? "The SSH Codex app-server could not be confirmed idle. No stop was requested for it."
+        : outcome.kind === "busy"
+          ? "The SSH Codex app-server changed or another restart is in progress. Check its status before retrying."
         : "The SSH Codex app-server restart could not be verified. Check the SSH connection before retrying.");
     }
   }
@@ -133,6 +150,7 @@ export async function handleRestartScopeAfterWrite(
   return {
     appServers, desktopApp,
     ...(restartIncomplete ? { restartIncomplete: true } : {}),
+    ...(restartWithheld ? { restartWithheld: true } : {}),
     ...(restartedSsh ? { sshAppServerRestarted: true } : {}),
   };
 }

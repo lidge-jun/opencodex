@@ -35,6 +35,8 @@ export type SshAppServerResult =
   | { kind: "absent" }
   | { kind: "unknown" }
   | { kind: "busy" | "pending" | "unreachable"; pid: number }
+  /** An unattended restart found loaded threads that were not idle and sent no signal. */
+  | { kind: "withheld"; pid: number }
   | { kind: "restarted"; pid: number; replacementPid: number; forced: boolean };
 
 export interface SshAppServerIo {
@@ -86,8 +88,9 @@ async function readOwner(): Promise<OwnerState> {
       encoding: "utf8", timeout: 1_500,
     });
     const pids = new Set(stdout.trim().split(/\s+/).map(Number));
+    // Only the default listener is the SSH server this lifecycle owns; another unix listener is never rotated.
     const candidate = listCodexAppServerProcesses().filter(process =>
-      pids.has(process.pid) && usesMacUnixListener(process),
+      pids.has(process.pid) && usesDefaultMacSshListener(process),
     );
     if (pids.size !== 1 || candidate.length !== 1) return { kind: "unknown" };
     const pid = candidate[0]!.pid;
@@ -218,7 +221,7 @@ async function rotate(owner: SshAppServerOwner, io: SshAppServerIo, allowForce: 
   const current = await io.owner();
   if (current.kind !== "owned") return current;
   if (!sameOwner(owner, current.owner)) return { kind: "busy", pid: current.owner.pid };
-  if (!allowForce && !await io.idle(owner.socket)) return { kind: "busy", pid };
+  if (!allowForce && !await io.idle(owner.socket)) return { kind: "withheld", pid };
   if (!await signalOriginal(owner, io, "SIGTERM")) return { kind: "unknown" };
 
   let forced = false;

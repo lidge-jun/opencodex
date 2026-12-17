@@ -188,12 +188,12 @@ function combineMacRestart(local: CodexRestartResponse, ssh: SshAppServerResult)
   const stopped = ssh.kind === "unreachable";
   return {
     ...local, success: false,
-    requested: ssh.kind === "busy" ? local.requested : [pid, ...local.requested],
+    requested: ssh.kind === "busy" || ssh.kind === "withheld" ? local.requested : [pid, ...local.requested],
     stopped: stopped ? [pid, ...local.stopped] : local.stopped,
     surviving: stopped ? local.surviving : [pid, ...local.surviving],
     failed: stopped ? [pid, ...local.failed] : local.failed,
     code: "partially_stopped",
-    sshAppServer: stopped ? "replacement_unverified" : ssh.kind === "busy" ? "busy" : "unverified",
+    sshAppServer: stopped ? "replacement_unverified" : ssh.kind === "busy" || ssh.kind === "withheld" ? "busy" : "unverified",
     sshAppServerPid: pid,
   };
 }

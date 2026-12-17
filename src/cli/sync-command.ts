@@ -2,7 +2,7 @@ import type { CliDispatchDeps } from "./dispatch";
 import type { OwnedIntegrationRefreshOutcome } from "../integrations/owned-refresh";
 import { syncModelsToCodex } from "../codex/sync";
 import { HUB_GATED_SKIP_MESSAGE } from "../codex/desired-state";
-import { handleRestartScopeAfterWrite, readRestartScope, type RestartScope } from "./restart-scope";
+import { connectedSyncRestartReport, handleRestartScopeAfterWrite, readRestartScope, type RestartScope } from "./restart-scope";
 import { terminalSafeError, terminalSafeText } from "./runtime-api";
 import { parseSyncFanoutFlags } from "./sync-flags";
 import { projectLocalSyncResult } from "./local-sync-result";
@@ -107,7 +107,12 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
         // The same pinned Link Child command is used by the unattended scheduler.
         const scope = expectation ? { ...restartScope, allowForce: false } : restartScope;
         const restart = await handleConnectedSyncCatalogWrite(result, scope);
-        if (restart?.restartIncomplete) process.exitCode = 1;
+        const restartReport = connectedSyncRestartReport(restart, Boolean(expectation));
+        if (restartReport === "withheld") {
+          // The Home reads this exact line from a restarting pinned sync (src/link/sync-fanout-classify.ts).
+          const { RESTART_WITHHELD_MARKER } = await import("../link/sync-fanout-classify");
+          console.error(RESTART_WITHHELD_MARKER);
+        } else if (restartReport === "incomplete") process.exitCode = 1;
         if (result.applyRecordFailed) {
           console.error("The Home's Codex settings were applied, but the apply record could not be written; the client runtime was not restarted. Run 'ocx sync' again.");
           process.exitCode = 1;
