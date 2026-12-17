@@ -1,12 +1,36 @@
 import { describe, expect, test } from "bun:test";
-import { EXPORT_CLIENT_IDS } from "../../src/clients/client-ids";
-import { parseHomeRouteIntentDocument, projectHomeRouteIntent, ROUTE_CLIENT_IDS, routeIntentDigest } from "../../src/link/route-intent";
+import { parseHomeRouteIntentDocument, projectHomeRouteIntent, routeIntentDigest } from "../../src/link/route-intent";
 
 const config = {} as never;
 describe("Home route intent contract", () => {
+  test("interoperates with an existing v1 peer without publishing the local Copilot Desktop integration", () => {
+    // Roster from the pre-Copilot Desktop v1 wire contract, not the current export registry.
+    const v1Clients = [
+      "codex", "claude", "claude-desktop", "grok", "qoder", "qoder-cn", "workbuddy",
+      "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae",
+      "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo",
+      "cline", "kilo", "droid", "gentle-shell", "t3code",
+    ];
+    const peerDocument = {
+      version: 1,
+      home: { name: "v1-peer", version: "test" },
+      clients: Object.fromEntries(v1Clients.map(id => [id, { enabled: id === "codex" || id === "claude" }])),
+      sources: Object.fromEntries(v1Clients.map(id => [id, "builtin"])),
+    };
+    expect(parseHomeRouteIntentDocument(peerDocument)).toEqual(peerDocument);
+
+    const published = projectHomeRouteIntent(config, "test", "child");
+    expect(published.clients).toEqual(peerDocument.clients);
+    expect(published.sources).toEqual(peerDocument.sources);
+    expect(parseHomeRouteIntentDocument({
+      ...peerDocument,
+      clients: { ...peerDocument.clients, "github-copilot-app": { enabled: false } },
+      sources: { ...peerDocument.sources, "github-copilot-app": "builtin" },
+    })).toBeNull();
+  });
+
   test("all routable clients with builtin defaults; policy precedence is device > default > builtin", () => {
     const base = projectHomeRouteIntent(config, "test");
-    expect(ROUTE_CLIENT_IDS).toEqual(["codex", "claude", "claude-desktop", "grok", ...EXPORT_CLIENT_IDS]);
     expect(base.clients.codex).toEqual({ enabled: true });
     expect(base.clients.claude).toEqual({ enabled: true });
     expect(base.clients.aside).toEqual({ enabled: false });
