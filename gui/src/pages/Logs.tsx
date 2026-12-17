@@ -22,6 +22,8 @@ import { LogsFilterBar } from "./logs-filter-bar";
 import { LogsClientChip } from "./logs-client-chip";
 import { ProtocolBadge } from "../components/protocols/ProtocolBadge";
 import { ProtocolTracePanel } from "../components/protocols/ProtocolTracePanel";
+import { ClientDeliveryPanel } from "../components/protocols/ClientDeliveryPanel";
+import { parseProtocolTraceV1 } from "../../../src/protocols/dto";
 import { logsClockAnchor, logsClockNow, type LogsClockAnchor } from "./logs-clock";
 import { DEFAULT_LOG_FILTER_STATE, extractLogFilterOptions, filterLogs, hasActiveLogFilters, type LogFilterState } from "./logs-filter";
 
@@ -243,6 +245,8 @@ export interface LogEntry extends LogFailureAttribution {
   };
   /** Observed protocol path (PF-02). Untrusted JSON; rendered only after `parseProtocolTraceV1`. */
   protocolTrace?: unknown;
+  /** How a Claude Messages response reached the client (#9692). Untrusted JSON; validated before rendering. */
+  clientDelivery?: unknown;
 }
 
 function validCachedLogs(cached: LogEntry[] | null): LogEntry[] | null {
@@ -1292,6 +1296,11 @@ function LogDetailDialog({
         </section>
 
         <ProtocolTracePanel trace={detail.protocolTrace} t={t} />
+        <ClientDeliveryPanel
+          delivery={detail.clientDelivery}
+          messages={parseProtocolTraceV1(detail.protocolTrace)?.inbound === "messages"}
+          t={t}
+        />
 
         <section className="log-detail-section" aria-labelledby="log-detail-performance">
           <h4 id="log-detail-performance" className="log-detail-section-title">{t("logs.detail.section.performance")}</h4>
