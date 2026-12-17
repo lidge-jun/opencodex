@@ -9,6 +9,7 @@
  * Design of record: devlog/_fin/260802_client_toggle_api/021 §1.
  */
 import { agentConfigPath, agentHomeDir } from "../clients/config-export/agent-clients";
+import { githubCopilotAppConfigPath } from "../clients/config-export/github-copilot-app";
 import { homedir } from "node:os";
 import { gentleShellPaths } from "../clients/gentle-shell-path";
 import { assertDroidSettingsUnambiguous } from "./droid-settings";
@@ -529,6 +530,11 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     // The state directory, not `~/.t3`: the server creates `userdata` on its first start,
     // while `~/.t3` alone can be left behind by the installer's `bin`.
     detectDir: (env = process.env, home = homedir()) => join(t3codeHomeDir(env, home), "userdata"),
+  },
+  "github-copilot-app": {
+    id: "github-copilot-app",
+    configPath: (_env, home) => githubCopilotAppConfigPath(home),
+    detectDir: (_env, home) => dirname(githubCopilotAppConfigPath(home)),
   },
 };
 

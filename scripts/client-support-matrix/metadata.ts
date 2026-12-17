@@ -26,6 +26,8 @@ export interface ProtocolField {
   match?: "exact" | "suffix";
   /** Model-level override: entries may omit the field, but at least one must carry it. */
   perModel?: true;
+  /** Field inside a JSON-encoded config value, such as a SQLite JSON column. */
+  jsonKey?: string;
 }
 
 export interface TestReference {
@@ -215,6 +217,12 @@ export const EXPORT_CLIENT_METADATA: Readonly<Record<string, ExportClientMetadat
     label: "T3 Code",
     protocolFields: [{ path: "providerInstances.opencodex.driver", values: { claudeAgent: "anthropic-messages" } }],
     test: { file: "tests/clients/t3code-client.test.ts", title: "the provider instance routes T3 Code's Claude driver through the proxy origin with a non-secret marker", mentions: ["t3code", "T3"] },
+  },
+  "github-copilot-app": {
+    label: "GitHub Copilot Desktop App",
+    protocolFields: [{ path: "model_providers.opencodex.settings_json", jsonKey: "wireApi", values: { responses: "responses" } }],
+    test: { file: "tests/clients/desktop-copilot-client.test.ts", title: "exports GitHub Copilot Desktop App Responses settings and filters the catalog", mentions: ["buildGithubCopilotAppClientConfig"] },
+    guide: "guides/github-copilot-app",
   },
 };
 

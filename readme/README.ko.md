@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">AI 코딩 도구와 모델을 연결하는 하나의 로컬 게이트웨이.</h3>
-<p align="center"><b>Codex, Claude Code, Claude Desktop, Grok Build에서 원하는 모델을 사용하고,<br>관리형 설정으로 OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code 등을 연결하세요.</b><br>
+<p align="center"><b>Codex, Claude Code, Claude Desktop, Grok Build에서 원하는 모델을 사용하고,<br>관리형 설정으로 OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App 등을 연결하세요.</b><br>
 <a href="https://opencodex.me/ko/reference/client-support/">지원하는 모든 도구 보기 →</a></p>
 <p align="center">GOAT의 일부: 어떤 모델로든, 어떤 기기에서든 코딩 에이전트를 실행하세요 → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
