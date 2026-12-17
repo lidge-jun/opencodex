@@ -219,8 +219,9 @@ describe("POST /api/link/ephemeral", () => {
     expect(h.store.links).toEqual([]);
     h.supervisorState.running = true;
     await h.issue("vm-b", 1);
+    const afterIssue = h.events.filter(event => event === "reload").length;
     expect((await h.call("/api/link/ephemeral/renew", { instanceId: "vm-b", generation: 1, leaseTtlSeconds: 900 })).status).toBe(200);
-    expect(h.events.filter(event => event === "reload").length).toBeGreaterThan(before);
+    expect(h.events.filter(event => event === "reload").length).toBe(afterIssue + 1);
   });
 
   test("a bodyless revoke removes an ephemeral link without SSH or a tombstone", async () => {

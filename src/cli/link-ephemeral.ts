@@ -78,10 +78,11 @@ export function validateLinkLease(value: unknown, index: number): LinkLeaseStatu
 }
 
 export async function runEphemeralIssue(args: string[], deps: LinkCliDeps, linkRequest: LinkRequest, usage: string): Promise<void> {
-  takeJsonFlag(args);
   if (args.includes("--alias") || args.includes("--clients")) throw new CliUsageError("--ephemeral names its link by --instance-id and takes no --alias or --clients", usage);
+  // Values first: an instance id spelled like a JSON flag ("json") must stay the id.
   const lease = leaseOptions(args, usage);
   const tunnelPort = takeIntegerOption(args, "--tunnel-port", { min: 1024 });
+  takeJsonFlag(args);
   if (tunnelPort === undefined || !isLinkPort(tunnelPort)) throw new CliUsageError("--tunnel-port <port> is required", usage);
   rejectArgs(args, usage);
   const result = validateEphemeralIssue(await linkRequest<unknown>("/api/link/ephemeral", {
@@ -93,8 +94,8 @@ export async function runEphemeralIssue(args: string[], deps: LinkCliDeps, linkR
 }
 
 export async function runLinkRenew(args: string[], deps: LinkCliDeps, linkRequest: LinkRequest, usage: string): Promise<void> {
-  takeJsonFlag(args);
   const lease = leaseOptions(args, usage);
+  takeJsonFlag(args);
   rejectArgs(args, usage);
   const value = await linkRequest<unknown>("/api/link/ephemeral/renew", {
     method: "POST",

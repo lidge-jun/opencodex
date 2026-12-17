@@ -451,7 +451,7 @@ async function runRevoke(args: string[], deps: LinkCliDeps): Promise<void> {
   if (force) {
     const recovery = leased
       // link.ephemeral/1: the Home keeps no tombstone and has no route to the instance; its key stopped working with the record.
-      ? "This was an ephemeral lease link: its key is refused from now on and there is nothing on this Home to recover. Detach the instance's ocx-child or destroy the instance."
+      ? `This was an ephemeral lease link: its key is refused from now on and this Home keeps nothing to recover. If the machine that held it still runs and is attached to this link, run ocx-child detach --expect-link ${linkId} there; it leaves a newer generation's link alone.`
       : childKind === "ephemeral"
       // Never a bare local disconnect: a forced revoke is also the remedy when the Child now belongs to another link, a hub or
       // another Home, and a disconnect run there would remove that link. The link-bound recover checks ownership itself.

@@ -121,5 +121,24 @@ test("a forced revoke of a lease points at the instance, not at a tombstone reco
     const printed = JSON.parse(output.stdout.join("\n"));
     expect(printed.recovery).toContain("ephemeral lease");
     expect(printed.recovery).not.toContain("ocx link recover");
+    expect(printed.recovery).toContain("ocx-child detach --expect-link " + issued.linkId);
   } finally { output.restore(); }
+});
+
+test("an instance id spelled like the JSON flag stays the instance id", async () => {
+  const jsonLease = { ...lease, instanceId: "json" };
+  for (const [args, path, body, answer] of [
+    [["issue", "--ephemeral", "--instance-id", "json", "--generation", "2", "--lease-ttl", "600", "--tunnel-port", "19200", "--json"], "/api/link/ephemeral",
+      { instanceId: "json", generation: 2, leaseTtlSeconds: 600, tunnelPort: 19200 }, { ...issued, lease: jsonLease }],
+    [["renew", "--instance-id", "json", "--generation", "2", "--lease-ttl", "600"], "/api/link/ephemeral/renew",
+      { instanceId: "json", generation: 2, leaseTtlSeconds: 600 }, { linkId: issued.linkId, lease: jsonLease }],
+  ] as const) {
+    const calls: RequestCall[] = [];
+    const output = capture();
+    try {
+      expect(await runLinkCommand([...args], deps(fakeFetch(answer, calls)))).toBe(0);
+      expect(new URL(calls[0]!.url).pathname).toBe(path);
+      expect(JSON.parse(String(calls[0]!.init?.body))).toEqual(body);
+    } finally { output.restore(); }
+  }
 });
