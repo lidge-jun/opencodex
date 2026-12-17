@@ -60,6 +60,7 @@ export const PROVIDER_COMPAT_CARRY_FIELDS = [
   "requiresReasoningPlaceholderModels",
   "foldDeveloperRoleToSystem",
   "singleLeadingSystemMessage",
+  "omitImageDetail",
   "reasoningWireFormat",
   "omitReasoningEffortWithToolsModels",
   // Hosted-tool denials describe the same upstream, and the form sends neither. They travel
@@ -237,6 +238,7 @@ export function providerCompatFieldConfigError(provider: Record<string, unknown>
   if (provider.singleLeadingSystemMessage !== undefined && typeof provider.singleLeadingSystemMessage !== "boolean") {
     return "singleLeadingSystemMessage must be a boolean";
   }
+  if (provider.omitImageDetail !== undefined && typeof provider.omitImageDetail !== "boolean") return "omitImageDetail must be a boolean";
   for (const field of PROVIDER_BOOLEAN_DISPLAY_FIELDS) {
     const value = provider[field];
     if (value !== undefined && typeof value !== "boolean") return `${field} must be a boolean`;
@@ -299,6 +301,13 @@ export function applyProviderCompatPatchFields(
     if (value === null) delete next.singleLeadingSystemMessage;
     else if (typeof value === "boolean") next.singleLeadingSystemMessage = value;
     else return { error: "singleLeadingSystemMessage must be a boolean" };
+    touched = true;
+  }
+  if (Object.hasOwn(rawBody, "omitImageDetail")) {
+    const value = rawBody.omitImageDetail;
+    if (value === null) delete next.omitImageDetail;
+    else if (typeof value === "boolean") next.omitImageDetail = value;
+    else return { error: "omitImageDetail must be a boolean" };
     touched = true;
   }
   for (const field of PROVIDER_BOOLEAN_DISPLAY_FIELDS) {

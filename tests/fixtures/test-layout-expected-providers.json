@@ -294,7 +294,6 @@
   "minimax-quota.test.ts": "providers",
   "minimax-reasoning-split.test.ts": "providers",
   "mistral-budget-quota.test.ts": "providers",
-  "mistral-image-limit.test.ts": "providers",
   "mistral-key-scope-refusal.test.ts": "providers",
   "mistral-reasoning-efforts.test.ts": "providers",
   "mistral-recovery.test.ts": "providers",
