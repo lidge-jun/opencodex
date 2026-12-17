@@ -93,6 +93,15 @@ live also removes the marker, so a later deliberate `ocx service stop` stays sto
 the bundled runtime with `"<ocx>" service install` (the remedy the warning names); the native backend
 and other platforms keep the exact-version package update.
 
+On macOS, startup also handles a proxy left running after an app bundle replacement.
+`ocx resolve --json` sets `restartBundledService` only when the older listener is attested to
+the resolved home, the service registration names this bundle's executable, and the live
+launchd job's command and process tree bind it to that listener. A normal launch runs the
+bundled `ocx service restart` for that home once. It attaches as a guest once resolve reports
+a new attested PID serving the bundle version on the original home and port. A failed
+restart or verification leaves startup on the diagnostic page with the manual recovery
+command.
+
 Both `ocx stop` children Desktop runs — this guarded takeover and the exit/restart drain — receive
 their deadline as `OCX_STOP_DEADLINE_MS` (decimal milliseconds from the child's start), computed in
 `desktop/src-tauri/src/runtime_stop.rs` immediately before the spawn: the takeover passes the

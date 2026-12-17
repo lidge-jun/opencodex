@@ -64,6 +64,8 @@ import {
   type ManagingCliObservation,
   type ManagingCliRole,
 } from "../service/ownership-compatibility";
+import { inspectGuardedManagerTarget } from "../service/guarded-manager-target";
+import { expectedLaunchdCommand } from "../service/launchd";
 import { observeManagingClis } from "../service/managing-cli";
 import { SERVICE_OWNERSHIP_MINIMUM_CLI_VERSION } from "../service/install-state-contract.mjs";
 import { inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
@@ -145,6 +147,8 @@ export interface ResolveJson {
    * Additive within ocx-resolve/1; older shells ignore it.
    */
   service?: ResolveServiceJson;
+  /** The older listener is bound to this macOS bundle's loaded LaunchAgent. */
+  restartBundledService?: true;
 }
 
 export type ResolveServiceJson =
@@ -230,6 +234,7 @@ export interface ResolveIo {
     state: ServiceInstallState | null,
   ) => Readonly<Record<ManagingCliRole, ManagingCliObservation>>;
   inspectSupervision?: typeof inspectDesktopSupervision;
+  inspectManager?: typeof inspectGuardedManagerTarget;
   /** This CLI as a Desktop bundle, or null; production default is desktopBundleCli. */
   desktopBundle?: () => DesktopBundleCli | null;
   /** This CLI's executable; production default is process.execPath. */
@@ -500,6 +505,23 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
   if (bundle && serviceState) desktop = { bundle, service: serviceState };
   const service = serviceState ? resolveServiceJson(serviceState, (io.execPath ?? (() => process.execPath))()) : undefined;
   const json = buildResolveJson(diagnostics.config, live, configHome, cliVersion(), ownership, takeover, supervision, desktop, service);
+  const serviceBun = serviceState?.kind === "state" ? serviceState.state.bunPath : null;
+  // Registration alone does not show who owns the listener. Require this home's
+  // attested PID and a live launchd job whose command and process tree match.
+  if (args.json && bundle?.platform === "darwin" && live?.source === "runtime" && live.pid !== null
+    && json.versionSkew?.relation === "cli-newer" && json.versionSkew.remedy
+    && supervision?.kind === "none" && (ownership.kind === "none"
+      || (ownership.kind === "owned" && ownership.ownership.owner === "cli"))
+    && serviceState?.kind === "state" && serviceState.state.opencodexHome === configHome
+    && service?.state === "registered" && service.runtime === "this-cli"
+    && serviceBun && sameExecutable(serviceBun, bundle.ocx, "darwin")) {
+    const state = serviceState.state;
+    const manager = (io.inspectManager ?? inspectGuardedManagerTarget)(live.pid, live.port, {
+      platform: "darwin",
+      expectedCommand: port => expectedLaunchdCommand(port, { state, entry: { bun: serviceBun, cli: null } }),
+    });
+    if (manager.kind === "bound" && manager.backend === "launchd") json.restartBundledService = true;
+  }
   if (args.json) stdout.log(JSON.stringify(json));
   else reportHuman(json, stdout);
   return 0;

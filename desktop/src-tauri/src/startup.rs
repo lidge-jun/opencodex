@@ -882,6 +882,50 @@ async fn run(app: &AppHandle, started: Instant) {
             }
         }),
     );
+    if cfg!(target_os = "macos")
+        && answer.restart_bundled_service
+        && app
+            .try_state::<Startup>()
+            .is_some_and(|startup| startup.mode() == Mode::Launch)
+    {
+        report(
+            app,
+            started,
+            Phase::Attaching,
+            Some("restarting the background service to load this app's version".to_owned()),
+        );
+        match crate::service_resume::restart_stale_service(app, answer, deadline).await {
+            Ok(()) => {
+                attach_as_guest(
+                    app,
+                    started,
+                    &target,
+                    &registration,
+                    &watch,
+                    &proxy,
+                    endpoint,
+                    deadline,
+                    "the background service restarted with this app's version".to_owned(),
+                )
+                .await
+            }
+            Err(reason) => {
+                let guidance = answer
+                    .version_refusal()
+                    .unwrap_or("Choose Retry to check the proxy again.");
+                fail(
+                    app,
+                    started,
+                    Some(&target),
+                    &registration,
+                    &watch,
+                    Phase::Attaching,
+                    format!("Automatic background service restart failed ({reason}). {guidance}"),
+                );
+            }
+        }
+        return;
+    }
     let mut took_over = false;
     // The service an update stopped already serves again: its stop never landed, or its manager
     // started it. Nothing is left to resume, and a later deliberate stop must stay stopped (#8938).
@@ -2032,6 +2076,7 @@ mod tests {
                 pid: Some(42),
                 port: Some(10100),
                 hostname: None,
+                source: None,
                 version: Some("2.61.0".to_owned()),
                 role: None,
             },
@@ -2046,6 +2091,7 @@ mod tests {
             takeover,
             version_skew: None,
             service: None,
+            restart_bundled_service: false,
         }
     }
 
