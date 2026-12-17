@@ -122,6 +122,26 @@ function request(serverUrl: string, model: string, stream: boolean, input?: unkn
   });
 }
 
+/** Anthropic's own wording for an input larger than the model window (HTTP 400, not 413). */
+const ANTHROPIC_PROMPT_TOO_LONG = "prompt is too long: 1103502 tokens > 1000000 maximum";
+
+function anthropicPromptTooLong(onHit?: () => void, message = ANTHROPIC_PROMPT_TOO_LONG): ReturnType<typeof Bun.serve> {
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      onHit?.();
+      return Response.json({
+        type: "error",
+        error: { type: "invalid_request_error", message },
+        request_id: "req_fixture",
+      }, { status: 400 });
+    },
+  });
+  upstreams.push(upstream);
+  return upstream;
+}
+
 async function responseFailed(response: Response): Promise<Record<string, unknown>> {
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toContain("text/event-stream");
@@ -264,6 +284,58 @@ describe("Responses provider input overflow", () => {
       } finally {
         await server.stop(true);
       }
+    }
+  });
+
+  // A direct Anthropic route answers an oversized history with HTTP 400 and its own wording.
+  // Codex only marks the context full (and compacts next turn) on context_length_exceeded.
+  test("a streaming Anthropic 400 prompt-too-long ends as a terminal context failure with the provider wording", async () => {
+    let hits = 0;
+    const upstream = anthropicPromptTooLong(() => { hits += 1; });
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const failed = await responseFailed(await request(String(server.url), "target/kimi-k3", true));
+      expect(failed.status).toBe("failed");
+      expect(failed.retryable).toBe(false);
+      expect(failed.error).toEqual({
+        message: ANTHROPIC_PROMPT_TOO_LONG,
+        type: "invalid_request_error",
+        code: "context_length_exceeded",
+      });
+      expect(hits).toBe(1);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("a non-streaming Anthropic 400 prompt-too-long keeps HTTP 400 with the context code", async () => {
+    const upstream = anthropicPromptTooLong();
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "target/kimi-k3", false);
+      expect(response.status).toBe(400);
+      const body = await response.json() as { error: { message: string; type: string; code: string } };
+      expect(body.error.code).toBe("context_length_exceeded");
+      expect(body.error.type).toBe("invalid_request_error");
+      expect(body.error.message).toContain(ANTHROPIC_PROMPT_TOO_LONG);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("an Anthropic 400 that only quotes the overflow wording keeps its ordinary classification", async () => {
+    const upstream = anthropicPromptTooLong(undefined, "Invalid 'tools[0].function.name': 'prompt is too long: 1 tokens > 0 maximum'");
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "target/kimi-k3", true);
+      expect(response.status).toBe(400);
+      const body = await response.json() as { error: { code: string } };
+      expect(body.error.code).not.toBe("context_length_exceeded");
+    } finally {
+      await server.stop(true);
     }
   });
 

@@ -111,7 +111,10 @@ import { shouldAttemptImageTierRetry } from "../image-retry";
 import { isTransientConsoleGoUploadRejection } from "../../providers/opencode-zen-rate-limit";
 import { formatAdapterUpstreamFailure, openRouterFreeEndpointUnavailable } from "./adapter-failure-message";
 import { consumeComboFailure, exhaustedAnthropicPoolLimit, readQuotaRefusal, recordGenericAccountRefusal } from "./core-combo-failure";
-import { streamingContextOverflowResponse, jsonContextOverflowResponse, lateAttributionLimitResponse } from "./context-overflow";
+import {
+  contextOverflowEvent, jsonContextOverflowResponse, jsonProviderContextOverflowResponse, lateAttributionLimitResponse,
+  providerContextOverflowMessage, streamingContextOverflowResponse,
+} from "./context-overflow";
 import { OllamaLateAttributionBudgetError } from "../../adapters/ollama-native";
 import { isFixedCodexAccount } from "./core-codex-account";
 import { recordSubagentQuotaFailureForThreadSpawn } from "../../codex/subagent-model-fallback";
@@ -1881,6 +1884,13 @@ export async function prepareAdapterExchange(
         return carryReplayRefusal(upstreamResponse, clientRequestedStream
           ? streamingContextOverflowResponse(clientFacingModelText(options.clientModelLabel), translatorBudget)
           : jsonContextOverflowResponse());
+      }
+      const overflowMessage = providerContextOverflowMessage(upstreamResponse.status, errorText);
+      if (overflowMessage) {
+        options.onCompactionRecoveryAdapterEvent?.({ ...contextOverflowEvent(overflowMessage), status: upstreamResponse.status });
+        return carryReplayRefusal(upstreamResponse, clientRequestedStream
+          ? streamingContextOverflowResponse(clientFacingModelText(options.clientModelLabel), translatorBudget, overflowMessage)
+          : jsonProviderContextOverflowResponse(overflowMessage));
       }
       const policyRefusal = rewriteUpstreamPolicyRefusal({
         status: upstreamResponse.status,
