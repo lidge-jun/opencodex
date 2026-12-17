@@ -491,7 +491,7 @@
       "tier": 4,
       "title": "AI/ML API",
       "scope": "Type-filtered Chat discovery, seeded models and attribution headers bound to the preset destination.",
-      "documents": ["src/providers/registry/entries-extended.ts", "src/providers/registry.ts", "src/providers/registry-static-headers.ts", "src/providers/routed-config.ts", "src/oauth/index.ts"]
+      "documents": ["src/providers/registry/entries-gateways.ts", "src/providers/registry.ts", "src/providers/registry-static-headers.ts", "src/providers/routed-config.ts", "src/oauth/index.ts"]
     },
     {
       "path": "providers/jev-decision.md",
@@ -659,7 +659,7 @@
       "tier": 4,
       "title": "Canonical Mistral Chat Wire Policy",
       "scope": "Canonical Mistral request-field projection, native effort clamping and typed-content normalization.",
-      "documents": ["src/adapters/openai-chat/destination-policy.ts", "src/adapters/openai-chat/native-content.ts"]
+      "documents": ["src/adapters/openai-chat/destination-policy.ts", "src/adapters/openai-chat/native-content.ts", "src/providers/registry/entries-gateways.ts"]
     },
     {
       "path": "providers/chat-compat.md",

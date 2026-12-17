@@ -181,6 +181,7 @@
   "forward-admission-separation.test.ts": "providers",
   "free-directory-llmtr.test.ts": "providers",
   "free-directory-runcrate.test.ts": "providers",
+  "gateway-registry-parity.test.ts": "providers",
   "github-copilot-account-origin.test.ts": "providers/github-copilot",
   "github-copilot-auto-runtime.test.ts": "providers/github-copilot",
   "github-copilot-auto.test.ts": "providers/github-copilot",
