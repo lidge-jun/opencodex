@@ -111,4 +111,14 @@ describe("subscription CLI warning copy", () => {
       ]);
     }
   });
+
+  test("every Antigravity warning keeps its placeholders and names the opt-in and its agy built-in tool change", () => {
+    for (const [locale, dict] of Object.entries(DICTS)) {
+      const warning = dict["modal.subscriptionCliWarningAgy"];
+      expect(warning.match(/\{[^{}]+\}/g)?.sort(), locale).toEqual(["{apiProvider}", "{cmd}"]);
+      expect(warning, locale).toContain("OCX_AGY_ACP_DELEGATION=1");
+      // The built-in tool sentence is the only place the lowercase CLI name appears.
+      expect(warning, locale).toMatch(/(?:^|[^A-Za-z])agy(?:[^A-Za-z]|$)/);
+    }
+  });
 });
