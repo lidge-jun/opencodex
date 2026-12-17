@@ -117,6 +117,8 @@ import {
   buildGithubCopilotAppClientConfig as buildCopilotApp,
   buildGithubCopilotAppContribution, githubCopilotAppApplyRefusal, githubCopilotAppConfigPath, summarizeGithubCopilotApp,
 } from "./config-export/github-copilot-app";
+import { buildGithubCopilotClientConfig, summarizeGithubCopilot, buildGithubCopilotContribution, githubCopilotApplyRefusal, githubCopilotConfigPath } from "./config-export/github-copilot";
+export { buildGithubCopilotClientConfig, githubCopilotConfigPath, githubCopilotHomeDir, type GithubCopilotGeneratedConfig } from "./config-export/github-copilot";
 
 
 
@@ -1540,6 +1542,19 @@ export const EXPORT_CLIENTS: Record<ExportClientId, ExportClientSpec> = {
     summarize: summarizeGithubCopilotApp,
     validateApply: githubCopilotAppApplyRefusal,
     buildContribution: buildGithubCopilotAppContribution,
+    loopbackOnly: true,
+  },
+  "github-copilot": {
+    id: "github-copilot",
+    filename: "providers.json",
+    destination: env => githubCopilotConfigPath(env),
+    apiKeyEnv: "",
+    exportHint: "GitHub Copilot CLI reads providers.json (COPILOT_PROVIDERS_CONFIG or COPILOT_HOME relocate it); restart the CLI to load the catalog. Loopback needs no key.",
+    build: buildGithubCopilotClientConfig,
+    format: "json",
+    summarize: summarizeGithubCopilot,
+    validateApply: githubCopilotApplyRefusal,
+    buildContribution: buildGithubCopilotContribution,
     loopbackOnly: true,
   },
 };
