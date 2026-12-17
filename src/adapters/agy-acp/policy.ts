@@ -12,8 +12,7 @@
 import { detectMemoryModelPhase } from "../../server/responses/memory-models";
 import { isThreadSpawnRequest, isThreadSpawnTurnMetadata } from "../../server/effort-policy";
 import { currentRequestIsLocal } from "../../lib/request-peer-scope";
-
-const AGY_ACP_DELEGATION = process.env.OCX_AGY_ACP_DELEGATION === "1";
+import { AGY_ACP_DELEGATION } from "./acp";
 
 export const AGY_ACP_INTERACTIVE_ONLY = "agy_acp_interactive_only";
 export const AGY_ACP_LOCAL_ONLY = "agy_acp_local_only";

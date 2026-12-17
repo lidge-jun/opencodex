@@ -54,7 +54,8 @@ export function initializeFrame(id: JsonRpcId, clientVersion: string): Frame {
 export type AcpSystemPromptMode = "session" | "antigravity_meta";
 
 /**
- * Built-in `agy` tools disabled whenever client tools are staged via the `opencodex` MCP server.
+ * Built-in `agy` tools disabled whenever client tools are staged via the `opencodex` MCP server, and on every
+ * session when `OCX_AGY_ACP_DELEGATION=1` admits unattended or remote turns.
  * Prevents the model from invoking `agy`'s local file/command/subagent tools against its empty
  * private workspace (which triggers refused `session/request_permission` asks, #9683), while
  * keeping `search_web` available when the client does not supply its own web search tool.
@@ -77,6 +78,9 @@ export const AGY_CLIENT_TOOL_DISABLED_BUILTINS = [
   "read_resource",
 ] as const;
 
+/** Startup opt-in shared with `./policy`: lifts the request refusals and always disables the built-ins above. */
+export const AGY_ACP_DELEGATION = process.env.OCX_AGY_ACP_DELEGATION === "1";
+
 export function agyDisabledTools(version?: string, hasClientTools = false): string[] {
   const parsed = version === undefined ? undefined : parseAgyVersion(version);
   const disabled: string[] = [];
@@ -84,7 +88,7 @@ export function agyDisabledTools(version?: string, hasClientTools = false): stri
     disabled.push("run_workflow");
   }
   disabled.push("schedule");
-  if (hasClientTools) {
+  if (hasClientTools || AGY_ACP_DELEGATION) {
     for (const tool of AGY_CLIENT_TOOL_DISABLED_BUILTINS) {
       if (!disabled.includes(tool)) disabled.push(tool);
     }

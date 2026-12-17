@@ -1031,20 +1031,24 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   out of relays, since the declared-proxy setting applies only to the public listener.
 - Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
   and `agy_acp_local_only`), for a single user's own authorized clients. Every request that the proxy's
-  authentication and admission accept and that selects this provider then runs, including Codex subagent and
-  spawned-thread turns, memory and automatic compaction turns and requests from a hub link or another remote
-  connection. A direct or hub-linked Codex subagent that names this provider can therefore reach it. Saved
-  configuration rules do not change. Writes still reject this provider in each configuration role listed above, and
-  config loads still ignore those selectors. A hand-edited combo that targets this provider or names it as
-  `decisionModel` is dropped whole with a warning when the config loads, and a routing profile that references that
-  combo can be dropped with it. Nothing selects the provider automatically. Authentication, admission and quotas are
-  unchanged, and the built-in `agy` file, command and subagent tools stay disabled whenever client tools are staged.
-  The proxy reads the variable once at startup, and any other value keeps the default behavior.
+  authentication and admission accept and whose route resolves to this provider then runs, including Codex subagent
+  and spawned-thread turns, memory and automatic compaction turns and requests from a hub link or another remote
+  connection. A direct or hub-linked Codex subagent that names this provider can therefore reach it. The opt-in adds
+  no selector or route of its own, but an unqualified model ID that routing already maps to this provider reaches it
+  too. Config validation still refuses this provider in each configuration role listed above, including a direct
+  combo target or `decisionModel`, and config loads still ignore those selectors. An existing redirect, such as an
+  alias or route that resolves to this provider, can still reach it. A hand-edited combo that targets this provider
+  or names it as `decisionModel` is dropped whole with a warning when the config loads, and a routing profile that
+  references that combo can be dropped with it. With the opt-in, every new and resumed session also disables the
+  built-in `agy` file, command and subagent tools, even when no client tools are staged. Authentication, admission
+  and quotas are unchanged. The proxy reads the variable once at startup, and any other value keeps the default
+  behavior.
   **Warning:** with this set, every client the proxy admits, including hub links and holders of a proxy API key, can
   use the quota on the selected Google account. The setting does not change Google's terms. Keep it to one person's
   own clients, and do not use it to share or pool the account or to serve another agent loop or inference backend.
-  To opt back out, unset the variable and restart the proxy. The two refusals return. Saved configuration needs no
-  change, because the opt-in never allows this provider in those roles.
+  To opt back out, stop the proxy and start it again from an environment without the variable. `ocx restart` can
+  carry the earlier environment forward, so it is not enough on its own. The two refusals return, and saved
+  configuration needs no change.
 - **Outbound proxy and CA trust:** Offline `agy --version` probes run on the minimal scoped environment allowlist.
   Networked `agy acp --sandbox` subprocesses (inference turns and live model discovery) always inherit custom CA trust
   variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) while excluding OpenCodex credentials and unrelated host

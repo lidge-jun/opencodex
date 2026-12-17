@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agyAcpPolicyRefusal } from "../../src/adapters/agy-acp/policy";
+import { AGY_ACP_DELEGATION, agyDisabledTools } from "../../src/adapters/agy-acp/acp";
 import { repoPath } from "../helpers/repo-root";
 import { classifyRequestPeer, currentRequestIsLocal, runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { agyAcpPreflightResponse } from "../../src/server/responses/agy-acp-preflight";
@@ -195,6 +196,12 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     const { agyAcpConfigIssues } = await import(${JSON.stringify(repoPath("src/config/schema/agy-acp-references.ts"))});
     const { sanitizeAgyAcpForLoad } = await import(${JSON.stringify(repoPath("src/config/load-degrade.ts"))});
     const { getConfigPath, getDefaultConfig, loadConfig, validateConfigCandidate } = await import(${JSON.stringify(repoPath("src/config.ts"))});
+    const { sessionNewFrame, sessionResumeFrame } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/acp.ts"))});
+    // Whether each session frame, without and with a staged client tool catalog, disables agy's local built-ins.
+    const mcp = [{ name: "opencodex", command: "bun", args: [], env: [] }];
+    const blocksBuiltins = (frame) => frame.params._meta.antigravity.disabledTools.includes("run_command");
+    const frames = [sessionNewFrame(1, "/tmp/w", "", [], "session", "1.5.30"), sessionNewFrame(1, "/tmp/w", "", mcp, "session", "1.5.30"),
+      sessionResumeFrame(2, "s", "/tmp/w", [], "1.5.30"), sessionResumeFrame(2, "s", "/tmp/w", mcp, "1.5.30")].map(blocksBuiltins);
     const meta = (value) => ({ "x-codex-turn-metadata": JSON.stringify(value) });
     const parent = { "x-codex-parent-thread-id": "p" };
     const refusal = (signals) => agyAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals })?.code ?? null;
@@ -236,7 +243,7 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     writeFileSync(getConfigPath(), JSON.stringify(config()));
     console.error = () => {};
     const loaded = loadConfig();
-    console.log(JSON.stringify({ runtime, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
+    console.log(JSON.stringify({ runtime, frames, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
   const run = (value?: string) => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-"));
     try {
@@ -247,7 +254,7 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
       const result = Bun.spawnSync([process.execPath, "-e", script], { env });
       expect(result.exitCode, result.stderr.toString()).toBe(0);
       return JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!) as {
-        runtime: (string | number | null)[]; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; loadedCombos: string[];
+        runtime: (string | number | null)[]; frames: boolean[]; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; loadedCombos: string[];
       };
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -264,6 +271,17 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     const expected = [...Array(9).fill(interactive), "agy_acp_local_only", "agy_acp_local_only", 403];
     expect(stock.runtime).toEqual(expected);
     expect(run("true").runtime).toEqual(expected);
+    expect(stock.frames).toEqual([false, true, false, true]);
+  });
+
+  test("set to 1, new and resumed sessions disable agy's local built-ins even without client tools", () => {
+    expect(run("1").frames).toEqual([true, true, true, true]);
+  });
+
+  test("the test preload clears an inherited opt-in before modules load", () => {
+    expect(process.env.OCX_AGY_ACP_DELEGATION).toBeUndefined();
+    expect(AGY_ACP_DELEGATION).toBe(false);
+    expect(agyDisabledTools("1.5.30")).toEqual(["schedule"]);
   });
 
   test("config selector rules are identical in both modes: combos and automation selectors stay rejected and repaired", () => {
@@ -276,6 +294,6 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     expect(stock.repaired.memoryModels).toEqual({});
     expect(stock.repaired.compactionRouting).toBeUndefined();
     const on = run("1");
-    expect({ ...on, runtime: [] }).toEqual({ ...stock, runtime: [] });
+    expect({ ...on, runtime: [], frames: [] }).toEqual({ ...stock, runtime: [], frames: [] });
   });
 });

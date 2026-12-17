@@ -53,7 +53,7 @@ Some adapters share another adapter's routed-tool semantics while retaining inde
 The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMeta.beforePhysicalSend` fence after awaited tool-bridge setup and before spending its dispatch permit or spawning. Cancellation and stale selections produce no child process; cleanup still returns permits and removes temporary tool files.
 
 - `cursor` stays direct because its `runTurn` transport and gated native-file fallback are distinct.
-- ACP session creation and resume carry `disabledTools` for native `schedule` (also `run_workflow` on CLI 1.4.2–1.4.5); when client tools are staged via the `opencodex` MCP server, `disabledTools` also disables built-in local file, command, and subagent tools (`read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, `run_workflow`, `define_subagent`, `invoke_subagent`, `manage_subagents`, `send_message`, `ask_question`, `update_steps`, `swarm`, `list_resources`, `read_resource`) while keeping `search_web` enabled. Metadata coexists with appended system instructions, and live discovery uses the plain creation frame. The bounded leading envelope gate maps a whole-turn upstream INVALID_ARGUMENT to a fixed 400 without exposing child text. Opt-in provider debug reports prompt replay clipping as byte and block counts, image count and latest-user preservation flags, and reports fixed failure codes without prompt or child content.
+- ACP session creation and resume carry `disabledTools` for native `schedule` (also `run_workflow` on CLI 1.4.2–1.4.5); when client tools are staged via the `opencodex` MCP server, or on every session under the [delegation opt-in](#antigravity-acp-delegation-opt-in), `disabledTools` also disables built-in local file, command, and subagent tools (`read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, `run_workflow`, `define_subagent`, `invoke_subagent`, `manage_subagents`, `send_message`, `ask_question`, `update_steps`, `swarm`, `list_resources`, `read_resource`) while keeping `search_web` enabled. Metadata coexists with appended system instructions, and live discovery uses the plain creation frame. The bounded leading envelope gate maps a whole-turn upstream INVALID_ARGUMENT to a fixed 400 without exposing child text. Opt-in provider debug reports prompt replay clipping as byte and block counts, image count and latest-user preservation flags, and reports fixed failure codes without prompt or child content.
 - `agy-acp` is direct and `runTurn`-only: it starts the official Antigravity CLI (`agy acp --sandbox`) as a local
   child and drives Agent Client Protocol sessions with CLI 1.5.3 or later (`src/adapters/agy-acp/`; #8480, plan 080 of the
   Google protocol parity unit in lidge-jun/opencodex#8771). When `initialize` advertises `sessionCapabilities.resume`,
@@ -281,15 +281,20 @@ changing contract inheritance or generic Responses Lite handling; see
 
 ## Antigravity ACP delegation opt-in
 
-Setting `OCX_AGY_ACP_DELEGATION=1` at process startup (`AGY_ACP_DELEGATION` in
-`src/adapters/agy-acp/policy.ts`, read once at module load) makes `agyAcpPolicyRefusal` return no refusal, which lifts
-both the interactive-only and local-only refusals for every request that authentication and admission accept. Direct
-and hub-linked subagent turns that select the provider therefore run. Config rules do not change:
-`src/config/schema/agy-acp-references.ts` still rejects the provider as a combo target, combo `decisionModel` and
-unattended selector, disk loads still repair those selectors, and salvage still drops a hand-edited combo that names
-it. Opting out needs no config change for that reason. Provider field checks, authentication, admission, quotas and the
-client tool safeguards are unchanged. Every admitted client can then spend the selected Google login, so the opt-in is
-for one user's own clients. Unset, or with any other value, the policy is the default described above.
+Setting `OCX_AGY_ACP_DELEGATION=1` at process startup (`AGY_ACP_DELEGATION` in `src/adapters/agy-acp/acp.ts`, read
+once at module load and imported by `src/adapters/agy-acp/policy.ts`) makes `agyAcpPolicyRefusal` return no refusal,
+which lifts both the interactive-only and local-only refusals for every request that authentication and admission
+accept and whose route resolves to this provider. Direct and hub-linked subagent turns that select the provider can
+therefore reach it. Because those turns can arrive without a client tool catalog, `agyDisabledTools` then disables the
+`AGY_CLIENT_TOOL_DISABLED_BUILTINS` set on every `session/new` and `session/resume`, so no turn inherits the CLI
+profile's local actions. The opt-in adds no selector. Config rules do not change:
+`src/config/schema/agy-acp-references.ts` still refuses the provider as a direct combo target, combo `decisionModel`
+and unattended selector, disk loads still repair those selectors, and salvage still drops a hand-edited combo that
+names it. An unqualified model ID or an existing redirect that already resolves to the provider can still reach it.
+Provider field checks, authentication, admission and quotas are unchanged. Every admitted client can then use the
+quota on the selected Google account, so the opt-in is for one user's own clients. The flag lives in the process
+environment, so opting out takes a stop and a fresh start without it. Saved config needs no change. Unset, or with any
+other value, the policy is the default described above.
 
 ## Wrapper-cycle and runtime validation policy
 
