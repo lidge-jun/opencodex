@@ -1,3 +1,4 @@
+import { applyJevQuotaPacing, createPacedDispatchGuard, createPacingDispatchObserver } from "./jev-quota-pacing-apply";
 import { codexAccountEgressRoute } from "../../codex/account-egress";
 import { conversationStateAccountId, releaseRequestOwnedMainOnOutcome, isKeyedRequestOwnedMain } from "../../codex/request-owned-affinity";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
@@ -65,7 +66,7 @@ import { resolveAdapter, resolveWireProtocolOverride } from "../adapter-resolve"
 import { codexAccountSelectionForTurn } from "../lifecycle";
 import { isNativeMainTrafficBlocked } from "../../codex/native-profile-startup";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
-import { bindCodexDaybreakWire, codexRequestDispatchGuard, isCodexDaybreakAlias, requestsNativeDaybreak } from "./codex-daybreak-wire";
+import { bindCodexDaybreakWire, isCodexDaybreakAlias, requestsNativeDaybreak } from "./codex-daybreak-wire";
 import { CodexDaybreakSelectionError, daybreakEligibleAccounts } from "../../codex/daybreak-model-choice";
 import {
   callerCodexCollisionIdentity,
@@ -816,7 +817,7 @@ export async function retryCodexPoolOnAlternateAccount(
         config,
         "pool",
         {
-          serviceTier: parsed.options.serviceTier,
+          serviceTier: parsed.options.jevQuotaPacing ? undefined : parsed.options.serviceTier,
           excludeAccountId: firstAuthCtx.accountId,
           excludeAccountIds: traversal?.visited,
           excludeIdentities: traversal?.identities,
@@ -1010,6 +1011,8 @@ export async function retryCodexPoolOnAlternateAccount(
   let request;
   try {
     bindCodexDaybreakWire(retryAdapter, retryProvider, route.modelId, retryAuthCtx, options.admission?.source === "bearer", nativeBlue);
+    // A moved account has its own quota history: choose the tier again before rebuilding.
+    applyJevQuotaPacing(parsed, { provider: retryProvider, modelId: route.modelId }, retryAuthCtx, Date.now(), config, retryHeaders, options.codexAuthPolicy);
     request = await retryAdapter.buildRequest(parsed, {
       headers: retryHeaders,
       providerName: route.providerName,
@@ -1178,11 +1181,14 @@ export async function retryCodexPoolOnAlternateAccount(
                   noteProviderAttemptSend(logCtx, route.providerName, retryProvider, logCtx.usageLogInputTokens, moveRecovery);
                 }
               },
+              onWireSend: createPacingDispatchObserver(config, { provider: retryProvider, modelId: route.modelId },
+                { authCtx: retryAuthCtx }, parsed, () => request),
               preOutputRefusalHold: args.preOutputRefusalHold,
               accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: retryAuthCtx }, headers),
               onCodexWsQuota: codexWsQuotaObserver(retryAuthCtx, retryProvider, route.modelId),
               beforeDispatch: isCanonicalOpenAiForwardProvider(retryProvider)
-                ? codexRequestDispatchGuard(request, retryAuthCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                ? createPacedDispatchGuard(parsed, request, retryAuthCtx, options.codexAuthPolicy ?? config,
+                  route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
             }),
             // Credential-bearing forward send: never follow a redirect into a
             // dead-host rejection after the credential was seen (#914).

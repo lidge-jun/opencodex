@@ -451,6 +451,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * the generated native tier on the next catalog write.
    */
   ultraFastTier?: boolean;
+  /** Add a local quota-paced tier to speed-capable models. Explicit client choices win. */
+  autoSpeed?: { enabled: boolean; defaultSpeed?: "inherit" | "auto"; quotaReservePercent?: number };
   /** Optional subset of roster-confirmed accounts for Ultra Fast Pool requests. */
   ultraFastAccountIds?: string[];
   /**

@@ -83,6 +83,7 @@
   "graceful-max-output-tokens.test.ts": "responses",
   "incomplete-reason-normalization.test.ts": "responses",
   "jev-initial-effort-wire.test.ts": "responses",
+  "jev-quota-pacing-wire.test.ts": "responses",
   "legacy-shell-compat.test.ts": "responses",
   "local-checkpoint-routing.test.ts": "responses",
   "local-upstream-deadlines.test.ts": "responses",

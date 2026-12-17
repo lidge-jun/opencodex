@@ -181,8 +181,8 @@ covers the source mapping, the cap, the 404 and the parameter bounds.
 `src/protocols/envelope.ts` (server side; it charges the translator budget) wraps the body an
 ingress parsed. It keeps that body by reference for the request only, scans its features on the
 first `features()` call and caches them, and hands out `freshBody()` copies, each a
-`structuredClone` charged under `request_copies`, so a consumer that rewrites its body cannot
-leak the rewrite into another consumer's input; `releaseBody(copy)` hands that charge back. `readBody()` returns the source itself, uncharged, for read-only checks, so combo judging charges no copy; only a dispatched native child holds one.
+`structuredClone` charged under `request_copies`. Candidate checks use the uncharged `readBody()`. Each native Chat or Messages child applies Auto to its own copy in place.
+On a failed response or exception, `releaseBody(copy)` needs that same object to return its charge before the next target takes a copy. The original body remains unchanged.
 
 `src/protocols/codecs/{chat,messages,responses}.ts` are named entry points over the existing
 translators — `chatToResponsesBody` is `chatCompletionsToResponsesBody`,

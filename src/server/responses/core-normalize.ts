@@ -45,6 +45,7 @@ import { recordAttemptRequestedEffort } from "../request-log";
 import type { ResolvedFastPolicy } from "../../providers/fastwire";
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { applyXaiOauthFastModel, xaiOauthFastModelForDecision } from "../../providers/xai-fast-model";
+import { planJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { comboBlocksSpeedTier, routeComboSpeedTiers } from "../../combos/speed";
 import { ultraFastTierEnabled } from "../../config/feature-flags";
 import { NATIVE_ULTRAFAST_MODELS } from "../../codex/catalog/native-ultrafast";
@@ -292,7 +293,8 @@ export async function applyFinalRouteRequestNormalization(args: {
   const modelServiceTierSupport = serviceTierSupportFromPolicy(fastPolicy);
   const callerTier = parsed.options.serviceTier;
   const allowed = args.comboSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
-  const nativeUltraFast = allowed !== undefined && route.providerName === OPENAI_CODEX_PROVIDER_ID
+  const globalAuto = config.autoSpeed?.enabled === true && callerTier?.trim().toLowerCase() === "auto";
+  const nativeUltraFast = (allowed !== undefined || globalAuto) && route.providerName === OPENAI_CODEX_PROVIDER_ID
     && isCanonicalOpenAiForwardProvider(route.provider)
     ? ultraFastTierEnabled(config) && NATIVE_ULTRAFAST_MODELS.has(route.modelId)
       && tierValueAfterDecision(decideTier(fastPolicy, undefined, "ultrafast"), "ultrafast") === "ultrafast"
@@ -311,6 +313,14 @@ export async function applyFinalRouteRequestNormalization(args: {
   parsed.options.serviceTier = tierValueAfterDecision(parsed.options.tierDecision, callerTier);
   if (blocked && parsed._rawBody && typeof parsed._rawBody === "object") {
     delete (parsed._rawBody as Record<string, unknown>).service_tier;
+  }
+  if (globalAuto) {
+    const inherit = !route.credentialDomainRewrite && modelServiceTierSupport === true;
+    planJevQuotaPacing(parsed, {
+      route, config, policy: fastPolicy, nativeUltraFast,
+      permitted: allowed ?? (inherit ? ["fast", "ultrafast"] : []),
+      responseTierAuthoritative: responseTierAuthorityForProvider(route.provider),
+    });
   }
   if (fastPolicy.capability === true && fastPolicy.fastWire === null) {
     warnFastWireCapabilityGap(route.providerName, route.modelId);

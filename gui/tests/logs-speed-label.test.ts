@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { DICTS } from "../src/i18n/catalogs";
 import { speedLabel } from "../src/pages/logs-speed-label";
 
 function entry(fields: {
@@ -8,6 +9,13 @@ function entry(fields: {
 }): { requestedSpeedLabel?: string } {
   return fields;
 }
+
+test("explicit Auto reports the tier actually sent instead of the echo", () => {
+  const log = { tierOutcome: { jevQuotaPacing: { requestedTier: "auto", sentTier: "standard" } } };
+  expect(speedLabel(log, key => DICTS.ja[key])).toBe("自動 → 標準");
+  expect(speedLabel(log, key => DICTS.zh[key])).toBe("自动 → 标准");
+  expect(speedLabel(log, key => DICTS.en[key])).toBe("Auto → Standard");
+});
 
 test("a request that asked for Fast is labelled Fast", () => {
   expect(speedLabel(entry({ requestedSpeedLabel: "fast" }))).toBe("fast");

@@ -251,6 +251,7 @@ export interface FastWire {
 
 /** Durable per-attempt service-tier fact produced at the adapter serialization boundary. */
 export interface AttemptTierOutcome {
+  jevQuotaPacing?: import("../lib/jev-quota-pacing-report").JevQuotaPacingReport;
   canonical?: "priority";
   wireKind?: FastWire["kind"] | null;
   wireValue?: string | null;
@@ -273,6 +274,8 @@ export interface AttemptTierOutcome {
  * This is not persisted; the final adapter turns it into AttemptTierOutcome after serialization.
  */
 export interface TierObservationContext {
+  /** Planning evidence only. The sent tier is added to the outcome at the physical send. */
+  jevQuotaPacing?: Omit<import("../lib/jev-quota-pacing-report").JevQuotaPacingReport, "sentTier">;
   capability: boolean | undefined;
   eligibility:
     | "eligible"

@@ -192,6 +192,11 @@ native routing and catalog identity on the next sync.
 
 ## Fast and Ultrafast in Codex
 
+With [Auto speed](/guides/codex-app-models/#auto-speed) enabled, a Combo that offers a speed
+choice also offers Auto. The selected target and account stay the same. Auto respects the
+target’s speed permissions and uses Standard until the selected account has enough
+history for the model sent upstream. Direct and Combo requests to that model count together.
+
 In the current dashboard, open **Models → Combos**, turn on **Set speeds per target**, and check
 **Fast** or **Ultrafast** on each target where you want to allow those speeds. Leave both unchecked
 for Standard. For example, you can allow Ultrafast on your subscription target and use Standard
@@ -327,10 +332,14 @@ Defaults are `limited: 70` and `nearlyExhausted: 90`, inclusive percentages used
 moderate tier unless you set it explicitly (for example, `moderate: 40`). Partial overrides merge
 with those defaults, then all thresholds must be finite, within 0–100 and strictly ascending.
 
-Evidence comes only from memory snapshots published by existing quota collectors, accepted
-response headers and credential/account owners, and only while at least one JEV Combo has this
-switch on: until then opencodex collects nothing for it, so evidence starts accumulating (and reads
-as unknown) from the moment you enable it. Reading advisory quota evidence never resolves
+Auto speed and JEV share an in-memory snapshot of quota readings from existing collectors,
+accepted response headers and account or credential updates. The snapshot stays active while
+Auto speed is on or at least one JEV Combo enables `decisionQuotaSignals`. Each Combo uses
+these readings only if its own switch is on. For example, a Combo can immediately use a fresh
+Codex reading that Auto collected before you enabled the switch. If neither feature was active,
+quota stays unknown until the next reading.
+
+Reading advisory quota evidence never resolves
 credentials, loads auth stores or quota files, reads a keychain, probes upstream, or starts a
 refresher. Normal decision-backend credential resolution is unchanged. Cold, missing, stale (over
 30 minutes), future, invalid or reset-expired evidence is unknown. Each account uses its worst valid

@@ -473,6 +473,13 @@ export function emittedFastWire(
   return [tier === null ? null : "service-tier", tier];
 }
 
+/** Bind a scalar to the serialized text. A later rebuild replaces both, an unproven edit returns null. */
+export function captureServiceTier(text: string, body: unknown): (sent: BodyInit | null | undefined) => string | undefined | null {
+  const value = isPlainRecord(body) ? body.service_tier : null;
+  const tier = value === undefined || typeof value === "string" ? value : null;
+  return sent => sent === text ? tier : null;
+}
+
 /** Pure tier state machine. B1 normalizes canonical Fast on classified inherit routes. */
 export function decideTier(
   policy: ResolvedFastPolicy,

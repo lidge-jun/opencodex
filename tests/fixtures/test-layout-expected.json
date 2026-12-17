@@ -593,7 +593,7 @@
   "installed-gate-drivers.test.ts": "ci-workflows",
   "integrations-invariants.test.ts": "gui",
   "interactive-confirm.test.ts": "cli",
-  "jev-decision-destination.test.ts": "routing",
+  "jev-decision-destination.test.ts": "routing", "jev-quota-pacing.test.ts": "routing",
   "jev-decision-model-config.test.ts": "routing",
   "jev-decision-provider-combo.test.ts": "routing",
   "jev-decision.test.ts": "routing",
