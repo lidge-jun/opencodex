@@ -122,6 +122,16 @@ function ToolRow({
   );
 }
 
+/** Tools keyed by name, with an occurrence count when a request repeats a name. */
+function keyedTools<T extends { name: string }>(tools: readonly T[]): Array<{ tool: T; key: string }> {
+  const seen = new Map<string, number>();
+  return tools.map(tool => {
+    const occurrence = seen.get(tool.name) ?? 0;
+    seen.set(tool.name, occurrence + 1);
+    return { tool, key: `${tool.name}#${occurrence}` };
+  });
+}
+
 function ToolsBlockContent({
   block,
   divergedToolName,
@@ -153,9 +163,9 @@ function ToolsBlockContent({
         />
       )}
       <div className="si-tools-list">
-        {filtered.map((tool, i) => (
+        {keyedTools(filtered).map(({ tool, key }) => (
           <ToolRow
-            key={`${tool.name}-${i}`}
+            key={key}
             tool={tool}
             highlight={divergedToolName !== undefined && tool.name === divergedToolName}
             formatting={formatting}

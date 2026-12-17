@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 export interface SessionFormattingOptions {
   /** Automatically render Markdown (headings, lists, blockquotes, tables, code blocks, tool docs). */
@@ -47,13 +47,14 @@ export function useSessionFormatting(): [
   (patch: Partial<SessionFormattingOptions>) => void,
 ] {
   const [options, setOptions] = useState<SessionFormattingOptions>(() => loadSessionFormatting());
+  // The latest options, so an update computes and saves its result outside the state updater.
+  const latest = useRef(options);
 
   const update = useCallback((patch: Partial<SessionFormattingOptions>) => {
-    setOptions(prev => {
-      const next: SessionFormattingOptions = { ...prev, ...patch };
-      saveSessionFormatting(next);
-      return next;
-    });
+    const next: SessionFormattingOptions = { ...latest.current, ...patch };
+    latest.current = next;
+    setOptions(next);
+    saveSessionFormatting(next);
   }, []);
 
   return [options, update];

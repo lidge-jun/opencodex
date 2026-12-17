@@ -383,13 +383,12 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
   };
 
   const handleToggleBlock = useCallback((blockId: string) => {
-    setCollapsedBlocks(prev => {
-      const next = new Set(prev);
-      if (next.has(blockId)) next.delete(blockId);
-      else next.add(blockId);
-      collapsedRef.current = next;
-      return next;
-    });
+    // collapsedRef mirrors the state, so the next set is computed outside the updater.
+    const next = new Set(collapsedRef.current);
+    if (next.has(blockId)) next.delete(blockId);
+    else next.add(blockId);
+    collapsedRef.current = next;
+    setCollapsedBlocks(next);
     window.requestAnimationFrame(() => { persistCurrentSessionView(); });
   }, [persistCurrentSessionView]);
 
@@ -474,11 +473,9 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
   };
 
   const handleToggleSessionsRail = () => {
-    setSessionsRailCollapsed(prev => {
-      const next = !prev;
-      saveSessionsRailCollapsed(next);
-      return next;
-    });
+    const next = !sessionsRailCollapsed;
+    setSessionsRailCollapsed(next);
+    saveSessionsRailCollapsed(next);
   };
 
   const captureOn = settingsState?.effectiveEnabled ?? false;

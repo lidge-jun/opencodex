@@ -341,6 +341,26 @@ function BlockquoteView({
   );
 }
 
+/**
+ * Content-derived keys for parsed segments: the kind and its identifying text, plus an occurrence
+ * count for identical segments. The list is rebuilt from the text, so these stay stable without
+ * relying on array positions.
+ */
+function keyedSegments(segments: readonly MarkdownSegment[]): Array<{ seg: MarkdownSegment; key: string }> {
+  const seen = new Map<string, number>();
+  return segments.map(seg => {
+    const identity = "nodeId" in seg ? seg.nodeId
+      : seg.kind === "code" || seg.kind === "paragraph" ? seg.text.slice(0, 80)
+        : seg.kind === "blockquote" ? seg.innerText.slice(0, 80)
+          : seg.kind === "table" ? seg.headers.join("|")
+            : seg.kind === "list" ? `${seg.ordered}:${seg.start}:${seg.items.length}` : "";
+    const base = `${seg.kind}:${identity}`;
+    const occurrence = seen.get(base) ?? 0;
+    seen.set(base, occurrence + 1);
+    return { seg, key: `${base}#${occurrence}` };
+  });
+}
+
 function SegmentList({
   segments,
   headingByOffset,
@@ -358,14 +378,14 @@ function SegmentList({
 }) {
   return (
     <>
-      {segments.map((seg, idx) => {
+      {keyedSegments(segments).map(({ seg, key }) => {
         if (seg.kind === "heading") {
           const visualLevel = Math.min(3, seg.level);
           const Tag = seg.level === 1 ? "h4" : seg.level === 2 ? "h5" : "h6";
           const domId = seg.anchorId ?? seg.nodeId;
           return (
             <Tag
-              key={idx}
+              key={key}
               id={domId}
               data-si-anchor={domId}
               className={`si-md-h si-md-h${visualLevel}`}
@@ -375,13 +395,13 @@ function SegmentList({
           );
         }
         if (seg.kind === "hr") {
-          return <hr key={idx} className="si-md-hr" />;
+          return <hr key={key} className="si-md-hr" />;
         }
         if (seg.kind === "xml-tag") {
           const domId = seg.anchorId ?? seg.nodeId;
           return (
             <div
-              key={idx}
+              key={key}
               id={domId}
               data-si-anchor={domId}
               className={`si-md-xml-tag si-xml-c${seg.colorIdx}`}
@@ -394,7 +414,7 @@ function SegmentList({
           const domId = seg.anchorId ?? seg.nodeId;
           return (
             <div
-              key={idx}
+              key={key}
               id={domId}
               data-si-anchor={domId}
               className={`si-xml-pair-row si-xml-c${seg.colorIdx}`}
@@ -410,7 +430,7 @@ function SegmentList({
         if (seg.kind === "xml-block") {
           return (
             <XmlBlockView
-              key={idx}
+              key={key}
               tagName={seg.tagName}
               attrs={seg.attrs}
               innerText={seg.innerText}
@@ -429,7 +449,7 @@ function SegmentList({
         }
         if (seg.kind === "code") {
           return (
-            <pre key={idx} className="si-md-pre">
+            <pre key={key} className="si-md-pre">
               {seg.lang && <span className="si-md-lang">{seg.lang}</span>}
               <code>
                 {options.syntaxHighlight ? highlightCode(seg.text, seg.lang) : seg.text}
@@ -440,7 +460,7 @@ function SegmentList({
         if (seg.kind === "blockquote") {
           return (
             <BlockquoteView
-              key={idx}
+              key={key}
               innerText={seg.innerText}
               headingByOffset={headingByOffset}
               options={options}
@@ -451,7 +471,7 @@ function SegmentList({
         }
         if (seg.kind === "table") {
           return (
-            <div key={idx} className="si-md-table-wrap">
+            <div key={key} className="si-md-table-wrap">
               <table className="si-md-table">
                 <thead>
                   <tr>
@@ -481,7 +501,7 @@ function SegmentList({
           const ListTag = seg.ordered ? "ol" : "ul";
           return (
             <ListTag
-              key={idx}
+              key={key}
               start={seg.ordered && seg.start !== 1 ? seg.start : undefined}
               className={cn("si-md-list", seg.ordered && "si-md-list--ordered")}
             >
@@ -508,7 +528,7 @@ function SegmentList({
           );
         }
         return (
-          <p key={idx} className="si-md-p">
+          <p key={key} className="si-md-p">
             {renderInline(seg.text, options, inXml)}
           </p>
         );
