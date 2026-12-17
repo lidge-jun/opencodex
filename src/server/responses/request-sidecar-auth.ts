@@ -185,7 +185,7 @@ export async function prepareResponsesSidecarAuth(
     && (transportState.adapter.runTurn
       ? shouldResolveOpenAiWebSearchSidecar(config, parsed, isPassthrough)
       : (shouldResolveOpenAiWebSearchSidecar(config, parsed, isPassthrough)
-        || shouldResolveOpenAiPassthroughWebSearchBridge(route.provider, parsed, isPassthrough)));
+        || (config.webSearchSidecar?.useProviderSearch !== true && shouldResolveOpenAiPassthroughWebSearchBridge(route.provider, parsed, isPassthrough))));
   if (needsOpenAiVision || needsOpenAiSearch) {
     openAiSidecar = await resolveResponsesOpenAiSidecar(requestContext, route);
   }

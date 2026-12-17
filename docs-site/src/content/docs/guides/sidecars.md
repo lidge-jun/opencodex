@@ -26,7 +26,7 @@ for absent sidecar sections are unchanged.
 
 ## Additional web-search backends (explicit-only)
 
-Three more web-search backends exist beyond the ChatGPT and Claude paths. Each is
+Four more web-search backends exist beyond the ChatGPT and Claude paths. Each is
 **explicit-only** — it never activates from credential presence — and **fails closed**:
 a missing credential produces no sidecar plan and the request takes the normal routed path.
 
@@ -35,6 +35,43 @@ a missing credential produces no sidecar plan and the request takes the normal r
 | `xai` | Grok hosted `web_search` (+ opt-in `x_search`) on `api.x.ai` Responses | Stored Grok OAuth (`ocx login xai`) | `webSearchSidecar.xSearch` enables X search with `allowedXHandles`/`excludedXHandles` (max 20, mutually exclusive) and ISO `fromDate`/`toDate`. Default model `grok-4.6`. |
 | `gemini` | `google_search` grounding on the Antigravity transport | Stored Antigravity OAuth with a discovered project (`ocx login google-antigravity`) | Default model `gemini-3.8-flash`; reasoning selects the matching tier. |
 | `exa` | Exa Search API (non-LLM result digest) | `webSearchSidecar.exaApiKey` | The key is write-only through the management API (never echoed, redacted from logs). No sidecar model applies. |
+| `routed` | Hosted `web_search` on a custom Responses API provider | The selected provider's API key | The model is `provider/model`. The selected deployment must support the hosted tool. |
+
+### Custom search provider
+
+In **Dashboard → Web search sidecar**, choose the provider-qualified model, such as
+`azu-lab4/gpt-6-luna`. The provider must be enabled, use the `openai-responses` adapter,
+and have a usable API key. A listed model is eligible for selection; its provider must still
+support hosted `web_search`, and OpenCodex reports failure if the search was not executed.
+
+Choose **Use main model’s search** to leave search with the conversation model's provider instead.
+**Off** disables search. The native choice does not add search to a model that lacks it. The
+previous sidecar model is retained so it can be selected again.
+This is an explicit choice: an unset sidecar retains the existing OpenAI default for translated
+requests. Native Responses requests keep their provider's hosted search unless a bridge is set.
+Not every adapter can translate Codex's search tool to its provider's native search; choosing
+this option does not guarantee that a translated request will receive a search tool.
+
+The equivalent config is:
+
+```json
+{ "webSearchSidecar": { "enabled": true, "backend": "routed", "model": "azu-lab4/gpt-6-luna" } }
+```
+
+For a key-auth Responses conversation model, a different selected search model is used through
+the search bridge: the conversation stays on the main provider while the selected provider runs
+the search. This native bridge currently requires a streaming request and does not support
+forwarded or OAuth main-provider authentication. Unsupported cases return an error rather than
+silently searching with a different provider.
+
+This selection also serves ordinary Codex `/v1/alpha/search` requests that reach OpenCodex,
+even when a ChatGPT forward provider is configured. Devin routes use Devin's own search;
+requests sent to a different search service do not use this setting. Azure web search may incur
+charges and requires the deployment and subscription to permit the tool; see the provider's
+documentation for its conditions.
+
+In provider-native mode, a standalone `/v1/alpha/search` request must identify a compatible
+forward model (or Devin); otherwise it is refused rather than sent to an unrelated provider.
 
 ## Web-search sidecar
 

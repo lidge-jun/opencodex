@@ -16,6 +16,7 @@ import {
   webSearchSidecarSelectionForModel,
   updateJobLabel,
   webSearchEnabledPatch,
+  WEB_SEARCH_PROVIDER_VALUE,
   sidecarCodexWritePending,
   visionEnabledPatch,
   visionMaxDescriptionsPatch,
@@ -363,7 +364,9 @@ export function DashboardSidecarPanels({ d }: { d: Dash }) {
   const webSearchBackend = sidecar?.webSearch.backend ?? sidecarModels.find(option => option.value === sidecar?.webSearch.model)?.backend;
   const webSearchEnabled = sidecar?.webSearch?.enabled !== false;
   // Same shape as the Vision card: Off is a row in the picker, and choosing a model is the way back.
-  const webSearchModel = webSearchEnabled ? (sidecar?.webSearch?.model ?? "gpt-5.6-luna") : "";
+  const webSearchModel = webSearchEnabled
+    ? sidecar?.webSearch?.useProviderSearch ? WEB_SEARCH_PROVIDER_VALUE : (sidecar?.webSearch?.model ?? "gpt-5.6-luna")
+    : "";
   const persistedVisionReasoning = sidecar?.vision?.reasoning ?? "low";
   const visionLadder = visionReasoningLadder(models, visionModel);
   const visionReasoning = clampVisionReasoningToLadder(visionLadder, persistedVisionReasoning);
@@ -426,13 +429,17 @@ export function DashboardSidecarPanels({ d }: { d: Dash }) {
           <div className="dash-sidecar-select-row">
             <Select
               value={webSearchModel}
-              options={[{ value: "", label: t("dash.webSearchOff") }, ...sidecarModels]}
+              options={[{ value: "", label: t("dash.webSearchOff") }, { value: WEB_SEARCH_PROVIDER_VALUE, label: t("dash.webSearchUseProvider") }, ...sidecarModels]}
               onChange={model => {
                 if (model === "") {
                   void saveSidecar(webSearchEnabledPatch(false));
                   return;
                 }
-                const patch: SidecarPatch = { webSearch: webSearchSidecarSelectionForModel(models, sidecarModels, model) };
+                if (model === WEB_SEARCH_PROVIDER_VALUE) {
+                  void saveSidecar({ webSearch: { useProviderSearch: true, enabled: true } });
+                  return;
+                }
+                const patch: SidecarPatch = { webSearch: { ...webSearchSidecarSelectionForModel(models, sidecarModels, model), useProviderSearch: false } };
                 // Choosing a model is the activation control: turning the sidecar back on from Off.
                 if (!webSearchEnabled) patch.webSearch = { ...patch.webSearch, enabled: true };
                 void saveSidecar(patch);
@@ -465,7 +472,7 @@ export function DashboardSidecarPanels({ d }: { d: Dash }) {
               onClick={() => {
                 void saveSidecar({ webSearch: { streamRoutedModelOutput: !sidecar?.webSearch?.streamRoutedModelOutput } });
               }}
-              disabled={!webSearchEnabled || !sidecar || sidecarSaving}
+              disabled={!webSearchEnabled || sidecar?.webSearch?.useProviderSearch === true || !sidecar || sidecarSaving}
               aria-label={t("dash.webSearchStream")}
               aria-pressed={sidecar?.webSearch?.streamRoutedModelOutput === true}
             >

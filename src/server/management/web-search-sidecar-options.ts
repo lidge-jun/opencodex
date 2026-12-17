@@ -94,7 +94,7 @@ export async function webSearchCandidateRows(config: OcxConfig): Promise<WebSear
   const all = await pickerVisibleSidecarCandidates(config, auth);
   return webSearchSidecarCandidates(config, auth, all).flatMap(candidate => {
    const descriptor = WEB_SEARCH_BACKENDS.find(entry =>
-      entry.isActive(auth, config) && entry.eligibleModel(candidate, auth));
+      entry.isActive(auth, config) && entry.eligibleModel(candidate, auth, config));
     return descriptor ? [{ ...candidate, backend: descriptor.backend }] : [];
   });
 }
@@ -110,6 +110,15 @@ export function webSearchModelOptionsFrom(
 ): WebSearchModelOption[] {
   const byValue = new Map<string, WebSearchModelOption>();
   for (const candidate of candidates) {
+    // Routed rows are provider-NAMESPACED: the persisted value must name the target the
+    // plan will resolve (vision routed-backend option parity). Bare ids never contain a
+    // slash, so the two option shapes cannot collide on value.
+    if (candidate.backend === "routed") {
+      const value = `${candidate.provider}/${candidate.id}`;
+      if (byValue.has(value)) continue;
+      byValue.set(value, { value, label: value, backend: "routed", model: value });
+      continue;
+    }
     if (byValue.has(candidate.id)) continue;
     byValue.set(candidate.id, {
       value: candidate.id,
@@ -144,6 +153,14 @@ export function webSearchModelIsRejected(
 ): boolean {
   if (requested === AUTH_SLOT_MODELS.codex) return backend !== "openai";
   if (requested === AUTH_SLOT_MODELS.anthropic) return backend !== "anthropic";
+  // Coherence (vision routed parity): every non-routed executor POSTs the model string
+  // VERBATIM, so a provider-namespaced id on those backends persists a wire id they cannot
+  // run; and "routed" without a namespace cannot name its target provider.
+  const namespaced = requested.includes("/");
+  if (backend === "routed") {
+    return !namespaced
+      || !candidates.some(candidate => candidate.backend === "routed" && `${candidate.provider}/${candidate.id}` === requested);
+  }
   return !candidates.some(candidate => candidate.backend === backend && candidate.id === requested);
 }
 
@@ -154,16 +171,23 @@ export function webSearchModelRejection(
   requested: string,
   candidates: readonly WebSearchCandidateRow[],
 ): { error: string; allowedModels: string[] } {
-  const allowed = new Set(candidates
-    .filter(candidate => candidate.backend === backend)
-    .map(candidate => candidate.id));
+  const allowed = new Set<string>();
+  for (const candidate of candidates) {
+    if (candidate.backend !== backend) continue;
+    allowed.add(backend === "routed" ? `${candidate.provider}/${candidate.id}` : candidate.id);
+  }
   // Preserve the response contract: allowedModels lists both always-configurable
   // auth-slot ids even though the pair gate below binds each to its own backend.
   allowed.add(AUTH_SLOT_MODELS.codex);
   allowed.add(AUTH_SLOT_MODELS.anthropic);
+  const routedNote = backend === "routed"
+    ? ' — the routed backend requires a provider-namespaced model ("provider/model") naming an eligible keyed openai-responses provider'
+    : requested.includes("/")
+      ? ' — a provider-namespaced model requires webSearch.backend "routed"'
+      : "";
   return {
     error: `${field}: backend/model pair "${backend}/${requested}" is not a web-search sidecar candidate — ` +
-      "the model must be picker-visible and runnable by that executor-backed backend (or its auth-slot model)",
+      "the model must be picker-visible and runnable by that executor-backed backend (or its auth-slot model)" + routedNote,
     allowedModels: [...allowed].sort(),
   };
 }

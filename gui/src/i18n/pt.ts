@@ -738,6 +738,7 @@ export const pt: Record<TKey, string> = {
   "dash.webSearchSidecar": "Sidecar de busca na web",
   "dash.webSearchSidecarHint": "Escolha o backend e o modelo usados para busca na web em modelos roteados.",
   "dash.webSearchOff": "Desligado",
+  "dash.webSearchUseProvider": "Usar a busca do modelo principal",
   "dash.webSearchCodexSync": "Salvo. A configuração do Codex não foi reescrita — execute Sincronizar modelos para aplicá-la.",
   "dash.webSearchStream": "Transmitir respostas ao vivo",
   "dash.webSearchStreamHint": "Transmite ao vivo o texto inicial e o raciocínio do modelo até ele decidir por uma chamada de ferramenta; o restante do turno continua em buffer para a interceptação da busca. O texto escrito antes de uma busca pode se repetir parcialmente.",

@@ -24,10 +24,12 @@ import { resolveDevinWebSearchSnapshot, runDevinWebSearch } from "./devin-execut
 import { runExaWebSearch } from "./exa-executor";
 import type { SidecarOutcome, SidecarSettings } from "./executor";
 import { runGeminiWebSearch } from "./gemini-executor";
+import { runRoutedWebSearch } from "./routed-executor";
 import {
   findAnthropicSidecarProvider,
   findGeminiSidecarProvider,
   findXaiSidecarProvider,
+  findRoutedWebSearchSidecar,
   resolveSidecarBackend,
   xaiSearchOptionsFromConfig,
 } from "./sidecar-providers";
@@ -58,6 +60,7 @@ const DEFAULT_BACKEND_MODELS = {
   gemini: "gemini-3.8-flash",
   // Exa ignores model; the placeholder only satisfies SidecarSettings.
   exa: "gpt-5.6-luna",
+  routed: "",
 } as const;
 
 export type AlphaSearchSidecarBackend = keyof typeof DEFAULT_BACKEND_MODELS;
@@ -66,6 +69,7 @@ type ResolvedAlphaSearchSidecar =
   | { backend: "anthropic"; providerName: string; provider: OcxProviderConfig; config: OcxConfig }
   | { backend: "xai"; providerName: string; provider: OcxProviderConfig }
   | { backend: "gemini"; providerName: string; provider: OcxProviderConfig }
+  | { backend: "routed"; providerName: string; provider: OcxProviderConfig; model: string }
   | { backend: "exa"; apiKey: string };
 
 /**
@@ -97,7 +101,7 @@ export function resolveAlphaSearchSidecar(config: OcxConfig): AlphaSearchSidecar
   // The master switch is the operator saying this sidecar may not run. planWebSearch honors it the
   // same way, and ignoring it here would make `enabled: false` mean "off for the routed loop, on
   // for alpha/search" — the one reading under which a disabled backend still spends money.
-  if (sidecar?.enabled === false) return { status: "unconfigured" };
+  if (sidecar?.enabled === false || sidecar?.useProviderSearch === true) return { status: "unconfigured" };
   const backend = resolveSidecarBackend(sidecar?.backend);
   if (backend === "openai") return { status: "unconfigured" };
   switch (backend) {
@@ -128,6 +132,11 @@ export function resolveAlphaSearchSidecar(config: OcxConfig): AlphaSearchSidecar
       const apiKey = sidecar?.exaApiKey;
       return typeof apiKey === "string" && apiKey.length > 0
         ? { status: "ready", sidecar: { backend, apiKey } }
+        : { status: "missing-credential", backend };
+    }
+    case "routed": {
+      const found = findRoutedWebSearchSidecar(config);
+      return found ? { status: "ready", sidecar: { backend, ...found } }
         : { status: "missing-credential", backend };
     }
   }
@@ -208,6 +217,9 @@ async function runAlphaSearchQuery(
       return runGeminiWebSearch(query, resolved.providerName, resolved.provider, settings, signal);
     case "exa":
       return runExaWebSearch(query, resolved.apiKey, settings, signal);
+    case "routed":
+      return runRoutedWebSearch(query, resolved.providerName, resolved.provider,
+        { ...settings, model: resolved.model }, { type: "web_search" }, signal);
   }
 }
 
@@ -298,9 +310,8 @@ function formatAlphaSearchBody(text: string, sources: SidecarOutcome["sources"])
 }
 
 const NO_FORWARD_PROVIDER_MESSAGE =
-  "Built-in web search needs a ChatGPT forward provider, but none is configured in opencodex. "
-  + "Routed and OpenAI API-key providers cannot serve /v1/alpha/search. "
-  + "Configure webSearchSidecar.backend (anthropic, xai, gemini, or exa) with that backend's credential instead.";
+  "Built-in /v1/alpha/search needs a ChatGPT forward provider, but none is configured in opencodex. "
+  + "Configure webSearchSidecar.backend (anthropic, xai, gemini, exa, or routed) with that backend's credential instead.";
 
 /**
  * What a named backend is missing, said in the operator's own terms.
@@ -315,6 +326,7 @@ function missingCredentialMessage(backend: AlphaSearchSidecarBackend): string {
     xai: "no usable stored Grok OAuth account was found",
     gemini: "no usable stored Antigravity OAuth account with a discovered project was found",
     exa: "webSearchSidecar.exaApiKey is not set",
+    routed: "the selected provider/model is unavailable or has no usable API key",
   };
   return "Built-in web search is configured to use the " + backend + " backend, but "
     + detail[backend] + ". Restore that backend's credential, or choose another "
@@ -344,7 +356,7 @@ export async function handleAlphaSearchSidecarFallback(
     return formatErrorResponse(400, "invalid_request_error", NO_FORWARD_PROVIDER_MESSAGE);
   }
   const resolved = resolution.sidecar;
-  if (logCtx) logCtx.provider = resolved.backend;
+  if (logCtx) logCtx.provider = resolved.backend === "routed" ? resolved.providerName : resolved.backend;
 
   // This backend is a paid destination like any other, and the operator's
   // configuration -- not the caller -- decides which one and which model. A key
@@ -359,7 +371,7 @@ export async function handleAlphaSearchSidecarFallback(
     typeof requestedModel === "string" && requestedModel.trim() ? requestedModel : undefined,
     {
       providerName: resolved.backend === "exa" ? resolved.backend : resolved.providerName,
-      modelId: settings.model,
+      modelId: resolved.backend === "routed" ? resolved.model : settings.model,
     },
   );
   if (denial) return denial;

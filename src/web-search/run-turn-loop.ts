@@ -37,6 +37,7 @@ import type { AuxiliaryModelSend } from "../lib/request-execution-budget";
 import { runXaiWebSearch } from "./xai-executor";
 import { runGeminiWebSearch } from "./gemini-executor";
 import { runExaWebSearch } from "./exa-executor";
+import { runRoutedWebSearch } from "./routed-executor";
 import { formatWebSearchResults } from "./format-result";
 import { cloneProviderOpaqueToolCallMetadata } from "../responses/provider-opaque-metadata";
 import { redactSecretString } from "../lib/redact";
@@ -297,6 +298,12 @@ export async function* runTurnWebSearchLoop(
           return deps.exaApiKey
             ? await runExaWebSearch(query, deps.exaApiKey, plan.settings, signal)
             : { text: "", sources: [], error: "exa backend selected without an exaApiKey" };
+        case "routed":
+          // L10: the operator-named keyed provider executes the hosted web_search on its
+          // own Responses endpoint; fail closed without a resolved provider.
+          return plan.routedSidecar
+            ? await runRoutedWebSearch(query, plan.routedSidecar.providerName, plan.routedSidecar.provider, plan.settings, plan.hostedTool, signal, deps.dispatchSidecarSend)
+            : { text: "", sources: [], error: "routed backend selected without a resolved keyed provider" };
         default:
           return deps.forwardProvider
             ? await runWebSearch(query, plan.hostedTool, deps.forwardProvider, deps.forwardHeaders ?? new Headers(), plan.settings, signal, deps.recordSidecarOutcome, plan.forwardSidecar?.beforeDispatch)

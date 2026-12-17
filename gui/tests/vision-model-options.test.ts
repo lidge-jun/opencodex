@@ -21,6 +21,12 @@ const serverOptions: VisionModelOption[] = [
   { value: "claude-haiku-4-5", label: "claude-haiku-4-5", backend: "anthropic", baseline: true },
 ];
 
+test("custom web search selection saves the server's provider-qualified route", () => {
+  const model = "azu-lab4/gpt-6-luna";
+  const options = webSearchModelOptionsForPicker([{ value: model, label: model, backend: "routed", model }], [], undefined);
+  expect(webSearchSidecarSelectionForModel([], options, model)).toEqual({ backend: "routed", model });
+});
+
 test("the server list wins over the legacy provider-name list", () => {
   const options = visionModelOptions(serverOptions, models, "gpt-5.6-luna");
   expect(options.map(option => option.value)).toEqual(["gpt-5.6-luna", "claude-haiku-4-5"]);

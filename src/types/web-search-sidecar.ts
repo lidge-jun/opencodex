@@ -1,6 +1,8 @@
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
 
 export interface OcxWebSearchSidecarConfig {
+  /** Use the conversation provider's native search instead of any search sidecar. */
+  useProviderSearch?: boolean;
   /** Explicit Anthropic account pool; unset inherits the request's instance. */
   anthropicInstance?: AnthropicInstanceId;
   /** Master switch. Default: enabled when a forward (ChatGPT) provider exists and the caller is logged in. */
@@ -11,12 +13,15 @@ export interface OcxWebSearchSidecarConfig {
    * model authenticated by the STORED anthropic OAuth credential. "xai" runs Grok hosted web_search
    * and optional x_search through stored Grok OAuth. "gemini" (google_search grounding via the
    * Antigravity CCA transport) and "exa" (non-LLM search JSON via an operator key) are explicit-only
-   * and stay inactive until their executors ship. Unset ALWAYS resolves to "openai"; no backend is ever
-   * auto-selected from credential availability (that once sent incompatible models to the
+   * and stay inactive until their executors ship. "routed" dispatches the hosted web_search tool to
+   * the operator-NAMED keyed openai-responses provider — webSearchSidecar.model is
+   * provider-namespaced ("provider/model"), and the named deployment must implement the hosted tool
+   * (Azure OpenAI /openai/v1 is the reference target). Unset ALWAYS resolves to "openai"; no backend
+   * is ever auto-selected from credential availability (that once sent incompatible models to the
    * Anthropic API — see resolveSidecarBackend).
    */
-  backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa";
-  /** Sidecar model that runs the real server-side web_search (must be a native ChatGPT model). */
+  backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa" | "routed";
+  /** Sidecar model that runs the real server-side web_search; for the "routed" backend it is provider-namespaced ("provider/model"). */
   model?: string;
   /**
    * Operator-supplied Exa API key for the "exa" backend. Management GET responses never echo it,

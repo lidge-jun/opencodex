@@ -28,7 +28,7 @@ const CLAUDE_USAGE = `Usage:
       [--classifier-model <id|->] [--classifier-fallbacks <id,id|->] [--classifier-stage1 <id|native|->]
       [--classifier-effort <none|minimal|low|medium|high|xhigh|max|->]
       [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->]
-      [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->]
+      [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|routed|->]
       [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]
   ocx claude config set --first-party <on|off> [--json]`;
 

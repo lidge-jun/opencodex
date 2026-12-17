@@ -7,10 +7,11 @@
 import type { OcxConfig, OcxProviderConfig, OcxWebSearchSidecarConfig } from "../types";
 import { resolveSidecarAuth, resolveAnthropicHelperInstance } from "../sidecar/auth";
 import { getAccountSet } from "../oauth/store";
+import { resolveProviderApiKeyPassively } from "../providers/api-key-resolve";
 import type { XaiSearchOptions } from "./xai-executor";
 
 /** Every backend id the config union admits. New ids are explicit-only and inert until their executor ships. */
-export type WebSearchBackendId = "openai" | "anthropic" | "xai" | "gemini" | "exa";
+export type WebSearchBackendId = "openai" | "anthropic" | "xai" | "gemini" | "exa" | "routed";
 
 /**
  * Precedence: explicit config wins; unset defaults to "openai" (ChatGPT forward path). The
@@ -27,8 +28,54 @@ export type WebSearchBackendId = "openai" | "anthropic" | "xai" | "gemini" | "ex
 export function resolveSidecarBackend(
   explicit: WebSearchBackendId | undefined,
 ): WebSearchBackendId {
-  if (explicit === "anthropic" || explicit === "xai" || explicit === "gemini" || explicit === "exa") return explicit;
+  if (explicit === "anthropic" || explicit === "xai" || explicit === "gemini" || explicit === "exa" || explicit === "routed") return explicit;
   return "openai";
+}
+
+/** A keyed openai-responses provider the "routed" backend may dispatch a hosted web_search to. */
+export interface RoutedWebSearchSidecar {
+  providerName: string;
+  provider: OcxProviderConfig;
+  /** The BARE model id (namespace stripped) POSTed verbatim to the provider's /responses. */
+  model: string;
+}
+
+/**
+ * Eligibility for the routed backend, mirroring what the images sidecar requires of a keyed
+ * custom provider: enabled, openai-responses adapter, API-key auth, and a resolvable key.
+ * The hosted web_search tool only exists on Responses-shaped key-auth endpoints — Azure
+ * OpenAI's /openai/v1 surface is the reference target (its Responses API implements the
+ * hosted web_search tool with a plain API-key bearer). Forward/OAuth providers cannot be
+ * addressed with a bearer key on this path and stay ineligible.
+ */
+export function isEligibleRoutedWebSearchProvider(provider: OcxProviderConfig | undefined): boolean {
+  if (!provider || provider.disabled === true) return false;
+  if (provider.adapter !== "openai-responses") return false;
+  if (provider.authMode !== undefined && provider.authMode !== "key") return false;
+  try { return !!resolveProviderApiKeyPassively(provider.apiKey)?.trim(); }
+  catch { return false; }
+}
+
+/**
+ * Resolve the routed web-search target from the provider-NAMESPACED sidecar model
+ * ("provider/model" — vision's routed-backend option shape). The segment after the FIRST
+ * slash is the model id, so a model id that itself contains a slash still routes (the split
+ * is positional, matching vision's resolveRoutedVisionTarget). Vision's routed backend
+ * resolves through the proxy's own routing because describing an image is a plain model
+ * call; search cannot — a hosted web_search tool must be executed by a provider whose API
+ * implements it — so this is a direct config lookup that FAILS CLOSED on every other
+ * shape: missing model, bare (un-namespaced) model, unknown provider, or an ineligible
+ * provider row.
+ */
+export function findRoutedWebSearchSidecar(config: OcxConfig): RoutedWebSearchSidecar | undefined {
+  const model = config.webSearchSidecar?.model;
+  if (!model) return undefined;
+  const sep = model.indexOf("/");
+  if (sep <= 0 || !model.slice(sep + 1).trim()) return undefined;
+  const providerName = model.slice(0, sep);
+  const provider = Object.hasOwn(config.providers, providerName) ? config.providers[providerName] : undefined;
+  if (!provider || !isEligibleRoutedWebSearchProvider(provider)) return undefined;
+  return { providerName, provider, model: model.slice(sep + 1) };
 }
 
 /** A configured anthropic-adapter OAuth provider whose ACTIVE stored account is usable (not needs-reauth). */
