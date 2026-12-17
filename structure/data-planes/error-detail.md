@@ -9,9 +9,9 @@ of the attempts), so it bounds tiers and drops upstream fields itself even for a
 through the disk reader. A row keeps:
 
 - `errorCode` from the literal `LOG_ERROR_CODES` vocabulary or a proxy-formatted `http_NNN`; any other
-  value (an upstream code that reached a writer) collapses to the status fallback (`invalid_request_error`,
-  `invalid_api_key`, `permission_denied`, `rate_limit_exceeded`, `client_closed_request`,
-  `server_is_overloaded`, `upstream_server_error`, `http_NNN`, else `upstream_error`). Attempt codes are
+  value (an upstream code that reached a writer) collapses to the status fallback (`invalid_request_error`, `invalid_api_key`, `permission_denied`, `rate_limit_exceeded`, `client_closed_request`,
+  `server_is_overloaded`, `upstream_server_error`, `http_NNN`, else `upstream_error`). Both replay-refusal codes are in the vocabulary, so a [Chat refusal](replay-refusals.md#client-projection) delivered as an HTTP error keeps its code on the 429 row with `failureCause: transport-ambiguous` while the client body is typed `upstream_error`, not a rate limit;
+  only the in-process refusal marker makes that row's `terminalSource` `synthetic`, because a code read from a wire body is upstream evidence another process may have written. Attempt codes are
   normalized the same way, and upstream text fields removed from attempts, in place. `classifyError`
   keeps Meta's Muse Code subscription refusal in `subscription_required` rather than
   `permission_denied`: a 403 whose whole `error.message` is that sentence names a plan restriction on
