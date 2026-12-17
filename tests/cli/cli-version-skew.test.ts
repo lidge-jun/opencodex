@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { computeVersionSkew, isConfirmedVersionMatch, schedulerRestartRefusedLink, withLinkChildSkewAdvice } from "../../src/cli/version-skew";
 import { childLinkOwner } from "../../src/cli/status";
+import { teardownClientLink } from "../../src/client/link-teardown";
 import { packageVersion } from "../../src/cli/help";
 import { shouldNoticeVersionSkew } from "../../src/cli/version-skew-notice";
 import { spawnSync } from "node:child_process";
@@ -162,6 +163,15 @@ describe("linked Windows Child skew advice", () => {
     expect(skew.warning).not.toContain("--expect-link");
   });
 
+  test("a Child-initiated link without its sidecar names the Home revoke the disconnect cannot run", () => {
+    const skew = withLinkChildSkewAdvice(computeVersionSkew("2.100.12", "2.43.0"), { linkId: "lnk_m", owner: "child-manual-revoke" });
+    expect(skew.warning).toEndWith("so ocx service restart refuses here. "
+      + "Run ocx disconnect here, then ocx link revoke --link-id lnk_m on the Home, because this Child's client-link.json "
+      + "no longer names the link and the disconnect cannot revoke it there, then ocx service restart here, then connect this Child to the Home again.");
+    expect(skew.warning).not.toContain("--expect-link");
+    expect(skew.warning).not.toContain("it also revokes");
+  });
+
   test("an unknown owner gets an inspection step, never a disconnect the guard refuses", () => {
     const skew = withLinkChildSkewAdvice(computeVersionSkew("2.100.12", "2.43.0"), { linkId: "lnk_u", owner: "unknown" });
     expect(skew.warning).toEndWith("so ocx service restart refuses here. "
@@ -194,11 +204,42 @@ describe("linked Windows Child skew advice", () => {
   const marker = (linkId: string) => () => ({ kind: "link" as const, linkId });
   const sidecar = (linkId: string) => () => ({ linkId }) as never;
 
-  test("either record naming the link marks it Child-started, even when the other cannot be read", () => {
-    expect(childLinkOwner("lnk_a", { marker: marker("lnk_a"), sidecar: broken })).toBe("child");
+  test("a sidecar naming the link marks it Child-started, even when the marker cannot be read", () => {
+    expect(childLinkOwner("lnk_a", { marker: marker("lnk_a"), sidecar: sidecar("lnk_a") })).toBe("child");
     expect(childLinkOwner("lnk_a", { marker: broken, sidecar: sidecar("lnk_a") })).toBe("child");
     expect(childLinkOwner("lnk_a", { marker: unreadableMarker, sidecar: sidecar("lnk_a") })).toBe("child");
-    expect(childLinkOwner("lnk_a", { marker: marker("lnk_a"), sidecar: () => null })).toBe("child");
+  });
+
+  test("the marker alone marks it Child-started with a revoke left for the Home", () => {
+    expect(childLinkOwner("lnk_a", { marker: marker("lnk_a"), sidecar: () => null })).toBe("child-manual-revoke");
+    expect(childLinkOwner("lnk_a", { marker: marker("lnk_a"), sidecar: broken })).toBe("child-manual-revoke");
+    expect(childLinkOwner("lnk_a", { marker: marker("lnk_a"), sidecar: sidecar("lnk_b") })).toBe("child-manual-revoke");
+  });
+
+  // The plain disconnect's teardown (src/client/link-teardown.ts) reaches the Home only through the
+  // sidecar's alias, so "child" must mean exactly the records under which it tries the revoke.
+  test("child means the plain disconnect tries the Home revoke itself", async () => {
+    const cases = [
+      { marker: marker("lnk_a"), sidecar: sidecar("lnk_a") },
+      { marker: marker("lnk_a"), sidecar: () => null },
+      { marker: marker("lnk_a"), sidecar: broken },
+      { marker: marker("lnk_a"), sidecar: sidecar("lnk_b") },
+      { marker: broken, sidecar: sidecar("lnk_a") },
+    ];
+    for (const reads of cases) {
+      let sshRuns = 0;
+      await teardownClientLink({
+        readSidecar: () => {
+          const state = reads.sidecar();
+          return state ? { linkId: (state as { linkId: string }).linkId, alias: "home", hubHostKeyFingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAA", peerListenerPort: 10100, tunnelPort: 41000 } : null;
+        },
+        connectedLinkId: () => "lnk_a",
+        reapOrphanTunnel: async () => ({ tunnel: "none" }) as never,
+        runner: { run: async () => { sshRuns++; return { code: 0, stdout: "", stderr: "" }; } } as never,
+        knownHostsFile: "/nonexistent/known_hosts",
+      });
+      expect(childLinkOwner("lnk_a", reads)).toBe(sshRuns === 1 ? "child" : "child-manual-revoke");
+    }
   });
 
   test("both records read and neither naming the link marks it Home-started", () => {

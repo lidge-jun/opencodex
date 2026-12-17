@@ -10,8 +10,8 @@ afterEach(() => { for (const root of roots.splice(0)) { unlinkSync(join(root, "a
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "desktop-identity-")); roots.push(root);
   const path = join(root, "auth.json"); let revision = 0;
-  const write = (id = "fixture-A", access = "synthetic-access-A") => {
-    const claims = { "https://api.openai.com/auth": { chatgpt_account_id: id, chatgpt_user_id: "fixture-user", chatgpt_plan_type: "pro" } };
+  const write = (id = "fixture-A", access = "synthetic-access-A", plan = "pro") => {
+    const claims = { "https://api.openai.com/auth": { chatgpt_account_id: id, chatgpt_user_id: "fixture-user", chatgpt_plan_type: plan } };
     writeFileSync(path, JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: id, access_token: access,
       id_token: `fixture.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.fixture` } }));
     const timestamp = new Date(Date.now() + ++revision * 2000); utimesSync(path, timestamp, timestamp);
@@ -189,5 +189,14 @@ for (const failure of ['mismatch', 'null', 'throw'] as const) {
     expect(await pending).toMatchObject({ accepted: false, reason: 'identity-not-verified' });
     expect(ctl.snapshot()).toEqual(current);
     expect(await ctl.rewriteJson(JSON.stringify(usage), exchange)).not.toBeNull();
+  });
+}
+
+for (const plan of ["prolite", "promax", "team", "business", "enterprise", "edu", "free", "go", "unknown"]) {
+  test(`native identity checks personal plan ${plan}`, async () => {
+    const io = fixture(); io.write("fixture-A", "synthetic-access-A", plan);
+    const identity = await createNativeIdentityReader(io.path).readCurrentIdentity();
+    if (["prolite", "promax"].includes(plan)) expect(identity).toMatchObject({ plan, structure: "personal" });
+    else expect(identity).toBeNull();
   });
 }

@@ -250,6 +250,40 @@ describe("wham usage path", () => {
     expect(getAccountQuota(ACCOUNT)?.weeklyPercent).toBe(98);
   });
 
+  test("measured updates retain omitted reset times and replace valid ones", () => {
+    const weeklyReset = secondsFromNow(3600);
+    const monthlyReset = secondsFromNow(7200);
+    updateAccountQuota(ACCOUNT, 47, weeklyReset, 51, monthlyReset);
+
+    updateAccountQuota(ACCOUNT, 54, undefined, 58);
+    expect(getAccountQuota(ACCOUNT)).toMatchObject({
+      weeklyPercent: 54, weeklyResetAt: weeklyReset,
+      monthlyPercent: 58, monthlyResetAt: monthlyReset,
+    });
+
+    updateAccountQuota(ACCOUNT, 62, weeklyReset + 60, 66, monthlyReset + 60);
+    expect(getAccountQuota(ACCOUNT)).toMatchObject({
+      weeklyPercent: 62, weeklyResetAt: weeklyReset + 60,
+      monthlyPercent: 66, monthlyResetAt: monthlyReset + 60,
+    });
+  });
+
+  test("an invalid reset clears only the explicitly measured window's deadline", () => {
+    const weeklyReset = secondsFromNow(3600);
+    const monthlyReset = secondsFromNow(7200);
+    updateAccountQuota(ACCOUNT, 47, weeklyReset, 51, monthlyReset);
+
+    updateAccountQuota(ACCOUNT, 54, -1, undefined, -1);
+    const afterWeekly = getAccountQuota(ACCOUNT);
+    expect(afterWeekly).toMatchObject({ weeklyPercent: 54, monthlyPercent: 51, monthlyResetAt: monthlyReset });
+    expect(afterWeekly?.weeklyResetAt).toBeUndefined();
+
+    updateAccountQuota(ACCOUNT, 62, weeklyReset, 66, -1);
+    const afterMonthly = getAccountQuota(ACCOUNT);
+    expect(afterMonthly).toMatchObject({ weeklyPercent: 62, weeklyResetAt: weeklyReset, monthlyPercent: 66 });
+    expect(afterMonthly?.monthlyResetAt).toBeUndefined();
+  });
+
   test("a real WHAM weekly value always wins over the carry", () => {
     setAccountQuotaFromParsed(ACCOUNT, { weeklyPercent: 98, weeklyResetAt: secondsFromNow(-3600) });
 

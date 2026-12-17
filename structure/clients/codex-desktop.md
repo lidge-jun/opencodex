@@ -380,3 +380,5 @@ updates only this field and its live comparison baseline, so a later unrelated s
 undo the committed preference or overwrite newer disk edits. Publication-side errors remain
 errors, with verified disk state adopted rather than speculative rollback or request replay.
 Invalid/missing configuration cannot be recreated by toggling this setting.
+
+The desktop usage compatibility identity accepts the personal plus, pro, prolite and promax plans. Workspace, free and unknown plans remain ineligible for usage rewriting.

@@ -147,6 +147,13 @@ export function toolCallArgumentsCouldBeJson(args: string): boolean {
     || first === "n";
 }
 
+/** Combo routing can still try a backup before any output reaches the client. */
+export function undeclaredToolError(comboAttempt?: boolean) {
+  return comboAttempt
+    ? { status: 502, errorType: "upstream_error" }
+    : { status: 400, errorType: "invalid_request_error" };
+}
+
 export function adapterFailureFromEvent(event: Extract<AdapterEvent, { type: "error" }>, proxyErrorContext?: object): { httpStatus: number; error: OcxErrorPayload } {
   const message = redactSecretString(event.message);
   if (event.status === undefined && event.errorType === undefined && event.code === undefined) {

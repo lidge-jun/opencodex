@@ -598,6 +598,12 @@ describe("management and data-plane credential separation", () => {
           method: "POST", headers, body: "{}",
         });
         expect(context.status).toBe(token === "data-secret" ? 400 : 401);
+        for (const path of ["/v1/memories/trace_summarize", "/backend-api/codex/memories/trace_summarize"]) {
+          const memory = await fetch(new URL(path, server.url), { method: "POST", headers, body: "not json" });
+          expect(memory.status).toBe(token === "data-secret" ? 400 : 401);
+          const wrongMethod = await fetch(new URL(path, server.url), { method: "GET", headers });
+          expect(wrongMethod.status).toBe(404);
+        }
         const management = await fetch(new URL("/backend-api/codex/api/config", server.url), { headers });
         expect(management.status).toBe(404);
       }

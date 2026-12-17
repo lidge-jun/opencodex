@@ -21,6 +21,7 @@ import {
   MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES,
 } from "../../src/adapters/agy-acp/acp";
 import { AgyAcpTreeCleanupError, createTurnWorkspace, reapProcessTree, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
+import { clientTranscriptTokens, floorTranscriptUsage, withClientTranscriptFloor } from "../../src/adapters/agy-acp/transcript-usage";
 import * as windowsAcl from "../../src/lib/windows-secret-acl";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
@@ -619,6 +620,63 @@ describe("agy acp turn", () => {
       type: "done",
       usage: { inputTokens: 14_000, outputTokens: 200 },
     }]);
+  });
+
+  // Kevin's thread: agy reported ~83k for a Codex transcript that Claude later counted at 1.1M.
+  test("reports the client transcript as the context in use when agy's clipped session is smaller", async () => {
+    const req = parsed();
+    req.context.messages = [
+      { role: "user", content: "inspect the pull requests", timestamp: 0 },
+      { role: "assistant", content: [{ type: "toolCall", id: "call_big", name: "exec", arguments: { cmd: "gh pr diff" } }], timestamp: 0 },
+      { role: "toolResult", toolCallId: "call_big", toolName: "exec", content: "diff line\n".repeat(60_000), isError: false, timestamp: 0 },
+      { role: "user", content: "continue", timestamp: 0 },
+    ];
+    const h = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "usage_update", used: 45_000, size: 1_000_000 });
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } });
+      api.reply(frame.id, { stopReason: "end_turn", usage: { inputTokens: 44_000, outputTokens: 120 } });
+      return true;
+    }), { parsed: req });
+    const promptFrame = h.sent.find(frame => frame.method === "session/prompt");
+    const promptBytes = (promptFrame?.params.prompt as Array<{ text?: string }>).reduce((sum, block) => sum + Buffer.byteLength(block.text ?? ""), 0);
+    expect(promptBytes).toBeLessThan(MAX_ACP_PROMPT_CHARS + 1_000);
+    const transcript = clientTranscriptTokens(req, provider);
+    expect(transcript).toBeGreaterThan(140_000);
+    expect(terminal(h)).toEqual([{
+      type: "done",
+      usage: { inputTokens: 44_000, outputTokens: 120, contextTotalTokens: transcript + 120 },
+    }]);
+  });
+
+  test("keeps agy's own checkpoint when it is at least the client transcript or cannot be measured, and floors incomplete usage", () => {
+    const usage = { inputTokens: 9_000, outputTokens: 100, contextTotalTokens: 9_500 };
+    expect(withClientTranscriptFloor(usage, 9_000)).toBe(usage);
+    expect(withClientTranscriptFloor({ inputTokens: 9_000, outputTokens: 100 }, 8_000)).toEqual({ inputTokens: 9_000, outputTokens: 100 });
+    expect(withClientTranscriptFloor(usage, 20_000)).toEqual({ ...usage, contextTotalTokens: 20_100 });
+    const seen: unknown[] = [];
+    const emit = floorTranscriptUsage(event => seen.push(event), 20_000);
+    emit({ type: "incomplete", reason: "max_output_tokens", usage: { inputTokens: 1_000, outputTokens: 10 } });
+    emit({ type: "text_delta", text: "x" });
+    emit({ type: "error", message: "failed", usage: { inputTokens: 1_000, outputTokens: 0 } });
+    expect(seen).toEqual([
+      { type: "incomplete", reason: "max_output_tokens", usage: { inputTokens: 1_000, outputTokens: 10, contextTotalTokens: 20_010 } },
+      { type: "text_delta", text: "x" },
+      { type: "error", message: "failed", usage: { inputTokens: 1_000, outputTokens: 0 } },
+    ]);
+    const passthrough = (event: unknown) => seen.push(event);
+    expect(floorTranscriptUsage(passthrough, 0)).toBe(passthrough);
+
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    const unwalkable = parsed();
+    unwalkable.context.messages = [{ role: "assistant", content: [{ type: "toolCall", id: "call_cyclic", name: "exec", arguments: cyclic }], timestamp: 0 }];
+    expect(clientTranscriptTokens(unwalkable, provider)).toBe(0);
+    const kept: unknown[] = [];
+    floorTranscriptUsage(event => kept.push(event), () => clientTranscriptTokens(unwalkable, provider))(
+      { type: "done", usage: { inputTokens: 1_000, outputTokens: 10 } },
+    );
+    expect(kept).toEqual([{ type: "done", usage: { inputTokens: 1_000, outputTokens: 10 } }]);
   });
 
   test.each(["embedded", "standalone"])("redaction retains lexical context at the drain boundary (%s)", async mode => {
@@ -1261,6 +1319,7 @@ describe("host tools and multimodal replay", () => {
     expect(first.sent.find(frame => frame.id === 101)?.result).toEqual({ outcome: { outcome: "cancelled" } });
     const start = first.events.find(event => event.type === "tool_call_start");
     expect(start?.name).toBe(tool.name);
+    expect(start?.id).toMatch(/^call_[A-Za-z0-9]{32}$/);
     expect(first.events.find(event => event.type === "tool_call_delta")).toMatchObject({
       arguments: JSON.stringify({ rows: [{ text: "café", ready: false }, null] }),
     });
@@ -1318,6 +1377,7 @@ describe("host tools and multimodal replay", () => {
       api.request(201, "session/request_permission", { sessionId: "s1", toolCall: { ...call, name: "shell" } });
       api.request(202, "session/request_permission", { sessionId: "another-session", toolCall: call });
       api.notify({ sessionUpdate: "tool_call", ...call, status: "failed" });
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
       api.reply(frame.id, { stopReason: "end_turn" });
       return true;
     }), { parsed: withTool(), deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });

@@ -48,12 +48,18 @@ window overrides the provider window, then the provider context cap bounds eithe
 share validation and precedence through `nativeOpenAiConfiguredContextLimit` in
 `src/codex/catalog/metadata.ts`. Strict normalization preserves the maximum for trusted
 account-selector native rows too; ordinary routed rows remain bounded by their effective window.
-Compaction and max input still follow the effective default
-window, including retained lower soft budgets. Native capacity remains defined by the
+Compaction and max input still follow the effective default window. When a per-model setting
+lowers a native threshold, `src/codex/catalog/native-compaction.ts` records the original and
+applied values with the slug and window. On sync the parser and `src/codex/catalog/access-programs.ts`
+restore that original only for a matching, unedited threshold, then apply the current ceilings
+and soft budget. Unmarked lower thresholds survive. `src/codex/catalog/derive-entry.ts`
+discards the record when cloning a template. `src/codex/catalog/build-entries.ts` binds each
+native selector clone's record to its qualified slug. `src/codex/catalog/reserve.ts` removes
+the source model's record from Reserve. Native capacity remains defined by the
 [native passthrough contract](catalog.md#native-passthrough). Covered by
 `tests/codex-integration/catalog-native-max-context.test.ts`.
 
-Restoring [Persistent on native Astra](catalog-effort-clamp.md) preserves these context limits
+Restoring [Persistent on native and account-bound rows](catalog-effort-clamp.md) preserves these context limits
 and leaves custom provider reasoning settings untouched.
 
 The first-party DeepSeek catalog retains `deepseek-v4-pro`: its retirement plan was withdrawn, and the official models endpoint still advertises it. `src/codex/catalog/parsing.ts` does not exclude that first-party row; third-party exclusions remain provider-specific. `src/providers/registry/entries-core.ts` restores its text-only capability, context window, reasoning controls and inbound-scoped Responses route while retaining Flash as the default. Evidence: [official service continuation notice](https://api-docs.deepseek.com/updates/), checked 2026-10-23.
@@ -68,6 +74,15 @@ The exact `opencode-go` provider reads `limit.context` and `limit.output`
 only after already recognized model fields. The normal config projection
 continues to honor lower limits. Covered by
 `tests/codex-integration/catalog-opencode-go-model-input.test.ts`.
+
+For the dashboard’s Free filter, `src/codex/catalog/model-hints.ts` checks
+`pricing`, `metadata.pricing` and `cost.text` together. Any recognized positive
+rate, including cache reads and writes, makes the row paid. Otherwise every
+published source must contain a complete zero pair with valid zero rates for
+any additional charges. Extra fields on the text price, either side or its cache
+prevent a free label. Only `opencode-go` can qualify on `cost.text` alone.
+The catalog omits `pricingStatus` when the evidence is insufficient. Covered by
+`tests/codex-integration/catalog-free-pricing-status.test.ts`.
 
 OpenCode Go also retains `opencode-go/deepseek-v4-pro`: `src/codex/catalog/parsing.ts`
 does not exclude it while unverified third-party V4 Pro gateway slugs remain in

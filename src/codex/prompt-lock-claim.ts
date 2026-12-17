@@ -70,7 +70,16 @@ export function withLockClaim<T>(
   });
   const peers = (): Array<{ name: string; ticket: number }> => {
     const result: Array<{ name: string; ticket: number }> = [];
-    for (const name of guarded(parents, [], deps, () => readdirSync(directory))) {
+    let names = guarded(parents, [], deps, () => readdirSync(directory));
+    // A Windows listing can briefly include a same-process .CLAIM.tmp alongside our reservation.
+    // Never open or remove that entry. Check the entire directory again under the same witnesses.
+    if (deps.platform === "win32" && ownEntry && names.length === 2 && names.includes(ownName)
+      && names.some(name => name.startsWith(process.pid + "-") && /^[1-9][0-9]*-[0-9A-F]{16}\.CLAIM\.tmp$/.test(name))) {
+      Bun.sleepSync(25);
+      names = guarded(parents, [ownEntry], deps, () => readdirSync(directory));
+      if (!names.includes(ownName)) throw new ChangedClaim("Local reservation disappeared");
+    }
+    for (const name of names) {
       if (name === ownName) continue;
       const peerPath = join(directory, name);
       if (!/^([1-9][0-9]*)-[0-9a-f]{16}\.claim$/.test(name)

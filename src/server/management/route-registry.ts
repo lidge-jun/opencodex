@@ -125,6 +125,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/codex-auth/login/cancel", module: "codex/auth-api/routes", mutates: true },
   { method: "POST", path: "/api/codex-auth/login/code", module: "codex/auth-api/routes", mutates: true },
   { method: "POST", path: "/api/codex-auth/reset-credits/consume", module: "codex/auth-api/routes", mutates: true },
+  { method: "POST", path: "/api/codex-auth/reset-credits/consume-confirmed", module: "codex/auth-api/routes", mutates: true },
   { method: "POST", path: "/api/codex-auth/reset-credits/consume-selected", module: "codex/auth-api/routes", mutates: true },
   { method: "PUT", path: "/api/codex-auth/accounts/alias", module: "codex/auth-api/routes", mutates: true },
   { method: "PUT", path: "/api/codex-auth/accounts/pause", module: "codex/auth-api/routes", mutates: true },
@@ -478,6 +479,8 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/link/operations/{id}", module: "server/management/link-operation", mutates: false, mechanism: "regex" },
   { method: "POST", path: "/api/link/operations/{id}/resolve", module: "server/management/link-operation", mutates: true, mechanism: "regex" },
   { method: "POST", path: "/api/link/issue", module: "server/management/link-routes", mutates: true },
+  { method: "POST", path: "/api/link/ephemeral", module: "server/management/link-routes", mutates: true },
+  { method: "POST", path: "/api/link/ephemeral/renew", module: "server/management/link-routes", mutates: true },
   { method: "POST", path: "/api/link/recover", module: "server/management/link-routes", mutates: true },
   { method: "GET", path: "/api/link/recover", module: "server/management/link-routes", mutates: false },
   // server/management/link-child-ops-routes (reached through link-routes)

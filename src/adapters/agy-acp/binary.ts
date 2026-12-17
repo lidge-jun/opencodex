@@ -5,9 +5,15 @@
  * directory, bounded output and a timeout. A verdict is cached against the real path and file
  * identity, so a replaced or modified binary must be probed again. It never runs for a turn
  * the policy gate already refused.
+ *
+ * A Desktop app launched from the macOS GUI hands the proxy a minimal PATH
+ * (`/usr/bin:/bin:/usr/sbin:/sbin`), so a CLI installed in `~/.local/bin` or by Homebrew is
+ * invisible to a PATH lookup (issue 9731). When PATH has no `agy`, the usual POSIX install
+ * directories are tried; a candidate counts only when it is an executable regular file.
  */
-import { realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 
 /** Includes the terminal sandbox security fix documented in the CLI 1.5.3 changelog. */
 export const AGY_ACP_MIN_VERSION: readonly [number, number, number] = [1, 5, 3];
@@ -15,11 +21,37 @@ export const MAX_AGY_VERSION_OUTPUT_LENGTH = 4096;
 export const AGY_BIN_ENV = "OPENCODEX_AGY_BIN";
 export const AGY_INSTALL_HINT = `Install the Antigravity CLI (agy) ${AGY_ACP_MIN_VERSION.join(".")} or newer and sign in with \`agy acp --login\`, or set OPENCODEX_AGY_BIN to its absolute path.`;
 
-/** The configured absolute override, else `agy` on PATH; undefined when neither resolves. */
-export function resolveAgyBinary(env: NodeJS.ProcessEnv = process.env, which: (name: string) => string | null = name => Bun.which(name)): string | undefined {
+/** POSIX install locations tried after PATH, in order. Windows installs are found on PATH only. */
+export function agyInstallCandidates(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === "win32") return [];
+  const envHome = env.HOME?.trim();
+  const home = envHome && isAbsolute(envHome) ? envHome : homedir();
+  const candidates = ["/usr/local/bin/agy", "/opt/homebrew/bin/agy"];
+  return isAbsolute(home) ? [join(home, ".local", "bin", "agy"), ...candidates] : candidates;
+}
+
+function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The configured absolute override, else `agy` on PATH, else the first executable install
+ * candidate; undefined when none resolves. A set override is never replaced by discovery.
+ */
+export function resolveAgyBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  which: (name: string) => string | null = name => Bun.which(name),
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
   const override = env[AGY_BIN_ENV]?.trim();
   if (override) return isAbsolute(override) ? override : undefined;
-  return which("agy") ?? undefined;
+  return which("agy") ?? agyInstallCandidates(env, platform).find(isExecutableFile);
 }
 
 /** agy --version prints a single line containing the numeric version. */

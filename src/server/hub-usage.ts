@@ -5,7 +5,7 @@ import { parseRange, parseUsageSurface, USAGE_RANGES, USAGE_SURFACES } from "../
 import { parseUsageTimeWindow } from "../usage/time-range";
 import { USAGE_SOURCE_CLIENTS, type UsageSourceClient } from "../usage/source-filter";
 import { getFilteredUsageAggregate } from "./management/usage-aggregate-cache";
-import { isAllowedRequestOrigin, resolveDataPlaneAdmissionSecret, withCors, type DataPlaneAdmissionOptions, type RequestPolicyView } from "./auth-cors";
+import { isAllowedRequestOrigin, linkAdmissionOptions, resolveDataPlaneAdmissionSecret, withCors, type DataPlaneAdmissionOptions, type RequestPolicyView } from "./auth-cors";
 
 /** Read only the ledger rows belonging to an explicitly authenticated configured key. */
 export async function handleHubUsage(req: Request, config: OcxConfig, policy: RequestPolicyView): Promise<Response> {
@@ -14,7 +14,7 @@ export async function handleHubUsage(req: Request, config: OcxConfig, policy: Re
   }), req, policy);
   const error = (code: string, message: string, status: number) => reply({ error: { code, message } }, status);
   const token = req.headers.get("x-opencodex-api-key") ?? "";
-  const options: DataPlaneAdmissionOptions = { linkIngress: policy.linkIngress?.allowedKeyIds };
+  const options: DataPlaneAdmissionOptions = linkAdmissionOptions(policy);
   const admission = resolveDataPlaneAdmissionSecret(token, config, "dedicated", options);
   if (admission?.kind !== "configured") return error("hub_usage_unauthorized", "A configured client data key is required", 401);
   if (!isAllowedRequestOrigin(req, policy)) return error("origin_rejected", "Cross-origin request blocked", 403);

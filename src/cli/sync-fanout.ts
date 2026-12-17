@@ -4,6 +4,7 @@ import type { SyncThenRestart } from "../link/sync-then-restart";
 import type { LinkStatusPayload } from "./link";
 import { LinkStatusError } from "./sync-link-status";
 import { childSkipHint } from "../link/sync-fanout-classify";
+import { OPTIONAL_CLIENT_WARNINGS_HINT, OPTIONAL_CLIENT_WARNINGS_REASON } from "../link/route-sync-warnings";
 
 export { classifySyncResult, classifyVersionProbe, parseOcxVersion, REMOTE_LINK_SYNC_MESSAGE,
   STALE_REMOTE_CATALOG_MESSAGE, type ChildVerdict } from "../link/sync-fanout-classify";
@@ -85,7 +86,8 @@ export async function runHomeFanout(deps: {
         ]);
         // Build the row from the schema's own fields, so an extra key on a runner's result never reaches ocx.sync.fanout/1.
         const hint = child.state === "skipped" ? childSkipHint(child.reason, link.alias)
-          : child.state === "synced" && child.reason?.startsWith("restart-") ? childRestartHint(child.reason, link, deps.restartChildren ?? "app-server", unknownCause) : child.hint;
+          : child.state === "synced" && child.reason?.startsWith("restart-") ? childRestartHint(child.reason, link, deps.restartChildren ?? "app-server", unknownCause)
+          : child.state === "synced" && child.reason === OPTIONAL_CLIENT_WARNINGS_REASON ? OPTIONAL_CLIENT_WARNINGS_HINT : child.hint;
         result.children[index] = { linkId: link.id, alias: link.alias, state: child.state, reason: child.reason, exit: child.exit, ...(hint === undefined ? {} : { hint }) };
       } catch { result.children[index] = classify(link, "failed", "internal-error"); }
       finally { if (timer !== undefined) clearTimeout(timer); }
@@ -134,7 +136,9 @@ export function fanoutExitCode(document: FanoutDocument): number {
   return document.fanout.state === "failed" || document.children.some(child => child.state === "failed" || child.state === "timed-out"
     || (child.state === "skipped" && child.hint !== undefined)
     // A requested restart that did not certainly happen (040 decision 2).
-    || (child.state === "synced" && child.reason?.startsWith("restart-") === true)) ? SYNC_FANOUT_PARTIAL_EXIT : 0;
+    || (child.state === "synced" && child.reason?.startsWith("restart-") === true)
+    // The catalog and Codex settings synced; optional clients reported route warnings.
+    || (child.state === "synced" && child.reason === OPTIONAL_CLIENT_WARNINGS_REASON)) ? SYNC_FANOUT_PARTIAL_EXIT : 0;
 }
 
 export function renderFanoutJson(document: FanoutDocument): string { return JSON.stringify(document); }

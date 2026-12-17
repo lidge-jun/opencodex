@@ -87,10 +87,21 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
           }
         }
         if (result.routeIntent) {
-          for (const row of result.routeIntent.outcomes) {
-            if (row.outcome === "current") continue;
+          // Only a core (Codex) route failure fails the sync; optional clients are partial warnings.
+          const { splitRouteSyncOutcomes, OPTIONAL_CLIENT_WARNINGS_MARKER } = await import("../link/route-sync-warnings");
+          const { core, optional } = splitRouteSyncOutcomes(result.routeIntent.outcomes);
+          for (const row of core) {
             console.error(`Route to ${row.client}: ${row.outcome}.`);
-            if (row.outcome !== "not_installed") process.exitCode = 1;
+            process.exitCode = 1;
+          }
+          for (const row of optional) {
+            console.error(`Route to ${row.client}: ${row.outcome} (warning${row.message ? `: ${terminalSafeText(row.message)}` : ""}).`);
+          }
+          if (optional.length > 0) {
+            // Freshness of the catalog and settings is reported above; this line only names the warnings.
+            console.error(`Partial sync: ${optional.length === 1 ? "1 optional client needs" : `${optional.length} optional clients need`} attention (${optional.map(row => row.client).join(", ")}); they do not fail this sync. See ocx route to status.`);
+            // The Home reads this exact line from a pinned sync (src/link/sync-fanout-classify.ts).
+            if (expectation) console.error(OPTIONAL_CLIENT_WARNINGS_MARKER);
           }
         }
         await handleConnectedSyncCatalogWrite(result, restartScope);
