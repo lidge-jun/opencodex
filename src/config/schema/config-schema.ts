@@ -260,6 +260,8 @@ export const configSchema = z.object({
   compactionAdditionalInstructions: compactionAdditionalInstructionsSchema.optional().catch(undefined),
   compactionRouting: compactionRoutingSchema.optional().catch(undefined),
   compactionRecovery: compactionRecoverySchema.optional().catch(undefined),
+  // Only a literal true enables the same-route overflow shrink; a bad hand edit leaves it off.
+  compactionOverflowShrink: z.boolean().optional().catch(undefined),
   // A bad hand edit disables only this block; writes validate the catch-free leaf first.
   reasoningRetention: reasoningRetentionSchema.optional().catch(undefined),
   nativeReasoningRetention: nativeReasoningRetentionSchema.optional().catch(undefined),

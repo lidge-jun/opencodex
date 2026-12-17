@@ -729,10 +729,13 @@ separately opted-in `allowDevinInvalidArgument` case covers only those remaining
 only on an identified compaction request. The emergency attempt shares the original request's
 send budget and never starts a second recovery attempt.
 
-Native encrypted compaction is outside this recovery path: its original error is retained.
-There is no automatic local truncation mode. A response being accepted is not proof that a
-long conversation retained its goals; verify the next turn on the original model before
-treating an emergency summary as a recovered task.
+Native encrypted compaction is outside this recovery path: its original error is retained. A response being accepted is not
+proof that a long conversation retained its goals; verify the next turn on the original model before treating an emergency
+summary as a recovered task. With `"compactionOverflowShrink": true` (default off), a routed compaction that the provider rejects
+before any output with a classified context overflow (HTTP 400, 413, 422 or 5xx) is retried once on the same route and model with a smaller input, the remedy Codex applies to its own local
+compaction: oversized tool outputs keep their beginning and end, then the oldest model responses are left out whole, each with its reasoning, text, tool calls and their outputs,
+while user, developer and system messages, delegated sub-agent task inputs, earlier summaries and unknown items stay. The provider's
+"X tokens > Y" numbers set the target size when given, otherwise the target is half the input. Protected items can keep the retry above that target. Reasoning does not count toward the target and leaves only with its response, because whether the provider receives it depends on the route, so a history dominated by reasoning can still overflow on the retry. The retry shares the send budget and follows the same refusals as `compactionRecovery`, except the requirement to use a different model. A source reached through a cross-provider redirect is not shrunk. If nothing can be shortened, a configured `compactionRecovery` model is tried as before. If the shortened retry fails or overflows again, the original failure is returned and the emergency model is not tried. A terminal replay refusal from the retry is returned with its retry directive instead, as with `compactionRecovery`. The recovered summary notes that history was shortened.
 
 ### Authless Codex Desktop (opt-in)
 
