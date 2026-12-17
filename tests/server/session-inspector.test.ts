@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,6 +22,7 @@ import {
   resetSessionInspectorForTests,
   updateSessionInspectorSettings,
 } from "../../src/session-inspector";
+import { setSessionInspectorDirHardenerForTests, setSessionInspectorLoadLimitsForTests } from "../../src/session-inspector/store";
 import {
   recordSessionInspectorPayload,
   rememberSessionInspectorIngress,
@@ -1257,5 +1259,74 @@ describe("Session Inspector lineage", () => {
     const raw = JSON.parse(getCapturedSessionDetail("scoped")!.selectedTurn!.rawBodyJson!);
     expect(raw.api_key).toBe("[REDACTED]");
     expect(raw.data.length).toBeLessThan(80);
+  });
+});
+
+describe("Session Inspector disk safety (#9681 carry review)", () => {
+  const sessionsPath = () => join(process.env.OPENCODEX_HOME!, "session-inspector", "sessions");
+  const capture = (conversationId: string) => {
+    captureSessionTurn({
+      requestId: `req-${conversationId}`,
+      conversationId,
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      wireFormatHint: "anthropic",
+      payloadSource: "outbound",
+      body: { model: "claude-sonnet-4-6", messages: [{ role: "user", content: `hello ${conversationId}` }] },
+    });
+    finalizeSessionTurn({ requestId: `req-${conversationId}`, status: 200, durationMs: 5 });
+  };
+  /** Rewrite a persisted snapshot under another session id, optionally padded with whitespace. */
+  const copySnapshot = (from: string, to: string, padBytes = 0) => {
+    const envelope = JSON.parse(gunzipSync(readFileSync(join(sessionsPath(), `${from}.json.gz`))).toString("utf8")) as { session: { id: string } };
+    envelope.session.id = to;
+    const path = join(sessionsPath(), `${to}.json.gz`);
+    writeFileSync(path, gzipSync(Buffer.from(JSON.stringify(envelope) + " ".repeat(padBytes), "utf8")));
+    return path;
+  };
+  afterEach(() => {
+    setSessionInspectorLoadLimitsForTests(null);
+    setSessionInspectorDirHardenerForTests(null);
+  });
+
+  test("hardens both storage directories before a snapshot is written", () => {
+    const hardened: string[] = [];
+    setSessionInspectorDirHardenerForTests(path => { hardened.push(path); });
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("conv-acl");
+    expect(hardened).toContain(join(process.env.OPENCODEX_HOME!, "session-inspector"));
+    expect(hardened).toContain(sessionsPath());
+    expect(readdirSync(sessionsPath())).toContain("conv-acl.json.gz");
+  });
+
+  test("keeps captures in memory only when the directory cannot be hardened", () => {
+    setSessionInspectorDirHardenerForTests(() => { throw new Error("acl unavailable"); });
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("conv-no-acl");
+    expect(listCapturedSessions().map(session => session.id)).toEqual(["conv-no-acl"]);
+    const written = existsSync(sessionsPath()) ? readdirSync(sessionsPath()).filter(file => file.endsWith(".json.gz")) : [];
+    expect(written).toEqual([]);
+  });
+
+  test("skips a snapshot that inflates past the ceiling and loads the rest", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("conv-small");
+    copySnapshot("conv-small", "conv-inflated", 2 * 1024 * 1024);
+    setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1024 * 1024 });
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions().map(session => session.id)).toEqual(["conv-small"]);
+  });
+
+  test("reads only the newest maxSessions snapshots", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true, maxSessions: 5 });
+    capture("conv-0");
+    const base = Date.now() / 1000;
+    utimesSync(join(sessionsPath(), "conv-0.json.gz"), base - 100, base - 100);
+    for (let index = 1; index <= 6; index++) {
+      const path = copySnapshot("conv-0", `conv-${index}`);
+      utimesSync(path, base - 100 + index, base - 100 + index);
+    }
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions().map(session => session.id).sort()).toEqual(["conv-2", "conv-3", "conv-4", "conv-5", "conv-6"]);
   });
 });

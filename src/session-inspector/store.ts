@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -25,9 +26,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { isBodyNonPersistable } from "../responses/state/body-policy";
 import { getConfigDir } from "../config";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
+import { hardenSecretDir, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString } from "../lib/redact";
 import { computeCacheCutoff, placeTurnInTree } from "./analyzer";
 import { parsePromptPayload } from "./parser";
@@ -134,14 +137,34 @@ function legacySessionJsonPath(id: string): string {
   return join(sessionsDir(), `${safeSessionStem(id)}.json`);
 }
 
+/**
+ * Captured prompts are private, so both directories get the per-user ACL other secret stores use.
+ * POSIX modes do nothing on Windows; there the owner-only, inheritable DACL also covers every
+ * snapshot written later. Hardening is required: when it fails, nothing is written.
+ */
+let hardenInspectorDir = (path: string): void => {
+  if (windowsSecretAclApplies()) hardenSecretDir(path, { required: true });
+};
+
+/** Test seam for the Windows directory hardening. */
+export function setSessionInspectorDirHardenerForTests(hardener: ((path: string) => void) | null): void {
+  hardenInspectorDir = hardener ?? ((path: string) => {
+    if (windowsSecretAclApplies()) hardenSecretDir(path, { required: true });
+  });
+}
+
 function ensureDirs(): void {
   const cfgDir = getConfigDir();
   const root = inspectorDir();
   const sessDir = sessionsDir();
   recordOwnedConfigPath(cfgDir, root);
   mkdirSync(sessDir, { recursive: true, mode: 0o700 });
-  try { chmodSync(root, 0o700); } catch { /* best-effort */ }
-  try { chmodSync(sessDir, 0o700); } catch { /* best-effort */ }
+  for (const dir of [root, sessDir]) {
+    const metadata = lstatSync(dir);
+    if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error("session inspector storage must be a real directory");
+    try { chmodSync(dir, 0o700); } catch { /* best-effort */ }
+    hardenInspectorDir(dir);
+  }
 }
 
 function atomicWriteJson(filePath: string, payload: unknown): void {
@@ -461,21 +484,55 @@ function loadSettingsIfNeeded(): void {
   }
 }
 
+/**
+ * Load bounds. Snapshots are local files, but a damaged or hostile one must not turn a restart into
+ * a memory spike: only the newest `maxSessions` files are read, a file larger than the disk budget is
+ * skipped, and decompression stops at a per-file and a total ceiling.
+ */
+const LOAD_LIMIT_DEFAULTS = { maxDecompressedBytes: 128 * 1024 * 1024, maxTotalDecompressedBytes: 512 * 1024 * 1024 };
+let loadLimits = { ...LOAD_LIMIT_DEFAULTS };
+
+/** Test seam for the decompression ceilings. */
+export function setSessionInspectorLoadLimitsForTests(limits: Partial<typeof LOAD_LIMIT_DEFAULTS> | null): void {
+  loadLimits = { ...LOAD_LIMIT_DEFAULTS, ...(limits ?? {}) };
+}
+
+/** The newest session files with this suffix, at most `limit`, skipping ones over `maxBytes`. */
+function newestSessionFiles(dir: string, entries: readonly string[], suffix: string, limit: number, maxBytes: number): string[] {
+  const files: { file: string; mtimeMs: number }[] = [];
+  for (const file of entries) {
+    if (!file.endsWith(suffix) || (suffix === ".json" && file.endsWith(".json.gz"))) continue;
+    try {
+      const metadata = lstatSync(join(dir, file));
+      if (metadata.isFile() && metadata.size <= maxBytes) files.push({ file, mtimeMs: metadata.mtimeMs });
+    } catch { /* ignore vanished file */ }
+  }
+  return files.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, Math.max(0, limit)).map(entry => entry.file);
+}
+
 function loadFromDiskIfNeeded(): void {
   loadSettingsIfNeeded();
   if (sessionsLoaded) return;
   sessionsLoaded = true;
   try {
     const dir = sessionsDir();
-    if (existsSync(dir)) {
+    if (existsSync(dir) && !lstatSync(dir).isSymbolicLink()) {
       const entries = readdirSync(dir);
-      const gzFiles = entries.filter(f => f.endsWith(".json.gz"));
-      const legacyFiles = entries.filter(f => f.endsWith(".json"));
+      const maxFileBytes = cachedSettings.maxDiskMb * 1024 * 1024;
+      const gzFiles = newestSessionFiles(dir, entries, ".json.gz", cachedSettings.maxSessions, maxFileBytes);
+      const legacyFiles = newestSessionFiles(dir, entries, ".json", cachedSettings.maxSessions,
+        Math.min(maxFileBytes, loadLimits.maxDecompressedBytes));
+      let decompressedBytes = 0;
 
       for (const file of gzFiles) {
+        if (decompressedBytes >= loadLimits.maxTotalDecompressedBytes) break;
         try {
           const rawBytes = readFileSync(join(dir, file));
-          const jsonText = Buffer.from(Bun.gunzipSync(rawBytes)).toString("utf8");
+          const remaining = loadLimits.maxTotalDecompressedBytes - decompressedBytes;
+          // zlib throws once the output would pass the ceiling, before allocating the rest.
+          const inflated = gunzipSync(rawBytes, { maxOutputLength: Math.min(loadLimits.maxDecompressedBytes, remaining) });
+          decompressedBytes += inflated.byteLength;
+          const jsonText = inflated.toString("utf8");
           const session = deserializeSession(JSON.parse(jsonText));
           if (session) {
             const repairedThreads = repairSessionThreadContinuations(session.turns);
@@ -491,6 +548,7 @@ function loadFromDiskIfNeeded(): void {
       }
 
       for (const file of legacyFiles) {
+        if (sessions.size >= cachedSettings.maxSessions) break;
         const legacyPath = join(dir, file);
         try {
           const session = deserializeSession(JSON.parse(readFileSync(legacyPath, "utf8")));

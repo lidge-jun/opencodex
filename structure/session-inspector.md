@@ -10,6 +10,7 @@ Enabling capture from the dashboard (`PUT /api/session-inspector/settings`) or s
 
 - Persistent settings live in `OPENCODEX_HOME/session-inspector/settings.json` (`0o600` in a `0o700` directory registered with `recordOwnedConfigPath`), independent of `config.json`.
 - Captured sessions live in memory and (when `persistToDisk` is enabled) under `OPENCODEX_HOME/session-inspector/sessions/<sessionId>.json.gz` (`0o600`), stored as content-deduplicated gzipped envelopes (with automatic on-load migration from legacy uncompressed `.json` files) and bounded progressively by `maxSessions`, `maxTurnsPerSession`, and `maxDiskMb`.
+- Both directories are refused when they are symlinks or not directories, and on Windows they get the owner-only, inheritable ACL from `src/lib/windows-secret-acl.ts` (`hardenSecretDir`, required). When hardening fails, nothing is written and captures stay in memory. On load the store reads only the newest `maxSessions` snapshots, skips files larger than the disk budget, and stops inflating at a per-file and a total ceiling.
 - When `redactSecrets` is enabled (default), known secret/token patterns are redacted and authentication headers are excluded; large base64 media payloads are summarized rather than stored verbatim.
 
 If a single compressed session exceeds the disk budget, the store drops raw copies and older turns first. A newest turn too large to fit remains available in memory only. Logs links use the unique stored conversation ID from matching rows. The search string stays out of the session URL.
