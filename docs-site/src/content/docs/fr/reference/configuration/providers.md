@@ -125,6 +125,7 @@ sauvegarde dont le contenu diffère, puis réécrit en identifiants sans préfix
 | `modelSupportsServiceTier?` | `Record<string, boolean>` | Remplacements de capacité par identifiant exact de modèle en amont. La valeur exacte `true` autorise ce modèle Chat même sans `chatServiceTier` ; `false` restreint les valeurs globales et l’autorisation Chat. Une valeur globale explicite `supportsServiceTier: false` reste fermée et ne peut pas être réactivée. Les modèles non déclarés suivent le comportement global. La requête de gestion `PATCH /api/providers` fusionne les entrées et accepte `null` pour en supprimer une. |
 | `chatServiceTier?` | `boolean` | Active globalement la sérialisation de `service_tier` sur `/chat/completions`. Des modèles exacts peuvent aussi l’activer avec `modelSupportsServiceTier` ; les modèles non déclarés restent bloqués lorsque ce champ est absent ou faux. |
 | `preserveResponsesReasoningContent?` | `boolean` | Conserve le contenu de raisonnement en texte brut dans les éléments de raisonnement Responses relus, au lieu de l'effacer comme l'exige le moteur ChatGPT. Activez cette option pour les services en amont dont le contrat accepte la relecture du raisonnement, comme DeepSeek. Les enveloppes `ocxr1` créées par le proxy sont toujours supprimées. |
+| `messagePhaseInference?` | `boolean` | Désactivé par défaut. Sur les flux Responses transmis tels quels, déduit les phases de message `commentary`/`final_answer` absentes. Le préréglage `omlx` le fixe à `true` quand le champ est omis, et un `false` explicite le désactive. Un fournisseur enregistré sous un autre nom, par exemple un second serveur oMLX, doit définir `true` explicitement. |
 | `disabled?` | `boolean` | Conserve le fournisseur sur le disque, mais l'exclut du routage et des listes de modèles et de catalogues. |
 | `apiKey?` | `string` | Clé API, ou référence `${ENV_VAR}` / `$ENV_VAR` résolue au moment de la requête. |
 | `apiKeyTransport?` | `"x-api-key" \| "bearer"` | Style de l'en-tête de clé Anthropic. La valeur par défaut est l'en-tête natif `x-api-key` ; ce champ n'est valable que pour les fournisseurs `anthropic` authentifiés par clé. |
@@ -210,9 +211,9 @@ configuré sous [`claudeCode.authMode`](/fr/reference/configuration/server/#clau
 
 ### Ce qu'une sauvegarde de fournisseur conserve
 
-`POST /api/providers` avec le nom d'un fournisseur existant remplace la ligne enregistrée par une ligne construite à partir de la requête. Le formulaire d'ajout/modification du tableau de bord ne peut pas envoyer tous les champs ; la sauvegarde conserve donc certains champs enregistrés que la requête omet. Seize d'entre eux décrivent le comportement d'un amont précis : `preserveReasoningContentModels`, `preserveResponsesReasoningContent`, `requiresReasoningPlaceholderModels`, `foldDeveloperRoleToSystem`, `singleLeadingSystemMessage`, `omitImageDetail`, `reasoningWireFormat`, `omitReasoningEffortWithToolsModels`, `promoteAdditionalTools`, `retryOn429`, `transientRetryOn5xx`, `retryOnReset`, `unsupportedHostedTools`, `unsupportedHostedToolsWithClientTools`, `forwardAdvisorTool`, `videoApi`.
+`POST /api/providers` avec le nom d'un fournisseur existant remplace la ligne enregistrée par une ligne construite à partir de la requête. Le formulaire d'ajout/modification du tableau de bord ne peut pas envoyer tous les champs ; la sauvegarde conserve donc certains champs enregistrés que la requête omet. Dix-sept d'entre eux décrivent le comportement d'un amont précis : `preserveReasoningContentModels`, `preserveResponsesReasoningContent`, `requiresReasoningPlaceholderModels`, `foldDeveloperRoleToSystem`, `singleLeadingSystemMessage`, `omitImageDetail`, `messagePhaseInference`, `reasoningWireFormat`, `omitReasoningEffortWithToolsModels`, `promoteAdditionalTools`, `retryOn429`, `transientRetryOn5xx`, `retryOnReset`, `unsupportedHostedTools`, `unsupportedHostedToolsWithClientTools`, `forwardAdvisorTool`, `videoApi`.
 
-| Sauvegarde | Les seize réglages | `apiKeyPool` enregistré |
+| Sauvegarde | Les dix-sept réglages | `apiKeyPool` enregistré |
 | --- | --- | --- |
 | Même destination, champ omis | Valeur enregistrée conservée, y compris un `[]` ou un `false` explicite | Conservé |
 | Nouvelle destination, champ omis | Non conservée ; les valeurs par défaut du registre pour la nouvelle destination peuvent s'appliquer | Non conservé |
@@ -381,7 +382,7 @@ Les entrées `codexAccounts[]` exigent `id`, `email` et `isMain` ; `plan`,
 Le routage résout le point de terminaison du fournisseur avant l'adaptateur. Pour la plupart des fournisseurs intégrés, le point de terminaison du registre
 prime sur la valeur `baseUrl` configurée. Quatre types d'entrée conservent l'URL configurée :
 
-- Fournisseurs compatibles : `ollama`, `vllm`, `lm-studio`, `litellm`, `qwen-cloud` et
+- Fournisseurs compatibles : `ollama`, `vllm`, `lm-studio`, `omlx`, `litellm`, `qwen-cloud` et
   `alibaba-token-plan-intl` ;
 - les modèles de registre renseignés par l'utilisateur, comme `azure-openai` et `cloudflare-ai-gateway` ;
 - la promotion des préréglages fixes à clé API, qui préserve une ancienne destination personnalisée portant le même nom ;
