@@ -1961,12 +1961,10 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     note: "Runs Claude subscription traffic through Anthropic's own harness: the official Claude Code CLI headlessly (`claude -p`), one turn per request. OpenCodex stores no Claude token and injects none into CLI requests (quota admission only reads it in memory) — the CLI signs in and bills the account itself, which is why this row is keyless and an API key saved here never reaches the harness (use `anthropic-apikey` for key billing). The sign-in is the one of the user this proxy runs as, so every request served through this row — by any client of this proxy — spends that same account; OpenCodex neither pools nor multiplexes Claude sign-ins. Requires the CLI (`npm i -g @anthropic-ai/claude-code`) and a signed-in session (`claude` -> /login). v1 disables CLI tools (--tools \"\", --strict-mcp-config) so the client retains tool ownership; text, reasoning and native image input are supported. Subscription routing authorization flagged for maintainer review.",
   },
   {
-    // The official Antigravity CLI over the Agent Client Protocol (`agy acp`), the owner-approved
-    // alternative to credential replay (#8480, plan 080). Like claude-cli it is keyless rather than
-    // `local`: traffic still reaches Google, through the CLI's own sign-in. One account (the CLI's),
-    // no rotation. The adapter allows only local, interactive turns by default, and config validation keeps it
-    // out of combos and automatic selectors in every mode.
-    // The existing google-antigravity provider is unchanged.
+    // The official Antigravity CLI over ACP (`agy acp`), the owner-approved alternative to credential
+    // replay (#8480, plan 080). Keyless like claude-cli, not `local`: traffic reaches Google through the
+    // CLI's own sign-in, one account, no rotation. The adapter allows only local, interactive turns by
+    // default and config keeps it out of combos and automatic selectors. google-antigravity is unchanged.
     id: "antigravity-acp",
     label: "Antigravity CLI (ACP, local)",
     adapter: "agy-acp",
