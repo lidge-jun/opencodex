@@ -526,7 +526,7 @@ La eliminación del selector de raíz borra los sellos de raíz de cada fila, in
 
 `PATCH /api/providers?name=<provider>` acepta ambos campos. Use `null` para borrar el escalar o todo el mapa; use una entrada de mapa de `null` o `""` para eliminar ese modelo mientras conserva otras entradas. El proveedor no relacionado guarda los valores previamente configurados.
 
-Estos campos están disponibles en `config.json`, la administración de proveedores API y el editor de proveedores JSON sin procesar del panel de control. Los controles de formulario dedicados no están presentes. Los sellos raíz nativos registran el valor anterior y lo restauran al eliminarlo cuando el valor sellado no se ha cambiado externamente.
+Estos campos están disponibles en `config.json`, la administración de proveedores API, el editor de proveedores JSON sin procesar del panel de control y el panel **Modelo de revisión automática** de la pestaña **Configuración** de cada proveedor, que también muestra el revisor efectivo de cada modelo y su origen. Los sellos raíz nativos registran el valor anterior y lo restauran al eliminarlo cuando el valor sellado no se ha cambiado externamente.
 
 <a id="discovered-model-display-names"></a>
 
