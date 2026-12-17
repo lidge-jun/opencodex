@@ -319,7 +319,7 @@ metadata or routing.
 The Crusoe fixed-key registry row, discovery predicate, effort ladder, and input-modality map are
 also provider-scoped and do not alter xAI model metadata, OAuth routing, or wire behavior.
 
-The Opper pool seeds in `src/providers/registry/entries-extended.ts` are also provider-scoped and
+The Opper pool seeds in `src/providers/registry/entries-gateways.ts` are also provider-scoped and
 do not alter xAI discovery, model metadata, or transport behavior.
 
 Native Chat applies qualifying effort ceilings independently of model pins; pin selection precedes the cap and only pins or cap rewrites enter wire mapping. The [catalog effort contract](../catalog.md#ultra-reasoning-level) records the V1/compaction exemptions and caller-preservation boundary.
