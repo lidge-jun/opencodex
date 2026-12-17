@@ -126,8 +126,13 @@ describe("desktop CLI contracts", () => {
     expect(reader).toContain("Resolution::Unknown");
     const runner = resolveRs.slice(resolveRs.indexOf("pub async fn run("));
     const body = runner.slice(0, runner.indexOf("\n}"));
-    // A missing binary, a failed spawn and a deadline all answer the same way.
-    expect(body.match(/Resolution::Unknown/g) || []).toHaveLength(3);
+    // A missing binary and a failed spawn answer unknown here; the deadline answers unknown through
+    // deadline_passed below.
+    expect(body.match(/Resolution::Unknown/g) || []).toHaveLength(2);
+    // The deadline's answer carries a recovery step (#9340) and is still unknown, never an absence.
+    expect(body).toContain("Err(_) => deadline_passed(),");
+    const deadline = resolveRs.slice(resolveRs.indexOf("fn deadline_passed() -> Resolution {"));
+    expect(deadline.slice(0, deadline.indexOf("\n}"))).toContain("Resolution::Unknown(");
     expect(body).toContain("crate::process_spawn::with_spawn_async(command.output())");
   });
 
