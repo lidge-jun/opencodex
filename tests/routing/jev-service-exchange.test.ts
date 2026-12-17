@@ -531,12 +531,26 @@ describe("bounded JEV service exchange", () => {
       const url = "https://api.openai.com/v1/decisions";
       expect(isDecisionsEndpoint(url)).toBeTrue();
       expect(jevDecisionEndpointUrl(url)).toBe(url);
+      // Built through URL so no credential-shaped literal sits in the source.
+      const withUserinfo = new URL(url);
+      withUserinfo.username = "fixture";
+      withUserinfo.password = "fixture";
       for (const other of [
         "https://api.openai.com/v1/responses",
         "http://api.openai.com/v1/decisions",
         "https://api.openai.com:8443/v1/decisions",
         "https://api.openai.com.example.test/v1/decisions",
         "https://decider.example/v1/decisions",
+        // Only the exact endpoint: no credentials, query, fragment or other path spelling rides along.
+        withUserinfo.href,
+        "https://api.openai.com/v1/decisions?api-version=1",
+        "https://api.openai.com/v1/decisions#route",
+        "https://api.openai.com/v1/decisions/",
+        // Empty forms the URL parser would otherwise drop.
+        "https://api.openai.com/v1/decisions?",
+        "https://api.openai.com/v1/decisions#",
+        "https://" + "@api.openai.com/v1/decisions",
+        "https://api.openai.com/v1/deci\tsions",
       ]) expect(isDecisionsEndpoint(other)).toBeFalse();
       const provider: OcxProviderConfig = { ...row, baseUrl: url, defaultModel: "gpt-6-luna" };
       let calls = 0;

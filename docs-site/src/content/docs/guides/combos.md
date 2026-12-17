@@ -583,7 +583,7 @@ Combo's `decisionProvider`:
   Each target contributes one option per offered reasoning effort; use per-target `reasoningEfforts` to trim them.
   Fewer than 2 or more than 26 options fail open without a request. For Vercel AI Gateway, whose
   [OpenAI-compatible Decisions reference](https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-decisions)
-  supports 1..255 choices, the upper bound expands to 255 options (`DECISIONS_MAX_OPTIONS = 255`); OpenCodex
+  supports 1..255 choices, and for the native OpenAI endpoint, the upper bound expands to 255 options (`DECISIONS_MAX_OPTIONS = 255`); OpenCodex
   enforces the 2-choice minimum as local routing policy to select among candidate targets.
 - To use [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) directly,
   configure a dedicated `jev-decision` row with `baseUrl: "https://api.openai.com/v1/decisions"`,
