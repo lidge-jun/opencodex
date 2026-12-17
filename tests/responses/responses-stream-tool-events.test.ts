@@ -40,8 +40,8 @@ describe("Responses streaming tool event contract", () => {
     expect(frames.some(frame => frame.event === "response.output_item.added")).toBe(false);
     expect(frames.some(frame => frame.event === "response.completed")).toBe(false);
     const failed = frames.find(frame => frame.event === "response.failed")?.data.response as Record<string, unknown>;
-    expect((failed.error as Record<string, unknown>).message).toContain("undeclared client tool");
-    expect((failed.error as Record<string, unknown>).message).not.toContain("other_tool");
+    // A direct refusal names the plain tool identifier the model called (#9710).
+    expect((failed.error as Record<string, unknown>).message).toBe("routed provider emitted undeclared client tool; only request-declared tools may be called (called tool: other_tool)");
   });
 
   test("adapter tool events produce OpenAI-compatible streamed function-call frames", async () => {

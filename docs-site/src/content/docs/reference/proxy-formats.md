@@ -225,8 +225,11 @@ request with no declared catalog.
 
 When the Responses bridge rejects an undeclared tool call on a direct request, both
 `error.type` and `error.code` are `invalid_request_error` in streamed and buffered
-replies. Clients can stop retrying the same request. In a combo, the bridge keeps
-the upstream error so the router can try a backup before any output reaches the client.
+replies. Clients can stop retrying the same request. The message ends with the name the
+model called, for example `(called tool: linear_list_issues)`, when that name is at most 64
+letters, digits, `_`, `.` or `-` and contains nothing that looks like a credential; otherwise
+it is the fixed sentence alone. In a combo, the bridge keeps the upstream error and the
+fixed sentence so the router can try a backup before any output reaches the client.
 
 On translated routes other than `authMode: "forward"`, the proxy checks tool calls
 before the bridge runs if the catalog is explicitly empty (`tools: []`) or the request
