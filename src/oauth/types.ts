@@ -1,6 +1,4 @@
 /** Minimal OAuth types, ported from jawcode packages/ai/src/utils/oauth/types.ts. */
-import type { ProviderModelsApiItem } from "../providers/model-discovery";
-
 export type OAuthCredentialSource = "oauth" | "local-cli" | "credential-file" | "environment" | "manual";
 
 /**
@@ -68,7 +66,7 @@ export interface M365CopilotWebSession {
   cookie: string;
   accountId: string;
   /** Roster captured live in the sign-in browser, used when the chat HTML no longer embeds it. */
-  roster?: ProviderModelsApiItem[];
+  roster?: Array<Record<string, unknown> & { id: string }>;
 }
 
 export type OAuthCredentials = {
