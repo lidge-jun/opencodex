@@ -255,6 +255,10 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
     // Whether this row's Responses passthrough streams get the phase-inference rewrite.
     probe: provider => providerInfersMessagePhase(provider),
   },
+  embeddingModels: {
+    seed: { embeddingModels: ["bge-m3"] },
+    probe: provider => provider.embeddingModels,
+  },
 };
 
 function withoutField(provider: OcxProviderConfig, field: ProviderCompatCarryField): OcxProviderConfig {

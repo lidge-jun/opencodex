@@ -187,6 +187,7 @@
   "responses-combo-run-turn-classified-failure.test.ts": "responses",
   "responses-combo-unavailable-cause.test.ts": "responses",
   "responses-combo-video-hop.test.ts": "responses",
+  "responses-video-understanding.test.ts": "responses",
   "responses-compact-handoff-admission.test.ts": "responses",
   "responses-compaction-code-mode-cache.test.ts": "responses",
   "responses-compaction-http-isolation.test.ts": "responses",

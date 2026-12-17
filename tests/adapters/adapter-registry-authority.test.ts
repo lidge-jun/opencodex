@@ -29,6 +29,7 @@ const EXPECTED_ADAPTER_NAMES = {
   "mimo-free": "mimo-free",
   qoder: "qoder",
   "agy-acp": "agy-acp",
+  "vibe-acp": "vibe-acp",
   "claude-cli": "claude-cli",
   "step-cli": "step-cli",
   "dsh-account": "dsh-account",

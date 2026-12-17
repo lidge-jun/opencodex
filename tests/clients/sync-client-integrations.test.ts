@@ -61,7 +61,10 @@ describe("ocx sync fans out to enabled native clients and owned file integration
     const src = await Bun.file(new URL("../../src/server/management/config-routes.ts", import.meta.url)).text();
     const start = src.indexOf("async function syncEnabledClientIntegrations");
     expect(start).toBeGreaterThan(-1);
-    const fn = src.slice(start, src.indexOf("\nfunction publicVisionSidecarSettings", start));
+    // The function ends at its own column-0 closing brace, whatever declaration follows it.
+    const end = src.indexOf("\n}\n", start);
+    expect(end).toBeGreaterThan(start);
+    const fn = src.slice(start, end + 2);
 
     expect(fn).toContain("grokIntegrationEnabled(config)");
     expect(fn).toContain("claudeDesktopIntegrationEnabled(config)");

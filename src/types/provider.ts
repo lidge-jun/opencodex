@@ -736,6 +736,11 @@ export interface OcxProviderConfig {
    */
   retainModels?: string[];
   /**
+   * Exact native model ids this provider may serve at POST /v1/embeddings.
+   * They are omitted from chat catalogs and cannot be selected for chat or as combo targets.
+   */
+  embeddingModels?: string[];
+  /**
    * Override for newly discovered models. Absent/"inherit" uses the install policy. `admit`
    * appends arrivals to a custom `selectedModels` (never a preset-derived one).
    */

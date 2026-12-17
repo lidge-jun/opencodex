@@ -1,4 +1,5 @@
 import { isAgyAcpProvider } from "../config/schema/agy-acp-references";
+import { isVibeAcpProvider } from "../config/schema/vibe-acp-references";
 import type { CodexAccountMode, OcxProviderConfig } from "../types";
 import { COST_VENDOR_PRIORITY, getModelMetadata, getModelMetadataCaseInsensitive } from "../generated/model-metadata";
 import { cloneFastWire } from "./fastwire";
@@ -329,7 +330,7 @@ export function deriveKeyLoginMap(): Record<string, DerivedKeyLoginProvider> {
     if (entry.authKind !== "key") continue;
     // A deprecated route cannot complete a login, but its entry must stay resolvable for
     // configs saved while it still worked.
-    if (entry.deprecated || isAgyAcpProvider(entry.id, entry)) continue;
+    if (entry.deprecated || isAgyAcpProvider(entry.id, entry) || isVibeAcpProvider(entry.id, entry)) continue;
     if (!entry.dashboardUrl) throw new Error(`Registry key provider missing dashboardUrl: ${entry.id}`);
     const liveModels = registryEntrySupportsLiveModelDiscovery(entry) ? entry.liveModels : false;
     out[entry.id] = {
@@ -582,6 +583,8 @@ export function enrichProviderFromRegistry(name: string, prov: OcxProviderConfig
         if (!prov.noVisionModels && arkEntry.noVisionModels) prov.noVisionModels = [...arkEntry.noVisionModels];
       }
     }
+    // A custom row on the local Mistral Vibe ACP adapter has no model listing to discover.
+    if (prov.adapter === "vibe-acp" && prov.liveModels === undefined) prov.liveModels = false;
     return;
   }
   const explicitDirectReasoning: DirectReasoningEffortOverrides = {
@@ -796,6 +799,7 @@ function customPreset(): DerivedProviderPreset {
 function formatInitLabel(entry: ProviderRegistryEntry): string {
   if (entry.authKind === "forward") return "OpenAI — ChatGPT login (no key; account pool default, Direct selectable)";
   if (entry.adapter === "agy-acp") return `${entry.label} — subscription CLI (no API key)`;
+  if (entry.adapter === "vibe-acp") return `${entry.label} — local Vibe agent (no API key)`;
   if (entry.authKind === "oauth") {
     if (entry.id === "xai") return "xAI (Grok) — account login";
     if (entry.id === "anthropic") return "Anthropic (Claude) — account login";

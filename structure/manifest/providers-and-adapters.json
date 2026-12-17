@@ -48,6 +48,17 @@
     ]
   },
   {
+    "path": "providers/mistral-vibe-acp.md",
+    "tier": 4,
+    "title": "Mistral Vibe (ACP, local)",
+    "scope": "Local vibe-acp transport, credential-free child environment, no API fallback, and the interactive-only use policy.",
+    "documents": [
+      "src/adapters/vibe-acp/",
+      "src/config/schema/vibe-acp-references.ts",
+      "src/server/responses/vibe-acp-preflight.ts"
+    ]
+  },
+  {
     "path": "codex-reserve-capability.md",
     "tier": 4,
     "title": "Luna Reserve Capability",
