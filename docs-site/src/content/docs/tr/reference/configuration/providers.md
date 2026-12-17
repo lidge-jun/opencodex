@@ -414,7 +414,7 @@ Yönlendirme, adaptörden önce bir sağlayıcı uç noktasını çözer. Çoğu
 için kayıt defteri uç noktası yapılandırılmış `baseUrl`'i yener. Dört girdi türü
 yapılandırılmış URL'yi korur:
 
-- geçersiz kılma etkin sağlayıcılar: `ollama`, `vllm`, `lm-studio`, `omlx`, `litellm`,
+- geçersiz kılma etkin sağlayıcılar: `ollama`, `vllm`, `lm-studio`, `omlx`, `rapid-mlx`, `litellm`,
   `qwen-cloud` ve `alibaba-token-plan-intl`;
 - `azure-openai` ve `cloudflare-ai-gateway` gibi kullanıcı tarafından doldurulan
   kayıt defteri şablonları;

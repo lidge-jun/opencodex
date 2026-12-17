@@ -353,7 +353,7 @@ Pool 2 のないバージョンは `anthropic2` エントリを理解しませ�
 
 ルーティングは、アダプターの前にプロバイダー エンドポイントを解決します。ほとんどの組み込みでは、レジストリ エンドポイントが構成された `baseUrl` よりも優先されます。 4 つのエントリ タイプでは、構成された URL が保持されます。
 
-- オーバーライドが有効なプロバイダー: `ollama`、`vllm`、`lm-studio`、`omlx`、`litellm`、`qwen-cloud`、および
+- オーバーライドが有効なプロバイダー: `ollama`、`vllm`、`lm-studio`、`omlx`、`rapid-mlx`、`litellm`、`qwen-cloud`、および
 `alibaba-token-plan-intl`;
 - `azure-openai` や `cloudflare-ai-gateway` など、ユーザーが入力したレジストリ テンプレート。
 - 古い同じ名前のカスタム宛先を保持する固定 API キー プリセットを昇格しました。そして

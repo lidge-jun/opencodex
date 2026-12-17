@@ -512,6 +512,7 @@ Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una 
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (API Responses, el preajuste activa la inferencia de fase de mensajes) |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 <a id="any-openai-compatible-endpoint"></a>
 
