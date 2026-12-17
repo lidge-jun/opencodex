@@ -1,4 +1,5 @@
 {
+  "messaging-mcp-handoff.test.ts": "codex-integration",
   "link-ephemeral-lease.test.ts": "clients",
   "link-ephemeral-routes.test.ts": "server",
   "link-ephemeral-home.test.ts": "server",
