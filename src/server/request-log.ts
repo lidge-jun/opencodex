@@ -53,6 +53,7 @@ import type { AdapterTierMetadata } from "../providers/fastwire";
 import { UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../lib/upstream-retry";
 import { redactSecretString, sanitizeLogMetadataString } from "../lib/redact";
 import { persistUsageRow, routedProviderField, type RoutedProviderLogField } from "./request-log-usage-row";
+export { logAccountNamespaceRoute } from "./request-log-usage-row";
 export { registerCommittedTerminalCooldownHandler } from "./request-log-committed-terminal";
 import { reportCommittedTerminalCooldown, type CommittedComboLogFields } from "./request-log-committed-terminal";
 import type { UpstreamCondition } from "../lib/upstream-condition";

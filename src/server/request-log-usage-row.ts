@@ -21,3 +21,9 @@ export type RoutedProviderLogField = Pick<PersistedUsageEntry, "routedProvider">
 export function routedProviderField(row: { provider: string; admissionKind?: string; routedProvider?: string }): RoutedProviderLogField {
   return row.admissionKind === "configured" ? { routedProvider: row.routedProvider ?? row.provider } : {};
 }
+
+/** Log a Codex account-namespace route under its `<provider>-<namespace>` label, with the provider it routes to beside it. */
+export function logAccountNamespaceRoute(logCtx: { provider: string } & RoutedProviderLogField, providerName: string, namespace: string): void {
+  logCtx.provider = `${providerName}-${namespace}`;
+  logCtx.routedProvider = providerName;
+}

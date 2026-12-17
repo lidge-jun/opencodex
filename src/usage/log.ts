@@ -314,11 +314,8 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
    *  for every row written before attribution existed. */
   apiKeyId?: string;
   admissionKind?: "configured" | "environment" | "loopback";
-  /**
-   * The provider the request was routed to. It differs from `provider` only for a Codex account
-   * namespace, logged as `openai-<namespace>` and routed to `openai`. Recorded on every row of a
-   * configured key, so API-key budgets charge the routed provider; a row without it predates that.
-   */
+  /** Provider the request was routed to, unlike `provider` only for a Codex account namespace (`openai-<namespace>`
+   *  routed to `openai`). Every configured key's row records it, so budgets charge it; older rows lack it. */
   routedProvider?: string;
   /** The inbound wire, not the client product — see `surface`. */
   inboundProtocol?: "responses" | "chat" | "messages";
