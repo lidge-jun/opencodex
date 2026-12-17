@@ -16,7 +16,7 @@ import {
   type OcxErrorPayload,
 } from "../lib/errors";
 import { redactSecretString } from "../lib/redact";
-import { proxyErrorPresentation, rememberProxyErrorMessage } from "../lib/client-error-body";
+import { proxyErrorPresentation, rememberProxyErrorMessage, UNDECLARED_TOOL_CALL_MESSAGE } from "../lib/client-error-body";
 import { formatRetryAfterAdvice } from "../lib/retry-delay";
 import { usageDisplayTotalTokens } from "../usage/totals";
 
@@ -152,6 +152,24 @@ export function undeclaredToolError(comboAttempt?: boolean) {
   return comboAttempt
     ? { status: 502, errorType: "upstream_error" }
     : { status: 400, errorType: "invalid_request_error" };
+}
+
+const PLAIN_TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+/** A long run of mixed letters and digits reads as a key or hash rather than a tool name. */
+const TOKEN_LIKE_SEGMENT = /^(?=.*[0-9])(?=.*[A-Za-z]).{16,}$/;
+
+/**
+ * The refusal a direct client reads, naming the tool the model called (#9710). The name is model
+ * output, so it is kept only as a short plain identifier that secret redaction leaves unchanged and
+ * that has no token-like segment; anything else gets the fixed sentence. Callers classify on the
+ * fixed sentence first, because classification reads message text and a name such as
+ * `overloaded` must not change the error class.
+ */
+export function undeclaredToolCallMessageFor(name: string): string {
+  return PLAIN_TOOL_NAME.test(name) && redactSecretString(name) === name
+    && !name.split(/[_.-]/).some(segment => TOKEN_LIKE_SEGMENT.test(segment))
+    ? `${UNDECLARED_TOOL_CALL_MESSAGE} (called tool: ${name})`
+    : UNDECLARED_TOOL_CALL_MESSAGE;
 }
 
 export function adapterFailureFromEvent(event: Extract<AdapterEvent, { type: "error" }>, proxyErrorContext?: object): { httpStatus: number; error: OcxErrorPayload } {

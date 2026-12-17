@@ -44,7 +44,7 @@ import {
   type TranslatorBudget,
   type TranslatorBufferKind,
 } from "../lib/translator-budget";
-import { adapterFailureFromEvent, emptyChunks, joinChunks, responsesUsage, toolCallArgumentsUsable, undeclaredToolError, uuid, webSearchAction, webSearchCellItemId } from "./internal";
+import { adapterFailureFromEvent, emptyChunks, joinChunks, responsesUsage, toolCallArgumentsUsable, undeclaredToolCallMessageFor, undeclaredToolError, uuid, webSearchAction, webSearchCellItemId } from "./internal";
 import type { OutputItem, StringChunks } from "./internal";
 import { bridgeToResponsesSSE } from "./sse";
 import { createMaxOutputCompletion, type MaxOutputCompletionOptions } from "./max-output-completion";
@@ -202,6 +202,8 @@ function buildResponseJSONWithBudget(
   };
   let usage: OcxUsage | undefined;
   let errorEvent: Extract<AdapterEvent, { type: "error" }> | undefined;
+  /** Set only for a direct-request undeclared-tool refusal; applied after classification. */
+  let undeclaredToolMessage: string | undefined;
   let incompleteEvent: Extract<AdapterEvent, { type: "incomplete" }> | undefined;
   let endTurn: boolean | undefined;
   let stopReason: string | undefined;
@@ -524,6 +526,7 @@ function buildResponseJSONWithBudget(
             message: UNDECLARED_TOOL_CALL_MESSAGE,
             ...undeclaredToolError(options?.comboAttempt),
           };
+          if (!options?.comboAttempt) undeclaredToolMessage = undeclaredToolCallMessageFor(e.name);
           break;
         }
         currentToolCallId = e.id;
@@ -670,6 +673,7 @@ function buildResponseJSONWithBudget(
   }
 
   const failure = errorEvent ? adapterFailureFromEvent(errorEvent) : undefined;
+  if (failure && undeclaredToolMessage !== undefined) failure.error.message = undeclaredToolMessage;
   const gracefulComplete = maxOutputCompletion.completed && !errorEvent;
   const status = errorEvent
     ? "failed"

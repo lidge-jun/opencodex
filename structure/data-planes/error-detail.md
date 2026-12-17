@@ -276,9 +276,9 @@ The shared builders live in `src/combos/resolve.ts`, `src/server/admission-model
 only as `Error.cause`. Chat request-read failures keep typed local size/encoding messages; other
 stream, decompression and parse exceptions use `Invalid JSON body`.
 The undeclared-tool guard records its fixed sentence in a WeakMap keyed by the request's
-log context. `UNDECLARED_TOOL_CALL_MESSAGE` contains no tool name: the shared guard, native Messages,
-Responses bridge and passthrough refusals all emit `routed provider emitted undeclared client tool; only request-declared tools may be called`.
-No upstream tool name enters that refusal or its request-log diagnostic. The converter accepts that exact message only in the same request with its registered type/code
+log context. `UNDECLARED_TOOL_CALL_MESSAGE` contains no tool name: the shared guard, native Messages, combo-attempt bridge and passthrough refusals all emit
+`routed provider emitted undeclared client tool; only request-declared tools may be called`, and no upstream tool name enters those refusals or their request-log diagnostic.
+Only the direct-request Responses bridge refusal (#9710) appends `(called tool: <name>)`, after classification on the fixed sentence, for a plain identifier of at most 64 `[A-Za-z0-9_.-]` characters that `redactSecretString` leaves unchanged and that has no 16+ character mixed letter-digit segment. The converter accepts that exact message only in the same request with its registered type/code
 (or the proxy classifier's corresponding field values); a copied message cannot authorize arbitrary
 error fields. The explicit
 collector sink carries its local ownership into buffered delivery. Recovery and continuation
