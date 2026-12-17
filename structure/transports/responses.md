@@ -270,11 +270,11 @@ stream, and every timeout, read failure, or cancellation cancels the reader and 
 cancellation terminates dispatch before rotation can persist another key.
 
 ### Routed service-tier capability
-
+When enabled, global Auto consumes an explicit `service_tier: auto` in `core-normalize.ts`. After account selection and on replay, `jev-quota-pacing-apply.ts` checks the effective Ultrafast allowlist and full quota windows. Its `createPacedDispatchGuard` preserves the existing account and Daybreak checks, then requires a live cached grant for Auto Ultrafast after queuing and with the final headers. Manual requests keep their original guards. Native compaction consumes Auto at Standard. For direct and Combo native Chat and Messages, `src/server/native-auto-speed.ts` removes Auto before serialization and records Standard at physical dispatch.
+Auto looks up the concrete model after account-bound alias resolution. Ordinary and compact sends contribute to [Auto speed history](../providers/jev-decision.md#loaded-advisory-quota) only on canonical OpenAI forward routes with a shared-quota model and attributable account evidence. Each retry records the account, model and tier of that physical send after replay and spend checks. A metered gateway can report a sent tier without writing account history.
 OpenAI-compatible service-tier support is resolved only after the final provider/model wire is known. `supportsServiceTier` remains the provider fallback, while the exact `modelSupportsServiceTier` map can override it per upstream model, including an explicit `false`.
-The catalog and request path share this decision: a routed row publishes `service_tiers` only when the resolved policy is eligible, and the final-route normalizer applies the same gate to
-`service_tier`. Both `openai-responses` and `openai-chat` use the resolved provider/model capability
-for catalog publication, routing evidence, and fingerprints. Canonical Fast injection additionally
+Catalog publication and request normalization share that resolved capability. Publishing Flex in `service_tiers` requires positive eligibility. An unclassified `openai-responses` gateway with `forwardCallerTier` can still pass through an explicit `service_tier: "flex"` without advertising Flex.
+Both `openai-responses` and `openai-chat` use that capability for catalog publication, routing evidence and fingerprints. Canonical Fast injection additionally
 requires a compatible FastWire mapping on the final adapter and an eligible policy. Setting
 `fastMode: false` drops it. Combos also apply their [per-target speed policy](responses-combo-boundaries.md#per-target-speed). On classified Chat routes, `chatServiceTier` separately authorizes
 foreign caller values; an exact-model `true` does not grant that forwarding permission. On
@@ -533,9 +533,9 @@ exactly as before, and a bridge child never inherits it.
 
 For the candidate about to dispatch, `core-combo-native.ts` settles the concrete route the way the
 Chat ingress settles a single route (the key's model scope, the static policy for a Chat inbound,
-the wire override, the OpenCode Go transport) and applies `isNativeChatRouteEligible` to a fresh
-`envelope.freshBody()` copy whose `model` is the concrete selector. A candidate whose adapter is
-not `openai-chat` is decided without a copy. An eligible child is dispatched through
+the wire override, the OpenCode Go transport) and checks `isNativeChatRouteEligible` with the concrete selector.
+Only an eligible dispatch takes an `envelope.freshBody()` copy. Auto keeps that [copy's identity](../data-planes/protocol-paths.md)
+so a failed attempt can release it before failover. An eligible child is dispatched through
 `protocolSource.dispatchNativeChild`, which runs `runNativeChatAttempt` on the attempt the combo
 already opened (its opening stays hand-rolled: the ordinal comes from the parent context while the
 active attempt and requested effort land on the child context, which `beginInferenceAttempt`
@@ -578,7 +578,7 @@ Opt-in translated Responses text-only token-limit completion follows [the text c
 `src/bridge.ts` is a re-export facade; the implementation lives in `src/bridge/`.
 `src/bridge/sse.ts` (`bridgeToResponsesSSE`) turns adapter events into the Responses SSE stream; its once-only first-output observer includes nonempty `tool_call_delta` arguments (including custom-tool input), but not tool-start scaffolding or empty arguments,
 and `src/bridge/response-json.ts` (`buildResponseJSON`) builds the non-streaming Responses body
-from the same events. When the bridge rejects an undeclared tool call on a direct request, it sets both `type` and `code` to `invalid_request_error` so clients can stop retrying. Combo attempts keep the upstream error for failover before output. On non-forward routes the shared guard runs first for explicitly empty catalogs (`tools: []`) and Responses turns with a replay prefix from `previous_response_id`. Its refusals keep type `upstream_error` and code `undeclared_tool_call`. Neither path includes the upstream tool name. Synthetic watchdog/EOF origin follows the [Chat error contract](../data-planes/error-detail.md#client-error-bodies-chat). `buildResponseJSON` records a buffered delivery on the attempt unless the
+from the same events. When the bridge rejects an undeclared tool call on a direct request, it sets both `type` and `code` to `invalid_request_error` so clients can stop retrying. Combo attempts keep the upstream error for failover before output. On non-forward routes the shared guard runs first for explicitly empty catalogs (`tools: []`) and Responses turns with a replay prefix from `previous_response_id`. Its refusals keep type `upstream_error` and code `undeclared_tool_call`. A direct-request bridge refusal appends `(called tool: <name>)` (#9710) when the emitted name is a plain identifier of at most 64 `[A-Za-z0-9_.-]` characters that `redactSecretString` leaves unchanged and that has no 16+ character mixed letter-digit segment (`undeclaredToolCallMessageFor` in `src/bridge/internal.ts`); classification runs on the fixed sentence first, because it reads message text. Combo attempts and the shared guard keep the fixed sentence. Synthetic watchdog/EOF origin follows the [Chat error contract](../data-planes/error-detail.md#client-error-bodies-chat). `buildResponseJSON` records a buffered delivery on the attempt unless the
 caller passes `recordBufferedDelivery: false`, which the direct client encoders do because they
 count their own frames. `src/protocols/encoders/adapter-events.ts` ports the bridge's item state
 machine for those encoders, so a change to item boundaries, tool naming or terminal handling in

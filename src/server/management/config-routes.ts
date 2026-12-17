@@ -1,3 +1,4 @@
+import { autoSpeedSchema, autoSpeedSettings } from "../../config/schema/auto-speed";
 import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
 import { adoptPersistedCompactionRecovery } from "../../config/live-reconcile";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
@@ -485,6 +486,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       ultraFastTier: config.ultraFastTier === true,
       ultraFastAccountIds: config.ultraFastAccountIds ?? null,
       ultraFastAccountIdsInvalid: (readConfigDiagnostics({ passive: true }).warnings ?? []).some(w => w.startsWith("ultraFastAccountIds")),
+      autoSpeed: autoSpeedSettings(config),
       // Absent means on by default: the GUI renders a switch enabled unless explicit false.
       fastRows: config.fastRows !== false,
       codexMainAccountHardLock: isMainAccountHardLockEnabled(config),
@@ -612,6 +614,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       showCodexCredits?: unknown;
       ultraFastTier?: unknown;
       ultraFastAccountIds?: unknown;
+      autoSpeed?: unknown;
       fastRows?: unknown;
       codexMainAccountHardLock?: unknown;
       codexMainAccountHardLockThresholds?: unknown;
@@ -636,6 +639,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       && body.showCodexCredits === undefined
       && body.ultraFastTier === undefined
       && body.ultraFastAccountIds === undefined
+      && body.autoSpeed === undefined
       && body.fastRows === undefined
       && body.codexMainAccountHardLock === undefined
       && body.codexMainAccountHardLockThresholds === undefined
@@ -648,7 +652,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       && body.compactionRecovery === undefined
       && body.reasoningRetention === undefined
       && body.memoryModels === undefined) {
-      return jsonResponse({ error: "provide codexAutoStart, replayRefusalRetryable, streamMode, appOwnedMemoryBudgetMb, codexAccountPickerEnabled, codexQuotaAutoRefresh, oauthOpenBrowser, showCodexCredits, ultraFastTier, ultraFastAccountIds, fastRows, codexMainAccountHardLock, codexMainAccountHardLockThresholds, codexMainAccountHardLockFallback, codexDesktopAuthless, codexReserveEnabled, codexClientCompaction, compactionRouting, compactionAdditionalInstructions, compactionRecovery, reasoningRetention, memoryModels, codexMainAccountHardLockUnlock, or codexMainAccountHardLockResume" }, 400);
+      return jsonResponse({ error: "provide codexAutoStart, replayRefusalRetryable, streamMode, appOwnedMemoryBudgetMb, codexAccountPickerEnabled, codexQuotaAutoRefresh, oauthOpenBrowser, showCodexCredits, ultraFastTier, ultraFastAccountIds, autoSpeed, fastRows, codexMainAccountHardLock, codexMainAccountHardLockThresholds, codexMainAccountHardLockFallback, codexDesktopAuthless, codexReserveEnabled, codexClientCompaction, compactionRouting, compactionAdditionalInstructions, compactionRecovery, reasoningRetention, memoryModels, codexMainAccountHardLockUnlock, or codexMainAccountHardLockResume" }, 400);
     }
     if (body.codexAutoStart !== undefined && typeof body.codexAutoStart !== "boolean") {
       return jsonResponse({ error: "codexAutoStart boolean is required" }, 400);
@@ -668,6 +672,10 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     if (body.codexAccountPickerEnabled !== undefined
       && typeof body.codexAccountPickerEnabled !== "boolean") {
       return jsonResponse({ error: "codexAccountPickerEnabled boolean is required" }, 400);
+    }
+    const autoSpeed = body.autoSpeed === undefined ? undefined : autoSpeedSchema.safeParse(body.autoSpeed);
+    if (autoSpeed && !autoSpeed.success) {
+      return jsonResponse({ error: "autoSpeed requires enabled, optional defaultSpeed (inherit or auto) and optional quotaReservePercent (integer 0–99)" }, 400);
     }
     if (body.ultraFastTier !== undefined && typeof body.ultraFastTier !== "boolean") {
       return jsonResponse({ error: "ultraFastTier boolean is required" }, 400);
@@ -819,6 +827,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         showCodexCredits: config.showCodexCredits,
         hasShowCodexCredits: Object.hasOwn(config, "showCodexCredits"),
         ultraFastTier: config.ultraFastTier,
+        autoSpeed: config.autoSpeed,
+        hasAutoSpeed: Object.hasOwn(config, "autoSpeed"),
         hasUltraFastTier: Object.hasOwn(config, "ultraFastTier"),
         ultraFastAccountIds: config.ultraFastAccountIds,
         hasUltraFastAccountIds: Object.hasOwn(config, "ultraFastAccountIds"),
@@ -865,6 +875,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         if (typeof body.oauthOpenBrowser === "boolean") {
           config.oauthOpenBrowser = body.oauthOpenBrowser;
         }
+        if (autoSpeed?.success) config.autoSpeed = { ...config.autoSpeed, ...autoSpeed.data };
         // Off deletes the key rather than persisting `false`: absent is the documented
         // default, and a written `false` would survive as a decision nobody made.
         if (body.ultraFastTier === true) config.ultraFastTier = true;
@@ -956,6 +967,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
           if (previousSettings.hasOauthOpenBrowser) {
             config.oauthOpenBrowser = previousSettings.oauthOpenBrowser;
           } else deleteConfigTopLevelKey(config, "oauthOpenBrowser");
+          if (previousSettings.hasAutoSpeed) config.autoSpeed = previousSettings.autoSpeed;
+          else deleteConfigTopLevelKey(config, "autoSpeed");
           if (previousSettings.hasUltraFastTier) {
             config.ultraFastTier = previousSettings.ultraFastTier;
           } else deleteConfigTopLevelKey(config, "ultraFastTier");
@@ -1022,7 +1035,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     // a separate `ocx sync` (#4809). Both halves are needed when a Desktop switch changes; a
     // picker-only update still refreshes just the catalog.
     // A Reserve change adds or removes the account-qualified Reserve row; config.toml is unaffected.
-    const catalogRefresh = pickerWasEnabled !== pickerIsEnabled || desktopSwitchesChanged || fastRowsChanged || reserveChanged
+    const catalogRefresh = pickerWasEnabled !== pickerIsEnabled || desktopSwitchesChanged || fastRowsChanged || reserveChanged || autoSpeed?.success
       ? await convergeCodexCatalog()
       : undefined;
     if (fastRowsChanged) {
@@ -1055,6 +1068,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       showCodexCredits: config.showCodexCredits === true,
       catalogRefreshPending,
       ultraFastAccountIds: config.ultraFastAccountIds ?? null,
+      autoSpeed: autoSpeedSettings(config),
       fastRows: config.fastRows !== false,
       codexDesktopAuthless: authlessIsEnabled,
       codexReserveEnabled: reserveIsEnabled,
@@ -1560,6 +1574,17 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
   if (url.pathname === "/api/auto-review-settings" && req.method === "GET") {
     const override = config.autoReviewOverride ?? {};
     return jsonResponse({ enabled: override.enabled === true, model: override.model?.trim() ?? "" });
+  }
+
+  // #9489: the reviewer each synced catalog row resolves to and the setting that supplies it,
+  // computed by the catalog writer's own resolution. Read-only; the selectors are catalog slugs.
+  if (url.pathname === "/api/auto-review-settings/effective" && req.method === "GET") {
+    const [{ readCurrentCodexCatalog }, { describeAutoReviewModels }] = await Promise.all([
+      import("../../codex/catalog/bundled"),
+      import("../../codex/catalog/auto-review"),
+    ]);
+    const rows = describeAutoReviewModels(readCurrentCodexCatalog()?.models, config);
+    return jsonResponse({ rows, selectors: rows.map(row => row.slug) });
   }
 
   if (url.pathname === "/api/auto-review-settings" && req.method === "PUT") {

@@ -165,6 +165,10 @@ export type ProviderUpdatePatch = {
   openRouterRouting?: OpenRouterProviderRouting | null;
   /** Merged per model: an entry replaces that model's rule, a null entry removes it. */
   modelOpenRouterRouting?: Record<string, OpenRouterProviderRouting | null> | null;
+  /** Provider-wide auto-review reviewer selector; null clears it and keeps the per-model entries. */
+  autoReviewModel?: string | null;
+  /** Merged per model: an entry sets that model's reviewer, a null entry removes only that model. */
+  autoReviewModelOverrides?: Record<string, string | null> | null;
 };
 
 export type ProviderUpdateResult = {

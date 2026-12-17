@@ -80,6 +80,7 @@ import { codexAccountNamespaceEntries, isMainCodexAccountTarget } from "./accoun
 import { MAIN_CODEX_ACCOUNT_ID } from "./main-account";
 import { applyNativeRosterMetadata } from "./catalog/access-programs";
 import { advanceNativeInheritanceTemplate, captureNativeInheritanceTemplate } from "./catalog/native-template";
+import { applyAutoSpeed } from "./catalog/auto-speed";
 import { omitDisabledNativeCatalogEntries } from "./catalog/native-omission";
 import {
   availableAccountGatedNativeModels,
@@ -437,6 +438,7 @@ function prepareCatalog(
   );
   finalizeAutoReviewModelOverride(mergedModels, catalogModels, config);
   advanceNativeInheritanceTemplate(catalog, mergedModels, shouldUpgradeToUpstreamEntry);
+  applyAutoSpeed(mergedModels, config);
   // The second writer of this file. A dashboard model toggle, a combo edit, or a Codex account
   // login reaches `convergeCodexCatalog` and commits through `fixedCommit`, never through
   // `writeRetainedCatalogSync`, so the #4730 uniqueness guard has to stand here too or the same

@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 117 built-in presets: 94 key-based, 18 OAuth, four local, and one default
+opencodex ships 118 built-in presets: 95 key-based, 18 OAuth, four local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -124,6 +124,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | AI/ML API | `https://api.aimlapi.com/v1` |
 | cheapaimodel | `https://api.cheapaimodel.ai/v1` |
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
+| ModAPI | `https://modapi.ai/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -299,6 +300,17 @@ with zero data retention. `glm-5.3` and `glm-5.3-fast` are text only, so images 
 vision sidecar. `reasoning_effort` is sent as `low`, `medium` or `high`; higher levels are sent as
 `high`. AbliteratedLLM's [terms](https://abliteratedllm.dev/terms) and
 [privacy policy](https://abliteratedllm.dev/privacy) apply to requests sent to this service.
+
+**ModAPI** is a pay-as-you-go API gateway with one key for OpenAI, Anthropic, Google, DeepSeek, GLM,
+Kimi, Grok and other chat models, billed at a discount on each model's official rate. Create an
+[API key](https://modapi.ai/keys), then select **ModAPI** in `ocx init` or the dashboard's **Add provider**
+picker, or run `ocx provider add modapi`, and give it the key directly or as the reference
+`${MODAPI_API_KEY}`. The preset sends every client through Chat Completions at `https://modapi.ai/v1`.
+Live discovery reads the key-gated `GET /v1/models`, which answers 401 without a valid key, so it also
+validates the key. Discovery keeps the rows whose `supported_endpoint_types` include `openai` and leaves
+out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default. The preset
+declares no context windows, input modalities or reasoning levels; set them in the provider editor
+if you need them. See the [ModAPI docs](https://modapi.ai/docs/) and [pricing](https://modapi.ai/pricing).
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values

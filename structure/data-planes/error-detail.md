@@ -124,7 +124,7 @@ A recorded response service tier is a member of `RESPONSE_SERVICE_TIERS` in
 `ultrafast`, case-folded); any other value is omitted. `boundedServiceTier` applies at capture (the
 Responses payload in `src/server/request-log.ts`, both FastWire observers in `src/providers/fastwire.ts`), in
 the live projection for the row and every nested `tierOutcome`, and in `normalizeUsageEntry`. Fast
-confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast without being recorded.
+confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast without being recorded. Native Chat and Messages report [Auto at Standard](../transports/responses.md#routed-service-tier-capability) only when the physical send begins. Direct and Combo attempts record it on the attempt, caller-forward Messages on the request. A local queue refusal has no sent tier.
 
 On Codex login, `src/usage/daybreak-program.ts` records a bounded `daybreakProgramReason` for an absent Blue selector, explicit standard selection, missing eligible account, no dispatch or omitted outbound selection. Each admitted Blue send (base model or alias) replaces that reason with a fresh `daybreakProgramOutcome` from the projected compact body or the adapter’s outbound flag. Only response metadata (`access_programs.cyber`) can change `unconfirmed` to `confirmed_blue`, `reported_standard` or `conflicting`. Logs and persisted usage accept only these closed values. A skipped policy candidate preserves the previous verdict. Observation never triggers a replay or changes HTTP status. See `tests/usage/request-log-identity-bounds.test.ts`, `tests/routing/routing-policy-fallback.test.ts` and `tests/responses/codex-ws-recovery-budget.test.ts`.
 
@@ -276,9 +276,9 @@ The shared builders live in `src/combos/resolve.ts`, `src/server/admission-model
 only as `Error.cause`. Chat request-read failures keep typed local size/encoding messages; other
 stream, decompression and parse exceptions use `Invalid JSON body`.
 The undeclared-tool guard records its fixed sentence in a WeakMap keyed by the request's
-log context. `UNDECLARED_TOOL_CALL_MESSAGE` contains no tool name: the shared guard, native Messages,
-Responses bridge and passthrough refusals all emit `routed provider emitted undeclared client tool; only request-declared tools may be called`.
-No upstream tool name enters that refusal or its request-log diagnostic. The converter accepts that exact message only in the same request with its registered type/code
+log context. `UNDECLARED_TOOL_CALL_MESSAGE` contains no tool name: the shared guard, native Messages, combo-attempt bridge and passthrough refusals all emit
+`routed provider emitted undeclared client tool; only request-declared tools may be called`, and no upstream tool name enters those refusals or their request-log diagnostic.
+Only the direct-request Responses bridge refusal (#9710) appends `(called tool: <name>)`, after classification on the fixed sentence, for a plain identifier of at most 64 `[A-Za-z0-9_.-]` characters that `redactSecretString` leaves unchanged and that has no 16+ character mixed letter-digit segment. The converter accepts that exact message only in the same request with its registered type/code
 (or the proxy classifier's corresponding field values); a copied message cannot authorize arbitrary
 error fields. The explicit
 collector sink carries its local ownership into buffered delivery. Recovery and continuation

@@ -248,6 +248,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management/config-routes
   { method: "GET", path: "/api/config", module: "server/management/config-routes", mutates: false },
   { method: "GET", path: "/api/auto-review-settings", module: "server/management/config-routes", mutates: false },
+  { method: "GET", path: "/api/auto-review-settings/effective", module: "server/management/config-routes", mutates: false, exempt: { reason: "gui-only", why: "Feeds the dashboard's provider auto-review panel with each catalog row's resolved reviewer and its source; the CLI writes the same autoReviewModel and autoReviewModelOverrides fields through ocx config set or ocx provider apply." } },
   { method: "GET", path: "/api/diagnostics/project-config", module: "server/management/config-routes", mutates: false },
   { method: "GET", path: "/api/settings", module: "server/management/config-routes", mutates: false },
   { method: "GET", path: "/api/native-reasoning-retention", module: "server/management/native-reasoning-retention-routes", mutates: false, exempt: { reason: "local-transport", why: "The CLI reads the same nativeReasoningRetention policy through ocx config get; no separate HTTP-specific settings verb is required." } },

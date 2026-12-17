@@ -1390,6 +1390,15 @@ export function cachedCodexDaybreakModelOptions(config: OcxConfig): string[] {
   return sortCodexDaybreakModels(result);
 }
 
+/** A late Auto choice must not bypass the Pool roster check or trigger account selection.
+ * Never refresh credentials or fetch a roster merely to upgrade a request. */
+export function cachedUltraFastGrant(accountId: string, modelId: string, now: number, headers: Headers): boolean {
+  const roster = accountModelsCache.get(cacheKeyFor(accountId, ultraFastEntitlementClientVersion()));
+  if (!roster?.confirmed || roster.expiresAt <= now || retiredAccountModels.has(roster) || !roster.ultraFastModels?.has(modelId)) return false;
+  const credential = directCallerCredential(headers);
+  return !!credential && roster.credentialFingerprint === credentialFingerprint(credential);
+}
+
 /**
  * Observed Ultra Fast models per configured account, read from the roster cache only.
  *

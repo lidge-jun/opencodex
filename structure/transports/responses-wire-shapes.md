@@ -297,7 +297,7 @@ is the worst place to guess.
 Membership enforcement refuses a routed provider that names a tool the request never declared:
 `src/bridge/sse.ts` emits `response.failed` and `src/bridge/response-json.ts` returns a failed
 response. On direct requests the bridge reports `undeclared client tool` with type and code `invalid_request_error` (#1700, #9710). Earlier catalog guard refusals keep `undeclared_tool_call`.
-Combo attempts keep the upstream error for failover before the first output. Codex
+The direct refusal appends `(called tool: <name>)` for a plain identifier (rules in [error detail](../data-planes/error-detail.md)). Combo attempts keep the upstream error and fixed sentence for failover before the first output. Codex
 executes a top-level tool call, so a hallucinated `apply_patch` — which under code mode exists only
 as a nested `tools.apply_patch(...)` helper inside `exec` — is refused before it reaches the
 runtime, where it previously surfaced as a bare `aborted` with the file untouched.

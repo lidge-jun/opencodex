@@ -1,3 +1,4 @@
+import { normalizeJevQuotaPacingReport } from "../lib/jev-quota-pacing-report";
 import type { FailureDetail } from "../lib/failure-detail";
 import { boundedModelIdentity, knownModelIdentity } from "../lib/model-identity";
 import { daybreakProgramFields, type DaybreakProgramFields } from "./daybreak-program";
@@ -35,6 +36,7 @@ import { ACCOUNT_LOG_LABEL_RE, CODEX_ACCOUNT_LOG_LABEL_RE } from "../codex/accou
 import { claudeCompatibilityReason, normalizeClaudeFeatureCodes, type ClaudeFeatureCode } from "../claude/compatibility";
 import type { UpstreamCondition } from "../lib/upstream-condition";
 import { errorDetailFor, normalizeLogErrorCode } from "./error-detail";
+import { validProviderCost } from "./provider-cost";
 import type { CodexWsStageRecord, CodexWsTerminalEvent } from "../server/responses/codex-ws-wire";
 import {
   ATTEMPT_RECOVERY_KIND_ROSTER,
@@ -599,6 +601,7 @@ export function usageStatusForFinalLog(usage: OcxUsage | undefined): UsageStatus
 
 function normalizeUsageValue(usage: OcxUsage | undefined): OcxUsage | undefined {
   if (!usage) return undefined;
+  const providerCost = validProviderCost(usage.providerCost);
   return {
     inputTokens: usage.inputTokens,
     outputTokens: usage.outputTokens,
@@ -618,6 +621,7 @@ function normalizeUsageValue(usage: OcxUsage | undefined): OcxUsage | undefined 
     // Persist invalid readings as a JSON-safe negative sentinel, so they cannot become
     // indistinguishable from a missing reading after serialization.
     ...(usage.providerCredits !== undefined ? { providerCredits: isNonNegativeFiniteNumber(usage.providerCredits) ? usage.providerCredits : -1 } : {}),
+    ...(providerCost ? { providerCost } : {}),
     ...(usage.estimated ? { estimated: true } : {}),
   };
 }
@@ -698,7 +702,9 @@ function normalizeAttemptTierOutcome(raw: unknown): AttemptTierOutcome | null {
   if ("responseTierAuthoritative" in outcome && typeof outcome.responseTierAuthoritative !== "boolean") return null;
   const wireValue = sanitizeLogMetadataString(outcome.wireValue);
   const responseServiceTier = boundedServiceTier(outcome.responseServiceTier);
+  const jevQuotaPacing = normalizeJevQuotaPacingReport(outcome.jevQuotaPacing);
   return {
+    ...(jevQuotaPacing ? { jevQuotaPacing } : {}),
     ...(outcome.canonical === "priority" ? { canonical: "priority" as const } : {}),
     ...(outcome.wireKind === null
       || outcome.wireKind === "service-tier"
