@@ -1033,9 +1033,9 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   clients. Codex subagent and spawned-thread turns, memory and automatic compaction turns, combo members and decision
   calls, subagent fallback and connections classified as remote then reach this provider whenever the proxy's
   authentication and admission accept them. Configuration also accepts the provider in each role listed above, and
-  config loads keep those settings. Nothing selects the provider automatically. Authentication, admission, quotas and
-  the disabled built-in `agy` file, command and subagent tools are unchanged. The proxy reads the variable once at
-  startup, and any other value keeps the default behavior.
+  config loads keep those settings. Nothing selects the provider automatically. Authentication, admission and quotas
+  are unchanged, and the built-in `agy` file, command and subagent tools stay disabled whenever client tools are
+  staged. The proxy reads the variable once at startup, and any other value keeps the default behavior.
   **Warning:** with this set, every client the proxy admits, including hub links and holders of a proxy API key, can
   spend the selected Google login. The setting does not change Google's terms. Keep it to one person's own clients,
   and do not use it to share or pool the login or to serve another agent loop or inference backend.

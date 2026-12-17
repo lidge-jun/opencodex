@@ -1192,7 +1192,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   can be far below the history Codex holds and later replays in full to another model. Usage therefore reports the larger
   of the CLI's checkpoint and an estimate of the whole request (system text, history, tool results and tool schemas) as
   the context in use (`total_tokens`). Request logs and cost keep the CLI's own input and cache counts. When that
-  history nears the window, this preset still refuses Codex's automatic compaction, and the refusal asks the user to run
+  history nears the window, this preset refuses Codex's automatic compaction by default. The refusal asks the user to run
   `/compact` or to route automatic compaction to another model with `compactionRouting` (its `triggers` must include `"auto"`).
 - For replay troubleshooting, enable provider debug with `ocx debug provider on`. When history is clipped, the
   `agy-acp:prompt-budget` diagnostic reports pre-clip ingress and post-clip prompt byte counts, block counts, image count, and whether the selected user anchor (the latest substantive user block, or the last nonblank metadata-only user block when no substantive user message exists) was
@@ -1225,7 +1225,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   failure so the catalog records `provider` and falls back to the stale or configured catalog.
 - `end_turn` completes; `max_tokens` truncates the answer. A `refusal` ends a Responses stream with `response.failed` and `invalid_prompt` so Codex stops retrying.
   `max_turn_requests`, an unrequested `cancelled` and an unknown stop reason fail the turn.
-- Refuses subagent, spawned-thread, Codex memory and automatic compaction turns, combo members and combo decision calls, and
+- By default, refuses subagent, spawned-thread, Codex memory and automatic compaction turns, combo members and combo decision calls, and
   subagent-fallback routing. Chat Completions, Responses and Responses Compact return `403 agy_acp_interactive_only`
   for labeled unattended turns. Gemini and Ollama generation routes apply the same policy and
   return HTTP 403 in their native error format. Responses WebSocket applies the automatic compaction check to each frame. Manual
