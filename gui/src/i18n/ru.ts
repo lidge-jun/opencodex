@@ -2642,7 +2642,7 @@ export const ru: Record<TKey, string> = {
   "integrations.semantics.t3code": "Добавляет экземпляр провайдера Claude от opencodex в ~/.t3/userdata/settings.json (T3CODE_HOME меняет расположение). Маршрутизируемые модели появляются в выборе моделей T3 Code; потоки Codex используют прокси только при включённой интеграции Codex и использовании T3 Code того же CODEX_HOME. Требуется доступ через loopback. Остальные настройки сохраняются; отмена восстанавливает снимок.",
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
-  "integrations.semantics.githubCopilot": "Добавляет провайдер opencodex в providers.json CLI GitHub Copilot (COPILOT_HOME или COPILOT_PROVIDERS_CONFIG меняет расположение). Маршрутизируемые модели появляются как opencodex/<model> в выборе моделей CLI. Требуется доступ через loopback. Остальные провайдеры сохраняются; отмена восстанавливает снимок.",
+  "integrations.semantics.githubCopilot": "Добавляет провайдер opencodex в providers.json CLI GitHub Copilot (COPILOT_HOME или COPILOT_PROVIDERS_CONFIG меняет расположение). Маршрутизируемые модели появляются как opencodex/<provider>/<model> в выборе моделей CLI. Требуется доступ через loopback. Остальные провайдеры сохраняются; отмена восстанавливает снимок.",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

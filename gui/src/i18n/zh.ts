@@ -2014,7 +2014,7 @@ export const zh: Record<TKey, string> = {
   "integrations.semantics.t3code": "在 ~/.t3/userdata/settings.json 中添加 opencodex Claude 提供商实例（T3CODE_HOME 可更改位置）。路由模型会出现在 T3 Code 的模型选择器中；只有启用 Codex 集成且 T3 Code 使用相同的 CODEX_HOME 时，Codex 线程才会通过代理。需要回环访问。保留其他设置；撤销会恢复快照。",
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
-  "integrations.semantics.githubCopilot": "在 GitHub Copilot CLI 的 providers.json 中添加 opencodex 提供方（COPILOT_HOME 或 COPILOT_PROVIDERS_CONFIG 可更改位置）。路由模型会以 opencodex/<model> 出现在 CLI 的模型选择器中。需要回环访问。保留其他提供方；撤销会恢复快照。",
+  "integrations.semantics.githubCopilot": "在 GitHub Copilot CLI 的 providers.json 中添加 opencodex 提供方（COPILOT_HOME 或 COPILOT_PROVIDERS_CONFIG 可更改位置）。路由模型会以 opencodex/<provider>/<model> 出现在 CLI 的模型选择器中。需要回环访问。保留其他提供方；撤销会恢复快照。",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

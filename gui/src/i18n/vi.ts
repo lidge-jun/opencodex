@@ -2617,7 +2617,7 @@ export const vi: Record<TKey, string> = {
   "integrations.semantics.t3code": "Thêm một phiên bản nhà cung cấp Claude của opencodex vào ~/.t3/userdata/settings.json (T3CODE_HOME thay đổi vị trí). Các mô hình được định tuyến xuất hiện trong bộ chọn mô hình của T3 Code; luồng Codex chỉ dùng proxy khi tích hợp Codex được bật và T3 Code dùng cùng CODEX_HOME. Yêu cầu truy cập loopback. Giữ nguyên các cài đặt khác; Hoàn tác khôi phục bản chụp.",
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
-  "integrations.semantics.githubCopilot": "Thêm một nhà cung cấp opencodex vào providers.json của GitHub Copilot CLI (COPILOT_HOME hoặc COPILOT_PROVIDERS_CONFIG thay đổi vị trí). Các mô hình được định tuyến xuất hiện dưới dạng opencodex/<model> trong bộ chọn mô hình của CLI. Yêu cầu truy cập loopback. Giữ nguyên các nhà cung cấp khác; Hoàn tác khôi phục bản chụp.",
+  "integrations.semantics.githubCopilot": "Thêm một nhà cung cấp opencodex vào providers.json của GitHub Copilot CLI (COPILOT_HOME hoặc COPILOT_PROVIDERS_CONFIG thay đổi vị trí). Các mô hình được định tuyến xuất hiện dưới dạng opencodex/<provider>/<model> trong bộ chọn mô hình của CLI. Yêu cầu truy cập loopback. Giữ nguyên các nhà cung cấp khác; Hoàn tác khôi phục bản chụp.",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

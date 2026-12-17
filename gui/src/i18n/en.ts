@@ -2686,7 +2686,7 @@ export const en = {
   "integrations.semantics.t3code": "Adds an opencodex Claude provider instance to ~/.t3/userdata/settings.json (T3CODE_HOME relocates it). Routed models appear in T3 Code's model picker; Codex threads use the proxy only when the Codex integration is enabled and T3 Code shares the same CODEX_HOME. Requires loopback access. Other settings are preserved; Undo restores the snapshot.",
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
-  "integrations.semantics.githubCopilot": "Adds an opencodex provider to the GitHub Copilot CLI providers.json (COPILOT_HOME or COPILOT_PROVIDERS_CONFIG relocates it). Routed models appear in the CLI model picker as opencodex/<model>. Requires loopback access. Other providers are preserved; Undo restores the snapshot.",
+  "integrations.semantics.githubCopilot": "Adds an opencodex provider to the GitHub Copilot CLI providers.json (COPILOT_HOME or COPILOT_PROVIDERS_CONFIG relocates it). Routed models appear in the CLI model picker as opencodex/<provider>/<model>. Requires loopback access. Other providers are preserved; Undo restores the snapshot.",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

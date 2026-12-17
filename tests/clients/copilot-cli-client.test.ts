@@ -50,11 +50,11 @@ describe("GitHub Copilot client integration", () => {
     expect(doc.providers).toEqual([{
       name: "opencodex", type: "openai", baseUrl: context.baseUrl, apiKey: "opencodex-loopback",
     }]);
-    // Sorted by the proxy selector, with the bare slug as the picker id and the
-    // selector as the name the CLI sends upstream.
+    // Sorted by the proxy selector, which is both the row id and the name the CLI
+    // sends upstream: the one value unique per routed model.
     expect(doc.models).toEqual([
-      { id: "alpha", provider: "opencodex", wireModel: "mock/alpha", maxPromptTokens: 200000 },
-      { id: "beta", provider: "opencodex", wireModel: "mock/beta" },
+      { id: "mock/alpha", provider: "opencodex", wireModel: "mock/alpha", maxPromptTokens: 200000 },
+      { id: "mock/beta", provider: "opencodex", wireModel: "mock/beta" },
     ]);
     const exported = buildClientConfigText("github-copilot", context);
     expect(exported.format).toBe("json");
@@ -104,13 +104,13 @@ describe("GitHub Copilot client integration", () => {
     expect(applyIntegration(f.input).ok).toBe(true);
     const applied = f.read();
     expect(applied.providers.find((p: { name: string }) => p.name === "mine")).toEqual(f.original.providers[0]);
-    expect(applied.models.map((m: { id: string }) => m.id).sort()).toEqual(["alpha", "beta", "mine"]);
+    expect(applied.models.map((m: { id: string }) => m.id).sort()).toEqual(["mine", "mock/alpha", "mock/beta"]);
     applied.providers.find((p: { name: string }) => p.name === "mine").apiKey = "rotated";
     writeFileSync(f.path, JSON.stringify(applied));
     const updated = { ...f.input, models: [context.models[1]!] };
     expect(refreshIntegration(updated).ok).toBe(true);
     const refreshed = f.read();
-    expect(refreshed.models.map((m: { id: string }) => m.id).sort()).toEqual(["alpha", "mine"]);
+    expect(refreshed.models.map((m: { id: string }) => m.id).sort()).toEqual(["mine", "mock/alpha"]);
     expect(refreshed.providers.find((p: { name: string }) => p.name === "mine").apiKey).toBe("rotated");
     expect(disableIntegration({ ...updated, config: { ...config, hostname: "0.0.0.0" } }).ok).toBe(true);
     expect(f.read()).toEqual({
@@ -140,9 +140,28 @@ describe("GitHub Copilot client integration", () => {
     expect(readFileSync(f.path, "utf8")).toBe(f.before);
     expect(buildClientContribution("github-copilot", context).fragments.map(fragment => fragment.path)).toEqual([
       ["providers", "[name=opencodex]"],
-      ["models", "[id=alpha]"],
-      ["models", "[id=beta]"],
+      ["models", "[id=mock/alpha]"],
+      ["models", "[id=mock/beta]"],
     ]);
+  });
+
+  test("a model and its Fast row, and one slug from two providers, each get their own row through apply, refresh and disable", () => {
+    const f = fixture();
+    const models = [
+      { namespaced: "east/model", provider: "east", id: "model" },
+      { namespaced: "west/model", provider: "west", id: "model", fastRowAvailable: true },
+    ];
+    const input = { ...f.input, models };
+    const ids = buildGithubCopilotClientConfig({ ...context, models }).models.map(model => model.id);
+    expect(ids).toEqual(["east/model", "west/model", "west/model--fast"]);
+    expect(buildClientContribution("github-copilot", { ...context, models }).fragments.filter(fragment => fragment.path[0] === "models")).toHaveLength(3);
+    expect(applyIntegration(input).ok).toBe(true);
+    expect(f.read().models.filter((m: { provider: string }) => m.provider === "opencodex").map((m: { id: string }) => m.id)).toEqual(ids);
+    expect(refreshIntegration(input).ok).toBe(true);
+    // A foreign-edit conflict here was the duplicate-id bug: both rows recorded, one row on disk.
+    expect(readIntegrationState(input).state).toBe("current");
+    expect(disableIntegration(input).ok).toBe(true);
+    expect(f.read()).toEqual(f.original);
   });
 
   test("the export CLI writes Copilot JSON and refuses a remote placeholder without replacing the file", async () => {

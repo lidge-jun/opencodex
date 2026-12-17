@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isLoopbackHostname, shouldInjectApiAuthHeader } from "../../codex/loopback-target";
+import { parseSegment } from "../../integrations/merge";
 import { absoluteClientPath } from "../client-path";
 import type { ExportContext, ExportModel, ManagedContribution, OpencodeLaunchEnv } from "./contracts";
 import { LOOPBACK_API_KEY_PLACEHOLDER, OPENCODE_PROVIDER_ID } from "./constants";
@@ -54,8 +55,9 @@ export interface GithubCopilotGeneratedConfig {
  * Copilot's `type: "openai"` covers any OpenAI-compatible endpoint and defaults
  * to Chat Completions, which is the proxy's `/v1/chat/completions`. The CLI
  * shows `id` in its picker and sends `wireModel` (falling back to `id`) as the
- * model name, so `wireModel` carries the proxy selector while `id` stays a bare
- * slug the picker can display. `maxPromptTokens` is set only from an
+ * model name. Both carry the provider-qualified proxy selector: it is the one value
+ * unique per routed model, so two providers with the same slug and a model with its
+ * Fast row each keep their own `[id=…]` row. `maxPromptTokens` is set only from an
  * authoritative context window: an unknown model otherwise makes the CLI assume
  * 128,000, and inventing a larger number would not enlarge the window.
  *
@@ -79,11 +81,22 @@ function githubCopilotDocument(ctx: ExportContext): GithubCopilotGeneratedConfig
 function githubCopilotModel(model: ExportModel): GithubCopilotModel {
   const maxPromptTokens = authoritativeContextWindow(model.contextWindow);
   return {
-    id: model.id,
+    id: model.namespaced,
     provider: OPENCODE_PROVIDER_ID,
     wireModel: model.namespaced,
     ...(maxPromptTokens ? { maxPromptTokens } : {}),
   };
+}
+
+/** The managed selector for a model row, or null when the id cannot be spelled as one. */
+function githubCopilotModelSelector(id: string): string | null {
+  const selector = `[id=${id}]`;
+  try {
+    const parsed = parseSegment(selector);
+    return parsed.kind === "select" && parsed.criteria.length === 1 && parsed.criteria[0]?.value === id ? selector : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Refuses any listener that needs an admission header: Copilot would send only the placeholder. */
@@ -101,15 +114,16 @@ export function summarizeGithubCopilot(document: unknown): { modelCount: number;
 }
 
 /**
- * Refuse apply and refresh while a model id cannot be named by a selector.
- * Copilot's `models` is an array keyed by `id`, and an id carrying `]` or `=`
- * has no selector the ownership record can spell, so writing it would leave a
- * row disable could not find again. Status and disable stay available.
+ * Refuse apply and refresh while a model id cannot be named by exactly one selector.
+ * Copilot's `models` is an array keyed by `id`; an id the selector parser does not
+ * read back unchanged, or two rows with one id, would leave a row disable could
+ * not find again. Status and disable stay available.
  */
 export function githubCopilotApplyRefusal(ctx: ExportContext): string | null {
   const models = normalizeExportModels(ctx.models);
   if (models.length === 0) return "GitHub Copilot has no models in the selected OpenCodex catalog.";
-  if (models.some(model => model.id.includes("]") || model.id.includes("="))) {
+  const ids = models.map(model => githubCopilotModel(model).id);
+  if (ids.some(id => githubCopilotModelSelector(id) === null) || new Set(ids).size !== ids.length) {
     return "A GitHub Copilot model ID cannot be represented by a managed array selector.";
   }
   return null;

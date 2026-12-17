@@ -11,15 +11,19 @@ file outright and wins over the directory. `githubCopilotConfigPath` in
 `githubCopilotHomeDir` resolves the directory detection reads. Both overrides go through
 `absoluteClientPath`, so a relative value refuses with `ClientPathError`: the proxy and the CLI
 can run from different working directories. Detection reads the directory itself, which the CLI
-creates on its first run.
+creates on its first run. The [GitHub Copilot Desktop App](github-copilot-app.md) client detects the same
+~/.copilot directory, so either product shows both clients as installed; their writes never overlap
+(providers.json here, data.db there), and detection cannot use providers.json because a fresh CLI
+home has none yet.
 
 The managed contribution is two fragments. `providers[name=opencodex]` is one provider with
 `type: "openai"`, the proxy's `/v1` root as `baseUrl`, and the non-secret
 `LOOPBACK_API_KEY_PLACEHOLDER` from `src/clients/config-export/constants.ts` as `apiKey`. Copilot's
 `openai` type covers OpenAI-compatible endpoints and defaults to Chat Completions, so the CLI
-appends `/chat/completions` itself. `models[id=<slug>]` holds one row per normalized export model,
-Fast rows included. `id` is the bare model slug the CLI shows in its picker, and `wireModel` is
-the proxy selector the CLI sends as the model name. `maxPromptTokens` is set only from an
+appends `/chat/completions` itself. `models[id=<selector>]` holds one row per normalized export model,
+Fast rows included. Both `id`, which the CLI shows in its picker, and `wireModel`, which it sends as
+the model name, are the provider-qualified proxy selector: the one value unique per routed model, so
+a model and its Fast row, or one slug offered by two providers, never share a row. `maxPromptTokens` is set only from an
 authoritative context window; an unknown model makes the CLI assume 128,000, and a guessed number
 would not enlarge the window.
 
@@ -27,11 +31,14 @@ Copilot stores `apiKey` as plain text and treats a `$ENV` string literally, so t
 place for a real credential. Exports reject a listener that needs an admission header, and the
 writer's admission gate refuses apply while still permitting cleanup after a bind change.
 `githubCopilotApplyRefusal`, the spec's `validateApply`, refuses apply and refresh when the
-catalog is empty or a model id carries `]` or `=`, because such an id has no array selector the
-ownership record can spell and disable would not find the row again. Disable and Undo stay
+catalog is empty, an id does not read back unchanged through the managed selector parser, or two rows
+share an id, because the ownership record could not name each row and disable would not find it again. Disable and Undo stay
 available.
 
-The user's other providers and model rows are sibling array elements and survive every write. The
+The user's other providers and model rows are sibling array elements and survive every write, with
+one exception: a user row whose `id` equals a routed selector is the managed row. A normal apply
+refuses that conflict; an explicit overwrite replaces it, a later disable removes the replacement
+without restoring the original row, and only Undo restores the pre-write snapshot. The
 fragments declare no refreshable paths, so an edit to the owned provider or a model row classifies
 as a foreign edit and refuses refresh and disable until the operator replaces or restores the
 block. `ocx export --client github-copilot` asks the live `/api/client-config` route, like Qoder,

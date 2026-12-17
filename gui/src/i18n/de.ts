@@ -1997,7 +1997,7 @@ export const de: Record<TKey, string> = {
   "integrations.semantics.t3code": "Fügt eine opencodex-Claude-Anbieterinstanz zu ~/.t3/userdata/settings.json hinzu (T3CODE_HOME verschiebt sie). Geroutete Modelle erscheinen in der Modellauswahl von T3 Code; Codex-Threads nutzen den Proxy nur, wenn die Codex-Integration aktiviert ist und T3 Code dasselbe CODEX_HOME verwendet. Erfordert Loopback-Zugriff. Andere Einstellungen bleiben erhalten; Rückgängig stellt den Snapshot wieder her.",
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
-  "integrations.semantics.githubCopilot": "Fügt einen opencodex-Anbieter zur providers.json der GitHub Copilot CLI hinzu (COPILOT_HOME oder COPILOT_PROVIDERS_CONFIG verschiebt sie). Geroutete Modelle erscheinen als opencodex/<model> in der Modellauswahl der CLI. Erfordert Loopback-Zugriff. Andere Anbieter bleiben erhalten; Rückgängig stellt den Snapshot wieder her.",
+  "integrations.semantics.githubCopilot": "Fügt einen opencodex-Anbieter zur providers.json der GitHub Copilot CLI hinzu (COPILOT_HOME oder COPILOT_PROVIDERS_CONFIG verschiebt sie). Geroutete Modelle erscheinen als opencodex/<provider>/<model> in der Modellauswahl der CLI. Erfordert Loopback-Zugriff. Andere Anbieter bleiben erhalten; Rückgängig stellt den Snapshot wieder her.",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",
