@@ -574,7 +574,8 @@ Combo's `decisionProvider`:
 - Self-hosted services receive each target/effort option as a plain description string (for
   example `Target openai/gpt-5.6-sol (provider openai, model gpt-5.6-sol) with low reasoning
   effort.`), because Ollama accepts only string or `null` option descriptions. TypeSafe keeps
-  receiving the structured option objects. When targeting Vercel AI Gateway (`ai-gateway.vercel.sh`),
+  receiving the structured option objects. When targeting Vercel AI Gateway (`ai-gateway.vercel.sh`)
+  or the exact native OpenAI endpoint (`https://api.openai.com/v1/decisions`),
   route options include both `value` and detailed `description` fields. Other self-hosted endpoints,
   including a custom `/decisions` path, keep the System One request format.
 - A self-hosted System One endpoint may receive a heuristic input-token estimate as `signals.estimated_tokens` when available; hosted TypeSafe and Decisions endpoints do not receive it.
@@ -584,6 +585,10 @@ Combo's `decisionProvider`:
   [OpenAI-compatible Decisions reference](https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-decisions)
   supports 1..255 choices, the upper bound expands to 255 options (`DECISIONS_MAX_OPTIONS = 255`); OpenCodex
   enforces the 2-choice minimum as local routing policy to select among candidate targets.
+- To use [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) directly,
+  configure a dedicated `jev-decision` row with `baseUrl: "https://api.openai.com/v1/decisions"`,
+  `defaultModel: "gpt-6-luna"`, and that row’s own OpenAI API credential; then select the row in
+  `decisionProvider`. This is API billing, not ChatGPT subscription quota.
 - Vercel AI Gateway endpoints (`https://ai-gateway.vercel.sh/v1`) automatically normalize to `/decisions`.
   OpenCodex projects structured conversation context into a formatted plain-text `input` string
   (`Task:`, `Signals:`, `Recent Assistant:`, `Recent Tool Call:`, and `Tool Output:`). Route answers are accepted

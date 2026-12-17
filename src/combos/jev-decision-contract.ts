@@ -53,11 +53,13 @@ export function jevDecisionEndpointUrl(baseUrl: string): string {
   return stripped.endsWith("/systemone") ? stripped : raw;
 }
 
-/** Check if endpoint path targets /decisions or Vercel AI Gateway */
+/** Recognize the supported Decisions wire format without changing custom System One endpoints. */
 export function isDecisionsEndpoint(url: string): boolean {
   try {
     const parsed = new URL(url.trim());
-    return parsed.hostname === "ai-gateway.vercel.sh";
+    return parsed.hostname === "ai-gateway.vercel.sh"
+      || (parsed.origin === "https://api.openai.com" && parsed.pathname === "/v1/decisions"
+        && !parsed.username && !parsed.password && !parsed.search && !parsed.hash);
   } catch {
     return false;
   }
