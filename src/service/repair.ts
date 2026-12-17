@@ -33,6 +33,10 @@ function withContext(error: unknown, context: string): unknown {
   return new Error(`${String(error)} ${context}`);
 }
 
+/** A restart stop whose own Windows Part A already ended part of the service (#9270) cannot say the wrappers were left. */
+const RESTART_PART_A_CHANGED = "The Windows service stop had already ended this home's scheduler task or wrappers, so nothing may restart this proxy if it exits. "
+  + "Stop it with 'ocx stop', then run 'ocx service restart' again.";
+
 /**
  * Release the deferred-teardown receipts a scheduler restart kept, each once a replacement serves
  * the endpoint it names. Returns the receipts kept: client routing still names those endpoints,
@@ -277,7 +281,9 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
   };
   // Ends the task instance only. The wrappers it leaves running still supervise the proxy, so they
   // are cleaned up after that proxy accepted its stop (below): removing them first left a survivor
-  // whose stop was refused or unverifiable with nothing to restart it (#8416).
+  // whose stop was refused or unverifiable with nothing to restart it (#8416). The one exception is
+  // each stop's own Part A (#9270), which like `ocx service stop` ends the bound wrappers just before
+  // its request; a stop that fails after that says the wrappers were already ended.
   let schedulerStopped = false;
   // Deferred-teardown receipts the scheduler restart's stops kept: client routing still names the
   // stopped endpoints, so they are released only once a replacement serves (end of the scheduler path).
@@ -297,8 +303,13 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
     await (deps.prepareDisconnectedClientRestart ?? (() => prepareDisconnectedClientServiceRestart({
       beforeStop,
       ...(schedulerBackend ? { stop: async (pid: number) => {
-        const { stopProxyForServiceRestart } = await import("./restart-proxy-stop");
-        return stopProxyForServiceRestart(pid, holdRestartReceipt);
+        const { restartStopChangedService, stopProxyForServiceRestart } = await import("./restart-proxy-stop");
+        try {
+          // #9270: Part A runs here under its own stop deadline and is recorded on the receipt.
+          return await stopProxyForServiceRestart(pid, holdRestartReceipt, { windowsPartA: { recheck: beforeStop } });
+        } catch (error) {
+          throw restartStopChangedService(error) ? withContext(error, RESTART_PART_A_CHANGED) : error;
+        }
       } } : {}),
       stopManager: async () => {
         const { platformOps } = await import("./orchestration");
@@ -410,10 +421,13 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
       // `schtasks /end` does not reach the wrapper's child, so a Home or a connected Child proxy
       // survives it. Stop that home-verified proxy with a receipt-backed deferred stop: the task is
       // still registered, so a bare /api/stop is refused as respawnable, and this restart is what
-      // verifies the respawn window below. A refused stop propagates with the wrappers untouched.
+      // verifies the respawn window below. Like `ocx service stop`, the stop runs Part A itself under
+      // its own deadline and records it on the receipt, rechecking ownership right before (#9270). A
+      // stop refused before Part A changed anything propagates with the wrappers untouched.
+      const recheckBeforePartA = { recheck: () => { assertRestartOwnership(); verifyRegistrationBeforeStop(); } };
       const stopTracked = deps.stopTrackedProxy ?? (async () => {
         const { stopTrackedProxyForServiceRestart } = await import("./orchestration");
-        return stopTrackedProxyForServiceRestart(holdRestartReceipt);
+        return stopTrackedProxyForServiceRestart(holdRestartReceipt, { windowsPartA: recheckBeforePartA });
       });
       const stillLive = deps.schedulerProxyStillLive ?? (async () => {
         const { proxyStillLiveAfterStop } = await import("./orchestration");
@@ -424,7 +438,10 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
       try {
         await stopTracked();
       } catch (error) {
-        throw withContext(error, "The scheduler wrappers that supervise it were left in place.");
+        const { restartStopChangedService } = await import("./restart-proxy-stop");
+        throw withContext(error, restartStopChangedService(error)
+          ? RESTART_PART_A_CHANGED
+          : "The scheduler wrappers that supervise it were left in place.");
       }
       assertRestartOwnership();
       verifyRegistrationBeforeStop();

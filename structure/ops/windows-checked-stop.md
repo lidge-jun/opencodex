@@ -273,6 +273,13 @@ stop instead of sliding forward.
   the manager commands and terminates are gated off once the cap has passed, including after
   asynchronous authorization. A completed late result retains known mutation and termination
   records while reporting the cap refusal instead of success.
+- `ocx service restart` on Task Scheduler writes that record too (#9270): each of its receipt-backed
+  stops (`stopProxyForServiceRestart`, `windowsPartA`) rechecks Desktop supervision, service
+  ownership and the registration, then runs Part A under a full stop deadline of its own
+  (`OCX_STOP_DEADLINE_MS` or 60 s from that stop, no Part B or orphan discovery in its budget, since the
+  restart verifies the respawn window itself), so a slow host no longer meets the route's 6 s cap.
+  A Part A that failed having changed nothing keeps the record-less receipt, and the route's own
+  capped Part A decides as before; one that changed the service and failed sends no stop.
 - `ocx service stop` (`src/service/cli-windows-stop.ts`) refuses on a Part A other than stopped or
   absent, claims a teardown receipt before the deferred tracked-proxy stop when this home owns the
   shared teardown (a failed claim sends no child stop), runs Part B, and clears the receipt only
@@ -344,7 +351,7 @@ this home's service wrapper") by checking the bind snapshot's ancestry of the cu
 callers opt out on purpose: `/api/stop` runs inside the wrapped proxy, and the updater's worker
 descends from the service-run proxy; both exist to end that wrapper, and ending an ancestor never
 ends the stopper. Every interactive caller (`ocx stop`, `ocx uninstall`, `ocx service`
-commands, install and switch) refuses.
+commands including the Task Scheduler restart's own Part A, install and switch) refuses.
 
 ## ARM64
 
