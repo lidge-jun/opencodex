@@ -1,0 +1,303 @@
+//! Async stdio event loop and I/O types for one ACP turn: streaming stdout decoding,
+//! cancellation (`session/cancel` + grace window), timeout, and stderr failure signals.
+
+use std::path::Path;
+
+use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::{ChildStdin, ChildStdout};
+use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
+
+use crate::options::ModelProofError;
+use crate::pool::ChatMessage;
+use crate::protocol::{
+    AcpFailureCode, AcpUsage, ClassifiedFrame, DecodeError, NdjsonLineDecoder, TurnEvent,
+    classify_frame, session_cancel_frame,
+};
+use crate::stderr::StderrFailureAction;
+use crate::turn::TurnState;
+use crate::types::{AcpError, TurnRequest, TurnStopReason};
+
+pub(crate) struct TurnRunInput<'a> {
+    pub request: &'a TurnRequest,
+    pub requested_model: &'a str,
+    pub thought_wanted: Option<&'static [&'static str]>,
+    pub client_version: &'a str,
+    pub workspace_dir: &'a Path,
+    pub delegation_opt_in: bool,
+    pub child_pid: u32,
+    pub reused_live: bool,
+    pub resume_session_id: Option<String>,
+    pub delta_messages: Option<Vec<ChatMessage>>,
+    pub was_idle_reclaimed: bool,
+    pub initial_next_id: i64,
+    pub initial_config_options: Option<Value>,
+    pub initial_tail: Vec<u8>,
+    pub turn_deadline: Instant,
+    pub cancel_grace: std::time::Duration,
+}
+
+pub(crate) struct TurnRunOutput {
+    pub session_id: String,
+    pub stop_reason: TurnStopReason,
+    pub text: String,
+    pub thinking: String,
+    pub events: Vec<TurnEvent>,
+    pub usage: Option<AcpUsage>,
+    pub permission_refusals: u64,
+    pub rejected_requests: u64,
+    pub refused_builtin_permission: bool,
+    pub resumed_cold_session: bool,
+    pub suppressed_false_restart_notice: bool,
+    pub supports_resume: bool,
+    pub next_id: i64,
+    pub last_config_options: Option<Value>,
+    pub leftover_tail: Vec<u8>,
+}
+
+pub(crate) enum TurnRunError {
+    Acp {
+        error: AcpError,
+        retire_session_id: Option<String>,
+    },
+}
+
+pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
+    input: TurnRunInput<'_>,
+    stdin: &mut ChildStdin,
+    stdout: &mut ChildStdout,
+    stderr_rx: &mut mpsc::UnboundedReceiver<StderrFailureAction>,
+    mut cancel_rx: Option<watch::Receiver<bool>>,
+    mut on_event: F,
+) -> Result<TurnRunOutput, TurnRunError> {
+    let mut decoder =
+        NdjsonLineDecoder::with_initial_tail(input.initial_tail.clone(), input.reused_live);
+    let mut state = TurnState::new(input);
+    if let Err(error) = state.kickoff(stdin).await {
+        return Err(TurnRunError::Acp {
+            error,
+            retire_session_id: None,
+        });
+    }
+
+    let mut read_buf = [0u8; 16384];
+    while state.stop_outcome.is_none() {
+        let cancel_fut = wait_cancelled(&mut cancel_rx);
+
+        tokio::select! {
+            biased;
+            () = cancel_fut => {
+                if state.prompting && let Some(sid) = state.session_id.as_deref() {
+                    let grace_deadline = Instant::now() + state.input.cancel_grace;
+                    let _ = tokio::time::timeout(
+                        state.input.cancel_grace,
+                        write_frame(stdin, &session_cancel_frame(sid)),
+                    )
+                    .await;
+                    while Instant::now() < grace_deadline {
+                        let rem = grace_deadline.saturating_duration_since(Instant::now());
+                        match tokio::time::timeout(rem, stdout.read(&mut read_buf)).await {
+                            Ok(Ok(0)) | Err(_) => break,
+                            Ok(Ok(n)) => {
+                                if let Ok(frames) = decoder.push_bytes(&read_buf[..n])
+                                    && frames.iter().any(|f| {
+                                        matches!(
+                                            classify_frame(f),
+                                            ClassifiedFrame::Response { ref id, .. }
+                                                if state.prompt_id.as_ref() == Some(id)
+                                        )
+                                    })
+                                {
+                                    break;
+                                }
+                            }
+                            Ok(Err(_)) => break,
+                        }
+                    }
+                }
+                return Err(TurnRunError::Acp {
+                    error: AcpError::Cancelled { child_pid: Some(state.input.child_pid) },
+                    retire_session_id: None,
+                });
+            }
+            () = tokio::time::sleep_until(state.input.turn_deadline) => {
+                return Err(TurnRunError::Acp {
+                    error: AcpError::failure(AcpFailureCode::Protocol, Some("timed out")),
+                    retire_session_id: None,
+                });
+            }
+            Some(action) = stderr_rx.recv() => {
+                let retire = if action == StderrFailureAction::FailAndRetire {
+                    state.active_session_id()
+                } else {
+                    None
+                };
+                return Err(TurnRunError::Acp {
+                    error: AcpError::failure(AcpFailureCode::HarnessFailed, None),
+                    retire_session_id: retire,
+                });
+            }
+            read_res = stdout.read(&mut read_buf) => {
+                let n = read_res.map_err(|_| TurnRunError::Acp {
+                    error: AcpError::failure(AcpFailureCode::Protocol, Some("stdout read error")),
+                    retire_session_id: None,
+                })?;
+                if n == 0 {
+                    let tail = decoder.finish().map_err(|e| TurnRunError::Acp {
+                        error: map_decode_error(e),
+                        retire_session_id: None,
+                    })?;
+                    if let Some(frame) = tail {
+                        state
+                            .handle_frame(&frame, stdin, &mut on_event)
+                            .await
+                            .map_err(|error| TurnRunError::Acp {
+                                error,
+                                retire_session_id: None,
+                            })?;
+                    }
+                    if state.stop_outcome.is_none() {
+                        return Err(TurnRunError::Acp {
+                            error: AcpError::failure(
+                                AcpFailureCode::Protocol,
+                                Some("stdout ended before answering"),
+                            ),
+                            retire_session_id: None,
+                        });
+                    }
+                    break;
+                }
+                let frames = decoder.push_bytes(&read_buf[..n]).map_err(|e| TurnRunError::Acp {
+                    error: map_decode_error(e),
+                    retire_session_id: None,
+                })?;
+                for frame in &frames {
+                    if state.stop_outcome.is_some() {
+                        break;
+                    }
+                    state
+                        .handle_frame(frame, stdin, &mut on_event)
+                        .await
+                        .map_err(|error| TurnRunError::Acp {
+                            error,
+                            retire_session_id: None,
+                        })?;
+                }
+            }
+        }
+    }
+
+    Ok(state.into_output(decoder.into_tail()))
+}
+
+pub(crate) async fn write_frame(stdin: &mut ChildStdin, frame: &Value) -> Result<(), AcpError> {
+    let mut line = serde_json::to_string(frame)
+        .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("encode failed")))?;
+    line.push('\n');
+    stdin
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("stdin write failed")))?;
+    stdin
+        .flush()
+        .await
+        .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("stdin flush failed")))?;
+    Ok(())
+}
+
+pub(crate) fn format_prompt(
+    messages: &[ChatMessage],
+    system_prompt: Option<&str>,
+    include_system: bool,
+    prefix: Option<&str>,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(p) = prefix.filter(|s| !s.is_empty()) {
+        parts.push(p.to_string());
+    }
+    if include_system
+        && let Some(sys) = system_prompt.map(str::trim)
+        && !sys.is_empty()
+    {
+        parts.push(format!("[System]\n{}", fence_body(sys)));
+    }
+    for msg in messages {
+        if msg.text.trim().is_empty() {
+            continue;
+        }
+        let label = match msg.role.as_str() {
+            "assistant" => "Assistant",
+            "system" | "developer" => "System",
+            _ => "User",
+        };
+        parts.push(format!("[{label}]\n{}", fence_body(&msg.text)));
+    }
+    if parts.is_empty() {
+        "(empty)".to_string()
+    } else {
+        parts.join("\n\n")
+    }
+}
+
+fn fence_body(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    for (idx, line) in body.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        if line.starts_with("[System]")
+            || line.starts_with("[User]")
+            || line.starts_with("[Assistant]")
+            || line.starts_with("[Tool]")
+        {
+            out.push(' ');
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+pub(crate) fn map_model_proof_error(err: ModelProofError) -> AcpError {
+    match err {
+        ModelProofError::NoSelector | ModelProofError::AmbiguousSelector => {
+            AcpError::failure(AcpFailureCode::UnsupportedSelection, None)
+        }
+        ModelProofError::RequestedNotOffered | ModelProofError::RequestedAmbiguous => {
+            AcpError::InvalidRequest {
+                status: 400,
+                code: "agy_acp_model_not_offered",
+                message: "The requested model is not offered by this Antigravity CLI.",
+            }
+        }
+        _ => AcpError::failure(AcpFailureCode::ModelUnproven, None),
+    }
+}
+
+async fn wait_cancelled(cancel_rx: &mut Option<watch::Receiver<bool>>) {
+    if let Some(rx) = cancel_rx {
+        if *rx.borrow() {
+            return;
+        }
+        while rx.changed().await.is_ok() {
+            if *rx.borrow() {
+                return;
+            }
+        }
+    }
+    std::future::pending::<()>().await
+}
+
+fn map_decode_error(err: DecodeError) -> AcpError {
+    match err {
+        DecodeError::LineLimitExceeded => {
+            AcpError::failure(AcpFailureCode::Protocol, Some("frame over the line limit"))
+        }
+        DecodeError::TotalLimitExceeded => {
+            AcpError::failure(AcpFailureCode::Protocol, Some("output over the turn limit"))
+        }
+        DecodeError::MalformedFrame => {
+            AcpError::failure(AcpFailureCode::Protocol, Some("malformed frame"))
+        }
+    }
+}
