@@ -40,3 +40,6 @@ strip = "symbols"
 
 [profile.release.build-override]
 strip = false
+
+[lints.rust]
+unsafe_code = "forbid"

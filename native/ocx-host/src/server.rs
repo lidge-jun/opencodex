@@ -35,6 +35,7 @@ const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 const CONN_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
+const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 struct ConnectionTracker {
@@ -150,16 +151,20 @@ async fn serve_loop(
                 _ = state.wait_until_drained() => break,
                 _ = deadline.as_mut() => break,
                 accepted = listener.accept() => {
-                    if let Ok((stream, _)) = accepted
-                        && let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned()
-                    {
-                        spawn_connection(
-                            stream,
-                            Arc::clone(&state),
-                            conn_cancel.clone(),
-                            Arc::clone(&tracker),
-                            permit,
-                        );
+                    match accepted {
+                        Ok((stream, _)) => {
+                            if let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned() {
+                                spawn_connection(
+                                    stream,
+                                    Arc::clone(&state),
+                                    conn_cancel.clone(),
+                                    Arc::clone(&tracker),
+                                    permit,
+                                );
+                            }
+                        }
+                        // P1-S1: Back off on EMFILE/ENFILE accept errors to prevent 100% CPU spin.
+                        Err(_) => tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await,
                     }
                 }
             }
@@ -172,16 +177,19 @@ async fn serve_loop(
                 drain_deadline = Some(Box::pin(tokio::time::sleep(DRAIN_TIMEOUT)));
             }
             accepted = listener.accept() => {
-                if let Ok((stream, _)) = accepted
-                    && let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned()
-                {
-                    spawn_connection(
-                        stream,
-                        Arc::clone(&state),
-                        conn_cancel.clone(),
-                        Arc::clone(&tracker),
-                        permit,
-                    );
+                match accepted {
+                    Ok((stream, _)) => {
+                        if let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned() {
+                            spawn_connection(
+                                stream,
+                                Arc::clone(&state),
+                                conn_cancel.clone(),
+                                Arc::clone(&tracker),
+                                permit,
+                            );
+                        }
+                    }
+                    Err(_) => tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await,
                 }
             }
         }
@@ -189,6 +197,7 @@ async fn serve_loop(
 
     conn_cancel.cancel();
     let _ = tokio::time::timeout(CONN_FLUSH_TIMEOUT, tracker.wait_all_closed()).await;
+    state.flush_usage_log_async().await;
 }
 
 fn spawn_connection(
@@ -265,8 +274,14 @@ async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Respons
         }
         return match (method.clone(), path) {
             (Method::GET, "/api/system/memory") => handle_system_memory(&state),
-            (Method::GET, "/api/logs") => handle_logs(&state),
-            (Method::GET, "/api/usage") => handle_usage(&state, &uri),
+            (Method::GET, "/api/logs") => {
+                state.flush_usage_log_async().await;
+                handle_logs(&state)
+            }
+            (Method::GET, "/api/usage") => {
+                state.flush_usage_log_async().await;
+                handle_usage(&state, &uri)
+            }
             _ => not_found_response(method.as_str(), path),
         };
     }

@@ -75,9 +75,20 @@ fn resolve_build_dirty(cwd: &Path) -> &'static str {
 }
 
 fn emit_git_rerun_hints(start: &Path) {
+    // P1-H1: Re-run build script when crate sources/manifests change so
+    // `OCX_BUILD_DIRTY` never sticks at `false` after local edits.
+    for rel in ["src", "Cargo.toml", "Cargo.lock"] {
+        let path = start.join(rel);
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
+
     let Some(git_dir) = find_git_dir(start) else {
         return;
     };
+    let common_dir = read_commondir(&git_dir);
+
     let head_path = git_dir.join("HEAD");
     if head_path.exists() {
         println!("cargo:rerun-if-changed={}", head_path.display());
@@ -88,12 +99,28 @@ fn emit_git_rerun_hints(start: &Path) {
             let direct_ref = git_dir.join(ref_rel);
             if direct_ref.exists() {
                 println!("cargo:rerun-if-changed={}", direct_ref.display());
-            } else if let Some(common) = read_commondir(&git_dir) {
+            } else if let Some(ref common) = common_dir {
                 let common_ref = common.join(ref_rel);
                 if common_ref.exists() {
                     println!("cargo:rerun-if-changed={}", common_ref.display());
                 }
             }
+        }
+    }
+
+    // Watch git index and packed-refs so staged edits and packed branch updates
+    // refresh OCX_BUILD_SHA and OCX_BUILD_DIRTY accurately.
+    let index_path = git_dir.join("index");
+    if index_path.exists() {
+        println!("cargo:rerun-if-changed={}", index_path.display());
+    }
+    let direct_packed = git_dir.join("packed-refs");
+    if direct_packed.exists() {
+        println!("cargo:rerun-if-changed={}", direct_packed.display());
+    } else if let Some(ref common) = common_dir {
+        let common_packed = common.join("packed-refs");
+        if common_packed.exists() {
+            println!("cargo:rerun-if-changed={}", common_packed.display());
         }
     }
 }

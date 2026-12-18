@@ -1,14 +1,23 @@
+use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tokio::sync::Notify;
 
 use crate::config::HostConfig;
+
+/// P1-S2: Upper bound on retained in-memory request log rows (FIFO eviction).
+pub const MAX_IN_MEMORY_LOGS: usize = 2000;
+const USAGE_WRITER_QUEUE_CAP: usize = 4096;
+/// P1-H2: MSB bit in `turn_state` atomically marks draining alongside active turn count.
+const DRAINING_BIT: usize = 1usize << (usize::BITS - 1);
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -97,32 +106,106 @@ pub struct UsageSummary {
     pub total_tokens: u64,
 }
 
+#[derive(Default)]
+struct LogStore {
+    entries: VecDeque<RequestLogEntry>,
+    total_count: u64,
+    summary: UsageSummary,
+}
+
+enum UsageWriteCmd {
+    Line(String),
+    Flush(SyncSender<()>),
+    Shutdown,
+}
+
+struct UsageLogWriter {
+    tx: SyncSender<UsageWriteCmd>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl UsageLogWriter {
+    fn spawn(home_dir: PathBuf) -> Self {
+        let (tx, rx) = mpsc::sync_channel::<UsageWriteCmd>(USAGE_WRITER_QUEUE_CAP);
+        let handle = thread::Builder::new()
+            .name("ocx-usage-log".to_owned())
+            .spawn(move || {
+                let mut dir_created = false;
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        UsageWriteCmd::Line(line) => {
+                            if !dir_created {
+                                dir_created = fs::create_dir_all(&home_dir).is_ok();
+                            }
+                            if dir_created {
+                                let path = home_dir.join("usage.jsonl");
+                                if let Ok(mut file) =
+                                    OpenOptions::new().create(true).append(true).open(path)
+                                {
+                                    let _ = writeln!(file, "{line}");
+                                }
+                            }
+                        }
+                        UsageWriteCmd::Flush(ack) => {
+                            let _ = ack.send(());
+                        }
+                        UsageWriteCmd::Shutdown => break,
+                    }
+                }
+            })
+            .ok();
+        Self {
+            tx,
+            worker: Mutex::new(handle),
+        }
+    }
+
+    fn enqueue_line(&self, line: String) {
+        let _ = self.tx.try_send(UsageWriteCmd::Line(line));
+    }
+
+    fn flush_sync(&self) {
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        if self.tx.send(UsageWriteCmd::Flush(ack_tx)).is_ok() {
+            let _ = ack_rx.recv();
+        }
+    }
+}
+
+impl Drop for UsageLogWriter {
+    fn drop(&mut self) {
+        let _ = self.tx.send(UsageWriteCmd::Shutdown);
+        if let Some(handle) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 pub struct HostState {
     pub config: HostConfig,
     pub home_dir: PathBuf,
     pub admin_token: String,
     pub bound_port: AtomicUsize,
-    pub draining: AtomicBool,
-    active_turns: AtomicUsize,
+    turn_state: AtomicUsize,
     drain_notify: Notify,
     next_request_seq: AtomicU64,
-    logs: Mutex<Vec<RequestLogEntry>>,
-    usage_file_lock: Mutex<()>,
+    logs: Mutex<LogStore>,
+    usage_writer: Arc<UsageLogWriter>,
 }
 
 impl HostState {
     pub fn new(config: HostConfig, home_dir: PathBuf, admin_token: String, port: u16) -> Arc<Self> {
+        let usage_writer = Arc::new(UsageLogWriter::spawn(home_dir.clone()));
         Arc::new(Self {
             config,
             home_dir,
             admin_token,
             bound_port: AtomicUsize::new(port as usize),
-            draining: AtomicBool::new(false),
-            active_turns: AtomicUsize::new(0),
+            turn_state: AtomicUsize::new(0),
             drain_notify: Notify::new(),
             next_request_seq: AtomicU64::new(1),
-            logs: Mutex::new(Vec::new()),
-            usage_file_lock: Mutex::new(()),
+            logs: Mutex::new(LogStore::default()),
+            usage_writer,
         })
     }
 
@@ -135,24 +218,41 @@ impl HostState {
     }
 
     pub fn is_draining(&self) -> bool {
-        self.draining.load(Ordering::Acquire)
+        (self.turn_state.load(Ordering::Acquire) & DRAINING_BIT) != 0
     }
 
     pub fn start_draining(&self) {
-        self.draining.store(true, Ordering::Release);
-        if self.active_turn_count() == 0 {
+        let prev = self.turn_state.fetch_or(DRAINING_BIT, Ordering::AcqRel);
+        if (prev & !DRAINING_BIT) == 0 {
             self.drain_notify.notify_waiters();
         }
     }
 
     pub fn active_turn_count(&self) -> usize {
-        self.active_turns.load(Ordering::Acquire)
+        self.turn_state.load(Ordering::Acquire) & !DRAINING_BIT
     }
 
-    pub fn enter_turn(self: &Arc<Self>) -> ActiveTurnGuard {
-        self.active_turns.fetch_add(1, Ordering::AcqRel);
-        ActiveTurnGuard {
-            state: Arc::clone(self),
+    /// P1-H2: Atomically admit a turn ONLY if the server is not draining.
+    /// Eliminates TOCTOU between checking `is_draining()` and incrementing `active_turns`.
+    pub fn try_enter_turn(self: &Arc<Self>) -> Option<ActiveTurnGuard> {
+        loop {
+            let cur = self.turn_state.load(Ordering::Acquire);
+            if (cur & DRAINING_BIT) != 0 {
+                return None;
+            }
+            let next = cur.checked_add(1)?;
+            if (next & DRAINING_BIT) != 0 {
+                return None;
+            }
+            if self
+                .turn_state
+                .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return Some(ActiveTurnGuard {
+                    state: Arc::clone(self),
+                });
+            }
         }
     }
 
@@ -175,63 +275,60 @@ impl HostState {
         format!("req_{}_{}_{}", std::process::id(), millis, seq)
     }
 
+    /// Records one logical request into the bounded in-memory ring buffer and
+    /// enqueues a non-blocking append to `usage.jsonl` on the dedicated writer thread.
     pub fn record_request(&self, entry: RequestLogEntry) {
         let json_line = serde_json::to_string(&entry).ok();
         {
-            let mut guard = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-            guard.push(entry);
+            let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+            accumulate_usage(&mut store.summary, &entry);
+            store.total_count = store.total_count.saturating_add(1);
+            if store.entries.len() >= MAX_IN_MEMORY_LOGS {
+                store.entries.pop_front();
+            }
+            store.entries.push_back(entry);
         }
         if let Some(line) = json_line {
-            let _lock = self
-                .usage_file_lock
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if fs::create_dir_all(&self.home_dir).is_ok() {
-                let path = self.home_dir.join("usage.jsonl");
-                if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-                    let _ = writeln!(file, "{line}");
-                }
-            }
+            self.usage_writer.enqueue_line(line);
         }
     }
 
-    pub fn snapshot_logs(&self) -> Vec<RequestLogEntry> {
-        let guard = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-        guard.clone()
+    pub async fn flush_usage_log_async(&self) {
+        let writer = Arc::clone(&self.usage_writer);
+        let _ = tokio::task::spawn_blocking(move || writer.flush_sync()).await;
+    }
+
+    pub fn snapshot_logs(&self) -> (u64, Vec<RequestLogEntry>) {
+        let store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        (store.total_count, store.entries.iter().cloned().collect())
     }
 
     pub fn summarize_usage(&self) -> UsageSummary {
-        let guard = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-        let mut summary = UsageSummary::default();
-        for entry in guard.iter() {
-            summary.requests = summary.requests.saturating_add(1);
-            summary.attempt_count = summary
-                .attempt_count
-                .saturating_add(entry.attempts.len() as u64);
-            summary.sends = summary.sends.saturating_add(entry.spend.sends);
-            summary.settled_sends = summary.settled_sends.saturating_add(entry.spend.settled);
-            summary.unresolved_sends = summary
-                .unresolved_sends
-                .saturating_add(entry.spend.unresolved);
-            if entry.usage_status == "reported" {
-                summary.reported_requests = summary.reported_requests.saturating_add(1);
-                summary.measured_requests = summary.measured_requests.saturating_add(1);
-                if let Some(usage) = &entry.usage {
-                    summary.input_tokens = summary
-                        .input_tokens
-                        .saturating_add(usage.input_tokens);
-                    summary.output_tokens = summary
-                        .output_tokens
-                        .saturating_add(usage.output_tokens);
-                    summary.total_tokens = summary
-                        .total_tokens
-                        .saturating_add(usage.total_tokens);
-                }
-            } else {
-                summary.unreported_requests = summary.unreported_requests.saturating_add(1);
-            }
+        let store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        store.summary.clone()
+    }
+}
+
+fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {
+    summary.requests = summary.requests.saturating_add(1);
+    summary.attempt_count = summary
+        .attempt_count
+        .saturating_add(entry.attempts.len() as u64);
+    summary.sends = summary.sends.saturating_add(entry.spend.sends);
+    summary.settled_sends = summary.settled_sends.saturating_add(entry.spend.settled);
+    summary.unresolved_sends = summary
+        .unresolved_sends
+        .saturating_add(entry.spend.unresolved);
+    if entry.usage_status == "reported" {
+        summary.reported_requests = summary.reported_requests.saturating_add(1);
+        summary.measured_requests = summary.measured_requests.saturating_add(1);
+        if let Some(usage) = &entry.usage {
+            summary.input_tokens = summary.input_tokens.saturating_add(usage.input_tokens);
+            summary.output_tokens = summary.output_tokens.saturating_add(usage.output_tokens);
+            summary.total_tokens = summary.total_tokens.saturating_add(usage.total_tokens);
         }
-        summary
+    } else {
+        summary.unreported_requests = summary.unreported_requests.saturating_add(1);
     }
 }
 
@@ -241,8 +338,8 @@ pub struct ActiveTurnGuard {
 
 impl Drop for ActiveTurnGuard {
     fn drop(&mut self) {
-        let prev = self.state.active_turns.fetch_sub(1, Ordering::AcqRel);
-        if prev == 1 {
+        let prev = self.state.turn_state.fetch_sub(1, Ordering::AcqRel);
+        if (prev & !DRAINING_BIT) == 1 {
             self.state.drain_notify.notify_waiters();
         }
     }

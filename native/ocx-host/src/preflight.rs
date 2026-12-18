@@ -28,6 +28,7 @@ pub struct PreflightReady {
     pub terminal_error_status: Option<u16>,
     pub incomplete_reason: Option<String>,
     pub eof_close: Option<BoundaryClose>,
+    pub reset_detail: Option<String>,
 }
 
 pub enum PreflightOutcome {
@@ -71,7 +72,12 @@ impl PreflightAcc {
         }
     }
 
-    fn into_ready(self, upstream: UpstreamResponse, eof_close: Option<BoundaryClose>) -> PreflightReady {
+    fn into_ready(
+        self,
+        upstream: UpstreamResponse,
+        eof_close: Option<BoundaryClose>,
+        reset_detail: Option<String>,
+    ) -> PreflightReady {
         PreflightReady {
             upstream,
             boundary: self.boundary,
@@ -84,6 +90,7 @@ impl PreflightAcc {
             terminal_error_status: self.terminal_error_status,
             incomplete_reason: self.incomplete_reason,
             eof_close,
+            reset_detail,
         }
     }
 
@@ -120,7 +127,9 @@ impl PreflightAcc {
             // comment-only keepalives (`: ping\n\n`) that emit zero SSE events.
             self.held_bytes = self.held_bytes.saturating_add(raw.len());
             self.held_chunks = self.held_chunks.saturating_add(1);
-            if self.held_bytes > max_bytes || self.held_chunks > max_chunks {
+            let over_cap = self.held_bytes > max_bytes || self.held_chunks > max_chunks;
+            if over_cap {
+                coord.seal_non_replayable();
                 committed_now = true;
             }
 
@@ -142,47 +151,67 @@ impl PreflightAcc {
                 if ev.data.trim() == "[DONE]" {
                     continue;
                 }
-                let veto = is_body_replay_veto(&ev.data);
-                if let Some(pre_err) =
-                    classify_pre_output_sse_error(ev.event.as_deref(), &ev.data)
-                {
+                let parsed = serde_json::from_str::<Value>(&ev.data).ok();
+                let ev_type = parsed.as_ref().and_then(|v| v.get("type")).and_then(Value::as_str);
+                let is_bare_error = ev_type == Some("error") || ev.event.as_deref() == Some("error");
+
+                if is_bare_error {
+                    let veto = is_body_replay_veto(&ev.data);
+                    let replay_unsafe = parsed.as_ref().is_some_and(json_is_replay_unsafe);
                     if !veto
+                        && !replay_unsafe
+                        && !over_cap
                         && !coord.is_output_committed()
                         && coord.can_replay()
+                        && let Some(pre_err) =
+                            classify_pre_output_sse_error(ev.event.as_deref(), &ev.data)
                         && pre_err.retryable
                     {
                         return Err((pre_err.status, pre_err.code));
                     }
+                    // Non-retryable or vetoed bare error: observe & commit without failover.
+                    let _ = coord.observe_sse_event(ev.event.as_deref(), &ev.data, raw.len());
+                    if let Some(bare) = extract_bare_error_evidence(ev.event.as_deref(), &ev.data) {
+                        self.bare_error = Some(bare);
+                    }
                     committed_now = true;
-                }
-                if veto {
-                    committed_now = true;
+                    continue;
                 }
 
-                if let Some(bare) = extract_bare_error_evidence(ev.event.as_deref(), &ev.data) {
-                    self.bare_error = Some(bare);
+                // P1-H5: Always run `coord.observe_sse_event` BEFORE failover checks on
+                // standard Responses events (including `response.failed`) so byte caps,
+                // replay-unsafe flags, and body replay vetoes are enforced authoritatively.
+                let decision = coord.observe_sse_event(ev.event.as_deref(), &ev.data, raw.len());
+                if !over_cap
+                    && matches!(decision, CommitDecision::Hold)
+                    && coord.can_replay()
+                    && let Some(pre_err) =
+                        classify_pre_output_sse_error(ev.event.as_deref(), &ev.data)
+                    && pre_err.retryable
+                {
+                    return Err((pre_err.status, pre_err.code));
                 }
-                if let Ok(parsed) = serde_json::from_str::<Value>(&ev.data) {
-                    if let Some(u) = extract_usage_from_json(&parsed) {
+
+                if let Some(ref val) = parsed {
+                    if let Some(u) = extract_usage_from_json(val) {
                         self.observed_usage = Some(u);
                     }
-                    let ev_type = parsed.get("type").and_then(Value::as_str);
                     if ev_type == Some("response.incomplete") {
-                        self.incomplete_reason = extract_incomplete_reason_from_json(&parsed);
-                        self.terminal_error_status = extract_error_status_from_json(&parsed);
-                        // A clean response.incomplete terminal (e.g. max_output_tokens)
-                        // is a settled terminal response, not a pre-output failover trigger.
+                        self.incomplete_reason = extract_incomplete_reason_from_json(val);
+                        self.terminal_error_status = extract_error_status_from_json(val);
                         committed_now = true;
                     }
                     if ev_type == Some("response.failed") {
-                        self.terminal_error_type = extract_error_type_from_json(&parsed);
-                        self.terminal_error_code = extract_error_code_from_json(&parsed);
-                        self.terminal_error_status = extract_error_status_from_json(&parsed);
+                        self.terminal_error_type = extract_error_type_from_json(val);
+                        self.terminal_error_code = extract_error_code_from_json(val);
+                        self.terminal_error_status = extract_error_status_from_json(val);
+                        // Reaching here means we did not fail over (e.g. non-retryable or
+                        // BodyVeto); commit immediately so lingering sockets never stall.
+                        committed_now = true;
                     }
                 }
 
-                let decision = coord.observe_sse_event(ev.event.as_deref(), &ev.data, raw.len());
-                if !matches!(decision, CommitDecision::Hold) {
+                if !matches!(decision, CommitDecision::Hold) || !coord.can_replay() {
                     committed_now = true;
                 }
             }
@@ -194,10 +223,19 @@ impl PreflightAcc {
     }
 }
 
-/// Buffers replay-safe pre-output SSE frames (e.g. `codex.rate_limits`,
-/// `codex.response.metadata`, empty `response.created`) under `OutputCommitGate`.
-/// On retryable pre-output failure, discards every held byte and header so the
-/// next target can fail over cleanly with zero client leakage.
+fn json_is_replay_unsafe(val: &Value) -> bool {
+    let check = |obj: &Value| {
+        obj.get("replayUnsafe")
+            .or_else(|| obj.get("replay_unsafe"))
+            .is_some_and(|v| v.as_bool() != Some(false))
+    };
+    check(val) || val.get("response").is_some_and(check)
+}
+
+/// Buffers replay-safe pre-output SSE frames under `OutputCommitGate`.
+/// Only explicit retryable pre-output control errors (`503 server_is_overloaded`
+/// etc.) trigger failover. Post-200 transport resets / incomplete EOFs seal
+/// non-replayable (since M1 forbids `retryOnReset`) and settle synthetically.
 pub async fn preflight_sse_stream(
     mut upstream: UpstreamResponse,
     coord: &mut TurnCoordinatorState,
@@ -216,16 +254,8 @@ pub async fn preflight_sse_stream(
         };
 
         match next {
-            None => {
-                let Ok((tail_frames, close)) = acc.boundary.finish_eof() else {
-                    upstream._conn_guard.abort_now();
-                    return PreflightOutcome::RetryableFail {
-                        status: 502,
-                        code: Some("sse_frame_error".to_owned()),
-                        stream_aborted: true,
-                    };
-                };
-                match acc.process_batch(tail_frames, coord) {
+            None => match acc.boundary.finish_eof() {
+                Ok((tail_frames, close)) => match acc.process_batch(tail_frames, coord) {
                     Err((status, code)) => {
                         upstream._conn_guard.abort_now();
                         return PreflightOutcome::RetryableFail {
@@ -234,27 +264,55 @@ pub async fn preflight_sse_stream(
                             stream_aborted: false,
                         };
                     }
-                    Ok(committed_in_tail) => {
-                        let has_terminal = matches!(close, BoundaryClose::Complete { .. });
-                        if committed_in_tail || has_terminal || !coord.can_replay() {
-                            return PreflightOutcome::Committed(acc.into_ready(upstream, Some(close)));
-                        }
-                        upstream._conn_guard.abort_now();
-                        return PreflightOutcome::RetryableFail {
-                            status: 502,
-                            code: Some("adapter_eof".to_owned()),
-                            stream_aborted: false,
-                        };
+                    Ok(_) => {
+                        // P1-H5: Clean post-200 EOF without explicit retryable error must
+                        // NOT replay to p2 when retryOnReset is disabled — seal & settle.
+                        coord.seal_non_replayable();
+                        return PreflightOutcome::Committed(acc.into_ready(
+                            upstream,
+                            Some(close),
+                            None,
+                        ));
                     }
+                },
+                Err(err) => {
+                    coord.seal_non_replayable();
+                    upstream._conn_guard.abort_now();
+                    let (_tail, close) = acc.boundary.on_mid_stream_reset();
+                    return PreflightOutcome::Committed(acc.into_ready(
+                        upstream,
+                        Some(close),
+                        Some(err.to_string()),
+                    ));
                 }
-            }
-            Some(Err(_)) => {
+            },
+            Some(Err(err)) => {
+                // P1-H5: Post-200 TCP reset seals non-replayable (zero duplicate POST to p2).
+                coord.seal_non_replayable();
                 upstream._conn_guard.abort_now();
-                return PreflightOutcome::RetryableFail {
-                    status: 502,
-                    code: Some("upstream_reset".to_owned()),
-                    stream_aborted: true,
-                };
+                let (tail_frames, close) = acc.boundary.on_mid_stream_reset();
+                for f in tail_frames {
+                    let raw = frame_to_bytes(&f);
+                    if !f.continuation {
+                        observe_relayed_frame(
+                            &mut acc.decoder,
+                            coord,
+                            &mut acc.observed_usage,
+                            &mut acc.bare_error,
+                            &mut acc.terminal_error_type,
+                            &mut acc.terminal_error_code,
+                            &mut acc.terminal_error_status,
+                            &mut acc.incomplete_reason,
+                            &raw,
+                        );
+                    }
+                    acc.held_frames.push(raw);
+                }
+                return PreflightOutcome::Committed(acc.into_ready(
+                    upstream,
+                    Some(close),
+                    Some(err.to_string()),
+                ));
             }
             Some(Ok(frame)) => {
                 let Some(data) = frame.data_ref() else {
@@ -263,13 +321,18 @@ pub async fn preflight_sse_stream(
                 if data.is_empty() {
                     continue;
                 }
-                let Ok(frames) = acc.boundary.feed(data) else {
-                    upstream._conn_guard.abort_now();
-                    return PreflightOutcome::RetryableFail {
-                        status: 502,
-                        code: Some("sse_frame_error".to_owned()),
-                        stream_aborted: true,
-                    };
+                let frames = match acc.boundary.feed(data) {
+                    Ok(frames) => frames,
+                    Err(err) => {
+                        coord.seal_non_replayable();
+                        upstream._conn_guard.abort_now();
+                        let (_tail, close) = acc.boundary.on_mid_stream_reset();
+                        return PreflightOutcome::Committed(acc.into_ready(
+                            upstream,
+                            Some(close),
+                            Some(err.to_string()),
+                        ));
+                    }
                 };
 
                 match acc.process_batch(frames, coord) {
@@ -282,7 +345,7 @@ pub async fn preflight_sse_stream(
                         };
                     }
                     Ok(true) => {
-                        return PreflightOutcome::Committed(acc.into_ready(upstream, None));
+                        return PreflightOutcome::Committed(acc.into_ready(upstream, None, None));
                     }
                     Ok(false) => {}
                 }

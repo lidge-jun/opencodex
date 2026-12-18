@@ -81,6 +81,7 @@ pub struct LiveRelayContext {
     pub terminal_error_status: Option<u16>,
     pub incomplete_reason: Option<String>,
     pub preflight_eof_close: Option<BoundaryClose>,
+    pub preflight_reset_detail: Option<String>,
     pub upstream: UpstreamResponse,
     pub cancel: CancellationToken,
     pub tx: mpsc::Sender<Result<Frame<Bytes>, std::io::Error>>,
@@ -88,12 +89,22 @@ pub struct LiveRelayContext {
 
 pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
     let mut cancelled = false;
+    let mut terminal_sent_to_client = false;
     let mut read_error = false;
     let mut read_error_detail: Option<String> = None;
 
     for chunk in std::mem::take(&mut ctx.held_frames) {
-        if !send_chunk(&ctx.tx, &ctx.cancel, chunk).await {
-            cancelled = true;
+        let is_term = is_responses_terminal_raw(&chunk);
+        if send_chunk(&ctx.tx, &ctx.cancel, chunk).await {
+            if is_term {
+                terminal_sent_to_client = true;
+            }
+        } else {
+            if terminal_sent_to_client {
+                ctx.upstream._conn_guard.abort_now();
+            } else {
+                cancelled = true;
+            }
             break;
         }
     }
@@ -104,7 +115,11 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
         ctx.upstream._conn_guard.abort_now();
     }
 
-    if !cancelled && ctx.preflight_eof_close.is_none() && ctx.boundary.terminal_seen().is_none() {
+    if !cancelled
+        && !terminal_sent_to_client
+        && ctx.preflight_eof_close.is_none()
+        && ctx.boundary.terminal_seen().is_none()
+    {
         loop {
             let next_frame = tokio::select! {
                 biased;
@@ -139,6 +154,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                     };
                     for sse_frame in framed {
                         let raw = frame_to_bytes(&sse_frame);
+                        let is_term = !sse_frame.continuation && is_responses_terminal_raw(&raw);
                         if !sse_frame.continuation {
                             observe_relayed_frame(
                                 &mut ctx.decoder,
@@ -152,12 +168,23 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                                 &raw,
                             );
                         }
-                        if !send_chunk(&ctx.tx, &ctx.cancel, raw).await {
-                            cancelled = true;
+                        if send_chunk(&ctx.tx, &ctx.cancel, raw).await {
+                            if is_term {
+                                terminal_sent_to_client = true;
+                            }
+                        } else {
+                            // P1-H3: If client already received the terminal frame
+                            // (e.g. response.completed) and closed before [DONE],
+                            // preserve Complete settlement & usage instead of 499.
+                            if terminal_sent_to_client {
+                                ctx.upstream._conn_guard.abort_now();
+                            } else {
+                                cancelled = true;
+                            }
                             break;
                         }
                     }
-                    if cancelled {
+                    if cancelled || terminal_sent_to_client {
                         break;
                     }
                     // P1-HOST-1: As soon as a Responses terminal arrives, close
@@ -193,7 +220,22 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
     let (status, terminal_status, terminal_source, error_code, stream_aborted) = if read_error {
         let (tail_frames, close) = ctx.boundary.on_mid_stream_reset();
         for f in tail_frames {
-            let _ = send_chunk(&ctx.tx, &ctx.cancel, frame_to_bytes(&f)).await;
+            let raw = frame_to_bytes(&f);
+            // P1-H6: Observe flushed complete terminal frames on reset so usage & status are kept.
+            if !f.continuation {
+                observe_relayed_frame(
+                    &mut ctx.decoder,
+                    &mut ctx.coord,
+                    &mut ctx.observed_usage,
+                    &mut ctx.bare_error,
+                    &mut ctx.terminal_error_type,
+                    &mut ctx.terminal_error_code,
+                    &mut ctx.terminal_error_status,
+                    &mut ctx.incomplete_reason,
+                    &raw,
+                );
+            }
+            let _ = send_chunk(&ctx.tx, &ctx.cancel, raw).await;
         }
         match close {
             BoundaryClose::Complete { terminal, .. } => {
@@ -240,7 +282,8 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
             }
         }
     } else if let Some(close) = ctx.preflight_eof_close {
-        settle_eof_close(&mut ctx, close).await
+        let reset_detail = ctx.preflight_reset_detail.clone();
+        settle_eof_close(&mut ctx, close, reset_detail.as_deref()).await
     } else {
         match ctx.boundary.finish_eof() {
             Ok((tail_frames, close)) => {
@@ -261,7 +304,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                     }
                     let _ = send_chunk(&ctx.tx, &ctx.cancel, raw).await;
                 }
-                settle_eof_close(&mut ctx, close).await
+                settle_eof_close(&mut ctx, close, None).await
             }
             Err(err) => {
                 let include_done = !ctx.boundary.done_emitted();
@@ -339,6 +382,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
 async fn settle_eof_close(
     ctx: &mut LiveRelayContext,
     close: BoundaryClose,
+    reset_detail: Option<&str>,
 ) -> (u16, Option<String>, Option<String>, Option<String>, bool) {
     match close {
         BoundaryClose::Complete { terminal, .. } => {
@@ -383,17 +427,48 @@ async fn settle_eof_close(
         }
         BoundaryClose::MidStreamReset { .. } => {
             let include_done = !ctx.boundary.done_emitted();
-            let synth = synthetic_upstream_reset_sse(None, include_done);
-            let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
-            (
-                502,
-                Some("failed".to_owned()),
-                Some("synthetic".to_owned()),
-                Some("upstream_reset".to_owned()),
-                true,
-            )
+            if let Some(bare) = ctx.bare_error.as_ref() {
+                let synth = synthetic_bare_error_failed_sse(bare, include_done);
+                let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                (
+                    bare.status,
+                    Some("failed".to_owned()),
+                    Some("synthetic".to_owned()),
+                    Some(bare.code.clone()),
+                    true,
+                )
+            } else {
+                let synth = synthetic_upstream_reset_sse(reset_detail, include_done);
+                let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                (
+                    502,
+                    Some("failed".to_owned()),
+                    Some("synthetic".to_owned()),
+                    Some("upstream_reset".to_owned()),
+                    true,
+                )
+            }
         }
     }
+}
+
+fn is_responses_terminal_raw(raw: &[u8]) -> bool {
+    let mut dec = SseDecoder::new();
+    let Ok(records) = dec.feed(raw) else {
+        return false;
+    };
+    for rec in records {
+        if let SseRecord::Event(ev) = rec
+            && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&ev.data)
+            && matches!(
+                parsed.get("type").and_then(|v| v.as_str()),
+                Some("response.completed" | "response.failed" | "response.incomplete")
+            )
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]

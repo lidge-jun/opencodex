@@ -128,13 +128,13 @@ pub fn handle_system_memory(state: &HostState) -> Response<RespBody> {
 }
 
 pub fn handle_logs(state: &HostState) -> Response<RespBody> {
-    let logs = state.snapshot_logs();
+    let (total, logs) = state.snapshot_logs();
     json_response(
         StatusCode::OK,
         &json!({
             "timeZone": "UTC",
             "generatedAt": now_iso8601_utc(),
-            "total": logs.len(),
+            "total": total,
             "logs": logs,
         }),
     )

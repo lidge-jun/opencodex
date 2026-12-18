@@ -286,14 +286,33 @@ pub fn header_content_type(upstream: &UpstreamResponse) -> String {
         .to_owned()
 }
 
-pub fn build_coordinator(plan: &RoutePlan) -> TurnCoordinatorState {
-    let mut policy = ExecutionBudgetPolicy::codex_text_guarded();
-    if plan.is_combo && plan.targets.len() > 2 {
-        let extra = (plan.targets.len() - 1) as u32;
-        policy.max_alternate_target_sends = policy.max_alternate_target_sends.max(extra);
-        policy.max_target_transitions = policy.max_target_transitions.max(extra);
-        policy.max_total_model_sends = policy.max_total_model_sends.max(plan.targets.len() as u32);
+/// Matches `comboExecutionBudgetPolicy(declaredTargets)` in
+/// `src/server/responses/core-combo.ts:199-211`.
+pub fn combo_execution_budget_policy(declared_targets: usize) -> ExecutionBudgetPolicy {
+    let guarded = ExecutionBudgetPolicy::codex_text_guarded();
+    let targets = declared_targets.max(1) as u32;
+    let hops = targets.saturating_sub(1);
+    let reserve = guarded.final_recovery_allowance;
+    let total = guarded
+        .base_send_allowance
+        .saturating_add(hops)
+        .saturating_add(reserve);
+    ExecutionBudgetPolicy {
+        max_total_model_sends: total,
+        base_send_allowance: total.saturating_sub(reserve),
+        final_recovery_allowance: reserve,
+        max_alternate_target_sends: hops.max(1),
+        max_target_transitions: hops.max(1),
+        account_rejection_traversal: guarded.account_rejection_traversal,
     }
+}
+
+pub fn build_coordinator(plan: &RoutePlan) -> TurnCoordinatorState {
+    let policy = if plan.is_combo {
+        combo_execution_budget_policy(plan.targets.len())
+    } else {
+        ExecutionBudgetPolicy::codex_text_guarded()
+    };
     TurnCoordinatorState::with_config(policy, OutputCommitGateOptions::default())
 }
 

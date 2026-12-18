@@ -73,7 +73,15 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let turn_guard = state.enter_turn();
+    // P1-H2: Atomically admit turn only when not draining (eliminates drain TOCTOU).
+    let Some(turn_guard) = state.try_enter_turn() else {
+        return error_with_request_id(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &request_id,
+            "server_draining",
+            "Server is shutting down",
+        );
+    };
     let cancel = CancellationToken::new();
     let mut guard = PreResponseGuard::new(
         Arc::clone(&state),
@@ -122,10 +130,15 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             });
 
             let upstream_body = rewrite_model_field(&payload_val, &target.model);
+            // P1-H7: Provider allowPrivateNetwork inherits top-level HostConfig setting.
+            let allow_private = target
+                .provider
+                .allow_private_network
+                .or(state.config.allow_private_network);
             let upstream = match post_responses(
                 &target.provider.base_url,
                 target.provider.api_key.as_deref(),
-                target.provider.allow_private_network,
+                allow_private,
                 upstream_body,
                 expect_stream,
                 &cancel,
@@ -408,6 +421,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                             ready.terminal_error_status,
                             ready.incomplete_reason,
                             ready.eof_close,
+                            ready.reset_detail,
                             ready.upstream,
                             cancel,
                         );
@@ -430,6 +444,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     TerminalBoundary::new(),
                     SseDecoder::new(),
                     Vec::new(),
+                    None,
                     None,
                     None,
                     None,
@@ -490,6 +505,7 @@ fn start_sse_response(
     terminal_error_status: Option<u16>,
     incomplete_reason: Option<String>,
     preflight_eof_close: Option<ocx_protocol::BoundaryClose>,
+    preflight_reset_detail: Option<String>,
     upstream: UpstreamResponse,
     cancel: CancellationToken,
 ) -> Response<RespBody> {
@@ -520,6 +536,7 @@ fn start_sse_response(
         terminal_error_status,
         incomplete_reason,
         preflight_eof_close,
+        preflight_reset_detail,
         upstream,
         cancel,
         tx,

@@ -124,6 +124,23 @@ impl RetryOnResetValue {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelEntry {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub context_window: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ProviderModelSpec {
+    Id(String),
+    Entry(ModelEntry),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConfig {
     #[serde(default = "default_adapter")]
     pub adapter: String,
@@ -134,7 +151,7 @@ pub struct ProviderConfig {
     #[serde(default, alias = "api_key")]
     pub api_key: Option<String>,
     #[serde(default)]
-    pub models: Vec<serde_json::Value>,
+    pub models: Vec<ProviderModelSpec>,
     #[serde(default, alias = "transient_retry_on_5xx")]
     pub transient_retry_on_5xx: Option<TransientRetryConfig>,
     #[serde(default, alias = "allow_private_network")]
@@ -269,6 +286,13 @@ impl HostConfig {
                     ),
                 ));
             }
+            // P1-H7: Fail closed on unsupported baseUrl schemes (e.g. https://) at startup.
+            crate::upstream_http::build_responses_url(&p.base_url).map_err(|err| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported in ocx-host M1: provider '{id}' baseUrl: {err}"),
+                )
+            })?;
             if let Some(mode) = p.auth_mode.as_deref()
                 && mode != "key"
             {
@@ -313,6 +337,12 @@ impl HostConfig {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!("unsupported in ocx-host M1: combo '{id}' strategy '{strategy}'"),
+                ));
+            }
+            if c.wait_for_cooldown_ms.is_some_and(|ms| ms > 0) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported in ocx-host M1: combo '{id}' waitForCooldownMs > 0"),
                 ));
             }
         }
