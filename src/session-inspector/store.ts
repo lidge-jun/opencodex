@@ -21,7 +21,6 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -497,11 +496,18 @@ export function setSessionInspectorLoadLimitsForTests(limits: Partial<typeof LOA
   loadLimits = { ...LOAD_LIMIT_DEFAULTS, ...(limits ?? {}) };
 }
 
+/** Loading, disk budgets and Clear must agree on which filenames the store owns. */
+function snapshotStem(file: string, suffix = file.endsWith(".json.gz") ? ".json.gz" : ".json"): string | undefined {
+  if (!file.endsWith(suffix)) return undefined;
+  const stem = file.slice(0, -suffix.length);
+  return SAFE_ID_RE.test(stem) ? stem : undefined;
+}
+
 /** The newest session files with this suffix, at most `limit`, skipping ones over `maxBytes`. */
 function newestSessionFiles(dir: string, entries: readonly string[], suffix: string, limit: number, maxBytes: number): string[] {
   const files: { file: string; mtimeMs: number }[] = [];
   for (const file of entries) {
-    if (!file.endsWith(suffix) || (suffix === ".json" && file.endsWith(".json.gz"))) continue;
+    if (!snapshotStem(file, suffix)) continue;
     try {
       const metadata = lstatSync(join(dir, file));
       if (metadata.isFile() && metadata.size <= maxBytes) files.push({ file, mtimeMs: metadata.mtimeMs });
@@ -594,12 +600,17 @@ export function getSessionInspectorSettings(): SessionInspectorSettings {
   return { ...cachedSettings };
 }
 
-function measureSessionDiskBytes(sessionId: string): number {
-  let size = 0;
-  for (const file of [sessionGzPath(sessionId), legacySessionJsonPath(sessionId)]) {
-    try { if (existsSync(file)) size += statSync(file).size; } catch { /* ignore */ }
+function snapshotBytes(path: string): number {
+  try {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    return entry?.isFile() ? entry.size : 0;
+  } catch {
+    return 0;
   }
-  return size;
+}
+
+function measureSessionDiskBytes(sessionId: string): number {
+  return snapshotBytes(sessionGzPath(sessionId)) + snapshotBytes(legacySessionJsonPath(sessionId));
 }
 
 function measureStorageBytes(): number {
@@ -608,8 +619,7 @@ function measureStorageBytes(): number {
     const dir = sessionsDir();
     if (!existsSync(dir)) return 0;
     for (const file of readdirSync(dir)) {
-      if (!file.endsWith(".json.gz") && !file.endsWith(".json")) continue;
-      try { total += statSync(join(dir, file)).size; } catch { /* ignore */ }
+      if (snapshotStem(file)) total += snapshotBytes(join(dir, file));
     }
   } catch { /* ignore */ }
   return total;
@@ -1269,10 +1279,8 @@ function clearStoredSnapshots(stems: Set<string>): void {
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Invalid session storage directory");
   }
   for (const name of readdirSync(dir)) {
-    const suffix = name.endsWith(".json.gz") ? ".json.gz" : name.endsWith(".json") ? ".json" : undefined;
-    if (!suffix) continue;
-    const stem = name.slice(0, -suffix.length);
-    if (!SAFE_ID_RE.test(stem)) continue;
+    const stem = snapshotStem(name);
+    if (!stem) continue;
     const path = join(dir, name);
     if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
     unlinkSync(path);

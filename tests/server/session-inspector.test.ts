@@ -1342,6 +1342,39 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(clearCapturedSessions()).toBe(0);
   });
 
+  test("unmanaged copies stay on disk without reappearing after clear and restart", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("conv-original");
+    const dir = sessionsPath();
+    const bytes = readFileSync(join(dir, "conv-original.json.gz"));
+    const gzipCopy = join(dir, "conv-original.backup.json.gz");
+    const legacyCopy = join(dir, "conv-original.backup.json");
+    writeFileSync(gzipCopy, bytes);
+    writeFileSync(legacyCopy, gunzipSync(bytes));
+    mkdirSync(join(dir, "keep.json"));
+
+    expect(clearCapturedSessions()).toBe(1);
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions()).toEqual([]);
+    expect(getSessionInspectorSettingsState().storageBytes).toBe(0);
+    expect(readFileSync(gzipCopy)).toEqual(bytes);
+    expect(readFileSync(legacyCopy)).toEqual(gunzipSync(bytes));
+    expect(clearCapturedSessions()).toBe(0);
+  });
+
+  test("unmanaged copies cannot displace a valid snapshot or consume its disk budget", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true, maxSessions: 5 });
+    capture("conv-kept");
+    const path = join(sessionsPath(), "conv-kept.json.gz");
+    const size = statSync(path).size;
+    utimesSync(path, 1, 1);
+    for (let i = 0; i < 5; i++) copySnapshot("conv-kept", `conv-${i}.backup`);
+
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions().map(session => session.id)).toEqual(["conv-kept"]);
+    expect(getSessionInspectorSettingsState().storageBytes).toBe(size);
+  });
+
   test("clear refuses an invalid storage directory without exposing local paths", async () => {
     const dir = sessionsPath();
     mkdirSync(join(tempHome, "session-inspector"), { recursive: true });
