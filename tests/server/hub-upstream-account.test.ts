@@ -21,7 +21,7 @@ import { startServer } from "../../src/server";
 import { saveConfig } from "../../src/config";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { codexWsQuotaObserver } from "../../src/server/responses/core-codex-account";
-import { sendResponseToWebSocket } from "../../src/server/ws-bridge";
+import { sendResponseToWebSocket, sendTextFrame, WsSendDroppedError } from "../../src/server/ws-bridge";
 import * as delivery from "../../src/server/responses/passthrough-delivery";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -419,10 +419,13 @@ describe("turn order", () => {
   });
 });
 describe("WebSocket commit point and eviction", () => {
-  function socket(order: string[]) {
-    return { readyState: 1, getBufferedAmount: () => 0, send: (payload: string) => { order.push("send:" + payload.slice(0, 20)); return payload.length; },
-      data: { beforeFirstSend: () => { order.push("commit"); } } } as unknown as Parameters<typeof sendResponseToWebSocket>[0];
+  function socket(order: string[], result = 1, link = false) {
+    return {
+      readyState: 1, getBufferedAmount: () => 0, data: link ? { link: {} } : {},
+      send() { order.push("send"); return result; },
+    } as unknown as Parameters<typeof sendResponseToWebSocket>[0];
   }
+  const observe = (order: string[]) => ({ onFirstFrameSent: () => { order.push("commit"); } });
   const slowBody = (text: string, onRead: () => void) => new ReadableStream<Uint8Array>({
     pull(controller) { onRead(); controller.enqueue(new TextEncoder().encode(text)); controller.close(); },
   });
@@ -435,17 +438,53 @@ describe("WebSocket commit point and eviction", () => {
     ]) {
       const order: string[] = [];
       let current = true;
-      await sendResponseToWebSocket(socket(order), response(() => { current = false; }), () => current);
+      const ws = socket(order);
+      await sendResponseToWebSocket(ws, response(() => { current = false; }), () => current, observe(order));
       expect(order).toEqual([]);
+      sendTextFrame(ws, "later");
+      expect(order).toEqual(["send"]);
     }
   });
 
-  test("a current turn commits exactly once, immediately before its first frame", async () => {
+  test("the first accepted frame commits once for direct, queued and synthesized responses", async () => {
+    for (const link of [false, true]) for (const result of [1, -1]) {
+      for (const response of [
+        new Response("{}", { status: 502 }),
+        Response.json({ id: "r", output: [] }),
+        new Response('{"id":"r","output":[]}'),
+      ]) {
+        const order: string[] = [];
+        await sendResponseToWebSocket(socket(order, result, link), response, () => true, observe(order));
+        expect(order.slice(0, 2)).toEqual(["send", "commit"]);
+        expect(order.filter(entry => entry === "commit")).toHaveLength(1);
+        if (response.ok) expect(order.length).toBeGreaterThan(2);
+      }
+    }
+  });
+
+  test("only the response pump can settle its turn, even with another write on the socket", async () => {
+    for (const contentType of ["text/event-stream", "application/octet-stream"]) {
+      const order: string[] = [];
+      const ws = socket(order);
+      const text = 'data: {"type":"response.created"}\n\ndata: {"type":"response.completed"}\n\n';
+      const response = new Response(slowBody(text, () => sendTextFrame(ws, "other")), {
+        headers: { "content-type": contentType },
+      });
+      await sendResponseToWebSocket(ws, response, () => true, observe(order));
+      expect(order).toEqual(["send", "send", "commit", "send"]);
+    }
+  });
+
+  test("a dropped write, a throwing socket and a local protocol error cannot commit quota", async () => {
     const order: string[] = [];
-    await sendResponseToWebSocket(socket(order), new Response(JSON.stringify({ error: { message: "x" } }), { status: 502 }), () => true);
-    expect(order[0]).toBe("commit");
-    expect(order.filter(entry => entry === "commit")).toHaveLength(1);
-    expect(order.length).toBeGreaterThan(1);
+    const ws = socket(order, 0);
+    await expect(sendResponseToWebSocket(ws, Response.json({ output: [] }), () => true, observe(order)))
+      .rejects.toBeInstanceOf(WsSendDroppedError);
+    ws.send = () => { throw new Error("closed"); };
+    await expect(sendResponseToWebSocket(ws, new Response("{}", { status: 502 }), () => true, observe(order)))
+      .rejects.toThrow("closed");
+    await sendResponseToWebSocket(socket(order), new Response(null), () => true, observe(order));
+    expect(order).toEqual(["send", "send"]);
   });
 
   test("evicting a principal's turn mark cannot let its older in-flight turn erase the newer pair", async () => {
