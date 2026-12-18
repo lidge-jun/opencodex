@@ -27,6 +27,10 @@ After recursive reconciliation under the config mutation lock, it reapplies that
 deletion) and validates the final candidate before publication. This prevents concurrent mode
 changes from mixing Custom fields into Flat/Automatic policies, and honors replacement even
 when the submitted base rates equal the old baseline. Unrelated saves still adopt disk edits.
+Both [Batch access settings](config.md) form one policy. OAuth adopts committed changes
+immediately. A live save stages them on the candidate and advances the live policy and
+baseline together after persistence. Pending edits win. Failed pricing PUTs and whole-config
+rollbacks must preserve a later change to retrieval-only access.
 `src/cli/models-runtime.ts` reads the complete policy in `cost` and projects only base rates in
 `effectiveCost`. `set-price` reads the current row first and carries that model's policy into
 the replacement row, so a base-rate edit never silently drops a Flat or Custom policy; its receipt

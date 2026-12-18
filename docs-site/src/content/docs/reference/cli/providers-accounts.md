@@ -7,11 +7,21 @@ These commands configure upstream providers, authenticate accounts, manage crede
 
 ## Deferred text work with OpenAI Batch
 
-`ocx batch submit` sends independent text requests to OpenAI's asynchronous Batch API with the active key of the official `openai-apikey` provider. This spends API project credit, not your ChatGPT subscription. Batch is off by default. To turn it on, add this to `config.json`:
+Batch is off by default. For a machine that only needs to retrieve existing jobs, use this setting in `config.json`.
+
+```json
+{ "openaiBatchAccess": "read-only" }
+```
+
+This allows `list`, `status` and `results` through the local Batch CLI. Review and dry runs still work offline. Both paid commands stop before key lookup or upload. Use a [project key with only the required read permissions](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform). The local setting cannot restrict other software that has the key.
+
+For the operator's separate environment, choose the following setting instead. Use only one form. Combining `openaiBatchAccess` with `openaiBatch` is invalid, even with `enabled` set to `false`. Older CLIs preserve `openaiBatchAccess` on export without enabling reads. Before switching modes, update and restart any older proxy sharing this file. Otherwise, saving an unrelated setting in that proxy can overwrite the change.
 
 ```json
 { "openaiBatch": { "enabled": true } }
 ```
+
+The operator's `ocx batch submit` command uses the active key of the official `openai-apikey` provider. Independent text requests run asynchronously and spend API project credit separately from a ChatGPT subscription.
 
 Choose a native model that [supports Batch](https://platform.openai.com/docs/guides/batch). Preview first. The preview needs no configuration, key or network access:
 

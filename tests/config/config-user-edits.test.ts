@@ -19,6 +19,9 @@ import {
   validateConfigCandidate,
 } from "../../src/config";
 import { legacyCustomModelCatalogSlugs } from "../../src/codex/custom-model-catalog-migration";
+import { deleteCodexAccount } from "../../src/codex/account-lifecycle";
+import * as persistence from "../../src/config/persist-unlocked";
+import { commitProviderPatch } from "../../src/server/management/provider-patch-transaction";
 import { setCodexAccountAutoSwitchThresholdOverride } from "../../src/codex/account-auto-switch";
 import { rateLimitRetryPolicyFor } from "../../src/providers/key-failover";
 import {
@@ -704,6 +707,123 @@ test("an unarmed config saves without reconciliation", () => {
   live.claudeCode = { authMode: "subscription" };
   saveConfigPreservingClaudeCode(live);
   expect((diskConfig().claudeCode as Record<string, unknown>).authMode).toBe("subscription");
+});
+
+test("unrelated live saves preserve a disk switch between Batch policies without deletion metadata", () => {
+  writeDiskConfig({ openaiBatch: { enabled: true } });
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  expect(live.configRebaseProvenance).toBeUndefined();
+
+  writeDiskConfig({ openaiBatch: undefined, openaiBatchAccess: "read-only" });
+  expect(loadConfig().openaiBatchAccess).toBe("read-only");
+  live.logLevel = "debug";
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig()).toMatchObject({ openaiBatchAccess: "read-only", logLevel: "debug" });
+  expect(diskConfig().openaiBatch).toBeUndefined();
+  expect(live.openaiBatch).toBeUndefined();
+
+  writeDiskConfig({ openaiBatchAccess: undefined, openaiBatch: { enabled: true } });
+  live.logLevel = "warn";
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig()).toMatchObject({ openaiBatch: { enabled: true }, logLevel: "warn" });
+  expect(diskConfig().openaiBatchAccess).toBeUndefined();
+  expect(live.openaiBatchAccess).toBeUndefined();
+});
+
+test.each(["account deletion", "provider patch"])("%s rollback cannot restore paid Batch access on retry", operation => {
+  writeDiskConfig({ openaiBatch: { enabled: true },
+    codexAccounts: [{ id: "batch-rollback", email: "batch@example.test", isMain: false }] });
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  writeDiskConfig({ openaiBatch: undefined, openaiBatchAccess: "read-only" });
+  const before = diskConfig();
+  const failure = spyOn(persistence, "persistConfigUnlocked").mockImplementationOnce(() => {
+    throw new Error("interrupted test write");
+  });
+  try {
+    expect(() => {
+      if (operation === "account deletion") deleteCodexAccount(live, "batch-rollback");
+      else commitProviderPatch(live, () => { live.providers.test!.disabled = true; }, saveConfigPreservingClaudeCode);
+    }).toThrow("interrupted test write");
+  } finally { failure.mockRestore(); }
+  expect(diskConfig()).toEqual(before);
+  expect(live.codexAccounts?.[0]?.id).toBe("batch-rollback");
+  expect(live.providers.test!.disabled).toBeUndefined();
+  live.logLevel = "debug";
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatch).toBeUndefined();
+  expect(diskConfig().openaiBatchAccess).toBe("read-only");
+  expect(live.openaiBatchAccess).toBe("read-only");
+});
+
+test("OAuth and ordinary saves keep an unsaved read-only choice intact as one Batch policy", () => {
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const beforeLogin = loadConfig();
+  live.openaiBatchAccess = "read-only";
+  writeDiskConfig({ openaiBatch: { enabled: true } });
+  reconcileLiveConfigFromDisk(live, beforeLogin);
+  expect(live.openaiBatch).toBeUndefined();
+  expect(live.openaiBatchAccess).toBe("read-only");
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatch).toBeUndefined();
+  expect(diskConfig().openaiBatchAccess).toBe("read-only");
+});
+
+test("a conflicting live Batch policy cannot replace a valid file on an ordinary save", () => {
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const before = diskConfig();
+  live.openaiBatch = { enabled: true };
+  live.openaiBatchAccess = "read-only";
+  expect(() => saveConfigPreservingClaudeCode(live)).toThrow("openaiBatch");
+  expect(diskConfig()).toEqual(before);
+});
+
+test("a new disk opt-in supersedes an old Batch deletion but not a pending deletion", () => {
+  const initial = loadConfig();
+  deleteConfigTopLevelKey(initial, "openaiBatchAccess");
+  saveConfig(initial);
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const edited = loadConfig();
+  edited.openaiBatchAccess = "read-only";
+  saveConfig(edited);
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatchAccess).toBe("read-only");
+  expect(diskConfig().configRebaseProvenance).toBeUndefined();
+
+  const beforeLogin = loadConfig();
+  deleteConfigTopLevelKey(live, "openaiBatchAccess");
+  reconcileLiveConfigFromDisk(live, beforeLogin);
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatchAccess).toBeUndefined();
+});
+
+test("an explicit Batch deletion wins over an opt-in absent at proxy startup", () => {
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const beforeLogin = loadConfig();
+  writeDiskConfig({ openaiBatchAccess: "read-only" });
+  deleteConfigTopLevelKey(live, "openaiBatchAccess");
+  reconcileLiveConfigFromDisk(live, beforeLogin);
+  expect(live.openaiBatchAccess).toBeUndefined();
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatchAccess).toBeUndefined();
+});
+
+test("a live save respects removal of a disk-only Batch opt-in", () => {
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  writeDiskConfig({ openaiBatchAccess: "read-only" });
+  saveConfigPreservingClaudeCode(live);
+  expect(live.openaiBatchAccess).toBe("read-only");
+  writeDiskConfig({ openaiBatchAccess: undefined });
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatchAccess).toBeUndefined();
+  expect(live.openaiBatchAccess).toBeUndefined();
+  expect(diskConfig().openaiBatch).toBeUndefined();
 });
 
 test("a live deletion of a key that only ever existed on disk is not undone by the rebase", () => {

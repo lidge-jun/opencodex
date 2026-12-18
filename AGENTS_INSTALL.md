@@ -190,6 +190,10 @@ Regression coverage: `tests/server/startup-prompt.test.ts`,
 
 ### Paid OpenAI Batch submission
 
+For retrieval alone, an operator may configure `"openaiBatchAccess": "read-only"`
+and omit `openaiBatch`. This limits the local Batch CLI to live reads. Use a credential
+with only the necessary read permissions and keep the paid credential separate.
+
 `ocx batch submit` and `ocx batch approve` without `--dry-run` spend the user's
 OpenAI API credit. They require `openaiBatch.enabled` and refuse agent-driven
 runs. An agent can prepare an offline review or dry run and read job status or
