@@ -14,7 +14,8 @@ export type HeldRestartReceipt = { nonce: string; pid: number; endpoint: Restart
 /**
  * The checked Windows service stop (Part A) a Task Scheduler restart runs itself before its stop
  * request (#9270). `recheck` repeats the restart's desktop-supervision, service-ownership and
- * registration proof immediately before Part A; `run` replaces Part A in tests.
+ * registration proof at checked-stop boundaries and before the receipt claim. Test runners
+ * replace Part A and must call the supplied authorizer before making changes.
  */
 export interface RestartWindowsPartA {
   recheck: () => void;
@@ -57,8 +58,7 @@ function afterServiceChange<T>(error: T): T {
  * Without a Part A record on the receipt, /api/stop runs Part A inside the proxy capped at 6 s, which a
  * slow host's process enumeration alone can nearly use up. `ocx service stop` runs Part A here in the
  * CLI under the full stop deadline and records it, and the route then skips its own. The restart does
- * the same, so its order is `ocx service stop`'s: the wrappers end before the stop request, after the
- * restart rechecked, immediately before, everything the route would refuse on.
+ * the same. The checked stop revalidates restart ownership at entry and at each mutation.
  *
  * Each call gets the whole configured deadline (OCX_STOP_DEADLINE_MS or 60 s) from now: a restart stops
  * up to three times, and the process-wide stop phase clock would leave a later stop too little budget,
@@ -72,13 +72,24 @@ function afterServiceChange<T>(error: T): T {
  */
 async function restartPartA(partA: RestartWindowsPartA): Promise<{ record: PendingTeardownPartA | null; changed: boolean }> {
   const stop = await import("./windows-service-stop");
-  // After the import: nothing yields between this recheck and Part A's first change.
-  partA.recheck();
-  const result = await (partA.run ?? stop.runWindowsServiceStopPartA)({
-    admission: stop.windowsStopAdmission({
-      orphanDiscovery: false, partB: false, deadlineAt: performance.now() + resolveStopDeadlineMs(null),
-    }),
-  });
+  const { WindowsCheckedStopRefusedError } = await import("./windows-checked-stop");
+  let result: WindowsCheckedStopResult;
+  try {
+    result = await (partA.run ?? stop.runWindowsServiceStopPartA)({
+      authorize: () => partA.recheck(),
+      admission: {
+        ...stop.windowsStopAdmission({
+          orphanDiscovery: false, partB: false, deadlineAt: performance.now() + resolveStopDeadlineMs(null),
+        }),
+        schedulerRestart: true,
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof WindowsCheckedStopRefusedError)) throw error;
+    // A refusal never falls back to a record-less stop, even before the first mutation.
+    const refusal = error.cause instanceof Error ? error.cause : error;
+    throw error.partial.changed ? afterServiceChange(refusal) : refusal;
+  }
   const record = stop.windowsPartARecord(result);
   if (!record && result.changed) {
     throw afterServiceChange(new Error(`The Windows service stop changed this home's scheduler task or wrappers but could not prove it stopped (${result.outcome}${result.reason ? `, ${result.reason}` : ""}); this proxy was not sent a stop.`));
@@ -127,7 +138,13 @@ export async function stopProxyForServiceRestart(
     throw new Error(`Proxy ${pid} could not prove it serves this home's endpoint ${endpoint.hostname}:${endpoint.port}; this home's admin token was not sent to it and it was not stopped.`);
   }
   const partA = deps.windowsPartA ? await restartPartA(deps.windowsPartA) : { record: null, changed: false };
-  const nonce = (deps.claim ?? ((target, record) => claimPendingTeardown(target, "exact", process.pid, undefined, record).nonce))(endpoint, partA.record);
+  let nonce: string;
+  try {
+    deps.windowsPartA?.recheck();
+    nonce = (deps.claim ?? ((target, record) => claimPendingTeardown(target, "exact", process.pid, undefined, record).nonce))(endpoint, partA.record);
+  } catch (error) {
+    throw partA.changed ? afterServiceChange(error) : error;
+  }
   try {
     const verify = deps.verify ?? verifyPidIdentity;
     const stopped = await (deps.stop ?? stopProxy)(pid, {
