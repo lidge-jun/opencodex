@@ -1,6 +1,10 @@
 use std::fmt::Write as _;
-use std::io;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::Path;
+
+const MAX_ADMIN_TOKEN_FILE_BYTES: u64 = 512;
 
 /// P0-SEC-1: Normalize `localhost` -> `127.0.0.1` and reject every non-loopback
 /// bind target (`0.0.0.0`, `::`, LAN IPs, arbitrary hostnames) before binding.
@@ -35,6 +39,131 @@ pub fn generate_csprng_hex_token() -> io::Result<String> {
         let _ = write!(&mut out, "{b:02x}");
     }
     Ok(out)
+}
+
+/// P1-SEC-2: Load or atomically create `$OPENCODEX_HOME/admin-api-token` with
+/// symlink rejection, `(dev, ino)` TOCTOU verification, 512-byte cap, and `0600`.
+pub fn load_or_create_admin_token(home: &Path, env_override: Option<&str>) -> io::Result<String> {
+    if let Some(raw) = env_override {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_owned());
+        }
+    }
+    let token_path = home.join("admin-api-token");
+    match fs::symlink_metadata(&token_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "admin-api-token must not be a symlink",
+                ));
+            }
+            if !meta.file_type().is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "admin-api-token must be a regular file",
+                ));
+            }
+            if meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
+                ));
+            }
+            let file = File::open(&token_path)?;
+            let fd_meta = file.metadata()?;
+            if !fd_meta.file_type().is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "admin-api-token must be a regular file",
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "admin-api-token changed during open (possible symlink race)",
+                    ));
+                }
+            }
+            if fd_meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
+                ));
+            }
+            let mut raw = Vec::new();
+            file.take(MAX_ADMIN_TOKEN_FILE_BYTES + 1)
+                .read_to_end(&mut raw)?;
+            if raw.len() as u64 > MAX_ADMIN_TOKEN_FILE_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
+                ));
+            }
+            let existing = String::from_utf8(raw).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "admin-api-token is not valid UTF-8",
+                )
+            })?;
+            let trimmed = existing.trim();
+            if !trimmed.is_empty() {
+                return Ok(trimmed.to_owned());
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+
+    fs::create_dir_all(home)?;
+    let token = generate_csprng_hex_token()?;
+    write_secret_file_atomic(home, &token_path, &token)?;
+    Ok(token)
+}
+
+fn write_secret_file_atomic(home: &Path, target: &Path, content: &str) -> io::Result<()> {
+    let suffix = generate_csprng_hex_token()?;
+    let tmp_path = home.join(format!(".admin-api-token.tmp.{}", &suffix[..16]));
+
+    let write_res: io::Result<()> = (|| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut file = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&tmp_path)?;
+            file.write_all(content.as_bytes())?;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            file.sync_all()?;
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        {
+            let mut file = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&tmp_path)?;
+            file.write_all(content.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        }
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp_path, target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// P1-SEC-3: Returns true if an IP belongs to loopback, private, link-local,

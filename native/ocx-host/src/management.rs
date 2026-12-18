@@ -43,6 +43,12 @@ pub fn not_found_response(method: &str, path: &str) -> Response<RespBody> {
     )
 }
 
+pub const BUILD_SHA: &str = env!("OCX_BUILD_SHA");
+
+pub fn build_dirty() -> bool {
+    !matches!(option_env!("OCX_BUILD_DIRTY"), Some("false"))
+}
+
 pub fn handle_healthz(state: &HostState) -> Response<RespBody> {
     json_response(
         StatusCode::OK,
@@ -53,6 +59,8 @@ pub fn handle_healthz(state: &HostState) -> Response<RespBody> {
             "pid": std::process::id(),
             "port": state.port(),
             "engine": "rust-m1",
+            "buildSha": BUILD_SHA,
+            "buildDirty": build_dirty(),
         }),
     )
 }

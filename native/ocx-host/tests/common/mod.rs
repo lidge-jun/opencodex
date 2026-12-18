@@ -139,11 +139,13 @@ pub fn make_host_config(p1_port: u16, p2_port: u16) -> HostConfig {
         ProviderConfig {
             adapter: "openai-responses".to_owned(),
             base_url: format!("http://127.0.0.1:{p1_port}/v1"),
-            auth_mode: Some("api-key".to_owned()),
+            auth_mode: Some("key".to_owned()),
             api_key: Some("key-p1".to_owned()),
             models: vec![],
             transient_retry_on_5xx: None,
             allow_private_network: Some(true),
+            upstream_websocket: Some(false),
+            retry_on_reset: None,
         },
     );
     providers.insert(
@@ -151,11 +153,13 @@ pub fn make_host_config(p1_port: u16, p2_port: u16) -> HostConfig {
         ProviderConfig {
             adapter: "openai-responses".to_owned(),
             base_url: format!("http://127.0.0.1:{p2_port}/v1"),
-            auth_mode: Some("api-key".to_owned()),
+            auth_mode: Some("key".to_owned()),
             api_key: Some("key-p2".to_owned()),
             models: vec![],
             transient_retry_on_5xx: None,
             allow_private_network: Some(true),
+            upstream_websocket: Some(false),
+            retry_on_reset: None,
         },
     );
     let mut combos = BTreeMap::new();
@@ -181,6 +185,9 @@ pub fn make_host_config(p1_port: u16, p2_port: u16) -> HostConfig {
         hostname: "127.0.0.1".to_owned(),
         port: Some(0),
         default_provider: Some("p1".to_owned()),
+        allow_private_network: None,
+        upstream_websocket: None,
+        retry_on_reset: None,
         providers,
         combos,
     }

@@ -1,14 +1,12 @@
 use std::collections::BTreeMap;
 use std::env;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::security::generate_csprng_hex_token;
-
-const MAX_ADMIN_TOKEN_FILE_BYTES: u64 = 512;
+pub use crate::security::load_or_create_admin_token;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliArgs {
@@ -83,7 +81,7 @@ fn parse_port(raw: &str) -> Result<u16, String> {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TransientRetryConfig {
     #[serde(default = "default_retry_enabled")]
     pub enabled: bool,
@@ -100,7 +98,32 @@ fn default_retry_attempts() -> u32 {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetryOnResetPolicy {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub replacements: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum RetryOnResetValue {
+    Bool(bool),
+    Policy(RetryOnResetPolicy),
+}
+
+impl RetryOnResetValue {
+    pub fn is_enabled(&self) -> bool {
+        match self {
+            Self::Bool(b) => *b,
+            Self::Policy(p) => p.enabled.unwrap_or(true),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConfig {
     #[serde(default = "default_adapter")]
     pub adapter: String,
@@ -116,6 +139,10 @@ pub struct ProviderConfig {
     pub transient_retry_on_5xx: Option<TransientRetryConfig>,
     #[serde(default, alias = "allow_private_network")]
     pub allow_private_network: Option<bool>,
+    #[serde(default, alias = "upstream_websocket")]
+    pub upstream_websocket: Option<bool>,
+    #[serde(default, alias = "retry_on_reset")]
+    pub retry_on_reset: Option<RetryOnResetValue>,
 }
 
 fn default_adapter() -> String {
@@ -123,14 +150,14 @@ fn default_adapter() -> String {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ComboTarget {
     pub provider: String,
     pub model: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ComboConfig {
     #[serde(default)]
     pub alias: Option<String>,
@@ -143,7 +170,7 @@ pub struct ComboConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostConfig {
     #[serde(default = "default_hostname")]
     pub hostname: String,
@@ -151,6 +178,12 @@ pub struct HostConfig {
     pub port: Option<u16>,
     #[serde(default, alias = "default_provider")]
     pub default_provider: Option<String>,
+    #[serde(default, alias = "allow_private_network")]
+    pub allow_private_network: Option<bool>,
+    #[serde(default, alias = "upstream_websocket")]
+    pub upstream_websocket: Option<bool>,
+    #[serde(default, alias = "retry_on_reset")]
+    pub retry_on_reset: Option<RetryOnResetValue>,
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default)]
@@ -167,6 +200,9 @@ impl Default for HostConfig {
             hostname: default_hostname(),
             port: None,
             default_provider: None,
+            allow_private_network: None,
+            upstream_websocket: None,
+            retry_on_reset: None,
             providers: BTreeMap::new(),
             combos: BTreeMap::new(),
         }
@@ -196,8 +232,91 @@ impl HostConfig {
             return Ok(Self::default());
         }
         let text = fs::read_to_string(&path)?;
-        serde_json::from_str::<Self>(&text)
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+        Self::parse_and_validate(&text)
+    }
+
+    pub fn parse_and_validate(text: &str) -> io::Result<Self> {
+        let cfg = serde_json::from_str::<Self>(text)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn validate(&self) -> io::Result<()> {
+        if self.upstream_websocket == Some(true) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported in ocx-host M1: upstreamWebsocket",
+            ));
+        }
+        if self
+            .retry_on_reset
+            .as_ref()
+            .is_some_and(RetryOnResetValue::is_enabled)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported in ocx-host M1: retryOnReset",
+            ));
+        }
+        for (id, p) in &self.providers {
+            if p.adapter != "openai-responses" {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "unsupported in ocx-host M1: provider '{id}' adapter '{}' (only 'openai-responses' is supported)",
+                        p.adapter
+                    ),
+                ));
+            }
+            if let Some(mode) = p.auth_mode.as_deref()
+                && mode != "key"
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "unsupported in ocx-host M1: provider '{id}' authMode '{mode}' (only 'key' is supported)"
+                    ),
+                ));
+            }
+            if p.upstream_websocket == Some(true) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported in ocx-host M1: provider '{id}' upstreamWebsocket"),
+                ));
+            }
+            if p.retry_on_reset
+                .as_ref()
+                .is_some_and(RetryOnResetValue::is_enabled)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported in ocx-host M1: provider '{id}' retryOnReset"),
+                ));
+            }
+            if let Some(retry) = &p.transient_retry_on_5xx
+                && (retry.attempts < 1 || retry.attempts > 10)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "invalid provider '{id}' transientRetryOn5xx.attempts {} (must be 1..=10)",
+                        retry.attempts
+                    ),
+                ));
+            }
+        }
+        for (id, c) in &self.combos {
+            if let Some(strategy) = c.strategy.as_deref()
+                && !matches!(strategy, "fallback" | "failover" | "priority")
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported in ocx-host M1: combo '{id}' strategy '{strategy}'"),
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn resolve_model(&self, requested_model: &str) -> Result<RoutePlan, String> {
@@ -314,126 +433,6 @@ pub fn resolve_opencodex_home() -> PathBuf {
         }
     }
     PathBuf::from(".opencodex")
-}
-
-pub fn load_or_create_admin_token(home: &Path, env_override: Option<&str>) -> io::Result<String> {
-    if let Some(raw) = env_override {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return Ok(trimmed.to_owned());
-        }
-    }
-    let token_path = home.join("admin-api-token");
-    match fs::symlink_metadata(&token_path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "admin-api-token must not be a symlink",
-                ));
-            }
-            if !meta.file_type().is_file() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "admin-api-token must be a regular file",
-                ));
-            }
-            if meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
-                ));
-            }
-            let file = File::open(&token_path)?;
-            let fd_meta = file.metadata()?;
-            if !fd_meta.file_type().is_file() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "admin-api-token must be a regular file",
-                ));
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                if fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "admin-api-token changed during open (possible symlink race)",
-                    ));
-                }
-            }
-            if fd_meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
-                ));
-            }
-            let mut raw = Vec::new();
-            file.take(MAX_ADMIN_TOKEN_FILE_BYTES + 1)
-                .read_to_end(&mut raw)?;
-            if raw.len() as u64 > MAX_ADMIN_TOKEN_FILE_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
-                ));
-            }
-            let existing = String::from_utf8(raw)
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "admin-api-token is not valid UTF-8"))?;
-            let trimmed = existing.trim();
-            if !trimmed.is_empty() {
-                return Ok(trimmed.to_owned());
-            }
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => return Err(err),
-    }
-
-    fs::create_dir_all(home)?;
-    let token = generate_csprng_hex_token()?;
-    write_secret_file_atomic(home, &token_path, &token)?;
-    Ok(token)
-}
-
-fn write_secret_file_atomic(home: &Path, target: &Path, content: &str) -> io::Result<()> {
-    let suffix = generate_csprng_hex_token()?;
-    let tmp_path = home.join(format!(".admin-api-token.tmp.{}", &suffix[..16]));
-
-    let write_res: io::Result<()> = (|| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            let mut file = OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(&tmp_path)?;
-            file.write_all(content.as_bytes())?;
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
-            file.sync_all()?;
-            Ok(())
-        }
-        #[cfg(not(unix))]
-        {
-            let mut file = OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&tmp_path)?;
-            file.write_all(content.as_bytes())?;
-            file.sync_all()?;
-            Ok(())
-        }
-    })();
-
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-
-    if let Err(err) = fs::rename(&tmp_path, target) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

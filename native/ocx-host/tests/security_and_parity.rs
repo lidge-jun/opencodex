@@ -90,12 +90,17 @@ async fn p1_sec_3_ssrf_default_deny_blocks_loopback_when_allow_private_omitted()
             transient_retry_on_5xx: None,
             // Omitted (None) MUST default-deny loopback/private addresses!
             allow_private_network: None,
+            upstream_websocket: None,
+            retry_on_reset: None,
         },
     );
     let cfg = HostConfig {
         hostname: "127.0.0.1".to_owned(),
         port: Some(0),
         default_provider: Some("p1".to_owned()),
+        allow_private_network: None,
+        upstream_websocket: None,
+        retry_on_reset: None,
         providers,
         combos: BTreeMap::new(),
     };

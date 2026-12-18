@@ -111,6 +111,7 @@ pub async fn start_server(
     bind_host: &str,
     port: u16,
 ) -> io::Result<RunningServer> {
+    state.config.validate()?;
     let bind_ip = resolve_loopback_bind_ip(bind_host)?;
     let listener = TcpListener::bind((bind_ip, port)).await?;
     let addr = listener.local_addr()?;
