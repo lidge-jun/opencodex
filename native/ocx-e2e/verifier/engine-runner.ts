@@ -430,6 +430,16 @@ export function createEngineAdminToken(): string {
   return randomBytes(32).toString("hex");
 }
 
+type StartupLogs = Record<"stdout" | "stderr", string[]>;
+
+export function formatEngineStartupLogs(logs: StartupLogs, adminToken: string): string {
+  // A credential may span reads. Join each pipe before inserting any labels.
+  return (["stdout", "stderr"] as const)
+    .filter((tag) => logs[tag].length)
+    .map((tag) => `[${tag}] ${logs[tag].join("").replaceAll(adminToken, "[redacted]")}`)
+    .join("\n");
+}
+
 export async function startEngine(options: EngineLaunchOptions): Promise<EngineHandle> {
   const adminToken = createEngineAdminToken();
   const port = await allocateLoopbackPort();
@@ -470,17 +480,19 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     stderr: "pipe",
   });
 
-  const logs: string[] = [];
-  const startupLogs = () => logs.join("").replaceAll(adminToken, "[redacted]");
-  const drainPipe = async (stream: ReadableStream<Uint8Array>, tag: string) => {
+  const logs: StartupLogs = { stdout: [], stderr: [] };
+  const startupLogs = () => formatEngineStartupLogs(logs, adminToken);
+  const drainPipe = async (stream: ReadableStream<Uint8Array>, tag: keyof StartupLogs) => {
     const reader = stream.getReader();
     const dec = new TextDecoder();
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (value) logs.push(`[${tag}] ${dec.decode(value, { stream: true })}`);
+        if (value) logs[tag].push(dec.decode(value, { stream: true }));
       }
+      const tail = dec.decode();
+      if (tail) logs[tag].push(tail);
     } catch {
       /* ignore */
     }

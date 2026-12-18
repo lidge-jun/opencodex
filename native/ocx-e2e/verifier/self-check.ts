@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compareTraces, MAX_R04_ABORT_PROPAGATION_MS, validateScenarioInvariants } from "./comparator";
-import { createEngineAdminToken, fetchManagementSnapshot, REPO_ROOT, sendResponsesRequest, startUpstream } from "./engine-runner";
+import { createEngineAdminToken, fetchManagementSnapshot, formatEngineStartupLogs, REPO_ROOT, sendResponsesRequest, startUpstream } from "./engine-runner";
 import { runNegativeControls } from "./negative-controls";
 import {
   computeEngineColumns,
@@ -1008,6 +1008,12 @@ async function assertCliAndRunnerGuards(): Promise<void> {
   const second = createEngineAdminToken();
   assert.ok([first, second].every((token) => /^[0-9a-f]{64}$/.test(token)), "expected 32-byte engine credentials");
   assert.ok(first !== second, "each engine needs an independent management credential");
+  const diagnostic = formatEngineStartupLogs({
+    stdout: ["ready ", first.slice(0, 12), first.slice(12)],
+    stderr: [first.slice(0, 57), first.slice(57), " failed ", first],
+  }, first);
+  assert.ok(diagnostic === "[stdout] ready [redacted]\n[stderr] [redacted] failed [redacted]",
+    "redact credentials across reads on both pipes without losing diagnostics");
 
   // Missing operands & recognized flags in operand position must throw.
   assert.throws(() => parseCliArgs(["--cases"]), /requires a value/);
