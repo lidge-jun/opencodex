@@ -1,3 +1,5 @@
+import { hasHumanDashboardSession } from "../../server/management/consent-session";
+import type { ManagementContext } from "../../server/management/context";
 import { handleCodexAccountPreservation } from "./account-preservation";
 import { persistCodexAccountSelection } from "./account-selection";
 import { CODEX_ACCOUNT_LOG_LABEL_RE, codexAccountLogLabel } from "../account-label";
@@ -36,7 +38,8 @@ export async function handleCodexAuthAPI(
   url: URL,
   config: OcxConfig,
   convergeCodexCatalog?: CodexAuthCatalogConvergence,
-  principal?: import("../../server/management-auth").ManagementPrincipal,
+  principal?: ManagementContext["principal"],
+  guiSessionIssuance: ManagementContext["guiSessionIssuance"] = null,
 ): Promise<Response | null> {
   if (url.pathname === "/api/codex-auth/preserve-signed-in" && (req.method === "GET" || req.method === "PUT")) {
     return handleCodexAccountPreservation(req, config);
@@ -53,7 +56,7 @@ export async function handleCodexAuthAPI(
     // Inference spends quota: only a dashboard session carries the consent
     // required by AGENTS_INSTALL.md. Raw-admin/CLI refreshes remain observational.
     return jsonResponse({ accounts: await listCodexAuthAccounts(config, true, {
-      validatePending: principal === "gui-session",
+      validatePending: hasHumanDashboardSession({ principal, guiSessionIssuance }),
       explicitRefresh: true,
     }) });
   }
@@ -479,17 +482,17 @@ export async function handleCodexAuthAPI(
   }
 
   if (url.pathname === "/api/codex-auth/reset-credits/consume" && req.method === "POST") {
-    return consumeResetCreditRoute(req, config, "generic");
+    return consumeResetCreditRoute(req, config, "generic", { principal, guiSessionIssuance });
   }
 
   // Targeted redemption has its own path because an older proxy ignores an unknown
   // `creditId` on `/consume` and would spend whichever credit upstream chooses.
   if (url.pathname === "/api/codex-auth/reset-credits/consume-selected" && req.method === "POST") {
-    return consumeResetCreditRoute(req, config, "selected");
+    return consumeResetCreditRoute(req, config, "selected", { principal, guiSessionIssuance });
   }
 
   if (url.pathname === "/api/codex-auth/reset-credits/consume-confirmed" && req.method === "POST") {
-    return consumeResetCreditRoute(req, config, "confirmed");
+    return consumeResetCreditRoute(req, config, "confirmed", { principal, guiSessionIssuance });
   }
 
   if (url.pathname === "/api/codex-auth/login" && req.method === "POST") {
@@ -511,7 +514,13 @@ export async function handleCodexAuthAPI(
   return null;
 }
 
-async function consumeResetCreditRoute(req: Request, config: OcxConfig, mode: "generic" | "selected" | "confirmed"): Promise<Response> {
+async function consumeResetCreditRoute(
+  req: Request, config: OcxConfig, mode: "generic" | "selected" | "confirmed",
+  session: Pick<ManagementContext, "principal" | "guiSessionIssuance">,
+): Promise<Response> {
+  if (!hasHumanDashboardSession(session)) {
+    return jsonResponse({ error: { code: "session_required", message: "Spending a reset requires a dashboard session." } }, 403);
+  }
   const body = (await req.json().catch(() => ({}))) as {
     accountId?: string;
     operationId?: unknown;

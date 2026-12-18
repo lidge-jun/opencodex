@@ -1,6 +1,28 @@
-/** Set only for a canonical Daybreak alias request that explicitly sends the Blue program. */
+/** Canonical Codex requests can select Blue with a concrete model or the Daybreak alias. */
 export interface DaybreakProgramFields {
   daybreakProgramOutcome?: "unconfirmed" | "confirmed_blue" | "reported_standard" | "conflicting";
+  daybreakProgramReason?: "not_requested" | "standard_requested" | "no_eligible_account" | "not_dispatched" | "not_forwarded";
+}
+
+/** Only call for the canonical Codex login route, before alias expansion or account selection. */
+export function beginDaybreakRequest(target: DaybreakProgramFields, body: unknown, alias: boolean): void {
+  const cyber = (body as { access_programs?: { cyber?: unknown } } | null)?.access_programs?.cyber;
+  delete target.daybreakProgramOutcome;
+  target.daybreakProgramReason = alias || cyber === "daybreak_blue" ? "not_dispatched"
+    : cyber === "standard" ? "standard_requested" : "not_requested";
+}
+
+/** A replacement gets its own verdict. Skipped candidates must leave the previous response intact. */
+export function beginDaybreakObservation(target: DaybreakProgramFields, requestedBlue: boolean): void {
+  if (requestedBlue) {
+    delete target.daybreakProgramReason;
+    target.daybreakProgramOutcome = "unconfirmed";
+  } else {
+    if (target.daybreakProgramOutcome || target.daybreakProgramReason === "not_dispatched") {
+      target.daybreakProgramReason = "not_forwarded";
+    }
+    delete target.daybreakProgramOutcome;
+  }
 }
 
 const RESPONSE_ENVELOPES = new Set([
@@ -9,11 +31,14 @@ const RESPONSE_ENVELOPES = new Set([
 ]);
 
 /** Persist a closed verdict; never retain arbitrary upstream strings. */
-export function daybreakProgramFields(source: { daybreakProgramOutcome?: unknown }): DaybreakProgramFields {
+export function daybreakProgramFields(source: { daybreakProgramOutcome?: unknown; daybreakProgramReason?: unknown }): DaybreakProgramFields {
   const value = source.daybreakProgramOutcome;
   if (value === "unconfirmed" || value === "confirmed_blue" || value === "reported_standard" || value === "conflicting") {
     return { daybreakProgramOutcome: value };
   }
+  const reason = source.daybreakProgramReason;
+  if (reason === "not_requested" || reason === "standard_requested" || reason === "no_eligible_account"
+    || reason === "not_dispatched" || reason === "not_forwarded") return { daybreakProgramReason: reason };
   return {};
 }
 

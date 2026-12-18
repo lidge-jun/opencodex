@@ -1,4 +1,5 @@
 import { projectLocalModelRefusalLog, recordUpstreamProviderErrorDetail } from "../request-log-failure-detail";
+import { createPacedDispatchGuard, createPacingDispatchObserver } from "./jev-quota-pacing-apply";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { createAnthropicImageRecovery, recoverAdapterImageContext, retainAdapterFailureResponse } from "./image-context-recovery";
@@ -31,12 +32,8 @@ import type { AdapterRequest } from "../../adapters/base";
 import type { AdapterEvent } from "../../types";
 import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse, formatUpstreamFailureResponse } from "../../bridge";
 import { trackStreamLifetime } from "../lifecycle";
-import {
-  recordAdapterReasoning,
-  recordAdapterTier,
-  sealRequestAttemptIdentity,
-  recordAttemptCredentialSource,
-} from "../request-log";
+import { recordAdapterReasoning, recordAdapterTier, sealRequestAttemptIdentity, recordAttemptCredentialSource } from "../request-log";
+import { recordSessionInspectorAdapterRequest } from "../../session-inspector/request-log-hook";
 import { credentialRecoveryStatus } from "../request-log-attempt-recovery";
 import { anthropicPoolCooldownResponse, clientCancelledResponse, readDisplaySafeErrorText } from "./core-errors";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
@@ -111,14 +108,14 @@ import { shouldAttemptImageTierRetry } from "../image-retry";
 import { isTransientConsoleGoUploadRejection } from "../../providers/opencode-zen-rate-limit";
 import { formatAdapterUpstreamFailure, openRouterFreeEndpointUnavailable } from "./adapter-failure-message";
 import { consumeComboFailure, exhaustedAnthropicPoolLimit, readQuotaRefusal, recordGenericAccountRefusal } from "./core-combo-failure";
-import { streamingContextOverflowResponse, jsonContextOverflowResponse, lateAttributionLimitResponse } from "./context-overflow";
+import { streamingContextOverflowResponse, jsonContextOverflowResponse, lateAttributionLimitResponse, providerContextOverflowExit } from "./context-overflow";
 import { OllamaLateAttributionBudgetError } from "../../adapters/ollama-native";
 import { isFixedCodexAccount } from "./core-codex-account";
 import { recordSubagentQuotaFailureForThreadSpawn } from "../../codex/subagent-model-fallback";
 import { CYBER_POLICY_ERROR_CODE } from "../../lib/errors";
 import { resolveClientRetryAfter } from "../../lib/retry-after";
 import { cancelBodyOnAbort } from "../../lib/abort";
-import { createCodexAuthDispatchGuard, releaseCodexAuthContextProbeLease, unwrapUpstreamRetryEvidenceError } from "../../codex/auth-context";
+import { releaseCodexAuthContextProbeLease, unwrapUpstreamRetryEvidenceError } from "../../codex/auth-context";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
 import { chargeWorkflowSends } from "../../lib/workflow-budget";
@@ -348,6 +345,7 @@ export async function prepareAdapterExchange(
       abortSignal: upstream.signal,
     });
     refreshRequestToolAliases(initialRequest);
+    recordSessionInspectorAdapterRequest(logCtx, parsed, initialRequest, route.providerName, transportState.activeAdapter.name);
     if (!handoffReplay && !transportState.activeAdapter.fetchResponse) {
       recordAdapterReasoning(logCtx, initialRequest); recordAdapterTier(logCtx, initialRequest);
     }
@@ -377,10 +375,12 @@ export async function prepareAdapterExchange(
     const msg = err instanceof Error ? err.message : String(err);
     return formatErrorResponse(400, "invalid_request_error", redactSecretString(msg));
   }
-  // The catch path above always returns, so the request is definitely assigned here.
-  // Capture it in a const so the fetch callbacks read a narrowed, immutable value
-  // (TypeScript drops narrowing for a `let` captured by a nested function).
+  // Keep the narrowed request immutable across fetch callbacks.
   const builtInitialRequest = initialRequest;
+  const observeDispatch = (request: AdapterRequest) => createPacingDispatchObserver(config, route, admissionState, parsed, () => request);
+  const dispatchGuard = () => isCanonicalOpenAiForwardProvider(route.provider)
+    ? createPacedDispatchGuard(parsed, undefined, admissionState.authCtx, options.codexAuthPolicy ?? config,
+      route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
   type CredentialReplay = ReturnType<typeof transportState.createCredentialReplayAttempt>;
   transportState.sameTargetRequest = builtInitialRequest;
   transportState.sameTargetParsed = parsed;
@@ -435,11 +435,11 @@ export async function prepareAdapterExchange(
             pacingSlotAcquired: true,
             pacingSlot,
             dispatchOverride: oauthDispatch(builtInitialRequest, parsed, "adapter", true),
+            onWireSend: observeDispatch(builtInitialRequest),
             onPhysicalDispatch: publish,
             providerName: route.providerName,
             modelId: route.modelId,
-            beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-              ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+            beforeDispatch: dispatchGuard(),
           }),
         }));
       } finally { producer?.close(); }
@@ -513,6 +513,7 @@ export async function prepareAdapterExchange(
               dispatchOverride: oauthDispatch(builtInitialRequest, parsed, "adapter", Boolean(handoffReplay)),
               providerName: route.providerName,
               modelId: route.modelId,
+              onWireSend: observeDispatch(builtInitialRequest),
               onPhysicalDispatch: () => {
                 if (deferredInitial) {
                   if (!deferredInitial.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(builtInitialRequest.url));
@@ -529,8 +530,7 @@ export async function prepareAdapterExchange(
                 }
                 handoffReplay?.(builtInitialRequest, transportState.activeAdapter.name, recovery);
               },
-              beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+              beforeDispatch: dispatchGuard(),
             }));
         },
         {
@@ -747,11 +747,11 @@ export async function prepareAdapterExchange(
                   pacingSlotAcquired: true,
                   pacingSlot,
                   dispatchOverride: oauthDispatch(retryRequest, parsed, "adapter", true),
+                  onWireSend: observeDispatch(retryRequest),
                   onPhysicalDispatch: publish,
                   providerName: route.providerName,
                   modelId: route.modelId,
-                  beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                    ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                  beforeDispatch: dispatchGuard(),
                 }),
               });
             });
@@ -805,6 +805,7 @@ export async function prepareAdapterExchange(
                   }, recoveryKind), upstream.signal, sendConnectMs(), parsed.stream,
                   providerFetch(route.provider, options.codexWsRuntimeIdentity, {
                     dispatchOverride: oauthDispatch(retryRequest, parsed, "adapter", Boolean(replay)),
+                    onWireSend: observeDispatch(retryRequest),
                     onPhysicalDispatch: () => {
                       if (replay) upstream.signal.throwIfAborted();
                       if (deferredRefetch && !deferredRefetch.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(retryRequest.url));
@@ -814,8 +815,7 @@ export async function prepareAdapterExchange(
                     },
                     providerName: route.providerName,
                     modelId: route.modelId,
-                    beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                      ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                    beforeDispatch: dispatchGuard(),
                   }));
               },
               {
@@ -1881,6 +1881,12 @@ export async function prepareAdapterExchange(
         return carryReplayRefusal(upstreamResponse, clientRequestedStream
           ? streamingContextOverflowResponse(clientFacingModelText(options.clientModelLabel), translatorBudget)
           : jsonContextOverflowResponse());
+      }
+      const providerOverflow = providerContextOverflowExit(upstreamResponse.status, errorText, clientRequestedStream,
+        clientFacingModelText(options.clientModelLabel), translatorBudget);
+      if (providerOverflow) {
+        options.onCompactionRecoveryAdapterEvent?.(providerOverflow.event);
+        return carryReplayRefusal(upstreamResponse, providerOverflow.response);
       }
       const policyRefusal = rewriteUpstreamPolicyRefusal({
         status: upstreamResponse.status,

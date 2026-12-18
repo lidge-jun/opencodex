@@ -740,7 +740,8 @@ describe("AUTH_MATRIX is true of the running server", () => {
           // from routing and the assertions below would be testing the method guard rather
           // than admission. /v1/catalog joined this set in #809.
           const isGet = row.endpoint === "/v1/models" || row.endpoint === "/v1/catalog"
-            || row.endpoint === "/v1/hub-state" || row.endpoint === "/v1/usage" || row.endpoint === "/v1/usage/windows";
+            || row.endpoint === "/v1/hub-state" || row.endpoint === "/v1/usage" || row.endpoint === "/v1/usage/windows"
+            || row.endpoint === "/v1/upstream-account";
           const live = row.endpoint === "/v1/live" || row.endpoint === "/v1/realtime/calls";
           const audio = row.endpoint === "/v1/audio/transcriptions" || live ? new FormData() : null;
           if (audio) {
@@ -784,6 +785,7 @@ describe("AUTH_MATRIX is true of the running server", () => {
             // admission proof. Pin its distinguishing code too.
             if (row.endpoint === "/v1/hub-state") expect(body.error?.code).toBe("hub_state_not_a_hub");
             if (row.endpoint === "/v1/usage") expect(body.error?.code).toBe("hub_usage_not_a_hub");
+            if (row.endpoint === "/v1/upstream-account") expect(body.error?.code).toBe("upstream_account_not_a_hub");
             if (row.endpoint === "/v1/usage/windows") expect(body.error?.code).toBe("usage_windows_not_a_hub");
           }
           const admitted = res.status !== 401;

@@ -7,6 +7,8 @@ import { clientFacingModelLabel, clientFacingModelText } from "../lib/error-dest
 import { classifyUpstreamCondition } from "../lib/upstream-condition";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { recordLocalFailureDetail, type FailureDetail } from "./request-log-failure-detail";
+import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
+import { recordSessionInspectorPayload, rememberSessionInspectorIngress, wrapSessionInspectorResponse } from "../session-inspector/request-log-hook";
 /**
  * Anthropic Messages inbound (/v1/messages + /v1/messages/count_tokens) for Claude Code.
  *
@@ -41,6 +43,7 @@ import { AnthropicRequestError, applyClassifierEffortOverride, callerCacheRetent
 import { nativeReasoningTag, type NativeReasoningOwner } from "../responses/reasoning-replay-cache";
 import { isKnownDesktop3pModelId, resolveDesktop3pAlias } from "../claude/desktop-3p";
 import { recoverDesktop3pAliasIfNeeded } from "../claude/desktop-3p-startup";
+import { reportAutoModeReviewUnavailable, requestsAutoModeReview, withAutoModeReviewHeader } from "../claude/auto-mode-review";
 import { resolveAlias, claudeCodeNativeAlias, legacyAliasForNative } from "../claude/alias";
 import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationKey, observeWeeklyHeaders, SUBSCRIPTION_PRIORITY_HEADER } from "../claude/subscription-reserve";
 import { recordDesktopRequest } from "../claude/desktop-health";
@@ -98,6 +101,7 @@ import type { OcxConfig } from "../types";
 import { readJsonRequestBody, resolveInboundBodyLimitBytes } from "./request-decompress";
 import { addFinalRequestLog, httpStatusForRequestLogTerminal, recordFirstOutput, type RequestLogContext } from "./request-log";
 import { createFinalRequestLog } from "./inference/final-log";
+import { deferFinalRequestLogUntilTranslated, markClientBufferedSseDelivery, markClientJsonDelivery, recordClientStreamPreference, startClientTextDelivery } from "./client-delivery";
 import {
   conversationIdFromClaudeMetadata,
   getOrAllocateRequestSessionLane,
@@ -413,13 +417,35 @@ async function anthropicNativePassthrough(
   headers.set("content-type", "application/json");
 
   const reserveKey = callerSubscriptionObservationKey(config, headers);
+  const auto = pathname === "/v1/messages" ? prepareNativeAutoSpeed(config, body) : undefined;
+  if (auto) logCtx.requestedServiceTier = "auto";
+  // Caller-forward requests use a direct fetch. The deadline helper checks cancellation first.
+  const onWireSend = nativeAutoSendObserver(logCtx, auto?.report);
+  const observedFetch = onWireSend && Object.assign((...args: Parameters<typeof fetch>) => {
+    onWireSend();
+    return fetch(...args);
+  }, fetch);
+  if (pathname === "/v1/messages") {
+    recordSessionInspectorPayload(logCtx, {
+      // Record the body that is actually sent: Auto speed may have removed its tier.
+      body: auto?.body ?? body,
+      headers,
+      endpointUrl: `${base}${pathname}`,
+      provider: "anthropic-native",
+      model,
+      wireFormatHint: "anthropic",
+      payloadSource: "outbound",
+    });
+  }
   const result = await fetchWithHeaderDeadline(
     targetUrl,
-    { method: "POST", headers, body: JSON.stringify(body) },
+    { method: "POST", headers, body: JSON.stringify(auto?.body ?? body) },
     // Local Anthropic-compatible endpoints (a self-hosted base URL) disable the header deadline
     // when the operator sets none, so a slow local prefill is not cut before the first header.
     resolveConnectTimeoutMs(config.connectTimeoutMs, { localUpstream: isLocalUpstream(base) }),
     req.signal,
+    undefined,
+    observedFetch,
   );
   if (result.kind !== "response" && req.signal.aborted) {
     return fail(499, "client_cancel", "client closed request during anthropic passthrough", "api_error", { code: "client_closed" });
@@ -448,7 +474,7 @@ async function anthropicNativePassthrough(
   const bodyGuard = resolvePassthroughBodyGuard(config, req.signal);
   if (upstream.ok && contentType.includes("text/event-stream") && upstream.body) {
     const frames = new MessagesSseFrameContext();
-    return new Response(tapAnthropicSseForLog(upstream.body, logCtx, finalize, bodyGuard, frames, createMessagesSseErrorFilter(frames)), {
+    return wrapSessionInspectorResponse(logCtx, new Response(tapAnthropicSseForLog(upstream.body, logCtx, finalize, bodyGuard, frames, createMessagesSseErrorFilter(frames)), {
       status: upstream.status,
       headers: {
         ...rateLimitHeaders,
@@ -456,7 +482,7 @@ async function anthropicNativePassthrough(
         "Cache-Control": "no-cache",
         "Connection": "keep-alive",
       },
-    });
+    }), "anthropic");
   }
   // Non-stream (count_tokens, errors, stream:false): relay verbatim under the same
   // idle/size bounds — headers are NOT yet sent here, so real statuses are available.
@@ -503,10 +529,10 @@ async function anthropicNativePassthrough(
   const retryAfter = formatClientRetryAfter(upstream.headers.get("retry-after"));
   if (upstream.ok) {
     finalize(upstream.status, { closeReason: "non_stream" });
-    return new Response(text, {
+    return wrapSessionInspectorResponse(logCtx, new Response(text, {
       status: upstream.status,
       headers: { ...rateLimitHeaders, "Content-Type": messagesSuccessContentType(upstream.headers), ...(retryAfter ? { "Retry-After": retryAfter } : {}) },
-    });
+    }), "anthropic");
   }
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { /* non-JSON errors keep original recognition evidence */ }
@@ -668,7 +694,8 @@ export async function handleClaudeMessages(
     const response = await handleClaudeMessagesWithBudget(req, config, logCtx, translatorBudget, logIds, requestPolicy, ingress);
     const finalized = carryProxyError(response, finalizeTranslatorBudgetResponse(response, translatorBudget, req.signal));
     const evidence = comboFailureEvidence(response);
-    return normalizeMessagesProxyRefusal(req, evidence === undefined ? finalized : attachComboFailureEvidence(finalized, evidence));
+    return normalizeMessagesProxyRefusal(req, evidence === undefined ? finalized : attachComboFailureEvidence(finalized, evidence))
+      .then(normalized => withAutoModeReviewHeader(normalized, logCtx));
   } catch (error) {
     translatorBudget.dispose();
     throw error;
@@ -757,6 +784,7 @@ async function handleClaudeMessagesWithBudget(
   try {
     anthropicBody = await readAnthropicBody(req, translatorBudget, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
     clientModelLabel = clientFacingModelLabel(isRec(anthropicBody) ? anthropicBody.model : undefined);
+    recordClientStreamPreference(logCtx, anthropicBody);
     // Defensive [1m] strip (devlog 138): clients normally remove the context-variant
     // marker themselves; the 1M signal we act on is the anthropic-beta header.
     // Case-insensitive — the CLI matches /\[1m\]/i (audit 021 #7).
@@ -857,6 +885,7 @@ async function handleClaudeMessagesWithBudget(
       logCtx.surface = "claude-desktop";
       recordDesktopRequest();
     }
+    rememberSessionInspectorIngress(logCtx, req.headers);
     // Correlate before native passthrough so Anthropic-credential turns still filter/total (#330 / #522).
     if (isRec(anthropicBody)) {
       const claudeConversationId = conversationIdFromClaudeMetadata(
@@ -1394,6 +1423,10 @@ async function handleClaudeMessagesWithBudget(
   // BEFORE translation (the translated Anthropic stream has no response.completed
   // frame, so tapping it records a bogus 502 with no usage/cache detail).
   const finalizeNativeLog = createFinalRequestLog(logIds, logCtx).finish;
+  // Translation never carries `safeguards`; a native combo source reports per candidate instead.
+  if (requestsAutoModeReview(req.headers.get("anthropic-beta"), anthropicBody) && !(nativeComboSource && envelope && settledRoute?.combo)) {
+    reportAutoModeReviewUnavailable(logCtx, "translated");
+  }
   // The replay view is a new object; link it so the Advisor factory registered on `config` applies.
   const upstream = await handleResponses(internalReq, linkAdvisorPlanConfig(config, {
     ...buildClaudeReplayConfig(config),
@@ -1566,7 +1599,13 @@ async function handleClaudeMessagesWithBudget(
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("text/event-stream") && response.body) {
     const failureVerdictSink: MessagesFailureVerdictSink = {};
-    const anthropicSse = responsesSseToAnthropicSse(response.body, clientFacingModelText(clientModelLabel), {
+    // #9692: count visible text where it is enqueued for an SSE client; a collected body is JSON by design.
+    const onTextDelta = stream ? startClientTextDelivery(logCtx, logIds?.start ?? Date.now()) : undefined;
+    if (!stream) markClientJsonDelivery(logCtx);
+    const onSettled = stream && logIds ? deferFinalRequestLogUntilTranslated(logIds, logCtx) : undefined;
+    let anthropicSse: ReadableStream<Uint8Array>;
+    try {
+      anthropicSse = responsesSseToAnthropicSse(response.body, clientFacingModelText(clientModelLabel), {
       translatorBudget,
       nativeReasoningTagFor: blob => nativeReasoningTag(nativeReasoningMint.owner, blob),
       failureVerdictSink: stream ? undefined : failureVerdictSink, proxyErrorContext: logCtx,
@@ -1574,7 +1613,14 @@ async function handleClaudeMessagesWithBudget(
       // over it inside the translator, and the terminal `message_delta` carries the
       // authoritative count either way (#4857).
       inputTokenFloor: claudeRequestTokenFloor(),
-    });
+      ...(onTextDelta ? { onTextDelta } : {}),
+      ...(onSettled ? { onSettled } : {}),
+      });
+    } catch (error) {
+      // No translator will settle, so release the held row before the error leaves this path.
+      onSettled?.();
+      throw error;
+    }
     if (stream) {
       return new Response(anthropicSse, {
         status: 200,
@@ -1634,6 +1680,8 @@ async function handleClaudeMessagesWithBudget(
   }
 
   // Defensive: some passthrough paths may answer JSON despite stream:true.
+  if (stream) markClientBufferedSseDelivery(logCtx);
+  else markClientJsonDelivery(logCtx);
   let json: unknown;
   try {
     json = await response.json();

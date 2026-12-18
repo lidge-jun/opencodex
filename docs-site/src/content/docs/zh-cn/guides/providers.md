@@ -222,7 +222,7 @@ API Key 提供商，也不负责让 WorkBuddy 桌面客户端使用 OpenCodex �
 
 ## 3. API 密钥目录
 
-opencodex 内置 116 个预设：94 个密钥预设、18 个 OAuth 预设、3 个本地预设，以及 1 个默认的
+opencodex 内置 121 个预设：97 个密钥预设、18 个 OAuth 预设、5 个本地预设，以及 1 个默认的
 ChatGPT 转发预设。仪表盘的 **Add provider** 选择器会打开密钥提供商的控制台，验证并保存密钥。
 验证因提供商而异。主要条目包括：
 
@@ -588,6 +588,8 @@ opencodex 会以明确的错误拒绝结构化输出请求（`text.format`），
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1`（Responses API，预设会开启消息 phase 推断） |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## 任意 OpenAI 兼容端点
 

@@ -83,8 +83,14 @@ import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
  * The shape of `usage_rows` is unchanged, but a version 4 projection carries indexes that cannot
  * deliver the pager's order; the derived tables are recreated and rebuilt from the ledger rather
  * than migrated, so no stale index survives to re-introduce the per-page sort.
+ *
+ * Bumped to 6 when the client roster gained `t3code` and `goat`. Rows store the normalized client
+ * label, and a binary that does not know a label stores `unknown`, so a projection written under a
+ * different roster can hide rows from a client filter. Any version mismatch rebuilds, in both
+ * directions, so a downgrade and a later upgrade each start from the ledger. Change the roster,
+ * bump this.
  */
-export const USAGE_FILTER_INDEX_SCHEMA_VERSION = 5;
+export const USAGE_FILTER_INDEX_SCHEMA_VERSION = 6;
 export const USAGE_FILTER_INDEX_DB_FILENAME = "usage-filter-index.sqlite";
 /** Rows per SQLite transaction during ingest; also the peak pending-row allocation. */
 export const USAGE_FILTER_INDEX_INSERT_BATCH = 500;

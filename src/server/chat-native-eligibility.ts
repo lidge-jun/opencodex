@@ -5,6 +5,7 @@ import type { RouteResult } from "../router";
 import type { OcxConfig } from "../types";
 import { isModelTextOnly, requiresVisionPreprocessing } from "../vision";
 import { isCommandCodeDecisionRoute } from "../providers/command-code-decision-models";
+import { isDeclaredEmbeddingModel } from "../providers/embedding-models";
 import { resolveAdvisorModelForRoute } from "./advisor-destination";
 
 type Rec = Record<string, unknown>;
@@ -39,6 +40,7 @@ export function nativeChatDeclineReason(
   options?: { advisorInternal?: boolean },
 ): NativeChatDeclineReason | undefined {
   const provider = route.provider;
+  if (isDeclaredEmbeddingModel(provider, route.modelId)) return "compatibility-reject";
   if (provider.adapter !== "openai-chat") return "cross-wire-ir";
   // Command Code's System One decision models are not chat models (#8997). The native lane would
   // forward the body verbatim; the translated path refuses it at the adapter guard before a send.

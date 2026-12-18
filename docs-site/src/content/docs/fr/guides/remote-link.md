@@ -70,7 +70,7 @@ Si Home ne peut pas joindre Child pour exécuter la déconnexion, choisissez **R
 ocx disconnect
 ```
 
-Pour déconnecter une liaison initiée par Child, exécutez `ocx disconnect` sur Child. La commande déconnecte le tunnel client et révoque la liaison sur Home via SSH. Si cette révocation échoue, elle affiche : `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+Pour déconnecter une liaison initiée par Child, exécutez `ocx disconnect` sur Child. La commande déconnecte le tunnel client et révoque la liaison sur Home via SSH. Si cette révocation échoue, elle affiche : `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` La révocation a besoin du fichier `client-link.json` de ce Child : s'il manque ou nomme une autre liaison, aucune révocation n'a lieu et rien n'est affiché à ce sujet ; exécutez alors `ocx link revoke --link-id <linkId>` sur Home avant de vous reconnecter.
 
 ## Sécurité
 

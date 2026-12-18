@@ -19,6 +19,19 @@ reports 0.177.0 or later can supersede it. The selected CLI supplies both versio
 An explicit override, a pin, or a deferred probe cannot trigger this handover. Refreshing the
 same pinned command preserves its origin. See `tests/codex-integration/codex-runtime-macos-desktop.test.ts`.
 
+Client catalog writes that prove the selected CLI incompatible may select a strictly newer
+installed CLI only after observing a compatible ladder. A valid `CODEX_CLI_PATH` stays authoritative;
+otherwise the selected runtime's incompatibility is re-proven after the selection bytes and override
+are captured, and they must still match under the (process-local) selection gate before the
+replacement is persisted. Discovery includes native npm vendors and the app-server-daemon/standalone
+`current` links; release directories are added only for full discovery and limited to the three
+newest per root even if those executables fail to probe. Under full discovery, a configured runtime
+that no longer runs, pinned or not, hands over to the newest working candidate; a priority-only
+resolve may first select an earlier valid candidate (an older PATH CLI), and catalog recovery then
+records the newer one. Recovery reports success only when the runtime the priority-only resolver
+then selects also accepts the catalog; otherwise the existing catalog is kept (`unstable_selection`).
+The recovery and race cases are covered by `tests/codex-integration/codex-runtime-recovery.test.ts`.
+
 Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the
 selected runtime supports it and the saved Persistent instructions and budget are structurally valid
 and the remaining reasoning levels match the shipped row as a set. Account-bound native clones

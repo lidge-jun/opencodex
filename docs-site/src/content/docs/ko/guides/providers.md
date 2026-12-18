@@ -212,7 +212,7 @@ Kiro 로그인에는 Kiro CLI가 필요합니다. Unix에서는 `curl -fsSL http
 
 ## 3. API 키 카탈로그
 
-opencodex에는 빌트인 프리셋이 116개 들어 있습니다. 키 방식 94개, OAuth 18개, 로컬 3개,
+opencodex에는 빌트인 프리셋이 121개 들어 있습니다. 키 방식 97개, OAuth 18개, 로컬 5개,
 기본 ChatGPT 포워드 프리셋 1개입니다. 대시보드의 **Add provider** 선택기는 키 발급 페이지를 열고,
 입력한 키를 검증한 뒤 저장합니다(검증은 프로바이더별로 다릅니다). 주요 항목은 다음과 같습니다:
 
@@ -552,6 +552,8 @@ opencodex를 로컬 OpenAI 호환 서버로 향하게 하세요 — 보통은 �
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (Responses API. 프리셋이 메시지 phase 추론을 켭니다) |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## 모든 OpenAI 호환 엔드포인트
 

@@ -62,7 +62,12 @@ export interface WorkBuddyOAuthMetadata {
 }
 
 /** Private web-session authority for the account-specific M365 chat model picker. */
-export interface M365CopilotWebSession { cookie: string; accountId: string }
+export interface M365CopilotWebSession {
+  cookie: string;
+  accountId: string;
+  /** Roster captured live in the sign-in browser, used when the chat HTML no longer embeds it. */
+  roster?: Array<Record<string, unknown> & { id: string }>;
+}
 
 export type OAuthCredentials = {
   /** Kept only in the protected credential store and private catalog auth captures. */
