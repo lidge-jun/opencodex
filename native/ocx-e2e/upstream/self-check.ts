@@ -1,0 +1,624 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import http from "node:http";
+import { join } from "node:path";
+import type { Readable } from "node:stream";
+import type {
+  ControlInspectResponse,
+  ControlReleaseResponse,
+  ControlResetResponse,
+  ReadyPayload,
+  ScenarioId,
+} from "./types";
+
+interface ParsedSseEvent {
+  event: string | null;
+  data: string;
+  json: Record<string, unknown> | null;
+}
+
+function parseSseText(raw: string): { events: ParsedSseEvent[]; trailing: string } {
+  // Normalize CRLF and lone CR per WHATWG SSE line-ending rules.
+  const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const blocks = normalized.split("\n\n");
+  const trailing = blocks.pop() ?? "";
+  const events: ParsedSseEvent[] = [];
+
+  for (const block of blocks) {
+    if (!block) continue;
+    let eventName: string | null = null;
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (!line || line.startsWith(":")) continue;
+      const colon = line.indexOf(":");
+      const field = colon < 0 ? line : line.slice(0, colon);
+      let value = colon < 0 ? "" : line.slice(colon + 1);
+      if (value.startsWith(" ")) value = value.slice(1);
+      if (field === "event") eventName = value;
+      if (field === "data") dataLines.push(value);
+    }
+    if (dataLines.length === 0) continue;
+    const data = dataLines.join("\n");
+    let json: Record<string, unknown> | null = null;
+    try {
+      const parsed: unknown = JSON.parse(data);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        json = parsed as Record<string, unknown>;
+      }
+    } catch {
+      json = null;
+    }
+    events.push({ event: eventName, data, json });
+  }
+
+  return { events, trailing };
+}
+
+async function waitForReadyLine(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+  timeoutMs = 5000,
+): Promise<ReadyPayload> {
+  return await new Promise<ReadyPayload>((resolve, reject) => {
+    let stdoutBuf = "";
+    let stderrBuf = "";
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`timed out waiting for READY line; stdout=${JSON.stringify(stdoutBuf)} stderr=${JSON.stringify(stderrBuf)}`));
+    }, timeoutMs);
+
+    const onStdout = (chunk: Buffer) => {
+      if (settled) return;
+      stdoutBuf += chunk.toString("utf8");
+      const newline = stdoutBuf.indexOf("\n");
+      if (newline === -1) return;
+      const firstLine = stdoutBuf.slice(0, newline);
+      settled = true;
+      clearTimeout(timer);
+      child.stdout.off("data", onStdout);
+      if (!firstLine.startsWith("READY ")) {
+        reject(new Error(`unexpected first stdout line: ${JSON.stringify(firstLine)}`));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(firstLine.slice("READY ".length)) as ReadyPayload;
+        resolve(parsed);
+      } catch (err) {
+        reject(new Error(`invalid READY JSON: ${firstLine} (${String(err)})`));
+      }
+    };
+
+    const onStderr = (chunk: Buffer) => {
+      stderrBuf += chunk.toString("utf8");
+    };
+
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`server exited before READY (code=${String(code)}, signal=${String(signal)}): ${stderrBuf}`));
+    };
+
+    child.stdout.on("data", onStdout);
+    child.stderr.on("data", onStderr);
+    child.once("exit", onExit);
+  });
+}
+
+async function controlReset(baseUrl: string, scenario: ScenarioId): Promise<ControlResetResponse> {
+  const res = await fetch(`${baseUrl}/control/reset`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ scenario }),
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as ControlResetResponse;
+  assert.deepEqual(body, { ok: true, scenario });
+  return body;
+}
+
+async function controlInspect(baseUrl: string): Promise<ControlInspectResponse> {
+  const res = await fetch(`${baseUrl}/control/inspect`);
+  assert.equal(res.status, 200);
+  return (await res.json()) as ControlInspectResponse;
+}
+
+async function controlRelease(baseUrl: string, gate?: "r01_completion"): Promise<ControlReleaseResponse> {
+  const res = await fetch(`${baseUrl}/control/release`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(gate ? { gate } : {}),
+  });
+  assert.equal(res.status, 200);
+  return (await res.json()) as ControlReleaseResponse;
+}
+
+async function verifyR01(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R01");
+
+  const res = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r01", input: "hello" }),
+  });
+  assert.equal(res.status, 200);
+  assert.ok(res.body, "R01 response body must be readable");
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let accumulated = "";
+
+  // Read until first delta arrives BEFORE releasing r01_completion gate.
+  while (!accumulated.includes("\"delta\":\"first\"")) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false, "R01 stream ended before first delta");
+    accumulated += decoder.decode(chunk.value, { stream: true });
+  }
+
+  assert.equal(accumulated.includes("response.completed"), false, "R01 must hold completion behind gate");
+
+  const midInspect = await controlInspect(baseUrl);
+  assert.equal(midInspect.scenario, "R01");
+  assert.equal(midInspect.dispatches.length, 1);
+  assert.deepEqual(midInspect.dispatchesByTarget, { p1: 1, p2: 0 });
+  assert.equal(midInspect.gates.r01_completion.waiting, true);
+  assert.equal(midInspect.gates.r01_completion.released, false);
+  assert.equal(midInspect.dispatches[0]!.completed, false);
+
+  const release = await controlRelease(baseUrl, "r01_completion");
+  assert.deepEqual(release, { ok: true, released: true, wasWaiting: true });
+
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    accumulated += decoder.decode(chunk.value, { stream: true });
+  }
+  accumulated += decoder.decode();
+
+  const { events, trailing } = parseSseText(accumulated);
+  assert.equal(trailing, "");
+  const types = events.map((ev) => ev.json?.type);
+  assert.deepEqual(types, [
+    "response.created",
+    "response.output_item.added",
+    "response.content_part.added",
+    "response.output_text.delta",
+    "response.output_text.delta",
+    "response.output_item.done",
+    "response.completed",
+  ]);
+  const deltas = events
+    .filter((ev) => ev.json?.type === "response.output_text.delta")
+    .map((ev) => ev.json?.delta);
+  assert.deepEqual(deltas, ["first", " second"]);
+
+  const completed = events.at(-1)?.json?.response as { usage?: unknown };
+  assert.deepEqual(completed.usage, { input_tokens: 10, output_tokens: 5, total_tokens: 15 });
+
+  const finalInspect = await controlInspect(baseUrl);
+  assert.equal(finalInspect.dispatches[0]!.completed, true);
+  assert.equal(finalInspect.dispatches[0]!.aborted, false);
+  assert.equal(finalInspect.dispatches[0]!.statusSent, 200);
+  assert.equal(finalInspect.gates.r01_completion.waiting, false);
+  assert.equal(finalInspect.gates.r01_completion.released, true);
+
+  // Also verify R01 aborts cleanly if client disconnects while held at r01_completion gate.
+  await controlReset(baseUrl, "R01");
+  const abortController = new AbortController();
+  const gatedRes = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r01-abort", input: "disconnect-while-gated" }),
+    signal: abortController.signal,
+  });
+  assert.equal(gatedRes.status, 200);
+  const gatedReader = gatedRes.body!.getReader();
+  const gatedDecoder = new TextDecoder("utf-8", { fatal: true });
+  let gatedText = "";
+  while (!gatedText.includes("\"delta\":\"first\"")) {
+    const chunk = await gatedReader.read();
+    assert.equal(chunk.done, false);
+    gatedText += gatedDecoder.decode(chunk.value, { stream: true });
+  }
+  abortController.abort();
+  await gatedReader.cancel().catch(() => {});
+  const deadline = Date.now() + 2000;
+  let abortedInspect = await controlInspect(baseUrl);
+  while ((!abortedInspect.dispatches[0]?.aborted || abortedInspect.gates.r01_completion.waiting) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 20));
+    abortedInspect = await controlInspect(baseUrl);
+  }
+  assert.equal(abortedInspect.dispatches[0]!.aborted, true);
+  assert.equal(abortedInspect.dispatches[0]!.completed, false);
+  assert.equal(abortedInspect.gates.r01_completion.waiting, false);
+}
+
+async function verifyR02(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R02");
+
+  const res = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r02", input: "utf8" }),
+  });
+  assert.equal(res.status, 200);
+  assert.ok(res.body);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let chunkCount = 0;
+  let raw = "";
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    chunkCount += 1;
+    raw += decoder.decode(chunk.value, { stream: true });
+  }
+  raw += decoder.decode();
+
+  assert.ok(chunkCount > 5, `R02 expected multiple fragmented chunks, got ${chunkCount}`);
+  assert.ok(raw.includes("data:{\"type\":"), "R02 must include no-space data:{...} (#1170)");
+  assert.ok(raw.includes("\r\n\r\n"), "R02 must include CRLF delimiters");
+  assert.ok(raw.includes("\r\r"), "R02 must include lone CR delimiters");
+
+  const { events, trailing } = parseSseText(raw);
+  assert.equal(trailing, "");
+  const text = events
+    .filter((ev) => ev.json?.type === "response.output_text.delta")
+    .map((ev) => String(ev.json?.delta ?? ""))
+    .join("");
+  assert.equal(text, "한글테스트𐐀🚀");
+
+  const argDelta = events.find((ev) => ev.json?.type === "response.function_call_arguments.delta");
+  assert.equal(argDelta?.json?.delta, "{\"text\":\"한글𐐀\"}");
+
+  const completed = events.find((ev) => ev.json?.type === "response.completed")?.json?.response as {
+    usage?: unknown;
+  };
+  assert.deepEqual(completed?.usage, { input_tokens: 12, output_tokens: 8, total_tokens: 20 });
+}
+
+async function verifyR03(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R03");
+
+  const res1 = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r03", input: "call probe" }),
+  });
+  assert.equal(res1.status, 200);
+  const parsed1 = parseSseText(await res1.text());
+  const done1 = parsed1.events.find((ev) => ev.json?.type === "response.completed")?.json?.response as {
+    id?: string;
+    usage?: unknown;
+    output?: Array<Record<string, unknown>>;
+  };
+  assert.equal(done1.id, "resp_r03_1");
+  assert.deepEqual(done1.usage, { input_tokens: 15, output_tokens: 7, total_tokens: 22 });
+  assert.equal(done1.output?.[0]?.id, "fc_r03_1");
+  assert.equal(done1.output?.[0]?.call_id, "call_r03_1");
+  assert.equal(done1.output?.[0]?.name, "probe");
+  assert.equal(done1.output?.[0]?.arguments, "{\"q\":\"ok\"}");
+
+  const turn2Input = [{ type: "function_call_output", call_id: "call_r03_1", output: "probe-result" }];
+  const res2 = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r03", input: turn2Input }),
+  });
+  assert.equal(res2.status, 200);
+  const parsed2 = parseSseText(await res2.text());
+  const text2 = parsed2.events
+    .filter((ev) => ev.json?.type === "response.output_text.delta")
+    .map((ev) => String(ev.json?.delta ?? ""))
+    .join("");
+  assert.equal(text2, "tool-resumed-ok");
+  const done2 = parsed2.events.find((ev) => ev.json?.type === "response.completed")?.json?.response as {
+    id?: string;
+    usage?: unknown;
+  };
+  assert.equal(done2.id, "resp_r03_2");
+  assert.deepEqual(done2.usage, { input_tokens: 25, output_tokens: 6, total_tokens: 31 });
+
+  const inspect = await controlInspect(baseUrl);
+  assert.deepEqual(inspect.dispatchesByTarget, { p1: 2, p2: 0 });
+  assert.equal(inspect.dispatches.length, 2);
+  assert.deepEqual((inspect.dispatches[1]!.body as { input?: unknown }).input, turn2Input);
+}
+
+async function verifyR04(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R04");
+
+  const controller = new AbortController();
+  const res = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r04", input: "abort" }),
+    signal: controller.signal,
+  });
+  assert.equal(res.status, 200);
+  assert.ok(res.body);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text = "";
+  while (!text.includes("\"delta\":\"abort-me\"")) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false, "R04 ended before abort-me delta");
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+
+  controller.abort();
+  await reader.cancel().catch(() => {});
+
+  const deadline = Date.now() + 2000;
+  let inspect = await controlInspect(baseUrl);
+  while (!inspect.dispatches[0]?.aborted && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 20));
+    inspect = await controlInspect(baseUrl);
+  }
+
+  assert.equal(inspect.dispatches.length, 1);
+  assert.deepEqual(inspect.dispatchesByTarget, { p1: 1, p2: 0 });
+  assert.equal(inspect.dispatches[0]!.aborted, true, "R04 must observe client abort");
+  assert.equal(typeof inspect.dispatches[0]!.abortedAtMs, "number");
+  assert.equal(inspect.dispatches[0]!.completed, false);
+}
+
+async function verifyR05AndR06(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R05");
+
+  const p1Res = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r05", input: "failover" }),
+  });
+  assert.equal(p1Res.status, 200);
+  assert.equal(p1Res.headers.get("x-ratelimit-remaining-requests"), "0");
+  assert.equal(p1Res.headers.get("x-codex-primary-used-percent"), "99");
+  const p1Parsed = parseSseText(await p1Res.text());
+  assert.deepEqual(
+    p1Parsed.events.map((ev) => ev.json?.type),
+    ["codex.rate_limits", "codex.response.metadata", "response.created", "response.in_progress", "error"],
+  );
+  assert.equal(p1Parsed.events.at(-1)?.json?.status, 503);
+
+  const p2Res = await fetch(`${baseUrl}/p2/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r05", input: "failover" }),
+  });
+  assert.equal(p2Res.status, 200);
+  assert.equal(p2Res.headers.get("x-ratelimit-remaining-requests"), "100");
+  const p2Parsed = parseSseText(await p2Res.text());
+  const p2Done = p2Parsed.events.find((ev) => ev.json?.type === "response.completed")?.json?.response as {
+    id?: string;
+    usage?: unknown;
+  };
+  assert.equal(p2Done.id, "resp_p2");
+  assert.deepEqual(p2Done.usage, { input_tokens: 20, output_tokens: 10, total_tokens: 30 });
+
+  const r05Inspect = await controlInspect(baseUrl);
+  assert.deepEqual(r05Inspect.dispatchesByTarget, { p1: 1, p2: 1 });
+
+  await controlReset(baseUrl, "R06");
+  const r06Res = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r06", input: "post-output" }),
+  });
+  assert.equal(r06Res.status, 200);
+  const r06Parsed = parseSseText(await r06Res.text());
+  assert.deepEqual(
+    r06Parsed.events.map((ev) => ev.json?.type),
+    [
+      "codex.rate_limits",
+      "response.created",
+      "response.in_progress",
+      "response.output_item.added",
+      "response.content_part.added",
+      "response.output_text.delta",
+      "error",
+    ],
+  );
+}
+
+async function verifyR07A(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R07A");
+
+  const res = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r07a", input: "reset" }),
+  });
+  assert.equal(res.status, 200);
+  assert.ok(res.body);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let collected = "";
+  let sawError = false;
+
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      collected += decoder.decode(chunk.value, { stream: true });
+    }
+  } catch {
+    sawError = true;
+  }
+
+  assert.ok(collected.includes("\"delta\":\"before-reset\""), "R07A must emit before-reset delta prior to TCP reset");
+  assert.equal(sawError, true, "R07A must fail stream reading when server destroys socket mid-chunked response");
+
+  const inspect = await controlInspect(baseUrl);
+  assert.equal(inspect.dispatches.length, 1);
+  assert.equal(inspect.dispatches[0]!.completed, false);
+  assert.equal(inspect.dispatches[0]!.aborted, false);
+  assert.equal(inspect.dispatches[0]!.statusSent, 200);
+}
+
+async function verifyR07B(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R07B");
+
+  const res = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-r07b", input: "eof" }),
+  });
+  assert.equal(res.status, 200);
+  const raw = await res.text();
+  const { events, trailing } = parseSseText(raw);
+
+  assert.ok(events.some((ev) => ev.json?.type === "response.created"));
+  assert.ok(events.some((ev) => ev.json?.type === "response.output_text.delta" && ev.json?.delta === "before-eof"));
+  assert.equal(events.some((ev) => ev.json?.type === "response.completed"), false);
+  assert.equal(trailing, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"trun");
+
+  const inspect = await controlInspect(baseUrl);
+  assert.equal(inspect.dispatches[0]!.completed, true);
+  assert.equal(inspect.dispatches[0]!.statusSent, 200);
+}
+
+async function verifyR08(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R08");
+
+  const failRes = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-fail", input: "t1" }),
+  });
+  assert.equal(failRes.status, 400);
+  const failBody = (await failRes.json()) as { error?: { type?: string; code?: string; message?: string } };
+  assert.deepEqual(failBody, {
+    error: { type: "invalid_request_error", code: "invalid_request", message: "synthetic 400" },
+  });
+
+  const comboRes = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-combo-fail", input: "t2" }),
+  });
+  assert.equal(comboRes.status, 200);
+  const comboParsed = parseSseText(await comboRes.text());
+  assert.equal(comboParsed.events.at(-1)?.json?.type, "error");
+  assert.equal(comboParsed.events.at(-1)?.json?.status, 503);
+
+  const p1Ok = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-ok", input: "t3" }),
+  });
+  assert.equal(p1Ok.status, 200);
+  const p1Parsed = parseSseText(await p1Ok.text());
+  const p1Done = p1Parsed.events.find((ev) => ev.json?.type === "response.completed")?.json?.response as {
+    usage?: unknown;
+  };
+  assert.deepEqual(p1Done.usage, { input_tokens: 100, output_tokens: 40, total_tokens: 140 });
+
+  const p2Ok = await fetch(`${baseUrl}/p2/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-ok", input: "t3-p2" }),
+  });
+  assert.equal(p2Ok.status, 200);
+  const p2Parsed = parseSseText(await p2Ok.text());
+  const p2Done = p2Parsed.events.find((ev) => ev.json?.type === "response.completed")?.json?.response as {
+    usage?: unknown;
+  };
+  assert.deepEqual(p2Done.usage, { input_tokens: 200, output_tokens: 50, total_tokens: 250 });
+
+  const inspect = await controlInspect(baseUrl);
+  assert.deepEqual(inspect.dispatchesByTarget, { p1: 3, p2: 1 });
+  assert.equal(inspect.dispatches.length, 4);
+
+  // Verify HTTP keep-alive socket reuse still counts each HTTP POST request accurately.
+  await controlReset(baseUrl, "R08");
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  try {
+    const postKeepAlive = (model: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = http.request(
+          `${baseUrl}/p1/v1/responses`,
+          {
+            method: "POST",
+            agent,
+            headers: { "content-type": "application/json", connection: "keep-alive" },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (c: Buffer) => chunks.push(c));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+          },
+        );
+        req.on("error", reject);
+        req.end(JSON.stringify({ model, input: "ka" }));
+      });
+
+    const ka1 = await postKeepAlive("m-ok");
+    const ka2 = await postKeepAlive("m-ok");
+    assert.equal(ka1.status, 200);
+    assert.equal(ka2.status, 200);
+    const kaInspect = await controlInspect(baseUrl);
+    assert.equal(kaInspect.dispatches.length, 2);
+    assert.deepEqual(kaInspect.dispatchesByTarget, { p1: 2, p2: 0 });
+  } finally {
+    agent.destroy();
+  }
+}
+
+async function stopServer(child: ChildProcessByStdio<null, Readable, Readable>): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("server did not exit cleanly on SIGTERM within 2000ms"));
+    }, 2000);
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code, signal });
+    });
+  });
+  child.kill("SIGTERM");
+  const outcome = await exited;
+  assert.equal(outcome.code, 0, `expected clean exit code 0 on SIGTERM, got code=${String(outcome.code)} signal=${String(outcome.signal)}`);
+}
+
+async function main(): Promise<void> {
+  const serverPath = join(import.meta.dir, "server.ts");
+  const child = spawn(process.execPath, [serverPath, "--port", "0"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  try {
+    const ready = await waitForReadyLine(child);
+    assert.ok(Number.isInteger(ready.port) && ready.port > 0, `invalid port: ${String(ready.port)}`);
+    assert.equal(ready.baseUrl, `http://127.0.0.1:${ready.port}`);
+
+    const healthRes = await fetch(`${ready.baseUrl}/control/health`);
+    assert.equal(healthRes.status, 200);
+    assert.deepEqual(await healthRes.json(), { ok: true });
+
+    await verifyR01(ready.baseUrl);
+    await verifyR02(ready.baseUrl);
+    await verifyR03(ready.baseUrl);
+    await verifyR04(ready.baseUrl);
+    await verifyR05AndR06(ready.baseUrl);
+    await verifyR07A(ready.baseUrl);
+    await verifyR07B(ready.baseUrl);
+    await verifyR08(ready.baseUrl);
+
+    await stopServer(child);
+    console.log("upstream self-check passed: health, R01, R02, R03, R04, R05, R06, R07A, R07B, R08, SIGTERM");
+  } catch (err) {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+    }
+    throw err;
+  }
+}
+
+await main();
