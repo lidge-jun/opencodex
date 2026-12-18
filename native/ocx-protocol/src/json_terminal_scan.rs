@@ -13,6 +13,7 @@ pub(crate) const CYBER_POLICY_FALLBACK_MESSAGE: &str =
 pub(crate) const NON_REPLAYABLE_COMPLETION_MESSAGE: &str =
     "Upstream reported a non-replayable failed completion.";
 const MAX_BARE_CLASS_UTF16_UNITS: usize = 128;
+const MAX_BARE_ERROR_MESSAGE_UTF16_UNITS: usize = 512;
 
 #[derive(Debug, Clone, Default)]
 struct CandidateFields {
@@ -42,6 +43,7 @@ pub(crate) struct ScannedTerminal {
     pub(crate) untyped_bare_is_cyber_policy: bool,
     pub(crate) bare_error_code: Option<String>,
     pub(crate) bare_error_type: Option<String>,
+    pub(crate) bare_error_message: Option<String>,
     pub(crate) has_completion_error: bool,
     pub(crate) policy_error: Option<CyberPolicyMatch>,
 }
@@ -249,6 +251,20 @@ pub(crate) fn scan_terminal_json(input: &str) -> Option<ScannedTerminal> {
         .into_iter()
         .find_map(|idx| bare_class_code(scanner.candidates[idx].error_type.as_deref()))
         .map(str::to_owned);
+    // Matches `bareUpstreamError` (`bare-upstream-error.ts:106-116`) +
+    // `upstreamErrorMessageFromPayload` (`errors.ts:148-170`):
+    // untyped: [root.error(0), root.last_error(1), response.error(2), response.last_error(6), response.incomplete_details(3)]
+    // typed:   [root(4), root.error(0), root.last_error(1), response.error(2), response.last_error(6), response.incomplete_details(3)]
+    let bare_error_message = if is_untyped_bare_error {
+        [0, 1, 2, 6, 3]
+            .into_iter()
+            .find_map(|idx| nonblank(scanner.candidates[idx].message.as_deref()))
+    } else {
+        [4, 0, 1, 2, 6, 3]
+            .into_iter()
+            .find_map(|idx| nonblank(scanner.candidates[idx].message.as_deref()))
+    }
+    .map(|msg| truncate_utf16_units(msg, MAX_BARE_ERROR_MESSAGE_UTF16_UNITS));
     let untyped_bare_is_cyber_policy =
         is_untyped_bare_error && is_cyber_policy_code(bare_error_code.as_deref());
 
@@ -266,9 +282,24 @@ pub(crate) fn scan_terminal_json(input: &str) -> Option<ScannedTerminal> {
         untyped_bare_is_cyber_policy,
         bare_error_code,
         bare_error_type,
+        bare_error_message,
         has_completion_error,
         policy_error,
     })
+}
+
+fn truncate_utf16_units(s: &str, max_units: usize) -> String {
+    let mut units = 0usize;
+    let mut end = 0usize;
+    for (idx, ch) in s.char_indices() {
+        let next = units + ch.len_utf16();
+        if next > max_units {
+            break;
+        }
+        units = next;
+        end = idx + ch.len_utf8();
+    }
+    s[..end].to_owned()
 }
 
 fn extract_cyber_policy_match(candidates: &[CandidateFields; 7]) -> Option<CyberPolicyMatch> {

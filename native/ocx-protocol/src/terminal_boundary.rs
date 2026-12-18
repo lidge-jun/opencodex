@@ -14,7 +14,8 @@ use crate::json_lite::sse_data_payload;
 use crate::json_terminal_scan::{CyberPolicyMatch, scan_terminal_json};
 use crate::json_veto_scan::{scan_canonical_replay_verdict, scan_replay_refusal_code};
 use crate::terminal_format::{
-    format_policy_failed_block, format_replay_refusal_block, resolve_explicit_veto_class,
+    format_policy_failed_block, format_replay_refusal_block, is_bare_done_block,
+    resolve_explicit_veto_class, tail_frame,
 };
 
 const UTF8_BOM: &[u8; 3] = &[0xEF, 0xBB, 0xBF];
@@ -333,32 +334,11 @@ impl TerminalBoundary {
     }
 }
 
-fn tail_frame(block: Vec<u8>) -> SseFrame {
-    let delimiter: &'static [u8] = if block.windows(2).any(|w| w == b"\r\n") {
-        b"\r\n\r\n"
-    } else {
-        b"\n\n"
-    };
-    SseFrame {
-        block,
-        delimiter,
-        continuation: false,
-    }
-}
-
 /// Strip one leading UTF-8 BOM for block-level classification, matching
 /// non-streaming `new TextDecoder().decode(block)` in TypeScript.
 pub(crate) fn decode_block_for_classification(block: &[u8]) -> Cow<'_, str> {
     let without_bom = block.strip_prefix(UTF8_BOM).unwrap_or(block);
     String::from_utf8_lossy(without_bom)
-}
-
-fn is_bare_done_block(block: &str) -> bool {
-    let trimmed = block.trim();
-    let Some(rest) = trimmed.strip_prefix("data:") else {
-        return false;
-    };
-    rest.trim_matches(|ch| ch == ' ' || ch == '\t') == "[DONE]"
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -423,19 +403,14 @@ fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOut
     if scanned.is_untyped_bare_error {
         // Replay-refusal projection takes precedence over DropUntypedBare and over
         // earlier typed bare evidence (`bare-upstream-error.ts:211`, `relay.ts:390-418`).
-        if let Some(verdict) = scan_canonical_replay_verdict(payload)
-            && verdict.is_vetoed()
-        {
-            let (explicit_error_type, explicit_code) = resolve_explicit_veto_class(
-                scanned.untyped_bare_is_cyber_policy,
-                scanned.bare_error_type,
-                scanned.bare_error_code,
-            );
-            return PayloadOutcome::Terminal(TerminalMatch::ReplayRefusal {
-                refusal_code: verdict.refusal_code,
-                explicit_error_type,
-                explicit_code,
-            });
+        if let Some(outcome) = replay_refusal_outcome(
+            payload,
+            scanned.untyped_bare_is_cyber_policy,
+            scanned.bare_error_type,
+            scanned.bare_error_code,
+            scanned.bare_error_message.as_deref(),
+        ) {
+            return outcome;
         }
         if !typed_bare_seen
             && scanned.untyped_bare_is_cyber_policy
@@ -470,19 +445,14 @@ fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOut
             }
         }
         Some("error") => {
-            if let Some(verdict) = scan_canonical_replay_verdict(payload)
-                && verdict.is_vetoed()
-            {
-                let (explicit_error_type, explicit_code) = resolve_explicit_veto_class(
-                    scanned.policy_error.is_some(),
-                    scanned.bare_error_type,
-                    scanned.bare_error_code,
-                );
-                return PayloadOutcome::Terminal(TerminalMatch::ReplayRefusal {
-                    refusal_code: verdict.refusal_code,
-                    explicit_error_type,
-                    explicit_code,
-                });
+            if let Some(outcome) = replay_refusal_outcome(
+                payload,
+                scanned.policy_error.is_some(),
+                scanned.bare_error_type,
+                scanned.bare_error_code,
+                scanned.bare_error_message.as_deref(),
+            ) {
+                return outcome;
             }
             if let Some(policy) = scanned.policy_error {
                 PayloadOutcome::Terminal(TerminalMatch::PolicyError {
@@ -495,6 +465,26 @@ fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOut
         }
         _ => PayloadOutcome::Forward { typed_bare: false },
     }
+}
+
+fn replay_refusal_outcome(
+    payload: &str,
+    is_policy: bool,
+    bare_type: Option<String>,
+    bare_code: Option<String>,
+    bare_message: Option<&str>,
+) -> Option<PayloadOutcome> {
+    let verdict = scan_canonical_replay_verdict(payload)?;
+    if !verdict.is_vetoed() {
+        return None;
+    }
+    let (explicit_error_type, explicit_code) =
+        resolve_explicit_veto_class(is_policy, bare_type, bare_code, bare_message);
+    Some(PayloadOutcome::Terminal(TerminalMatch::ReplayRefusal {
+        refusal_code: verdict.refusal_code,
+        explicit_error_type,
+        explicit_code,
+    }))
 }
 
 pub(crate) fn is_responses_terminal_block(block: &[u8]) -> bool {

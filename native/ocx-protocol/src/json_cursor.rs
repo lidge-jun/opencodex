@@ -30,6 +30,85 @@ impl<'a> JsonCursor<'a> {
         self.pos == self.bytes.len()
     }
 
+    pub(crate) fn pos(&self) -> usize {
+        self.pos
+    }
+
+    /// Iteratively skip any single RFC 8259 JSON value with no recursion and no
+    /// depth/node cap. Returns `None` on malformed JSON.
+    pub(crate) fn skip_value(&mut self) -> Option<()> {
+        enum Container {
+            Object,
+            Array,
+        }
+        let mut stack: Vec<Container> = Vec::new();
+        loop {
+            self.skip_ws();
+            match self.peek()? {
+                b'{' => {
+                    self.advance();
+                    self.skip_ws();
+                    if self.peek() == Some(b'}') {
+                        self.advance();
+                    } else {
+                        self.skip_string()?;
+                        self.skip_ws();
+                        if self.peek() != Some(b':') {
+                            return None;
+                        }
+                        self.advance();
+                        stack.push(Container::Object);
+                        continue;
+                    }
+                }
+                b'[' => {
+                    self.advance();
+                    self.skip_ws();
+                    if self.peek() == Some(b']') {
+                        self.advance();
+                    } else {
+                        stack.push(Container::Array);
+                        continue;
+                    }
+                }
+                b'"' => self.skip_string()?,
+                b't' => self.expect_lit(b"true")?,
+                b'f' => self.expect_lit(b"false")?,
+                b'n' => self.expect_lit(b"null")?,
+                b'-' | b'0'..=b'9' => self.skip_number()?,
+                _ => return None,
+            }
+            loop {
+                let Some(top) = stack.last() else {
+                    return Some(());
+                };
+                self.skip_ws();
+                match (top, self.peek()?) {
+                    (Container::Object, b',') => {
+                        self.advance();
+                        self.skip_ws();
+                        self.skip_string()?;
+                        self.skip_ws();
+                        if self.peek() != Some(b':') {
+                            return None;
+                        }
+                        self.advance();
+                        break;
+                    }
+                    (Container::Object, b'}') | (Container::Array, b']') => {
+                        self.advance();
+                        stack.pop();
+                    }
+                    (Container::Array, b',') => {
+                        self.advance();
+                        break;
+                    }
+                    _ => return None,
+                }
+            }
+        }
+    }
+
     pub(crate) fn skip_ws(&mut self) {
         while let Some(&b) = self.bytes.get(self.pos) {
             if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
