@@ -7,7 +7,7 @@ These commands configure upstream providers, authenticate accounts, manage crede
 
 ## Deferred text work with OpenAI Batch
 
-`ocx batch` sends independent text requests to OpenAI's asynchronous Batch API with the active key of the official `openai-apikey` provider. This spends API project credit, not your ChatGPT subscription. Batch is off by default. To turn it on, add this to `config.json`:
+`ocx batch submit` sends independent text requests to OpenAI's asynchronous Batch API with the active key of the official `openai-apikey` provider. This spends API project credit, not your ChatGPT subscription. Batch is off by default. To turn it on, add this to `config.json`:
 
 ```json
 { "openaiBatch": { "enabled": true } }
@@ -31,11 +31,38 @@ Save the submission output. It names the batch ID, its status and the input file
 
 Each submitted item appears in the OpenCodex usage log as an `ocx-batch` request on `openai-apikey` with unreported usage. OpenAI reports token counts only when the job completes, so check the final cost on the API project's usage page.
 
-Batch connects directly to `api.openai.com`. If a provider proxy, the global `proxy`, or an `HTTPS_PROXY`/`ALL_PROXY` variable applies to that host, every command refuses before reading the key. To allow it, set the `openai-apikey` provider's `proxy` to `"direct"` or list `api.openai.com` in `noProxy`.
+Batch commands that contact OpenAI connect directly to `api.openai.com`. If a provider proxy, the global `proxy`, or an `HTTPS_PROXY`/`ALL_PROXY` variable applies to that host, those commands refuse before reading the key. To allow the direct connection, set the `openai-apikey` provider's `proxy` to `"direct"` or list `api.openai.com` in `noProxy`.
 
-Use `ocx batch status BATCH_ID` or `ocx batch results BATCH_ID --json` later with the same API project. Results are matched to numbered items, including failures. `ocx batch list` lists that project's OpenCodex jobs; `--after BATCH_ID` reads the next page. Job files remain subject to the project's retention policy.
+### Review and approve an existing JSONL file
 
-If a creation error supplied an `input_file_id`, compare that known ID with `ocx batch list` before considering another submission. If you lost a successful receipt and have neither its batch ID nor its input file ID, the list alone cannot identify which job was yours. Inspect candidate IDs with `status` and `results` and compare their details and outputs with the original task. If the match remains uncertain, do not submit the same work again automatically.
+Use a regular UTF-8 JSONL file of at most 16 MiB with one text-only Responses request per line, no byte order mark, and a final line feed. A file can contain up to 500 requests.
+
+- Each row must contain exactly `custom_id`, `method` (the string `"POST"`), `url` (the string `"/v1/responses"`), and `body` (an object).
+- Each `custom_id` must be unique in the file and match `/^item-\d{4}(?:-[\p{L}\p{N}._-]{1,20})?$/u`. Use `item-` followed by four ASCII digits and, optionally, a hyphen and 1–20 Unicode letters, numbers, periods, underscores, or hyphens.
+- Each `body` must contain `model` (the same native Batch-capable model in every row), `input` (a nonblank text string at most 2 MiB in UTF-8), and `store` (the boolean `false`). The only optional field is `instructions`, a text string at most 64 KiB in UTF-8. Duplicate JSON properties are rejected.
+
+For example, `requests.jsonl` can contain this single line:
+
+```jsonl
+{"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
+```
+
+Replace `PROJECT` with your OpenAI API project ID. Save the offline review receipt and check the model, item IDs, count and project. It binds the exact input bytes by SHA-256 and records the `/v1/responses` endpoint and 24-hour completion window. Use Bash or PowerShell 7.4+ for the receipt redirection shown below.
+
+```sh
+ocx batch review --input requests.jsonl --project PROJECT --json > review.json
+ocx batch approve --input requests.jsonl --receipt review.json --project PROJECT --dry-run --json
+```
+
+Both commands run without configuration, credentials or network access. If another tool supplied the JSONL without a receipt for your project, review the file with `ocx batch review` to create that receipt.
+
+Keep the project key in an OS account or environment controlled by the operator when handing off work from an agent. For paid approval, enable Batch and set the project key as the active key in the local official `openai-apikey` provider. Run `approve` without `--dry-run` in your own terminal with the same `--project` as the receipt. Check the displayed project and review details, then choose Yes to submit. Pressing Enter with the initial No selection cancels. Keep standard input and standard error attached to the terminal. You can redirect standard output with `--json > batch-receipt.json` to save the batch and input file IDs.
+
+The CLI checks both files again after confirmation and sends the project ID in the `OpenAI-Project` header on upload and creation. A cancellation or mismatch sends no requests.
+
+Use `ocx batch status BATCH_ID --project PROJECT` or `ocx batch results BATCH_ID --project PROJECT --json` later with the same API project. Results are matched to item IDs, including failures. `ocx batch list --project PROJECT` lists that project's OpenCodex jobs. Add `--after BATCH_ID` to read the next page. The project flag is optional for these reads. Job files remain subject to the project's retention policy.
+
+The offline review receipt can be reused by another explicitly confirmed `approve` command. Each confirmed command makes at most one create attempt, so check whether an earlier attempt created a batch before retrying. If a creation error supplied an `input_file_id`, compare that known ID with `ocx batch list --project PROJECT` before considering another submission. If you lost a successful receipt and have neither its batch ID nor its input file ID, inspect candidate IDs with `status` and `results` and compare their details and outputs with the original task. If the match remains uncertain, do not resubmit the same work.
 
 Leftover-argument errors from `account list`, `account current`, native main profiles,
 and provider commands redact values of credential options, including `--code`, `--token`,
@@ -753,8 +780,8 @@ priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|r
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes [--credit-id <credit-id> --operation-id <uuid>]]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Inspect Codex reset credits.
+grok-reset-coupons [<id>] [--json]  Inspect Grok reset coupons.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -1331,52 +1358,28 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json` returns `{ ok: true, id: string | null, label?: string }` and never includes the key.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Inspect Codex reset credits for an account. Consuming a credit is destructive and requires both
-`--consume` and `--yes`.
+Inspect Codex reset credits. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
 
-To bind a later spend to the account you inspected, run `ocx account reset-credits main --confirm-account --json`.
-Keep the returned `accountReceipt` and pass it with `--consume --yes --account-receipt <receipt>`.
-This also works with a pool slot ID or a selected credit. If the slot changes to a different account or
-member, the server refuses the spend. Inspection fails if the server cannot supply a receipt.
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-To spend one particular credit, pass its ID from the inspection output with
-`--consume --yes --credit-id <credit-id> --operation-id <uuid>`. Without `--credit-id`, the server chooses which credit
-to spend. `--credit-id` is valid only with a confirmed consume; an empty or malformed value is
-refused before any request is sent. A proxy too old to support choosing a credit answers with an
-error, and the CLI does not fall back to a consume that would let that proxy pick the credit.
-The operation ID must be a UUIDv4. Preserve it and the credit ID, and reuse both on retries of the same redemption.
+To redeem, open **Reset Credits** for the account in the OCX dashboard. The read-only `--confirm-account` option requires an `accountReceipt` for the inspected account; if the server cannot supply one, inspection fails. A receipt does not authorize spending.
 
-After a confirmed `reset`, fresh usage can recover the same account's eligible existing
-shared reset-derived cooldown. Paused accounts, accounts needing reauthentication and
-cooldowns owned by an in-flight probe remain excluded from this recovery. A failed or busy
-usage refresh after confirmed consumption does not require another credit: check usage
-again instead of repeating `--consume`. Consume success does not guarantee routability;
-see the [management API recovery contract](/reference/management-api/#codex-authentication-delegation)
-for reset/replay, freshness and scope limits.
+After a confirmed reset, refresh usage to check availability rather than spending another credit. See the [management API recovery contract](/reference/management-api/#codex-authentication-delegation).
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Inspects remaining reset coupons or redeems one for an xAI / Grok account.
-
-When invoked without `--consume`, returns the available coupon tokens and validity windows:
+Inspect remaining Grok reset coupons and their validity windows. Omit the account ID to inspect the selected xAI account. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-Redeeming a reset coupon mutates billing state and permanently exhausts one coupon token. `--consume` strictly requires `--yes`:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-Pass `--operation-id <uuid>` (must be a valid UUIDv4) to guarantee idempotent settlement. If the network drops or the command is retried, identical operation IDs replay the durably recorded outcome instead of consuming a second coupon.
-
-The command exits nonzero unless the settled code is `redeemed` (including a replayed `redeemed`). When the outcome is unconfirmed (a missing or unrecognized settled code, `attempt_unresolved`, `attempt_in_progress`, `attempt_reconcile_failed`, `operation_state_changed`, `operation_token_mismatch`, `attempt_mark_failed`, or `ledger_unavailable`/`capacity` with an operation ID), it prints the `--operation-id` to preserve; rerun with that same ID instead of starting a new operation. A recorded refusal (`auth_failed`, `fetch_resets_failed`, `no_coupons_available`, `coupon_unavailable`, or `token_unresolved`), such as a replayed failure, prints `Coupon was not redeemed (<code>)`; any other settled code counts as unconfirmed.
+To redeem, open **Providers > xAI Grok > Accounts** in the OCX dashboard and select the account’s ticket badge.
 
 ### `ocx account main <subcommand>`
 

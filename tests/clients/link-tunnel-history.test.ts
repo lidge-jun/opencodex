@@ -182,7 +182,7 @@ test("the diagnostics file keeps only the fixed tunnel fields", async () => {
   sink({ event: "tunnel_transition", outcome: "not-a-cause" } as unknown as LinkDiagnosticRecord);
   // Every cause the history can name is an allowed outcome; none is dropped as unknown.
   for (const cause of TUNNEL_CAUSES) sink({ event: "tunnel_transition", outcome: cause, state: "failed" });
-  await sink.flush();
+  await sink.flush(15_000);
   const lines = readFileSync(join(configDir, "link", "diagnostics.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
   expect(lines.slice(0, 2)).toEqual([
     { event: "tunnel_transition", outcome: "remote_forward_conflict", state: "failed", previousState: "reconnecting",

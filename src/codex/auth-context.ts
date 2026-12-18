@@ -43,7 +43,7 @@ import { trackBackgroundWork } from "../lib/background-work";
 import { codexConversationIdentity, recordCodexThreadLineage, resolveCodexThreadLineage, type CodexThreadLineage } from "./lineage";
 import {
   cachedDeniedCodexAccountIdsForModel, repeatsObservedModelRefusal, REPEATED_MODEL_REFUSAL_MESSAGE, ULTRA_FAST_UNAVAILABLE_MESSAGE,
-  modelGrantRefusalMessage, entitledCodexAccountIdsForModel, isDirectCallerEntitledToCodexModel, resolveCodexModelEntitlements,
+  hasCredentialDaybreakGrant, modelGrantRefusalMessage, entitledCodexAccountIdsForModel, isDirectCallerEntitledToCodexModel, resolveCodexModelEntitlements,
 } from "./model-entitlements";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./catalog/native-models";
 import { mainHardLockRetryAt } from "./main-hard-lock-retry";
@@ -933,8 +933,8 @@ export interface ResolveCodexAuthContextOptions {
   primeCodexPoolQuotas?: (config: OcxConfig, reason: string) => Promise<void>;
   /** Test seam for account-gated native model discovery. */
   resolveCodexModelEntitlements?: typeof resolveCodexModelEntitlements;
-  /** Only the canonical Daybreak Blue alias uses program-aware Pool selection. */
-  daybreakSelection?: { model?: string };
+  /** Canonical Daybreak alias or an explicit Blue request for a concrete model. */
+  daybreakSelection?: { model?: string; native?: boolean; onNoGrant?: () => void };
   /** Direct requests admitted with a proxy bearer substitute the stored native-main credential. */
   substituteMainCredentialForDirect?: boolean;
   /** A validated native Codex bearer may serve this request without entering Pool state. */
@@ -1149,6 +1149,11 @@ async function resolveCodexAuthContextUnannotated(
   }
   const callerUltraFastEligible = callerOwnedUltraFastEligibility(headers, config, options.modelId,
     ultraFastPool && requestScopedMainCredential && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID);
+  const callerHasBlue = () => hasCredentialDaybreakGrant(headers, options.daybreakSelection?.model, options.daybreakSelection?.native);
+  const noBlueGrant = (message = "No confirmed Daybreak Blue grant is available for this Codex model and account selection."): never => {
+    options.daybreakSelection?.onNoGrant?.();
+    throw new CodexModelAvailabilityError("unsupported", message);
+  };
   const resolveCallerOwnedMainContext = async (): Promise<CodexAuthContext> => {
     if (ultraFastPool && !await callerUltraFastEligible()) throw unavailableUltraFast();
     const substituteStoredMain = options.substituteMainCredentialForDirect === true;
@@ -1241,7 +1246,7 @@ async function resolveCodexAuthContextUnannotated(
       || await (
         options.isDirectCallerEntitledToCodexModel ?? isDirectCallerEntitledToCodexModel
       )(headers, options.modelId);
-    if (callerEntitled && preserveRequestOwnedMainPin()) {
+    if (callerEntitled && (!options.daybreakSelection || await callerHasBlue()) && preserveRequestOwnedMainPin()) {
       return { kind: "main", accountId: null, ...(mode === "pool" && conversationStateKey ? { conversationStateKey } : {}) };
     }
   }
@@ -1331,21 +1336,30 @@ async function resolveCodexAuthContextUnannotated(
       ? new Set([MAIN_CODEX_ACCOUNT_ID])
       : undefined;
     const mainModelGrantUnobserved = excludeAccountIds?.has(MAIN_CODEX_ACCOUNT_ID) === true;
-    const entitlementSnapshot = options.modelId && (ultraFastPool || ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId))
+    const entitlementSnapshot = options.modelId && (options.daybreakSelection || ultraFastPool || ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId))
       ? await (options.resolveCodexModelEntitlements ?? resolveCodexModelEntitlements)(config, {
         excludeAccountIds, signal: options.signal,
         nativeMainRefreshDependencies: options.nativeMainRefreshDependencies, ...(ultraFastPool ? { ultraFast: true as const } : {}),
       })
       : undefined;
     const daybreakRanks = entitlementSnapshot && options.daybreakSelection
-      ? daybreakAccountRanks(entitlementSnapshot, options.daybreakSelection.model) : undefined;
+      ? daybreakAccountRanks(entitlementSnapshot, options.daybreakSelection.model, options.daybreakSelection.native) : undefined;
     const entitledAccountIds = entitlementSnapshot
       ? daybreakRanks ? new Set(daybreakRanks.keys()) : entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId)
       : undefined;
     let modelEligibleAccountIds = eligibleCodexPoolAccountIdsForModel(config, { entitledAccountIds, excludeAccountIds,
       ultraFastModelId: ultraFastPool ? options.modelId : undefined, ultraFastModelsByAccount: entitlementSnapshot?.ultraFastModelsByAccount });
-    if (ultraFastPool && !poolOnlyApplies && await callerUltraFastEligible()) {
+    const callerBlueCandidate = options.daybreakSelection && requestScopedMainCredential
+      && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID && !options.excludeAccountIds?.has(MAIN_CODEX_ACCOUNT_ID)
+      && fixedAccountId === undefined;
+    if (!poolOnlyApplies && (ultraFastPool || callerBlueCandidate)
+      && (!ultraFastPool || await callerUltraFastEligible()) && (!options.daybreakSelection || (callerBlueCandidate && await callerHasBlue()))) {
       modelEligibleAccountIds = new Set([...(modelEligibleAccountIds ?? []), MAIN_CODEX_ACCOUNT_ID]);
+    }
+    if (daybreakRanks && mainDiscoveryFailure === undefined
+      && (requestScopedMainCredential || !nativeMainReadsForbidden || poolOnlyApplies)
+      && (fixedAccountId !== undefined ? !daybreakRanks.has(fixedAccountId) : !daybreakRanks.size && !modelEligibleAccountIds?.size)) {
+      noBlueGrant(options.daybreakSelection?.native ? undefined : modelGrantRefusalMessage(entitlementSnapshot, options.modelId, fixedAccountId));
     }
     if (ultraFastPool && !modelEligibleAccountIds?.size) throw unavailableUltraFast();
     eligibility.modelEligibleAccountIds = modelEligibleAccountIds;
@@ -1452,6 +1466,7 @@ async function resolveCodexAuthContextUnannotated(
     // prime or cool down. Hand back any trial first -- no Pool account is being sent to.
     if (selected === MAIN_CODEX_ACCOUNT_ID && requestScopedMainCredential) {
       releaseTransientProbeGrant();
+      if (daybreakRanks && !modelEligibleAccountIds?.has(MAIN_CODEX_ACCOUNT_ID)) noBlueGrant();
       const context = await resolveKeyedCallerMain();
       console.info("[codex] Pool selected caller-owned main credential.");
       return context;
@@ -1468,6 +1483,7 @@ async function resolveCodexAuthContextUnannotated(
       // this fallback only when the excluded credential is main.
       if (
         requestScopedMainCredential
+        && (!daybreakRanks || modelEligibleAccountIds?.has(MAIN_CODEX_ACCOUNT_ID))
         && fixedAccountId === undefined
         && !poolOnlyApplies
         && !(callerMatchesObservedMain(headers) && policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID))

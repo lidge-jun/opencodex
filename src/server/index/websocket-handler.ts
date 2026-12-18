@@ -5,6 +5,7 @@ import { NativeSteeringChannel, NativeSteeringError } from "../responses/native-
 import { createNativeSteeringLogObserver } from "../responses/native-steering-log";
 import { reasoningArchiveErrorResponse } from "../responses/reasoning-archive-error";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
+import { openExternalResponsesTurn } from "../hub-upstream-account";
 import type { Server, ServerWebSocket } from "bun";
 import {
   LIVE_SIDEBAND_UPSTREAM_OPEN_TIMEOUT_MS,
@@ -403,7 +404,9 @@ export function createWebsocketHandler(
             if ((retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId) || (retainedScope && !replayScope)) {
               ws.data.acpResumeConnection?.lifetime.abort();
             }
-            const response = await handleResponses(req, config, logCtx, {
+            // #9414: settle only a current turn, when the bridge writes its first frame to the socket.
+            const settlement = openExternalResponsesTurn(wsAdmission, isCurrent);
+            const response = await settlement.run(() => handleResponses(req, config, logCtx, {
               advisorAdmissionPolicy,
               ...(wsAdmission ? { admission: wsAdmission } : {}),
               // Keep an empty holder after revocation: a different forwarded bearer
@@ -424,7 +427,7 @@ export function createWebsocketHandler(
               setTerminalOutcomeRecorder: recorder => {
                 terminalRecorder = recorder;
               },
-            });
+            }));
             // This ingress finalizes directly, without the HTTP deferred logger.
             // Preserve recorder provenance before framing a synthetic 429 as a WS error.
             if (isReplayRefusalResponse(response)) {
@@ -437,6 +440,7 @@ export function createWebsocketHandler(
               ? createNativeSteeringLogObserver(logCtx, () => recordFirstOutput(logCtx, start))
               : (payload: string) => inspectResponseLogSsePayload(logCtx, payload);
             const providerExecuted = responseToolOwnership(response);
+            ws.data.beforeFirstSend = () => settlement.commit(response);
             await sendResponseToWebSocket(ws, response, isCurrent, {
               // A native-control body is the upstream itself, with no relay tail behind it.
               untilEof: nativeControl?.relayActive === true, rawUpstream: nativeControl?.relayActive === true,

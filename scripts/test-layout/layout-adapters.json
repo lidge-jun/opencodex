@@ -12,6 +12,7 @@
   "web-search-reset-recovery.test.ts": "web-search",
   "web-search-memory-citation.test.ts": "web-search",
   "openai-chat-single-system.test.ts": "adapters/openai",
+  "openai-chat-image-limit.test.ts": "adapters/openai",
   "fix-search-frame-shapes.test.ts": "web-search",
   "fix-search-orphan-source.test.ts": "web-search",
   "fix-search-unicode-clamp.test.ts": "web-search",
@@ -35,7 +36,10 @@
   "google-vertex-key-project.test.ts": "adapters/google",
   "google-stream-fragmentation.test.ts": "adapters/google",
   "provider-quota-abliteration.test.ts": "providers",
+  "provider-quota-bf16.test.ts": "providers",
   "claude-inbound-tool-loading.test.ts": "claude-integration",
+  "claude-client-delivery.test.ts": "claude-integration",
+  "claude-compact-guidance.test.ts": "claude-integration",
   "command-code-plan-denial.test.ts": "providers",
   "command-code-decision-model.test.ts": "providers",
   "claude-tool-loading-destinations.test.ts": "claude-integration",
@@ -58,6 +62,7 @@
   "agy-acp-builtin-permission.test.ts": "adapters",
   "agy-acp-recovery.test.ts": "adapters",
   "agy-acp-idle-resume.test.ts": "adapters",
+  "agy-delegation-runner.test.ts": "adapters",
   "agy-acp-config.test.ts": "config",
   "server-agy-acp.test.ts": "server",
   "agy-acp-routing-policy.test.ts": "routing",
@@ -71,5 +76,9 @@
   "openai-chat-google-thought-signature.test.ts": "adapters/openai",
   "antigravity-claude-tool-ids.test.ts": "adapters/google",
   "cursor-acp-protocol.test.ts": "adapters",
-  "cursor-acp-adapter.test.ts": "adapters"
+  "cursor-acp-adapter.test.ts": "adapters",
+  "vibe-acp-adapter.test.ts": "adapters",
+  "server-vibe-acp.test.ts": "server",
+  "openai-chat-inference-provider.test.ts": "adapters/openai",
+  "openai-chat-tool-calling.test.ts": "adapters/openai"
 }

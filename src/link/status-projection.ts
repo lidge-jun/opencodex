@@ -1,4 +1,5 @@
 import type { LinkStore } from "./store";
+import { leaseStatus, type LinkLeaseStatus } from "./ephemeral-lease";
 import type { LinkTunnelStatus } from "./supervisor";
 import type { TunnelState } from "./tunnel-state";
 import { readCompensation, type CompensationStore } from "./compensation";
@@ -49,6 +50,8 @@ export interface LinkStatusDto {
     ws?: LinkWsStatus;
     /** On request (`?traffic=1`): body bytes this machine relayed or served for the link since `since`. */
     traffic?: LinkTrafficCounters;
+    /** Ephemeral leases on request (`?lease=1`, link.ephemeral/1): instance, generation and expiry, never the key fingerprint. */
+    lease?: LinkLeaseStatus;
   }>;
   child: null | {
     alias: string;
@@ -123,6 +126,16 @@ export interface LinkRouteWire {
  * an older `ocx link status` validates rows key by key. Route names are SSH host aliases; this
  * document is served only to the Home's admin token or dashboard session, never over the relay.
  */
+/** The opt-in lease of each ephemeral row (`?lease=1`): an older `ocx link status` would reject the extra field. */
+export function attachLinkLeases(dto: LinkStatusDto, store: LinkStore): LinkStatusDto {
+  const byId = new Map(store.links.map(record => [record.id, record]));
+  for (const link of dto.links) {
+    const lease = byId.get(link.id)?.lease;
+    if (lease) link.lease = leaseStatus(lease);
+  }
+  return dto;
+}
+
 export function attachLinkRoutes(dto: LinkStatusDto, supervisorStates: readonly LinkTunnelStatus[]): LinkStatusDto {
   const byId = new Map(supervisorStates.map(status => [status.linkId, status]));
   for (const link of dto.links) {
@@ -357,7 +370,8 @@ export function projectLinkStatus(
     direction: record.direction,
     ...stateDetails(record, byId.get(record.id), compensation),
     tunnelPort: record.tunnelPort,
-    ...(record.childKind ? { childKind: record.childKind } : {}),
+    // A lease row (link.ephemeral/1) is no planted Child the Home can purge or restore: its kind stays internal.
+    ...(record.childKind && !record.lease ? { childKind: record.childKind } : {}),
     ...(record.exclusive ? { exclusive: true as const } : {}),
     ...(record.explicitRoute ? { explicitRoute: { ...record.explicitRoute } } : {}),
     ...parity(record.id),

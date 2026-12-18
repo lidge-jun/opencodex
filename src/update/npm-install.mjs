@@ -7,6 +7,8 @@ import { publishWindowsInstallerPid } from "./windows-installer-marker.mjs";
 import { isTestHomeGuardArmed } from "./test-home-guard.mjs";
 
 const JOIN_MS = 10000;
+/** How long a Windows package install may run before the installer supervisor ends it. */
+export const WINDOWS_NPM_INSTALL_TIMEOUT_MS = 180000;
 const failure = message => ({ status: null, processTreeExited: false, error: { code: "EINSTALLJOIN", message } });
 
 let windowsSupervisorSeamsForTests = null;
@@ -20,7 +22,7 @@ export function setWindowsInstallerSupervisorForTests(seams) {
 }
 
 /** Bridge synchronous pnpm transactions to the same Windows Job Object barrier. */
-export function runWindowsInstallerSync(invocation, { env = process.env, cwd, timeoutMs = 180000, authorizeMutation = () => false, markerPath } = {}) {
+export function runWindowsInstallerSync(invocation, { env = process.env, cwd, timeoutMs = WINDOWS_NPM_INSTALL_TIMEOUT_MS, authorizeMutation = () => false, markerPath } = {}) {
   const moduleUrl = import.meta.url;
   const script = `import {readFileSync} from 'node:fs';import {runNpmInstall} from ${JSON.stringify(moduleUrl)};const input=JSON.parse(readFileSync(0,'utf8'));console.log(JSON.stringify(await runNpmInstall(input.invocation,{timeoutMs:input.timeoutMs,markerPath:input.markerPath,authorizeMutation:()=>true})));`;
   const result = guardedSpawnSync(authorizeMutation, "package", process.execPath, ["--input-type=module", "-e", script], {
@@ -37,7 +39,7 @@ function quoteWindowsArg(value) {
   return '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1") + '"';
 }
 
-export async function runNpmInstall(invocation, { env = process.env, timeoutMs = 180000, authorizeMutation = () => false, markerPath } = {}) {
+export async function runNpmInstall(invocation, { env = process.env, timeoutMs = WINDOWS_NPM_INSTALL_TIMEOUT_MS, authorizeMutation = () => false, markerPath } = {}) {
   invocation = materializeMutationData(invocation);
   env = materializeMutationData(env);
   if (!invocation) return { status: 1, processTreeExited: true, error: { code: "ENOENT", message: "npm invocation unavailable" } };

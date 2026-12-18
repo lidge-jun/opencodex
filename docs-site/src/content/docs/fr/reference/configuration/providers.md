@@ -8,7 +8,7 @@ authentifiées.
 
 ## Nombre d’images par requête Mistral
 
-La limite d’images de Mistral et le réglage `mistralMaxImages` sont décrits dans la [référence canonique en anglais](/reference/configuration/providers/#mistral-images-per-request). Pour les éléments `image_url` qui atteignent le limiteur, les références absentes, vides ou non textuelles sont remplacées par du texte dans la copie sortante sans consommer la limite. Lors de la traduction des requêtes Responses, le parseur omet les blocs `input_image` sans URL utilisable ni identifiant de fichier. Dans un bloc de message ou de sortie d’outil, un `file_id` non vide sans `image_url` non vide entraîne le refus de la requête par la protection des médias avant l’envoi à Mistral ; dans un `agent_message` rejoué, que la protection n’inspecte pas, le parseur émet à la place un marqueur textuel `[image: <file id>]` envoyé comme texte ordinaire sans consommer la limite d’images. Le limiteur compte seulement les chaînes non vides dans `image_url` ou `image_url.url`, sans vérifier la syntaxe ni l’accessibilité des URL. Les autres destinations restent inchangées.
+La limite d’images de Mistral et le réglage `mistralMaxImages` sont décrits dans la [référence canonique en anglais](/reference/configuration/providers/#mistral-images-per-request). Pour les éléments `image_url` qui atteignent le limiteur, les références absentes, vides ou non textuelles sont remplacées par du texte dans la copie sortante sans consommer la limite. Lors de la traduction des requêtes Responses, le parseur omet les blocs `input_image` sans URL utilisable ni identifiant de fichier. Dans un bloc de message ou de sortie d’outil, un `file_id` non vide sans `image_url` non vide entraîne le refus de la requête par la protection des médias avant l’envoi à Mistral ; dans un `agent_message` rejoué, que la protection n’inspecte pas, le parseur émet à la place un marqueur textuel `[image: <file id>]` envoyé comme texte ordinaire sans consommer la limite d’images. Le limiteur compte seulement les chaînes non vides dans `image_url` ou `image_url.url`, sans vérifier la syntaxe ni l’accessibilité des URL. Les autres destinations Chat conservent toutes les images, sauf si un modèle déclare `maxImagesPerRequest`.
 
 ## Contexte des fournisseurs personnalisés
 
@@ -125,6 +125,7 @@ sauvegarde dont le contenu diffère, puis réécrit en identifiants sans préfix
 | `modelSupportsServiceTier?` | `Record<string, boolean>` | Remplacements de capacité par identifiant exact de modèle en amont. La valeur exacte `true` autorise ce modèle Chat même sans `chatServiceTier` ; `false` restreint les valeurs globales et l’autorisation Chat. Une valeur globale explicite `supportsServiceTier: false` reste fermée et ne peut pas être réactivée. Les modèles non déclarés suivent le comportement global. La requête de gestion `PATCH /api/providers` fusionne les entrées et accepte `null` pour en supprimer une. |
 | `chatServiceTier?` | `boolean` | Active globalement la sérialisation de `service_tier` sur `/chat/completions`. Des modèles exacts peuvent aussi l’activer avec `modelSupportsServiceTier` ; les modèles non déclarés restent bloqués lorsque ce champ est absent ou faux. |
 | `preserveResponsesReasoningContent?` | `boolean` | Conserve le contenu de raisonnement en texte brut dans les éléments de raisonnement Responses relus, au lieu de l'effacer comme l'exige le moteur ChatGPT. Activez cette option pour les services en amont dont le contrat accepte la relecture du raisonnement, comme DeepSeek. Les enveloppes `ocxr1` créées par le proxy sont toujours supprimées. |
+| `messagePhaseInference?` | `boolean` | Désactivé par défaut. Sur les flux Responses transmis tels quels, déduit les phases de message `commentary`/`final_answer` absentes. Le préréglage `omlx` le fixe à `true` quand le champ est omis, et un `false` explicite le désactive. Un fournisseur enregistré sous un autre nom, par exemple un second serveur oMLX, doit définir `true` explicitement. |
 | `disabled?` | `boolean` | Conserve le fournisseur sur le disque, mais l'exclut du routage et des listes de modèles et de catalogues. |
 | `apiKey?` | `string` | Clé API, ou référence `${ENV_VAR}` / `$ENV_VAR` résolue au moment de la requête. |
 | `apiKeyTransport?` | `"x-api-key" \| "bearer"` | Style de l'en-tête de clé Anthropic. La valeur par défaut est l'en-tête natif `x-api-key` ; ce champ n'est valable que pour les fournisseurs `anthropic` authentifiés par clé. |
@@ -210,17 +211,17 @@ configuré sous [`claudeCode.authMode`](/fr/reference/configuration/server/#clau
 
 ### Ce qu'une sauvegarde de fournisseur conserve
 
-`POST /api/providers` avec le nom d'un fournisseur existant remplace la ligne enregistrée par une ligne construite à partir de la requête. Le formulaire d'ajout/modification du tableau de bord ne peut pas envoyer tous les champs ; la sauvegarde conserve donc certains champs enregistrés que la requête omet. Quinze d'entre eux décrivent le comportement d'un amont précis : `preserveReasoningContentModels`, `preserveResponsesReasoningContent`, `requiresReasoningPlaceholderModels`, `foldDeveloperRoleToSystem`, `singleLeadingSystemMessage`, `reasoningWireFormat`, `omitReasoningEffortWithToolsModels`, `promoteAdditionalTools`, `retryOn429`, `transientRetryOn5xx`, `retryOnReset`, `unsupportedHostedTools`, `unsupportedHostedToolsWithClientTools`, `forwardAdvisorTool`, `videoApi`.
+`POST /api/providers` avec le nom d'un fournisseur existant remplace la ligne enregistrée par une ligne construite à partir de la requête. Le formulaire d'ajout/modification du tableau de bord ne peut pas envoyer tous les champs ; la sauvegarde conserve donc certains champs enregistrés que la requête omet. Dix-sept d'entre eux décrivent le comportement d'un amont précis : `preserveReasoningContentModels`, `preserveResponsesReasoningContent`, `requiresReasoningPlaceholderModels`, `foldDeveloperRoleToSystem`, `singleLeadingSystemMessage`, `omitImageDetail`, `messagePhaseInference`, `reasoningWireFormat`, `omitReasoningEffortWithToolsModels`, `promoteAdditionalTools`, `retryOn429`, `transientRetryOn5xx`, `retryOnReset`, `unsupportedHostedTools`, `unsupportedHostedToolsWithClientTools`, `forwardAdvisorTool`, `videoApi`, `embeddingModels`.
 
-| Sauvegarde | Les quinze réglages | `apiKeyPool` enregistré |
+| Sauvegarde | Les dix-sept réglages | `apiKeyPool` enregistré |
 | --- | --- | --- |
 | Même destination, champ omis | Valeur enregistrée conservée, y compris un `[]` ou un `false` explicite | Conservé |
 | Nouvelle destination, champ omis | Non conservée ; les valeurs par défaut du registre pour la nouvelle destination peuvent s'appliquer | Non conservé |
 | Champ envoyé dans la requête | La valeur de la requête | La valeur de la requête |
 
-La destination est l'adaptateur, l'URL de base (schéma et hôte comparés sans tenir compte de la casse, barres obliques finales ignorées) et, lorsque la requête en indique un, le mode d'authentification. Déplacer un fournisseur vers une autre destination abandonne les quinze réglages, qui décrivent l'amont précédent, ainsi que le pool de clés, dont les clés ont été émises pour lui. Une sauvegarde ne fusionne jamais le reste de l'ancienne ligne dans la nouvelle.
+La destination est l'adaptateur, l'URL de base (schéma et hôte comparés sans tenir compte de la casse, barres obliques finales ignorées) et, lorsque la requête en indique un, le mode d'authentification. Déplacer un fournisseur vers une autre destination abandonne les seize réglages, qui décrivent l'amont précédent, ainsi que le pool de clés, dont les clés ont été émises pour lui. Une sauvegarde ne fusionne jamais le reste de l'ancienne ligne dans la nouvelle.
 
-`PATCH /api/providers?name=<provider>` ne modifie que les champs qu'il nomme et conserve tous les autres champs enregistrés, quelle que soit la destination. Il accepte les quinze réglages ; `null` en efface un. Pour les deux listes de raisonnement, un tableau vide est enregistré comme refus explicite au lieu d'être supprimé.
+`PATCH /api/providers?name=<provider>` ne modifie que les champs qu'il nomme et conserve tous les autres champs enregistrés, quelle que soit la destination. Il accepte les seize réglages ; `null` en efface un. Pour les deux listes de raisonnement, un tableau vide est enregistré comme refus explicite au lieu d'être supprimé.
 
 ## Sécurité des connexions sortantes de diagnostic des fournisseurs
 
@@ -381,7 +382,7 @@ Les entrées `codexAccounts[]` exigent `id`, `email` et `isMain` ; `plan`,
 Le routage résout le point de terminaison du fournisseur avant l'adaptateur. Pour la plupart des fournisseurs intégrés, le point de terminaison du registre
 prime sur la valeur `baseUrl` configurée. Quatre types d'entrée conservent l'URL configurée :
 
-- Fournisseurs compatibles : `ollama`, `vllm`, `lm-studio`, `litellm`, `qwen-cloud` et
+- Fournisseurs compatibles : `ollama`, `vllm`, `lm-studio`, `omlx`, `rapid-mlx`, `litellm`, `qwen-cloud` et
   `alibaba-token-plan-intl` ;
 - les modèles de registre renseignés par l'utilisateur, comme `azure-openai` et `cloudflare-ai-gateway` ;
 - la promotion des préréglages fixes à clé API, qui préserve une ancienne destination personnalisée portant le même nom ;

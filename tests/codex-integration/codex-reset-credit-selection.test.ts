@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { handleAccountAuthCommand } from "../../src/cli/account-auth";
 import { clearAccountQuota, clearMainAccountInfoCache } from "../../src/codex/auth-api";
 import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";
 import { codexUpstreamAccountKey } from "../../src/codex/auth-api/account-identity";
@@ -50,13 +51,22 @@ function seedPoolAccount(config: OcxConfig, id: string, chatgptAccountId = `acct
   });
 }
 
+function signIn(workspace: string, user: string | undefined, generation: number) {
+  const payload = Buffer.from(JSON.stringify({ generation, "https://api.openai.com/auth": {
+    chatgpt_account_id: workspace, chatgpt_user_id: user,
+  } })).toString("base64url");
+  writeFileSync(join(testDir, "codex", "auth.json"), JSON.stringify({
+    tokens: { access_token: `header.${payload}.fixture`, refresh_token: "fixture-refresh", account_id: workspace },
+  }));
+}
+
 async function post(url: string, body: unknown, config: OcxConfig): Promise<Response> {
   const req = new Request(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  return (await handleCodexAuthAPI(req, new URL(req.url), config))!;
+  return (await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "gui-session"))!;
 }
 
 /** Records every upstream consume body so dispatches and their target are countable. */
@@ -153,20 +163,44 @@ describe("GET /api/codex-auth/reset-credits credit id", () => {
 });
 
 describe("POST reset-credit consume routes", () => {
+  test("CLI inspection works with an admin token, but every consume mode directs the operator to the dashboard", async () => {
+    const config = makeConfig();
+    writeFileSync(join(testDir, "admin-api-token"), "ocx_admin_" + "x".repeat(43));
+    signIn("fixture-workspace", "fixture-member", 1);
+    const upstream = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ credits: [{ id: CREDIT_A }], available_count: 1 }));
+    const stdout = spyOn(console, "log").mockImplementation(() => {});
+    const stderr = spyOn(console, "error").mockImplementation(() => {});
+    const calls: string[] = [];
+    const deps = { baseUrl: "http://localhost", fetchImpl: (async (input, init) => {
+      const req = new Request(input, init);
+      calls.push(req.url);
+      return (await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "admin-token"))!;
+    }) as typeof fetch };
+    try {
+      expect(await handleAccountAuthCommand("reset-credits", ["main", "--confirm-account", "--json"], deps)).toBe(0);
+      const inventory = JSON.parse(stdout.mock.calls[0]![0]);
+      expect(inventory.available_count).toBe(1);
+      expect(inventory.accountReceipt).toMatch(/^uai1_[0-9a-f]{64}$/);
+      const selected = ["--credit-id", CREDIT_A, "--operation-id", OP_ID];
+      const confirmed = ["--account-receipt", inventory.accountReceipt];
+      for (const flags of [[], selected, confirmed, [...confirmed, ...selected]]) {
+        stderr.mockClear();
+        expect(await handleAccountAuthCommand("reset-credits", ["main", "--consume", "--yes", ...flags], deps)).toBe(1);
+        expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Open Reset Credits for this account in the OCX dashboard"));
+      }
+      expect(calls).toEqual(["http://localhost/api/codex-auth/reset-credits?accountId=__main__&confirmAccount=1",
+        CONSUME, CONSUME_SELECTED, CONSUME_CONFIRMED, CONSUME_CONFIRMED]);
+      expect(upstream).toHaveBeenCalledTimes(1);
+      expect(stdout).toHaveBeenCalledTimes(1);
+    } finally { stdout.mockRestore(); stderr.mockRestore(); upstream.mockRestore(); }
+  });
+
   test("confirmed count-only and selected spends follow the inspected native member across a token refresh", async () => {
     const config = makeConfig();
     const adminToken = "ocx_admin_" + "x".repeat(43);
     writeFileSync(join(testDir, "admin-api-token"), adminToken);
     const accountId = "__main__";
     const workspace = "fixture-workspace";
-    function signIn(user: string | undefined, generation: number) {
-      const payload = Buffer.from(JSON.stringify({ generation, "https://api.openai.com/auth": {
-        chatgpt_account_id: workspace, chatgpt_user_id: user,
-      } })).toString("base64url");
-      writeFileSync(join(testDir, "codex", "auth.json"), JSON.stringify({
-        tokens: { access_token: `header.${payload}.fixture`, refresh_token: "fixture-refresh", account_id: workspace },
-      }));
-    }
     const spent: Record<string, unknown>[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input)).pathname;
@@ -177,19 +211,19 @@ describe("POST reset-credit consume routes", () => {
     }) as typeof fetch;
     async function inspect() {
       const req = new Request("http://localhost/api/codex-auth/reset-credits?accountId=__main__&confirmAccount=1");
-      const response = await handleCodexAuthAPI(req, new URL(req.url), config);
+      const response = await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "admin-token");
       expect(response?.status).toBe(200);
       return response!.json() as Promise<{ accountReceipt?: string }>;
     }
-    signIn(undefined, 1);
+    signIn(workspace, undefined, 1);
     expect(await inspect()).not.toHaveProperty("accountReceipt");
-    signIn("fixture-member-A", 2);
+    signIn(workspace, "fixture-member-A", 2);
     const { accountReceipt } = await inspect();
     expect(accountReceipt).toBe(codexUpstreamAccountKey(adminToken, workspace, "fixture-member-A"));
     expect(accountReceipt).toMatch(/^uai1_[0-9a-f]{64}$/);
     const generic = { accountId, accountReceipt };
     const selected = { ...generic, creditId: CREDIT_A, operationId: OP_ID };
-    signIn("fixture-member-B", 3);
+    signIn(workspace, "fixture-member-B", 3);
     for (const body of [generic, selected]) {
       const refused = await post(CONSUME_CONFIRMED, body, config);
       expect(refused.status).toBe(409);
@@ -199,7 +233,7 @@ describe("POST reset-credit consume routes", () => {
       expect((await post(CONSUME_CONFIRMED, body, config)).status).toBe(400);
     }
     expect(spent).toEqual([]);
-    signIn("fixture-member-A", 4);
+    signIn(workspace, "fixture-member-A", 4);
     for (const body of [generic, selected]) expect((await post(CONSUME_CONFIRMED, body, config)).status).toBe(200);
     expect(spent).toEqual([
       { redeem_request_id: expect.any(String) },

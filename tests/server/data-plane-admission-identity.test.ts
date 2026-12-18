@@ -710,3 +710,117 @@ describe("durable structural replay principal", () => {
     expect(resolveDurableReplayPrincipal(request({"x-opencodex-api-key":"ocx_data_firstsecret"}),config,admission,new Uint8Array(32).fill(18))).not.toBe(first);
   });
 });
+
+describe("a repeated new-history marker within one Codex turn (#9734)", () => {
+  afterEach(() => clearKeptSessionsForTests());
+
+  const TURN = "fixture-turn";
+  const turnFields = { thread_id: ACP_THREAD, turn_id: TURN, request_kind: "turn", history_initialization: "new" };
+  const newTurn = (extra: Record<string, unknown> = {}, frame: Record<string, unknown> = {}) =>
+    ({ ...frame, client_metadata: turnMetadata({ ...turnFields, ...extra }) });
+
+  test("keeps the generation, so the next tool round can claim the session the previous round kept", () => {
+    const data = acpLoopbackSocket();
+    const original = acpResumeConnectionForFrame(data, {}, acpHeaders())!;
+    const first = acpResumeConnectionForFrame(data, newTurn(), acpHeaders())!;
+    expect(original.lifetime.signal.aborted).toBe(true);
+    expect(first.id).not.toBe(original.id);
+    const owner = acpOwnerOf(first)!;
+    const kept = keptAcpSession(owner);
+    for (const round of [newTurn(), newTurn({ history_initialization: "New" })]) {
+      expect(acpResumeConnectionForFrame(data, round, acpHeaders())).toBe(first);
+      expect(owner.signal.aborted).toBe(false);
+    }
+    const nextOwner = acpOwnerOf(data.acpResumeConnection)!;
+    expect(nextOwner.key).toBe(owner.key);
+    // The kept session still has to match the continuation itself.
+    const changedSystem = { ...kept.followUp, context: { ...kept.followUp.context, systemPrompt: ["changed instructions"] } };
+    expect(takeKeptSession({ ...changedSystem, _acpResumeOwner: nextOwner }, kept.followUp.modelId)).toBeUndefined();
+    expect(takeKeptSession({ ...kept.followUp, _acpResumeOwner: nextOwner }, kept.followUp.modelId)?.workspace).toBe(kept.workspace);
+    expect(kept.removals()).toBe(0);
+  });
+
+  // [case, first frame, second frame, whether the second frame continues nothing]
+  const rotating: Array<[string, Record<string, unknown>, Record<string, unknown>, boolean]> = [
+    ["a changed turn id", newTurn(), newTurn({ turn_id: "fixture-turn-2" }), false],
+    ["a missing turn id", newTurn({ turn_id: undefined }), newTurn({ turn_id: undefined }), false],
+    ["a blank turn id", newTurn({ turn_id: "  " }), newTurn({ turn_id: "  " }), false],
+    ["a padded turn id", newTurn({ turn_id: ` ${TURN} ` }), newTurn({ turn_id: ` ${TURN} ` }), false],
+    ["a non-string turn id", newTurn({ turn_id: 7 }), newTurn({ turn_id: 7 }), false],
+    ["fork metadata on the repeat", newTurn(), newTurn({ forked_from_thread_id: "fixture-parent" }), false],
+    ["fork metadata on both frames", newTurn({ forked_from_thread_id: "fixture-parent" }), newTurn({ forked_from_thread_id: "fixture-parent" }), false],
+    ["turn metadata without a thread", newTurn({ thread_id: undefined }), newTurn({ thread_id: undefined }), false],
+    ["a non-turn request kind", newTurn({ request_kind: "compaction" }), newTurn({ request_kind: "compaction" }), false],
+    ["a capitalized request kind", newTurn({ request_kind: "Turn" }), newTurn({ request_kind: "Turn" }), false],
+    ["a missing request kind", newTurn({ request_kind: undefined }), newTurn({ request_kind: undefined }), false],
+    ["another thread", newTurn(), newTurn({ thread_id: "other-thread" }), true],
+    ["a conflicting top-level thread", newTurn(), { client_metadata: { thread_id: "other-thread", ...turnMetadata(turnFields) } }, true],
+    ["an explicit previous response", newTurn(), newTurn({}, { previous_response_id: "fixture-response" }), true],
+    ["a conversation", newTurn(), newTurn({}, { conversation: "fixture-conversation" }), true],
+    ["a stream id", newTurn(), newTurn({}, { stream_id: "fixture-stream" }), true],
+  ];
+  test.each(rotating)("after %s the repeated marker still retires the retained session", async (_name, first, second, alternate) => {
+    const data = acpLoopbackSocket();
+    const owner = acpOwnerOf(acpResumeConnectionForFrame(data, first, acpHeaders()))!;
+    const kept = keptAcpSession(owner);
+    const next = acpResumeConnectionForFrame(data, second, acpHeaders());
+    expect(owner.signal.aborted).toBe(true);
+    await kept.removed;
+    expect(kept.removals()).toBe(1);
+    if (alternate) expect(next).toBeUndefined();
+    else expect(acpOwnerOf(next)!.key).not.toBe(owner.key);
+    const successor = acpOwnerOf(data.acpResumeConnection)!;
+    expect(takeKeptSession({ ...kept.followUp, _acpResumeOwner: successor }, kept.followUp.modelId)).toBeUndefined();
+  });
+
+  test("an intervening frame clears the recorded turn, so a later marker of that turn starts fresh", async () => {
+    const data = acpLoopbackSocket();
+    const first = acpResumeConnectionForFrame(data, newTurn(), acpHeaders())!;
+    expect(acpResumeConnectionForFrame(data, newTurn({ history_initialization: undefined }), acpHeaders())).toBe(first);
+    const owner = acpOwnerOf(first)!;
+    const kept = keptAcpSession(owner);
+    expect(acpResumeConnectionForFrame(data, newTurn(), acpHeaders())).not.toBe(first);
+    expect(owner.signal.aborted).toBe(true);
+    await kept.removed;
+    expect(kept.removals()).toBe(1);
+  });
+
+  test("a Link frame gets no generation even for the recorded turn", () => {
+    const data = acpLoopbackSocket();
+    const first = acpResumeConnectionForFrame(data, newTurn(), acpHeaders())!;
+    data.link = {} as NonNullable<WsData["link"]>;
+    expect(acpResumeConnectionForFrame(data, newTurn(), acpHeaders())).toBeUndefined();
+    expect(first.lifetime.signal.aborted).toBe(false);
+  });
+
+  test("each socket records its own turn", () => {
+    const a = acpLoopbackSocket();
+    const b = acpLoopbackSocket();
+    const aFirst = acpResumeConnectionForFrame(a, newTurn(), acpHeaders())!;
+    const bOriginal = b.acpResumeConnection!;
+    const bFirst = acpResumeConnectionForFrame(b, newTurn(), acpHeaders())!;
+    expect(bOriginal.lifetime.signal.aborted).toBe(true);
+    expect(bFirst.id).not.toBe(aFirst.id);
+    expect(aFirst.lifetime.signal.aborted).toBe(false);
+    expect(acpResumeConnectionForFrame(a, newTurn(), acpHeaders())).toBe(aFirst);
+    expect(acpResumeConnectionForFrame(b, newTurn(), acpHeaders())).toBe(bFirst);
+  });
+
+  test("a new-history warmup records its turn before the handler answers it", () => {
+    const data = acpLoopbackSocket();
+    const original = data.acpResumeConnection!;
+    const handler = createWebsocketHandler({ config: loopbackConfig(), deps: {} } as Parameters<typeof createWebsocketHandler>[0]);
+    const socket = { data, readyState: 1, send: () => 1 } as unknown as Parameters<typeof handler.message>[0];
+    const warmup = { type: "response.create", generate: false, model: "fixture-model" };
+    handler.message(socket, JSON.stringify(newTurn({}, warmup)));
+    const fresh = data.acpResumeConnection!;
+    expect(original.lifetime.signal.aborted).toBe(true);
+    handler.message(socket, JSON.stringify(newTurn({}, warmup)));
+    expect(data.acpResumeConnection).toBe(fresh);
+    expect(fresh.lifetime.signal.aborted).toBe(false);
+    handler.message(socket, JSON.stringify(warmup));
+    handler.message(socket, JSON.stringify(newTurn({}, warmup)));
+    expect(fresh.lifetime.signal.aborted).toBe(true);
+    expect(data.acpResumeConnection).not.toBe(fresh);
+  });
+});

@@ -124,8 +124,8 @@ priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|r
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Codex のリセットクレジットを確認します。
+grok-reset-coupons [<id>] [--json]  Grok のリセットクーポンを確認します。
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -284,29 +284,26 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json` は `{ ok: true, id: string | null, label?: string }` を返しますが、キーは決して含まれません。
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-アカウントの Codex リセット クレジットを検査します。クレジットの消費は破壊的であり、`--consume` と `--yes` の両方が必要です。
+Codex のリセットクレジットを確認します。 管理者トークンで照会できます。互換性のために残されている `--consume --yes` では引き換えできません。
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-xAI / Grok アカウントの残りリセット クーポンを検査または換金します。
+クレジットを使うには、OCX ダッシュボードで対象アカウントの **Reset Credits** を開きます。
 
-`--consume` を付けずに実行すると、利用可能なクーポン トークンと有効期限ウィンドウを返します:
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
+
+Grok のリセットクーポンを確認します。 管理者トークンで照会できます。互換性のために残されている `--consume --yes` では引き換えできません。
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-リセット クーポンの換金は請求状態を変更し、クーポン トークンを 1 つ恒久的に消費します。`--consume` には `--yes` が厳密に必要です:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-`--operation-id <uuid>`（有効な UUIDv4 である必要があります）を指定すると、冪等な確定が保証されます。ネットワークが切断されたりコマンドが再試行されたりしても、同一の操作 ID は 2 つ目のクーポンを消費する代わりに、永続化された結果を再生します。
+クーポンを使うには、OCX ダッシュボードの **Providers > xAI Grok > Accounts** で対象アカウントのチケットバッジを選びます。
 
 ### `ocx account main <subcommand>`
 

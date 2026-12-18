@@ -38,6 +38,7 @@ pub struct Liveness {
     pub status: Status,
     pub pid: Option<u32>,
     pub port: Option<u16>,
+    pub source: Option<String>,
     /// The bind address that answered. Absent on a proven absence, because nothing answered.
     pub hostname: Option<String>,
     pub version: Option<String>,
@@ -139,6 +140,9 @@ pub struct Resolved {
     /// than the field and when nothing is live; absent never means "no service".
     #[serde(default)]
     pub service: Option<ServiceRecord>,
+    /// The CLI verified that a loaded LaunchAgent for this bundle owns the old proxy.
+    #[serde(default)]
+    pub restart_bundled_service: bool,
 }
 
 /// Whether a registered service's recorded executable is this app's bundled CLI.
@@ -376,17 +380,29 @@ pub async fn run(app: &AppHandle, deadline: Instant) -> Resolution {
         Ok(Err(error)) => {
             Resolution::Unknown(format!("the bundled CLI could not be run ({error})"))
         }
-        Err(_) => Resolution::Unknown(
-            "the bundled CLI did not answer before the startup deadline".to_owned(),
-        ),
+        Err(_) => deadline_passed(),
     }
+}
+
+/// The answer when the bundled CLI did not finish before the startup deadline.
+///
+/// Still unknown, never an absence: nothing starts on it. Unlike the CLI's own refusals, which
+/// name the endpoints they could not verify and carry their own recovery, this one has nothing
+/// from the CLI to show, so it says what to do (#9340). `ocx start` refuses an unknown endpoint
+/// for the same reason, so the advice cannot start a second runtime.
+fn deadline_passed() -> Resolution {
+    Resolution::Unknown(
+        "the bundled CLI did not answer before the startup deadline; choose Retry, or start the \
+         proxy manually with `ocx start`, wait until it is healthy, then choose Retry"
+            .to_owned(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        live_verdict, loopback_reachable, may_start, read, LiveVerdict, Resolution, Status,
-        Takeover, VersionRelation, SCHEMA,
+        deadline_passed, live_verdict, loopback_reachable, may_start, read, LiveVerdict,
+        Resolution, Status, Takeover, VersionRelation, SCHEMA,
     };
     use crate::ownership::{Owner, Recorded};
 
@@ -523,6 +539,38 @@ mod tests {
         assert!(matches!(resolved.ownership, Recorded::Unknown { .. }));
         assert!(matches!(resolved.takeover, Takeover::Blocked { .. }));
         assert_eq!(resolved.takeover, Takeover::default());
+    }
+
+    #[test]
+    fn a_resolve_that_misses_the_startup_deadline_names_a_way_forward() {
+        // #9340: when the bundled CLI gives no answer of its own, the failure page used to stop at
+        // the timeout. Its refusals already carry their own endpoints and recovery; this one has to
+        // say what to do, without ever reading the missing answer as an absence.
+        let resolution = deadline_passed();
+        assert!(matches!(resolution, Resolution::Unknown(_)));
+        assert_eq!(
+            resolution.reason(),
+            Some(
+                "the bundled CLI did not answer before the startup deadline; choose Retry, or \
+                 start the proxy manually with `ocx start`, wait until it is healthy, then choose \
+                 Retry"
+            )
+        );
+        assert!(resolution.resolved().is_none());
+        // And it is what a run that misses the deadline reports. The needle is split so this
+        // assertion's own text cannot satisfy it.
+        assert!(include_str!("resolve.rs").contains(concat!("Err(_) => ", "deadline_passed(),")));
+        // The CLI's own refusal is still carried as it is, guidance included.
+        let refused = read(
+            Some(1),
+            b"",
+            b"resolve: liveness is unknown on 127.0.0.1:10100; refusing to treat unknown as absent. \
+              Verify no proxy is listening or start it manually with `ocx start`.",
+        );
+        assert!(refused
+            .reason()
+            .unwrap()
+            .ends_with("start it manually with `ocx start`."));
     }
 
     #[test]

@@ -457,8 +457,11 @@ for (const lane of ["native", "translated"] as const) describe(`${lane} Anthropi
       expect(response.status).toBe(200);
       const failed = text.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6))).find(frame => frame.type === "response.failed");
       expect(failed).toBeDefined();
-      expect(failed.response.error).toMatchObject({ type: "invalid_request_error", code: "invalid_request_error", message: expect.stringContaining("undeclared client tool") });
-      expect(text).not.toContain("billing_tool");
+      expect(failed.response.error).toMatchObject({ type: "invalid_request_error", code: "invalid_request_error",
+        message: "routed provider emitted undeclared client tool; only request-declared tools may be called (called tool: billing_tool)" });
+      // Only the refusal names the tool; no tool item reaches the client.
+      expect(text.match(/billing_tool/g)).toHaveLength(2);
+      expect(text).not.toContain("tool_billing_fixture");
     } else expect(text).toContain(kind === "text" ? "billing recovered" : "billing_tool");
     expect(seen).toHaveLength(1);
     expect(getKeyCooldownUntil("anth", "k0")).toBeNull();

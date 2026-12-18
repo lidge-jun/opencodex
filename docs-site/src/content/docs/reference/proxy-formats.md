@@ -225,8 +225,11 @@ request with no declared catalog.
 
 When the Responses bridge rejects an undeclared tool call on a direct request, both
 `error.type` and `error.code` are `invalid_request_error` in streamed and buffered
-replies. Clients can stop retrying the same request. In a combo, the bridge keeps
-the upstream error so the router can try a backup before any output reaches the client.
+replies. Clients can stop retrying the same request. The message ends with the name the
+model called, for example `(called tool: linear_list_issues)`, when that name is at most 64
+letters, digits, `_`, `.` or `-` and contains nothing that looks like a credential; otherwise
+it is the fixed sentence alone. In a combo, the bridge keeps the upstream error and the
+fixed sentence so the router can try a backup before any output reaches the client.
 
 On translated routes other than `authMode: "forward"`, the proxy checks tool calls
 before the bridge runs if the catalog is explicitly empty (`tools: []`) or the request
@@ -266,6 +269,7 @@ to the bare tool name the request declared (`default.Read` → `Read`).
 | --- | --- | --- | --- |
 | OpenAI Responses | `POST /v1/responses` | Responses JSON | Responses SSE, or Responses JSON text frames over WebSocket |
 | OpenAI Chat Completions | `POST /v1/chat/completions` | `chat.completion` JSON | `chat.completion.chunk` SSE ending in `[DONE]` |
+| OpenAI Embeddings | `POST /v1/embeddings` | Embeddings JSON | Not applicable |
 | Anthropic Messages | `POST /v1/messages` | Anthropic `message` JSON | Anthropic Messages SSE |
 | Anthropic token count | `POST /v1/messages/count_tokens` | `{ "input_tokens": number }` | Not applicable |
 | Model discovery | `GET /v1/models` | Catalog or explicit Desktop snapshot | Not applicable |
@@ -822,6 +826,12 @@ finish or `[DONE]`. This preserves the upstream refusal; it does not introduce a
 Because the internal execution path is Responses-based, a provider adapter can impose a narrower
 feature set. For example, a request feature that cannot be represented by the selected adapter is
 returned as an error instead of silently changing its meaning.
+
+## `POST /v1/embeddings`
+
+`POST /v1/embeddings` serves an OpenAI-compatible embeddings request for one explicit `provider/model`. The provider adapter must be `openai-chat`, and the native id must be an exact entry of `embeddingModels`. A bare model id, a combo id, an unknown provider, or a model that is not listed answers `404` with `model_not_found` and is not sent upstream. Providers whose `authMode` is `oauth` or `forward` are refused. Embedding combos are out of scope, and Link ingress does not expose this route. The unauthenticated loopback socket serves it the same way it serves `POST /v1/chat/completions`.
+
+Admission matches Chat Completions: `Authorization` bearer and `x-opencodex-api-key` are accepted, and `x-api-key` is rejected. A configured key's model scope is applied to the resolved provider and native model id. The JSON body may include `model`, `input`, `dimensions`, `encoding_format` (`float` or `base64`), and `user`. Any other field is rejected. `model` is replaced with the native id before the request is sent, and caller `Authorization`, `x-api-key`, and `x-opencodex-api-key` values are not forwarded. The provider credential is sent as `Authorization`. A destination that is private or metadata is refused unless `allowPrivateNetwork` is set, and nothing is sent. A successful upstream JSON body is returned unchanged. Any other upstream status, including a redirect, becomes one fixed error. The upstream body, status text, and `Location` are not echoed. `prompt_tokens` and `total_tokens` from the upstream `usage` object are stored on the request log as input and total tokens with output tokens of zero. Missing usage is not estimated, and the request is not retried.
 
 ## `POST /v1/messages` and `count_tokens`
 

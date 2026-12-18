@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ManagementRequest as Request } from "../helpers/management-auth";
@@ -167,5 +167,61 @@ describe("auto-review-settings API", () => {
       throw error;
     })).rejects.toBe(error);
     expect(target.autoReviewOverride).toEqual({ enabled: true, model: "9router/x" });
+  });
+});
+
+describe("auto-review-settings/effective API (#9489)", () => {
+  let codexHome: string | undefined;
+  let previousCodexHome: string | undefined;
+  beforeEach(() => {
+    previousCodexHome = process.env.CODEX_HOME;
+    codexHome = mkdtempSync(join(tmpdir(), "ocx-auto-review-effective-"));
+    process.env.CODEX_HOME = codexHome;
+  });
+  afterEach(() => {
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousCodexHome;
+    if (codexHome) { removeTreeWithRetry(codexHome); codexHome = undefined; }
+  });
+
+  async function effective(target: OcxConfig): Promise<Response> {
+    const req = new Request("http://localhost/api/auto-review-settings/effective", {
+      method: "GET",
+      headers: { origin: "http://127.0.0.1:10100", host: "127.0.0.1:10100" },
+    });
+    const res = await handleManagementAPI(req, new URL(req.url), target, { createManagementConvergeCodex: catalogConvergenceFactory() });
+    expect(res).not.toBeNull();
+    return res!;
+  }
+
+  test("answers with empty lists when no catalog has been synced", async () => {
+    const res = await effective(config());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ rows: [], selectors: [] });
+  });
+
+  test("reports each catalog row's resolved reviewer and the setting that supplies it", async () => {
+    writeFileSync(join(codexHome!, "opencodex-catalog.json"), JSON.stringify({ models: [
+      { slug: "gpt-5.6-sol" },
+      { slug: "9router/flash" },
+      { slug: "9router/muse" },
+    ] }));
+    const target = config();
+    target.providers = {
+      "9router": {
+        adapter: "openai-responses", baseUrl: "https://router.example.test/v1",
+        autoReviewModel: "muse", autoReviewModelOverrides: { flash: "gpt-5.6-sol" },
+      },
+    } as unknown as OcxConfig["providers"];
+    const res = await effective(target);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      rows: [
+        { slug: "gpt-5.6-sol", target: null, source: "none" },
+        { slug: "9router/flash", provider: "9router", modelKey: "flash", target: "gpt-5.6-sol", source: "model" },
+        { slug: "9router/muse", provider: "9router", modelKey: "muse", target: "9router/muse", source: "provider" },
+      ],
+      selectors: ["gpt-5.6-sol", "9router/flash", "9router/muse"],
+    });
   });
 });

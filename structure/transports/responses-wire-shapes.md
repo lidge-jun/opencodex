@@ -61,7 +61,7 @@ stays unpinned. `tests/providers/alibaba-token-plan-wire-defaults.test.ts` cover
 replay flag.
 
 Trusted custom Responses relays may opt into `preserveResponsesInputItemIds` and `preserveResponsesMessageMetadata` for launcher replay (#6220). Ordinary destinations still strip IDs when `store: false`, except a hosted `web_search_call`'s (#9300), and private `internal_chat_message_metadata_passthrough`; xAI custom-call ID repair remains active.
-Exact upstream IDs in a provider’s `arkKimiResponsesModels` opt in to the Ark Kimi Responses projection. Drop only `output.encrypted_content` from includes. Drop only the cipher on an unreferenced empty-summary reasoning item immediately before a user message when preceded by a user or matching function call/result pair. A developer message is also an eligible following boundary, but only after a matching function call/result pair; a preceding user alone does not qualify. Preserve meaningful or unknown fields, and leave forward auth and other models untouched. Google metadata follows the [destination-scoped replay projection](../providers/google.md#google-tool-call-thought-signature-replay).
+Exact upstream IDs in a provider’s `arkKimiResponsesModels` opt in to the Ark Kimi Responses projection. Drop only `output.encrypted_content` from includes. Drop only the cipher on an unreferenced empty-summary reasoning item immediately before a user message when preceded by a user or matching function call/result pair. A developer message is also an eligible following boundary, but only after a matching function call/result pair; a preceding user alone does not qualify. Preserve meaningful or unknown fields, and leave forward auth and other models untouched. Google metadata follows the [destination-scoped replay projection](../providers/google.md#google-tool-call-thought-signature-replay). The final serializer also applies captured exact-model compatibility axes: `src/adapters/openai-responses/passthrough.ts` drops only `output.encrypted_content` from `include` when `responsesOutputEncryptedContent` is false. It removes only `search_content_types` from hosted-search declarations, including promoted additional tools, when `responsesWebSearchContentTypes` is false, using `src/adapters/openai-responses/web-search.ts`. This runs after request transforms and preserves reasoning-item encryption, `external_web_access`, and unrelated search fields. `src/server/adapter-resolve.ts` carries the captured true, false, or absent state through refresh.
 
 xAI keeps `openai-chat` provider-wide; Grok 4.5/4.6/4.7 subscription Responses default to native `openai-responses`, retaining namespace, hosted-search and reasoning-replay normalization. The reserved `xai` OAuth transport is name-pinned
 to the Grok CLI gateway even if its saved base URL differs; custom provider IDs do not inherit this
@@ -103,9 +103,9 @@ Native routed Responses code-mode turns also receive the shared result-emission 
 instructions and the lowered exec input description: a bare awaited helper return is discarded by
 the host, so visible results need `text(...)` or `notify(...)` in that first call. Paired exec outputs
 containing only an empty completion/failure wrapper use the shared explanatory annotation. The
-whole result is examined; populated text, image/file parts, unpaired results, shell-only catalogs,
-compaction and OpenAI-operated destinations are untouched. This does not rewrite valid JavaScript
-or reconstruct output that the code-mode host never emitted.
+normalizer skips populated or multimodal results, unpaired calls, shell-only catalogs, portable compaction and OpenAI-operated destinations.
+Routed native v2 compaction uses the ordinary code-mode normalization to keep instructions, tool descriptions and replayed results cacheable. The trigger stays at the end of the input.
+Normalization preserves valid JavaScript and cannot reconstruct output that the host never emitted.
 
 Routed code-mode turns also carry the host contract for the nested helpers, stated in the same three
 injection sites as the result-emission rule (shared catalog nudge, Cursor code-mode guidance, native
@@ -297,7 +297,7 @@ is the worst place to guess.
 Membership enforcement refuses a routed provider that names a tool the request never declared:
 `src/bridge/sse.ts` emits `response.failed` and `src/bridge/response-json.ts` returns a failed
 response. On direct requests the bridge reports `undeclared client tool` with type and code `invalid_request_error` (#1700, #9710). Earlier catalog guard refusals keep `undeclared_tool_call`.
-Combo attempts keep the upstream error for failover before the first output. Codex
+The direct refusal appends `(called tool: <name>)` for a plain identifier (rules in [error detail](../data-planes/error-detail.md)). Combo attempts keep the upstream error and fixed sentence for failover before the first output. Codex
 executes a top-level tool call, so a hallucinated `apply_patch` — which under code mode exists only
 as a nested `tools.apply_patch(...)` helper inside `exec` — is refused before it reaches the
 runtime, where it previously surfaced as a bare `aborted` with the file untouched.

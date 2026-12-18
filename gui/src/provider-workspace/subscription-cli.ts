@@ -20,6 +20,7 @@ const SUBSCRIPTION_CLI_WARNINGS: Readonly<Record<string, SubscriptionCliWarning>
   "claude-cli": { key: "modal.subscriptionCliWarning", cmd: "claude -p", apiProvider: "anthropic-apikey", vars: { cli: "Claude Code CLI", plan: "Claude" } },
   "step-cli": { key: "modal.subscriptionCliWarning", cmd: "step --sdk-stdio", apiProvider: "stepfun", vars: { cli: "StepCode CLI", plan: "Step Plan" } },
   "agy-acp": { key: "modal.subscriptionCliWarningAgy", cmd: "agy acp", apiProvider: "google" },
+  "vibe-acp": { key: "modal.subscriptionCliWarning", cmd: "vibe-acp", apiProvider: "mistral", vars: { cli: "Mistral Vibe agent", plan: "Mistral Vibe" } },
 };
 
 export function isSubscriptionCliProvider(provider: { adapter?: string | null }): boolean {

@@ -402,7 +402,7 @@ export async function executeResponsesSidecars(
       && !antigravityValidationResponse && originalResponse && originalResponse.status !== 429) return null;
     const sealSidecarRefusal = (recovery: AttemptRecoveryKind | undefined): void => {
       if (!originalResponse) return;
-      if (hiddenUsage) transportState.bindKeyUsageFromBridge(hiddenUsage);
+      if (hiddenUsage) transportState.bindKeyUsageFromBridge(hiddenUsage, true);
       sealCredentialRefusal(logCtx, originalResponse.status, recovery);
     };
     let antigravityVerification = false;
@@ -700,7 +700,7 @@ export async function executeResponsesSidecars(
   const billRotatedUsage = (usage: OcxUsage | undefined): boolean => {
     const attempt = logCtx.activeAttempt;
     if (!attempt || (!pendingSidecarReplay && !attemptAccountChanged(attempt.accountLogLabel, logCtx.accountLogLabel, attempt.provider, logCtx.provider))) return false;
-    if (usage) transportState.bindKeyUsageFromBridge(usage);
+    if (usage) transportState.bindKeyUsageFromBridge(usage, true);
     return true;
   };
   const configureModelSendAllowance = !options.comboAttempt && !options.comboInitialSend && !routedCompaction
@@ -800,7 +800,7 @@ export async function executeResponsesSidecars(
       fetchImpl: imageProviderFetch.unpacedFetch ?? imageProviderFetch,
       fetchForRequest: (...args) => {
         const fetch = sidecarRequestFetch(...args);
-        return fetch.unpacedFetch ?? fetch;
+        return Object.assign(fetch.unpacedFetch ?? fetch, { reportsPhysicalDispatch: true as const });
       },
       ...(vidPlan?.timeoutMs ? { videoTimeoutMs: vidPlan.timeoutMs } : {}),
       onUsage: usage => {
@@ -808,7 +808,7 @@ export async function executeResponsesSidecars(
         // backfill so Logs can filter/total that opening request (parity with the normal
         // runTurn branch).
         assignNativeLogConversationId(logCtx, normalizeLogConversationId(parsed._cursorConversationId));
-        transportState.bindKeyUsageFromBridge(usage);
+        transportState.bindKeyUsageFromBridge(usage, true);
       },
       on429: rotateSidecarProviderOn429,
       onRotatedUsage: billRotatedUsage,
@@ -936,7 +936,7 @@ export async function executeResponsesSidecars(
       onFirstOutput: noteSidecarOutput,
       onAttemptSend: noteSidecarAttempt,
       onUsage: usage => {
-        transportState.bindKeyUsageFromBridge(usage);
+        transportState.bindKeyUsageFromBridge(usage, true);
       },
       recordSidecarOutcome: wsPlan.forwardSidecar?.recordOutcome,
       beforeSidecarDispatch: wsPlan.forwardSidecar?.beforeDispatch,

@@ -264,7 +264,7 @@ database 並移除目前的 WAL、SHM 與 journal sidecar，再發布先前的 s
 
 ## 3. API 金鑰目錄
 
-opencodex 內建 116 個 preset：94 個 key-based、18 個 OAuth、3 個 local，以及 1 個預設 ChatGPT-forward
+opencodex 內建 121 個 preset：97 個 key-based、18 個 OAuth、5 個 local，以及 1 個預設 ChatGPT-forward
 preset。儀表板的 **Add provider** picker 會開啟 key provider 的 dashboard、驗證金鑰並儲存；驗證方式
 依 provider 而異。主要條目如下。
 
@@ -612,6 +612,8 @@ opencodex 會以明確的錯誤拒絕結構化輸出請求（`text.format`），
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1`（Responses API，預設會開啟訊息 phase 推斷） |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## 任意 OpenAI-compatible endpoint
 

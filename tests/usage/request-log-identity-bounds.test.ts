@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { boundedServiceTier } from "../../src/lib/response-service-tier";
+import { beginDaybreakObservation, beginDaybreakRequest } from "../../src/usage/daybreak-program";
 import { boundedModelIdentity, knownModelIdentity } from "../../src/lib/model-identity";
 import {
   addFinalRequestLog, addRequestLog, clearRequestLogsForTests, getRequestLogEntries, inspectResponseLogJson,
@@ -39,6 +40,36 @@ describe("upstream program evidence on explicitly requested Daybreak Blue", () =
   const context = (): RequestLogContext => ({ provider: "openai", model: "gpt-daybreak-blue-latest", daybreakProgramOutcome: "unconfirmed" });
 
   test.each([
+    [undefined, false, "not_requested"],
+    ["standard", false, "standard_requested"],
+    ["daybreak_blue", false, "not_dispatched"],
+    [undefined, true, "not_dispatched"],
+    [PROVIDER_KEY, false, "not_requested"],
+  ] as const)("explains missing Blue evidence without recording arbitrary input (%s, alias=%s)", (cyber, alias, reason) => withHome(() => {
+    const ctx = context();
+    beginDaybreakRequest(ctx, cyber ? { access_programs: { cyber } } : {}, alias);
+    inspectResponseLogJson(ctx, event("response.completed", "daybreak_blue"));
+    expect(ctx.daybreakProgramReason).toBe(reason);
+    expect(ctx.daybreakProgramOutcome).toBeUndefined();
+    addFinalRequestLog("blue-reason", Date.now(), ctx, 400, { closeReason: "terminal" }, entry => addRequestLog(entry));
+    for (const log of [getRequestLogEntries()[0]!, requestLogEntryFromPersistedUsage(readUsageEntries()[0]!)]) {
+      expect(requestLogDto(log).daybreakProgramReason).toBe(reason);
+      expect(requestLogDto(log).daybreakProgramOutcome).toBeUndefined();
+    }
+    expect(readFileSync(usageLogPath(), "utf8")).not.toContain(PROVIDER_KEY);
+  }));
+
+  test("replaces a provisional explanation only on physical sends", () => {
+    const ctx = context();
+    beginDaybreakRequest(ctx, { access_programs: { cyber: "daybreak_blue" } }, false);
+    beginDaybreakObservation(ctx, false);
+    expect(ctx.daybreakProgramReason).toBe("not_forwarded");
+    beginDaybreakObservation(ctx, true);
+    expect(ctx.daybreakProgramReason).toBeUndefined();
+    expect(ctx.daybreakProgramOutcome).toBe("unconfirmed");
+  });
+
+  test.each([
     ["daybreak_blue", "confirmed_blue"],
     ["standard", "reported_standard"],
     [undefined, "unconfirmed"],
@@ -71,6 +102,18 @@ describe("upstream program evidence on explicitly requested Daybreak Blue", () =
     expect(ctx.daybreakProgramOutcome).toBe("conflicting");
   });
 
+  test("each replacement send drops the previous attempt's program evidence", () => {
+    const ctx = context();
+    inspectResponseLogJson(ctx, event("response.created", "daybreak_blue"));
+    expect(ctx.daybreakProgramOutcome).toBe("confirmed_blue");
+    beginDaybreakObservation(ctx, true);
+    expect(ctx.daybreakProgramOutcome).toBe("unconfirmed");
+    inspectResponseLogJson(ctx, event("response.completed", "standard"));
+    expect(ctx.daybreakProgramOutcome).toBe("reported_standard");
+    beginDaybreakObservation(ctx, false);
+    expect(ctx).not.toHaveProperty("daybreakProgramOutcome");
+  });
+
   test.each(["response", "response.compaction"])("unwrapped %s JSON retains the program", object => {
     const ctx = context();
     inspectResponseLogJson(ctx, JSON.stringify({ object, access_programs: { cyber: "daybreak_blue" } }));
@@ -79,11 +122,12 @@ describe("upstream program evidence on explicitly requested Daybreak Blue", () =
 
   test("unrecognized stored verdicts never reach the ring, disk or logs DTO", () => withHome(() => {
     const raw = log({ requestId: "daybreak-unknown", status: 200 });
-    Object.assign(raw, { daybreakProgramOutcome: PROVIDER_KEY });
+    Object.assign(raw, { daybreakProgramOutcome: PROVIDER_KEY, daybreakProgramReason: PROVIDER_KEY });
     addRequestLog(raw);
     const persisted = readUsageEntries()[0]!;
     for (const entry of [getRequestLogEntries()[0]!, requestLogEntryFromPersistedUsage(persisted)]) {
       expect(requestLogDto(entry)).not.toHaveProperty("daybreakProgramOutcome");
+      expect(requestLogDto(entry)).not.toHaveProperty("daybreakProgramReason");
     }
     expect(readFileSync(usageLogPath(), "utf8")).not.toContain(PROVIDER_KEY);
   }));

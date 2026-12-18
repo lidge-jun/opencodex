@@ -36,7 +36,7 @@ import { getConfigDir } from "../../config/paths";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import { agyAcpNetworkEnv, agyAcpProbeEnv, InvalidProviderEgressError } from "./env";
 import {
-  ACP_AUTH_REQUIRED, MAX_ACP_LINE_BYTES, MAX_ACP_TOTAL_BYTES, acpSystemText, acpTerminal, acpUpdateToEvents,
+  ACP_AUTH_REQUIRED, AGY_ACP_DELEGATION, MAX_ACP_LINE_BYTES, MAX_ACP_TOTAL_BYTES, acpSystemText, acpTerminal, acpUpdateToEvents,
   acpPromptBlocks, UnsupportedAcpMedia, classifyFrame, detectAcpSystemPromptMode, initializeFrame, mapAcpUsage, methodNotFoundFrame, permissionCancelledFrame,
   sessionCancelFrame, sessionNewFrame, sessionPromptFrame, sessionResumeFrame, setConfigOptionFrame, type AcpFailureCode, type JsonRpcId,
 } from "./acp";
@@ -54,6 +54,7 @@ import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuota
 import { AgyToolCatalogError, stageClientTools } from "./client-tools";
 import { createAcpImageWorkBudget, fitAcpImages, type AcpImageWorkBudget } from "./images";
 import { agyAcpPolicyRefusal } from "./policy";
+import { clientTranscriptTokens, floorTranscriptUsage } from "./transcript-usage";
 
 /** Identity only: the transport is stdio. Never fetched. */
 export const AGY_ACP_IDENTITY_URL = "https://antigravity.google/docs/cli/acp";
@@ -524,7 +525,9 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       yield failure("agy_acp_protocol", "runTurn only");
     },
 
-    async runTurn(parsed: OcxParsedRequest, incoming: IncomingMeta, emit: (event: AdapterEvent) => void) {
+    async runTurn(parsed: OcxParsedRequest, incoming: IncomingMeta, emitToClient: (event: AdapterEvent) => void) {
+      // agy reports its own (resumed or clipped) session; the client must see its full transcript (./transcript-usage.ts).
+      const emit = floorTranscriptUsage(emitToClient, () => clientTranscriptTokens(parsed, provider));
       // First, before any probe or spawn: the use policy (defense in depth behind the pipeline preflight).
       const refusal = agyAcpPolicyRefusal({
         headers: incoming.headers, body: parsed._rawBody, comboAttempt: incoming.comboAttempt,
@@ -1224,9 +1227,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         systemOnSession = !!system && systemMode !== undefined;
         const resumeCap = caps?.sessionCapabilities?.resume;
         supportsResume = resumeCap === true || (!!resumeCap && typeof resumeCap === "object" && !Array.isArray(resumeCap));
-        startNewSession = () => request("session/new", id => sessionNewFrame(id, workspace.dir, systemOnSession ? system : undefined, tools.servers, systemMode, turn.version));
+        // Under the delegation opt-in a turn may carry no client tools, so every routed session drops agy's local built-ins.
+        startNewSession = () => request("session/new", id => sessionNewFrame(id, workspace.dir, systemOnSession ? system : undefined, tools.servers, systemMode, turn.version, AGY_ACP_DELEGATION));
         if (resumeFrom && supportsResume) {
-          request("session/resume", id => sessionResumeFrame(id, resumeFrom!.sessionId, workspace.dir, tools.servers, turn.version));
+          request("session/resume", id => sessionResumeFrame(id, resumeFrom!.sessionId, workspace.dir, tools.servers, turn.version, AGY_ACP_DELEGATION));
         } else if (resumeFrom) {
           startFullReplay();
         } else {

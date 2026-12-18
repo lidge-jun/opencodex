@@ -84,7 +84,7 @@ route-specific results rather than repeating this table.
 | `PUT /api/grok/selection` | Persist the excluded Grok models | 400 invalid or oversized selection |
 | `POST /api/grok/apply` | Apply persisted Grok configuration through the managed sync | 409 `grok_apply_busy`; 400/500 apply failure |
 | `GET /api/grok/reset-coupons?accountId=...` | Read remaining Grok billing reset tokens and validity windows for the active or specified xAI account | 400 missing account; 401 unauthenticated; 502 upstream gRPC-Web error |
-| `POST /api/grok/reset-coupons/consume` | Redeem an eligible reset coupon. Body `{ accountId?, tokenId?, operationId? }`. Optional `operationId` (UUIDv4) makes redemption idempotent: repeating the same ID replays the durable result without double-redemption. | 400 invalid JSON/UUID; 401 unauthenticated; 409 `operation_id_owned_by_another_account` / `coupon_unavailable` / `operation_token_mismatch` / `operation_state_changed` / `attempt_in_progress` / `attempt_unresolved`; 502 upstream error; 503 ledger capacity / `ledger_unavailable`; 500 `attempt_mark_failed` |
+| `POST /api/grok/reset-coupons/consume` | Redeem an eligible reset coupon. Body `{ accountId?, tokenId?, operationId? }`. Optional `operationId` (UUIDv4) makes redemption idempotent: repeating the same ID replays the durable result without double-redemption. Requires a current human dashboard session; admin tokens and remembered-admin sessions are refused. | 400 invalid JSON/UUID; 401 unauthenticated; 403 `session_required`; 409 `operation_id_owned_by_another_account` / `coupon_unavailable` / `operation_token_mismatch` / `operation_state_changed` / `attempt_in_progress` / `attempt_unresolved`; 502 upstream error; 503 ledger capacity / `ledger_unavailable`; 500 `attempt_mark_failed` |
 | `GET /api/anthropic/reset-grants?accountId=...` | Read the Claude usage-limit reset grants of one Anthropic OAuth account: eligibility, each grant's resets left, validity window, and the windows it clears, plus any unconfirmed attempt still retryable | 400 no matching account; 401 re-authentication needed; 502 upstream unavailable |
 | `POST /api/anthropic/reset-grants/consume` | Spend one reset grant. Body `{ accountId, grantId, operationId }`; `operationId` is a UUIDv4 sent upstream as the request ID, so repeating it retries the same claim. Requires a dashboard session. A settled `reset` lifts the account's local cooldown only when it is a quota refusal recorded before the claim was first journaled and the windows the grant reported cleared cover every window that refusal named (both windows when it named none). A refusal recorded while the claim was in flight, an entitlement refusal, or an uncovered window stays, including on a same-id replay. The cached quota is dropped and usage is reread with a fresh request, so the pool can select the account before the old deadline. Model-family exclusions stay until that reread proves a family is no longer rejected. | 400 invalid body; 401 re-authentication needed; 403 `session_required`; 409 `grant_not_usable`, `in_flight`, `unresolved_prior_operation`, `unknown_outcome_expired`, `operation_identity_mismatch`; 500 `journal_write_failed`; 502 `unknown_outcome`; 503 journal busy, unavailable, or full |
 | `GET, PUT /api/claude-desktop` | Read or persist the Claude Desktop routed/native profile and its model visibility. PUT requires a valid `profile`, including when setting or clearing `visibility` (`visibility`: omit to keep, `null` to clear); a visibility-only body returns 400 | 400 missing/invalid profile, invalid or unavailable assignment, invalid visibility, or a visibility that hides every available model; 409 profile or supplied visibility changed during discovery/save |
@@ -101,11 +101,11 @@ route-specific results rather than repeating this table.
 
 An attempt is durably claimed before redemption. Only a confirmed upstream redemption response can record `redeemed`; a coupon missing from the remaining list does not prove this operation succeeded. After a timeout or missing settlement, retries inspect availability without redeeming again and return `attempt_unresolved`; a recent attempt returns `attempt_in_progress`. A late inspection refusal settles only an operation still `open`. In the same transaction, an identity-matching definitive terminal winner is replayed with HTTP 200 and its original code; an unresolved or identity-mismatched winner returns `operation_state_changed`, preserving same-ID recovery guidance. An unreadable or locked ledger returns `ledger_unavailable` without dispatching a redemption.
 
-Once a caller supplies an `operationId`, every response that cannot prove the operation is settled carries that `operationId` at the top level and keeps the caller on it: `attempt_unresolved`, `attempt_in_progress`, `attempt_reconcile_failed`, `operation_state_changed`, `operation_token_mismatch`, `attempt_mark_failed`, `ledger_unavailable`, and ledger `capacity` (the full ledger cannot reserve the ID, so an earlier request holding it may still open it later). This includes refusals before the ledger opens: a malformed `tokenId`, an unknown account, or a failed account lookup under a supplied ID return 409 `attempt_in_progress` with the ID, because another request may already hold that operation. A definitive authentication refusal is recorded atomically as a `failed` operation bound to the requested coupon, so a retry replays it; an existing operation for a different coupon is never replayed. A failed remaining-reset list settles an unclaimed operation as `fetch_resets_failed`. A redemption reply counts as confirmed only when its gRPC-Web framing is complete and every `grpc-status` it carries is the same valid value; conflicting statuses or bytes after the trailer return 502 `attempt_unresolved` and leave the operation `attempted`.
+After the dashboard session check, if a caller supplies an `operationId`, every response that cannot prove the operation is settled carries that `operationId` at the top level and keeps the caller on it: `attempt_unresolved`, `attempt_in_progress`, `attempt_reconcile_failed`, `operation_state_changed`, `operation_token_mismatch`, `attempt_mark_failed`, `ledger_unavailable`, and ledger `capacity` (the full ledger cannot reserve the ID, so an earlier request holding it may still open it later). This includes refusals before the ledger opens: a malformed `tokenId`, an unknown account, or a failed account lookup under a supplied ID return 409 `attempt_in_progress` with the ID, because another request may already hold that operation. A definitive authentication refusal is recorded atomically as a `failed` operation bound to the requested coupon, so a retry replays it; an existing operation for a different coupon is never replayed. A failed remaining-reset list settles an unclaimed operation as `fetch_resets_failed`. A redemption reply counts as confirmed only when its gRPC-Web framing is complete and every `grpc-status` it carries is the same valid value; conflicting statuses or bytes after the trailer return 502 `attempt_unresolved` and leave the operation `attempted`.
 
-An unconfirmed redemption returns HTTP 502 with `error.code: "attempt_unresolved"` and the effective `operationId`. Preserve that ID; a replacement ID would start a different operation. The CLI creates the ID before sending and prints `--operation-id` guidance if delivery or the response is uncertain. Legacy version-one `open` records and unconfirmed `redeem_failed` records are quarantined as uncertain; they never authorize another redemption.
+An unconfirmed redemption returns HTTP 502 with `error.code: "attempt_unresolved"` and the effective `operationId`. Preserve that ID; a replacement ID would start a different operation. Legacy version-one `open` records and unconfirmed `redeem_failed` records are quarantined as uncertain; they never authorize another redemption.
 
-The dashboard at **Providers > xAI Grok > Accounts** lists remaining coupons and their validity windows from each account’s ticket badge. It sends a client-minted `operationId`. After uncertain delivery or an unknown-outcome response, the dashboard retains that attempt for the browser tab session, including across dialog close/reopen, page navigation, and reload. The hold is written before the request is sent and cleared only by a definitive response for the same `operationId`. Availability refreshes issue GET only and never authorize another consume POST. `ocx account grok-reset-coupons` is the terminal equivalent.
+The dashboard at **Providers > xAI Grok > Accounts** lists remaining coupons and their validity windows from each account’s ticket badge. It sends a client-minted `operationId`. After uncertain delivery or an unknown-outcome response, the dashboard retains that attempt for the browser tab session, including across dialog close/reopen, page navigation, and reload. The hold is written before the request is sent and cleared only by a definitive response for the same `operationId`. Availability refreshes issue GET only and never authorize another consume POST. The CLI can inspect this inventory with an admin token (`ocx account grok-reset-coupons`); only the dashboard can redeem a coupon.
 
 Claude usage resets work the same way from **Providers > Anthropic > Accounts**. Each
 signed-in account row carries a ticket badge with its remaining resets, and the dialog
@@ -298,6 +298,18 @@ Request logs retain `servedModel` when the upstream identifies the model that an
 shows `wire → served` when those identities differ; its tooltip preserves both values. Missing
 upstream model evidence remains absent rather than being inferred from the requested model.
 
+When a gateway names the endpoint that answered, request logs also retain `inferenceProvider` on
+the row and on each attempt. OpenRouter reports it in the `provider` field of every chat
+completion (for example `ModelRun`), so it is the one place that shows which inference provider
+served a request that OpenRouter routed itself. The value is limited to 64 characters, with control
+characters and credential patterns removed. Capture currently covers the OpenAI Chat adapter behind
+`/v1/responses`, which includes Codex. Requests that enter through the native
+`/v1/chat/completions` or `/v1/messages` handlers record no `inferenceProvider`, so an absent badge
+there does not show that OpenRouter omitted the field. A response that names no provider leaves the
+field absent. The dashboard's request table shows it as a translated "via &lt;provider&gt;" badge beside
+the model, the request detail lists it as an **Inference provider** value, and `ocx logs` prints
+`via=<provider>`.
+
 Failed request rows can include bounded `upstreamErrorType`, `upstreamErrorCode`, and
 `upstreamRequestId` diagnostics. On the Codex upstream WebSocket path, a bare error followed by
 EOF retains recognized rate-limit, overload, or client-refusal codes in the synthesized failed terminal.
@@ -333,11 +345,14 @@ proxy does not have:
   token-priced one, or two credit prices), so only the per-attempt estimates have a split; the
   parent total is still their sum.
 
-Absent `billing` on an available estimate indicates token pricing. A previously recorded row
-with a retained valid reading can get credit pricing at the current configured rate, regardless
-of when it was logged. Positive-output rows without a reading can fall back to tokens. Clients
-can show the token component breakdown when `billing` is absent. For a credit-priced estimate,
-`tokens` is `null` if the token breakdown could not be normalized.
+An estimate with `reportedCost: true` uses the provider's reported USD charge for the request
+or for one or more Combo attempts. Each reported-charge leg omits the matched `price`.
+Token-price and cache-detail explanations apply to the token-priced legs. Clients can show
+the input, output, cache-read, and cache-write cost components when `billing` is absent.
+
+A previously recorded row with a retained valid credit reading can get credit pricing at the
+current configured rate. Positive-output rows without a reading can fall back to tokens.
+For a credit-priced estimate, `tokens` is `null` if the token breakdown could not be normalized.
 
 A missing credit reading with zero output, or a count or price that cannot yield a representable
 credit estimate, gives `{ "kind": "unavailable", "reason": "credit_cost_unrepresentable" }`.
@@ -360,7 +375,7 @@ timing method unknown)** and a visible explanation of the timing method when a r
 | Method and path | Purpose | Notable errors |
 | --- | --- | --- |
 | `GET /api/logs` | Query filtered in-memory request logs | — |
-| `GET, PUT /api/debug` | Read debug flags; set, clear, or reset capture categories | 400 invalid or empty update |
+| `GET, PUT /api/debug` | Read debug flags and single-turn trace view; toggle/reset captures (`debug`, `usage`, `injection`, `claude`, `cursorClientToolTrace`) | 400 invalid, disallowed `targetTool`, or empty update |
 | `GET /api/debug/logs` | Read bounded provider/debug log entries | — |
 | `GET /api/debug/usage-logs` | Read bounded usage-debug entries | — |
 | `GET /api/debug/injection-logs` | Read bounded guidance-injection debug entries | — |
@@ -380,6 +395,26 @@ timing method unknown)** and a visible explanation of the timing method when a r
 | `GET, PUT /api/storage/cleanup-policy` | Read or update scheduled cleanup policy and job state | 400 invalid policy |
 | `POST /api/storage/cleanup-policy/run` | Start a manual cleanup-policy run | 409 `already_running`; 500 `cleanup_failed` |
 | `GET /api/storage/cleanup-policy/test-stream` | Test-only policy stream hook | 404 `not_found` when unavailable |
+
+`PUT /api/debug` accepts `cursorClientToolTrace` as a boolean (`true` to arm, `false` to disarm
+and clear entries) or an object `{ "arm": true, "targetTool": "..." }` (where `targetTool`
+accepts `1..128` `[A-Za-z0-9_.:/-]` characters). A target names a declared client tool (for example
+`read`, `functions.read` or `mcp__fs.read`) or the Cursor wire name it is advertised under (for example
+`ocx_client_read`); the wire spelling applies only when no declared tool has that exact name.
+`{ "reset": "cursorClientToolTrace" }` disarms and clears only this trace. The global `reset: true` also clears the runtime overrides for
+`debug`, `usage`, `injection` and `claude`. Once armed, the trace retains per-step entry metadata (`seq`, `at`,
+`stepOrdinal`, `hasTargetTool`), stage classifications (`declared`, `cursorWire`, `cursorReturn`,
+`relay`, `nestedToolAvailability`, `reasonCode`, `autoDisarmed`), and `observedFrames` flags
+(`structuredTool`, `assistantText`, `upstreamError`) for one bound Cursor turn and its matching
+`toolResult` continuations, automatically disarming once a step does not relay a client tool call.
+The view retains at most the eight most recent entries; older entries are dropped.
+The five-minute timer starts when the trace is armed. Each completed step that keeps the turn
+open restarts the timer, including the initial step. A step that finishes at or after the deadline
+records no entry and cannot renew the capture, even if nobody polls `GET /api/debug`.
+`GET /api/debug` returns `cursorClientToolTrace` independently of provider debug, and
+entries are never copied to `/api/debug/logs`. The trace is shared across the process.
+Anyone authorized to use these management endpoints, including a remote administrator,
+can read or control it according to their permissions.
 
 Timeline model identifiers split at the first slash, so nested native ids such as
 `github-models/openai/gpt-4.1` are supported. Provider exclusions apply before excess series are
@@ -1076,9 +1111,9 @@ manager. Its routes are:
 | `GET /api/codex-auth/quota` | Read cached quota state by account | — |
 | `GET /api/codex-auth/low-quota-events?limit=20` | Read only this server’s last 0–100 low-quota log/notice and pause-save events (default 20); includes account id and status (`logged` for the default log-only alert or a host without a supported notifier; `delivered` when the opted-in OS notifier accepted the notice; `failed` when it failed or timed out; `cancelled` when its episode ended first; `succeeded` for a completed pause save) | 400 invalid limit; management authentication required |
 | `GET /api/codex-auth/reset-credits` | Inspect an account's credit inventory. Add `confirmAccount=1` to request an opaque `accountReceipt` for that inventory. | 400 missing account id; upstream status passthrough; 500 lookup failure |
-| `POST /api/codex-auth/reset-credits/consume` | Consume an eligible reset credit; the server chooses which one. Optional `operationId` (UUIDv4) makes the redemption idempotent: the same id replays one durable outcome instead of spending a second credit. | 400 missing account id or invalid `operationId`; 409 `identity_mismatch` when the id belongs to another account; 409 `target_mismatch` or `target_conflict` (see below); upstream status passthrough; 503 `server_busy`, `capacity`, or `unavailable`; 500 consume failure |
-| `POST /api/codex-auth/reset-credits/consume-selected` | Consume the one credit named by the required `creditId`, using the required UUIDv4 `operationId` for retries. | 400 missing account id, missing or invalid `creditId` or `operationId`; 409 `target_mismatch` or `target_conflict` (see below); a server that predates this route answers 404 and spends nothing; other failures as on `/consume` |
-| `POST /api/codex-auth/reset-credits/consume-confirmed` | Confirm the account from the inventory read. Send `{ accountId, accountReceipt }` for server choice, or include both `creditId` and `operationId` to redeem the selected credit. | 409 `account_changed` if the server can no longer confirm the account; other spend failures as above |
+| `POST /api/codex-auth/reset-credits/consume` | Consume an eligible reset credit; the server chooses which one. Optional `operationId` (UUIDv4) makes the redemption idempotent: the same id replays one durable outcome instead of spending a second credit. Requires a current human dashboard session; admin tokens and remembered-admin sessions are refused. | 400 missing account id or invalid `operationId`; 403 `session_required`; 409 `identity_mismatch` when the id belongs to another account; 409 `target_mismatch` or `target_conflict` (see below); upstream status passthrough; 503 `server_busy`, `capacity`, or `unavailable`; 500 consume failure |
+| `POST /api/codex-auth/reset-credits/consume-selected` | Consume the one credit named by the required `creditId`, using the required UUIDv4 `operationId` for retries. Requires a current human dashboard session; admin tokens and remembered-admin sessions are refused. | 400 missing account id, missing or invalid `creditId` or `operationId`; 403 `session_required`; 409 `target_mismatch` or `target_conflict` (see below); a server that predates this route answers 404 and spends nothing; other failures as on `/consume` |
+| `POST /api/codex-auth/reset-credits/consume-confirmed` | Confirm the account from the inventory read. Send `{ accountId, accountReceipt }` for server choice, or include both `creditId` and `operationId` to redeem the selected credit. Requires a current human dashboard session; admin tokens and remembered-admin sessions are refused. | 403 `session_required`; 409 `account_changed` if the server can no longer confirm the account; other spend failures as above |
 | `POST /api/codex-auth/login` | Start Codex login or reauthentication | 400 invalid request; conflict/busy login states |
 | `POST /api/codex-auth/login/code` | Submit a manual code for a Codex login flow | 400 invalid flow/code |
 | `POST /api/codex-auth/login/cancel` | Cancel only the pending Codex login identified by `{ "flowId": "..." }` | 400 missing, unknown, or non-pending flow ID |
@@ -1127,8 +1162,7 @@ Before downgrading to a release without selected redemption, verify the outcome 
 The dashboard's **Reset Credits** dialog lists
 credits by expiry, soonest first, with credits that have no expiry last, and preselects the
 earliest eligible one. With a verified inventory that has no credit IDs, the dialog confirms a server-chosen credit on `/consume-confirmed`.
-`ocx account reset-credits main --consume --yes --credit-id <credit-id> --operation-id <uuid>` (or an account ID in
-place of `main`) is the terminal equivalent of choosing a credit and calls `/consume-selected`.
+An admin token can inspect the same inventory with `ocx account reset-credits main --json`, but cannot authorize any of the three consume POSTs.
 Keep the same UUIDv4 and credit ID when retrying an uncertain result.
 
 After a confirmed manual `reset`, OpenCodex checks fresh usage for that same account
@@ -1330,8 +1364,9 @@ reuse. Stop the runtime and close Codex before removing trust or renewing the ce
 Failed cleanup reports `cleanup-required`; it does not claim that the runtime is off. OS login,
 system proxy settings and application files are not modified by these runtime commands.
 
-The separate settings endpoint returns `{ startOnProxyStart, revision }`. POST requires
-`{ startOnProxyStart: boolean, revision, confirmed: true }` from a current GUI session with
+The separate settings endpoint returns `{ startOnProxyStart, routedProviderUnlock, revision }`. POST requires
+`{ startOnProxyStart: boolean, revision, confirmed: true }`, with an optional
+`routedProviderUnlock: boolean` that is left unchanged when omitted, from a current GUI session with
 [Desktop authorization](#desktop-authorization) on trusted standalone loopback ingress; a session
 without Desktop scope receives 403 `desktop_authorization_required`. A stale
 revision refuses the write; a valid update preserves unrelated config fields and verifies

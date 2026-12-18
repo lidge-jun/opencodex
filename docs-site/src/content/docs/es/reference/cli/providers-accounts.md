@@ -9,7 +9,7 @@ Estos comandos configuran proveedores ascendentes, autentican cuentas, administr
 
 ## Procesamiento diferido de texto con OpenAI Batch
 
-`ocx batch` envía solicitudes de texto independientes a la API asíncrona Batch de OpenAI con la clave activa del proveedor oficial `openai-apikey`. El coste se factura al proyecto de la API, no a la suscripción de ChatGPT. Batch está desactivado de forma predeterminada. Para activarlo, añade esto a `config.json`:
+`ocx batch submit` envía solicitudes de texto independientes a la API asíncrona Batch de OpenAI con la clave activa del proveedor oficial `openai-apikey`. El coste se factura al proyecto de la API, no a la suscripción de ChatGPT. Batch está desactivado de forma predeterminada. Para activarlo, añade esto a `config.json`:
 
 ```json
 { "openaiBatch": { "enabled": true } }
@@ -33,11 +33,40 @@ Conserva la salida del envío: incluye el identificador del lote, su estado y el
 
 Cada entrada enviada aparece en el registro de uso de OpenCodex como una solicitud `ocx-batch` de `openai-apikey` con uso no informado. OpenAI solo informa de los tokens cuando el lote termina, así que consulta el coste final en la página de uso del proyecto de la API.
 
-Batch se conecta directamente a `api.openai.com`. Si a ese host se le aplica un proxy del proveedor, el `proxy` global o una variable `HTTPS_PROXY`/`ALL_PROXY`, todos los comandos se rechazan antes de leer la clave. Para permitirlo, configura el `proxy` del proveedor `openai-apikey` como `"direct"` o añade `api.openai.com` a `noProxy`.
+Los comandos que contactan con OpenAI se conectan directamente a `api.openai.com`. Si a ese host se le aplica un proxy del proveedor, el `proxy` global o una variable `HTTPS_PROXY`/`ALL_PROXY`, esos comandos se rechazan antes de leer la clave. Para permitir la conexión directa, configura el `proxy` del proveedor `openai-apikey` como `"direct"` o añade `api.openai.com` a `noProxy`.
 
-Más tarde usa `ocx batch status BATCH_ID` u `ocx batch results BATCH_ID --json` en el mismo proyecto de la API. Los resultados, incluidos los errores, se asocian con cada entrada numerada. `ocx batch list` muestra los lotes de OpenCodex de ese proyecto; `--after BATCH_ID` muestra la página siguiente. Los archivos del lote están sujetos a la política de conservación del proyecto.
+<a id="review-and-approve-an-existing-jsonl-file"></a>
 
-Si un error al crear el lote proporcionó un `input_file_id`, compara ese identificador conocido con `ocx batch list` antes de considerar otro envío. Si perdiste un comprobante de éxito y no conservas ni el identificador del lote ni el del archivo de entrada, la lista por sí sola no permite identificar tu trabajo. Consulta los posibles identificadores con `status` y `results` y compara sus detalles y resultados con la tarea original. Si la coincidencia sigue siendo incierta, no vuelvas a enviar automáticamente el mismo trabajo.
+### Revisar y aprobar un archivo JSONL existente
+
+Usa un archivo regular JSONL en UTF-8 de hasta 16 MiB con una solicitud de Responses de solo texto por línea, sin marca de orden de bytes y con un salto de línea final (LF). El archivo admite hasta 500 solicitudes.
+
+- Cada línea debe contener exactamente `custom_id`, `method` (la cadena `"POST"`), `url` (la cadena `"/v1/responses"`) y `body` (un objeto).
+- Cada `custom_id` debe ser único en el archivo y ajustarse a `/^item-\d{4}(?:-[\p{L}\p{N}._-]{1,20})?$/u`. Escribe `item-` seguido de cuatro dígitos ASCII y, opcionalmente, un guion y entre 1 y 20 letras o números Unicode, puntos, guiones bajos o guiones.
+- Cada `body` debe incluir `model` (el mismo modelo nativo compatible con Batch en todas las líneas), `input` (una cadena de hasta 2 MiB en UTF-8 con algún carácter distinto de un espacio en blanco) y `store` (el booleano `false`). El único campo opcional es `instructions`, una cadena de hasta 64 KiB en UTF-8. Se rechazan las propiedades JSON duplicadas.
+
+Por ejemplo, `requests.jsonl` puede contener esta línea:
+
+```jsonl
+{"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
+```
+
+Sustituye `PROJECT` por el identificador de tu proyecto de API de OpenAI. Guarda el comprobante de revisión sin conexión y comprueba el modelo, los identificadores, el número de solicitudes y el proyecto. El comprobante vincula los bytes exactos del archivo mediante SHA-256 y registra el endpoint `/v1/responses` y el plazo de 24 horas. Usa Bash o PowerShell 7.4 o posterior para redirigir el comprobante como se muestra abajo.
+
+```sh
+ocx batch review --input requests.jsonl --project PROJECT --json > review.json
+ocx batch approve --input requests.jsonl --receipt review.json --project PROJECT --dry-run --json
+```
+
+Ambos comandos funcionan sin configuración, credenciales ni red. Si otra herramienta te entregó el JSONL sin un comprobante para tu proyecto, revisa el archivo con `ocx batch review` para crear ese comprobante.
+
+Cuando un agente prepare el trabajo, conserva la clave del proyecto en una cuenta del sistema operativo o un entorno separado bajo control del operador. Para aprobar el envío de pago, activa Batch y selecciona la clave del proyecto como clave activa del proveedor oficial local `openai-apikey`. Ejecuta `approve` sin `--dry-run` en tu propia terminal con el mismo `--project` que figura en el comprobante. Comprueba el proyecto y los detalles de la revisión que se muestran y elige Yes para enviar. Si pulsas Enter con la opción inicial No, el envío se cancela. Mantén la entrada estándar y la salida de error conectadas a la terminal. Puedes redirigir la salida estándar con `--json > batch-receipt.json` para guardar los identificadores del lote y del archivo de entrada.
+
+Después de confirmar, el comando vuelve a comprobar ambos archivos e incluye el identificador del proyecto en el encabezado `OpenAI-Project` tanto al cargar el archivo como al crear el lote. Si cancelas o los datos no coinciden, no se envía ninguna solicitud.
+
+Más tarde usa `ocx batch status BATCH_ID --project PROJECT` u `ocx batch results BATCH_ID --project PROJECT --json` en el mismo proyecto de la API. Los resultados, incluidos los errores, se asocian con cada identificador de entrada. `ocx batch list --project PROJECT` muestra los lotes de OpenCodex de ese proyecto. Añade `--after BATCH_ID` para leer la página siguiente. La opción de proyecto es opcional para estas consultas. Los archivos del lote están sujetos a la política de conservación del proyecto.
+
+Puedes reutilizar el comprobante de revisión sin conexión en otro comando `approve` que confirmes explícitamente. Cada comando confirmado intenta crear el lote como máximo una vez, así que comprueba si el intento anterior creó un lote antes de reintentar. Si un error proporciona un `input_file_id`, compara ese identificador con `ocx batch list --project PROJECT` antes de considerar otro envío. Si perdiste el comprobante de envío y no conservas ni el identificador del lote ni el del archivo de entrada, consulta los posibles identificadores con `status` y `results` y compara sus detalles y resultados con la tarea original. Si la coincidencia sigue siendo incierta, no vuelvas a enviar el mismo trabajo.
 
 Los errores de argumento sobrante de `account list`, `account current`, perfiles principales nativos y comandos de proveedor redactan valores de opciones de credenciales, incluidos `--code`, `--token`, `--api-key`, `--key`, `--secret`, `--password` y `--admin-token`, en ambos formularios `--option value` y `--option=value`. El registro de proveedores locales utiliza `ocx provider add <name> --api-key <key>`; se rechaza un `--api-key=<key>` en línea con su valor editado. `ocx provider edit` no acepta `--api-key`.
 
@@ -427,8 +456,8 @@ priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|r
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes [--credit-id <credit-id> --operation-id <uuid>]]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Inspect Codex reset credits.
+grok-reset-coupons [<id>] [--json]  Inspect Grok reset coupons.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -708,45 +737,28 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json` devuelve `{ ok: true, id: string | null, label?: string }` y nunca incluye la clave.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Inspeccione los créditos de reinicio Codex para una cuenta. Consumir un crédito es destructivo y requiere `--consume` y `--yes`.
+Consulta los créditos de reinicio de Codex. Puedes consultar el inventario con un token de administrador. Las opciones antiguas `--consume --yes` no autorizan el canje.
 
-Para vincular el consumo a la cuenta inspeccionada, ejecuta `ocx account reset-credits main --confirm-account --json`.
-Guarda el valor de `accountReceipt` y pásalo con `--consume --yes --account-receipt <receipt>`.
-También puedes usar el ID de una cuenta del grupo o elegir un crédito concreto. Si cambia la cuenta o el miembro,
-el servidor rechaza el consumo. La inspección falla si el servidor no puede proporcionar el comprobante.
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-Para gastar un crédito concreto, pasa su ID de la salida de inspección con
-`--consume --yes --credit-id <credit-id> --operation-id <uuid>`. Sin `--credit-id`, el servidor elige qué
-crédito gastar. `--credit-id` solo es válido con un consumo confirmado; un valor vacío o mal formado se
-rechaza antes de enviar ninguna solicitud. Un proxy demasiado antiguo para elegir un crédito responde con un
-error, y la CLI no recurre a un consumo que dejaría que ese proxy eligiera el crédito.
-El ID de operación debe ser un UUIDv4. Consérvalo junto con el ID de crédito y reutiliza ambos al reintentar la misma redención.
+Para canjear un crédito, abre **Reset Credits** en la cuenta correspondiente del panel de OCX. La opción de solo lectura `--confirm-account` exige un `accountReceipt` de la cuenta consultada; si el servidor no puede proporcionarlo, la consulta falla. Un recibo no autoriza ningún gasto.
 
-Después de un `reset` confirmado, el nuevo uso puede recuperar el tiempo de reutilización derivado del restablecimiento compartido elegible existente de la misma cuenta. Las cuentas en pausa, las cuentas que necesitan reautenticación y los tiempos de reutilización propiedad de una sonda en curso quedan excluidos de esta recuperación. Una actualización de uso fallida u ocupada tras el consumo confirmado no requiere otro crédito: vuelva a comprobar el uso en lugar de repetir `--consume`. El éxito del consumo no garantiza la capacidad de rotación; consulte el [contrato de recuperación de la API de gestión](/es/reference/management-api/#codex-authentication-delegation) para restablecer/reproducir, frescura y límites de alcance.
+Después de un reinicio confirmado, actualiza el uso para comprobar la disponibilidad en lugar de gastar otro crédito. Consulta el [contrato de recuperación de la API de administración](/es/reference/management-api/#codex-authentication-delegation).
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Inspecciona los cupones restantes o canjea uno por una cuenta xAI / Grok.
-
-Cuando se invoca sin `--consume`, devuelve los tokens de cupón disponibles y las ventanas de validez:
+Consulta los cupones de reinicio de Grok. Puedes consultar el inventario con un token de administrador. Las opciones antiguas `--consume --yes` no autorizan el canje.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-Canjear un cupón de reinicio muta el estado de facturación y agota permanentemente un token de cupón. `--consume` requiere estrictamente `--yes`:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-Pase `--operation-id <uuid>` (debe ser un UUIDv4 válido) para garantizar la liquidación idempotente. Si la red cae o se vuelve a intentar la orden, IDs de operación idénticas reproducen el resultado grabado de forma duradera en lugar de consumir un segundo cupón.
-
-El comando sale con un valor distinto de cero a menos que el código establecido sea `redeemed` (incluido un `redeemed` reproducido). Cuando el resultado no está confirmado (un código establecido ausente o no reconocido, `attempt_unresolved`, `attempt_in_progress`, `attempt_reconcile_failed`, `operation_state_changed`, `operation_token_mismatch`, `attempt_mark_failed` o `ledger_unavailable`/`capacity` con un id de operación), imprime el `--operation-id` que debe conservar; vuelva a ejecutar con ese mismo id en lugar de iniciar una nueva operación. Un rechazo registrado (`auth_failed`, `fetch_resets_failed`, `no_coupons_available`, `coupon_unavailable` o `token_unresolved`), como un fallo repetido, imprime `Coupon was not redeemed (<code>)`; cualquier otro código establecido cuenta como no confirmado.
+Para canjear un cupón, abre **Providers > xAI Grok > Accounts** en el panel de OCX y selecciona el icono de billete de la cuenta.
 
 ### `ocx account main <subcommand>`
 

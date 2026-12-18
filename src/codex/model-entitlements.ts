@@ -17,7 +17,7 @@ import {
   type NativeMainRefreshDependencies,
 } from "./main-account";
 import { isNativeMainCredentialUnavailableError, tryAcquireNativeMainProfileClaim, withNativeMainCredentialAdmission } from "./native-main-admission";
-import { DAYBREAK_BLUE_ALIAS, rosterDaybreakModels, selectCodexDaybreakModel, sortCodexDaybreakModels } from "./daybreak-model-choice";
+import { CodexDaybreakSelectionError, DAYBREAK_BLUE_ALIAS, rosterDaybreakModels, selectCodexDaybreakModel, sortCodexDaybreakModels } from "./daybreak-model-choice";
 import {
   ACCOUNT_GATED_NATIVE_OPENAI_MODELS,
   BUILT_IN_NATIVE_OPENAI_MODELS,
@@ -660,6 +660,8 @@ export interface CodexNativeRosterDiscoveryOptions extends Pick<
   CodexModelEntitlementResolveOptions,
   "credentials" | "fetcher" | "signal" | "now" | "nativeMainRefreshDependencies"
 > {
+  /** Discover only stored Pool accounts without reading or claiming the native Codex login. */
+  readonly poolOnly?: boolean;
   /** Checked right before publication; false means the caller's scheduler generation is gone. */
   readonly isCurrent?: () => boolean;
 }
@@ -688,9 +690,11 @@ export async function discoverCodexNativeRoster(
 ): Promise<CodexNativeRosterDiscoveryOutcome> {
   const fetcher = options.fetcher ?? fetch;
   const run = async (excluded: ReadonlySet<string>, releaseMainLease?: () => void) => {
-    const credentials: CodexModelEntitlementCredentialSnapshot[] = [...(options.credentials ?? [])];
+    const credentials: CodexModelEntitlementCredentialSnapshot[] = (options.credentials ?? [])
+      .filter(credential => !options.poolOnly || credential.accountId !== MAIN_CODEX_ACCOUNT_ID);
     for (const accountId of options.credentials ? [] : normalizedCandidateAccountIds(config)) {
-      if (excluded.has(accountId)) continue;
+      if (options.signal?.aborted || options.isCurrent?.() === false) break;
+      if (excluded.has(accountId) || (options.poolOnly && accountId === MAIN_CODEX_ACCOUNT_ID)) continue;
       const credential = await accountCredentialSnapshot(accountId, {
         nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
         signal: options.signal,
@@ -705,7 +709,7 @@ export async function discoverCodexNativeRoster(
     return "unavailable" as const;
   };
   try {
-    return await withNativeMainCredentialAdmission(run);
+    return options.poolOnly ? await run(new Set()) : await withNativeMainCredentialAdmission(run);
   } catch {
     return "unavailable";
   }
@@ -716,6 +720,7 @@ async function fetchDiscoveryRoster(
   fetcher: typeof fetch,
   options: Pick<CodexNativeRosterDiscoveryOptions, "signal" | "now" | "isCurrent">,
 ): Promise<CodexNativeRosterDiscoveryOutcome> {
+  if (options.signal?.aborted || options.isCurrent?.() === false) return "unavailable";
   const controller = new AbortController();
   const abort = () => controller.abort(options.signal?.reason);
   options.signal?.addEventListener("abort", abort, { once: true });
@@ -1303,14 +1308,14 @@ type StoredDaybreakIdentity = Pick<CodexModelEntitlementCredentialSnapshot, "acc
 /** Recheck the current roster and credential after pacing/backoff, without fetching or refreshing a token. */
 export function daybreakGrantStillCurrent(
   headers: Headers, model: string, stored?: StoredDaybreakIdentity,
-  now = Date.now(), version = resolveCodexEntitlementClientVersion(),
+  now = Date.now(), version = resolveCodexEntitlementClientVersion(), native = false,
 ): boolean {
   const credential = directCallerCredential(headers);
   if (!credential) return false;
   const source = stored ?? credential;
   const roster = accountModelsCache.get(cacheKeyFor(source.accountId, version));
   if (!roster?.confirmed || roster.expiresAt <= now || roster.credentialIdentity !== source.credentialIdentity
-    || roster.credentialFingerprint !== credentialFingerprint(credential) || !roster.models.has(DAYBREAK_BLUE_ALIAS)
+    || roster.credentialFingerprint !== credentialFingerprint(credential) || (!native && !roster.models.has(DAYBREAK_BLUE_ALIAS))
     || !roster.models.has(model) || !roster.accessProgramsByModel?.get(model)?.cyber?.includes("daybreak_blue")) return false;
   if (!stored) return true;
   if (stored.accountId === MAIN_CODEX_ACCOUNT_ID) {
@@ -1325,12 +1330,24 @@ export function daybreakGrantStillCurrent(
     && `pool:${record.generation}:${credential.chatgptAccountId}` === stored.credentialIdentity;
 }
 
+/** Check a caller-owned candidate without treating a failed discovery operation as a denial. */
+export async function hasCredentialDaybreakGrant(headers: Headers, preferred?: string, native = false): Promise<boolean> {
+  try {
+    await resolveCredentialDaybreakModel(headers, preferred, { native });
+    return true;
+  } catch (error) {
+    if (error instanceof CodexDaybreakSelectionError) return false;
+    throw error;
+  }
+}
+
 /** Check the exact token/account pair that will be sent, including a caller-owned Direct credential. */
 export async function resolveCredentialDaybreakModel(
   headers: Headers,
   preferred?: string,
   options: Pick<CodexModelEntitlementResolveOptions, "fetcher" | "now" | "clientVersion"> & {
     stored?: StoredDaybreakIdentity;
+    native?: boolean;
   } = {},
 ): Promise<string> {
   const mainReadEpoch = options.stored?.accountId === MAIN_CODEX_ACCOUNT_ID ? codexCredentialMutationEpoch() : undefined;
@@ -1342,7 +1359,7 @@ export async function resolveCredentialDaybreakModel(
   const roster = await modelsForCredential(exact, options.fetcher ?? fetch, options.now ?? Date.now(),
     version, version, mainReadEpoch, fingerprint);
   if (roster.credentialFingerprint !== fingerprint || retiredAccountModels.has(roster)) return selectCodexDaybreakModel([], preferred);
-  return selectCodexDaybreakModel(rosterDaybreakModels(roster), preferred);
+  return selectCodexDaybreakModel(rosterDaybreakModels(roster, options.native ? preferred : undefined), preferred);
 }
 
 /** Settings-only projection. Do not fetch, refresh tokens or expose a past caller's Direct roster. */
@@ -1371,6 +1388,15 @@ export function cachedCodexDaybreakModelOptions(config: OcxConfig): string[] {
     }
   }
   return sortCodexDaybreakModels(result);
+}
+
+/** A late Auto choice must not bypass the Pool roster check or trigger account selection.
+ * Never refresh credentials or fetch a roster merely to upgrade a request. */
+export function cachedUltraFastGrant(accountId: string, modelId: string, now: number, headers: Headers): boolean {
+  const roster = accountModelsCache.get(cacheKeyFor(accountId, ultraFastEntitlementClientVersion()));
+  if (!roster?.confirmed || roster.expiresAt <= now || retiredAccountModels.has(roster) || !roster.ultraFastModels?.has(modelId)) return false;
+  const credential = directCallerCredential(headers);
+  return !!credential && roster.credentialFingerprint === credentialFingerprint(credential);
 }
 
 /**
