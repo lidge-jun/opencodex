@@ -111,8 +111,9 @@ The same boundary covers the session-gated `/api/codex-prompt` writes: read them
 `ocx inspect codex-prompt`, and leave the writes to the dashboard.
 
 It also covers paid OpenAI Batch jobs, which spend the user's API credit. Prepare
-`ocx batch submit ... --dry-run` and read status or results, but leave the paid submit
-to the user's own terminal; the CLI refuses agent-driven submissions.
+an offline `ocx batch review` receipt or a `--dry-run` preview and read status or
+results with authorized credentials. The user runs paid `ocx batch submit` or
+`ocx batch approve` in their own terminal.
 
 ## Secret-bearing commands
 

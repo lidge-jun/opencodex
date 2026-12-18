@@ -330,11 +330,34 @@ export function isApiTargetCaptureCurrent(capture: ApiTargetCapture): boolean {
   return targetCaptureMatches(capture);
 }
 
+// A wire response with similar error text cannot prove that no request was sent.
+const localTargetCheckFailures = new WeakSet<Response>();
+const verifiedRequestTargets = new WeakMap<RequestInit, ApiTargetCapture>();
+
+export function supportsVerifiedApiTarget(capture: ApiTargetCapture): boolean {
+  return capture.transport !== "relay" || ensureTargets().relayTargetCheck === "expected-target-v1";
+}
+
+function canReplayTargetRequest(init: RequestInit | undefined): boolean {
+  const capture = init && verifiedRequestTargets.get(init);
+  return !capture || (targetCaptureMatches(capture) && supportsVerifiedApiTarget(capture));
+}
+
+export function isLocalTargetCheckFailure(response: Response): boolean {
+  return localTargetCheckFailures.has(response);
+}
+
+function targetCheckUnavailableResponse(): Response {
+  const response = Response.json({ error: "target_check_unavailable" }, { status: 503 });
+  localTargetCheckFailures.add(response);
+  return response;
+}
+
 async function legacyRelayPreflight(capture: ApiTargetCapture): Promise<Response | null> {
   try {
     const machineBase = runtime("machine").target.baseUrl;
     const response = await globalThis.fetch(`${machineBase}/api/machine/status`, { cache: "no-store" });
-    if (!response.ok) return Response.json({ error: "target_check_unavailable" }, { status: 503 });
+    if (!response.ok) return targetCheckUnavailableResponse();
     const status = await response.json().catch(() => null) as { sharedServerOrigin?: unknown } | null;
     if (typeof status?.sharedServerOrigin !== "string" || status.sharedServerOrigin !== capture.origin) {
       try { window.dispatchEvent(new window.Event(TARGET_CHANGED_EVENT)); } catch { /* non-browser */ }
@@ -345,7 +368,7 @@ async function legacyRelayPreflight(capture: ApiTargetCapture): Promise<Response
     } catch { /* non-browser */ }
     return null;
   } catch {
-    return Response.json({ error: "target_check_unavailable" }, { status: 503 });
+    return targetCheckUnavailableResponse();
   }
 }
 
@@ -359,10 +382,12 @@ export async function targetFetch(
   capture: ApiTargetCapture,
   input: RequestInfo | URL,
   init?: RequestInit,
+  options?: { requireVerifiedTarget: boolean },
 ): Promise<Response> {
   // Every stale capture is refused before authentication or fetch, regardless of who
   // created it. A render-owned capture changes only the capture point, not the fence.
   if (!targetCaptureMatches(capture)) return targetChangedResponse();
+  if (options?.requireVerifiedTarget && !supportsVerifiedApiTarget(capture)) return targetCheckUnavailableResponse();
   let requestUrl: URL;
   try {
     requestUrl = new URL(input instanceof Request ? input.url : String(input), window.location.href);
@@ -391,7 +416,12 @@ export async function targetFetch(
       if (!targetCaptureMatches(capture)) return targetChangedResponse();
     }
   }
-  const response = await globalThis.fetch(input, { ...init, headers });
+  const requestInit: RequestInit = { ...init, headers };
+  if (options?.requireVerifiedTarget) {
+    requestInit.redirect = "error";
+    verifiedRequestTargets.set(requestInit, capture);
+  }
+  const response = await globalThis.fetch(input, requestInit);
   if (capture.transport === "relay" && response.status === 409) {
     const body = await response.clone().json().catch(() => null) as { error?: unknown } | null;
     if (body?.error === "target_changed") {
@@ -833,9 +863,12 @@ export function installApiAuthFetch(): void {
       if (await isProviderAccountAuth401(path, response, callerSignal)) return finish(response);
       if (callerSignal?.aborted) return response;
     }
+    // A retired target cannot recover this 401. Leave the current Usage session intact.
+    if (!canReplayTargetRequest(init)) return response;
     const recoverUsage = usageRequest && !callerSignal?.aborted;
     if (classified.plane === "shared" && state.generation === generation) denyUsageSession(usageGeneration);
-    if (runtimes.get(classified.plane) !== state || state.logoutBarrier) return response;
+    // Usage invalidation synchronously notifies listeners that can change the target.
+    if (runtimes.get(classified.plane) !== state || state.logoutBarrier || !canReplayTargetRequest(init)) return response;
     const refreshed = state.session.token;
     if (refreshed && (refreshed !== token || state.generation !== generation)) {
       const revision = sessionSnapshot(state);
@@ -876,7 +909,7 @@ export function installApiAuthFetch(): void {
       if ((recoverUsage || !callerSignal?.aborted) && !hasApiSession(classified.plane)) reportSessionEvent(classified.plane, SESSION_UNAVAILABLE_EVENT);
       return response;
     }
-    if (callerSignal?.aborted) return response;
+    if (callerSignal?.aborted || !canReplayTargetRequest(init)) return response;
     const [retryInput, retryInit] = withAuth(classified.plane, input, init, next.token);
     const retry = await originalFetch(retryInput, retryInit);
     if (retry.status === 401 && isCurrentRevision(classified.plane, next)) {

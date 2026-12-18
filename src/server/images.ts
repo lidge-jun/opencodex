@@ -864,6 +864,11 @@ export async function handleImages(
     const { provider } = forward;
     try {
       headers = mergeCodexSelectedHeaders({ "content-type": "application/json", ...provider.headers }, forward.headers);
+      const routing = req.headers.get("x-openai-account-routing-override");
+      const callerAuth = req.headers.get("authorization");
+      if (forward.authContext.kind === "main" && callerAuth && headers.get("authorization") === callerAuth && routing) {
+        headers.set("x-openai-account-routing-override", routing);
+      }
       assertImagesUpstreamAuthorization(headers, config);
     } catch {
       releaseForwardProbe();
@@ -1007,6 +1012,8 @@ export async function handleImages(
     const relayHeaders: Record<string, string> = {};
     const contentType = upstreamResponse.headers.get("content-type");
     if (contentType) relayHeaders["content-type"] = contentType;
+    const imageRequestId = upstreamResponse.headers.get("x-codex-imagegen-request-id");
+    if (imageRequestId && /^[A-Za-z0-9._~:+/=-]{1,256}$/.test(imageRequestId)) relayHeaders["x-codex-imagegen-request-id"] = imageRequestId;
     // Fetch represents 204/205/304 responses with a null body. Preserve that
     // invariant: constructing those statuses with even an empty Uint8Array throws.
     const relayBody = upstreamResponse.body === null ? null : observed.bytes;

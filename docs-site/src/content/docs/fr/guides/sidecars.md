@@ -49,9 +49,10 @@ avant l'événement terminal. Ce traitement reste inchangé avec ou sans `stream
 à la décision de recherche — les appels d'outils et tout ce qui suit la limite du premier appel — restent dans le tampon afin que la
 décision concernant `web_search` demeure atomique.
 
-Le résultat injecté est enveloppé dans une limite de données non fiables, limité en longueur et dédupliqué par
-URL source. Dans les tours à sortie structurée (`json_schema` / `json_object`), il est fourni sous une forme compacte
-plutôt qu'en prose. Pour les modèles routés limités au texte, le modèle de recherche doit également décrire
+opencodex traite les résultats comme des données non fiables et limite leur longueur. Une même URL peut
+figurer dans les résultats de plusieurs requêtes d’un lot. La liste des citations du lot est établie séparément
+et ne contient chaque URL qu’une seule fois. Pour les tours à sortie structurée (`json_schema` / `json_object`),
+les résultats sont transmis en JSON compact. Pour les modèles routés limités au texte, le modèle de recherche doit également décrire
 les images pertinentes et inclure leurs URL sources.
 
 ```json

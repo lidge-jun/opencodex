@@ -72,7 +72,7 @@ Host devbox
 ocx disconnect
 ```
 
-要断开由子机发起的链接，请在子机上运行 `ocx disconnect`。该命令会断开客户端隧道，并通过 SSH 在 Home 上撤销链接。如果 Home 撤销失败，命令会输出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+要断开由子机发起的链接，请在子机上运行 `ocx disconnect`。该命令会断开客户端隧道，并通过 SSH 在 Home 上撤销链接。如果 Home 撤销失败，命令会输出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` 该撤销依赖子机上的 `client-link.json`：如果该文件缺失或指向其他链接，则不会执行撤销，也不会输出相关提示，因此请在重新连接之前在 Home 上运行 `ocx link revoke --link-id <linkId>`。
 
 ## 安全
 

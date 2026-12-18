@@ -17,6 +17,7 @@
  * Codex processes. Both are ruled out by the issue.
  */
 import { catalogEffortCompatibility, codexSupportedReasoningEfforts } from "../codex/catalog/effort";
+import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import type { RawEntry } from "../codex/catalog/parsing";
 
 export type ClientCatalogCompatibility =
@@ -32,6 +33,7 @@ export type ClientCatalogCompatibility =
 export interface CatalogCompatibilityDeps {
   /** Injected in tests; defaults to observing the selected local Codex runtime. */
   supportedEfforts?: () => ReadonlySet<string> | null;
+  recoverRuntime?: (accepts: (supported: ReadonlySet<string>) => boolean) => boolean;
 }
 
 /** State of the materialized client catalog file, as `ocx connect status` already reports it. */
@@ -129,6 +131,10 @@ export class ClientCatalogIncompatibleError extends Error {
 export function assertClientCatalogCompatible(body: string, deps: CatalogCompatibilityDeps = {}): void {
   const assessment = assessClientCatalogCompatibility(body, deps);
   if (assessment.kind !== "incompatible") return;
+  const recover = deps.recoverRuntime ?? (deps.supportedEfforts ? undefined :
+    (accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts))));
+  const models = parseModels(body);
+  if (models && recover?.(supported => catalogEffortCompatibility(models, supported).compatible)) return;
   throw new ClientCatalogIncompatibleError(assessment.unsupportedEfforts, assessment.affectedModels);
 }
 

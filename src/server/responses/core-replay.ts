@@ -1,5 +1,5 @@
 import { bindAnthropicRejectionPolicy } from "../../adapters/anthropic-rejection-memo";
-import { getReasoningReplayOpaqueBlobRejection } from "../../responses/reasoning-replay-cache";
+import { getReasoningReplayOpaqueBlobRejection, reasoningCiphertextFingerprint } from "../../responses/reasoning-replay-cache";
 import type {
   OcxProviderContinuationOwner,
   OcxProviderContinuationState,
@@ -135,7 +135,7 @@ export function bindRouteReasoningReplayScope(args: {
         rejected.add(blob);
       }
     }
-    if (rejected.size) stripNativeReasoningBlobs(parsed, rejected);
+    if (rejected.size) stripNativeReasoningBlobs(parsed, blob => rejected.has(blob));
   }
   const continuationDestinationIdentity = providerContinuationDestinationIdentity(parsed, provider);
   const continuationOwner = providerContinuationOwnerFromReplayIdentity(
@@ -181,7 +181,12 @@ export function bindRouteReasoningReplayScope(args: {
   }
   const rejectionMemo = getReasoningReplayOpaqueBlobRejection(parsed._reasoningReplayScope);
   bindAnthropicRejectionPolicy(parsed, adapterName === "anthropic" ? rejectionMemo : undefined);
-  if (reasoningReplayOpaqueBlobRejectionMemoized(parsed._reasoningReplayScope)) {
+  if (adapterName !== "anthropic" && rejectionMemo?.mode === "selective") {
+    // Only the vetoed-refusal memo is selective on this route (#9701): leave out exactly the
+    // ciphertext this serving identity refused, and keep reasoning it minted later.
+    const refused = rejectionMemo.fingerprints;
+    stripNativeReasoningBlobs(parsed, blob => refused.has(reasoningCiphertextFingerprint(blob)));
+  } else if (reasoningReplayOpaqueBlobRejectionMemoized(parsed._reasoningReplayScope)) {
     if (adapterName !== "anthropic" || rejectionMemo?.mode !== "selective") parsed._stripReasoningEncryptedContent = true;
     parsed._stripNativeCompactionEncryptedContent = true;
     parsed._dropForeignReasoningItemIds = true;
@@ -191,11 +196,12 @@ export function bindRouteReasoningReplayScope(args: {
   bindProviderContinuationForRoute(parsed, continuationOwner);
 }
 
-function stripNativeReasoningBlobs(parsed: OcxParsedRequest, rejected: ReadonlySet<string>): void {
+function stripNativeReasoningBlobs(parsed: OcxParsedRequest, rejected: (blob: string) => boolean): void {
   const input = (parsed._rawBody as { input?: unknown } | undefined)?.input;
   if (Array.isArray(input)) {
     for (const item of input) {
-      if (item && typeof item === "object" && item.type === "reasoning" && rejected.has(item.encrypted_content)) {
+      if (item && typeof item === "object" && item.type === "reasoning" && typeof item.encrypted_content === "string"
+        && rejected(item.encrypted_content)) {
         delete item.encrypted_content;
         delete item.id;
       }
@@ -210,7 +216,7 @@ function stripNativeReasoningBlobs(parsed: OcxParsedRequest, rejected: ReadonlyS
         if (!item || typeof item !== "object" || Array.isArray(item)) continue;
         const reasoning = item as Record<string, unknown>;
         if (reasoning.type !== "reasoning" || typeof reasoning.encrypted_content !== "string"
-          || !rejected.has(reasoning.encrypted_content)) continue;
+          || !rejected(reasoning.encrypted_content)) continue;
         delete reasoning.encrypted_content;
         delete reasoning.id;
         part.signature = JSON.stringify(reasoning);

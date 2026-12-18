@@ -264,6 +264,9 @@ describe("--version pins the published version", () => {
     const stale = harness({ installed: "2.100.17", runtime: [live(7, "2.100.16")] });
     expect(await runHeadlessDesktopUpdate({ check: true, expectedVersion: "2.100.17" }, stale.deps)).toMatchObject({
       outcome: "old-runtime-serving", exitCode: HEADLESS_EXIT.runtimeStale, targetVersion: "2.100.17", runtime: { version: "2.100.16" } });
+    const unpinned = harness({ installed: "2.100.17", runtime: [live(7, "2.100.16")] });
+    expect(await runHeadlessDesktopUpdate({ check: true }, unpinned.deps)).toMatchObject({
+      outcome: "available", exitCode: HEADLESS_EXIT.ok, targetVersion: "2.100.18", runtime: { version: "2.100.16" } });
   });
 
   test("--version takes exactly one strict version", () => {

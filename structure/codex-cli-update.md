@@ -85,6 +85,7 @@ package plus native backing are observed together. Backing lookup follows the
 nearest-first Node lanes and is repeated while the files and ancestors remain held.
 Native handles refuse reparse points, writers and rename/delete sharing; initial
 manifest and Node identities must match the final observation. Plan paths and configured manager roots must match their held handles' normalized long DOS names; unresolvable or aliased roots refuse management.
+A sharing violation (`STATUS_SHARING_VIOLATION`, reason `sharing-violation`) means another opener holds write or delete access at that moment, such as a rename into a shared ancestor. The reader repeats the whole observation from scratch after 25, 75 and 200 ms, only while no finalize callback has run, and still refuses if the conflict outlasts those waits (#9365).
 Manager roots remain held through inspection and metadata queries. Text stays bounded to 256 KiB and Node to 128 MiB. The native backing uses the same finite 1 GiB
 `MAX_NATIVE_BACKING_BYTES` as POSIX, defined in `src/codex/cli-installation-limits.ts`.
 The native reader bounds aggregate requests to that backing plus 128 MiB Node

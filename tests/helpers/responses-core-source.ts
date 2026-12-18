@@ -64,6 +64,8 @@ export const RESPONSES_CORE_MODULES = [
   "jev-model-invoke.ts",
   // Reached from core-combo.ts: JEV effort choices and resolved native quota identity.
   "jev-combo-choice.ts",
+  // Reached from core-normalize.ts, request-prepare.ts and core-codex-account.ts: JEV subscription quota pacing.
+  "jev-quota-pacing-apply.ts",
   // Reached from core-combo.ts: the operator deniedModels policy inside a Combo ladder (#9218).
   "combo-model-denial.ts",
   // Reached from core-combo.ts: the fallback-policy guard on primary and JEV reselection hops (#9218).
@@ -116,6 +118,8 @@ export const RESPONSES_CORE_MODULES = [
   "pacing-overload.ts",
   // Reached from core.ts, the Combo loop and the physical send: Combo admission checked again at the send.
   "send-admission.ts",
+  // Reached from fetch-helpers.ts and the Codex WebSocket exchange: each send's wire record (#9434).
+  "attempt-wire-marks.ts",
   "reset-replay.ts",
   "passthrough-delivery.ts",
   // Reached from passthrough-delivery.ts: buffered combo children must honor a required tool_choice (#7456).
@@ -149,6 +153,8 @@ export const RESPONSES_CORE_MODULES = [
   "policy-refusal.ts",
   // Reached from core-pipeline.ts: the Antigravity ACP use-policy preflight (plan 080, #8480).
   "agy-acp-preflight.ts",
+  // Reached from core-pipeline.ts: the Mistral Vibe ACP use-policy preflight, which wraps the Antigravity one (#9569).
+  "vibe-acp-preflight.ts",
 ] as const;
 
 export type ResponsesCoreModule = typeof RESPONSES_CORE_MODULES[number];

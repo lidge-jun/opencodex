@@ -210,7 +210,7 @@ canoniques pour les tâches chiffrées.
 
 Le champ expérimental `plaintextV2AgentMessages` est absent d’une configuration neuve. La valeur explicite `true` ou le mode distinct `v2-plaintext` active le compilateur ; quitter ce mode conserve la préférence indépendante. Le mode fixe V2 au catalogue pour les nouvelles sessions sans priorité globale, mais le compilateur suit le réglage actuel pour les requêtes admissibles ultérieures, y compris dans les sessions V2 existantes. Il ne déchiffre pas les tâches existantes et ne réécrit pas l’historique ; sa désactivation ne supprime pas les copies conservées.
 
-La requête doit utiliser Responses et la destination finale le transport ChatGPT Codex canonique : `adapter: "openai-responses"`, `authMode: "forward"` et `https://chatgpt.com/backend-api/codex`. Les fournisseurs à clé API OpenAI, passerelles compatibles personnalisées, autres destinations et clients non Responses sont exclus. Pour les appels V2 admissibles, le compilateur traite `spawn_agent`, `send_message` et `followup_task` sans requête de récupération supplémentaire. HTTPS reste chiffré, mais le texte peut être conservé dans l’historique Codex, les requêtes des fournisseurs routés et l’état local de réponse ou de débogage. Voir [messages d’agent v2 en clair](/reference/configuration/agents/#plaintext-v2-agent-messages).
+La requête doit utiliser Responses et la destination finale le transport ChatGPT Codex canonique : `adapter: "openai-responses"`, `authMode: "forward"` et `https://chatgpt.com/backend-api/codex`. Les fournisseurs à clé API OpenAI, passerelles compatibles personnalisées, autres destinations et clients non Responses sont exclus par défaut. L’indicateur expérimental de processus `OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1` ajoute uniquement un fournisseur `openai-responses` authentifié par clé qui publie vers `https://api.openai.com/v1/responses`. Pour les appels V2 admissibles, le compilateur traite `spawn_agent`, `send_message` et `followup_task` sans requête de récupération supplémentaire. HTTPS reste chiffré, mais le texte peut être conservé dans l’historique Codex, les requêtes des fournisseurs routés et l’état local de réponse ou de débogage. Voir [messages d’agent v2 en clair](/reference/configuration/agents/#plaintext-v2-agent-messages).
 
 ### CLI
 
@@ -287,7 +287,7 @@ Codex remplit jusqu'à cinq emplacements annoncés à partir du catalogue, par p
 
 ### Les changements de mode affectent-ils les sessions en cours ?
 
-Non. Démarrez une nouvelle session Codex après avoir changé de mode. Si un hôte App de longue durée affiche toujours des informations obsolètes
+La sélection du catalogue s’applique aux nouvelles sessions ; une session en cours conserve la surface avec laquelle elle a démarré. Le compilateur en clair est différent : il suit le réglage actuel pour les requêtes admissibles suivantes, y compris celles des sessions V2 existantes. Démarrez une nouvelle session Codex après avoir changé le mode du catalogue. Si un hôte App de longue durée affiche toujours des informations obsolètes
 état du catalogue, exécutez `ocx sync` et redémarrez cette surface Codex.
 
 ### Que se passe-t-il lorsqu’opencodex ne peut pas considérer le catalogue comme fiable ?
