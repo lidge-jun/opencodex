@@ -1,5 +1,6 @@
 import { expect } from "bun:test";
-import { installEndpointHooks, test, fetch, startServer, serveUpstream } from "../helpers/claude-endpoint-lifetime";
+import { installEndpointHooks, test, fetch, startServer, serveUpstream, ownCleanup, originalFetch } from "../helpers/claude-endpoint-lifetime";
+import { redirectCanonicalCodexTo } from "../helpers/pool-retry-harness";
 import { saveConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 
@@ -68,6 +69,86 @@ test("generated agent Persistent directive reaches an opted-in route as Codex Pe
     }
     expect(captured.map(body => body.reasoning_effort)).toEqual(["disabled", "high"]);
   } finally {
+    upstream.stop(true);
+  }
+});
+
+test("a --persistent selector on an opted-in routed model sends Codex Persistent to the base model", async () => {
+  const { server: upstream, captured } = mockChatUpstreamCapturing();
+  const base = mockConfig(`${upstream.url.toString().replace(/\/$/, "")}/v1`);
+  saveConfig({
+    ...base,
+    providers: { mock: { ...base.providers.mock!, modelReasoningEfforts: { "test-model": ["low", "high", "persistent"] } } },
+  } as OcxConfig);
+  const server = startServer(0);
+  try {
+    const response = await postMessages(server.url.toString(), {
+      model: "ocx-claude-mock--test-model--persistent",
+      max_tokens: 1024,
+      stream: true,
+      thinking: { type: "adaptive" },
+      output_config: { effort: "high" },
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(captured.map(body => ({ model: body.model, effort: body.reasoning_effort }))).toEqual([
+      { model: "test-model", effort: "disabled" },
+    ]);
+  } finally {
+    await server.stop(true);
+    upstream.stop(true);
+  }
+});
+
+test("a --persistent selector on native gpt-6.3-astra carries the Codex Persistent instructions", async () => {
+  const capture: { body?: Record<string, any> } = {};
+  const upstream = serveUpstream({
+    port: 0,
+    async fetch(req) {
+      capture.body = await req.json() as Record<string, any>;
+      const frames = [
+        `event: response.created\ndata: ${JSON.stringify({ response: { id: "resp_1", status: "in_progress" } })}\n\n`,
+        `event: response.output_text.delta\ndata: ${JSON.stringify({ delta: "ok" })}\n\n`,
+        `event: response.completed\ndata: ${JSON.stringify({ response: { status: "completed", usage: { input_tokens: 1, output_tokens: 1 } } })}\n\n`,
+      ];
+      return new Response(frames.join(""), { headers: { "Content-Type": "text/event-stream" } });
+    },
+  });
+  const originalWebSocket = globalThis.WebSocket;
+  ownCleanup(() => { globalThis.WebSocket = originalWebSocket; });
+  redirectCanonicalCodexTo(upstream.url.toString());
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+    if (url.origin === "https://chatgpt.com") return originalFetch(new URL("/responses", upstream.url), init);
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  saveConfig({
+    port: 0,
+    defaultProvider: "native",
+    providers: { native: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" } },
+  } as OcxConfig);
+  const server = startServer(0);
+  try {
+    const response = await postMessages(server.url.toString(), {
+      model: "native/gpt-6.3-astra--persistent",
+      max_tokens: 1024,
+      system: [{ type: "text", text: "Keep answers brief." }],
+      thinking: { type: "adaptive" },
+      output_config: { effort: "high" },
+      messages: [{ role: "user", content: "hi" }],
+    });
+    const text = await response.text();
+    expect(response.status, text).toBe(200);
+    expect(capture.body?.model).toBe("gpt-6.3-astra");
+    expect(capture.body?.reasoning?.effort).toBe("disabled");
+    const developer = JSON.stringify(capture.body?.input?.[0]);
+    expect(developer).toContain("Keep answers brief.");
+    expect(developer).toContain("<persistent_mode>");
+    expect(developer).toContain("The task deadline is ");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await server.stop(true);
     upstream.stop(true);
   }
 });

@@ -1130,6 +1130,22 @@ For translated requests, the resolved tier appears in the request log's **Reason
 Managed native Messages log enabled thinking budgets as `budget:<tokens>` when no recognized
 `output_config.effort` is present; this logging does not change the wire body.
 
+### Codex Persistent
+
+Claude Code has no Persistent level, so OpenCodex offers two ways to request Codex Persistent on a
+route that supports it: native `gpt-6.3-astra`, or a routed model whose `modelReasoningEfforts`
+entry lists `persistent`.
+
+- **Main session:** pick the `· Persistent` row in `/model`, or type the base id with a
+  `--persistent` suffix, such as `ocx-claude-native--gpt-6.3-astra--persistent`. The row is listed for
+  native models only; a routed opt-in model is selected by typing its suffixed id. The proxy strips
+  the suffix and routes the base model. A suffix on a route without Persistent is not decoded.
+- **Generated subagents:** set `claudeCode.subagentEffort` to `persistent`.
+
+Either way the request is sent with Codex's Persistent effort and replaces the `/effort` setting.
+On a native model OpenCodex also appends the catalog's persistent-mode and turn-budget instructions
+to the system prompt, as the Codex CLI does. Their 24-hour deadline renews every 12 hours.
+
 ## Inbound translation (Messages → Responses)
 
 The proxy translates every Anthropic Messages API request into the Codex Responses API format:
