@@ -1,7 +1,7 @@
-//! Pre-output commit boundary matching `comboStreamPayloadCommitsOutput` in
-//! `src/server/responses/combo-stream-preflight.ts`.
+//! Pre-output commit boundary matching `comboStreamPayloadCommitsOutput` and
+//! terminal replayability checks in `src/server/responses/combo-stream-preflight.ts`.
 
-use crate::frame_buffer::{DEFAULT_MAX_SSE_FRAME_BYTES, max_sse_frames_per_feed};
+use crate::frame_buffer::{DEFAULT_MAX_SSE_FRAME_BYTES, TerminalKind, max_sse_frames_per_feed};
 use crate::json_lite::{JsonValue, parse_json};
 use crate::snapshot_validate::{output_field_is_empty, pre_output_control_is_safe};
 
@@ -13,6 +13,15 @@ const PRE_OUTPUT_CONTROL_EVENTS: &[&str] = &[
 ];
 
 const CODEX_METADATA_CONTROL_EVENTS: &[&str] = &["codex.rate_limits", "codex.response.metadata"];
+
+const NON_REPLAYABLE_FAILED_CODES: &[&str] = &["required_tool_not_called"];
+
+const RETRYABLE_ZERO_OUTPUT_INCOMPLETE_REASONS: &[&str] = &[
+    "adapter_eof",
+    "missing_terminal_event",
+    "upstream_stall_timeout",
+    "max_output_tokens",
+];
 
 /// Configuration for [`OutputCommitGate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +39,7 @@ impl Default for OutputCommitGateOptions {
     }
 }
 
-/// Why [`OutputCommitGate`] permanently committed the current attempt.
+/// Why [`OutputCommitGate`] permanently committed the current attempt as output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommitReason {
     OutputEvent(String),
@@ -43,16 +52,22 @@ pub enum CommitReason {
 /// Outcome of observing one chunk or SSE event at the commit boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommitDecision {
+    /// Non-committing prelude or retryable zero-output terminal.
     Hold,
+    /// Terminal accepted without client-visible output (e.g. empty `response.completed`
+    /// or a non-replayable zero-output `response.incomplete` / `response.failed`).
+    AcceptedTerminal(TerminalKind),
+    /// Irreversible client-visible output or fail-closed commit boundary reached.
     Committed(CommitReason),
 }
 
 /// Tracks whether an upstream Responses stream has remained within replay-safe
-/// prelude/control frames or has committed irreversible client-visible output.
+/// prelude/control frames, accepted a zero-output terminal, or committed output.
 #[derive(Debug, Clone)]
 pub struct OutputCommitGate {
     options: OutputCommitGateOptions,
     committed: Option<CommitReason>,
+    terminal_accepted: Option<TerminalKind>,
     buffered_bytes: usize,
     buffered_chunks: usize,
     response_created_seen: bool,
@@ -73,6 +88,7 @@ impl OutputCommitGate {
         Self {
             options,
             committed: None,
+            terminal_accepted: None,
             buffered_bytes: 0,
             buffered_chunks: 0,
             response_created_seen: false,
@@ -81,6 +97,22 @@ impl OutputCommitGate {
 
     pub fn is_committed(&self) -> bool {
         self.committed.is_some()
+    }
+
+    pub fn terminal_accepted(&self) -> Option<TerminalKind> {
+        self.terminal_accepted
+    }
+
+    /// True once either output committed or a non-replayable terminal was accepted.
+    pub fn is_settled(&self) -> bool {
+        self.committed.is_some() || self.terminal_accepted.is_some()
+    }
+
+    pub fn settled_decision(&self) -> Option<CommitDecision> {
+        if let Some(reason) = &self.committed {
+            return Some(CommitDecision::Committed(reason.clone()));
+        }
+        self.terminal_accepted.map(CommitDecision::AcceptedTerminal)
     }
 
     pub fn commit_reason(&self) -> Option<&CommitReason> {
@@ -101,8 +133,8 @@ impl OutputCommitGate {
 
     /// Account raw buffered bytes/chunks; exceeding either cap commits immediately.
     pub fn observe_chunk_bytes(&mut self, bytes: usize) -> CommitDecision {
-        if let Some(reason) = &self.committed {
-            return CommitDecision::Committed(reason.clone());
+        if let Some(decision) = self.settled_decision() {
+            return decision;
         }
         self.buffered_chunks = self.buffered_chunks.saturating_add(1);
         self.buffered_bytes = self.buffered_bytes.saturating_add(bytes);
@@ -128,32 +160,39 @@ impl OutputCommitGate {
         data: &str,
         raw_bytes: usize,
     ) -> CommitDecision {
-        if let CommitDecision::Committed(reason) = self.observe_chunk_bytes(raw_bytes) {
-            return CommitDecision::Committed(reason);
+        let byte_decision = self.observe_chunk_bytes(raw_bytes);
+        if !matches!(byte_decision, CommitDecision::Hold) {
+            return byte_decision;
         }
-        self.observe_payload_with_event(event_name, data)
+        let parsed = parse_json(data);
+        self.observe_parsed_payload(event_name, parsed.as_ref())
     }
 
     /// Observe one SSE `data` payload without adding chunk accounting.
     pub fn observe_payload(&mut self, data: &str) -> CommitDecision {
-        self.observe_payload_with_event(None, data)
+        if let Some(decision) = self.settled_decision() {
+            return decision;
+        }
+        let parsed = parse_json(data);
+        self.observe_parsed_payload(None, parsed.as_ref())
     }
 
-    fn observe_payload_with_event(
+    /// Classify an already-parsed JSON payload (sharing one parse with coordinator).
+    pub(crate) fn observe_parsed_payload(
         &mut self,
         event_name: Option<&str>,
-        data: &str,
+        parsed: Option<&JsonValue>,
     ) -> CommitDecision {
-        if let Some(reason) = &self.committed {
-            return CommitDecision::Committed(reason.clone());
+        if let Some(decision) = self.settled_decision() {
+            return decision;
         }
-        let Some(parsed) = parse_json(data) else {
+        let Some(parsed) = parsed else {
             return self.commit(CommitReason::OpaqueOrUnknown);
         };
         if parsed.as_object().is_none() {
             return self.commit(CommitReason::OpaqueOrUnknown);
         }
-        if frame_is_replay_unsafe(&parsed) {
+        if frame_is_replay_unsafe(parsed) {
             return self.commit(CommitReason::ReplayUnsafe);
         }
         let Some(event_type) = parsed.get("type").and_then(JsonValue::as_str) else {
@@ -168,10 +207,19 @@ impl OutputCommitGate {
         if event_type == "response.created" {
             self.response_created_seen = true;
         }
-        match classify_event_payload(event_type, &parsed) {
-            None => CommitDecision::Hold,
-            Some(reason) => self.commit(reason),
+        match classify_event_payload(event_type, parsed) {
+            CommitDecision::Hold => CommitDecision::Hold,
+            CommitDecision::AcceptedTerminal(kind) => self.accept_terminal(kind),
+            CommitDecision::Committed(reason) => self.commit(reason),
         }
+    }
+
+    fn accept_terminal(&mut self, kind: TerminalKind) -> CommitDecision {
+        if self.terminal_accepted.is_none() && self.committed.is_none() {
+            self.terminal_accepted = Some(kind);
+        }
+        self.settled_decision()
+            .unwrap_or(CommitDecision::AcceptedTerminal(kind))
     }
 
     fn commit(&mut self, reason: CommitReason) -> CommitDecision {
@@ -182,16 +230,11 @@ impl OutputCommitGate {
     }
 }
 
+/// Matches `responsesFrameIsReplayUnsafe` in `src/server/responses/codex-ws-wire.ts:231-235`.
 fn frame_is_replay_unsafe(payload: &JsonValue) -> bool {
     let marked = |obj: &JsonValue| -> bool {
-        for key in ["replayUnsafe", "replay_unsafe"] {
-            if let Some(val) = obj.get(key)
-                && val.as_bool() != Some(false)
-            {
-                return true;
-            }
-        }
-        false
+        obj.get("replayUnsafe")
+            .is_some_and(|val| val.as_bool() != Some(false))
     };
     marked(payload)
         || payload
@@ -200,45 +243,115 @@ fn frame_is_replay_unsafe(payload: &JsonValue) -> bool {
             .is_some_and(marked)
 }
 
-fn classify_event_payload(event_type: &str, payload: &JsonValue) -> Option<CommitReason> {
+fn classify_event_payload(event_type: &str, payload: &JsonValue) -> CommitDecision {
     if PRE_OUTPUT_CONTROL_EVENTS.contains(&event_type) {
         return if pre_output_control_is_safe(payload) {
-            None
+            CommitDecision::Hold
         } else {
-            Some(CommitReason::OpaqueOrUnknown)
+            CommitDecision::Committed(CommitReason::OpaqueOrUnknown)
         };
     }
     if CODEX_METADATA_CONTROL_EVENTS.contains(&event_type) {
-        return None;
+        return CommitDecision::Hold;
     }
     if event_type == "response.output_text.delta" {
         return match payload.get("delta") {
-            None => None,
-            Some(val) if val.as_str() == Some("") => None,
-            Some(_) => Some(CommitReason::OutputEvent(event_type.to_owned())),
+            None => CommitDecision::Hold,
+            Some(val) if val.as_str() == Some("") => CommitDecision::Hold,
+            Some(_) => CommitDecision::Committed(CommitReason::OutputEvent(event_type.to_owned())),
         };
     }
-    if matches!(event_type, "response.failed" | "response.incomplete") {
-        let root_empty = output_field_is_empty(payload.get("output"));
-        let nested_empty = payload
-            .get("response")
-            .map(|r| output_field_is_empty(r.get("output")))
-            .unwrap_or(true);
+    let root_empty = output_field_is_empty(payload.get("output"));
+    let nested_empty = payload
+        .get("response")
+        .map(|r| output_field_is_empty(r.get("output")))
+        .unwrap_or(true);
+    if event_type == "response.completed" {
         return if root_empty && nested_empty {
-            None
+            CommitDecision::AcceptedTerminal(TerminalKind::Completed)
         } else {
-            Some(CommitReason::OutputEvent(event_type.to_owned()))
+            CommitDecision::Committed(CommitReason::OutputEvent(event_type.to_owned()))
+        };
+    }
+    if event_type == "response.incomplete" {
+        if !root_empty || !nested_empty {
+            return CommitDecision::Committed(CommitReason::OutputEvent(event_type.to_owned()));
+        }
+        return if incomplete_carriers_veto_replay(payload) {
+            CommitDecision::AcceptedTerminal(TerminalKind::Incomplete)
+        } else {
+            CommitDecision::Hold
+        };
+    }
+    if event_type == "response.failed" {
+        if !root_empty || !nested_empty {
+            return CommitDecision::Committed(CommitReason::OutputEvent(event_type.to_owned()));
+        }
+        return if failed_code_is_non_replayable(payload) {
+            CommitDecision::AcceptedTerminal(TerminalKind::Failed)
+        } else {
+            CommitDecision::Hold
         };
     }
     if is_known_output_or_tool_event(event_type) {
-        return Some(CommitReason::OutputEvent(event_type.to_owned()));
+        return CommitDecision::Committed(CommitReason::OutputEvent(event_type.to_owned()));
     }
-    Some(CommitReason::OpaqueOrUnknown)
+    CommitDecision::Committed(CommitReason::OpaqueOrUnknown)
+}
+
+/// Matches `incompleteCarriersVetoReplay` and `classifyIncompleteReplayReason`
+/// in `src/server/responses/combo-stream-preflight.ts:253-265, 503-508`.
+fn incomplete_carriers_veto_replay(payload: &JsonValue) -> bool {
+    let response = payload.get("response").filter(|v| v.as_object().is_some());
+    if payload.get("end_turn").and_then(JsonValue::as_bool) == Some(false)
+        || response
+            .and_then(|r| r.get("end_turn"))
+            .and_then(JsonValue::as_bool)
+            == Some(false)
+    {
+        return true;
+    }
+    for details in [
+        payload.get("incomplete_details"),
+        response.and_then(|r| r.get("incomplete_details")),
+    ] {
+        let Some(reason) = details
+            .filter(|v| v.as_object().is_some())
+            .and_then(|d| d.get("reason"))
+        else {
+            continue;
+        };
+        if !reason.as_str().is_some_and(|s| {
+            RETRYABLE_ZERO_OUTPUT_INCOMPLETE_REASONS.contains(&s)
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+fn failed_code_is_non_replayable(payload: &JsonValue) -> bool {
+    let response = payload.get("response").filter(|v| v.as_object().is_some());
+    for carrier in [
+        response.and_then(|r| r.get("error")),
+        payload.get("error"),
+        response.and_then(|r| r.get("last_error")),
+        payload.get("last_error"),
+    ] {
+        if let Some(code) = carrier
+            .filter(|v| v.as_object().is_some())
+            .and_then(|c| c.get("code"))
+            .and_then(JsonValue::as_str)
+            && NON_REPLAYABLE_FAILED_CODES.contains(&code)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_known_output_or_tool_event(event_type: &str) -> bool {
-    event_type == "response.completed"
-        || event_type.starts_with("response.output_")
+    event_type.starts_with("response.output_")
         || event_type.starts_with("response.content_part.")
         || event_type.starts_with("response.function_call")
         || event_type.starts_with("response.custom_tool_call")
@@ -264,7 +377,7 @@ mod tests {
             r#"{"type":"response.created","response":{"id":"r1","object":"response","status":"in_progress","output":[],"reasoning":{"effort":"high"}}}"#,
             r#"{"type":"response.in_progress","sequence_number":1}"#,
             r#"{"type":"response.queued","status":"queued"}"#,
-            r#"{"type":"response.heartbeat"}"#,
+            r#"{"type":"response.heartbeat","replayUnsafe":false}"#,
             r#"{"type":"codex.rate_limits","primary":{"used_percent":10}}"#,
             r#"{"type":"codex.response.metadata","request_id":"req_1"}"#,
             r#"{"type":"response.output_text.delta","delta":""}"#,
@@ -303,7 +416,7 @@ mod tests {
                 CommitReason::OpaqueOrUnknown,
             ),
             (
-                r#"{"type":"response.created","replay_unsafe":true}"#,
+                r#"{"type":"response.created","replayUnsafe":true}"#,
                 CommitReason::ReplayUnsafe,
             ),
             (

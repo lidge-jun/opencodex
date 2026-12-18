@@ -3,8 +3,9 @@
 //! Handles arbitrary byte chunk boundaries (including 1-byte splits), WHATWG
 //! streaming UTF-8 decoding with leading BOM stripping, CR/LF/CRLF line
 //! endings (including split CRLF and consecutive `\r\r`), colonless fields,
-//! empty `event:` resets, multi-line `data:` joins, optional comments, EOF
-//! flush without trailing newline/blank line, and bounded event size limits.
+//! empty `event:` resets, multi-line `data:` joins in one payload buffer,
+//! optional comments, EOF flush without trailing newline/blank line, and
+//! bounded event size limits.
 
 use std::fmt;
 
@@ -85,8 +86,10 @@ pub struct SseDecoder {
     line_buffer: String,
     skip_lf: bool,
     event: Option<String>,
-    data_lines: Vec<String>,
-    data_lines_bytes: usize,
+    /// Accumulates all `data:` values and `\n` separators in one contiguous
+    /// buffer so empty `data` lines cannot amplify per-field `String` headers.
+    data_buffer: String,
+    has_data: bool,
     finished: bool,
     failed: Option<SseDecodeError>,
 }
@@ -114,8 +117,8 @@ impl SseDecoder {
             line_buffer: String::new(),
             skip_lf: false,
             event: None,
-            data_lines: Vec::new(),
-            data_lines_bytes: 0,
+            data_buffer: String::new(),
+            has_data: false,
             finished: false,
             failed: None,
         }
@@ -193,8 +196,9 @@ impl SseDecoder {
     fn fail(&mut self, err: SseDecodeError) -> SseDecodeError {
         self.line_buffer.clear();
         self.event = None;
-        self.data_lines.clear();
-        self.data_lines_bytes = 0;
+        self.data_buffer.clear();
+        self.data_buffer.shrink_to_fit();
+        self.has_data = false;
         self.utf8.reset();
         self.failed = Some(err.clone());
         err
@@ -259,9 +263,11 @@ impl SseDecoder {
                 5
             };
             let accounted = next_raw_bytes.saturating_sub(header_len);
+            let sep = usize::from(self.has_data);
             let logical_event_bytes = self
-                .data_lines_bytes
-                .saturating_add(self.data_lines.len())
+                .data_buffer
+                .len()
+                .saturating_add(sep)
                 .saturating_add(accounted);
             if logical_event_bytes > self.options.max_event_bytes {
                 return Err(SseDecodeError::EventTooLarge {
@@ -297,8 +303,6 @@ impl SseDecoder {
         };
         match field {
             "event" => {
-                // TS omits `event` when empty (`...(event ? { event } : {})`), so
-                // an empty `event:` / `event` clears any previously set event name.
                 self.event = if value.is_empty() {
                     None
                 } else {
@@ -306,18 +310,23 @@ impl SseDecoder {
                 };
             }
             "data" => {
+                let sep = usize::from(self.has_data);
                 let next_event_bytes = self
-                    .data_lines_bytes
-                    .saturating_add(value.len())
-                    .saturating_add(self.data_lines.len());
+                    .data_buffer
+                    .len()
+                    .saturating_add(sep)
+                    .saturating_add(value.len());
                 if next_event_bytes > self.options.max_event_bytes {
                     return Err(SseDecodeError::EventTooLarge {
                         max_bytes: self.options.max_event_bytes,
                         actual_bytes: next_event_bytes,
                     });
                 }
-                self.data_lines_bytes = self.data_lines_bytes.saturating_add(value.len());
-                self.data_lines.push(value.to_owned());
+                if self.has_data {
+                    self.data_buffer.push('\n');
+                }
+                self.data_buffer.push_str(value);
+                self.has_data = true;
             }
             _ => {}
         }
@@ -325,34 +334,19 @@ impl SseDecoder {
     }
 
     fn dispatch(&mut self, out: &mut Vec<SseRecord>) -> Result<(), SseDecodeError> {
-        if self.data_lines.is_empty() {
+        if !self.has_data {
             self.event = None;
             return Ok(());
         }
-        let payload_bytes = self
-            .data_lines_bytes
-            .saturating_add(self.data_lines.len().saturating_sub(1));
-        if payload_bytes > self.options.max_event_bytes {
+        if self.data_buffer.len() > self.options.max_event_bytes {
             return Err(SseDecodeError::EventTooLarge {
                 max_bytes: self.options.max_event_bytes,
-                actual_bytes: payload_bytes,
+                actual_bytes: self.data_buffer.len(),
             });
         }
-        let data = if self.data_lines.len() == 1 {
-            self.data_lines.pop().unwrap_or_default()
-        } else {
-            let mut joined = String::with_capacity(payload_bytes);
-            for (idx, line) in self.data_lines.drain(..).enumerate() {
-                if idx > 0 {
-                    joined.push('\n');
-                }
-                joined.push_str(&line);
-            }
-            joined
-        };
+        let data = std::mem::take(&mut self.data_buffer);
         let event = self.event.take();
-        self.data_lines.clear();
-        self.data_lines_bytes = 0;
+        self.has_data = false;
         out.push(SseRecord::Event(SseEvent { event, data }));
         Ok(())
     }
@@ -451,7 +445,6 @@ mod tests {
                 actual_bytes: 17,
             })
         );
-        // Fail-closed after error.
         assert!(fail_single.finish().is_err());
 
         let mut fail_multi = SseDecoder::with_options(opts);

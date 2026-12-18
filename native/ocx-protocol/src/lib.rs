@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod json_lite;
+mod json_terminal_scan;
 mod snapshot_validate;
 mod utf8_stream;
 

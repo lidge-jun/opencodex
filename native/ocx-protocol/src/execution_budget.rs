@@ -2,12 +2,16 @@
 //! `src/lib/request-execution-budget.ts`.
 //!
 //! Reservations deduct immediately so concurrent legs cannot double-spend a
-//! remaining slot; unused permits refund idempotently via [`ExecutionBudget::release`].
+//! remaining slot; unused permits refund idempotently via [`ExecutionBudget::release`]
+//! and are bound to their issuing budget instance.
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::turn_state::{SealReason, TurnReplaySeal};
+
+static NEXT_BUDGET_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Dispatch classification matching `SendClass` in `src/lib/request-execution-budget.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,12 +123,13 @@ impl fmt::Display for BudgetDenial {
 
 impl std::error::Error for BudgetDenial {}
 
-/// Single-use linear permit issued by [`ExecutionBudget::reserve`].
+/// Single-use linear permit bound to the [`ExecutionBudget`] that issued it.
 ///
 /// Deliberately neither `Copy` nor `Clone` so callers cannot duplicate one
 /// physical-send authorization.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DispatchPermit {
+    budget_id: u64,
     id: u64,
     send_class: SendClass,
     target_key: String,
@@ -151,25 +156,35 @@ enum PermitStatus {
     Released,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct ReservationRecord {
     status: PermitStatus,
     auxiliary: bool,
     drew_reserve: bool,
-    charged_alternate_target: bool,
-    charged_transition: bool,
+}
+
+#[derive(Debug)]
+struct TargetReservation {
+    id: u64,
+    target_key: String,
+    send_class: SendClass,
+    rebased_target: bool,
 }
 
 /// Pre-deducted execution budget for one logical request.
-#[derive(Debug, Clone)]
+///
+/// Deliberately not `Clone` so live open reservations cannot be duplicated into
+/// an independent ledger.
+#[derive(Debug)]
 pub struct ExecutionBudget {
+    budget_id: u64,
     policy: ExecutionBudgetPolicy,
     spent: u32,
     reserve_spent: bool,
     alternate_target_sends: u32,
     target_transitions: u32,
     last_target_key: Option<String>,
-    target_reservations: Vec<(u64, String)>,
+    target_reservations: Vec<TargetReservation>,
     next_permit_id: u64,
     reservations: HashMap<u64, ReservationRecord>,
     ambiguous_claimed: u32,
@@ -189,6 +204,7 @@ impl ExecutionBudget {
 
     pub fn with_policy(policy: ExecutionBudgetPolicy) -> Self {
         Self {
+            budget_id: NEXT_BUDGET_ID.fetch_add(1, Ordering::Relaxed),
             policy,
             spent: 0,
             reserve_spent: false,
@@ -295,16 +311,14 @@ impl ExecutionBudget {
         if draws_reserve {
             self.reserve_spent = true;
         }
-        if charges_alternate {
-            self.alternate_target_sends += 1;
-        }
-        if charges_transition {
-            self.target_transitions += 1;
-        }
         if !auxiliary {
-            self.target_reservations
-                .push((id, intent.target_key.clone()));
-            self.last_target_key = Some(intent.target_key.clone());
+            self.target_reservations.push(TargetReservation {
+                id,
+                target_key: intent.target_key.clone(),
+                send_class: intent.send_class,
+                rebased_target: intent.rebased_target,
+            });
+            self.recompute_target_accounting();
         }
         self.reservations.insert(
             id,
@@ -312,19 +326,21 @@ impl ExecutionBudget {
                 status: PermitStatus::Open,
                 auxiliary,
                 drew_reserve: draws_reserve,
-                charged_alternate_target: charges_alternate,
-                charged_transition: charges_transition,
             },
         );
         Ok(DispatchPermit {
+            budget_id: self.budget_id,
             id,
             send_class: intent.send_class,
             target_key: intent.target_key.clone(),
         })
     }
 
-    /// Confirm physical dispatch on a reserved permit. Succeeds at most once.
+    /// Confirm physical dispatch on a reserved permit issued by this budget.
     pub fn use_permit(&mut self, permit: &DispatchPermit) -> bool {
+        if permit.budget_id != self.budget_id {
+            return false;
+        }
         let Some(rec) = self.reservations.get_mut(&permit.id) else {
             return false;
         };
@@ -335,8 +351,15 @@ impl ExecutionBudget {
         true
     }
 
-    /// Idempotently refund an unused reservation. No-op once used or released.
+    /// Idempotently refund an unused reservation issued by this budget.
+    ///
+    /// Recomputes target transitions and alternate-target counts from surviving
+    /// reservations so releasing an earlier unused failover permit never erases
+    /// a transition still backed by a surviving send to that target.
     pub fn release(&mut self, permit: &DispatchPermit) -> bool {
+        if permit.budget_id != self.budget_id {
+            return false;
+        }
         let Some(rec) = self.reservations.get_mut(&permit.id) else {
             return false;
         };
@@ -344,28 +367,21 @@ impl ExecutionBudget {
             return false;
         }
         rec.status = PermitStatus::Released;
+        let auxiliary = rec.auxiliary;
+        let drew_reserve = rec.drew_reserve;
         self.spent = self.spent.saturating_sub(1);
-        if rec.drew_reserve {
+        if drew_reserve {
             self.reserve_spent = false;
         }
-        if rec.charged_alternate_target {
-            self.alternate_target_sends = self.alternate_target_sends.saturating_sub(1);
-        }
-        if rec.charged_transition {
-            self.target_transitions = self.target_transitions.saturating_sub(1);
-        }
-        if !rec.auxiliary {
+        if !auxiliary {
             if let Some(pos) = self
                 .target_reservations
                 .iter()
-                .position(|(rid, _)| *rid == permit.id)
+                .position(|entry| entry.id == permit.id)
             {
                 self.target_reservations.remove(pos);
             }
-            self.last_target_key = self
-                .target_reservations
-                .last()
-                .map(|(_, key)| key.clone());
+            self.recompute_target_accounting();
         }
         true
     }
@@ -386,6 +402,34 @@ impl ExecutionBudget {
         }
         self.ambiguous_claimed += 1;
         true
+    }
+
+    fn recompute_target_accounting(&mut self) {
+        let mut transitions = 0u32;
+        let mut alternates = 0u32;
+        let mut prev_target: Option<&str> = None;
+
+        for entry in &self.target_reservations {
+            let changes_target = prev_target.is_some_and(|last| last != entry.target_key);
+            let is_alternate = changes_target
+                || entry.send_class == SendClass::AccountFailover
+                || (entry.send_class == SendClass::AccountRejection
+                    && !self.policy.account_rejection_traversal)
+                || entry.send_class == SendClass::ComboFailover;
+            if !entry.rebased_target {
+                if changes_target {
+                    transitions += 1;
+                }
+                if is_alternate {
+                    alternates += 1;
+                }
+            }
+            prev_target = Some(entry.target_key.as_str());
+        }
+
+        self.target_transitions = transitions;
+        self.alternate_target_sends = alternates;
+        self.last_target_key = prev_target.map(str::to_owned);
     }
 }
 
@@ -409,7 +453,6 @@ mod tests {
         assert!(!budget.use_permit(&p1));
         assert!(!budget.release(&p1));
 
-        // Auxiliary leaves routed target history and transitions untouched.
         let aux = budget
             .reserve(
                 &DispatchIntent::new(SendClass::Auxiliary, "search:q1"),

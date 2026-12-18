@@ -1,12 +1,16 @@
 //! Minimal zero-dependency RFC 8259 JSON parser and SSE block data extractor.
 //!
 //! Bounded in nesting depth and total nodes so untrusted upstream SSE payloads
-//! cannot cause stack overflow or unbounded allocation.
+//! cannot cause stack overflow or unbounded allocation. Duplicate object keys
+//! are normalized on parse using JavaScript `JSON.parse` last-key-wins semantics.
+
+use std::collections::HashMap;
 
 use crate::sse_field_value;
 
 const MAX_JSON_DEPTH: usize = 64;
 const MAX_JSON_NODES: usize = 16_384;
+const SMALL_OBJECT_LINEAR_THRESHOLD: usize = 16;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum JsonValue {
@@ -58,7 +62,6 @@ impl JsonValue {
         matches!(self, Self::Null)
     }
 
-    /// JavaScript `JSON.parse` last-key-wins object lookup.
     pub(crate) fn get(&self, key: &str) -> Option<&JsonValue> {
         let entries = self.as_object()?;
         entries
@@ -75,6 +78,7 @@ impl JsonValue {
 
 pub(crate) fn parse_json(input: &str) -> Option<JsonValue> {
     let mut parser = JsonParser {
+        src: input,
         bytes: input.as_bytes(),
         pos: 0,
         nodes: 0,
@@ -89,7 +93,28 @@ pub(crate) fn parse_json(input: &str) -> Option<JsonValue> {
     }
 }
 
+/// Parse four strictly ASCII hexadecimal digits from `bytes[pos..pos+4]`.
+pub(crate) fn parse_hex4_at(bytes: &[u8], pos: &mut usize) -> Option<u16> {
+    let slice = bytes.get(*pos..*pos + 4)?;
+    if !slice.iter().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut val: u16 = 0;
+    for &b in slice {
+        let digit = match b {
+            b'0'..=b'9' => u16::from(b - b'0'),
+            b'a'..=b'f' => u16::from(b - b'a' + 10),
+            b'A'..=b'F' => u16::from(b - b'A' + 10),
+            _ => return None,
+        };
+        val = (val << 4) | digit;
+    }
+    *pos += 4;
+    Some(val)
+}
+
 struct JsonParser<'a> {
+    src: &'a str,
     bytes: &'a [u8],
     pos: usize,
     nodes: usize,
@@ -140,7 +165,7 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_array(&mut self, depth: usize) -> Option<JsonValue> {
-        self.pos += 1; // '['
+        self.pos += 1;
         self.skip_ws();
         let mut items = Vec::new();
         if self.bytes.get(self.pos) == Some(&b']') {
@@ -165,9 +190,10 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_object(&mut self, depth: usize) -> Option<JsonValue> {
-        self.pos += 1; // '{'
+        self.pos += 1;
         self.skip_ws();
-        let mut entries = Vec::new();
+        let mut entries: Vec<(String, JsonValue)> = Vec::new();
+        let mut index_map: Option<HashMap<String, usize>> = None;
         if self.bytes.get(self.pos) == Some(&b'}') {
             self.pos += 1;
             return Some(JsonValue::Object(entries));
@@ -184,12 +210,33 @@ impl<'a> JsonParser<'a> {
             }
             self.pos += 1;
             let value = self.parse_value(depth)?;
-            entries.push((key, value));
+
+            // Deduplicate keys using JS JSON.parse last-key-wins semantics without
+            // quadratic scans on large objects.
+            if let Some(map) = index_map.as_mut() {
+                if let Some(&idx) = map.get(&key) {
+                    entries[idx].1 = value;
+                } else {
+                    let idx = entries.len();
+                    map.insert(key.clone(), idx);
+                    entries.push((key, value));
+                }
+            } else if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| *k == key) {
+                *existing = value;
+            } else {
+                entries.push((key, value));
+                if entries.len() >= SMALL_OBJECT_LINEAR_THRESHOLD {
+                    let mut map = HashMap::with_capacity(entries.len() * 2);
+                    for (idx, (k, _)) in entries.iter().enumerate() {
+                        map.insert(k.clone(), idx);
+                    }
+                    index_map = Some(map);
+                }
+            }
+
             self.skip_ws();
             match self.bytes.get(self.pos)? {
-                b',' => {
-                    self.pos += 1;
-                }
+                b',' => self.pos += 1,
                 b'}' => {
                     self.pos += 1;
                     return Some(JsonValue::Object(entries));
@@ -205,13 +252,21 @@ impl<'a> JsonParser<'a> {
         }
         self.pos += 1;
         let mut out = String::new();
+        let mut run_start = self.pos;
+
         while let Some(&b) = self.bytes.get(self.pos) {
             match b {
                 b'"' => {
+                    if self.pos > run_start {
+                        out.push_str(&self.src[run_start..self.pos]);
+                    }
                     self.pos += 1;
                     return Some(out);
                 }
                 b'\\' => {
+                    if self.pos > run_start {
+                        out.push_str(&self.src[run_start..self.pos]);
+                    }
                     self.pos += 1;
                     let &esc = self.bytes.get(self.pos)?;
                     self.pos += 1;
@@ -225,18 +280,18 @@ impl<'a> JsonParser<'a> {
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
                         b'u' => {
-                            let code = self.parse_hex4()?;
+                            let code = parse_hex4_at(self.bytes, &mut self.pos)?;
                             if (0xD800..=0xDBFF).contains(&code) {
                                 if self.bytes.get(self.pos..self.pos + 2) == Some(b"\\u") {
                                     let saved = self.pos;
                                     self.pos += 2;
-                                    if let Some(low) = self.parse_hex4()
-                                        && (0xDC00..=0xDFFF).contains(&low)
-                                    {
+                                    let low = parse_hex4_at(self.bytes, &mut self.pos)?;
+                                    if (0xDC00..=0xDFFF).contains(&low) {
                                         let combined = 0x10000
                                             + ((u32::from(code) - 0xD800) << 10)
                                             + (u32::from(low) - 0xDC00);
                                         out.push(char::from_u32(combined).unwrap_or('\u{FFFD}'));
+                                        run_start = self.pos;
                                         continue;
                                     }
                                     self.pos = saved;
@@ -250,25 +305,17 @@ impl<'a> JsonParser<'a> {
                         }
                         _ => return None,
                     }
+                    run_start = self.pos;
                 }
                 0x00..=0x1F => return None,
                 _ => {
-                    let rest = std::str::from_utf8(&self.bytes[self.pos..]).ok()?;
-                    let ch = rest.chars().next()?;
-                    out.push(ch);
-                    self.pos += ch.len_utf8();
+                    // `self.src` is already valid UTF-8 and ASCII delimiters (< 0x80) never appear
+                    // inside multi-byte UTF-8 sequences, so advancing one byte stays O(N) overall.
+                    self.pos += 1;
                 }
             }
         }
         None
-    }
-
-    fn parse_hex4(&mut self) -> Option<u16> {
-        let slice = self.bytes.get(self.pos..self.pos + 4)?;
-        let text = std::str::from_utf8(slice).ok()?;
-        let val = u16::from_str_radix(text, 16).ok()?;
-        self.pos += 4;
-        Some(val)
     }
 
     fn parse_number(&mut self) -> Option<f64> {
@@ -277,9 +324,7 @@ impl<'a> JsonParser<'a> {
             self.pos += 1;
         }
         match self.bytes.get(self.pos)? {
-            b'0' => {
-                self.pos += 1;
-            }
+            b'0' => self.pos += 1,
             b'1'..=b'9' => {
                 self.pos += 1;
                 while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
@@ -309,8 +354,7 @@ impl<'a> JsonParser<'a> {
                 self.pos += 1;
             }
         }
-        let text = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
-        text.parse::<f64>().ok()
+        self.src[start..self.pos].parse::<f64>().ok()
     }
 }
 
@@ -354,14 +398,27 @@ mod tests {
     use super::{parse_json, sse_data_payload};
 
     #[test]
-    fn parses_objects_surrogates_and_duplicate_keys() {
+    fn parses_objects_surrogates_duplicate_keys_and_strict_hex4() {
         let v = parse_json(r#"{"a":1,"a":2,"s":"hi \uD83D\uDE80","arr":[true,null,-3.5e1]}"#)
             .expect("valid json");
         assert_eq!(v.get("a").and_then(|x| x.as_f64()), Some(2.0));
+        assert_eq!(v.as_object().map(|o| o.len()), Some(3));
         assert_eq!(v.get("s").and_then(|x| x.as_str()), Some("hi 🚀"));
-        assert_eq!(v.get("arr").and_then(|x| x.as_array()).map(|a| a.len()), Some(3));
+        assert!(parse_json(r#"{"s":"\u+061"}"#).is_none());
+        assert!(parse_json(r#"{"s":"\uD83D\u+061"}"#).is_none());
+        assert!(parse_json(r#"{"s":"\u0061"}"#).is_some());
         assert!(parse_json("{\"a\":}").is_none());
         assert!(parse_json("[1] trailing").is_none());
+    }
+
+    #[test]
+    fn parses_large_string_linearly() {
+        let payload = format!(r#"{{"text":"{}"}}"#, "한a".repeat(32_768));
+        let parsed = parse_json(&payload).expect("valid large string");
+        assert_eq!(
+            parsed.get("text").and_then(|v| v.as_str()).map(|s| s.len()),
+            Some(32_768 * 4)
+        );
     }
 
     #[test]

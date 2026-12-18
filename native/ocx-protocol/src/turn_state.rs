@@ -11,7 +11,12 @@ pub use crate::execution_budget::{
 };
 use crate::json_lite::{JsonValue, parse_json};
 
+const MAX_REPLAY_ENVELOPE_DEPTH: usize = 12;
+
+/// Matches `NON_REPLAYABLE_UPSTREAM_CODES` in `src/lib/upstream-retry.ts:189-194`.
 const REPLAY_REFUSAL_CODES: &[&str] = &[
+    "upstream_no_response",
+    "upstream_closed_before_response",
     "upstream_response_refused",
     "upstream_reset_replay_refused",
     "upstream_replay_refused",
@@ -78,10 +83,14 @@ impl TurnReplaySeal {
 }
 
 /// Unified pure sans-IO coordinator for one logical turn.
-#[derive(Debug, Clone)]
+///
+/// Deliberately not `Clone` and does not expose unrestricted `&mut ExecutionBudget`
+/// so callers cannot bypass the coordinator's live [`TurnReplaySeal`].
+#[derive(Debug)]
 pub struct TurnCoordinatorState {
     budget: ExecutionBudget,
     seal: TurnReplaySeal,
+    gate_options: OutputCommitGateOptions,
     commit_gate: OutputCommitGate,
 }
 
@@ -106,16 +115,13 @@ impl TurnCoordinatorState {
         Self {
             budget: ExecutionBudget::with_policy(budget_policy),
             seal: TurnReplaySeal::new(),
+            gate_options,
             commit_gate: OutputCommitGate::with_options(gate_options),
         }
     }
 
     pub fn budget(&self) -> &ExecutionBudget {
         &self.budget
-    }
-
-    pub fn budget_mut(&mut self) -> &mut ExecutionBudget {
-        &mut self.budget
     }
 
     pub fn seal(&self) -> TurnReplaySeal {
@@ -135,7 +141,7 @@ impl TurnCoordinatorState {
     }
 
     pub fn can_replay(&self) -> bool {
-        !self.seal.is_sealed() && !self.commit_gate.is_committed()
+        !self.seal.is_sealed() && !self.commit_gate.is_settled()
     }
 
     pub fn reserve_dispatch(
@@ -146,15 +152,40 @@ impl TurnCoordinatorState {
     }
 
     /// Physical-send backstop + single-use permit consumption.
+    ///
+    /// When a turn-carrying failover/retry attempt is confirmed while the turn
+    /// is still unsealed and uncommitted, resets the per-attempt preflight
+    /// commit gate so prior attempt chunk/byte counts do not leak across hops.
     pub fn confirm_dispatch(&mut self, permit: &DispatchPermit) -> bool {
         if !self.seal.allows_dispatch(permit.send_class()) {
             return false;
         }
-        self.budget.use_permit(permit)
+        if !self.budget.use_permit(permit) {
+            return false;
+        }
+        if !permit.send_class().is_non_turn() {
+            let _ = self.reset_attempt_commit_gate();
+        }
+        true
     }
 
     pub fn release_dispatch(&mut self, permit: &DispatchPermit) -> bool {
         self.budget.release(permit)
+    }
+
+    /// Claim an operator-granted ambiguous resend against the coordinator's live seal.
+    pub fn claim_ambiguous_resend(&mut self, limit: u32) -> bool {
+        self.budget.claim_ambiguous_resend(limit, self.seal)
+    }
+
+    /// Reset the per-attempt commit gate when still unsealed and unsettled.
+    /// Preserves both [`TurnReplaySeal`] and [`ExecutionBudget`].
+    pub fn reset_attempt_commit_gate(&mut self) -> bool {
+        if self.seal.is_sealed() || self.commit_gate.is_settled() {
+            return false;
+        }
+        self.commit_gate = OutputCommitGate::with_options(self.gate_options);
+        true
     }
 
     /// Observe `x-should-retry` header; `"false"` irreversibly seals `HeaderVeto`.
@@ -170,35 +201,69 @@ impl TurnCoordinatorState {
         self.seal.refusal()
     }
 
-    /// Observe one decoded SSE event: checks body replay veto first, then feeds
-    /// [`OutputCommitGate`], sealing `CommittedOutput` on commit.
+    /// Observe one decoded SSE event:
+    /// 1. Short-circuits without parsing once both gate and seal are settled.
+    /// 2. Enforces preflight byte/chunk limits before parsing the JSON body.
+    /// 3. Parses admitted payloads once, sharing the parsed value across body-veto
+    ///    and output-commit classification (with `BodyVeto` precedence).
     pub fn observe_sse_event(
         &mut self,
         event_name: Option<&str>,
         data: &str,
         raw_bytes: usize,
     ) -> CommitDecision {
-        if is_body_replay_veto(data) {
+        if let Some(settled) = self.commit_gate.settled_decision()
+            && self.seal.is_sealed()
+        {
+            return settled;
+        }
+        let byte_decision = self.commit_gate.observe_chunk_bytes(raw_bytes);
+        if !matches!(byte_decision, CommitDecision::Hold) {
+            self.apply_decision_seal(&byte_decision);
+            return byte_decision;
+        }
+
+        let parsed = parse_json(data);
+        if let Some(ref value) = parsed
+            && is_body_replay_veto_value(value)
+        {
             self.seal.seal(SealReason::BodyVeto);
         }
-        let decision = self.commit_gate.observe_event(event_name, data, raw_bytes);
-        if matches!(decision, CommitDecision::Committed(_)) {
-            self.seal.seal(SealReason::CommittedOutput);
-        }
+        let decision = self
+            .commit_gate
+            .observe_parsed_payload(event_name, parsed.as_ref());
+        self.apply_decision_seal(&decision);
         decision
     }
 
     pub fn seal_non_replayable(&mut self) -> SealReason {
         self.seal.seal(SealReason::NonReplayable)
     }
+
+    fn apply_decision_seal(&mut self, decision: &CommitDecision) {
+        match decision {
+            CommitDecision::Committed(_) => {
+                self.seal.seal(SealReason::CommittedOutput);
+            }
+            CommitDecision::AcceptedTerminal(_) => {
+                self.seal.seal(SealReason::NonReplayable);
+            }
+            CommitDecision::Hold => {}
+        }
+    }
 }
 
 /// Detect explicit upstream body replay vetoes (`retryable: false` or refusal codes)
-/// without matching model output text or echoed metadata.
+/// across protocol error carriers and bounded `cause`/`details`/`incomplete_details`
+/// branches, without matching model output text or echoed metadata.
 pub fn is_body_replay_veto(payload: &str) -> bool {
     let Some(parsed) = parse_json(payload) else {
         return false;
     };
+    is_body_replay_veto_value(&parsed)
+}
+
+fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
     if parsed.as_object().is_none() {
         return false;
     }
@@ -206,38 +271,62 @@ pub fn is_body_replay_veto(payload: &str) -> bool {
     let is_terminal_or_error = match event_type {
         Some("response.completed" | "response.failed" | "response.incomplete" | "error") => true,
         Some(_) => false,
-        None => parsed.has_own("error") || parsed.has_own("retryable"),
+        None => {
+            parsed.has_own("error")
+                || parsed.has_own("last_error")
+                || parsed.has_own("incomplete_details")
+                || parsed.has_own("retryable")
+        }
     };
     if !is_terminal_or_error {
         return false;
     }
 
-    let nested_response = parsed.get("response").filter(|v| v.as_object().is_some());
-    let mut containers: Vec<&JsonValue> = vec![&parsed];
-    if let Some(resp) = nested_response {
-        containers.push(resp);
+    let response = parsed.get("response").filter(|v| v.as_object().is_some());
+    let roots: [(Option<&JsonValue>, usize); 8] = [
+        (Some(parsed), 0),
+        (parsed.get("error"), 1),
+        (parsed.get("last_error"), 1),
+        (parsed.get("incomplete_details"), 1),
+        (response, 1),
+        (response.and_then(|r| r.get("error")), 2),
+        (response.and_then(|r| r.get("last_error")), 2),
+        (response.and_then(|r| r.get("incomplete_details")), 2),
+    ];
+    roots
+        .into_iter()
+        .any(|(carrier, depth)| carrier.is_some_and(|v| visit_replay_carrier(v, depth, false)))
+}
+
+fn visit_replay_carrier(value: &JsonValue, depth: usize, in_details: bool) -> bool {
+    if depth > MAX_REPLAY_ENVELOPE_DEPTH {
+        return false;
     }
-    for container in containers {
-        if container.get("retryable").and_then(JsonValue::as_bool) == Some(false) {
-            return true;
-        }
-        if let Some(code) = container.get("code").and_then(JsonValue::as_str)
-            && REPLAY_REFUSAL_CODES.contains(&code)
-        {
-            return true;
-        }
-        for key in ["error", "last_error"] {
-            if let Some(err_obj) = container.get(key).filter(|v| v.as_object().is_some()) {
-                if err_obj.get("retryable").and_then(JsonValue::as_bool) == Some(false) {
-                    return true;
-                }
-                if let Some(code) = err_obj.get("code").and_then(JsonValue::as_str)
-                    && REPLAY_REFUSAL_CODES.contains(&code)
-                {
-                    return true;
-                }
-            }
-        }
+    if in_details && let Some(items) = value.as_array() {
+        return items
+            .iter()
+            .any(|item| visit_replay_carrier(item, depth + 1, true));
+    }
+    if value.as_object().is_none() {
+        return false;
+    }
+    if value.get("retryable").and_then(JsonValue::as_bool) == Some(false) {
+        return true;
+    }
+    if let Some(code) = value.get("code").and_then(JsonValue::as_str)
+        && REPLAY_REFUSAL_CODES.contains(&code)
+    {
+        return true;
+    }
+    if let Some(cause) = value.get("cause")
+        && visit_replay_carrier(cause, depth + 1, false)
+    {
+        return true;
+    }
+    if let Some(details) = value.get("details")
+        && visit_replay_carrier(details, depth + 1, true)
+    {
+        return true;
     }
     false
 }
@@ -331,6 +420,7 @@ mod tests {
             Some(SealReason::HeaderVeto)
         );
         assert!(!vetoed.confirm_dispatch(&open));
+        assert!(!vetoed.claim_ambiguous_resend(1));
         assert!(vetoed.release_dispatch(&open));
     }
 }

@@ -1,11 +1,18 @@
 //! Frame-aware Responses SSE terminal boundary matching `src/server/relay.ts`.
 //!
-//! Drops every frame/byte after the first Responses terminal, normalizes
-//! `data: [DONE]` to emit at most once, and distinguishes clean completion,
-//! incomplete EOF, and mid-stream transport resets.
+//! Drops every frame/byte after the first Responses terminal (including
+//! cyber-policy `error` terminals normalized to `response.failed`), strips a
+//! block-leading UTF-8 BOM for classification without mutating forwarded raw
+//! bytes, normalizes `data: [DONE]` to emit at most once, and distinguishes
+//! clean completion, incomplete EOF, and mid-stream transport resets.
+
+use std::borrow::Cow;
 
 use crate::frame_buffer::{SseFrame, SseFrameBuffer, SseFrameError};
-use crate::json_lite::{parse_json, sse_data_payload};
+use crate::json_lite::sse_data_payload;
+use crate::json_terminal_scan::{CYBER_POLICY_ERROR_CODE, CyberPolicyMatch, scan_terminal_json};
+
+const UTF8_BOM: &[u8; 3] = &[0xEF, 0xBB, 0xBF];
 
 /// Terminal event kind observed at the Responses protocol boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,14 +215,14 @@ impl TerminalBoundary {
         let mut out = Vec::new();
         let mut terminal_in_batch = false;
 
-        for frame in frames {
+        for mut frame in frames {
             if frame.continuation {
                 if !terminal_in_batch {
                     out.push(frame);
                 }
                 continue;
             }
-            let text = String::from_utf8_lossy(&frame.block);
+            let text = decode_block_for_classification(&frame.block);
             let payload = sse_data_payload(&text);
             let is_done = payload.as_deref() == Some("[DONE]");
             if terminal_in_batch && !is_done {
@@ -244,14 +251,17 @@ impl TerminalBoundary {
                 continue;
             }
 
-            let terminal_kind = payload
+            let terminal_match = payload
                 .as_deref()
                 .and_then(classify_responses_terminal_payload);
+            if let Some(TerminalMatch::PolicyError(ref policy)) = terminal_match {
+                frame.block = format_policy_failed_block(policy);
+            }
             self.had_frames = true;
             out.push(frame);
-            if let Some(kind) = terminal_kind {
+            if let Some(matched) = terminal_match {
                 terminal_in_batch = true;
-                self.terminal_seen = Some(kind);
+                self.terminal_seen = Some(matched.kind());
                 if let Some(done_frame) = self.pending_done.take()
                     && !self.done_emitted
                 {
@@ -268,6 +278,13 @@ impl TerminalBoundary {
     }
 }
 
+/// Strip one leading UTF-8 BOM for block-level classification, matching
+/// non-streaming `new TextDecoder().decode(block)` in TypeScript.
+pub(crate) fn decode_block_for_classification(block: &[u8]) -> Cow<'_, str> {
+    let without_bom = block.strip_prefix(UTF8_BOM).unwrap_or(block);
+    String::from_utf8_lossy(without_bom)
+}
+
 fn is_bare_done_block(block: &str) -> bool {
     let trimmed = block.trim();
     let Some(rest) = trimmed.strip_prefix("data:") else {
@@ -276,25 +293,76 @@ fn is_bare_done_block(block: &str) -> bool {
     rest.trim_matches(|ch| ch == ' ' || ch == '\t') == "[DONE]"
 }
 
-pub(crate) fn classify_responses_terminal_payload(payload: &str) -> Option<TerminalKind> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TerminalMatch {
+    Standard(TerminalKind),
+    PolicyError(CyberPolicyMatch),
+}
+
+impl TerminalMatch {
+    fn kind(&self) -> TerminalKind {
+        match self {
+            Self::Standard(kind) => *kind,
+            Self::PolicyError(_) => TerminalKind::Failed,
+        }
+    }
+}
+
+fn classify_responses_terminal_payload(payload: &str) -> Option<TerminalMatch> {
     if payload == "[DONE]" {
         return None;
     }
-    let parsed = parse_json(payload)?;
-    match parsed.get("type")?.as_str()? {
-        "response.completed" => Some(TerminalKind::Completed),
-        "response.failed" => Some(TerminalKind::Failed),
-        "response.incomplete" => Some(TerminalKind::Incomplete),
+    let scanned = scan_terminal_json(payload)?;
+    match scanned.event_type.as_deref()? {
+        "response.completed" => Some(TerminalMatch::Standard(TerminalKind::Completed)),
+        "response.failed" => Some(TerminalMatch::Standard(TerminalKind::Failed)),
+        "response.incomplete" => Some(TerminalMatch::Standard(TerminalKind::Incomplete)),
+        "error" => scanned.policy_error.map(TerminalMatch::PolicyError),
         _ => None,
     }
 }
 
 pub(crate) fn is_responses_terminal_block(block: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(block);
+    let text = decode_block_for_classification(block);
     let Some(payload) = sse_data_payload(&text) else {
         return false;
     };
     classify_responses_terminal_payload(&payload).is_some()
+}
+
+fn format_policy_failed_block(policy: &CyberPolicyMatch) -> Vec<u8> {
+    let err_type = json_escape(&policy.error_type);
+    let msg = json_escape(&policy.message);
+    let err_json = format!(
+        r#"{{"type":{err_type},"code":"{CYBER_POLICY_ERROR_CODE}","message":{msg}}}"#
+    );
+    format!(
+        "event: response.failed\ndata: {{\"type\":\"response.failed\",\"response\":{{\"status\":\"failed\",\"error\":{err_json},\"last_error\":{err_json},\"retryable\":false}}}}"
+    )
+    .into_bytes()
+}
+
+fn json_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 2);
+    out.push('"');
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{0008}' => out.push_str("\\b"),
+            '\u{000C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let code = c as u32;
+                out.push_str(&format!("\\u{code:04x}"));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 #[cfg(test)]
@@ -357,7 +425,6 @@ mod tests {
             }
         );
 
-        // Mid-stream reset AFTER terminal stays Complete and emits one [DONE].
         let mut reset_after = TerminalBoundary::new();
         reset_after
             .feed(b"data: {\"type\":\"response.completed\"}\n\n")
@@ -373,7 +440,6 @@ mod tests {
             }
         );
 
-        // Clean EOF with unterminated terminal block flushes and synthesizes one [DONE].
         let mut synth = TerminalBoundary::new();
         synth.feed(b"data: {\"type\":\"response.failed\"}").unwrap();
         let (out, close) = synth.finish_eof().unwrap();

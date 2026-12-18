@@ -3,12 +3,14 @@
 
 use crate::json_lite::JsonValue;
 
+const MAX_TOOL_NODES: usize = 4096;
+const MAX_TOOL_DEPTH: usize = 4;
+
 const PRE_OUTPUT_EVENT_FIELDS: &[&str] = &[
     "type",
     "response",
     "sequence_number",
     "replayUnsafe",
-    "replay_unsafe",
     "error",
     "last_error",
     "incomplete_details",
@@ -57,7 +59,6 @@ const PRE_OUTPUT_SNAPSHOT_FIELDS: &[&str] = &[
     "user",
     "end_turn",
     "replayUnsafe",
-    "replay_unsafe",
 ];
 
 const PRE_OUTPUT_STRING_FIELDS: &[&str] = &[
@@ -137,14 +138,19 @@ fn conflicting_status(status: Option<&JsonValue>) -> bool {
     }
 }
 
+fn record_with_only(value: &JsonValue, allowed: &[&str]) -> bool {
+    value
+        .as_object()
+        .is_some_and(|entries| entries.iter().all(|(k, _)| allowed.contains(&k.as_str())))
+}
+
+fn optional_str(obj: &JsonValue, key: &str) -> bool {
+    obj.get(key)
+        .is_none_or(|v| v.is_null() || v.as_str().is_some())
+}
+
 fn snapshot_is_safe(snapshot: &JsonValue) -> bool {
-    let Some(entries) = snapshot.as_object() else {
-        return false;
-    };
-    if entries
-        .iter()
-        .any(|(k, _)| !PRE_OUTPUT_SNAPSHOT_FIELDS.contains(&k.as_str()))
-    {
+    if !record_with_only(snapshot, PRE_OUTPUT_SNAPSHOT_FIELDS) {
         return false;
     }
     if !output_field_is_empty(snapshot.get("output")) || conflicting_status(snapshot.get("status"))
@@ -176,13 +182,11 @@ fn snapshot_is_safe(snapshot: &JsonValue) -> bool {
     {
         return false;
     }
-    for key in PRE_OUTPUT_STRING_FIELDS {
-        if let Some(val) = snapshot.get(key)
-            && !val.is_null()
-            && val.as_str().is_none()
-        {
-            return false;
-        }
+    if PRE_OUTPUT_STRING_FIELDS
+        .iter()
+        .any(|k| !optional_str(snapshot, k))
+    {
+        return false;
     }
     for key in PRE_OUTPUT_NUMBER_FIELDS {
         if let Some(val) = snapshot.get(key)
@@ -195,6 +199,26 @@ fn snapshot_is_safe(snapshot: &JsonValue) -> bool {
     if let Some(val) = snapshot.get("parallel_tool_calls")
         && !val.is_null()
         && val.as_bool().is_none()
+    {
+        return false;
+    }
+    if let Some(tools) = snapshot.get("tools")
+        && !tools.is_null()
+    {
+        let mut remaining = MAX_TOOL_NODES;
+        if !safe_snapshot_tools(tools, &mut remaining, 0) {
+            return false;
+        }
+    }
+    if let Some(prompt) = snapshot.get("prompt")
+        && !prompt.is_null()
+        && !safe_snapshot_prompt(prompt)
+    {
+        return false;
+    }
+    if let Some(choice) = snapshot.get("tool_choice")
+        && !choice.is_null()
+        && !safe_snapshot_tool_choice(choice)
     {
         return false;
     }
@@ -227,10 +251,128 @@ fn snapshot_is_safe(snapshot: &JsonValue) -> bool {
     true
 }
 
-fn safe_snapshot_usage(value: &JsonValue) -> bool {
-    let Some(entries) = value.as_object() else {
+fn safe_snapshot_tools(value: &JsonValue, remaining: &mut usize, depth: usize) -> bool {
+    if depth > MAX_TOOL_DEPTH {
+        return false;
+    }
+    let Some(items) = value.as_array() else {
         return false;
     };
+    for tool in items {
+        if *remaining == 0 {
+            return false;
+        }
+        *remaining -= 1;
+        if tool.as_object().is_none() {
+            return false;
+        }
+        match tool.get("type").and_then(JsonValue::as_str) {
+            Some("function") => {
+                let ok = record_with_only(
+                    tool,
+                    &["type", "name", "description", "parameters", "strict"],
+                ) && tool.get("name").and_then(JsonValue::as_str).is_some()
+                    && optional_str(tool, "description")
+                    && tool
+                        .get("parameters")
+                        .is_none_or(|v| v.is_null() || v.as_object().is_some())
+                    && tool
+                        .get("strict")
+                        .is_none_or(|v| v.is_null() || v.as_bool().is_some());
+                if !ok {
+                    return false;
+                }
+            }
+            Some("custom") => {
+                if !record_with_only(tool, &["type", "name", "description", "format"])
+                    || tool.get("name").and_then(JsonValue::as_str).is_none()
+                    || !optional_str(tool, "description")
+                {
+                    return false;
+                }
+                if let Some(fmt) = tool.get("format")
+                    && !fmt.is_null()
+                {
+                    let ok = record_with_only(fmt, &["type", "syntax", "definition"])
+                        && matches!(
+                            fmt.get("type").and_then(JsonValue::as_str),
+                            Some("text" | "grammar")
+                        )
+                        && optional_str(fmt, "syntax")
+                        && optional_str(fmt, "definition");
+                    if !ok {
+                        return false;
+                    }
+                }
+            }
+            Some("tool_search") => {
+                let ok = record_with_only(tool, &["type", "execution", "description"])
+                    && tool.get("execution").and_then(JsonValue::as_str) == Some("client")
+                    && optional_str(tool, "description");
+                if !ok {
+                    return false;
+                }
+            }
+            Some("namespace") => {
+                let ok = record_with_only(tool, &["type", "name", "description", "tools"])
+                    && tool.get("name").and_then(JsonValue::as_str).is_some()
+                    && optional_str(tool, "description")
+                    && tool
+                        .get("tools")
+                        .is_some_and(|t| safe_snapshot_tools(t, remaining, depth + 1));
+                if !ok {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn safe_snapshot_prompt(value: &JsonValue) -> bool {
+    if !record_with_only(value, &["id", "version", "variables"])
+        || value.get("id").and_then(JsonValue::as_str).is_none()
+        || !optional_str(value, "version")
+    {
+        return false;
+    }
+    if let Some(vars) = value.get("variables")
+        && !vars.is_null()
+        && vars
+            .as_object()
+            .is_none_or(|m| m.iter().any(|(_, v)| v.as_str().is_none()))
+    {
+        return false;
+    }
+    true
+}
+
+fn safe_snapshot_tool_choice(value: &JsonValue) -> bool {
+    if let Some(s) = value.as_str() {
+        return matches!(s, "none" | "auto" | "required");
+    }
+    if !record_with_only(value, &["type", "name", "namespace", "function"])
+        || !matches!(
+            value.get("type").and_then(JsonValue::as_str),
+            Some("function" | "custom" | "tool_search")
+        )
+        || !optional_str(value, "name")
+        || !optional_str(value, "namespace")
+    {
+        return false;
+    }
+    if let Some(func) = value.get("function")
+        && !func.is_null()
+        && (!record_with_only(func, &["name"])
+            || func.get("name").and_then(JsonValue::as_str).is_none())
+    {
+        return false;
+    }
+    true
+}
+
+fn safe_snapshot_usage(value: &JsonValue) -> bool {
     const KEYS: &[&str] = &[
         "input_tokens",
         "output_tokens",
@@ -238,7 +380,7 @@ fn safe_snapshot_usage(value: &JsonValue) -> bool {
         "input_tokens_details",
         "output_tokens_details",
     ];
-    if entries.iter().any(|(k, _)| !KEYS.contains(&k.as_str())) {
+    if !record_with_only(value, KEYS) {
         return false;
     }
     for k in ["input_tokens", "output_tokens", "total_tokens"] {
@@ -267,12 +409,12 @@ fn safe_snapshot_usage(value: &JsonValue) -> bool {
 }
 
 fn safe_snapshot_reasoning(value: &JsonValue) -> bool {
-    let Some(entries) = value.as_object() else {
-        return false;
-    };
     const KEYS: &[&str] = &["effort", "summary", "generate_summary"];
     const EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
     const SUMMARIES: &[&str] = &["auto", "concise", "detailed"];
+    let Some(entries) = value.as_object() else {
+        return false;
+    };
     entries.iter().all(|(k, v)| {
         KEYS.contains(&k.as_str())
             && (v.is_null()
@@ -284,39 +426,34 @@ fn safe_snapshot_reasoning(value: &JsonValue) -> bool {
 }
 
 fn safe_snapshot_text(value: &JsonValue) -> bool {
-    let Some(entries) = value.as_object() else {
-        return false;
-    };
-    if entries
-        .iter()
-        .any(|(k, _)| !matches!(k.as_str(), "format" | "verbosity"))
-    {
-        return false;
-    }
-    if let Some(v) = value.get("verbosity")
-        && !v.is_null()
-        && v.as_str().is_none()
-    {
+    if !record_with_only(value, &["format", "verbosity"]) || !optional_str(value, "verbosity") {
         return false;
     }
     if let Some(fmt) = value.get("format")
         && !fmt.is_null()
     {
-        let Some(fobj) = fmt.as_object() else {
-            return false;
-        };
-        if fobj.iter().any(|(k, _)| {
-            !matches!(
-                k.as_str(),
-                "type" | "name" | "description" | "schema" | "strict"
-            )
-        }) {
+        if !record_with_only(fmt, &["type", "name", "description", "schema", "strict"]) {
             return false;
         }
         if !matches!(
             fmt.get("type").and_then(JsonValue::as_str),
             Some("text" | "json_object" | "json_schema")
         ) {
+            return false;
+        }
+        if !optional_str(fmt, "name") || !optional_str(fmt, "description") {
+            return false;
+        }
+        if let Some(schema) = fmt.get("schema")
+            && !schema.is_null()
+            && schema.as_object().is_none()
+        {
+            return false;
+        }
+        if let Some(strict) = fmt.get("strict")
+            && !strict.is_null()
+            && strict.as_bool().is_none()
+        {
             return false;
         }
     }
