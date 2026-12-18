@@ -123,11 +123,28 @@ function stubModelDiscoveryFor(...origins: string[]): void {
   }) as typeof fetch;
 }
 
+let activeAclOwner: symbol | undefined;
+
+async function releaseAclStubs(owner: symbol | undefined): Promise<void> {
+  if (!owner || activeAclOwner !== owner) return;
+  try {
+    await flushConfigDirHardeningForTests();
+  } finally {
+    if (activeAclOwner === owner) {
+      activeAclOwner = undefined;
+      setIcaclsRunnerForTests(null);
+      setAsyncIcaclsRunnerForTests(null);
+    }
+  }
+}
+
 beforeEach(() => {
   isolatedCodexHome = installIsolatedCodexHome("ocx-server-auth-codex-");
 });
 
 afterEach(async () => {
+  // Bun can run teardown before a timed-out body returns.
+  await releaseAclStubs(activeAclOwner);
   if (managementFixture) {
     await managementFixture.close();
     managementFixture = null;
@@ -1427,15 +1444,27 @@ describe("server local API auth", () => {
     return async () => {
       if (process.platform !== "win32") return run();
       const ok = { success: true, exitCode: 0, timedOut: false, stdout: "" };
+      const owner = Symbol();
+      activeAclOwner = owner;
       setIcaclsRunnerForTests(() => ok);
       setAsyncIcaclsRunnerForTests(async () => ok);
       try { await run(); }
-      finally {
-        try { await flushConfigDirHardeningForTests(); }
-        finally { setIcaclsRunnerForTests(null); setAsyncIcaclsRunnerForTests(null); }
-      }
+      finally { await releaseAclStubs(owner); }
     };
   }
+
+  test.skipIf(process.platform !== "win32")("late auth cleanup leaves the next case's ACL runners installed", async () => {
+    let finish!: () => void;
+    const previous = isolatedAuthCase(() => new Promise<void>(resolve => { finish = resolve; }))();
+    await isolatedAuthCase(async () => {
+      const current = activeAclOwner;
+      expect(current).toBeDefined();
+      finish();
+      await previous;
+      expect(activeAclOwner).toBe(current);
+    })();
+    expect(activeAclOwner).toBeUndefined();
+  });
 
   test("OpenAI option auth matrix keeps direct, pool, and API credentials independent", isolatedAuthCase(async () => {
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
