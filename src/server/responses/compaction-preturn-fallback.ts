@@ -390,9 +390,12 @@ export async function runWithPreTurnCompaction429Fallback(
   }
 
   if (!(await isRetryablePreTurn429Body(response, signal))) return response;
-  // Never read decorated `logCtx.provider` labels (e.g. `"anthropic-1"` or `"openai-work"`):
-  // prefer the adopted routeDecision's canonical provider, falling back to sourceRoute or preview lookup.
-  const canonicalProvider = logCtx.routeDecision?.selected?.provider ?? sourceRoute?.providerName;
+  // The combo trace records the initial pick. The last observed route can also differ
+  // from a retained 429. Prefer the provider carried by the returned failure.
+  const trace = logCtx.routeDecision;
+  const canonicalProvider = trace?.routeKind === "combo" || logCtx.comboId
+    ? logCtx.comboFailureProvider ?? sourceRoute?.providerName
+    : trace?.selected?.provider ?? sourceRoute?.providerName;
   if (!preTurnCompactionFallbackAllowed(config, {
     requestedModel: candidate.sourceModel,
     sourceProvider: canonicalProvider,

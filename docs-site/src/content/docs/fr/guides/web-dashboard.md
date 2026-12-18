@@ -144,6 +144,8 @@ d’enregistrement : un changement fait dans l’un apparaît aussitôt dans l�
 Attendez la confirmation avant de quitter **Modèles** ou de changer de serveur : les modifications
 en file d’attente et non encore envoyées sont abandonnées au départ.
 
+Si le tarif d’au moins un modèle du fournisseur est connu, **Gratuits uniquement** affiche les modèles dont les tarifs sont complets et tous nuls. OpenCodex examine ensemble `pricing`, `metadata.pricing` et `cost.text`. Tout tarif positif, y compris pour le cache, exclut le modèle. Les tarifs inconnus ou incomplets l’excluent aussi. Seul OpenCode Go peut être évalué sur la seule base de `cost.text`.
+
 ### Gérer les modèles dans l’espace fournisseur
 
 L’onglet **Modèles** d’un fournisseur liste tous ses modèles, y compris ceux qui sont désactivés,

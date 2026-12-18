@@ -39,6 +39,10 @@ test("a failed restart fences syncs admitted before it and admits new ones after
     import { join } from "node:path";
     import { getDefaultConfig, saveConfig } from ${JSON.stringify(repoPath("src/config.ts"))};
     import { clientSyncRuntimeGuard } from ${JSON.stringify(repoPath("src/client/sync-runtime.ts"))};
+    import { readServingRuntimes, recordServingRuntime } from ${JSON.stringify(repoPath("src/config/serving-runtimes.ts"))};
+    import { packageVersion } from ${JSON.stringify(repoPath("src/lib/package-version.ts"))};
+    const rival = { command: ["/old/ocx"], version: "1.0.0", servedAt: "2020-01-01T00:00:00.000Z" };
+    recordServingRuntime(rival);
     import { createLocalAttestationChallenge } from ${JSON.stringify(repoPath("src/lib/local-management-attestation.ts"))};
     import { createSystemRestartCapability, SYSTEM_RESTART_CAPABILITY_HEADER,
       SYSTEM_RESTART_EXPECTED_PID_HEADER, SYSTEM_RESTART_NONCE_HEADER, SYSTEM_RESTART_PATH
@@ -56,10 +60,12 @@ test("a failed restart fences syncs admitted before it and admits new ones after
       spawnReplacementStart: async () => {
         // No runtime serves now: the drained record is marked, and the admitted sync stands down.
         during = { stopping: readRecord().clientStopping === true, sync: verdict(admittedBefore) };
+        recordServingRuntime(rival);
         replacementFailed();
         throw new Error("fixture replacement failed");
       },
     }));
+    process.argv[1] = ${JSON.stringify(repoPath("src/cli/index.ts"))};
     const { startClientRuntime } = await import(${JSON.stringify(repoPath("src/client/runtime.ts"))});
     const config = getDefaultConfig();
     config.port = ${freePort()};
@@ -68,6 +74,7 @@ test("a failed restart fences syncs admitted before it and admits new ones after
     saveConfig(config);
     await startClientRuntime({ block: false }, { restartSupervisor: async () => null });
     const before = readRecord();
+    const censusBefore = readServingRuntimes()[0];
     // A sync already past admission when the restart arrives.
     admittedBefore = clientSyncRuntimeGuard();
     const nonce = createLocalAttestationChallenge();
@@ -89,6 +96,8 @@ test("a failed restart fences syncs admitted before it and admits new ones after
     }
     writeFileSync(join(process.env.OPENCODEX_HOME, "fence.json"), JSON.stringify({
       during,
+      initialCensus: JSON.stringify(censusBefore?.command) === JSON.stringify(before.command) && censusBefore?.version === packageVersion(),
+      rollbackCensus: JSON.stringify(readServingRuntimes()[0]?.command) === JSON.stringify(after.command),
       rolledBack: after.pid === process.pid && after.port === before.port && after.clientStopping === undefined,
       newGeneration: typeof after.servingGeneration === "string" && after.servingGeneration !== before.servingGeneration,
       admittedBefore: verdict(admittedBefore),
@@ -109,6 +118,8 @@ test("a failed restart fences syncs admitted before it and admits new ones after
     expect({ exit, fence: existsSync(join(root, "ocx", "fence.json")) }).toEqual({ exit: 0, fence: true });
     expect(JSON.parse(readFileSync(join(root, "ocx", "fence.json"), "utf8"))).toEqual({
       during: { stopping: true, sync: "client_runtime_stopping" },
+      initialCensus: true,
+      rollbackCensus: true,
       rolledBack: true,
       newGeneration: true,
       admittedBefore: "client_runtime_changed",

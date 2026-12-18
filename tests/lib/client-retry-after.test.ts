@@ -66,6 +66,12 @@ describe("formatClientRetryAfter", () => {
     expect(formatClientRetryAfter("Mon, 02 Nov 2026 25:00:00 GMT", now)).toBeUndefined();
   });
 
+  test("RFC 850 two-digit years at the 50-year boundary roll back only when later than now", () => {
+    const boundaryNow = Date.parse("2026-12-11T00:00:00Z");
+    expect(formatClientRetryAfter("Sunday, 12-Dec-76 00:00:00 GMT", boundaryNow)).toBe("0");
+    expect(formatClientRetryAfter("Thursday, 10-Dec-76 00:00:00 GMT", boundaryNow)).toBe("691200");
+  });
+
   test("anything else yields no advice", () => {
     for (const value of ["", "  ", "-1", "1e3", "Infinity", "NaN", "15s", "0x10", "must-not-echo",
       "2026-11-02T00:00:30Z", "Mon, 02 Nov 2026 00:00:30 GMT extra", "9".repeat(200), null, undefined,

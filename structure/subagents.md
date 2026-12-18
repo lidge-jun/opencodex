@@ -21,7 +21,7 @@ CLI installation inspection reason codes, including Windows deferral, follow the
 
 ## Plaintext V2 agent messages
 
-`src/responses/plaintext-v2-agent-messages.ts` owns the experimental request compiler and response restoration. `src/types/multi-agent.ts` owns the shared surface-mode type used by configuration and re-exported by catalog parsing. The legacy `plaintextV2AgentMessages` field defaults to unset; explicit true, the explicitly selected `v2-plaintext` mode, or a per-model `v2-plaintext` entry in `multiAgentModeByModel` enables it through `isPlaintextV2AgentMessagesEnabled` in `src/config/multi-agent-surface.ts`; `isPlaintextV2AgentMessagesEnabledForModel` decides per request, and a model's own entry overrides the global mode. Selecting or leaving that mode preserves the independent legacy field. Only Responses ingress to the final canonical ChatGPT forward route activates rewriting. Catalog pins affect new sessions, but the compiler predicate is evaluated for every eligible request, including later requests from existing V2 sessions. Disabling this setting does not delete retained history, provider, response-cache or diagnostic copies.
+`src/responses/plaintext-v2-agent-messages.ts` owns the experimental request compiler and response restoration. `src/types/multi-agent.ts` owns the shared surface-mode type used by configuration and re-exported by catalog parsing. The legacy `plaintextV2AgentMessages` field defaults to unset; explicit true, the explicitly selected `v2-plaintext` mode, or a per-model `v2-plaintext` entry in `multiAgentModeByModel` enables it through `isPlaintextV2AgentMessagesEnabled` in `src/config/multi-agent-surface.ts`; `isPlaintextV2AgentMessagesEnabledForModel` decides per request, and a model's own entry overrides the global mode. Selecting or leaving that mode preserves the independent legacy field. By default, only Responses ingress to the final canonical ChatGPT forward route activates rewriting. The experimental process flag described in the [configuration reference](../docs-site/src/content/docs/reference/configuration/agents.md#plaintext-v2-agent-messages) extends that opt-in to the official OpenAI key-auth Responses endpoint. Its namespace is compiled before routed tool flattening, then restored in reverse order. Catalog pins affect new sessions, but the compiler predicate is evaluated for every eligible request, including later requests from existing V2 sessions. Disabling this setting does not delete retained history, provider, response-cache or diagnostic copies.
 A default collaboration catalog is required: top-level `tools`, or, when that field is absent,
 the first input item's developer `additional_tools` catalog used by Responses Lite. Explicit
 top-level catalogs take precedence; user-role and later historical catalogs do not opt in.
@@ -124,8 +124,9 @@ injection; V2 can additionally receive natural-priority guidance when its catalo
 The helper tests pin guidance behavior, not native tool-description equivalence.
 
 A nonblank bare id in `modelPickerOrder` opts into complete-picker display ordering. Exact
-ids take precedence over raw/encoded equivalents; routed-only and empty lists keep the legacy
-ordering behavior. This does not change the separate `opencodex_spawn_priority` contract.
+ids take precedence over raw/encoded equivalents; manual routed-only and empty lists keep the
+legacy ordering behavior. Saved presets order the current visible routed rows, including featured
+rows, while retaining their natural ranks for `opencodex_spawn_priority`.
 Retained rows recompute their natural ranks from the current featured roster and account-selector
 stride before display order is applied, so a discovery outage cannot preserve an obsolete
 featured or picker rank. Canonical `opencode-go` rows retain their configured reasoning ladder
@@ -500,14 +501,13 @@ behaviors.
 
 ### Saved picker presets
 
-The Models page saves routed snapshots in `modelPickerOrder` and records their origin in
-`modelPickerOrderMode` (`alphabetical`, `provider`, `most-used`). Mode is UI provenance, not a
-catalog sorting policy: catalog writers consume the saved array. Routed-only featured/native
-bands and complete-picker natural-rank preservation remain as described above. Public
-`buildCatalogEntries` accepts the order before optional native-source inputs and applies the complete-order
-pass after building. On-disk convergence retains its existing post-merge final pass.
+The Models page saves `modelPickerOrder` and its preset in `modelPickerOrderMode`
+(`alphabetical`, `provider`, `most-used`). Writers apply presets to current routed rows,
+including outage-retained rows; manual orders and native rows keep their existing treatment.
+`buildCatalogEntries` applies the preset to live Codex lists. Most-used refreshes from the cooperative usage aggregate on visible-set changes.
+A successful commit persists it only while picker settings and inventory match; incomplete usage retains the snapshot.
 
-Claude ModelInfo ordering receives optional `{ modelPickerOrder, featured }` after `fastRows`.
+Claude ModelInfo ordering receives optional `{ modelPickerOrder, modelPickerOrderMode, featured }` after `fastRows`.
 It orders routed output groups after alias deduplication, preserving the collision winner and
 base/1M/Fast siblings. Native groups and explicit Desktop profile ownership are unchanged.
 Native Codex advertisements still follow display priority; private guidance ranks do not freeze them.

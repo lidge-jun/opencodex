@@ -1,3 +1,4 @@
+import { rememberSessionInspectorIngress } from "../session-inspector/request-log-hook";
 import { projectLocalModelRefusalLog } from "./request-log-failure-detail";
 import { carryWorkflowRefusal } from "./workflow-refusal";
 import { clientFacingModelLabel, clientFacingModelText, type ClientFacingModelLabel } from "../lib/error-destination";
@@ -196,6 +197,7 @@ export async function handleChatCompletions(
   if (logIds?.suppressProtocolTrace) suppressProtocolTrace(logCtx);
   // Set before routing so pre-dispatch refusals stay correlated. A Hermes-only id is marked as a
   // fallback, so a native id resolved later on the Responses bridge still replaces it.
+  rememberSessionInspectorIngress(logCtx, req.headers);
   assignNativeLogConversationId(logCtx, nativeLogConversationIdFromHeaders(req.headers));
   fillHermesLogConversationFallback(logCtx, req.headers);
   const translatorBudget = createTranslatorBudget();
@@ -778,6 +780,17 @@ async function handleChatCompletionsWithBudget(
     const replayRefusal = refusalCode !== undefined;
     if (refusalCode !== undefined) {
       classified.code = refusalCode;
+      // The refusal is this proxy's own no-replay verdict, not a provider rate-limit
+      // window: classifyError's 429 remap would otherwise hand the client a rate-limit
+      // type with a two-second wait for a turn that may already have run.
+      classified.type = "upstream_error";
+      // The row must say the same thing the wire does. Without these, the final seam
+      // reclassifies the projected 429 as a provider rate limit on both the code and the
+      // derived cause. The refusal code is kept as received, and the row does not claim the
+      // terminal was written here: a code read from an upstream body is upstream evidence,
+      // and the deferred logger already marks a refusal this process built as synthetic.
+      logCtx.errorCode = refusalCode;
+      logCtx.causeHint = "transport-ambiguous";
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);

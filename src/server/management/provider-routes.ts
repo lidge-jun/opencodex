@@ -747,29 +747,16 @@ function applyProviderPatchFields(
     }
     touched = true;
   }
-  if (Object.hasOwn(rawBody, "retainModels")) {
-    const value = rawBody.retainModels;
-    if (value === null) {
-      delete next.retainModels;
-    } else {
-      const error = nonBlankStringArrayConfigError(value, "retainModels");
+  for (const field of ["retainModels", "embeddingModels", "omitReasoningEffortWithToolsModels"] as const) {
+    if (!Object.hasOwn(rawBody, field)) continue;
+    const value = rawBody[field];
+    if (value === null) delete next[field];
+    else {
+      const error = nonBlankStringArrayConfigError(value, field);
       if (error) return { error };
       const models = normalizeNonBlankStringArray(value as string[]);
-      if (models.length > 0) next.retainModels = models;
-      else delete next.retainModels;
-    }
-    touched = true;
-  }
-  if (Object.hasOwn(rawBody, "omitReasoningEffortWithToolsModels")) {
-    const value = rawBody.omitReasoningEffortWithToolsModels;
-    if (value === null) {
-      delete next.omitReasoningEffortWithToolsModels;
-    } else {
-      const error = nonBlankStringArrayConfigError(value, "omitReasoningEffortWithToolsModels");
-      if (error) return { error };
-      const models = normalizeNonBlankStringArray(value as string[]);
-      if (models.length > 0) next.omitReasoningEffortWithToolsModels = models;
-      else delete next.omitReasoningEffortWithToolsModels;
+      if (models.length > 0) next[field] = models;
+      else delete next[field];
     }
     touched = true;
   }
@@ -914,7 +901,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       noJsonSchemaModels: p.noJsonSchemaModels,
       unsupportedHostedTools: p.unsupportedHostedTools,
       unsupportedHostedToolsWithClientTools: p.unsupportedHostedToolsWithClientTools,
-      retainModels: p.retainModels,
+      retainModels: p.retainModels, embeddingModels: p.embeddingModels,
       omitReasoningEffortWithToolsModels: p.omitReasoningEffortWithToolsModels,
       upstreamHttpVersion: p.upstreamHttpVersion,
       transientRetryOn5xx: p.transientRetryOn5xx,
@@ -1632,13 +1619,14 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       }
       return jsonResponse(await probeJevDecisionProvider(config, name, { signal: req.signal }));
     }
-    if (prov.liveModels === false) {
+    if (prov.liveModels === false || prov.adapter === "vibe-acp") {
       // No live discovery endpoint. Only Vertex ADC still has a credential to verify; every other
       // static catalog must stay before credential resolution/network access (e.g. Antigravity).
       const { staticCatalogConnectionTest } = await import("./static-catalog-probe");
       return jsonResponse(await staticCatalogConnectionTest(name, prov, req.signal));
     }
     if (prov.adapter === "agy-acp") return jsonResponse(await (await import("../../adapters/agy-acp/live-models")).testAgyProvider(prov));
+    if (prov.adapter === "cursor-acp") return jsonResponse(await (await import("../../adapters/cursor-acp/probe")).testCursorAcpProvider(prov));
     const { buildModelsRequest, getModelsOAuthAccessSnapshot, resolveModelsAuthToken } = await import("../../oauth");
     const antigravity = effectiveGoogleMode(name, prov) === "cloud-code-assist";
     const snapshot = prov.authMode === "oauth" && mayResolveModelsOAuth(name, config.providers[name])

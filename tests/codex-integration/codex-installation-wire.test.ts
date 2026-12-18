@@ -141,3 +141,18 @@ for (const kind of ["pool", "main", "main-pool"] as const) test(`${kind} provide
     expect(new Headers(present.headers).get(key)).toBe(original);
   }
 });
+
+for (const kind of ["pool", "main-pool"] as const) test(`${kind} does not restore a routing override in HTTP or WS preparation`, async () => {
+  const name = "x-openai-account-routing-override";
+  const ctx = { ...pool(), kind } as CodexAuthContext;
+  const headers = incoming();
+  headers.set(name, "workspace");
+  const provider = applyCodexAuthContextToProvider({ ...base, headers: { "X-Openai-Account-Routing-Override": "configured" } }, ctx, "pool");
+  const adapter = withTestTranslatorBudget(createResponsesPassthroughAdapter(provider));
+  const parsed: OcxParsedRequest = { modelId: "gpt-5", stream: true, context: { messages: [] }, options: {}, _rawBody: { model: "gpt-5", input: [] } };
+  const request = await adapter.buildRequest(parsed, { headers });
+  expect(new Headers(request.headers).has(name)).toBe(false);
+  const prepared = prepareCodexWsRequest(CODEX_RESPONSES_HTTP_URL, { headers: request.headers, body: request.body })!;
+  expect(new Headers(prepared.headers).has(name)).toBe(false);
+  expect(selectForwardHeaders(headers, provider._codexAccountOverride).has(name)).toBe(false);
+});

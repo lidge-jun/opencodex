@@ -1,5 +1,6 @@
 import type { ManagementContext } from "./context";
 import { catalogModelSlug, filterCatalogVisibleModels, nativeModelRows, listCatalogNativeSlugs } from "../../codex/catalog";
+import { resolveModelPickerPreset } from "../../codex/catalog/picker-order-policy";
 import { subagentSelectableModels } from "../../codex/subagent-selectable-models";
 import { saveConfigPreservingClaudeCode, deleteConfigTopLevelKey, mutatePersistedConfig, adoptPersistedClaudeCode, initializePersistedConfigIfMissing, observeInitialConfigState } from "../../config";
 import { captureConfigTopLevelRollback, parsedConfigRebaseDeletionKeys, projectConfigRebaseProvenance, deleteConfigObjectChildKey } from "../../config/rebase-provenance";
@@ -39,6 +40,9 @@ export async function handleSubagentModelRoutes(ctx: ManagementContext, autoAppl
     } = await import("../../codex/app-server-processes");
     const catalogState = await collectCodexAppServerCatalogStateWithin(DASHBOARD_CATALOG_STATE_DEADLINE_MS);
     const forceAvailable = subagentSelectableModels({ ...config, subagentModels: [] }, filterCatalogVisibleModels(models, config), listCatalogNativeSlugs());
+    const pickerAvailable = [...new Set(filterCatalogVisibleModels(models, config).map(catalogModelSlug).filter(slug => slug.includes("/")))];
+    const pickerOrder = resolveModelPickerPreset(config.modelPickerOrderMode, config.modelPickerOrder, pickerAvailable)
+      ?? config.modelPickerOrder ?? [];
     return jsonResponse({
       chosen, available, catalogState,
       force: config.claudeCode?.subagentModelForce ?? null,
@@ -46,8 +50,8 @@ export async function handleSubagentModelRoutes(ctx: ManagementContext, autoAppl
       forceStatus: config.claudeCode?.subagentModelForce === undefined ? null : await inspectSubagentForceStatus(
         resolveSubagentForceModel(config, {}, { entries: forceAvailable }) !== null,
       ),
-      pickerAvailable: [...new Set(filterCatalogVisibleModels(models, config).map(catalogModelSlug).filter(slug => slug.includes("/")))],
-      pickerOrder: config.modelPickerOrder ?? [],
+      pickerAvailable,
+      pickerOrder,
       pickerOrderMode: config.modelPickerOrderMode ?? null,
     });
   }

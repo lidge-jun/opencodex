@@ -233,6 +233,17 @@
       "expectedAuthHeader": "bearer"
     },
     {
+      "id": "post_data_22",
+      "method": "POST",
+      "path": "/v1/memories/trace_summarize",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "relay_data",
+      "expectedAuthHeader": "bearer"
+    },
+    {
       "id": "get_catalog",
       "method": "GET",
       "path": "/v1/catalog",

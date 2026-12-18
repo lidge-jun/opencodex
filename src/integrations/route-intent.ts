@@ -11,6 +11,7 @@ import { applyIntegrationCoordinated, disableIntegrationCoordinated, overwriteIn
 import { createAsideProfileContext, asideProfileScope, asideWriteInput, asideRootStore, listAsideProfileStores } from "./aside-profile-context";
 import { asideHomeDir } from "../clients/config-export";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
+import { ASIDE_ROOT_MISSING_MESSAGE, RouteIntentClientError, retireOrphanAsideOwners, type AsideOrphanOwner } from "./aside-orphan-ownership";
 import type { RouteClientOutcome, RouteIntentApplyInput, RouteIntentReceipt } from "./route-intent-contract";
 import { effectiveRouteIntent, readRouteIntentReceipt, routeIntentStatePath, writeRouteIntentReceipt } from "./route-intent-state";
 export { clearRouteIntentReceipt, effectiveRouteIntent, readLocalRouteIntentOff, readRouteIntentReceipt, readRouteIntentReceiptStrict, routeIntentStatePath, setLocalRouteIntentOff } from "./route-intent-state";
@@ -18,12 +19,14 @@ export type { RouteClientOutcome, RouteIntentApplyInput, RouteIntentReceipt } fr
 
 const flights = new Set<string>();
 
+type RouteFileClientId = RouteClientId & IntegrationClientId;
+
 function project(client: RouteClientId, result: WriteOutcome, target: string): RouteClientOutcome {
   return { client, target, outcome: result.ok ? "current" : result.reason === "not_installed" ? "not_installed"
     : result.state === "conflict" ? "conflict" : "failed", message: result.message };
 }
 
-async function writeClient(input: RouteIntentApplyInput, bound: IntegrationWriteInput, intent: RouteClientIntent): Promise<RouteClientOutcome> {
+async function writeClient(input: RouteIntentApplyInput, bound: IntegrationWriteInput & { clientId: RouteFileClientId }, intent: RouteClientIntent): Promise<RouteClientOutcome> {
   const state = readIntegrationState(bound);
   // An off intent never adopts an unowned block, including foreign blocks.
   if (!intent.enabled && !bound.store?.readRecords()[bound.clientId]) {
@@ -58,22 +61,18 @@ async function applyAside(input: RouteIntentApplyInput, intent: RouteClientInten
   const owners = listAsideProfileStores(rootStore).flatMap(child => {
     const records = child.store.readRecordsStrict();
     if (Object.keys(records).some(id => id !== "aside")) throw new Error("Aside profile storage names another client");
-    return records.aside ? [{ profileId: child.profileId, record: records.aside }] : [];
+    return records.aside ? [{ profileId: child.profileId, store: child.store, record: records.aside }] : [];
   });
   const owned = Boolean(legacy) || owners.length > 0;
   // No owned route means off is already proved, even without a usable account manifest.
   if (!intent.enabled && !owned) return { client: "aside", outcome: "current" };
   if (!existsSync(root)) {
-    if (owned) throw new Error("Aside installation is missing with retained route ownership");
+    // A relocated ~/.aside on an unmounted volume looks exactly like this; its ownership proof stays.
+    if (owned) throw new RouteIntentClientError(ASIDE_ROOT_MISSING_MESSAGE);
     return { client: "aside", outcome: "not_installed" };
   }
   const manifest = manifestText(root);
   const ctx = createAsideProfileContext(ownershipInput);
-  // A removed manifest entry is not evidence that its owned file was cleaned up.
-  if ((legacy && !ctx.profiles.some(profile => profile.configPath === legacy.configPath))
-    || owners.some(owner => !ctx.profiles.some(profile => profile.id === owner.profileId && profile.configPath === owner.record.configPath))) {
-    throw new Error("Aside route ownership names a profile outside the account manifest");
-  }
   if (manifestText(root) !== manifest) throw new Error("Aside account manifest changed during enumeration");
   const raw: unknown = JSON.parse(manifest);
   // Enumeration intentionally hides userIds. Prove that its entire profile roster was
@@ -85,6 +84,15 @@ async function applyAside(input: RouteIntentApplyInput, intent: RouteClientInten
     return !account || account.id !== profile.id || (account.id === snapshot.currentAccountId) !== profile.current
       || (typeof account.name === "string" ? account.name : undefined) !== profile.name;
   })) throw new Error("Aside profile enumeration does not match the account identity snapshot");
+  // A removed manifest entry is not evidence that its owned file was cleaned up: an owner naming a
+  // profile outside the manifest is retired only when its file provably no longer exists.
+  const stale: AsideOrphanOwner[] = [
+    ...(legacy && !ctx.profiles.some(profile => profile.configPath === legacy.configPath) ? [{ store: rootStore, record: legacy, profileId: null }] : []),
+    ...owners.filter(owner => !ctx.profiles.some(profile => profile.id === owner.profileId && profile.configPath === owner.record.configPath)),
+  ];
+  if (stale.length > 0) {
+    await retireOrphanAsideOwners({ root, owners: stale, manifestUnchanged: () => manifestText(root) === manifest, beforeCommit: input.beforeWrite });
+  }
   const ids = new Map<number, string>();
   if (raw && typeof raw === "object" && "accounts" in raw && Array.isArray(raw.accounts)) {
     for (const account of raw.accounts) {
@@ -161,10 +169,12 @@ export async function materializeRouteIntent(input: RouteIntentApplyInput): Prom
         receipt.outcomes[ROUTE_CLIENT_IDS.indexOf(client)] = { ...await applyClient({ ...input, overwriteConflict: input.overwriteConflict === true && (input.overwriteClient === undefined || input.overwriteClient === client) }, client, effective.clients[client]),
           intentDigest: routeClientIntentDigest(input.document, client),
           ...(effective.sources[client] === "local" ? { source: "local" as const } : {}) };
-      } catch {
+      } catch (error) {
         input.beforeWrite?.(); // Ownership loss propagates instead of looking like a disk failure.
+        // Only a refusal written for the person passes through; anything else may carry a path.
         receipt.outcomes[ROUTE_CLIENT_IDS.indexOf(client)] = { client, outcome: "failed", intentDigest: routeClientIntentDigest(input.document, client),
-          ...(effective.sources[client] === "local" ? { source: "local" as const } : {}), message: "Local client could not be reconciled safely" };
+          ...(effective.sources[client] === "local" ? { source: "local" as const } : {}),
+          message: error instanceof RouteIntentClientError ? error.message : "Local client could not be reconciled safely" };
       }
     }
     input.beforeWrite?.();
@@ -180,7 +190,7 @@ export async function materializeRouteIntent(input: RouteIntentApplyInput): Prom
  * Put a standalone integration back: one still owned, or one the person changed (their own block),
  * is kept as is; one the link disabled is applied again. An uninstalled client has nothing to do.
  */
-async function restoreStandaloneClient(input: RouteIntentApplyInput, client: IntegrationClientId, modelNames?: "alias" | "routed"): Promise<RouteClientOutcome> {
+async function restoreStandaloneClient(input: RouteIntentApplyInput, client: RouteFileClientId, modelNames?: "alias" | "routed"): Promise<RouteClientOutcome> {
   const bound: IntegrationWriteInput = { clientId: client, config: input.config, port: input.config.port, models: input.models,
     env: input.env, home: input.home, store: input.store, modelNames };
   const state = readIntegrationState(bound);
@@ -199,10 +209,10 @@ export async function cleanupRouteIntent(input: RouteIntentApplyInput,
   if (!receipt) return [];
   const document = structuredClone(receipt.document);
   for (const id of ROUTE_CLIENT_IDS) document.clients[id].enabled = false;
-  const kept = ROUTE_CLIENT_IDS.filter((id): id is IntegrationClientId => isIntegrationClientId(id) && id !== "aside" && Object.hasOwn(standalone, id));
+  const kept = ROUTE_CLIENT_IDS.filter((id): id is RouteFileClientId => isIntegrationClientId(id) && id !== "aside" && Object.hasOwn(standalone, id));
   const outcomes = (await materializeRouteIntent({ ...input, document, overwriteConflict: false,
-    onlyClients: ROUTE_CLIENT_IDS.filter(id => isIntegrationClientId(id) && !(kept as readonly string[]).includes(id)) }))
-    .outcomes.filter(row => isIntegrationClientId(row.client) && !(kept as readonly string[]).includes(row.client));
+    onlyClients: ROUTE_CLIENT_IDS.filter(id => isIntegrationClientId(id) && !kept.includes(id)) }))
+    .outcomes.filter(row => isIntegrationClientId(row.client) && !kept.includes(row.client));
   const store = input.store ?? createIntegrationStateStore();
   for (const client of kept) {
     const restore = () => restoreStandaloneClient({ ...input, store }, client, standalone[client]?.modelNames);
