@@ -108,6 +108,7 @@ import {
   resolveAnthropicMessagesUrl,
 } from "./anthropic-wire";
 export {
+  isLikelyRealAnthropicThinkingSignature,
   formatAnthropicErrorBody,
   anthropicMessagesUrl,
   ANTHROPIC_API_VERSION,
