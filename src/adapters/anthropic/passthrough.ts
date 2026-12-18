@@ -18,6 +18,7 @@
  * for every destination decides from the full source again.
  */
 import { mergeAnthropicBetaHeader } from "../../providers/anthropic-fast";
+import { applyCommandCodeProviderSessionHeader, claudeMetadataCacheKey } from "../../providers/command-code-session";
 import { applyClaudeToolPrefix, CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../../oauth/anthropic";
 import { credentialDomainFor, opaqueStateForDestination } from "../../protocols/opaque-state";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
@@ -93,6 +94,8 @@ export interface AnthropicMessagesPassthroughOptions {
   clientIdentity?: AnthropicClientIdentity;
   /** Optional conversation/session key for deterministic per-conversation X-Claude-Code-Session-Id. */
   sessionKey?: string | null;
+  incomingHeaders?: Headers | null;
+  clientPrincipalId?: string | null;
 }
 
 /** The allowlisted copy of `body` with `model` set to the wire model. Shallow: nothing is cloned. */
@@ -316,6 +319,12 @@ export function buildAnthropicMessagesPassthroughRequest(
     for (const name of Object.keys(headers)) if (configured.has(name.toLowerCase())) delete headers[name];
     Object.assign(headers, provider.headers);
   }
+  applyCommandCodeProviderSessionHeader(headers, url, {
+    incomingHeaders: options.incomingHeaders,
+    metadataSessionKey: claudeMetadataCacheKey(body.metadata),
+    sessionKey: resolvedSessionKey,
+    clientPrincipalId: options.clientPrincipalId,
+  });
   if (oauth) {
     const wireHeaders = new Headers(headers);
     if (wireHeaders.get("authorization") !== `Bearer ${provider.apiKey}` || wireHeaders.has("x-api-key")) {
