@@ -253,7 +253,7 @@ export async function prepareResponsesRequest(
   );
   // After the diagnostic above: a body prompt_cache_key stands in for a missing session header (#9137).
   const promotedSessionId = inboundWire === "responses" && options.promptCacheKeyIsSharedCohort !== true
-    ? promotePromptCacheKeySession(req.headers, body, options.admission) : undefined;
+    ? (options.promotedPromptCacheSessionId ?? promotePromptCacheKeySession(req.headers, body, options.admission)) : undefined;
   // Hard-lock side reroutes need the caller's own selection before any step rewrites it.
   const hardLockProvenance = !concreteSelection && !options.internalDecisionCall && inboundWire === "responses"
     ? captureSessionProvenance(req, config, options, body) : undefined;
@@ -414,6 +414,7 @@ export async function prepareResponsesRequest(
     restoreDirectRequestConversation(options, body, logCtx);
     return requestDispatchers.handleComboResponses(req, body, comboId, config, logCtx, {
       ...options,
+      ...(promotedSessionId ? { promotedPromptCacheSessionId: promotedSessionId } : {}),
       ...(shadowLocalScope ? { shadowFollowLocalScope: shadowLocalScope } : {}),
       // Concrete combo child selectors no longer match the shadow source model. Carry the
       // interception decision explicitly so provider-specific helper isolation still applies.

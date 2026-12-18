@@ -589,14 +589,20 @@ describe("#9845 Command Code Provider API CommandCode-Session-Id", () => {
       providers: {
         "commandcode-responses": commandcodeProvider({ adapter: "openai-responses" }),
       },
+      combos: {
+        "cc-combo": {
+          strategy: "fallback",
+          targets: [{ provider: "commandcode-responses", model: "gpt-5.6-luna" }],
+        },
+      },
     };
     const admission = { kind: "loopback" as const, source: "loopback" as const };
-    const send = async (input: string, extraHeaders: Record<string, string> = {}) => {
+    const send = async (input: string, extraHeaders: Record<string, string> = {}, model = "commandcode-responses/gpt-5.6-luna") => {
       const req = new Request("http://localhost/v1/responses", {
         method: "POST",
         headers: { "content-type": "application/json", ...extraHeaders },
         body: JSON.stringify({
-          model: "commandcode-responses/gpt-5.6-luna",
+          model,
           stream: false,
           store: false,
           prompt_cache_key: "shared-prefix",
@@ -611,21 +617,27 @@ describe("#9845 Command Code Provider API CommandCode-Session-Id", () => {
     // Two distinct headerless turns carrying the same unclassified prompt_cache_key must NOT share an ID.
     await send("conversation one");
     await send("conversation two");
+    // Combo children inherit the promoted prompt-cache provenance marker and must not collapse either.
+    await send("combo conversation one", {}, "combo/cc-combo");
+    await send("combo conversation two", {}, "combo/cc-combo");
     // Explicit session_id or x-session-affinity alongside prompt_cache_key stays stable.
     await send("conversation three turn 1", { "x-session-affinity": "aff-9845" });
     await send("conversation three turn 2", { "x-session-affinity": "aff-9845" });
     await send("conversation four turn 1", { session_id: "real-session-9845" });
     await send("conversation four turn 2", { session_id: "real-session-9845" });
 
-    expect(captured).toHaveLength(6);
+    expect(captured).toHaveLength(8);
     expect(captured[0]).toMatch(UUID_V4);
     expect(captured[1]).toMatch(UUID_V4);
     expect(captured[0]).not.toBe(captured[1]);
     expect(captured[2]).toMatch(UUID_V4);
-    expect(captured[2]).toBe(captured[3]);
+    expect(captured[3]).toMatch(UUID_V4);
+    expect(captured[2]).not.toBe(captured[3]);
     expect(captured[4]).toMatch(UUID_V4);
     expect(captured[4]).toBe(captured[5]);
-    expect(captured[4]).not.toBe(captured[2]);
+    expect(captured[6]).toMatch(UUID_V4);
+    expect(captured[6]).toBe(captured[7]);
+    expect(captured[6]).not.toBe(captured[4]);
   });
 
   test("native and bridged /v1/messages align on metadata.user_id alone and with x-claude-code-session-id", async () => {
@@ -680,13 +692,22 @@ describe("#9845 Command Code Provider API CommandCode-Session-Id", () => {
     // Combined metadata.user_id + x-claude-code-session-id parity across bridged and native lanes.
     await sendMessages("commandcode/claude-opus-5-5", jsonUserTurn1, { "x-claude-code-session-id": "claude-hdr-9845" });
     await sendMessages("commandcode-native/claude-opus-5-5", jsonUserTurn2, { "x-claude-code-session-id": "claude-hdr-9845" });
+    // Blank metadata.user_id must mint fresh random UUIDs on both bridged and native lanes.
+    await sendMessages("commandcode/claude-opus-5-5", "");
+    await sendMessages("commandcode/claude-opus-5-5", "   ");
+    await sendMessages("commandcode-native/claude-opus-5-5", "   ");
 
-    expect(captured).toHaveLength(4);
+    expect(captured).toHaveLength(7);
     expect(captured[0]).toMatch(UUID_V4);
     expect(captured[0]).toBe(captured[1]);
     expect(captured[2]).toMatch(UUID_V4);
     expect(captured[2]).toBe(captured[3]);
     expect(captured[2]).not.toBe(captured[0]);
+    expect(captured[4]).toMatch(UUID_V4);
+    expect(captured[5]).toMatch(UUID_V4);
+    expect(captured[6]).toMatch(UUID_V4);
+    expect(captured[4]).not.toBe(captured[5]);
+    expect(captured[5]).not.toBe(captured[6]);
   });
 
   test("native /v1/responses/compact scopes CommandCode-Session-Id to the admitted caller principal", async () => {
