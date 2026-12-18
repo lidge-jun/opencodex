@@ -1,33 +1,14 @@
 import { chmodSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { flushWindowsSecretAclReapsBeforeRemoval, hardenSecretDirAsync, windowsSecretAclApplies, withWindowsSecretAclSettled } from "../lib/windows-secret-acl";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { isPassiveRead } from "../lib/passive-read";
 import { trackBackgroundWork } from "../lib/background-work";
+import { getConfigDir } from "./config-dir";
 
-/**
- * Expand a leading `~` in user-supplied paths without interpreting shell
- * variables or `~user` forms that belong to the caller's shell.
- */
-export function expandUserPath(raw: string): string {
-  if (raw === "~") return homedir();
-  if (raw.startsWith("~/") || raw.startsWith("~\\")) return join(homedir(), raw.slice(2));
-  return raw;
-}
-let resolvedConfigDirCache: { raw: string | undefined; path: string } | null = null;
+export { expandUserPath, getConfigDir } from "./config-dir";
+
 const configDirHardeningFlights = new Map<string, Promise<void>>();
-
-export function getConfigDir(): string {
-  const raw = process.env["OPENCODEX_HOME"]?.trim() || undefined;
-  if (raw === "undefined" || raw === "./undefined") {
-    throw new Error('OPENCODEX_HOME resolved to "undefined"; set it to a config directory');
-  }
-  if (resolvedConfigDirCache && resolvedConfigDirCache.raw === raw) return resolvedConfigDirCache.path;
-  const path = raw ? resolve(expandUserPath(raw)) : join(homedir(), ".opencodex");
-  resolvedConfigDirCache = { raw, path };
-  return path;
-}
 
 export function getConfigPath(): string {
   return join(getConfigDir(), "config.json");

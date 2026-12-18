@@ -83,9 +83,12 @@ function clientRoleManagementRefusal(port: number): string {
   ].join("\n");
 }
 
-export async function runtimeBaseUrl(deps: RuntimeApiDeps = {}): Promise<string> {
+export async function runtimeBaseUrl(
+  deps: RuntimeApiDeps = {},
+  discovery?: Pick<LivenessIo, "deadlineAt" | "signal">,
+): Promise<string> {
   if (deps.baseUrl) return deps.baseUrl.replace(/\/$/, "");
-  const live = await (deps.findLiveProxy ?? findLiveProxy)();
+  const live = await (deps.findLiveProxy ?? findLiveProxy)(discovery);
   if (!live) throw new RuntimeApiError(PROXY_NOT_RUNNING_MESSAGE, 503, null, "proxy_not_running");
   // The role comes from the same identity-checked /healthz body liveness already parsed, so
   // this costs no extra request. Only the client role is refused: an absent role is a
