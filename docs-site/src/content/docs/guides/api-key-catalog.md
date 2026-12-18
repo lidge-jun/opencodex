@@ -1040,6 +1040,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   signed in once on the proxy host with `agy acp --login` or an interactive `agy` session. When `PATH` has no `agy`,
   as with the Desktop app opened from the macOS Finder or Dock, OpenCodex on macOS and Linux also looks for an
   executable `~/.local/bin/agy` (where the official installer puts it), `/usr/local/bin/agy` and `/opt/homebrew/bin/agy`.
+  Automatic lookup outside `PATH` requires the proxy user or root to own the executable, every directory and any symlink along the way. Directories and the executable must deny group and other writes. For a trusted shared install, set `OPENCODEX_AGY_BIN` explicitly.
   A sign-in failure returns
   HTTP 401 with code `agy_login_required` before the response starts. If the response is already streaming,
   it carries `agy_login_required` in the event stream.
