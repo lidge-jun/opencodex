@@ -13,7 +13,9 @@ import { UPSTREAM_NATIVE_ENTRIES } from "../codex/catalog/metadata";
 import { persistentModeTexts, persistentNativePin } from "../codex/catalog/persistent-reasoning";
 import { configuredPersistentReasoning } from "../reasoning-effort";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
-import { knownModelIdsForProvider, previewRouteModel } from "../router";
+import { previewRouteModel } from "../router";
+import { resolveWireProtocolOverride } from "../server/adapter-resolve";
+import { isKnownId, knownEffortRowIds } from "../server/effort-row";
 import { resolveInboundModel } from "./inbound-model-options";
 import { resolveAlias } from "./alias";
 import { resolveDesktop3pAlias } from "./desktop-3p";
@@ -26,37 +28,22 @@ export function persistentSelectorId(baseId: string): string {
   return `${baseId}${PERSISTENT_SELECTOR_SUFFIX}`;
 }
 
-function listsModel(providerName: string, provider: OcxProviderConfig, modelId: string, config: OcxConfig): boolean {
-  if (provider.disabled === true) return false;
-  const wanted = modelId.toLowerCase();
-  return knownModelIdsForProvider(providerName, provider, config).some(id => id.toLowerCase() === wanted);
-}
-
 /**
- * True when a decoded route names a model the catalog or a provider lists. A qualified route asks
- * the provider its namespace names (by name or alias); any id, including one whose slash is part
- * of the model name, is also looked up whole across every provider, as the router's model-list
- * lookup does.
+ * True when a decoded route names a real model: a native catalog row, or an id the synthetic
+ * terminal-suffix grammars must not claim (`knownEffortRowIds`: provider model lists, routed and
+ * provider- or alias-namespaced forms, model aliases, combos and routing policies).
  */
 function namesKnownModel(route: string, config: OcxConfig): boolean {
-  const providers = Object.entries(config.providers);
-  const slash = route.indexOf("/");
-  if (slash >= 0) {
-    const namespace = route.slice(0, slash);
-    const modelId = route.slice(slash + 1);
-    if (providers.some(([name, provider]) => (name === namespace || provider.alias === namespace)
-      && listsModel(name, provider, modelId, config))) return true;
-  } else if (UPSTREAM_NATIVE_ENTRIES.has(route)) {
-    return true;
-  }
-  return providers.some(([name, provider]) => listsModel(name, provider, route, config));
+  return UPSTREAM_NATIVE_ENTRIES.has(route) || isKnownId(knownEffortRowIds(config), route);
 }
 
 /** The destination the router would pick for `route`, without creating combo selection state. */
 function previewDestination(route: string, config: OcxConfig): { provider: OcxProviderConfig; modelId: string } | undefined {
   try {
-    const { provider, modelId } = previewRouteModel(config, route);
-    return { provider, modelId };
+    const preview = previewRouteModel(config, route);
+    // The Messages send path applies the same wire override before it dispatches.
+    const provider = resolveWireProtocolOverride(preview.providerName, preview.modelId, preview.provider, "anthropic", preview.staticPolicy);
+    return { provider, modelId: preview.modelId };
   } catch {
     return undefined;
   }

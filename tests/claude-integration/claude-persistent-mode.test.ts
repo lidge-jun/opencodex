@@ -22,8 +22,9 @@ const config = {
       adapter: "openai-chat",
       baseUrl: "http://127.0.0.1:1/v1",
       allowPrivateNetwork: true,
-      models: ["opted", "plain", "twin", "twin--persistent", "org/slashed", "org/slashed--persistent"],
-      modelReasoningEfforts: { opted: ["high", "persistent"], plain: ["high"], twin: ["high", "persistent"], "org/slashed": ["high", "persistent"] },
+      models: ["opted", "plain", "twin", "twin--persistent", "org/slashed", "org/slashed--persistent", "aliased"],
+      modelAliases: { plain: "aliased--persistent" },
+      modelReasoningEfforts: { opted: ["high", "persistent"], plain: ["high"], twin: ["high", "persistent"], "org/slashed": ["high", "persistent"], aliased: ["high", "persistent"] },
     },
   },
 } as unknown as OcxConfig;
@@ -58,9 +59,31 @@ describe("Claude --persistent selector", () => {
     expect(decodeClaudePersistentSelector("org/slashed--persistent", config)).toBeNull();
   });
 
+  test("a configured model alias ending in the marker keeps routing to its target", () => {
+    expect(decodeClaudePersistentSelector("aliased--persistent", config)).toBeNull();
+    expect(decodeClaudePersistentSelector("mock/aliased--persistent", config)).toBeNull();
+    expect(decodeClaudePersistentSelector("m/aliased--persistent", config)).toBeNull();
+    expect(decodeClaudePersistentSelector("ocx-claude-mock--aliased--persistent", config)).toBeNull();
+  });
+
   test("an exact model-map entry keeps its own selector", () => {
     const mapped = { ...config, claudeCode: { modelMap: { "gpt-6.3-astra--persistent": "mock/plain" } } } as OcxConfig;
     expect(decodeClaudePersistentSelector("gpt-6.3-astra--persistent", mapped)).toBeNull();
+  });
+});
+
+describe("Persistent wire override", () => {
+  test("a per-model Responses override on the canonical destination counts as native", () => {
+    const overridden = {
+      ...config,
+      providers: {
+        ...config.providers,
+        fwd: { ...canonical, adapter: "openai-chat", modelAdapters: { "gpt-6.3-astra": "openai-responses" } },
+      },
+    } as OcxConfig;
+    expect(decodeClaudePersistentSelector("fwd/gpt-6.3-astra--persistent", overridden)).toBe("fwd/gpt-6.3-astra");
+    const body: Record<string, unknown> = { system: "keep" };
+    expect(applyPersistentModeToSystem(body, "fwd/gpt-6.3-astra", overridden, 0)).toBe(true);
   });
 });
 
