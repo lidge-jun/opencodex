@@ -27,10 +27,11 @@ async fn r01_realtime_first_delta_gate_rejects_buffering() {
     let dispatches = Arc::new(AtomicUsize::new(0));
     let dispatches_clone = Arc::clone(&dispatches);
 
-    let p1 = start_raw_upstream(move |mut sock, _req| {
+    let p1 = start_raw_upstream(move |mut sock, req| {
         let gate = Arc::clone(&release_clone);
         let count = Arc::clone(&dispatches_clone);
         async move {
+            assert_eq!(req.headers.get("accept").map(String::as_str), Some("*/*"));
             count.fetch_add(1, Ordering::SeqCst);
             let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
             sock.write_all(head.as_bytes()).await.unwrap();

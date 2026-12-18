@@ -255,7 +255,7 @@ pub fn compute_spend(attempts: &[AttemptLog]) -> SpendSummary {
     for attempt in attempts {
         let count = attempt.send_count as u64;
         sends = sends.saturating_add(count);
-        if attempt.settled {
+        if attempt.settled || attempt.status >= 100 {
             settled = settled.saturating_add(count);
         } else {
             unresolved = unresolved.saturating_add(count);

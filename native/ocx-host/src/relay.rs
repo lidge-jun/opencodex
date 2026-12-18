@@ -89,6 +89,7 @@ pub struct LiveRelayContext {
 pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
     let mut cancelled = false;
     let mut read_error = false;
+    let mut read_error_detail: Option<String> = None;
 
     for chunk in std::mem::take(&mut ctx.held_frames) {
         if !send_chunk(&ctx.tx, &ctx.cancel, chunk).await {
@@ -116,8 +117,9 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
 
             match next_frame {
                 None => break,
-                Some(Err(_)) => {
+                Some(Err(err)) => {
                     read_error = true;
+                    read_error_detail = Some(err.to_string());
                     break;
                 }
                 Some(Ok(frame)) => {
@@ -129,8 +131,9 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                     }
                     let framed = match ctx.boundary.feed(data) {
                         Ok(frames) => frames,
-                        Err(_) => {
+                        Err(err) => {
                             read_error = true;
+                            read_error_detail = Some(err.to_string());
                             break;
                         }
                     };
@@ -223,7 +226,8 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                         true,
                     )
                 } else {
-                    let synth = synthetic_upstream_reset_sse(include_done);
+                    let synth =
+                        synthetic_upstream_reset_sse(read_error_detail.as_deref(), include_done);
                     let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
                     (
                         502,
@@ -259,7 +263,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                 }
                 settle_eof_close(&mut ctx, close).await
             }
-            Err(_) => {
+            Err(err) => {
                 let include_done = !ctx.boundary.done_emitted();
                 if let Some(bare) = ctx.bare_error.as_ref() {
                     let synth = synthetic_bare_error_failed_sse(bare, include_done);
@@ -272,7 +276,8 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                         true,
                     )
                 } else {
-                    let synth = synthetic_upstream_reset_sse(include_done);
+                    let detail = err.to_string();
+                    let synth = synthetic_upstream_reset_sse(Some(&detail), include_done);
                     let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
                     (
                         502,
@@ -378,7 +383,7 @@ async fn settle_eof_close(
         }
         BoundaryClose::MidStreamReset { .. } => {
             let include_done = !ctx.boundary.done_emitted();
-            let synth = synthetic_upstream_reset_sse(include_done);
+            let synth = synthetic_upstream_reset_sse(None, include_done);
             let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
             (
                 502,
@@ -483,7 +488,7 @@ fn record_cancelled_relay(
         total_tokens: None,
         stream_aborted: true,
         error_code: Some("client_cancel".to_owned()),
-        settled: false,
+        settled: true,
     });
     let spend = compute_spend(&attempts);
     state.record_request(RequestLogEntry {

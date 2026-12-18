@@ -121,8 +121,14 @@ async fn r04_client_cancel_aborts_upstream_no_p2_and_clears_active_turns() {
     assert!(row.get("usage").is_none());
     assert_eq!(row["closeReason"], "client_cancel");
     assert_eq!(row["spend"]["sends"], 1);
+    assert_eq!(row["spend"]["settled"], 1);
+    assert_eq!(row["spend"]["unresolved"], 0);
     assert_eq!(row["attempts"].as_array().unwrap().len(), 1);
     assert_eq!(row["attempts"][0]["streamAborted"], true);
+
+    let usage = get_admin_json(server.port(), "/api/usage?range=all&surface=all").await;
+    assert_eq!(usage["summary"]["settledSends"], 1);
+    assert_eq!(usage["summary"]["unresolvedSends"], 0);
     server.shutdown().await;
 }
 

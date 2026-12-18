@@ -278,7 +278,7 @@ pub async fn post_responses(
     api_key: Option<&str>,
     allow_private_network: Option<bool>,
     body: Bytes,
-    expect_stream: bool,
+    _expect_stream: bool,
     cancel: &CancellationToken,
 ) -> Result<UpstreamResponse, UpstreamError> {
     if cancel.is_cancelled() {
@@ -314,14 +314,7 @@ pub async fn post_responses(
         .uri(&parsed.path_and_query)
         .header(HOST, &parsed.host_header)
         .header(CONTENT_TYPE, "application/json")
-        .header(
-            ACCEPT,
-            if expect_stream {
-                "text/event-stream"
-            } else {
-                "application/json"
-            },
-        )
+        .header(ACCEPT, "*/*")
         .header(CONNECTION, "close");
 
     if let Some(key) = api_key

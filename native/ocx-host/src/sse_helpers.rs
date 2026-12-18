@@ -337,7 +337,11 @@ pub fn terminal_kind_str(kind: TerminalKind) -> &'static str {
     }
 }
 
-pub fn synthetic_upstream_reset_sse(include_done: bool) -> Bytes {
+pub fn synthetic_upstream_reset_sse(detail: Option<&str>, include_done: bool) -> Bytes {
+    let message = match detail.and_then(sanitize_reset_detail) {
+        Some(clean) => format!("Upstream stream terminated unexpectedly: {clean}"),
+        None => "Upstream stream terminated unexpectedly".to_owned(),
+    };
     let payload = json!({
         "type": "response.failed",
         "response": {
@@ -345,16 +349,56 @@ pub fn synthetic_upstream_reset_sse(include_done: bool) -> Bytes {
             "error": {
                 "type": "upstream_error",
                 "code": "upstream_reset",
-                "message": "Upstream stream terminated unexpectedly"
+                "message": message
             },
             "last_error": {
                 "type": "upstream_error",
                 "code": "upstream_reset",
-                "message": "Upstream stream terminated unexpectedly"
+                "message": message
             }
         }
     });
     format_sse_event("response.failed", &payload.to_string(), include_done)
+}
+
+fn sanitize_reset_detail(raw: &str) -> Option<String> {
+    let single_line: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = single_line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let redacted = redact_secret_tokens(trimmed);
+    let mut out = String::new();
+    for ch in redacted.chars().take(256) {
+        out.push(ch);
+    }
+    Some(out)
+}
+
+fn redact_secret_tokens(input: &str) -> String {
+    let mut out = Vec::new();
+    let mut prev_bearer = false;
+    for word in input.split_whitespace() {
+        if prev_bearer {
+            out.push("[redacted]");
+            prev_bearer = false;
+            continue;
+        }
+        if word.eq_ignore_ascii_case("bearer") {
+            out.push(word);
+            prev_bearer = true;
+            continue;
+        }
+        if word.starts_with("sk-") && word.len() > 8 {
+            out.push("[redacted]");
+            continue;
+        }
+        out.push(word);
+    }
+    out.join(" ")
 }
 
 pub fn synthetic_bare_error_failed_sse(err: &BareErrorEvidence, include_done: bool) -> Bytes {
@@ -434,10 +478,21 @@ mod tests {
 
     #[test]
     fn builds_synthetic_terminals_with_single_done() {
-        let reset = String::from_utf8(synthetic_upstream_reset_sse(true).to_vec()).unwrap();
+        let reset = String::from_utf8(
+            synthetic_upstream_reset_sse(Some("connection reset by peer"), true).to_vec(),
+        )
+        .unwrap();
         assert!(reset.contains("event: response.failed\n"));
         assert!(reset.contains("upstream_reset"));
+        assert!(reset.contains("Upstream stream terminated unexpectedly: connection reset by peer"));
         assert_eq!(reset.matches("data: [DONE]\n\n").count(), 1);
+
+        let redacted = String::from_utf8(
+            synthetic_upstream_reset_sse(Some("failed with Bearer tok_secret_123"), true).to_vec(),
+        )
+        .unwrap();
+        assert!(!redacted.contains("tok_secret_123"));
+        assert!(redacted.contains("Bearer [redacted]"));
 
         let eof = String::from_utf8(synthetic_adapter_eof_sse(true).to_vec()).unwrap();
         assert!(eof.contains("event: response.incomplete\n"));

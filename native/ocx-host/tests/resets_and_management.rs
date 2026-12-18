@@ -55,6 +55,7 @@ async fn r07a_mid_stream_reset_synthesizes_failed_no_resend() {
     assert!(text.contains("before-rst"));
     assert!(text.contains("event: response.failed\n"));
     assert!(text.contains("\"code\":\"upstream_reset\""));
+    assert!(text.contains("Upstream stream terminated unexpectedly: "));
     assert_eq!(text.matches("data: [DONE]\n\n").count(), 1);
     assert_eq!(hits.load(Ordering::SeqCst), 1);
 

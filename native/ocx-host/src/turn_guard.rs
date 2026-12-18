@@ -151,7 +151,7 @@ impl Drop for PreResponseGuard {
                 total_tokens: None,
                 stream_aborted: true,
                 error_code: Some("client_cancel".to_owned()),
-                settled: false,
+                settled: true,
             });
         }
         let spend = compute_spend(&self.attempts);
