@@ -1436,7 +1436,7 @@ describe("server local API auth", () => {
    * installed on the developer's machine is not evidence about it.
    * See tests/helpers/owned-service-home.ts.
    */
-  const inspectNativeCodexOwnership = ownedServiceHomeInspection("OpenAI option auth matrix test");
+  const inspectNativeCodexOwnership = ownedServiceHomeInspection("isolated server auth test");
 
   // These cases exercise synthetic credentials across local HTTP/WS turns.
   // Keep real stores, requests and assertions, without launching icacls for each write.
@@ -2043,7 +2043,7 @@ describe("server local API auth", () => {
     }
   });
 
-  test("expired thread affinity returns 409 before HTTP passthrough and WS resolves auth per frame", async () => {
+  test("expired thread affinity returns 409 before HTTP passthrough and WS resolves auth per frame", isolatedAuthCase(async () => {
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
     mkdirSync(TEST_DIR, { recursive: true });
     process.env.OPENCODEX_HOME = TEST_DIR;
@@ -2091,7 +2091,7 @@ describe("server local API auth", () => {
     // out from under the assertions.
     Date.now = () => now;
     updateAccountQuota("pool-a", 10, 5);
-    const server = startServer(0);
+    const server = startServer(0, { inspectNativeCodexOwnership });
     try {
       for (const threadId of ["expired-http", "expired-compact", "expired-ws"]) {
         const response = await fetch(new URL("/v1/responses", server.url), {
@@ -2159,7 +2159,7 @@ describe("server local API auth", () => {
       await server.stop(true);
       await upstream.stop(true);
     }
-  });
+  }));
 
   test("websocket passthrough refreshes pool auth for each response.create turn", isolatedAuthCase(async () => {
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
@@ -2357,11 +2357,11 @@ describe("server local API auth", () => {
     }
   }));
 
-  test("Activation A: allow-listed 400 retries once on another eligible pool account", async () => {
+  test("Activation A: allow-listed 400 retries once on another eligible pool account", isolatedAuthCase(async () => {
     setDebugSettings({ debug: true });
     const harness = await startPoolRetryHarness(accountId => accountId === "acct-pool-a"
       ? rejectionResponse(unsupportedModelBody())
-      : Response.json({ id: "retry-success", status: "completed", output: [] }));
+      : Response.json({ id: "retry-success", status: "completed", output: [] }), { ownedServiceHome: true });
     try {
       const response = await harness.request();
       expect(response.status).toBe(200);
@@ -2385,15 +2385,15 @@ describe("server local API auth", () => {
     } finally {
       await stopPoolRetryHarness(harness);
     }
-  });
+  }));
 
-  test("Astra error-envelope refusal recovers once and avoids the refused account next turn", async () => {
+  test("Astra error-envelope refusal recovers once and avoids the refused account next turn", isolatedAuthCase(async () => {
     const model = "gpt-6-astra";
     const body = JSON.stringify({ error: { type: "invalid_request_error", code: "invalid_request_error",
       message: `The '${model}' model is not supported when using Codex with a ChatGPT account.` } });
     const harness = await startPoolRetryHarness(accountId => accountId === "acct-pool-a"
       ? rejectionResponse(body)
-      : Response.json({ id: "alternate-success", status: "completed", output: [] }));
+      : Response.json({ id: "alternate-success", status: "completed", output: [] }), { ownedServiceHome: true });
     try {
       const first = await harness.request({ model });
       expect(first.status).toBe(200);
@@ -2405,9 +2405,9 @@ describe("server local API auth", () => {
       expect(harness.dispatches).toEqual(["acct-pool-a", "acct-pool-b", "acct-pool-b"]);
       expect(harness.config.activeCodexAccountId).toBe("pool-a");
     } finally { await stopPoolRetryHarness(harness); }
-  });
+  }));
 
-  test("Astra error-envelope refusal can recover to the request-owned main account", async () => {
+  test("Astra error-envelope refusal can recover to the request-owned main account", isolatedAuthCase(async () => {
     const model = "gpt-6-astra";
     const body = JSON.stringify({ error: { type: "invalid_request_error",
       message: `The '${model}' model is not supported when using Codex with a ChatGPT account.` } });
@@ -2416,7 +2416,7 @@ describe("server local API auth", () => {
       seen.push({ account, authorization: request.headers.get("authorization") });
       return account === "acct-pool-a" ? rejectionResponse(body)
         : Response.json({ id: "main-success", status: "completed", output: [] });
-    }, { secondAccount: false });
+    }, { secondAccount: false, ownedServiceHome: true });
     try {
       const response = await harness.request({ model, headers: { "chatgpt-account-id": "acct-caller-main" } });
       expect(response.status).toBe(200);
@@ -2427,18 +2427,18 @@ describe("server local API auth", () => {
       ]);
       expect(loadConfig().activeCodexAccountId).toBe("pool-a");
     } finally { await stopPoolRetryHarness(harness); }
-  });
+  }));
 
-  test("Astra error-envelope recovery still stops after one refused alternate", async () => {
+  test("Astra error-envelope recovery still stops after one refused alternate", isolatedAuthCase(async () => {
     const model = "gpt-6-astra";
     const body = JSON.stringify({ error: { type: "invalid_request_error",
       message: `The '${model}' model is not supported when using Codex with a ChatGPT account.` } });
-    const harness = await startPoolRetryHarness(() => rejectionResponse(body));
+    const harness = await startPoolRetryHarness(() => rejectionResponse(body), { ownedServiceHome: true });
     try {
       await expectOriginal400(await harness.request({ model }), body);
       expect(harness.dispatches).toEqual(["acct-pool-a", "acct-pool-b"]);
     } finally { await stopPoolRetryHarness(harness); }
-  });
+  }));
 
   test("#2097: account-gated model selection skips an unentitled active Pool account", async () => {
     const model = "gpt-daybreak-blue-latest";
