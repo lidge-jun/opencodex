@@ -117,6 +117,8 @@ async fn r04_client_cancel_aborts_upstream_no_p2_and_clears_active_turns() {
     assert_eq!(logs["total"], 1);
     let row = &logs["logs"][0];
     assert_eq!(row["status"], 499);
+    assert_eq!(row["requestedModel"], "combo/fast");
+    assert!(row.get("usage").is_none());
     assert_eq!(row["closeReason"], "client_cancel");
     assert_eq!(row["spend"]["sends"], 1);
     assert_eq!(row["attempts"].as_array().unwrap().len(), 1);

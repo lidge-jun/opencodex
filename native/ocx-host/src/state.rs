@@ -40,8 +40,10 @@ pub struct AttemptLog {
     pub duration_ms: u64,
     pub send_count: u32,
     pub usage_status: String,
-    pub usage: UsageTotals,
-    pub total_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<UsageTotals>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
     pub stream_aborted: bool,
     pub error_code: Option<String>,
     #[serde(skip_serializing)]
@@ -64,14 +66,17 @@ pub struct RequestLogEntry {
     pub timestamp: String,
     pub provider: String,
     pub model: String,
+    pub requested_model: String,
     pub status: u16,
     pub terminal_status: Option<String>,
     pub close_reason: String,
     pub error_code: Option<String>,
     pub terminal_source: Option<String>,
     pub usage_status: String,
-    pub usage: UsageTotals,
-    pub total_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<UsageTotals>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
     pub attempts: Vec<AttemptLog>,
     pub spend: SpendSummary,
 }
@@ -211,15 +216,17 @@ impl HostState {
             if entry.usage_status == "reported" {
                 summary.reported_requests = summary.reported_requests.saturating_add(1);
                 summary.measured_requests = summary.measured_requests.saturating_add(1);
-                summary.input_tokens = summary
-                    .input_tokens
-                    .saturating_add(entry.usage.input_tokens);
-                summary.output_tokens = summary
-                    .output_tokens
-                    .saturating_add(entry.usage.output_tokens);
-                summary.total_tokens = summary
-                    .total_tokens
-                    .saturating_add(entry.usage.total_tokens);
+                if let Some(usage) = &entry.usage {
+                    summary.input_tokens = summary
+                        .input_tokens
+                        .saturating_add(usage.input_tokens);
+                    summary.output_tokens = summary
+                        .output_tokens
+                        .saturating_add(usage.output_tokens);
+                    summary.total_tokens = summary
+                        .total_tokens
+                        .saturating_add(usage.total_tokens);
+                }
             } else {
                 summary.unreported_requests = summary.unreported_requests.saturating_add(1);
             }

@@ -179,6 +179,7 @@ pub struct ResolvedTarget {
 
 #[derive(Debug, Clone)]
 pub struct RoutePlan {
+    pub requested_model: String,
     pub log_provider: String,
     pub log_model: String,
     pub is_combo: bool,
@@ -215,6 +216,7 @@ impl HostConfig {
         if let Some((provider_id, model)) = trimmed.split_once('/') {
             if let Some(provider) = self.providers.get(provider_id) {
                 return Ok(RoutePlan {
+                    requested_model: trimmed.to_owned(),
                     log_provider: provider_id.to_owned(),
                     log_model: model.to_owned(),
                     is_combo: false,
@@ -232,6 +234,7 @@ impl HostConfig {
             && let Some(provider) = self.providers.get(default_id)
         {
             return Ok(RoutePlan {
+                requested_model: trimmed.to_owned(),
                 log_provider: default_id.clone(),
                 log_model: trimmed.to_owned(),
                 is_combo: false,
@@ -247,6 +250,7 @@ impl HostConfig {
             && let Some((provider_id, provider)) = self.providers.iter().next()
         {
             return Ok(RoutePlan {
+                requested_model: trimmed.to_owned(),
                 log_provider: provider_id.clone(),
                 log_model: trimmed.to_owned(),
                 is_combo: false,
@@ -284,6 +288,7 @@ impl HostConfig {
             return Err(format!("combo '{combo_id}' has no targets"));
         }
         Ok(RoutePlan {
+            requested_model: requested_model.to_owned(),
             log_provider: "combo".to_owned(),
             log_model: requested_model.to_owned(),
             is_combo: true,

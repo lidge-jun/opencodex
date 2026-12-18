@@ -117,7 +117,38 @@ async fn r07b_truncated_sse_clean_eof_flushes_tail_and_synthesizes_incomplete() 
     assert_eq!(row["terminalStatus"], "incomplete");
     assert_eq!(row["terminalSource"], "synthetic");
     assert_eq!(row["closeReason"], "terminal");
+    assert_eq!(row["requestedModel"], "p1/m1");
+    assert!(row.get("usage").is_none());
     server.shutdown().await;
+}
+
+fn assert_data_plane_headers(headers: &hyper::HeaderMap, port: u16, is_sse: bool) {
+    let hdr = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(
+        hdr("access-control-allow-origin"),
+        format!("http://localhost:{port}")
+    );
+    assert_eq!(
+        hdr("access-control-allow-methods"),
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+    );
+    assert_eq!(
+        hdr("access-control-allow-headers"),
+        "Content-Type, Authorization, X-OpenCodex-API-Key, X-Api-Key, Anthropic-Version, Anthropic-Beta, ChatGPT-Account-Id, OpenAI-Alpha, X-Session-Id, Session-Id, Thread-Id, Originator, X-OAI-Attestation"
+    );
+    assert_eq!(hdr("vary"), "Origin, Access-Control-Request-Headers");
+    assert_eq!(hdr("x-frame-options"), "DENY");
+    assert_eq!(hdr("content-security-policy"), "frame-ancestors 'none'");
+    assert_eq!(hdr("cache-control"), "no-store");
+    if is_sse {
+        assert!(hdr("content-type").contains("text/event-stream"));
+    }
 }
 
 #[tokio::test]
@@ -202,7 +233,7 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
     assert_eq!(st_key, StatusCode::OK);
 
     // 2) Turn 1: completed SSE.
-    let (s1, _, _) = send_http(
+    let (s1, h1, _) = send_http(
         server.port(),
         Method::POST,
         "/v1/responses",
@@ -211,9 +242,10 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
     )
     .await;
     assert_eq!(s1, StatusCode::OK);
+    assert_data_plane_headers(&h1, server.port(), true);
 
     // 3) Turn 2: HTTP 400 error.
-    let (s2, _, _) = send_http(
+    let (s2, h2, _) = send_http(
         server.port(),
         Method::POST,
         "/v1/responses",
@@ -222,9 +254,10 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
     )
     .await;
     assert_eq!(s2, StatusCode::BAD_REQUEST);
+    assert_data_plane_headers(&h2, server.port(), false);
 
     // 4) Turn 3: combo failover (p1 429 -> p2 200).
-    let (s3, _, _) = send_http(
+    let (s3, h3, _) = send_http(
         server.port(),
         Method::POST,
         "/v1/responses",
@@ -233,14 +266,24 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
     )
     .await;
     assert_eq!(s3, StatusCode::OK);
+    assert_data_plane_headers(&h3, server.port(), true);
 
     let logs = get_admin_json(server.port(), "/api/logs").await;
     assert_eq!(logs["total"], 3);
+    assert_eq!(logs["logs"][0]["requestedModel"], "p1/m1");
+    assert_eq!(logs["logs"][0]["usage"]["totalTokens"], 30);
+    assert_eq!(logs["logs"][1]["requestedModel"], "p1/m1");
     assert_eq!(logs["logs"][1]["status"], 400);
     assert_eq!(logs["logs"][1]["usageStatus"], "unreported");
+    assert!(logs["logs"][1].get("usage").is_none());
+    assert!(logs["logs"][1].get("totalTokens").is_none());
+    assert!(logs["logs"][1]["attempts"][0].get("usage").is_none());
     assert_eq!(logs["logs"][1]["spend"]["sends"], 1);
     assert_eq!(logs["logs"][2]["provider"], "combo");
+    assert_eq!(logs["logs"][2]["requestedModel"], "combo/fast");
     assert_eq!(logs["logs"][2]["attempts"].as_array().unwrap().len(), 2);
+    assert!(logs["logs"][2]["attempts"][0].get("usage").is_none());
+    assert_eq!(logs["logs"][2]["attempts"][1]["usage"]["totalTokens"], 9);
     assert_eq!(logs["logs"][2]["spend"]["sends"], 2);
     assert_eq!(logs["logs"][2]["spend"]["settled"], 2);
 

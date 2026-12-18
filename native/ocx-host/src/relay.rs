@@ -62,6 +62,7 @@ pub struct LiveRelayContext {
     pub state: Arc<HostState>,
     pub turn_guard: ActiveTurnGuard,
     pub request_id: String,
+    pub requested_model: String,
     pub log_provider: String,
     pub log_model: String,
     pub prior_attempts: Vec<AttemptLog>,
@@ -158,6 +159,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
         record_cancelled_relay(
             &ctx.state,
             ctx.request_id,
+            ctx.requested_model,
             ctx.log_provider,
             ctx.log_model,
             ctx.prior_attempts,
@@ -341,11 +343,13 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
         }
     };
 
-    let (usage_status, usage) = match ctx.observed_usage {
-        Some(u) => ("reported".to_owned(), u),
-        None => ("unreported".to_owned(), UsageTotals::default()),
+    let (usage_status, usage, total_tokens) = match ctx.observed_usage {
+        Some(u) => {
+            let total = u.total_tokens;
+            ("reported".to_owned(), Some(u), Some(total))
+        }
+        None => ("unreported".to_owned(), None, None),
     };
-    let total_tokens = usage.total_tokens;
 
     let mut attempts = ctx.prior_attempts;
     attempts.push(AttemptLog {
@@ -370,6 +374,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
         timestamp: now_iso8601_utc(),
         provider: ctx.log_provider,
         model: ctx.log_model,
+        requested_model: ctx.requested_model,
         status,
         terminal_status,
         close_reason: "terminal".to_owned(),
@@ -461,6 +466,7 @@ async fn send_chunk(
 fn record_cancelled_relay(
     state: &HostState,
     request_id: String,
+    requested_model: String,
     log_provider: String,
     log_model: String,
     mut attempts: Vec<AttemptLog>,
@@ -477,8 +483,8 @@ fn record_cancelled_relay(
         duration_ms: attempt_start.elapsed().as_millis() as u64,
         send_count: 1,
         usage_status: "unreported".to_owned(),
-        usage: UsageTotals::default(),
-        total_tokens: 0,
+        usage: None,
+        total_tokens: None,
         stream_aborted: true,
         error_code: Some("client_cancel".to_owned()),
         settled: false,
@@ -490,14 +496,15 @@ fn record_cancelled_relay(
         timestamp: now_iso8601_utc(),
         provider: log_provider,
         model: log_model,
+        requested_model,
         status: 499,
         terminal_status: None,
         close_reason: "client_cancel".to_owned(),
         error_code: Some("client_cancel".to_owned()),
         terminal_source: None,
         usage_status: "unreported".to_owned(),
-        usage: UsageTotals::default(),
-        total_tokens: 0,
+        usage: None,
+        total_tokens: None,
         attempts,
         spend,
     });

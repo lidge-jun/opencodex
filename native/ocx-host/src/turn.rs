@@ -78,6 +78,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         turn_guard,
         cancel.clone(),
         request_id.clone(),
+        plan.requested_model.clone(),
         plan.log_provider.clone(),
         plan.log_model.clone(),
     );
@@ -302,11 +303,13 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     .ok()
                     .as_ref()
                     .and_then(extract_usage_from_json);
-                let (usage_status, usage_totals) = match usage.clone() {
-                    Some(u) => ("reported".to_owned(), u),
-                    None => ("unreported".to_owned(), UsageTotals::default()),
+                let (usage_status, usage_opt, total_tokens) = match usage.clone() {
+                    Some(u) => {
+                        let total = u.total_tokens;
+                        ("reported".to_owned(), Some(u), Some(total))
+                    }
+                    None => ("unreported".to_owned(), None, None),
                 };
-                let total_tokens = usage_totals.total_tokens;
                 guard.in_flight = None;
                 guard.attempts.push(AttemptLog {
                     ordinal,
@@ -317,7 +320,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     duration_ms: attempt_start.elapsed().as_millis() as u64,
                     send_count: 1,
                     usage_status,
-                    usage: usage_totals,
+                    usage: usage_opt,
                     total_tokens,
                     stream_aborted: false,
                     error_code: None,
@@ -492,6 +495,7 @@ fn start_sse_response(
         state,
         turn_guard,
         request_id,
+        requested_model: plan.requested_model,
         log_provider: plan.log_provider,
         log_model: plan.log_model,
         prior_attempts,
@@ -515,7 +519,7 @@ fn start_sse_response(
     Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/event-stream; charset=utf-8")
-        .header(CACHE_CONTROL, "no-cache")
+        .header(CACHE_CONTROL, "no-store")
         .header(HEADER_REQUEST_ID, req_id_header)
         .body(body)
         .expect("valid sse response")
@@ -538,8 +542,8 @@ fn failed_attempt(
         duration_ms: started_at.elapsed().as_millis() as u64,
         send_count: 1,
         usage_status: "unreported".to_owned(),
-        usage: UsageTotals::default(),
-        total_tokens: 0,
+        usage: None,
+        total_tokens: None,
         stream_aborted,
         error_code,
         settled: true,

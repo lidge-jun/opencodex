@@ -2,7 +2,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bytes::Bytes;
-use hyper::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderValue};
+use hyper::header::{
+    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
+    CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue, VARY,
+};
 use hyper::{Response, StatusCode};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -15,6 +18,34 @@ use crate::state::{
 };
 
 pub const HEADER_REQUEST_ID: &str = "x-opencodex-request-id";
+const CORS_ALLOW_METHODS: &str = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
+const CORS_ALLOW_HEADERS: &str = "Content-Type, Authorization, X-OpenCodex-API-Key, X-Api-Key, Anthropic-Version, Anthropic-Beta, ChatGPT-Account-Id, OpenAI-Alpha, X-Session-Id, Session-Id, Thread-Id, Originator, X-OAI-Attestation";
+const CORS_VARY: &str = "Origin, Access-Control-Request-Headers";
+const HEADER_X_FRAME_OPTIONS: HeaderName = HeaderName::from_static("x-frame-options");
+const HEADER_CONTENT_SECURITY_POLICY: HeaderName =
+    HeaderName::from_static("content-security-policy");
+
+/// Matches `corsHeaders()` + `browserSecurityHeaders()` in `src/server/auth-cors.ts:283-339`.
+pub fn apply_data_plane_cors_headers(resp: &mut Response<RespBody>, port: u16) {
+    let headers = resp.headers_mut();
+    if let Ok(origin) = HeaderValue::from_str(&format!("http://localhost:{port}")) {
+        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+    headers.insert(
+        ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static(CORS_ALLOW_METHODS),
+    );
+    headers.insert(
+        ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static(CORS_ALLOW_HEADERS),
+    );
+    headers.insert(VARY, HeaderValue::from_static(CORS_VARY));
+    headers.insert(HEADER_X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        HEADER_CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
+    );
+}
 
 pub struct InFlightAttempt {
     pub ordinal: usize,
@@ -31,6 +62,7 @@ pub struct PreResponseGuard {
     turn_guard: Option<ActiveTurnGuard>,
     cancel: CancellationToken,
     request_id: String,
+    requested_model: String,
     log_provider: String,
     log_model: String,
     pub attempts: Vec<AttemptLog>,
@@ -44,6 +76,7 @@ impl PreResponseGuard {
         turn_guard: ActiveTurnGuard,
         cancel: CancellationToken,
         request_id: String,
+        requested_model: String,
         log_provider: String,
         log_model: String,
     ) -> Self {
@@ -52,6 +85,7 @@ impl PreResponseGuard {
             turn_guard: Some(turn_guard),
             cancel,
             request_id,
+            requested_model,
             log_provider,
             log_model,
             attempts: Vec::new(),
@@ -85,8 +119,8 @@ impl Drop for PreResponseGuard {
                 duration_ms: inflight.started_at.elapsed().as_millis() as u64,
                 send_count: 1,
                 usage_status: "unreported".to_owned(),
-                usage: UsageTotals::default(),
-                total_tokens: 0,
+                usage: None,
+                total_tokens: None,
                 stream_aborted: true,
                 error_code: Some("client_cancel".to_owned()),
                 settled: false,
@@ -99,14 +133,15 @@ impl Drop for PreResponseGuard {
             timestamp: now_iso8601_utc(),
             provider: self.log_provider.clone(),
             model: self.log_model.clone(),
+            requested_model: self.requested_model.clone(),
             status: 499,
             terminal_status: None,
             close_reason: "client_cancel".to_owned(),
             error_code: Some("client_cancel".to_owned()),
             terminal_source: None,
             usage_status: "unreported".to_owned(),
-            usage: UsageTotals::default(),
-            total_tokens: 0,
+            usage: None,
+            total_tokens: None,
             attempts: std::mem::take(&mut self.attempts),
             spend,
         });
@@ -155,11 +190,13 @@ pub fn record_non_stream_final(
     usage: Option<UsageTotals>,
     attempts: Vec<AttemptLog>,
 ) {
-    let (usage_status, usage_totals) = match usage {
-        Some(u) => ("reported".to_owned(), u),
-        None => ("unreported".to_owned(), UsageTotals::default()),
+    let (usage_status, usage_opt, total_tokens) = match usage {
+        Some(u) => {
+            let total = u.total_tokens;
+            ("reported".to_owned(), Some(u), Some(total))
+        }
+        None => ("unreported".to_owned(), None, None),
     };
-    let total_tokens = usage_totals.total_tokens;
     let spend = compute_spend(&attempts);
     state.record_request(RequestLogEntry {
         request_id: request_id.to_owned(),
@@ -167,13 +204,14 @@ pub fn record_non_stream_final(
         timestamp: now_iso8601_utc(),
         provider: plan.log_provider.clone(),
         model: plan.log_model.clone(),
+        requested_model: plan.requested_model.clone(),
         status,
         terminal_status,
         close_reason: "non_stream".to_owned(),
         error_code,
         terminal_source,
         usage_status,
-        usage: usage_totals,
+        usage: usage_opt,
         total_tokens,
         attempts,
         spend,

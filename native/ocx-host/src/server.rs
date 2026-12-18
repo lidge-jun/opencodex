@@ -22,7 +22,7 @@ use crate::management::{
 };
 use crate::state::HostState;
 use crate::turn::handle_post_responses;
-use crate::turn_guard::error_with_request_id;
+use crate::turn_guard::{apply_data_plane_cors_headers, error_with_request_id};
 
 const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -227,37 +227,44 @@ async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Respons
             handle_usage(&state, &uri)
         }
         (Method::POST, "/v1/responses") => {
-            if state.is_draining() {
+            let port = state.port();
+            let mut resp = if state.is_draining() {
                 let req_id = state.next_request_id();
-                return error_with_request_id(
+                error_with_request_id(
                     StatusCode::SERVICE_UNAVAILABLE,
                     &req_id,
                     "server_draining",
                     "Server is shutting down",
-                );
-            }
-            let limited = Limited::new(req.into_body(), MAX_REQUEST_BODY_BYTES);
-            let collected = match limited.collect().await {
-                Ok(c) => c.to_bytes(),
-                Err(err) => {
-                    let req_id = state.next_request_id();
-                    if err.downcast_ref::<http_body_util::LengthLimitError>().is_some() {
-                        return error_with_request_id(
-                            StatusCode::PAYLOAD_TOO_LARGE,
-                            &req_id,
-                            "payload_too_large",
-                            "Request body exceeds maximum size",
-                        );
+                )
+            } else {
+                let limited = Limited::new(req.into_body(), MAX_REQUEST_BODY_BYTES);
+                match limited.collect().await {
+                    Ok(c) => handle_post_responses(state, c.to_bytes()).await,
+                    Err(err) => {
+                        let req_id = state.next_request_id();
+                        if err
+                            .downcast_ref::<http_body_util::LengthLimitError>()
+                            .is_some()
+                        {
+                            error_with_request_id(
+                                StatusCode::PAYLOAD_TOO_LARGE,
+                                &req_id,
+                                "payload_too_large",
+                                "Request body exceeds maximum size",
+                            )
+                        } else {
+                            error_with_request_id(
+                                StatusCode::BAD_REQUEST,
+                                &req_id,
+                                "invalid_request_error",
+                                "Failed to read request body",
+                            )
+                        }
                     }
-                    return error_with_request_id(
-                        StatusCode::BAD_REQUEST,
-                        &req_id,
-                        "invalid_request_error",
-                        "Failed to read request body",
-                    );
                 }
             };
-            handle_post_responses(state, collected).await
+            apply_data_plane_cors_headers(&mut resp, port);
+            resp
         }
         _ => not_found_response(method.as_str(), path),
     }
