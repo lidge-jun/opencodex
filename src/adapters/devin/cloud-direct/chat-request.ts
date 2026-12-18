@@ -419,7 +419,7 @@ const MAX_TOOL_DESC_LEN = 6998;
  * Rewrite known triggers to meaning-preserving forms. This is a
  * Cognition-specific constraint alongside the length limit above; if
  * Cognition adds more blocklisted phrases, extend this table and add a
- * regression test in tests/devin-adapter.test.ts.
+ * regression test in tests/providers/devin-adapter.test.ts.
  *
  * Not every entry is matched the same way. The Claude Code phrase above is
  * case-sensitive and whitespace-exact, but the two Codex entries below are
