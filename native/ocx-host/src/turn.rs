@@ -122,6 +122,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             let upstream = match post_responses(
                 &target.provider.base_url,
                 target.provider.api_key.as_deref(),
+                target.provider.allow_private_network,
                 upstream_body,
                 expect_stream,
                 &cancel,
@@ -184,7 +185,29 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                             "Client cancelled request",
                         );
                     }
-                    Err(_) => Bytes::new(),
+                    Err(err) => {
+                        guard.in_flight = None;
+                        guard.attempts.push(failed_attempt(
+                            ordinal,
+                            target,
+                            502,
+                            attempt_start,
+                            true,
+                            Some("upstream_reset".to_owned()),
+                        ));
+                        last_error_response = Some((
+                            StatusCode::BAD_GATEWAY,
+                            Bytes::from(
+                                json!({ "error": { "type": "upstream_error", "code": "upstream_reset", "message": err.to_string() } })
+                                    .to_string(),
+                            ),
+                            Some("upstream_reset".to_owned()),
+                        ));
+                        if coord.can_replay() && has_more_local_retries {
+                            continue;
+                        }
+                        break;
+                    }
                 };
                 if let Ok(text) = std::str::from_utf8(&body_bytes)
                     && is_body_replay_veto(text)
@@ -251,7 +274,29 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                             "Client cancelled request",
                         );
                     }
-                    Err(_) => Bytes::new(),
+                    Err(err) => {
+                        guard.in_flight = None;
+                        guard.attempts.push(failed_attempt(
+                            ordinal,
+                            target,
+                            502,
+                            attempt_start,
+                            true,
+                            Some("upstream_reset".to_owned()),
+                        ));
+                        last_error_response = Some((
+                            StatusCode::BAD_GATEWAY,
+                            Bytes::from(
+                                json!({ "error": { "type": "upstream_error", "code": "upstream_reset", "message": err.to_string() } })
+                                    .to_string(),
+                            ),
+                            Some("upstream_reset".to_owned()),
+                        ));
+                        if coord.can_replay() && has_more_local_retries {
+                            continue;
+                        }
+                        break;
+                    }
                 };
                 let usage = serde_json::from_slice::<Value>(&body_bytes)
                     .ok()
@@ -324,6 +369,9 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                             ),
                             code,
                         ));
+                        if coord.can_replay() && has_more_local_retries {
+                            continue;
+                        }
                         break;
                     }
                     PreflightOutcome::Cancelled => {
@@ -354,6 +402,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                             ready.bare_error,
                             ready.terminal_error_code,
                             ready.terminal_error_status,
+                            ready.eof_close,
                             ready.upstream,
                             cancel,
                         );
@@ -376,6 +425,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     TerminalBoundary::new(),
                     SseDecoder::new(),
                     Vec::new(),
+                    None,
                     None,
                     None,
                     None,
@@ -430,6 +480,7 @@ fn start_sse_response(
     bare_error: Option<BareErrorEvidence>,
     terminal_error_code: Option<String>,
     terminal_error_status: Option<u16>,
+    preflight_eof_close: Option<ocx_protocol::BoundaryClose>,
     upstream: UpstreamResponse,
     cancel: CancellationToken,
 ) -> Response<RespBody> {
@@ -455,6 +506,7 @@ fn start_sse_response(
         bare_error,
         terminal_error_code,
         terminal_error_status,
+        preflight_eof_close,
         upstream,
         cancel,
         tx,

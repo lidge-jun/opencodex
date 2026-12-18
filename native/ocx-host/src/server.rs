@@ -2,27 +2,68 @@ use std::convert::Infallible;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::management::{
-    RespBody, error_json_response, handle_healthz, handle_logs, handle_readyz,
-    handle_system_memory, handle_usage, is_authorized, not_found_response, unauthorized_response,
+    RespBody, handle_healthz, handle_logs, handle_readyz, handle_system_memory, handle_usage,
+    is_authorized, not_found_response, unauthorized_response,
 };
 use crate::state::HostState;
 use crate::turn::handle_post_responses;
+use crate::turn_guard::error_with_request_id;
 
 const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+const CONN_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
+
+#[derive(Default)]
+struct ConnectionTracker {
+    active: AtomicUsize,
+    idle_notify: Notify,
+}
+
+impl ConnectionTracker {
+    fn enter(self: &Arc<Self>) -> ConnectionGuard {
+        self.active.fetch_add(1, Ordering::AcqRel);
+        ConnectionGuard {
+            tracker: Arc::clone(self),
+        }
+    }
+
+    async fn wait_all_closed(&self) {
+        loop {
+            let notified = self.idle_notify.notified();
+            if self.active.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+struct ConnectionGuard {
+    tracker: Arc<ConnectionTracker>,
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        if self.tracker.active.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.tracker.idle_notify.notify_waiters();
+        }
+    }
+}
 
 pub struct RunningServer {
     pub addr: SocketAddr,
@@ -82,19 +123,25 @@ async fn serve_loop(
     mut shutdown_rx: oneshot::Receiver<()>,
 ) {
     let conn_cancel = CancellationToken::new();
-    let mut draining = false;
+    let tracker = Arc::new(ConnectionTracker::default());
+    let mut drain_deadline: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
 
     loop {
-        if draining {
+        if let Some(deadline) = drain_deadline.as_mut() {
             if state.active_turn_count() == 0 {
                 break;
             }
             tokio::select! {
                 _ = state.wait_until_drained() => break,
-                _ = tokio::time::sleep(Duration::from_secs(10)) => break,
+                _ = deadline.as_mut() => break,
                 accepted = listener.accept() => {
                     if let Ok((stream, _)) = accepted {
-                        spawn_connection(stream, Arc::clone(&state), conn_cancel.clone());
+                        spawn_connection(
+                            stream,
+                            Arc::clone(&state),
+                            conn_cancel.clone(),
+                            Arc::clone(&tracker),
+                        );
                     }
                 }
             }
@@ -104,27 +151,36 @@ async fn serve_loop(
         tokio::select! {
             _ = &mut shutdown_rx => {
                 state.start_draining();
-                draining = true;
+                drain_deadline = Some(Box::pin(tokio::time::sleep(DRAIN_TIMEOUT)));
             }
             accepted = listener.accept() => {
                 if let Ok((stream, _)) = accepted {
-                    spawn_connection(stream, Arc::clone(&state), conn_cancel.clone());
+                    spawn_connection(
+                        stream,
+                        Arc::clone(&state),
+                        conn_cancel.clone(),
+                        Arc::clone(&tracker),
+                    );
                 }
             }
         }
     }
 
     conn_cancel.cancel();
+    let _ = tokio::time::timeout(CONN_FLUSH_TIMEOUT, tracker.wait_all_closed()).await;
 }
 
 fn spawn_connection(
     stream: tokio::net::TcpStream,
     state: Arc<HostState>,
     conn_cancel: CancellationToken,
+    tracker: Arc<ConnectionTracker>,
 ) {
     let _ = stream.set_nodelay(true);
     let io = TokioIo::new(stream);
+    let conn_guard = tracker.enter();
     tokio::spawn(async move {
+        let _conn_guard = conn_guard;
         let svc = service_fn(move |req: Request<Incoming>| {
             let st = Arc::clone(&state);
             async move { Ok::<Response<RespBody>, Infallible>(route_request(st, req).await) }
@@ -138,7 +194,7 @@ fn spawn_connection(
             _ = conn.as_mut() => {}
             _ = conn_cancel.cancelled() => {
                 conn.as_mut().graceful_shutdown();
-                let _ = tokio::time::timeout(Duration::from_millis(250), conn).await;
+                let _ = tokio::time::timeout(Duration::from_millis(350), conn).await;
             }
         }
     });
@@ -172,29 +228,35 @@ async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Respons
         }
         (Method::POST, "/v1/responses") => {
             if state.is_draining() {
-                return error_json_response(
+                let req_id = state.next_request_id();
+                return error_with_request_id(
                     StatusCode::SERVICE_UNAVAILABLE,
+                    &req_id,
                     "server_draining",
                     "Server is shutting down",
                 );
             }
-            let collected = match req.into_body().collect().await {
+            let limited = Limited::new(req.into_body(), MAX_REQUEST_BODY_BYTES);
+            let collected = match limited.collect().await {
                 Ok(c) => c.to_bytes(),
-                Err(_) => {
-                    return error_json_response(
+                Err(err) => {
+                    let req_id = state.next_request_id();
+                    if err.downcast_ref::<http_body_util::LengthLimitError>().is_some() {
+                        return error_with_request_id(
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            &req_id,
+                            "payload_too_large",
+                            "Request body exceeds maximum size",
+                        );
+                    }
+                    return error_with_request_id(
                         StatusCode::BAD_REQUEST,
+                        &req_id,
                         "invalid_request_error",
                         "Failed to read request body",
                     );
                 }
             };
-            if collected.len() > MAX_REQUEST_BODY_BYTES {
-                return error_json_response(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "payload_too_large",
-                    "Request body exceeds maximum size",
-                );
-            }
             handle_post_responses(state, collected).await
         }
         _ => not_found_response(method.as_str(), path),

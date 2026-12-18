@@ -394,3 +394,83 @@ async fn r06_post_output_overload_seals_turn_and_synthesizes_failed() {
     assert_eq!(row["spend"]["sends"], 1);
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn p1_regressions_non_retryable_sse_error_and_unterminated_eof_completed() {
+    let home = TestHome::new("p1_reg");
+    let p1_call = Arc::new(AtomicUsize::new(0));
+    let p1_call_clone = Arc::clone(&p1_call);
+    let p2_hits = Arc::new(AtomicUsize::new(0));
+    let p2_hits_clone = Arc::clone(&p2_hits);
+
+    let p1 = start_raw_upstream(move |mut sock, _req| {
+        let c = Arc::clone(&p1_call_clone);
+        async move {
+            let n = c.fetch_add(1, Ordering::SeqCst) + 1;
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+            sock.write_all(head.as_bytes()).await.unwrap();
+            if n == 1 {
+                // Non-retryable SSE response.failed without numeric status must NOT failover to p2.
+                write_chunk(
+                    &mut sock,
+                    b"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"output\":[],\"error\":{\"code\":\"invalid_request_error\",\"message\":\"bad input\"}}}\n\n",
+                )
+                .await
+                .unwrap();
+            } else {
+                // Unterminated response.completed at clean EOF must NOT failover to p2.
+                write_chunk(
+                    &mut sock,
+                    b"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2,\"total_tokens\":5}}}",
+                )
+                .await
+                .unwrap();
+            }
+            finish_chunked(&mut sock).await.unwrap();
+        }
+    })
+    .await;
+
+    let p2 = start_raw_upstream(move |mut sock, _req| {
+        let hits = Arc::clone(&p2_hits_clone);
+        async move {
+            hits.fetch_add(1, Ordering::SeqCst);
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+                .await;
+        }
+    })
+    .await;
+
+    let server = spawn_host(&home, make_host_config(p1, p2)).await;
+
+    let (s1, _, b1) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(Bytes::from(json!({"model":"combo/fast","stream":true,"input":"bad"}).to_string())),
+    )
+    .await;
+    assert_eq!(s1, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&b1).contains("invalid_request_error"));
+    assert_eq!(p2_hits.load(Ordering::SeqCst), 0);
+
+    let (s2, _, b2) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(Bytes::from(json!({"model":"combo/fast","stream":true,"input":"eof"}).to_string())),
+    )
+    .await;
+    assert_eq!(s2, StatusCode::OK);
+    let t2 = String::from_utf8_lossy(&b2);
+    assert!(t2.contains("response.completed"));
+    assert_eq!(t2.matches("data: [DONE]\n\n").count(), 1);
+    assert_eq!(p2_hits.load(Ordering::SeqCst), 0);
+
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    assert_eq!(logs["logs"][1]["usage"]["totalTokens"], 5);
+    server.shutdown().await;
+}

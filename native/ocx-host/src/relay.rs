@@ -76,6 +76,7 @@ pub struct LiveRelayContext {
     pub bare_error: Option<BareErrorEvidence>,
     pub terminal_error_code: Option<String>,
     pub terminal_error_status: Option<u16>,
+    pub preflight_eof_close: Option<BoundaryClose>,
     pub upstream: UpstreamResponse,
     pub cancel: CancellationToken,
     pub tx: mpsc::Sender<Result<Frame<Bytes>, std::io::Error>>,
@@ -93,7 +94,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
         }
     }
 
-    if !cancelled {
+    if !cancelled && ctx.preflight_eof_close.is_none() {
         loop {
             let next_frame = tokio::select! {
                 biased;
@@ -188,6 +189,59 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                 )
             }
             BoundaryClose::MidStreamReset { .. } | BoundaryClose::IncompleteEof { .. } => {
+                let include_done = !ctx.boundary.done_emitted();
+                let synth = synthetic_upstream_reset_sse(include_done);
+                let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                (
+                    502,
+                    Some("failed".to_owned()),
+                    Some("synthetic".to_owned()),
+                    Some("upstream_reset".to_owned()),
+                    true,
+                )
+            }
+        }
+    } else if let Some(close) = ctx.preflight_eof_close {
+        match close {
+            BoundaryClose::Complete { terminal, .. } => {
+                let st = status_for_terminal(
+                    terminal,
+                    ctx.terminal_error_status,
+                    ctx.terminal_error_code.as_deref(),
+                );
+                (
+                    st,
+                    Some(terminal_kind_str(terminal).to_owned()),
+                    Some("upstream".to_owned()),
+                    ctx.terminal_error_code.clone(),
+                    false,
+                )
+            }
+            BoundaryClose::IncompleteEof { .. } => {
+                let include_done = !ctx.boundary.done_emitted();
+                if let Some(bare) = ctx.bare_error.as_ref() {
+                    let synth = synthetic_bare_error_failed_sse(bare, include_done);
+                    let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                    (
+                        bare.status,
+                        Some("failed".to_owned()),
+                        Some("synthetic".to_owned()),
+                        Some(bare.code.clone()),
+                        false,
+                    )
+                } else {
+                    let synth = synthetic_adapter_eof_sse(include_done);
+                    let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                    (
+                        502,
+                        Some("incomplete".to_owned()),
+                        Some("synthetic".to_owned()),
+                        Some("adapter_eof".to_owned()),
+                        false,
+                    )
+                }
+            }
+            BoundaryClose::MidStreamReset { .. } => {
                 let include_done = !ctx.boundary.done_emitted();
                 let synth = synthetic_upstream_reset_sse(include_done);
                 let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
@@ -379,6 +433,8 @@ fn status_for_terminal(
         ocx_protocol::TerminalKind::Failed => error_status.unwrap_or_else(|| {
             if error_code.is_some_and(|c| c.eq_ignore_ascii_case("server_is_overloaded")) {
                 503
+            } else if error_code.is_some_and(|c| c.eq_ignore_ascii_case("rate_limit_exceeded")) {
+                429
             } else {
                 502
             }

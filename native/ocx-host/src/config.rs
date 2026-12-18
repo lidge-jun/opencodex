@@ -82,14 +82,18 @@ fn parse_port(raw: &str) -> Result<u16, String> {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransientRetryConfig {
-    #[serde(default)]
+    #[serde(default = "default_retry_enabled")]
     pub enabled: bool,
     #[serde(default = "default_retry_attempts")]
     pub attempts: u32,
 }
 
+fn default_retry_enabled() -> bool {
+    true
+}
+
 fn default_retry_attempts() -> u32 {
-    1
+    3
 }
 
 #[derive(Debug, Clone, Deserialize)]

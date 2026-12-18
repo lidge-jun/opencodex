@@ -175,7 +175,10 @@ pub fn classify_pre_output_sse_error(
     }
 
     let code = extract_error_code_from_json(&parsed);
-    let status = extract_error_status_from_json(&parsed).unwrap_or_else(|| {
+    let explicit_status = extract_error_status_from_json(&parsed);
+    let retryable = explicit_status.is_some_and(is_retryable_http_status)
+        || code.as_deref().is_some_and(is_retryable_error_code);
+    let status = explicit_status.unwrap_or_else(|| {
         if code
             .as_deref()
             .is_some_and(|c| c.eq_ignore_ascii_case("server_is_overloaded"))
@@ -186,12 +189,12 @@ pub fn classify_pre_output_sse_error(
             .is_some_and(|c| c.eq_ignore_ascii_case("rate_limit_exceeded"))
         {
             429
-        } else {
+        } else if retryable {
             502
+        } else {
+            400
         }
     });
-    let retryable =
-        is_retryable_http_status(status) || code.as_deref().is_some_and(is_retryable_error_code);
 
     Some(PreOutputSseError {
         status,
@@ -283,6 +286,11 @@ mod tests {
         assert!(pre.retryable);
         assert_eq!(pre.status, 503);
         assert_eq!(pre.code.as_deref(), Some("server_is_overloaded"));
+
+        let non_retryable = r#"{"type":"response.failed","response":{"status":"failed","output":[],"error":{"code":"invalid_request_error","message":"bad"}}}"#;
+        let pre_bad = classify_pre_output_sse_error(Some("response.failed"), non_retryable).unwrap();
+        assert!(!pre_bad.retryable);
+        assert_eq!(pre_bad.status, 400);
 
         let bare = extract_bare_error_evidence(Some("error"), overload).unwrap();
         assert_eq!(bare.status, 503);

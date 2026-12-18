@@ -56,21 +56,35 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
 
     let (host, port) = parse_authority(authority)?;
     let host_header = if port == 80 {
-        host.clone()
+        if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.clone()
+        }
     } else if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
         format!("{host}:{port}")
     };
 
-    let base_path = raw_path.trim_end_matches('/');
-    let path_and_query = if base_path.ends_with("/responses") {
+    let (raw_path_only, query) = match raw_path.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (raw_path, None),
+    };
+    let base_path = raw_path_only.trim_end_matches('/');
+    let mut path_and_query = if base_path.ends_with("/responses") {
         base_path.to_owned()
     } else if base_path.is_empty() {
         "/responses".to_owned()
     } else {
         format!("{base_path}/responses")
     };
+    if let Some(q) = query
+        && !q.is_empty()
+    {
+        path_and_query.push('?');
+        path_and_query.push_str(q);
+    }
 
     Ok(ParsedHttpUrl {
         host,
@@ -172,9 +186,31 @@ impl UpstreamResponse {
     }
 }
 
+pub fn is_private_or_loopback_host(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(ip) = lower.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_unique_local()
+                    || v6.is_unicast_link_local()
+            }
+        };
+    }
+    false
+}
+
 pub async fn post_responses(
     base_url: &str,
     api_key: Option<&str>,
+    allow_private_network: Option<bool>,
     body: Bytes,
     expect_stream: bool,
     cancel: &CancellationToken,
@@ -183,6 +219,12 @@ pub async fn post_responses(
         return Err(UpstreamError::Cancelled);
     }
     let parsed = build_responses_url(base_url)?;
+    if allow_private_network == Some(false) && is_private_or_loopback_host(&parsed.host) {
+        return Err(UpstreamError::InvalidUrl(format!(
+            "private network access disabled for host '{}'",
+            parsed.host
+        )));
+    }
     let stream = tokio::select! {
         biased;
         _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
