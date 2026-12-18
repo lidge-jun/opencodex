@@ -18,7 +18,7 @@
  * for every destination decides from the full source again.
  */
 import { mergeAnthropicBetaHeader } from "../../providers/anthropic-fast";
-import { applyCommandCodeProviderSessionHeader } from "../../providers/command-code-session";
+import { applyCommandCodeProviderSessionHeader, claudeMetadataCacheKey } from "../../providers/command-code-session";
 import { applyClaudeToolPrefix, CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../../oauth/anthropic";
 import { credentialDomainFor, opaqueStateForDestination } from "../../protocols/opaque-state";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
@@ -321,6 +321,7 @@ export function buildAnthropicMessagesPassthroughRequest(
   }
   applyCommandCodeProviderSessionHeader(headers, url, {
     incomingHeaders: options.incomingHeaders,
+    metadataSessionKey: claudeMetadataCacheKey(body.metadata),
     sessionKey: resolvedSessionKey,
     clientPrincipalId: options.clientPrincipalId,
   });

@@ -584,9 +584,8 @@ export async function prepareResponsesRequest(
     // Codex's own "new" turn metadata, for the experimental Anthropic perMessageEffort option (#6895).
     parsed._codexNewHistory = codexTurnStartsNewHistory(body, req.headers, options.inboundTransport);
     parsed._promptCacheKeyIsSharedCohort = options.promptCacheKeyIsSharedCohort;
-    // The body may have been rebuilt since the inbound observation (previous-response
-    // expansion); alias the parsed raw body to the same draft so the outbound
-    // observation at the adapter seam still finds it.
+    if (promotedSessionId && options.promptCacheKeyIsSharedCohort !== false) parsed._promotedPromptCacheSessionId = promotedSessionId;
+    // Alias any rebuilt raw body back to the same cache-diagnostic draft for the adapter seam.
     rebindCacheDiagnosticBody(parsed._rawBody, logCtx.cacheDiagnosticDraft);
     // Captured before any parser mutates it, so both grammars see the client's id.
     const { fastRow, effortRow } = parseSyntheticRowId(parsed.modelId, config);
@@ -1357,7 +1356,7 @@ export async function prepareResponsesRequest(
             "_cursorConversationId",
             "_clientThreadId",
             "_codexOwnThreadId",
-            "_promptCacheKeyIsSharedCohort",
+            "_promptCacheKeyIsSharedCohort", "_promotedPromptCacheSessionId",
             "_cursorClientThreadId",
             "_reasoningReplayScope",
             "_admissionPrincipalId",

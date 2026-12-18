@@ -16,7 +16,7 @@ export function stripBracketedModelSuffix(modelId: string): string {
 
 export function openAIChatTransport(
   provider: OcxProviderConfig,
-  commandCodeSession?: CommandCodeProviderSessionInput,
+  commandCodeSession?: CommandCodeProviderSessionInput | false,
 ): {
   url: string;
   headers: Record<string, string>;
@@ -39,7 +39,9 @@ export function openAIChatTransport(
   const url = provider.chatCompletionsPath === undefined
     ? openaiChatCompletionsUrl(provider.baseUrl)
     : `${provider.baseUrl.replace(/\/$/, "")}${provider.chatCompletionsPath}`;
-  applyCommandCodeProviderSessionHeader(headers, url, commandCodeSession);
+  if (commandCodeSession !== false) {
+    applyCommandCodeProviderSessionHeader(headers, url, commandCodeSession);
+  }
   return { url, headers, hasCredential };
 }
 

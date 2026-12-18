@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { createAnthropicAdapter } from "../../src/adapters/anthropic";
 import { buildAnthropicMessagesPassthroughRequest } from "../../src/adapters/anthropic/passthrough";
 import { buildOpenAIChatPassthroughRequest, createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
+import { openAIChatTransport } from "../../src/adapters/openai-chat/wire";
 import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
 import { buildResponsesTransport } from "../../src/adapters/openai-responses/transport";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import {
   applyCommandCodeProviderSessionHeader,
+  claudeMetadataCacheKey,
   COMMAND_CODE_SESSION_ID_HEADER,
   isCommandCodeProviderApiUrl,
   isCommandCodeProviderTarget,
@@ -17,6 +19,8 @@ import {
 } from "../../src/providers/command-code-session";
 import { handleChatCompletions } from "../../src/server/chat-completions";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
+import { handleEmbeddingsRoute } from "../../src/server/embeddings";
+import { handleResponsesCompact } from "../../src/server/responses/compact";
 import { handleResponses } from "../../src/server/responses/core";
 import { runProviderCompletionTest } from "../../src/server/management/provider-completion-test";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
@@ -564,5 +568,236 @@ describe("#9845 Command Code Provider API CommandCode-Session-Id", () => {
       expect(pinned).toMatchObject({ applicable: true, ok: true, error: null, wire });
       expect(new Headers(f.calls[1]?.init?.headers).get(COMMAND_CODE_SESSION_ID_HEADER)).toBe("operator-probe-session");
     }
+  });
+
+  test("admitted /v1/responses does not collapse headerless conversations on an unclassified prompt_cache_key", async () => {
+    const captured: Array<string | null> = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      captured.push(new Headers(init?.headers).get(COMMAND_CODE_SESSION_ID_HEADER));
+      return Response.json({
+        id: "resp_cmd_cache",
+        object: "response",
+        status: "completed",
+        model: "gpt-5.6-luna",
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }],
+      });
+    }) as typeof fetch;
+
+    const cfg: OcxConfig = {
+      port: 10100,
+      defaultProvider: "commandcode-responses",
+      providers: {
+        "commandcode-responses": commandcodeProvider({ adapter: "openai-responses" }),
+      },
+    };
+    const admission = { kind: "loopback" as const, source: "loopback" as const };
+    const send = async (input: string, extraHeaders: Record<string, string> = {}) => {
+      const req = new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...extraHeaders },
+        body: JSON.stringify({
+          model: "commandcode-responses/gpt-5.6-luna",
+          stream: false,
+          store: false,
+          prompt_cache_key: "shared-prefix",
+          input,
+        }),
+      });
+      const res = await handleResponses(req, cfg, { model: "", provider: "" }, { admission });
+      expect(res.status).toBe(200);
+      await res.text();
+    };
+
+    // Two distinct headerless turns carrying the same unclassified prompt_cache_key must NOT share an ID.
+    await send("conversation one");
+    await send("conversation two");
+    // Explicit session_id or x-session-affinity alongside prompt_cache_key stays stable.
+    await send("conversation three turn 1", { "x-session-affinity": "aff-9845" });
+    await send("conversation three turn 2", { "x-session-affinity": "aff-9845" });
+    await send("conversation four turn 1", { session_id: "real-session-9845" });
+    await send("conversation four turn 2", { session_id: "real-session-9845" });
+
+    expect(captured).toHaveLength(6);
+    expect(captured[0]).toMatch(UUID_V4);
+    expect(captured[1]).toMatch(UUID_V4);
+    expect(captured[0]).not.toBe(captured[1]);
+    expect(captured[2]).toMatch(UUID_V4);
+    expect(captured[2]).toBe(captured[3]);
+    expect(captured[4]).toMatch(UUID_V4);
+    expect(captured[4]).toBe(captured[5]);
+    expect(captured[4]).not.toBe(captured[2]);
+  });
+
+  test("native and bridged /v1/messages align on metadata.user_id alone and with x-claude-code-session-id", async () => {
+    const captured: Array<string | null> = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      captured.push(new Headers(init?.headers).get(COMMAND_CODE_SESSION_ID_HEADER));
+      const parsedBody = JSON.parse(String(init?.body)) as { stream?: boolean; model?: string };
+      if (parsedBody.stream === true) return anthropicSseResponse(parsedBody.model ?? "claude-opus-5-5");
+      return Response.json({
+        id: "msg_cmd_parity",
+        type: "message",
+        role: "assistant",
+        model: "claude-opus-5-5",
+        content: [{ type: "text", text: "ok" }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: 4, output_tokens: 2 },
+      });
+    }) as typeof fetch;
+
+    const cfg: OcxConfig = {
+      port: 10100,
+      defaultProvider: "commandcode",
+      providers: {
+        commandcode: commandcodeProvider(),
+        "commandcode-native": commandcodeProvider({ adapter: "anthropic" }),
+      },
+    };
+    const jsonUserTurn1 = JSON.stringify({ session_id: "sess-meta-9845", account_uuid: "11111111-2222-4333-8444-555555555555", tk: "turn-1" });
+    const jsonUserTurn2 = JSON.stringify({ session_id: "sess-meta-9845", account_uuid: "11111111-2222-4333-8444-555555555555", tk: "turn-2" });
+    expect(claudeMetadataCacheKey({ user_id: jsonUserTurn1 })).toBe(claudeMetadataCacheKey({ user_id: jsonUserTurn2 }));
+
+    const sendMessages = async (model: string, userId: string, extraHeaders: Record<string, string> = {}) => {
+      const req = new Request("http://localhost/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", ...extraHeaders },
+        body: JSON.stringify({
+          model,
+          max_tokens: 32,
+          stream: false,
+          metadata: { user_id: userId },
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      });
+      const res = await handleClaudeMessages(req, cfg, { model: "", provider: "" });
+      expect(res.status).toBe(200);
+      await res.text();
+    };
+
+    // Metadata-only parity across bridged and native lanes (including rotating per-turn `tk`).
+    await sendMessages("commandcode/claude-opus-5-5", jsonUserTurn1);
+    await sendMessages("commandcode-native/claude-opus-5-5", jsonUserTurn2);
+    // Combined metadata.user_id + x-claude-code-session-id parity across bridged and native lanes.
+    await sendMessages("commandcode/claude-opus-5-5", jsonUserTurn1, { "x-claude-code-session-id": "claude-hdr-9845" });
+    await sendMessages("commandcode-native/claude-opus-5-5", jsonUserTurn2, { "x-claude-code-session-id": "claude-hdr-9845" });
+
+    expect(captured).toHaveLength(4);
+    expect(captured[0]).toMatch(UUID_V4);
+    expect(captured[0]).toBe(captured[1]);
+    expect(captured[2]).toMatch(UUID_V4);
+    expect(captured[2]).toBe(captured[3]);
+    expect(captured[2]).not.toBe(captured[0]);
+  });
+
+  test("native /v1/responses/compact scopes CommandCode-Session-Id to the admitted caller principal", async () => {
+    const captured: Array<{ url: string; sessionId: string | null }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      captured.push({
+        url: String(input),
+        sessionId: new Headers(init?.headers).get(COMMAND_CODE_SESSION_ID_HEADER),
+      });
+      return Response.json({
+        id: "cmp_resp_1",
+        object: "response.compaction",
+        created_at: 0,
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "summary" }] }],
+      });
+    }) as typeof fetch;
+
+    const cfg: OcxConfig = {
+      port: 10100,
+      defaultProvider: "commandcode-compact",
+      apiKeys: [
+        { id: "tenant-a", key: "ocx-tenant-a-secret", label: "Tenant A", createdAt: 0 },
+        { id: "tenant-b", key: "ocx-tenant-b-secret", label: "Tenant B", createdAt: 0 },
+      ],
+      providers: {
+        "commandcode-compact": commandcodeProvider({
+          adapter: "openai-responses",
+          supportsNativeCompactEndpoint: true,
+        }),
+      },
+    };
+    const sendCompact = async (apiKey: string) => {
+      const req = new Request("http://localhost/v1/responses/compact", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-opencodex-api-key": apiKey,
+          "x-session-affinity": "shared-compact-hint",
+        },
+        body: JSON.stringify({
+          model: "commandcode-compact/gpt-5.6-luna",
+          input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "summarize" }] }],
+        }),
+      });
+      const res = await handleResponsesCompact(
+        req,
+        cfg,
+        { model: "", provider: "" },
+        undefined,
+        { kind: "loopback", source: "loopback" },
+      );
+      expect(res.status).toBe(200);
+      await res.text();
+    };
+
+    await sendCompact("ocx-tenant-a-secret");
+    await sendCompact("ocx-tenant-b-secret");
+    await sendCompact("ocx-tenant-a-secret");
+
+    expect(captured).toHaveLength(3);
+    expect(captured[0]!.url).toBe("https://api.commandcode.ai/provider/v1/responses/compact");
+    expect(captured[0]!.sessionId).toMatch(UUID_V4);
+    expect(captured[1]!.sessionId).toMatch(UUID_V4);
+    expect(captured[0]!.sessionId).not.toBe(captured[1]!.sessionId);
+    expect(captured[2]!.sessionId).toBe(captured[0]!.sessionId);
+  });
+
+  test("embeddings transport skips chat-only CommandCode-Session-Id generation", async () => {
+    const directTransport = openAIChatTransport(commandcodeProvider(), false);
+    expect(directTransport.headers[COMMAND_CODE_SESSION_ID_HEADER]).toBeUndefined();
+
+    const captured: Array<{ url: string; sessionId: string | null }> = [];
+    const cfg: OcxConfig = {
+      port: 10100,
+      hostname: "127.0.0.1",
+      defaultProvider: "commandcode",
+      providers: {
+        commandcode: {
+          ...commandcodeProvider({ embeddingModels: ["text-embedding-3-small"] }),
+          fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+            captured.push({
+              url: String(input),
+              sessionId: new Headers(init?.headers).get(COMMAND_CODE_SESSION_ID_HEADER),
+            });
+            return Response.json({
+              object: "list",
+              model: "text-embedding-3-small",
+              data: [{ object: "embedding", index: 0, embedding: [0.1, 0.2] }],
+              usage: { prompt_tokens: 2, total_tokens: 2 },
+            });
+          }) as typeof fetch,
+        } as OcxProviderConfig,
+      },
+    };
+    const res = await handleEmbeddingsRoute({
+      req: new Request("http://127.0.0.1/v1/embeddings", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-session-affinity": "emb-hint" },
+        body: JSON.stringify({ model: "commandcode/text-embedding-3-small", input: "hello" }),
+      }),
+      config: cfg,
+      policy: cfg,
+      requestServer: undefined,
+      drainingResponse: () => new Response("draining", { status: 503 }),
+      runAdmittedHttpTurn: async (_req, _policy, work) => work({} as never),
+      requestMetricsLogContext: {},
+    });
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.url).toBe("https://api.commandcode.ai/provider/v1/embeddings");
+    expect(captured[0]!.sessionId).toBeNull();
   });
 });

@@ -12,6 +12,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { OcxParsedRequest, OcxProviderConfig, OcxReasoningReplayScopeRef } from "../types";
+import { claudeSessionUserId } from "../usage/log-conversation-id";
 import { COMMAND_CODE_API_HOST } from "./command-code-decision-models";
 
 export const COMMAND_CODE_SESSION_ID_HEADER = "CommandCode-Session-Id";
@@ -111,14 +112,29 @@ export interface CommandCodeProviderSessionInput {
     | "_clientThreadId"
     | "_reasoningReplayScope"
     | "_promptCacheKeyIsSharedCohort"
+    | "_promotedPromptCacheSessionId"
     | "_admissionPrincipalId"
     | "options"
   >;
   incomingHeaders?: Headers | null;
   replayScope?: Pick<OcxReasoningReplayScopeRef, "clientThreadId" | "clientPrincipalId"> | null;
   clientPrincipalId?: string | null;
+  /** Canonical 32-hex Claude metadata cache key (matches `src/claude/inbound.ts` metadata derivation). */
+  metadataSessionKey?: string | null;
   sessionKey?: string | null;
   probeKey?: string | null;
+}
+
+/**
+ * Derive the same 32-hex per-session digest from Claude `metadata.user_id` that `src/claude/inbound.ts`
+ * emits into `prompt_cache_key`, so native and bridged `/v1/messages` lanes produce identical
+ * `CommandCode-Session-Id` headers for metadata-only conversations.
+ */
+export function claudeMetadataCacheKey(metadata: unknown): string | undefined {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return undefined;
+  const userId = (metadata as { user_id?: unknown }).user_id;
+  if (typeof userId !== "string" || userId.trim().length === 0) return undefined;
+  return createHash("sha256").update(claudeSessionUserId(userId)).digest("hex").slice(0, 32);
 }
 
 function trimmedNonEmpty(value: string | null | undefined): string | undefined {
@@ -126,11 +142,18 @@ function trimmedNonEmpty(value: string | null | undefined): string | undefined {
   return trimmed && trimmed.length > 0 ? trimmed : undefined;
 }
 
-function firstInboundAffinityHeader(headers: Headers | null | undefined): string | undefined {
+function firstInboundAffinityHeader(
+  headers: Headers | null | undefined,
+  promotedPromptCacheSessionId?: string,
+): string | undefined {
   if (!headers) return undefined;
   for (const name of INBOUND_AFFINITY_HEADERS) {
     const value = trimmedNonEmpty(headers.get(name));
-    if (value) return value;
+    if (!value) continue;
+    // Never treat a synthetic `session_id` promoted from an unclassified `prompt_cache_key` (#9137)
+    // as a caller conversation identity.
+    if (name === "session_id" && promotedPromptCacheSessionId && value === promotedPromptCacheSessionId) continue;
+    return value;
   }
   return undefined;
 }
@@ -146,12 +169,14 @@ function deterministicSessionUuid(kind: string, value: string, principal?: strin
 
 /**
  * Derive a stable, printable-ASCII UUIDv4-shaped `CommandCode-Session-Id` from trusted
- * per-conversation signals. Shared or unclassified prompt-cache cohorts never collapse unrelated
- * conversations; requests with no conversation identity receive a fresh random UUID.
+ * per-conversation signals. Shared or unclassified prompt-cache cohorts (including synthetic
+ * `session_id` / replay scopes promoted from an unclassified `prompt_cache_key`) never collapse
+ * unrelated conversations; requests with no conversation identity receive a fresh random UUID.
  */
 export function resolveCommandCodeProviderSessionId(input?: CommandCodeProviderSessionInput): string {
   const parsed = input?.parsed;
   const headers = input?.incomingHeaders;
+  const promotedPromptCacheSessionId = trimmedNonEmpty(parsed?._promotedPromptCacheSessionId);
   const principal = trimmedNonEmpty(
     input?.clientPrincipalId
       ?? parsed?._reasoningReplayScope?.clientPrincipalId
@@ -169,20 +194,22 @@ export function resolveCommandCodeProviderSessionId(input?: CommandCodeProviderS
     ?? trimmedNonEmpty(headers?.get("x-codex-parent-thread-id"));
   if (clientThread) return deterministicSessionUuid("thread", clientThread, principal);
 
-  const replayId = trimmedNonEmpty(parsed?._reasoningReplayScope?.clientThreadId)
-    ?? trimmedNonEmpty(input?.replayScope?.clientThreadId);
-  if (replayId) return deterministicSessionUuid("replay", replayId, principal);
-
-  const affinity = firstInboundAffinityHeader(headers);
+  const affinity = firstInboundAffinityHeader(headers, promotedPromptCacheSessionId);
   if (affinity) return deterministicSessionUuid("affinity", affinity, principal);
+
+  const cacheKey = trimmedNonEmpty(input?.metadataSessionKey)
+    ?? (parsed?._promptCacheKeyIsSharedCohort === false
+      ? trimmedNonEmpty(parsed.options.promptCacheKey)
+      : undefined);
+  if (cacheKey) return deterministicSessionUuid("cache", cacheKey, principal);
+
+  const rawReplayId = trimmedNonEmpty(parsed?._reasoningReplayScope?.clientThreadId)
+    ?? trimmedNonEmpty(input?.replayScope?.clientThreadId);
+  const replayId = rawReplayId && rawReplayId !== promotedPromptCacheSessionId ? rawReplayId : undefined;
+  if (replayId) return deterministicSessionUuid("replay", replayId, principal);
 
   const sessionKey = trimmedNonEmpty(input?.sessionKey);
   if (sessionKey) return deterministicSessionUuid("session", sessionKey, principal);
-
-  const cacheKey = parsed?._promptCacheKeyIsSharedCohort === false
-    ? trimmedNonEmpty(parsed.options.promptCacheKey)
-    : undefined;
-  if (cacheKey) return deterministicSessionUuid("cache", cacheKey, principal);
 
   const probeKey = trimmedNonEmpty(input?.probeKey);
   if (probeKey) return deterministicSessionUuid("probe", probeKey, principal);
