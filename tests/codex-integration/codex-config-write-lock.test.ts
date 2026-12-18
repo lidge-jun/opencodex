@@ -1073,9 +1073,9 @@ for (const point of ["wrapper entry", "initial spawn validator"]) test(`transiti
   const canonical = fs.realpathSync.native(a), home = join(canonical, ".."), root = fs.mkdtempSync(join(tmpdir(), "ocx-staged-entry-")); roots.push(root);
   const alias = join(root, "home"), bHome = fs.realpathSync.native(join(b, "..")); fs.symlinkSync(home, alias, "junction");
   const retarget = () => { fs.unlinkSync(alias); fs.symlinkSync(bHome, alias, "junction"); };
-  const writer = atomic.atomicWriteFile, realpath = fs.realpathSync.native; let staged = false, homeReads = 0, children = 0;
-  const publication = spyOn(atomic, "atomicWriteFile").mockImplementation((path, content, io, hooks) => {
-    writer(path, content, io, hooks);
+  const writer = atomic.atomicWriteFileNoFollowUnclaimed, realpath = fs.realpathSync.native; let staged = false, homeReads = 0, children = 0;
+  const publication = spyOn(atomic, "atomicWriteFileNoFollowUnclaimed").mockImplementation((path, content, hooks) => {
+    writer(path, content, hooks);
     if (path === canonical && content.includes("enabled = false")) {
       staged = true;
       expect(content).not.toContain("max_threads =");
@@ -1123,11 +1123,11 @@ for (const point of ["wrapper entry", "spawn revalidation"]) test(`changed canon
   const fs = await import("node:fs"), { spyOn } = await import("bun:test");
   const atomic = await import("../../src/config/atomic-write");
   const original = Buffer.from("# preserve bytes\r\n[agents]\r\nmax_threads = 7\r\n");
-  const a = fixtureConfig(original.toString()), canonical = fs.realpathSync.native(a), writer = atomic.atomicWriteFile;
+  const a = fixtureConfig(original.toString()), canonical = fs.realpathSync.native(a), writer = atomic.atomicWriteFileNoFollowUnclaimed;
   const replace = () => { fs.writeFileSync(a + ".replacement", "independent replacement"); fs.renameSync(a + ".replacement", a); };
   let staged = false, children = 0;
-  const publication = spyOn(atomic, "atomicWriteFile").mockImplementation((path, content, io, hooks) => {
-    writer(path, content, io, hooks);
+  const publication = spyOn(atomic, "atomicWriteFileNoFollowUnclaimed").mockImplementation((path, content, hooks) => {
+    writer(path, content, hooks);
     if (path === canonical && content.includes("enabled = false")) { staged = true; if (point === "wrapper entry") replace(); }
   });
   try {

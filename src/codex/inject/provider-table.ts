@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { OCX_ROUTING_MARKER_LINE, OCX_SECTION_MARKER } from "../injected-marker";
+import { isAdvisorTableLeader, OCX_ROUTING_MARKER_LINE, OCX_SECTION_MARKER } from "../injected-marker";
 import { splitSourceLines, type SourceLine } from "../toml-source-lines";
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -84,7 +84,7 @@ function providerLines(content: string): { bom: string; lines: SourceLine[]; own
       // competing definition or silently treat a user-owned inline value as absent.
       throw new Error("Codex provider retention requires an explicit provider table.");
     }
-    if (section === "provider") owned.add(index);
+    if (section === "provider" && !isAdvisorTableLeader(lines, index)) owned.add(index);
   }
   return { bom, lines, owned };
 }

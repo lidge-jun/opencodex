@@ -24,7 +24,7 @@ import {
   journaledOwnedCatalogBinding,
   journaledReplacedRootWebSearch,
 } from "../journal";
-import { REALTIME_WS_BASE_URL_KEY, stripJournaledOpenaiBaseUrl } from "../injected-marker";
+import { preserveAdvisorTableEol, REALTIME_WS_BASE_URL_KEY, stripJournaledOpenaiBaseUrl } from "../injected-marker";
 import { CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, codexCatalogBindingForPath, resolveCodexStateDbPath } from "../paths";
 import { transformManagedSubagentDefaults, type WrittenSubagentDefaults } from "../subagent-defaults";
 import type { OcxConfig } from "../../types";
@@ -420,6 +420,7 @@ export function deriveCodexInjectionPlan(
       eol,
     );
   }
+  content = preserveAdvisorTableEol(content, source);
 
   return {
     kind: "ok",

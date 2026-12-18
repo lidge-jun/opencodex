@@ -7,6 +7,7 @@ import { repoRoot } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import {
+  applyEol,
   setRootOpenaiBaseUrlForTarget,
   setRootRealtimeWsBaseUrl,
   stripInjectedOpenaiBaseUrl,
@@ -16,11 +17,12 @@ import {
   updateRootModelCatalogPath,
   stripExistingModelProvider,
 } from "../../src/codex/inject/config-toml";
-import { stripOpencodexConfig } from "../../src/codex/inject/remove";
+import { extractOcxProviderTableBlock, stripOpencodexConfig } from "../../src/codex/inject/remove";
 import { deriveCodexInjectionPlan } from "../../src/codex/inject/plan";
 import { rootSourceLines, sourceAssignment, sourceAssignmentSpan } from "../../src/codex/toml-source-lines";
 import {
   hasInjectedOpenaiBaseUrl, OCX_ROUTING_MARKER_LINE, OCX_SECTION_MARKER,
+  preserveAdvisorTableEol,
   stripJournaledOpenaiBaseUrl,
 } from "../../src/codex/injected-marker";
 
@@ -120,6 +122,84 @@ describe("structural root ownership and multiline preservation", () => {
     if (plan.kind !== "ok") throw new Error(plan.message);
     expect(plan.content).toContain('model_context_window = [\n1,\n2\n]\n');
     expect(parse(plan.content).model_context_window).toEqual([1, 2]);
+  });
+
+  test("removing a preceding OpenCodex provider table preserves the Advisor block", () => {
+    const provider = `${OCX_ROUTING_MARKER_LINE}\n[model_providers.opencodex]\nname = "OpenCodex"\nbase_url = "${target.baseUrl}"\n`;
+    const marker = "# ocx-managed:advisor-codex-mcp:v1";
+    const advisor = `${marker} 0 ${"a".repeat(64)}\n[mcp_servers."opencodex-advisor"]\ncommand = "fixture"\n${marker} end\n`;
+    const content = provider + advisor;
+    expect(extractOcxProviderTableBlock(content)).toBe(provider);
+    expect(stripOpencodexConfig(content)).toBe(advisor);
+    const plan = deriveCodexInjectionPlan(content, { config: undefined, routingTarget: target, catalogPathOption: null, journalReadOnly: true });
+    if (plan.kind !== "ok") throw new Error(plan.message);
+    expect(plan.content).toContain(advisor);
+  });
+
+  test("preserves an actual Advisor registration through mixed-EOL routing writes and removal", () => {
+    const fixture = mkdtempSync(join(tmpdir(), "ocx-advisor-routing-"));
+    const codexHome = join(fixture, "codex");
+    const ocxHome = join(fixture, "opencodex");
+    mkdirSync(codexHome);
+    mkdirSync(ocxHome);
+    const script = `
+      import assert from "node:assert/strict";
+      import { readFileSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { injectCodexConfig, removeCodexConfig } from "./src/codex/inject";
+      import { previewRemovedCodexConfig, retainOcxProviderTableOnDisk } from "./src/codex/inject/remove";
+      import { inspectCodexAdvisorRegistration, syncCodexAdvisorRegistration } from "./src/advisor/codex-mcp-config";
+      const path = join(process.env.CODEX_HOME, "config.toml");
+      const owner = process.env.OPENCODEX_HOME;
+      const name = "opencodex-advisor";
+      const initial = 'model = "fixture-model"\\r\\n';
+      const read = () => readFileSync(path, "utf8");
+      writeFileSync(path, initial);
+      assert.deepEqual(syncCodexAdvisorRegistration(path, name, owner, { command: "fixture", args: [], env: {} }), { ok: true, changed: true });
+      const block = read().slice(initial.length);
+      const comments = Array.from({ length: 16 }, (_, index) => "# operator comment " + index + "\\n").join("");
+      writeFileSync(path, comments + read());
+      const assertOwned = () => {
+        assert.equal(inspectCodexAdvisorRegistration(path, name, owner).registrationOwner, "opencodex");
+        assert.ok(read().includes(block));
+        assert.ok(read().startsWith(comments));
+      };
+      assertOwned();
+      const routed = await injectCodexConfig(10100);
+      assert.equal(routed.success, true, routed.message);
+      assert.equal(Bun.TOML.parse(read()).openai_base_url, "http://127.0.0.1:10100/v1");
+      assertOwned();
+      const preview = previewRemovedCodexConfig(read(), "refuse-on-any");
+      const removed = removeCodexConfig();
+      assert.equal(removed.success, true, removed.message);
+      assert.equal(read(), preview.content);
+      assert.equal(Bun.TOML.parse(read()).openai_base_url, undefined);
+      assertOwned();
+      const provider = '[model_providers.opencodex]\\nname = "OpenCodex"\\nbase_url = "http://127.0.0.1:10100/v1"\\n';
+      assert.ok(retainOcxProviderTableOnDisk(provider));
+      assert.equal(Bun.TOML.parse(read()).model_providers.opencodex.name, "OpenCodex");
+      assertOwned();
+      assert.deepEqual(syncCodexAdvisorRegistration(path, name, owner), { ok: true, changed: true });
+      assert.equal(Bun.TOML.parse(read()).mcp_servers, undefined);
+    `;
+    try {
+      const child = spawnSync(process.execPath, ["--no-env-file", "--eval", script], {
+        cwd: repoRoot(),
+        env: { ...process.env, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: "", OPENCODEX_HOME: ocxHome },
+        encoding: "utf8",
+        timeout: SPAWN_BUDGET_MS,
+      });
+      expect(child.status, child.error?.message ?? child.stderr).toBe(0);
+    } finally { removeTreeWithRetry(fixture); }
+  }, SPAWN_BUDGET_MS);
+
+  test("Advisor EOL preservation ignores lookalikes outside a complete structural block", () => {
+    const marker = "# ocx-managed:advisor-codex-mcp:v1";
+    const body = `${marker} 0 ${"a".repeat(64)}\r\n[mcp_servers."opencodex-advisor"]\r\ncommand = "fixture"\r\n`;
+    for (const source of [body, `note = '''\r\n${body}${marker} end\r\n'''\r\n`]) {
+      const normalized = applyEol(source, "\n");
+      expect(preserveAdvisorTableEol(normalized, source)).toBe(normalized);
+    }
   });
 
   test.each([

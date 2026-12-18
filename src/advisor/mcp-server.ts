@@ -177,7 +177,7 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
     { name: "opencodex-advisor", version: "1.0.0" },
     {
       instructions:
-        "Consult the user's configured OpenCodex expert advisor model. Provide a focused question and relevant context (problem summary, observed errors, code/approaches tried). If a consultation returns status='in_progress' with consultationId and nextCallArguments, immediately call consult_advisor again with nextCallArguments ({ consultationId, afterElapsedMs }) until completed so repeated poll calls stay distinct.",
+        "Use consult_advisor for a high-risk decision, after repeated failed repairs, or when the user asks for independent verification. Skip routine turns. Send a focused question with relevant context and the actual workerModel when known. Adaptive policy requires a taskId or sessionId for each new consultation. Choose a distinct taskId for each task and reuse it throughout that task. Calls using only sessionId share one allowance across tasks in that session. If the result is in_progress, poll with the returned nextCallArguments until it completes.",
     },
   );
 
