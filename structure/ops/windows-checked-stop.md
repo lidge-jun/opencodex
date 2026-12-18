@@ -277,12 +277,13 @@ stop instead of sliding forward.
   asynchronous authorization. A completed late result retains known mutation and termination
   records while reporting the cap refusal instead of success.
 - `ocx service restart` on Task Scheduler writes that record too (#9270): each of its receipt-backed
-  stops (`stopProxyForServiceRestart`, `windowsPartA`) rechecks Desktop supervision, service
-  ownership and the registration, then runs Part A under a full stop deadline of its own
+  stops (`stopProxyForServiceRestart`, `windowsPartA`) rechecks Desktop supervision, environment,
+  service ownership and registration at entry, before each service change and before claiming a receipt.
+  A refusal aborts the restart and preserves evidence of any partial stop. Part A uses its own full deadline
   (`OCX_STOP_DEADLINE_MS` or 60 s from that stop, no Part B or orphan discovery in its budget, since the
   restart verifies the respawn window itself), so a slow host no longer meets the route's 6 s cap.
-  A Part A that failed having changed nothing keeps the record-less receipt, and the route's own
-  capped Part A decides as before; one that changed the service and failed sends no stop.
+  An inconclusive Part A with no changes may use the route's capped stop after revalidation.
+  A failed Part A that already changed the service sends no proxy stop.
 - `ocx service stop` (`src/service/cli-windows-stop.ts`) refuses on a Part A other than stopped or
   absent, claims a teardown receipt before the deferred tracked-proxy stop when this home owns the
   shared teardown (a failed claim sends no child stop), runs Part B, and clears the receipt only
