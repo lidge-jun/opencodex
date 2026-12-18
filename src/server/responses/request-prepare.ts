@@ -1,4 +1,5 @@
 import { CodexDaybreakGrantError } from "../../codex/daybreak-model-choice";
+import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { blueAccountSelection, prepareCodexDaybreakWire, prepareDaybreakSelection } from "./codex-daybreak-wire";
 import { reconcileMainCodexAccountRuntimeState } from "../../codex/account-lifecycle";
 import { acpResumeOwner, httpAcpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
@@ -16,11 +17,7 @@ import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-nat
 import { advisorServerToolDestination } from "../../adapters/anthropic/advisor-tool";
 import { leaveDirectLaneIfRerouted, restoreDirectRequestConversation, routeEvidence } from "./request-prepare-direct-lane";
 import { capturePolicyRequestRoute, assertPolicyNormalizedRoute, recordPolicyPreparedDestination, policyCandidateRefusalResponse, markPolicyCandidateRefusal, MandatoryToolChoiceUnavailableError, mandatoryToolChoiceUnavailableResponse } from "./policy-request-scope";
-import {
-  agentTaskRecoveryConfig,
-  restoreCachedEncryptedAgentTasks,
-  recoverEncryptedAgentTaskWithResult,
-} from "./agent-task-recovery";
+import { agentTaskRecoveryConfig, restoreCachedEncryptedAgentTasks, recoverEncryptedAgentTaskWithResult } from "./agent-task-recovery";
 import { admitParsedJsonRequestBody, readJsonRequestBody, resolveInboundBodyLimitBytes, takeParsedRequestBody } from "../request-decompress";
 import {
   clientCancelledResponse,
@@ -1848,6 +1845,8 @@ export async function prepareResponsesRequest(
       throw error;
     }
   }
+  // Account-bound aliases must have their concrete model before Auto looks up a rate.
+  applyJevQuotaPacing(parsed, route, admissionState.authCtx, Date.now(), config, selectedForwardHeaders, options.codexAuthPolicy);
   const wireDestination = { providerName: route.providerName, modelId: parsed._wireModelOverride ?? parsed.modelId };
   try {
     assertModelNotDenied(config.deniedModels, clientFacingModelText(inboundSelector), wireDestination);

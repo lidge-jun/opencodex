@@ -182,9 +182,9 @@ Drives no management route.
 
 ### `ocx message mcp`
 
-Usage: `ocx message mcp --codex <absolute-cli-path> --codex-home <absolute-existing-home> [--allow-reply-read] [--allow-resume --resume-socket <absolute-existing-unix-socket> --resume-permissions <profile-id>]`
+Usage: `ocx message mcp --codex <absolute-cli-path> --codex-home <absolute-existing-home> [--allow-reply-read] [--allow-resume --resume-socket <absolute-existing-unix-socket> --resume-permissions <profile-id>] [--allow-handoff --handoff-socket <absolute-existing-unix-socket>]`
 
-Serve MCP tools for stored Codex metadata, queued text, opt-in stored-turn reply reads, bounded waits and guarded existing-server resume preflight.
+Serve MCP tools for stored Codex metadata, queued text, opt-in stored-turn reply reads, bounded waits, guarded existing-server resume preflight and an opt-in loaded-thread handoff.
 
 State-changing: yes. JSON mode: `none`.
 
@@ -198,9 +198,12 @@ Drives no management route.
 | `--allow-resume` | boolean | Expose existing-thread resume preflight; requires --resume-socket and --resume-permissions. Execution is blocked pending native atomic resume support. |
 | `--resume-socket` | string | Existing trusted local Unix App Server socket; requires --allow-resume, --resume-permissions and matching Codex home. |
 | `--resume-permissions` | string | Host-selected native profile for resume preflight; does not bypass the atomicity refusal or preserve saved permissions automatically. |
+| `--allow-handoff` | boolean | Expose codex_handoff_task: queue one task to an exact thread the selected existing server already has loaded in the stated workspace; requires --handoff-socket. |
+| `--handoff-socket` | string | Existing trusted local Unix App Server socket for codex_handoff_task; requires --allow-handoff and a matching Codex home. |
 
 - macOS/Linux only. Default queue/read tools need no proxy/control socket; resume uses the explicitly configured existing Unix socket. Starts bounded stdio helpers only when a tool is called; existing sessions/send behavior stays unchanged.
 - Stored threads are not verified live sessions. queued is not processing; unknown is never replayed. --allow-reply-read exposes bounded same-turn final text, not exclusive reply ownership or goal completion. No daemon start, steer, automatic replies or registration. Resume preflight is separate opt-in through a same-home existing Unix server; managed requirements and unavailable profiles refuse. The checked native API cannot enforce unloaded-only resume atomically, so execution is blocked with resume_atomicity_unsupported; no thread/resume is sent.
+- --allow-handoff exposes codex_handoff_task through the explicitly configured same-home Unix server. It requires an exact thread UUID and the absolute workspace that matches the thread's stored directory, refuses missing, unhealthy and other-workspace threads, returns not_resumed with no turn started for an unloaded thread, and otherwise queues once with a correlated client ID. queued is storage, not processing; no thread/resume, turn/start or fallback thread is used.
 
 ### `ocx message claude-sessions`
 

@@ -251,6 +251,7 @@ export interface FastWire {
 
 /** Durable per-attempt service-tier fact produced at the adapter serialization boundary. */
 export interface AttemptTierOutcome {
+  jevQuotaPacing?: import("../lib/jev-quota-pacing-report").JevQuotaPacingReport;
   canonical?: "priority";
   wireKind?: FastWire["kind"] | null;
   wireValue?: string | null;
@@ -273,6 +274,8 @@ export interface AttemptTierOutcome {
  * This is not persisted; the final adapter turns it into AttemptTierOutcome after serialization.
  */
 export interface TierObservationContext {
+  /** Planning evidence only. The sent tier is added to the outcome at the physical send. */
+  jevQuotaPacing?: Omit<import("../lib/jev-quota-pacing-report").JevQuotaPacingReport, "sentTier">;
   capability: boolean | undefined;
   eligibility:
     | "eligible"
@@ -332,8 +335,14 @@ export interface ModelCapabilities extends ReasoningCapabilities {
   mistralMaxImages?: number;
   /** Images one Chat request may carry for this model at any destination; outranks `mistralMaxImages`. */
   maxImagesPerRequest?: number;
+  /** False marks a Chat model served without a tool-call parser: no tools are sent upstream (#9556). */
+  toolCalling?: boolean;
   /** Exact-model Responses custom-tool support; absent inherits the provider contract. */
   responsesCustomTools?: boolean;
+  /** Whether this exact Responses model accepts output.encrypted_content in include. */
+  responsesOutputEncryptedContent?: boolean;
+  /** Whether this exact Responses model accepts search_content_types on hosted web_search. */
+  responsesWebSearchContentTypes?: boolean;
 }
 
 /**

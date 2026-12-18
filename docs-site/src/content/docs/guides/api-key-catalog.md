@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 116 built-in presets: 94 key-based, 18 OAuth, three local, and one default
+opencodex ships 119 built-in presets: 95 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -124,6 +124,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | AI/ML API | `https://api.aimlapi.com/v1` |
 | cheapaimodel | `https://api.cheapaimodel.ai/v1` |
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
+| ModAPI | `https://modapi.ai/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -300,6 +301,17 @@ vision sidecar. `reasoning_effort` is sent as `low`, `medium` or `high`; higher 
 `high`. AbliteratedLLM's [terms](https://abliteratedllm.dev/terms) and
 [privacy policy](https://abliteratedllm.dev/privacy) apply to requests sent to this service.
 
+**ModAPI** is a pay-as-you-go API gateway with one key for OpenAI, Anthropic, Google, DeepSeek, GLM,
+Kimi, Grok and other chat models, billed at a discount on each model's official rate. Create an
+[API key](https://modapi.ai/keys), then select **ModAPI** in `ocx init` or the dashboard's **Add provider**
+picker, or run `ocx provider add modapi`, and give it the key directly or as the reference
+`${MODAPI_API_KEY}`. The preset sends every client through Chat Completions at `https://modapi.ai/v1`.
+Live discovery reads the key-gated `GET /v1/models`, which answers 401 without a valid key, so it also
+validates the key. Discovery keeps the rows whose `supported_endpoint_types` include `openai` and leaves
+out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default. The preset
+declares no context windows, input modalities or reasoning levels; set them in the provider editor
+if you need them. See the [ModAPI docs](https://modapi.ai/docs/) and [pricing](https://modapi.ai/pricing).
+
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values
 are rejected on save; a malformed value in a hand-edited config loads as `["text"]` with a warning.
@@ -408,6 +420,27 @@ or `mimo-v2.6-flash` on `xiaomi-mimo`). Xiaomi retires `mimo-v2.5` and `mimo-v2.
 with no redirect, so switch a saved V2.5 default before then; opencodex does not rewrite it for you.
 
 **Reasoning capabilities.** Model metadata describes three independent capabilities: `supportsReasoning`, `supportsThinkingToggle`, and `supportsReasoningEffort`. An omitted value is unknown; `false` is an explicit declaration. `defaultThinkingEnabled` records the default switch state, while `reasoningEfforts` lists actual strength choices. Per-model declarations live in the provider's `modelCapabilities` map; reasoning axes merge over registry defaults using case-insensitive model IDs, with operator values taking precedence. `/v1/models` exposes the corresponding `supports_reasoning`, `supports_thinking_toggle`, `supports_reasoning_effort`, and `default_thinking_enabled` fields under `capabilities`, without inventing an effort list for fixed-strength models.
+
+**Bedrock Responses compatibility.** Some Responses endpoints reject `output.encrypted_content` in `include` or `search_content_types` in hosted web-search declarations. For a model that rejects either field, add its exact model entry to `modelCapabilities`:
+
+```json
+{
+  "modelCapabilities": {
+    "global.amazon.ergo-1.0": {
+      "responsesOutputEncryptedContent": false,
+      "responsesWebSearchContentTypes": false
+    }
+  }
+}
+```
+
+These two settings match the model ID with exact spelling and case. Use `PATCH /api/providers?name=<provider>` to change either boolean; set one to `null` to clear just that override. A false value removes only its corresponding field from the final Responses request. Other search options and encrypted reasoning items stay intact. The catalog declares hosted search as `text` for the restricted native Responses model, while sidecar routes keep `text_and_image`; `supports_search_tool` remains enabled for deferred tool discovery.
+For custom catalog rows, the exact model entry also sets the Codex `web_search_tool_type`, whether the row
+stands alone or replaces a discovered provider model.
+
+Trusted OpenAI API entries keep this restriction. A combo advertises text-only hosted search if any eligible member requires it.
+
+Before downgrading, back up your configuration. Older versions may discard `responsesOutputEncryptedContent` and `responsesWebSearchContentTypes` when they save it.
 
 Legacy configurations with an explicit empty effort list and no reasoning capability declarations retain `capabilities.supports_reasoning: false` in `/v1/models` discovery. An explicit `supportsReasoning: true` or `supportsThinkingToggle: true` still advertises thinking when the effort list is empty.
 
@@ -1029,6 +1062,26 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   An undeclared loopback relay or SSH port forward can appear local when it passes no recognized forwarding headers.
   Declare the reverse proxy for the public listener or keep this port out of the relay. Keep the other local listeners
   out of relays, since the declared-proxy setting applies only to the public listener.
+- Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
+  and `agy_acp_local_only`), for a single user's own authorized clients. Every request that the proxy's
+  authentication and admission accept and whose route resolves to this provider then runs, including Codex subagent
+  and spawned-thread turns, memory and automatic compaction turns and requests from a hub link or another remote
+  connection. A direct or hub-linked Codex subagent that names this provider can therefore reach it. The opt-in adds
+  no selector or route of its own, but an unqualified model ID that routing already maps to this provider reaches it
+  too. Config validation still refuses this provider in each configuration role listed above, including a direct
+  combo target or `decisionModel`, and config loads still ignore those selectors. An existing redirect, such as an
+  alias or route that resolves to this provider, can still reach it. A hand-edited combo that targets this provider
+  or names it as `decisionModel` is dropped whole with a warning when the config loads, and a routing profile that
+  references that combo can be dropped with it. With the opt-in, every new and resumed session also disables the
+  built-in `agy` file, command and subagent tools, even when no client tools are staged. Authentication, admission
+  and quotas are unchanged. The proxy reads the variable once at startup, and any other value keeps the default
+  behavior.
+  **Warning:** with this set, every client the proxy admits, including hub links and holders of a proxy API key, can
+  use the quota on the selected Google account. The setting does not change Google's terms. Keep it to one person's
+  own clients, and do not use it to share or pool the account or to serve another agent loop or inference backend.
+  To opt back out, stop the proxy and start it again from an environment without the variable. `ocx restart` can
+  carry the earlier environment forward, so it is not enough on its own. The two refusals return, and saved
+  configuration needs no change.
 - **Outbound proxy and CA trust:** Offline `agy --version` probes run on the minimal scoped environment allowlist.
   Networked `agy acp --sandbox` subprocesses (inference turns and live model discovery) always inherit custom CA trust
   variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) while excluding OpenCodex credentials and unrelated host

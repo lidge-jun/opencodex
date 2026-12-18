@@ -116,6 +116,10 @@ other rewraps still need client projection. An upstream wire code selects the fi
 message and allowlisted headers. A wire directive blocks automatic resends when headers
 arrive. Both signals preserve genuine upstream quota evidence.
 
+The [Auto speed observer](../transports/responses.md#routed-service-tier-capability) records
+the model and tier of an admitted send separately from replay evidence. Neither a speed decision nor an input rewrite
+authorizes a resend.
+
 The shared envelope walker gates retries, credential recovery, same-request fallbacks and
 terminal delivery. It checks the root and response records, their error and last_error records,
 and their incomplete_details records. It follows cause records and details records or array entries
@@ -180,6 +184,14 @@ Combo preflight checks both `error` and `last_error` on the root and nested resp
 refusal outranks a generic sibling error. Bare error frames and wrapped failed terminals with
 `retryable: false` bypass caller-supplied recovery classifiers, including opaque-state recovery.
 Usage ownership remains with the native tap or bridge when present.
+
+A vetoed opaque-state refusal is never rebuilt or resent. For xAI's exact HTTP 400 reasoning
+decrypt refusal, `rememberVetoedReasoningCiphertextRejection` in
+`src/server/responses/core-opaque-recovery.ts` records digests of the reasoning ciphertext that
+request sent, keyed to the thread and serving identity for five minutes, and the original failure
+is returned unchanged. A later request from the client omits only those fragments and their item
+ids. Other statuses and wordings record nothing. See
+[xAI ciphertext refusals](../providers/xai-grok.md#reasoning-ciphertext-refusal).
 
 When an emergency compaction attempt carries a replay veto, compaction recovery publishes a
 fixed HTTP or buffered failed-terminal envelope with the applicable client retry directive. Only exact public error

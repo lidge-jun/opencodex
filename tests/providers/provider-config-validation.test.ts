@@ -74,6 +74,46 @@ describe("provider config validation leaf", () => {
     )).toEqual({ claude: { inputModalities: ["text"] } });
   });
 
+  test("Responses output and web-search compatibility are strict model-scoped booleans", () => {
+    const model = "global.amazon.ergo-1.0";
+    const otherCase = model.toUpperCase();
+    const valid = {
+      adapter: "openai-responses",
+      baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+      authMode: "key",
+      modelCapabilities: {
+        [model]: { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: true },
+        [otherCase]: { responsesOutputEncryptedContent: true },
+      },
+    };
+    expect(providerConfigSchema.safeParse(valid).success).toBe(true);
+    expect(providerManagementConfigError("bedrock", valid)).toBeNull();
+
+    for (const axis of ["responsesOutputEncryptedContent", "responsesWebSearchContentTypes"]) {
+      expect(modelCapabilitiesConfigError({ [model]: { [axis]: "false" } })).toContain("must be a boolean");
+      expect(modelCapabilitiesConfigError({ [model]: { [axis]: null } })).not.toBeNull();
+      expect(modelCapabilitiesConfigError({ [model]: { [axis]: null } }, true)).toBeNull();
+    }
+
+    expect(mergeModelCapabilities(
+      {
+        [model]: { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: false },
+        [otherCase]: { inputModalities: ["text"] },
+      },
+      { [model]: { responsesOutputEncryptedContent: null } },
+    )).toEqual({
+      [model]: { responsesWebSearchContentTypes: false },
+      [otherCase]: { inputModalities: ["text"] },
+    });
+    expect(sanitizeModelCapabilitiesForLoad({
+      [model]: { responsesOutputEncryptedContent: "false", responsesWebSearchContentTypes: false },
+      [otherCase]: { responsesOutputEncryptedContent: true },
+    })).toEqual({
+      [model]: { responsesWebSearchContentTypes: false },
+      [otherCase]: { responsesOutputEncryptedContent: true },
+    });
+  });
+
   test("image caps are bounded integers that PATCH can clear", () => {
     const base = { adapter: "openai-chat", baseUrl: "https://api.mistral.ai/v1", authMode: "key" };
     for (const axis of ["mistralMaxImages", "maxImagesPerRequest"] as const) {
@@ -92,6 +132,24 @@ describe("provider config validation leaf", () => {
       expect(sanitizeModelCapabilitiesForLoad({ m: { [axis]: 20 }, broken: { [axis]: -1, contextTier: "default" } }))
         .toEqual({ m: { [axis]: 20 }, broken: { contextTier: "default" } });
     }
+  });
+
+  test("toolCalling is a boolean declaration that PATCH can clear (#9556)", () => {
+    const base = { adapter: "openai-chat", baseUrl: "https://api.gbcloud.ai/v1", authMode: "key" };
+    for (const declaration of [false, true]) {
+      const candidate = { ...base, modelCapabilities: { "NIA/qwen4-35b-a3b": { toolCalling: declaration } } };
+      expect(providerConfigSchema.safeParse(candidate).success).toBe(true);
+      expect(providerManagementConfigError("nia", candidate)).toBeNull();
+    }
+    for (const declaration of ["false", 0, null, {}]) {
+      const candidate = { ...base, modelCapabilities: { m: { toolCalling: declaration } } };
+      expect(providerConfigSchema.safeParse(candidate).success).toBe(false);
+      expect(providerManagementConfigError("nia", candidate)).toContain("modelCapabilities toolCalling must be a boolean");
+    }
+    expect(mergeModelCapabilities({ m: { toolCalling: false, maxImagesPerRequest: 4 } }, { m: { toolCalling: null } }))
+      .toEqual({ m: { maxImagesPerRequest: 4 } });
+    expect(sanitizeModelCapabilitiesForLoad({ m: { toolCalling: false }, broken: { toolCalling: "no", contextTier: "default" } }))
+      .toEqual({ m: { toolCalling: false }, broken: { contextTier: "default" } });
   });
 
   test("accepts only credential-free HTTP(S) base URLs", () => {

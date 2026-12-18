@@ -1264,13 +1264,20 @@ describe("provider registry parity", () => {
     expect(deriveProviderPresets().find(p => p.id === "venice")).not.toHaveProperty("freeTier");
   });
 
+  test("Rapid-MLX uses the local Chat Completions preset with private-network access", () => {
+    expect(PROVIDER_REGISTRY.find(entry => entry.id === "rapid-mlx")).toMatchObject({
+      adapter: "openai-chat", baseUrl: "http://localhost:8000/v1", authKind: "local",
+      allowPrivateNetworkByDefault: true, allowBaseUrlOverride: true,
+    });
+  });
+
   test("base URL override permission is registry-only and limited to opted-in providers", () => {
     const optedIn = PROVIDER_REGISTRY.filter(entry => entry.allowBaseUrlOverride);
 
     // Registry order. OAuth entries, including both Anthropic instances, are gated by
     // providerSecureTransportConfigError; the rest are key/local providers that never send a
     // subscription bearer to the override.
-    expect(optedIn.map(entry => entry.id)).toEqual(["orcarouter-oauth", "anthropic", "anthropic2", "google-antigravity", "ollama", "vllm", "lm-studio", "moonshot", "qwen-cloud", "alibaba", "alibaba-token-plan-intl", "litellm"]);
+    expect(optedIn.map(entry => entry.id)).toEqual(["orcarouter-oauth", "anthropic", "anthropic2", "google-antigravity", "ollama", "vllm", "lm-studio", "omlx", "rapid-mlx", "moonshot", "qwen-cloud", "alibaba", "alibaba-token-plan-intl", "litellm"]);
     for (const entry of optedIn) {
       expect(providerConfigSeed(entry)).not.toHaveProperty("allowBaseUrlOverride");
     }
@@ -1495,7 +1502,7 @@ describe("provider registry parity", () => {
     const featured = deriveFeaturedProviderIds();
     expect(featured).toEqual([
       "openai", "xai", "command-code", "orcarouter-oauth", "anthropic", "anthropic2", "anthropic-apikey", "kimi", "nous", "openai-apikey", "umans", "opencode-go", "openrouter",
-      "groq", "google", "azure-openai", "ollama", "vllm", "lm-studio",
+      "groq", "google", "azure-openai", "ollama", "vllm", "lm-studio", "omlx", "rapid-mlx",
     ]);
 
     const presets = deriveProviderPresets();

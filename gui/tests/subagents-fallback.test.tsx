@@ -759,8 +759,6 @@ test("order hint explains visible featured model fill and the custom model picke
   expect(trigger.getAttribute("aria-describedby")).toBeTruthy();
   const tooltip = container.querySelector<HTMLElement>('[role="tooltip"]');
   expect(tooltip?.textContent).toContain("spawn_agent");
-  expect(tooltip?.textContent).toContain("The order shown here sets positions 1–5 at the top of the Codex model picker and the default model candidates for spawn_agent.");
-  expect(tooltip?.textContent).toContain("fewer than 5 featured models are visible in the picker");
-  expect(tooltip?.textContent).toContain("remaining slots are advertised by catalog priority");
-  expect(tooltip?.textContent).toContain("5 visible featured models fill the list unless a custom model picker order changes catalog priority");
+  expect(tooltip?.textContent).toContain("These selections set OpenCodex's preferred spawn_agent candidates.");
+  expect(tooltip?.textContent).toContain("A picker order can move them in Codex and change its advertised choices.");
 });

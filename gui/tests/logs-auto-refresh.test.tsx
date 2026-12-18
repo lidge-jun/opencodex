@@ -499,6 +499,66 @@ test("Logs: attempt details render exact reasoning wire values without legacy pl
   await act(async () => { root.unmount(); });
 });
 
+test("Logs: a Codex configuration_update of disabled reads as Persistent and keeps the protocol detail (#9733)", async () => {
+  const persistentLog = {
+    ...sampleLog,
+    client: "codex_desktop",
+    requestedEffort: "xhigh",
+    effectiveEffort: "disabled",
+    reasoningWireField: "configuration_update",
+    reasoningWireValue: "disabled",
+    attempts: [
+      {
+        ordinal: 1, provider: "openai", model: "gpt-test", adapter: "openai-responses", status: 200, durationMs: 10,
+        sendCount: 1, recoveryKinds: [], usageStatus: "reported",
+        requestedEffort: "xhigh", effectiveEffort: "disabled", reasoningWireField: "configuration_update", reasoningWireValue: "disabled",
+      },
+      {
+        ordinal: 2, provider: "openai", model: "gpt-test", adapter: "openai-responses", status: 200, durationMs: 10,
+        sendCount: 1, recoveryKinds: [], usageStatus: "reported",
+        requestedEffort: "disabled", effectiveEffort: "disabled", reasoningWireField: "reasoning.effort", reasoningWireValue: "disabled",
+      },
+      {
+        ordinal: 3, provider: "anthropic", model: "claude-test", adapter: "anthropic", status: 200, durationMs: 10,
+        sendCount: 1, recoveryKinds: [], usageStatus: "reported",
+        requestedEffort: "none", effectiveEffort: "disabled", reasoningWireField: "thinking.type", reasoningWireValue: "disabled",
+      },
+    ],
+  };
+  globalThis.fetch = (async (input) => {
+    if (!String(input).includes("/api/logs")) return new Response(null, { status: 404 });
+    return jsonResponse([persistentLog]);
+  }) as typeof fetch;
+
+  const { root, container } = await mountLogs();
+  await flushMicrotasks();
+  const cell = container.querySelector<HTMLElement>(".log-reasoning-cell");
+  expect(cell?.textContent).toBe("xhigh → Persistent");
+  expect(cell?.getAttribute("title")).toContain("configuration_update=disabled");
+  expect(cell?.getAttribute("title")).toContain("does not confirm how the provider ran the request");
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>(".log-detail-btn")!.click();
+  });
+
+  const dialog = container.querySelector<HTMLElement>(".log-detail-card")!;
+  expect(dialog.textContent).toContain("xhigh → Persistent (configuration_update=disabled)");
+  expect(dialog.textContent).not.toContain("xhigh → disabled");
+  const rows = [...container.querySelectorAll<HTMLTableRowElement>(".log-detail-attempts tbody tr")];
+  expect(rows).toHaveLength(3);
+  expect(rows[0]?.textContent).toContain("xhigh → Persistent (configuration_update=disabled)");
+  // A top-level reasoning.effort of disabled may be an operator mapping: raw value, hint only.
+  expect(rows[1]?.textContent).toContain("disabled (reasoning.effort=disabled)");
+  expect(rows[1]?.textContent).not.toContain("Persistent");
+  expect(rows[1]?.querySelector("[title*='can be Codex Persistent']")).not.toBeNull();
+  // Anthropic thinking really is off; nothing is renamed or hinted.
+  expect(rows[2]?.textContent).toContain("none → disabled (thinking.type=disabled)");
+  expect(rows[2]?.textContent).not.toContain("Persistent");
+  expect(rows[2]?.querySelector("[title*='Persistent']")).toBeNull();
+
+  await act(async () => { root.unmount(); });
+});
+
+
 test("Logs: inside-card clicks keep the detail dialog open; backdrop dismiss closes it", async () => {
   globalThis.fetch = (async (input) => {
     if (!String(input).includes("/api/logs")) return new Response(null, { status: 404 });

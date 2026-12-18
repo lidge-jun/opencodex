@@ -1,8 +1,10 @@
 import { CodexDaybreakSelectionError } from "../../codex/daybreak-model-choice";
+import { ULTRA_FAST_UNAVAILABLE_MESSAGE } from "../../codex/model-entitlements";
 import { markProxyError, markProxyQuotaExhaustion } from "../../lib/client-error-body";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import { formatErrorResponse } from "../../bridge";
 import { formatClientRetryAfter } from "../../lib/client-retry-after";
+import { markLocalRefusalNonReplayable } from "../../lib/upstream-retry";
 import {
   CodexAccountCooldownError, CodexMainAccountHardLockError, CodexMainAccountCreditsOffError, CodexPoolAccountCreditsOffError, CodexReserveUnavailableError, CodexRecoveryWithheldError,
   codexMainProfileDrainingResponse,
@@ -28,9 +30,17 @@ export interface CodexAuthContextErrorResponseOptions {
   now: number;
 }
 
+/** A prepared Auto upgrade lost permission locally. This is not a target quota refusal. */
+export class CodexAutoSpeedDispatchError extends CodexModelAvailabilityError {
+  constructor() { super("temporarily_unavailable", ULTRA_FAST_UNAVAILABLE_MESSAGE); }
+}
+
 export function codexModelAvailabilityErrorResponse(error: CodexModelAvailabilityError): Response {
   if (error.reason === "temporarily_unavailable") {
-    return markProxyError(formatErrorResponse(429, "rate_limit_error", error.message), "model_availability");
+    const refusal = markProxyError(formatErrorResponse(429, "rate_limit_error", error.message), "model_availability");
+    // A grant lost while queued concerns this Auto send only. Do not hop or cool the Combo target.
+    if (error instanceof CodexAutoSpeedDispatchError) markLocalRefusalNonReplayable(refusal);
+    return refusal;
   }
   return markProxyError(formatErrorResponse(400, "invalid_request_error", error.message), "model_availability");
 }

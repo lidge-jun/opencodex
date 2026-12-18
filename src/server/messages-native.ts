@@ -102,6 +102,7 @@ import { AnthropicAccountCooldownError, formatAnthropicProviderForLog, anthropic
 import { configuredAnthropicInstance } from "../providers/anthropic-instance";
 import { resolveProtocolSettings } from "../protocols/settings";
 import { addProtocolEntryReason, markProtocolBlocked } from "../protocols/trace";
+import { reportAutoModeReviewUnavailable, requestsAutoModeReview } from "../claude/auto-mode-review";
 import type { OcxProviderTransport } from "../providers/xai-transport";
 import { preservesPhysicalComboProvider, resolveComboId } from "../combos";
 import { captureRouteStaticPolicy, routedProviderConfig, routeModel, type RouteResult } from "../router";
@@ -120,6 +121,7 @@ import {
 } from "./messages-shared";
 import { beginInferenceAttempt, type InferenceAttempt } from "./inference/attempt";
 import type { ComboProtocolSource } from "./responses/core-combo-native";
+import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
 import type { ProtocolEnvelope } from "../protocols/envelope";
 import { observeNativeMessagesReplayBoundary, preflightNativeMessagesResponse } from "./messages-native-preflight";
 import { createFinalRequestLog, type FinalRequestLogMeta } from "./inference/final-log";
@@ -147,6 +149,7 @@ import {
 import { recordKeyAttemptFailure } from "./request-log-key-failure";
 import { recordObservedServedModel } from "../usage/log";
 import { fetchWithHeaderTimeout, physicalSendObserverInit, providerFetch, safeHostLabel, sendWithConnectionPolicy } from "./responses/fetch-helpers";
+import { adoptAttemptWire } from "./responses/attempt-wire-marks";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs, resolveJsonBodyReadTimeoutMs } from "../stall-timeout";
 import { anthropicBillingPhysicalFetch } from "../providers/anthropic-billing-ownership";
@@ -232,6 +235,7 @@ interface NativeMessagesExecution extends HandleNativeMessagesOptions {
   sendBudget?: RequestExecutionBudget;
   comboDispatchPermit?: SingleUseDispatchPermit;
   turnAdmissionLease?: AdmissionLease;
+  onWireSend?: () => void;
   onFirstOutput?: () => void;
 }
 
@@ -249,6 +253,7 @@ export function createNativeMessagesComboSource(input: Omit<HandleNativeMessages
       selector: { ...input.selector, routeSelector: String(child.body.model ?? "") },
       finishLog: child.finishLog, sendBudget: child.sendBudget,
       comboDispatchPermit: child.comboDispatchPermit, turnAdmissionLease: child.turnAdmissionLease,
+      onWireSend: child.onWireSend,
       onFirstOutput: child.onFirstOutput,
     }, child.attemptHandle),
   };
@@ -546,6 +551,8 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   attemptHandle.seal(logCtx.accountLogLabel);
   recordAttemptRequestedEffort(logCtx);
   const { attempt } = attemptHandle;
+  const auto = prepareNativeAutoSpeed(config, body);
+  const onWireSend = options.onWireSend ?? nativeAutoSendObserver(attempt, auto?.report);
   const bindUsage = (usage: OcxUsage | undefined) => {
     if (!usage) return;
     if (!recordKeyWireAttemptUsage(logCtx, usage)) {
@@ -715,7 +722,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   const buildActiveRequest = () => {
     // Exact combo replay preserves TTL-less breakpoints; an explicit operator TTL still wins.
     const wireConfig = options.sendBudget && config.cacheRetention === undefined ? { ...config, cacheRetention: "short" as const } : config;
-    const built = buildAnthropicMessagesPassthroughRequest(activeProvider, route.modelId, body, wireConfig, {
+    const built = buildAnthropicMessagesPassthroughRequest(activeProvider, route.modelId, auto?.body ?? body, wireConfig, {
       callerAnthropicBeta: options.callerAnthropicBeta,
       providerAccountUuid: oauthBinding?.providerAccountUuid,
       clientIdentity: options.clientIdentity,
@@ -727,6 +734,10 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       logDroppedAnthropicBetas({ droppedNames: built.droppedBetaNames, droppedUnrecognized: built.droppedUnrecognizedBetas });
     }
     if (built.strippedOpaqueState) addProtocolEntryReason(logCtx, "opaque-state-stripped");
+    // The review pair goes out only to first-party Anthropic for a recognized client.
+    if (requestsAutoModeReview(options.callerAnthropicBeta, body) && !Object.hasOwn(built.wireBody, "safeguards")) {
+      reportAutoModeReviewUnavailable(logCtx, "native");
+    }
     return built;
   };
   const rebuildFor = (provider: OcxProviderConfig) => {
@@ -811,6 +822,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
           providerName: route.providerName,
           modelId: route.modelId,
           turnReplayBodyTap: false,
+          onWireSend,
           onPhysicalDispatch: options.sendBudget && options.comboDispatchPermit ? () => {
             if (!physicalBudget.spendEnforced) {
               // As native Chat: an observe-only start was already claimed before the send.
@@ -918,6 +930,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
                 resolveConnectTimeoutMs(config.connectTimeoutMs, { localUpstream }),
                 requestedStream, physicalFetch,
               );
+              adoptAttemptWire(dispatched, logCtx);
             } finally {
               try { if (physicalBudget.spendEnforced) spendReport(1); }
               finally {

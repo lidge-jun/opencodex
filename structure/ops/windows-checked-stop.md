@@ -227,7 +227,7 @@ survived, denied and unverified-budget are failed; unknown is state-unknown), th
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
 60 s, or 75 s (`WINDOWS_UPDATE_STOP_DEADLINE_MS`) for the stop child a package update marks with
 `OCX_WINDOWS_UPDATE_STOP=1` (the npm launcher and the Bun updater; the dashboard worker's update
-timeout grew by the same 15 s, #9270), measured from the command's own start: that is the operator's budget, and
+timeout counts it in full ahead of the install, #9273), measured from the command's own start: that is the operator's budget, and
 `performance.now()` counting from `performance.timeOrigin` makes it an absolute value on the Part
 A clock. Every other caller starts the default 60 s when its stop phase begins, because it
 reaches the stop after work it cannot charge to the stop — the scheduler registration and the UAC

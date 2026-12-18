@@ -491,7 +491,7 @@
       "tier": 4,
       "title": "AI/ML API",
       "scope": "Type-filtered Chat discovery, seeded models and attribution headers bound to the preset destination.",
-      "documents": ["src/providers/registry/entries-extended.ts", "src/providers/registry.ts", "src/providers/registry-static-headers.ts", "src/providers/routed-config.ts", "src/oauth/index.ts"]
+      "documents": ["src/providers/registry/entries-gateways.ts", "src/providers/registry.ts", "src/providers/registry-static-headers.ts", "src/providers/routed-config.ts", "src/oauth/index.ts"]
     },
     {
       "path": "providers/jev-decision.md",
@@ -659,7 +659,7 @@
       "tier": 4,
       "title": "Canonical Mistral Chat Wire Policy",
       "scope": "Canonical Mistral request-field projection, native effort clamping and typed-content normalization.",
-      "documents": ["src/adapters/openai-chat/destination-policy.ts", "src/adapters/openai-chat/native-content.ts"]
+      "documents": ["src/adapters/openai-chat/destination-policy.ts", "src/adapters/openai-chat/native-content.ts", "src/providers/registry/entries-gateways.ts"]
     },
     {
       "path": "providers/chat-compat.md",
@@ -770,8 +770,8 @@
       "path": "pricing.md",
       "tier": 5,
       "title": "Model Price Overrides",
-      "scope": "User price policies, prompt-length rate selection, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
-      "documents": ["src/config/live-reconcile.ts", "src/cli/models-runtime.ts", "src/types/provider.ts", "src/config/schema/leaf-validators.ts", "src/server/management/model-routes.ts", "src/usage/cost.ts", "src/usage/credit-billing.ts", "src/usage/user-cost-overlays.ts", "src/usage/user-cost-validation.ts", "src/usage/price-catalog.ts", "src/usage/price-catalog-version.ts", "src/server/management/model-row-price.ts", "gui/src/components/ModelPriceDialog.tsx"]
+      "scope": "User price policies, prompt-length rate selection, provider pricing registrations, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
+      "documents": ["src/config/live-reconcile.ts", "src/cli/models-runtime.ts", "src/types/provider.ts", "src/config/schema/leaf-validators.ts", "src/server/management/model-routes.ts", "src/usage/cost.ts", "src/usage/credit-billing.ts", "src/usage/user-cost-overlays.ts", "src/usage/user-cost-validation.ts", "src/usage/price-catalog.ts", "src/usage/price-catalog-version.ts", "src/usage/provider-pricing.ts", "src/usage/provider-cost.ts", "src/server/management/model-row-price.ts", "gui/src/components/ModelPriceDialog.tsx"]
     },
     {
       "path": "clients/export-model-names.md",
@@ -880,6 +880,9 @@
     },
     { "path": "clients/github-copilot-app.md", "tier": 5, "title": "GitHub Copilot Desktop App Client Integration",
       "scope": "SQLite provider and model row ownership, catalog refresh, active sessions, and rollback.",
+      "documents": ["src/clients/", "src/integrations/"] },
+    { "path": "clients/github-copilot.md", "tier": 5, "title": "GitHub Copilot CLI Client Integration",
+      "scope": "GitHub Copilot CLI providers.json OpenAI-provider ownership, model rows and loopback placeholder rules.",
       "documents": ["src/clients/", "src/integrations/"] },
     {
       "path": "desktop-shell.md",
@@ -1054,6 +1057,14 @@
   "contracts": {
     "version": 1,
     "entries": [
+      {
+        "id": "antigravity-acp-delegation-opt-in",
+        "owner": {
+          "document": "adapters/registry.md",
+          "anchor": "antigravity-acp-delegation-opt-in"
+        },
+        "dependents": ["config.md", "transports/inventory.md"]
+      },
       {
         "id": "reasoning-effort-diagnostic-limits",
         "owner": {

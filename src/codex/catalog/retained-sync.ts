@@ -21,6 +21,7 @@ import { codexAccountNamespaceEntries, isMainCodexAccountTarget } from "../accou
 import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 import { applyNativeRosterMetadata } from "./access-programs";
 import { advanceNativeInheritanceTemplate, captureNativeInheritanceTemplate } from "./native-template";
+import { applyAutoSpeed } from "./auto-speed";
 import { omitDisabledNativeCatalogEntries } from "./native-omission";
 import {
   availableAccountGatedNativeModels,
@@ -572,6 +573,7 @@ function writeRetainedCatalogSync({
   clampCatalogModelsToCodexSupport(catalog.models, bundledCatalogObservationSnapshot());
   finalizeAutoReviewModelOverride(catalog.models, catalogModelsForMerge, config);
   advanceNativeInheritanceTemplate(catalog, catalog.models, shouldUpgradeToUpstreamEntry);
+  applyAutoSpeed(catalog.models, config);
   // Last mutation before serialization; see `enforceCatalogSlugUniqueness` for why the ordering
   // against the effort clamp is load-bearing rather than cosmetic.
   catalog.models = enforceCatalogSlugUniqueness(omitDisabledNativeCatalogEntries(catalog.models, config), true);

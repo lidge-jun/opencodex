@@ -27,6 +27,8 @@ import { UPGRADE_DEADLINE_MS, CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPO
   codexWsFrameResponseIds,
   codexWsFrameHasValidStreamId, codexWsValidRefusalLaneId,
   markCodexWsPreOutputRefusal, responsesFrameIsReplayUnsafe, type CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
+import { wireElapsedMs, type AttemptWsFallback, type AttemptWsFrame } from "../../usage/attempt-wire";
+import { markAttemptWire } from "./attempt-wire-marks";
 
 interface ExchangeOptions {
   incrementalPlan?: IncrementalPlan;
@@ -44,6 +46,8 @@ interface ExchangeOptions {
    * frame for an incremental send, the full create for its cache-miss recovery (#8453 replay guard).
    */
   onPhysicalDispatch?: (frameText: string) => void;
+  /** A separate post-send signal. A local send failure may still fall back to HTTP. */
+  onFrameSent?: (serviceTier: unknown, model?: unknown) => void;
   recoverPhysicalSend?: (send: () => Promise<void>) => Promise<boolean>;
   onContinuationDispatch?: (frame: { body: Record<string, unknown>; text: string; explicitReasoningOverride?: boolean }) => void;
   /** Bun version string the caller gated on; stamped onto the stage record. */
@@ -164,6 +168,16 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
   const admission = captureSendAdmission();
   const sseFallback = ((input: Parameters<typeof globalThis.fetch>[0], fallbackInit?: RequestInit) =>
     admission.run(() => options.sseFallback(input, fallbackInit))) as typeof globalThis.fetch;
+  // #9434: an HTTPS/SSE answer to a send that dialled this socket names why the socket did not serve it.
+  const fallBack = (reason: AttemptWsFallback): Promise<Response> => sseFallback(url, init).then(response => {
+    if (response instanceof Response) markAttemptWire(response, { transport: "https", wsFallback: reason });
+    return response;
+  });
+  // The last frame that actually left: its bytes and whether it was a full create or a delta.
+  let sentFrame: { kind: AttemptWsFrame; bytes: number } | undefined;
+  const noteFrameSent = (plan: typeof options.incrementalPlan, text: string): void => {
+    sentFrame = { kind: plan?.delta ? "incremental" : "create", bytes: plan?.sentBytes ?? Buffer.byteLength(text, "utf8") };
+  };
   return new Promise<Response>((resolve, reject) => {
     const ws = session.socket;
 
@@ -299,6 +313,13 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       terminalErrorStatus,
     });
 
+    // #9434: the wire record of a response this socket served, refreshed wherever the stage record is.
+    const markWsWire = (response: Response): void => markAttemptWire(response, {
+      transport: "wss", wsReused: session.reused,
+      ...(sentAt !== null && firstResponseAt !== null ? { firstEventMs: wireElapsedMs(sentAt, firstResponseAt) } : {}),
+      ...(sentFrame ? { wsFrame: sentFrame.kind, requestBytes: sentFrame.bytes } : {}),
+    });
+
     const commitResponse = () => {
       if (responseCommitted) return;
       responseCommitted = true;
@@ -315,6 +336,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       markCodexWsResponse(response, Boolean(metadata && onQuota));
       if (nativeControl) markNativeControlResponse(response);
       markCodexWsStage(response, stageRecord(null));
+      markWsWire(response);
       committedResponse = response;
       resolve(response);
       startCommittedLiveness();
@@ -420,6 +442,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         const failureResponse = codexWsPreResponseFailure(status, message, prelude);
         const stage = failureStage();
         markCodexWsStage(failureResponse, stageRecord(stage.requestBytes));
+        markWsWire(failureResponse);
         // #4191: a socket that died under the send is the one settle the dispatch may replace,
         // once, and only under the operator's `retryOnReset` grant. Native steering and injection
         // are left out: their channel may already have sent continuation frames on this socket, so
@@ -497,7 +520,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       settledPreOpen = true;
       cleanup();
       session.dispose();
-      resolve(sseFallback(url, init));
+      resolve(fallBack("upgrade-timeout"));
     }, UPGRADE_DEADLINE_MS);
 
     const cancelExchange = (reason: unknown) => {
@@ -548,7 +571,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         session.dispose();
         if (nativeControl) {
           reject(new Error("Codex WebSocket request exceeds the upstream's advertised message limit; native control requires the WebSocket transport"));
-        } else resolve(sseFallback(url, init));
+        } else resolve(fallBack("frame-too-large"));
         return;
       }
       try {
@@ -633,6 +656,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
                 failStream("Native steering send failed; delivery is unknown");
                 throw new Error("Native steering send failed; delivery is unknown");
               }
+              if (frame.type === "response.create") options.onFrameSent?.(prepared.outgoing.service_tier, prepared.outgoing.model);
             };
             if (frame.type === "response.create") {
               // Explicit tool-result continuations are physical request starts;
@@ -674,10 +698,10 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       }
       try {
         ws.send(frameText);
-        if (incrementalPlan) recordIncrementalDispatch(incrementalPlan);
-        sentAt = Date.now();
+        noteFrameSent(incrementalPlan, frameText);
       } catch {
         if (received || responseCommitted) {
+          options.onFrameSent?.(prepared.serviceTier, prepared.model);
           if (terminal) session.dispose();
           failStream("codex websocket send failed after response activity");
           return;
@@ -690,9 +714,12 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         sent = false;
         cleanup();
         session.dispose();
-        resolve(sseFallback(url, init));
+        resolve(fallBack("send-failed"));
         return;
       }
+      options.onFrameSent?.(prepared.serviceTier, prepared.model);
+      if (incrementalPlan) recordIncrementalDispatch(incrementalPlan);
+      sentAt = Date.now();
       if (!metadata) commitResponse();
       else if (!responseCommitted && !terminal) {
         armSilence();
@@ -827,7 +854,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
                 session.dispose();
                 try { controller!.close(); } catch { /* unused stream already closed */ }
                 // Await the physical HTTP admission before committing its result.
-                resolve(await sseFallback(url, init));
+                resolve(await fallBack("frame-too-large"));
                 return;
               }
               admission.assert();
@@ -838,6 +865,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               if (terminal || signal?.aborted) return;
               recoveryAdmissionPending = false;
               ws.send(frameText);
+              noteFrameSent(incrementalPlan, frameText);
+              options.onFrameSent?.(prepared.serviceTier, prepared.model);
               recordIncrementalDispatch(incrementalPlan!);
               sentAt = Date.now();
             };
@@ -959,6 +988,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         // count — the happy path never pays it.
         if (committedResponse) {
           markCodexWsStage(committedResponse, stageRecord(null));
+          markWsWire(committedResponse);
         }
         if (completedId && incrementalPlan && type === "response.completed") {
           completeIncrementalFrame(incrementalPlan, (normalized.payload as { response?: unknown }).response);
@@ -980,7 +1010,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         // Upgrade rejected (401/403/429/5xx). Retry over plain SSE so the real
         // HTTP status reaches the existing refresh/rotation handlers. No turn
         // started upstream, so the resend cannot double-generate.
-        resolve(sseFallback(url, init));
+        resolve(fallBack("upgrade-refused"));
         return;
       }
       if (sent && !terminal) {
@@ -995,7 +1025,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         terminal = true;
         cleanup();
         session.dispose();
-        resolve(sseFallback(url, init));
+        resolve(fallBack("socket-error"));
       } else {
         const message = `codex websocket transport error${codexWsFailureDetail(failureStage())}`;
         failStream(message, 502, { socketDied: true });

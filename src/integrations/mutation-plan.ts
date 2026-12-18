@@ -177,6 +177,7 @@ const CLIENT_MANAGED_PATHS = {
   droid: [["customModels", DYNAMIC_SEGMENT]],
   t3code: [["providerInstances", OPENCODE_PROVIDER_ID]],
   "github-copilot-app": [["model_providers", OPENCODE_PROVIDER_ID], ["provider_models", OPENCODE_PROVIDER_ID]],
+  "github-copilot": [["providers", `[name=${OPENCODE_PROVIDER_ID}]`], ["models", DYNAMIC_SEGMENT]],
 } satisfies Record<IntegrationClientId, readonly (readonly string[])[]>;
 
 /** Not a configuration surface. Exported so a parity case can compare it against the shipped clients. */

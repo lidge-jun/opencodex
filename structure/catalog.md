@@ -283,13 +283,13 @@ On terminal failure, the CLI directs the operator to check startup output, fix t
 Older proxies without `/readyz` fail closed as unreachable. `/healthz` remains the separate liveness contract.
 
 ## Entry shape
+After capability filtering, convergence, retained sync and the live model list call `applyAutoSpeed` in `src/codex/catalog/auto-speed.ts`. Removing the overlay preserves a source-provided Auto choice and restores a named default only if the current row still offers it. An absent default and an explicit null remain distinct.
 
 Client exports consume effective model metadata without rewriting custom-model editor overrides. `src/server/management/model-row-export-metadata.ts` resolves inheritance from the gathered catalog and registry-enriched configuration; the [export contract](clients/integrations.md#owned-catalog-convergence) separates declared defaults from picker preferences and preserves cleared effort ladders.
 
-Routed entries keep Codex-required metadata such as reasoning levels, shell type, API support flags,
-base instructions, modalities, auto-compact fields, and strict parser booleans. The public slug uses
-the canonical `provider/model`. Its display name uses the provider's exact `modelDisplayNames` override first,
-then trusted catalog metadata such as a configured qualified provider/model alias, then the public slug.
+Routed entries keep Codex-required reasoning levels, shell type, API support flags, base instructions,
+modalities, auto-compact fields and strict parser booleans. Display names prefer the exact `modelDisplayNames`
+override, then trusted catalog metadata such as a configured qualified alias, then the canonical `provider/model` slug.
 This overlay never changes route identity or the upstream wire model, and its catalog fingerprint makes
 a label edit refresh Codex output. Operator defaults for the routed instruction and verbosity fields follow the [routed catalog row defaults contract](catalog-routed-defaults.md).
 
@@ -466,7 +466,7 @@ All routed rows pair `supports_search_tool: true` with `tool_mode: "code_mode_on
 executed `tools.mcp__node_repl__js`, devlog `260813_tool_catalog_deferral/010+020`). Stamping `false` forces MCP
 declarations into `exec.description`, a measured 2.7x turn-1 payload increase (96,699 → 258,929 chars); for Cursor
 this can exceed the 120,000-byte `McpTools` ceiling and drop `exec` and `wait` (#1830). Hosted search is separate:
-non-Cursor routes keep `web_search_tool_type: "text_and_image"`; Cursor omits it because runTurn bypasses the sidecar.
+non-Cursor routes keep `web_search_tool_type: "text_and_image"`; Cursor omits it because runTurn bypasses the sidecar. A captured exact-model `responsesWebSearchContentTypes: false` changes the hosted-search declaration to `"text"` for native Responses catalog rows, in both template-backed and template-less generation. It leaves `supports_search_tool` enabled and does not alter sidecar routes; `src/codex/catalog/model-hints.ts` supplies this hint. Before applying current policy, `applyProviderConfigHints` removes a cached `webSearchToolType`, so removing the restriction, setting it to `true`, or switching to a sidecar clears the old `"text"` hint. Trusted OpenAI API rows restore the search hint from the captured policy. A combo advertises text-only search if any eligible member requires it, including a custom model with its own context window.
 
 Canonical Codex identities or turn metadata activate a diagnostic, never a refusal: `src/server/responses/codex-tool-catalog.ts` warns at 64 eager MCP definitions,
 logging only count and threshold. It counts top-level `tools`, client-sent Responses Lite `additional_tools`, and rendered Code Mode `exec` sections.

@@ -345,11 +345,14 @@ proxy does not have:
   token-priced one, or two credit prices), so only the per-attempt estimates have a split; the
   parent total is still their sum.
 
-Absent `billing` on an available estimate indicates token pricing. A previously recorded row
-with a retained valid reading can get credit pricing at the current configured rate, regardless
-of when it was logged. Positive-output rows without a reading can fall back to tokens. Clients
-can show the token component breakdown when `billing` is absent. For a credit-priced estimate,
-`tokens` is `null` if the token breakdown could not be normalized.
+An estimate with `reportedCost: true` uses the provider's reported USD charge for the request
+or for one or more Combo attempts. Each reported-charge leg omits the matched `price`.
+Token-price and cache-detail explanations apply to the token-priced legs. Clients can show
+the input, output, cache-read, and cache-write cost components when `billing` is absent.
+
+A previously recorded row with a retained valid credit reading can get credit pricing at the
+current configured rate. Positive-output rows without a reading can fall back to tokens.
+For a credit-priced estimate, `tokens` is `null` if the token breakdown could not be normalized.
 
 A missing credit reading with zero output, or a count or price that cannot yield a representable
 credit estimate, gives `{ "kind": "unavailable", "reason": "credit_cost_unrepresentable" }`.
@@ -372,7 +375,7 @@ timing method unknown)** and a visible explanation of the timing method when a r
 | Method and path | Purpose | Notable errors |
 | --- | --- | --- |
 | `GET /api/logs` | Query filtered in-memory request logs | — |
-| `GET, PUT /api/debug` | Read debug flags; set, clear, or reset capture categories | 400 invalid or empty update |
+| `GET, PUT /api/debug` | Read debug flags and single-turn trace view; toggle/reset captures (`debug`, `usage`, `injection`, `claude`, `cursorClientToolTrace`) | 400 invalid, disallowed `targetTool`, or empty update |
 | `GET /api/debug/logs` | Read bounded provider/debug log entries | — |
 | `GET /api/debug/usage-logs` | Read bounded usage-debug entries | — |
 | `GET /api/debug/injection-logs` | Read bounded guidance-injection debug entries | — |
@@ -392,6 +395,26 @@ timing method unknown)** and a visible explanation of the timing method when a r
 | `GET, PUT /api/storage/cleanup-policy` | Read or update scheduled cleanup policy and job state | 400 invalid policy |
 | `POST /api/storage/cleanup-policy/run` | Start a manual cleanup-policy run | 409 `already_running`; 500 `cleanup_failed` |
 | `GET /api/storage/cleanup-policy/test-stream` | Test-only policy stream hook | 404 `not_found` when unavailable |
+
+`PUT /api/debug` accepts `cursorClientToolTrace` as a boolean (`true` to arm, `false` to disarm
+and clear entries) or an object `{ "arm": true, "targetTool": "..." }` (where `targetTool`
+accepts `1..128` `[A-Za-z0-9_.:/-]` characters). A target names a declared client tool (for example
+`read`, `functions.read` or `mcp__fs.read`) or the Cursor wire name it is advertised under (for example
+`ocx_client_read`); the wire spelling applies only when no declared tool has that exact name.
+`{ "reset": "cursorClientToolTrace" }` disarms and clears only this trace. The global `reset: true` also clears the runtime overrides for
+`debug`, `usage`, `injection` and `claude`. Once armed, the trace retains per-step entry metadata (`seq`, `at`,
+`stepOrdinal`, `hasTargetTool`), stage classifications (`declared`, `cursorWire`, `cursorReturn`,
+`relay`, `nestedToolAvailability`, `reasonCode`, `autoDisarmed`), and `observedFrames` flags
+(`structuredTool`, `assistantText`, `upstreamError`) for one bound Cursor turn and its matching
+`toolResult` continuations, automatically disarming once a step does not relay a client tool call.
+The view retains at most the eight most recent entries; older entries are dropped.
+The five-minute timer starts when the trace is armed. Each completed step that keeps the turn
+open restarts the timer, including the initial step. A step that finishes at or after the deadline
+records no entry and cannot renew the capture, even if nobody polls `GET /api/debug`.
+`GET /api/debug` returns `cursorClientToolTrace` independently of provider debug, and
+entries are never copied to `/api/debug/logs`. The trace is shared across the process.
+Anyone authorized to use these management endpoints, including a remote administrator,
+can read or control it according to their permissions.
 
 Timeline model identifiers split at the first slash, so nested native ids such as
 `github-models/openai/gpt-4.1` are supported. Provider exclusions apply before excess series are

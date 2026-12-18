@@ -511,6 +511,8 @@ Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una 
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (API Responses, el preajuste activa la inferencia de fase de mensajes) |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 <a id="any-openai-compatible-endpoint"></a>
 
@@ -547,7 +549,7 @@ Un valor desnudo se resuelve contra las propias filas del proveedor primero y lu
 
 Los selectores se resuelven contra el catálogo final en la siguiente sincronización, cada uno por su cuenta, y cada uno falla cerrado por sí mismo: un `autoReviewModel` no resuelto imprime un diagnóstico y no estampa filas de todo el proveedor, una entrada `autoReviewModelOverrides` no resuelta imprime un diagnóstico y no estampa una anulación por modelo, dejando un objetivo válido de todo el proveedor como reserva. Lo que sea que resuelva se sigue aplicando. Las filas sin un sello de proveedor mantienen el selector raíz o el comportamiento ascendente cuando no se establece. La eliminación del selector raíz deja solos los sellos del proveedor y la eliminación de un selector de proveedor solo borra los sellos de ese proveedor.
 
-Los campos de proveedor están disponibles a través de la configuración, `PATCH /api/providers?name=<provider>`, y el editor de proveedor raw JSON del panel de control; los controles de formulario de proveedor dedicado no están presentes. La anulación global está disponible en la configuración del modelo. El proveedor canónico `openai` rechaza los campos de revisor del proveedor. Las reglas de campo por campo viven en el [referencia de configuración del proveedor](/es/reference/configuration/providers/#auto-review-approval-model-selection).
+Los campos de proveedor están disponibles a través de la configuración, `PATCH /api/providers?name=<provider>`, el editor de proveedor raw JSON del panel de control y el panel **Modelo de revisión automática** de la pestaña **Configuración** de cada proveedor. El panel define el revisor del proveedor y un revisor por modelo, y muestra el revisor efectivo de cada modelo junto con el ajuste que lo aporta: una anulación del modelo, el revisor del proveedor, la anulación global, el `config.toml` de Codex, el valor propio del catálogo o la selección nativa del revisor de Codex. Borrar el revisor del proveedor conserva las elecciones por modelo, y borrar un modelo conserva los demás. El panel lee `GET /api/auto-review-settings/effective`, que aplica la misma resolución que la sincronización del catálogo. La anulación global está disponible en la configuración del modelo. El proveedor canónico `openai` rechaza los campos de revisor del proveedor y no tiene panel. Las reglas de campo por campo viven en el [referencia de configuración del proveedor](/es/reference/configuration/providers/#auto-review-approval-model-selection).
 
 <a id="rate-limits-in-the-providers-overview"></a>
 

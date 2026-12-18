@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { applyAutoSpeed } from "../../src/codex/catalog/auto-speed";
 import { buildCatalogEntries } from "../../src/codex/catalog/build-entries";
 import { deriveComboCatalogModel } from "../../src/codex/catalog/aggregation";
 import { applyProviderConfigHints } from "../../src/codex/catalog/model-hints";
@@ -12,6 +13,36 @@ import type { OcxProviderConfig } from "../../src/types";
 import { repoRoot } from "../helpers/repo-root";
 
 const slug = "gateway/task-model";
+
+test("global Auto is idempotent, reversible and scoped to rows with an accelerated tier", () => {
+  const rows: RawEntry[] = [
+    { slug: "direct", service_tiers: [{ id: "priority" }], additional_speed_tiers: ["fast"] },
+    { slug: "combo/allowed", service_tiers: [{ id: "ultrafast" }], default_service_tier: null },
+    { slug: "jev-auto", service_tiers: [{ id: "auto" }, { id: "priority" }], default_service_tier: "priority" },
+    { slug: "slow", service_tiers: [{ id: "flex" }] },
+    { slug: "no-speed" },
+  ];
+  const before = structuredClone(rows);
+  for (let i = 0; i < 2; i++) applyAutoSpeed(rows, { autoSpeed: { enabled: true, defaultSpeed: "auto" } });
+  expect(rows.map(row => row.default_service_tier)).toEqual(["auto", "auto", "auto", undefined, undefined]);
+  expect(rows.map(row => (row.service_tiers as { id: string }[] | undefined)?.map(tier => tier.id)))
+    .toEqual([["auto", "priority"], ["auto", "ultrafast"], ["auto", "priority"], ["flex"], undefined]);
+  applyAutoSpeed(rows, {});
+  expect(rows).toEqual(before);
+});
+
+test("removing the Auto overlay cannot restore a withdrawn default", () => {
+  const rows: RawEntry[] = ["ultrafast", "priority", "flex", "ultrafast"].map((tier, index) => ({
+    slug: `model-${index}`, service_tiers: [{ id: "priority" }, { id: "ultrafast" }, { id: "flex" }], default_service_tier: tier,
+  }));
+  applyAutoSpeed(rows, { autoSpeed: { enabled: true, defaultSpeed: "auto" } });
+  for (const row of rows) row.service_tiers = [{ id: "auto" }, { id: "priority" }];
+  delete rows[2]!.service_tiers;
+  rows[3]!.default_service_tier = "priority"; // an independent catalog edit wins
+  applyAutoSpeed(rows, {});
+  expect(rows.map(row => row.default_service_tier)).toEqual([undefined, "priority", undefined, "priority"]);
+  for (const row of rows) expect(row).not.toHaveProperty("opencodex_auto_speed");
+});
 
 /** Derive the declaration from provider policy, as live discovery does. */
 function model(overrides: Partial<OcxProviderConfig> = {}): CatalogModel {

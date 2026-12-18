@@ -1329,6 +1329,11 @@ export function parseWhamCredits(data: WhamUsageResponse): CodexCredits | null |
  * separately. Return null when no usage window or credit observation/retraction is available.
  */
 export function parseUsageQuota(data: WhamUsageResponse): Omit<StoredAccountQuota, "updatedAt"> | null {
+  return parseObservedUsageQuota(data, Date.now());
+}
+
+/** A Team balance lookup can finish later than the WHAM windows it enriches. */
+export function parseObservedUsageQuota(data: WhamUsageResponse, windowObservedAt: number): Omit<StoredAccountQuota, "updatedAt"> | null {
   const resetCredits = typeof data.rate_limit_reset_credits?.available_count === "number"
     ? data.rate_limit_reset_credits.available_count
     : undefined;
@@ -1375,7 +1380,7 @@ export function parseUsageQuota(data: WhamUsageResponse): Omit<StoredAccountQuot
           short: undefined,
           weekly: undefined,
           monthly: individualLimit.reset_at,
-        }, Date.now());
+        }, windowObservedAt);
       }
       return hasKnownQuotaValue(quota) || snapshotHasCredits(quota) ? quota : null;
     }
@@ -1445,7 +1450,7 @@ export function parseUsageQuota(data: WhamUsageResponse): Omit<StoredAccountQuot
     short: primaryWindow?.reset_at,
     weekly: primaryIsMonthly || weeklyCandidatePercent === undefined ? secondaryWindow?.reset_at : primaryWindow?.reset_at,
     monthly: primaryIsMonthly && primaryPercent !== undefined ? primaryWindow?.reset_at : tertiaryWindow?.reset_at,
-  }, Date.now());
+  }, windowObservedAt);
   return hasKnownQuotaValue(quota) || snapshotHasCredits(quota) ? quota : null;
 }
 

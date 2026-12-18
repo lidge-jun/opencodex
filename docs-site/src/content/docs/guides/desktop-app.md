@@ -334,6 +334,8 @@ There you can check again, install a pending signed update, or return to the das
 You can also install from the tray menu. If installation fails, reopen the menu.
 **Retry update** shows the version and the reason the attempt stopped. Checking again
 keeps the reason visible while the same update is available.
+If the reason is that the runtime did not stop, choose **Stop proxy** in the tray menu, then select
+**Install update** again; a plain retry can meet the runtime the app has already brought back.
 The app also brings back the proxy it stopped for
 the install, so a failed update does not leave Codex without one. This page also works on Linux when the
 desktop has no tray icon. A normal browser dashboard manages the package installation

@@ -122,6 +122,28 @@ impl RestartReadiness {
             Self::Busy => "the app is already stopping its runtime",
         }
     }
+
+    /// The one step the app itself offers after this outcome, for the update page.
+    ///
+    /// Only a drain that did not complete has one, and only where the tray exists. The install
+    /// hands the runtime back to the supervisor, which brings the old version back shortly, so a
+    /// plain retry meets the same runtime (#9674). The tray's Stop clears the wish for a runtime and
+    /// keeps it cleared through a failed update, so the next install finds the runtime gone and goes
+    /// on to the service and the installer. An install that lands while that Stop is still running
+    /// is refused as busy rather than deferred ([`ExitCoordinator::claim_restart_drain`]). The other
+    /// outcomes, and a session without a tray, have no step the app can name.
+    pub fn recovery(self, tray_available: bool) -> Option<&'static str> {
+        match self {
+            Self::DrainFailed if tray_available => {
+                Some("Choose Stop proxy in the tray menu, then select Install update again.")
+            }
+            Self::DrainFailed
+            | Self::Ready
+            | Self::ServicePreparationFailed
+            | Self::OwnershipUnknown
+            | Self::Busy => None,
+        }
+    }
 }
 
 /// Decide what an exit request means.
@@ -245,7 +267,25 @@ impl ExitCoordinator {
     /// and the drain is handed to whichever of [`ExitCoordinator::finish_spawn`] or
     /// [`ExitCoordinator::finish_stop`] is holding the phase.
     pub fn claim_drain(&self, fallback: ExitReason) -> Option<ExitReason> {
+        self.claim_drain_with(fallback, true)
+    }
+
+    /// An update's claim on the drain.
+    ///
+    /// Unlike [`ExitCoordinator::claim_drain`] it never waits behind a runtime that is being
+    /// started or stopped. The update awaits its own drain and reports busy when it gets none, so a
+    /// restart recorded for later would be run by `finish_spawn` or `finish_stop` as a bare
+    /// `app.restart()` that installs nothing (#9674). It records nothing in that case, and the
+    /// update can be retried once the start or stop is done.
+    pub fn claim_restart_drain(&self) -> Option<ExitReason> {
+        self.claim_drain_with(ExitReason::CoordinatedRestart, false)
+    }
+
+    fn claim_drain_with(&self, fallback: ExitReason, wait_for_runtime: bool) -> Option<ExitReason> {
         let mut inner = self.inner();
+        if !wait_for_runtime && matches!(inner.phase, ExitPhase::Spawning | ExitPhase::Stopping) {
+            return None;
+        }
         let prior_wanted = inner.wanted;
         // A quit or an update is on its way, whoever ends up running the drain: the runtime it
         // stops is not one to bring back.
@@ -412,7 +452,6 @@ impl ExitCoordinator {
         self.inner().phase
     }
 
-    #[cfg(any(target_os = "macos", test))]
     pub fn hides_to_tray(&self) -> bool {
         self.inner().hides_to_tray
     }
@@ -565,7 +604,7 @@ async fn finish_and_exit_after(app: &AppHandle, reason: ExitReason) {
 pub async fn prepare_restart(app: &AppHandle) -> RestartReadiness {
     let Some(reason) = app
         .try_state::<ExitCoordinator>()
-        .and_then(|coordinator| coordinator.claim_drain(ExitReason::CoordinatedRestart))
+        .and_then(|coordinator| coordinator.claim_restart_drain())
     else {
         return RestartReadiness::Busy;
     };
@@ -873,6 +912,76 @@ mod tests {
         assert_eq!(coordinator.phase(), ExitPhase::Idle);
         assert_eq!(coordinator.decision(), ExitDecision::Hide);
         assert!(!coordinator.supervision_allowed());
+    }
+
+    #[test]
+    fn only_an_unfinished_drain_names_the_tray_stop_and_that_stop_outlasts_another_failure() {
+        assert_eq!(
+            RestartReadiness::DrainFailed.recovery(true),
+            Some("Choose Stop proxy in the tray menu, then select Install update again.")
+        );
+        // Without a tray there is no Stop item to name.
+        assert_eq!(RestartReadiness::DrainFailed.recovery(false), None);
+        for readiness in [
+            RestartReadiness::Ready,
+            RestartReadiness::ServicePreparationFailed,
+            RestartReadiness::OwnershipUnknown,
+            RestartReadiness::Busy,
+        ] {
+            assert_eq!(readiness.recovery(true), None);
+            assert_eq!(readiness.recovery(false), None);
+        }
+
+        // The step holds only if the tray's Stop keeps the supervisor from bringing the old
+        // runtime back, even when the install that follows fails to drain once more (#9674).
+        let coordinator = ExitCoordinator::new();
+        coordinator.set_tray(TrayAvailability::Available);
+        assert!(coordinator.begin_stop());
+        assert_eq!(coordinator.finish_stop(), None);
+        assert_eq!(
+            coordinator.claim_drain(ExitReason::CoordinatedRestart),
+            Some(ExitReason::CoordinatedRestart)
+        );
+        coordinator.finish_drain(DrainVerdict::Failed);
+        assert_eq!(
+            coordinator.abort_restart(),
+            Some(AbortedRestart {
+                phase: ExitPhase::DrainFailed,
+                runtime_was_wanted: false,
+            })
+        );
+        assert!(!coordinator.supervision_allowed());
+    }
+
+    #[test]
+    fn an_update_during_a_stop_or_a_start_is_refused_and_leaves_nothing_to_run_later() {
+        // Following the recovery, Install can land while the tray's Stop is still running. An
+        // update deferred there would be run by finish_stop as a restart that installs nothing.
+        let coordinator = ExitCoordinator::new();
+        assert!(coordinator.begin_stop());
+        assert_eq!(coordinator.claim_restart_drain(), None);
+        assert_eq!(coordinator.phase(), ExitPhase::Stopping);
+        assert_eq!(coordinator.abort_restart(), None);
+        assert_eq!(coordinator.finish_stop(), None);
+        assert_eq!(coordinator.phase(), ExitPhase::Idle);
+        // Once the stop is done, the retried install claims the drain as before.
+        assert_eq!(
+            coordinator.claim_restart_drain(),
+            Some(ExitReason::CoordinatedRestart)
+        );
+
+        // The same holds while a runtime is starting, and the start keeps the wish for a runtime.
+        let starting = ExitCoordinator::new();
+        assert!(starting.begin_spawn());
+        assert_eq!(starting.claim_restart_drain(), None);
+        assert_eq!(starting.finish_spawn(), None);
+        assert!(starting.supervision().wanted);
+
+        // A quit still waits for the stop and runs after it.
+        let quitting = ExitCoordinator::new();
+        assert!(quitting.begin_stop());
+        assert_eq!(quitting.claim_drain(ExitReason::UserQuit), None);
+        assert_eq!(quitting.finish_stop(), Some(ExitReason::UserQuit));
     }
 
     #[test]
