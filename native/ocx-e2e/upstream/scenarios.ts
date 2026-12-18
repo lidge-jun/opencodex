@@ -497,17 +497,26 @@ async function runR02(ctx: ScenarioContext): Promise<void> {
           usage: { input_tokens: 12, output_tokens: 8, total_tokens: 20 },
         },
       }, { noSpaceAfterColon: true, eol: "\r\n" }),
-      splitCrlfDelimiter: true,
     },
   ];
 
-  const chunks = buildR02Chunks(frames);
-  for (let i = 0; i < chunks.length; i += 1) {
-    const chunk = chunks[i]!;
+  // Keep split-CRLF and periodic 1ms yields strictly on non-terminal frames so the proxy's
+  // TerminalBoundary cannot close the upstream socket between emitting `response.completed`
+  // and calling `finishSse(ctx)`.
+  const preTerminalChunks = buildR02Chunks(frames.slice(0, -1));
+  for (let i = 0; i < preTerminalChunks.length; i += 1) {
+    const chunk = preTerminalChunks[i]!;
     if (!(await writeChunk(res, chunk, abortSignal))) return;
-    // Yield periodically (and on 1-byte CRLF boundary chunks) so loopback TCP delivers separate packets.
-    if (chunk.length === 1 || i % 16 === 0) {
+    if (i + 1 < preTerminalChunks.length && (chunk.length === 1 || i % 16 === 0)) {
       if (!(await delayAbortable(1, abortSignal))) return;
+    }
+  }
+
+  const terminalChunks = buildR02Chunks(frames.slice(-1));
+  for (const chunk of terminalChunks) {
+    if (isWritableClosed(res, abortSignal)) return;
+    if (!res.write(chunk)) {
+      if (!(await writeChunk(res, new Uint8Array(0), abortSignal))) return;
     }
   }
 

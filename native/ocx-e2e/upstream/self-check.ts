@@ -278,6 +278,41 @@ async function verifyR02(baseUrl: string): Promise<void> {
     usage?: unknown;
   };
   assert.deepEqual(completed?.usage, { input_tokens: 12, output_tokens: 8, total_tokens: 20 });
+
+  const inspect = await controlInspect(baseUrl);
+  assert.equal(inspect.dispatches[0]!.completed, true);
+  assert.equal(inspect.dispatches[0]!.aborted, false);
+
+  // Regression: simulate a proxy TerminalBoundary closing the upstream connection immediately
+  // upon observing `response.completed` across repeated runs; R02 must deterministically record
+  // completed=true, aborted=false (no trailing delay race after emitting the terminal frame).
+  for (let round = 0; round < 5; round += 1) {
+    await controlReset(baseUrl, "R02");
+    const controller = new AbortController();
+    const fastRes = await fetch(`${baseUrl}/p1/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "m-r02-fast", input: `round-${round}` }),
+      signal: controller.signal,
+    });
+    assert.equal(fastRes.status, 200);
+    const fastReader = fastRes.body!.getReader();
+    const fastDecoder = new TextDecoder("utf-8", { fatal: true });
+    let seen = "";
+    while (true) {
+      const chunk = await fastReader.read();
+      if (chunk.done) break;
+      seen += fastDecoder.decode(chunk.value, { stream: true });
+      if (seen.includes("\"type\":\"response.completed\"")) {
+        controller.abort();
+        await fastReader.cancel().catch(() => {});
+        break;
+      }
+    }
+    const fastInspect = await controlInspect(baseUrl);
+    assert.equal(fastInspect.dispatches[0]!.completed, true, `R02 round ${round} must complete before terminal close`);
+    assert.equal(fastInspect.dispatches[0]!.aborted, false, `R02 round ${round} must not record aborted on terminal close`);
+  }
 }
 
 async function verifyR03(baseUrl: string): Promise<void> {
