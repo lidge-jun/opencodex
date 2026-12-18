@@ -146,6 +146,24 @@ describe("spend ledger file journal", () => {
     expect(modeOf(path)).toBe(0o600);
   });
 
+  test("reopening after compaction and append preserves the two UTF-8 records in order", () => {
+    const dir = ownedHome("ocx-spend-compact-reopen-");
+    const storage = mintSpendLedgerStorage(SPEND_LEDGER_JOURNAL_FILENAME);
+    const journal = createOwnedFileSpendJournal(storage);
+    journal.append(line("old-record"));
+
+    const first = line("checkpoint-摘要");
+    const second = line("next-记录");
+    expect(journal.rewrite).toBeDefined();
+    journal.rewrite?.call(journal, [first]);
+    const reopened = createOwnedFileSpendJournal(storage);
+    expect(reopened.read()).toEqual([first]);
+    reopened.append(second);
+
+    expect(createOwnedFileSpendJournal(storage).read()).toEqual([first, second]);
+    expect(readFileSync(join(dir, SPEND_LEDGER_JOURNAL_FILENAME), "utf8")).toBe(first + "\n" + second + "\n");
+  });
+
   test("compaction replaces the journal atomically and leaves no temp behind", () => {
     const dir = ownedHome("ocx-spend-compact-");
     const path = join(dir, SPEND_LEDGER_JOURNAL_FILENAME);
