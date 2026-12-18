@@ -30,7 +30,7 @@ timestamp does not prove that fetch contains a later hub save. Runtime activatio
 unverified because process age and catalog-file age are not client acknowledgement.
 
 `src/server/management/api-access.ts` publishes an `audio` projection through the
-existing `/api/keys` response in `src/server/management/oauth-account-routes.ts`.
+existing `/api/keys` response in `src/server/management/provider-key-routes.ts`.
 URLs derive from the same advertised inference base as text APIs, with HTTP(S)
 mapped to WS(S). Configuration flags inspect enabled canonical providers only;
 they do not read credentials, inspect account health or prove entitlement.
