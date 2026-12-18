@@ -203,6 +203,42 @@ function assertTerminalFollowedByDone(
   }
 }
 
+const UPSTREAM_RESET_MESSAGE_PREFIX = "Upstream stream terminated unexpectedly: ";
+
+function normalizeUpstreamResetErrorObject(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  if (value.code !== "upstream_reset" || typeof value.message !== "string") return value;
+  if (!value.message.startsWith(UPSTREAM_RESET_MESSAGE_PREFIX)) return value;
+  const detail = value.message.slice(UPSTREAM_RESET_MESSAGE_PREFIX.length);
+  if (detail.trim().length === 0) return value;
+  return {
+    ...value,
+    message: `${UPSTREAM_RESET_MESSAGE_PREFIX}<runtime-io-error>`,
+  };
+}
+
+function normalizeSseEventJson(ev: SseEvent, reqIdSlots?: Map<string, string>): unknown {
+  if (!ev.json) return null;
+  const normalized = normalizeJsonValue(ev.json, reqIdSlots);
+  if (ev.effectiveType !== "response.failed" || !isRecord(normalized) || !isRecord(normalized.response)) {
+    return normalized;
+  }
+  const resp = normalized.response;
+  const nextError = "error" in resp ? normalizeUpstreamResetErrorObject(resp.error) : undefined;
+  const nextLastError = "last_error" in resp ? normalizeUpstreamResetErrorObject(resp.last_error) : undefined;
+  if (nextError === resp.error && nextLastError === resp.last_error) {
+    return normalized;
+  }
+  return {
+    ...normalized,
+    response: {
+      ...resp,
+      ...("error" in resp ? { error: nextError } : {}),
+      ...("last_error" in resp ? { last_error: nextLastError } : {}),
+    },
+  };
+}
+
 function normalizeTurn(turn: TurnTrace, reqIdSlots?: Map<string, string>) {
   return {
     turnIndex: turn.turnIndex,
@@ -221,7 +257,7 @@ function normalizeTurn(turn: TurnTrace, reqIdSlots?: Map<string, string>) {
             explicitEvent: ev.explicitEvent,
             effectiveType: ev.effectiveType,
             ...extractEventIds(ev),
-            json: ev.json ? normalizeJsonValue(ev.json, reqIdSlots) : null,
+            json: normalizeSseEventJson(ev, reqIdSlots),
             hasJsonError: ev.jsonError !== null,
           })),
           terminalCount: turn.sse.terminalCount,

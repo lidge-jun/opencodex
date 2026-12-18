@@ -712,6 +712,117 @@ function assertSseSpecParser(): void {
     "R07C missing [DONE] must fail",
   );
 
+  // 16. Explicit runtime I/O detail normalization on response.failed (code==="upstream_reset" ONLY).
+  const makeR07CWithErrorMsg = (engine: "ts" | "rust", code: string, message: string): ScenarioTrace => {
+    const rawSse =
+      'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r07c","status":"in_progress"}}\n\n' +
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"before-rst"}\n\n' +
+      `event: response.failed\ndata: ${JSON.stringify({
+        type: "response.failed",
+        response: {
+          status: "failed",
+          error: { type: "upstream_error", code, message },
+          last_error: { type: "upstream_error", code, message },
+        },
+      })}\n\n` +
+      "data: [DONE]\n\n";
+    return {
+      ...makeR07CTrace(rawSse),
+      engine,
+    };
+  };
+  const bunResetMsg =
+    "Upstream stream terminated unexpectedly: ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
+  const rustResetMsg =
+    "Upstream stream terminated unexpectedly: connection reset by peer (os error 54)";
+  assert.equal(
+    compareTraces(
+      makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg),
+      makeR07CWithErrorMsg("rust", "upstream_reset", rustResetMsg),
+    ).ok,
+    true,
+    "valid upstream_reset with distinct Bun vs Rust runtime I/O details must normalize and pass",
+  );
+  // Negative control 1: wrong prefix must NOT be normalized.
+  assert.equal(
+    compareTraces(
+      makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg),
+      makeR07CWithErrorMsg("rust", "upstream_reset", "Socket reset: connection reset by peer"),
+    ).ok,
+    false,
+    "upstream_reset message without exact required prefix must NOT be normalized",
+  );
+  // Negative control 2: empty detail after prefix (or bare prefix without colon/space) must NOT be normalized.
+  assert.equal(
+    compareTraces(
+      makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg),
+      makeR07CWithErrorMsg("rust", "upstream_reset", "Upstream stream terminated unexpectedly: "),
+    ).ok,
+    false,
+    "upstream_reset message with empty detail after prefix must NOT be normalized",
+  );
+  assert.equal(
+    compareTraces(
+      makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg),
+      makeR07CWithErrorMsg("rust", "upstream_reset", "Upstream stream terminated unexpectedly"),
+    ).ok,
+    false,
+    "upstream_reset message without trailing detail must NOT be normalized",
+  );
+  // Negative control 3: non-upstream_reset code must NOT be normalized (even with matching prefix).
+  const makeR06WithErrorMsg = (engine: "ts" | "rust", message: string): ScenarioTrace => {
+    const rawSse =
+      'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r06","status":"in_progress"}}\n\n' +
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"partial"}\n\n' +
+      `event: response.failed\ndata: ${JSON.stringify({
+        type: "response.failed",
+        response: {
+          status: "failed",
+          error: { type: "server_error", code: "server_is_overloaded", message },
+          last_error: { type: "server_error", code: "server_is_overloaded", message },
+        },
+      })}\n\n` +
+      "data: [DONE]\n\n";
+    return {
+      engine,
+      scenario: "R06",
+      turns: [
+        {
+          turnIndex: 0,
+          model: "combo/ov",
+          status: 200,
+          contentType: "text/event-stream; charset=utf-8",
+          headers: { "content-type": "text/event-stream; charset=utf-8", "x-opencodex-request-id": `ocx-r06-${engine}` },
+          sse: parseSseText(rawSse),
+          jsonBody: null,
+          rawBodyText: rawSse,
+          firstDeltaBeforeRelease: null,
+          abortedByClient: false,
+          clientAbortedAtMs: null,
+          abortPropagationMs: null,
+          networkError: null,
+          elapsedMs: 1,
+        },
+      ],
+      upstream: { scenario: "R06", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+      management: {
+        activeTurnCount: 0,
+        isDraining: false,
+        logsTotal: 1,
+        logs: [{ requestId: `ocx-r06-${engine}`, status: 503, closeReason: "terminal", terminalSource: "synthetic", provider: "combo", model: "m-combo-fail", requestedModel: "combo/ov", inputTokens: null, outputTokens: null, totalTokens: null, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 }],
+        usageTotals: null,
+      },
+    };
+  };
+  assert.equal(
+    compareTraces(
+      makeR06WithErrorMsg("ts", bunResetMsg),
+      makeR06WithErrorMsg("rust", rustResetMsg),
+    ).ok,
+    false,
+    "non-upstream_reset error code must NOT normalize message detail",
+  );
+
   console.log("[PASS] WHATWG SSE spec parser & strict D002/Audit-1 invariant checks (E1/E2/E4 + P0-E2E-1..8 + 26 CodeRabbit guards)");
 }
 
