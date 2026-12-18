@@ -283,6 +283,8 @@ snapshot naming rules, such as `session.backup.json.gz`, untouched. A file named
 `backup.json.gz` still counts as a snapshot. If one file cannot be removed, Clear continues
 with the others and reports the error. In-memory captures are cleared even if the folder is
 unavailable. The error stays visible during refresh. Once storage is available, retry **Clear all**.
+Retry before restarting the proxy, since it can load files left on disk at startup.
+On older proxies, **Clear all** only clears loaded sessions and requires at least one loaded session.
 
 ### Filtering request logs
 

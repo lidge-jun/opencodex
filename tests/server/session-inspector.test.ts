@@ -1375,6 +1375,20 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(getSessionInspectorSettingsState().storageBytes).toBe(size);
   });
 
+  test("a failed cold clear does not load surviving snapshots into the live store", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("cold-survivor");
+    resetSessionInspectorForTests();
+
+    expect(() => clearCapturedSessions(() => { throw new Error("locked"); })).toThrow("Could not clear all snapshots");
+    expect(getCapturedSessionDetail("cold-survivor")).toBeNull();
+    expect(listCapturedSessions()).toEqual([]);
+    expect(getSessionInspectorSettingsState().hasStoredSnapshots).toBe(true);
+    expect(clearCapturedSessions()).toBe(1);
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions()).toEqual([]);
+  });
+
   test("a partial clear continues past a failed file and forgets in-flight captures", () => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
     for (const id of ["first", "second", "third"]) {

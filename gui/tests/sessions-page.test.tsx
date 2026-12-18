@@ -58,7 +58,7 @@ describe("Sessions page", () => {
     testWindow.location.hash = "#sessions?session=cleared";
     const settings = {
       settings: { enabled: true, persistToDisk: true, maxSessions: 40, maxTurnsPerSession: 120, maxDiskMb: 64, redactSecrets: true },
-      effectiveEnabled: true, envForced: false, sessionCount: 0, activeSessionCount: 0, storageBytes: 512,
+      effectiveEnabled: true, envForced: false, sessionCount: 0, activeSessionCount: 0, storageBytes: 512, hasStoredSnapshots: true,
     };
     let clears = 0;
     let detailAfterClear = false;
@@ -91,6 +91,7 @@ describe("Sessions page", () => {
     await click("Clear all");
     // A failed directory read can also hide the remaining file from the next storage count.
     settings.storageBytes = 0;
+    settings.hasStoredSnapshots = false;
     await act(async () => { respond(new Response(null, { status: 500, statusText: "Clear failed" })); });
     expect(detailAfterClear).toBe(true);
     expect(host.textContent).toContain("500 Clear failed");
@@ -104,20 +105,24 @@ describe("Sessions page", () => {
     testWindow.document.body.appendChild(host);
     root = createRoot(host);
     let clicks = 0;
-    const button = async (storageBytes: number, hasStoredSnapshots?: boolean, busy = false) => {
+    const button = async (storageBytes: number, hasStoredSnapshots?: boolean, options: { busy?: boolean; retry?: boolean; count?: number } = {}) => {
       const state = {
         settings: { enabled: false, persistToDisk: false, maxSessions: 40, maxTurnsPerSession: 120, maxDiskMb: 64, redactSecrets: true },
-        effectiveEnabled: false, envForced: false, sessionCount: 0, activeSessionCount: 0, storageBytes, hasStoredSnapshots,
+        effectiveEnabled: false, envForced: false, sessionCount: options.count ?? 0, activeSessionCount: 0, storageBytes, hasStoredSnapshots,
       };
       await act(async () => {
-        root!.render(<LanguageProvider><SessionSettingsPanel state={state} busy={busy}
+        root!.render(<LanguageProvider><SessionSettingsPanel state={state} busy={!!options.busy} retryClear={options.retry}
           onUpdate={() => {}} onClearAll={() => { clicks++; }} /></LanguageProvider>);
       });
       return [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === "Clear all")!;
     };
     expect((await button(0)).disabled).toBe(true);
-    expect((await button(1024)).disabled).toBe(false);
-    expect((await button(0, true, true)).disabled).toBe(true);
+    // A legacy proxy can clear only the sessions it has loaded.
+    expect((await button(1024)).disabled).toBe(true);
+    expect((await button(1024, undefined, { retry: true })).disabled).toBe(true);
+    expect((await button(1024, undefined, { count: 1 })).disabled).toBe(false);
+    expect((await button(1024, true)).disabled).toBe(false);
+    expect((await button(0, true, { busy: true })).disabled).toBe(true);
     (await button(0, true)).click();
     expect(clicks).toBe(1);
     expect((await button(0, false)).disabled).toBe(true);

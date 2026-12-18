@@ -16,7 +16,9 @@ interface SessionSettingsPanelProps {
 export function SessionSettingsPanel({ state, busy, retryClear, onUpdate, onClearAll }: SessionSettingsPanelProps) {
   const { t } = useI18n();
   const { settings } = state;
-  const canClear = retryClear || state.sessionCount > 0 || (state.hasStoredSnapshots ?? state.storageBytes > 0);
+  // Only proxies reporting snapshot presence can clear files outside the loaded list.
+  const canClear = state.sessionCount > 0 ||
+    (typeof state.hasStoredSnapshots === "boolean" && (state.hasStoredSnapshots || retryClear));
   const [maxSessionsDraft, setMaxSessionsDraft] = useState(String(settings.maxSessions));
   const [maxTurnsDraft, setMaxTurnsDraft] = useState(String(settings.maxTurnsPerSession));
   const [maxDiskDraft, setMaxDiskDraft] = useState(String(settings.maxDiskMb));

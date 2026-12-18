@@ -181,6 +181,8 @@ Una solicitud puede enviar solo los mensajes más recientes. El inspector sigue 
 El material capturado puede incluir mensajes privados y resultados de herramientas. La redacción solo cubre patrones conocidos. La persistencia en disco guarda archivos comprimidos y sin cifrar en `OPENCODEX_HOME/session-inspector/sessions`. Desactivar la captura detiene las nuevas grabaciones. Si la solicitud más reciente y su respuesta superan el límite de disco incluso comprimidas, se conservan solo en memoria.
 
 Elimina una sesión para borrar su captura. **Borrar todo** también elimina las capturas guardadas que el panel no pudo cargar. Conserva la configuración y los archivos cuyos nombres no siguen el formato de las capturas, como `session.backup.json.gz`. Un archivo llamado `backup.json.gz` sí se considera una captura. Si no se puede eliminar un archivo, el panel continúa con los demás e informa del error. Las capturas en memoria se borran aunque no se pueda acceder a la carpeta. El aviso de error sigue visible al actualizar la vista. Cuando vuelvas a tener acceso al almacenamiento, vuelve a pulsar **Borrar todo**.
+Hazlo antes de reiniciar el proxy, ya que al arrancar puede volver a cargar los archivos que queden en el disco.
+En los proxies antiguos, **Borrar todo** solo elimina las sesiones cargadas y requiere al menos una sesión cargada.
 
 
 <a id="filtering-request-logs"></a>

@@ -1301,6 +1301,8 @@ function clearStoredSnapshots(stems: Set<string>, remove: (path: string) => void
 export function clearCapturedSessions(remove: (path: string) => void = unlinkSync): number {
   loadSettingsIfNeeded();
   const stems = new Set(Array.from(sessions.keys(), safeSessionStem));
+  // Clear replaces the initial load. A failed removal stays on disk for retry, out of this live view.
+  sessionsLoaded = true;
   // Clear live state even if the directory cannot be read. Late completions must not restore old turns.
   sessions.clear();
   pendingByRequestId.clear();
