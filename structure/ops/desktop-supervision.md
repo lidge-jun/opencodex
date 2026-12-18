@@ -8,6 +8,11 @@ durable ownership and consent remain with the owners described below.
 
 ## Runtime ownership, from the app's side
 
+When Desktop spawns the bundled proxy, `desktop/src-tauri/src/sidecar.rs` sets
+`OCX_AGY_ACP_DELEGATION` to `1` only for an exact `1` in the desktop process environment.
+It passes `0` otherwise, reserving the decision before Bun loads project settings.
+Attaching to an existing proxy or resuming a separately managed service leaves its environment intact.
+
 `desktop/src-tauri/src/identity.rs` holds this installation's own install id: an opaque value minted
 once into the app's config directory and never rewritten, exclusively so two launches racing each
 other answer to the same one. It exists because the recorded claim names the owning *installation*,
