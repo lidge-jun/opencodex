@@ -282,6 +282,7 @@ fn scan_veto_verdict(input: &str, include_legacy_error_last_error: bool) -> Opti
                 if cursor.peek() == Some(b'}') {
                     cursor.advance();
                     let Some(VetoFrame::CarrierObject {
+                        role: popped_role,
                         parent_slot,
                         retryable,
                         own_refusal_code,
@@ -292,11 +293,22 @@ fn scan_veto_verdict(input: &str, include_legacy_error_last_error: bool) -> Opti
                     else {
                         return None;
                     };
+                    // Select refusal code in exact TS traversal order (`upstream-retry.ts:223-244`):
+                    // own -> cause(4) -> details(5) -> carrier-specific children.
+                    let slot_order: &[usize] = match popped_role {
+                        CarrierRole::Root => &[4, 5, 0, 1, 2, 3],
+                        CarrierRole::Response => &[4, 5, 0, 1, 2],
+                        CarrierRole::RootError => &[4, 5, 1],
+                        CarrierRole::Generic => &[4, 5],
+                    };
                     let verdict = VetoVerdict {
                         explicit_veto: retryable == Some(false)
                             || sub_explicit.iter().any(|&v| v),
-                        refusal_code: own_refusal_code
-                            .or_else(|| sub_refusal.into_iter().flatten().next()),
+                        refusal_code: own_refusal_code.or_else(|| {
+                            slot_order
+                                .iter()
+                                .find_map(|&idx| sub_refusal[idx])
+                        }),
                     };
                     propagate(&mut stack, &mut root_verdict, parent_slot, verdict);
                     continue;

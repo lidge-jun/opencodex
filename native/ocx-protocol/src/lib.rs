@@ -6,6 +6,7 @@ mod json_lite;
 mod json_terminal_scan;
 mod json_veto_scan;
 mod snapshot_validate;
+mod terminal_format;
 mod utf8_stream;
 
 pub mod commit_gate;

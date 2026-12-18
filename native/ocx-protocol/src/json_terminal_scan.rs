@@ -40,6 +40,8 @@ pub(crate) struct ScannedTerminal {
     pub(crate) event_type: Option<String>,
     pub(crate) is_untyped_bare_error: bool,
     pub(crate) untyped_bare_is_cyber_policy: bool,
+    pub(crate) bare_error_code: Option<String>,
+    pub(crate) bare_error_type: Option<String>,
     pub(crate) has_completion_error: bool,
     pub(crate) policy_error: Option<CyberPolicyMatch>,
 }
@@ -149,20 +151,25 @@ pub(crate) fn is_cyber_policy_message(text: &str) -> bool {
         && (lower.contains("cybersecurity") || lower.contains("cyber activity"))
 }
 
+fn skip_es_ws(s: &str, mut pos: usize) -> usize {
+    while let Some(ch) = s[pos..].chars().next() {
+        if is_es_whitespace(ch) {
+            pos += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    pos
+}
+
 fn has_serialized_cyber_policy_code(lower: &str) -> bool {
     let bytes = lower.as_bytes();
     let needle = b"\"code\"";
     let mut start = 0;
     while let Some(rel) = lower[start..].find("\"code\"") {
-        let mut i = start + rel + needle.len();
-        while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
-            i += 1;
-        }
+        let mut i = skip_es_ws(lower, start + rel + needle.len());
         if bytes.get(i) == Some(&b':') {
-            i += 1;
-            while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
-                i += 1;
-            }
+            i = skip_es_ws(lower, i + 1);
             if lower[i..].starts_with("\"cyber_policy\"") {
                 return true;
             }
@@ -184,15 +191,9 @@ fn has_kv_cyber_policy_code(lower: &str) -> bool {
         let pos = start + rel;
         let left_ok = pos == 0 || !is_word_byte(bytes[pos - 1]);
         if left_ok {
-            let mut i = pos + needle.len();
-            while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
-                i += 1;
-            }
+            let mut i = skip_es_ws(lower, pos + needle.len());
             if matches!(bytes.get(i), Some(b':' | b'=')) {
-                i += 1;
-                while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
-                    i += 1;
-                }
+                i = skip_es_ws(lower, i + 1);
                 if matches!(bytes.get(i), Some(b'"' | b'\'')) {
                     i += 1;
                 }
@@ -232,13 +233,24 @@ pub(crate) fn scan_terminal_json(input: &str) -> Option<ScannedTerminal> {
 
     let event_type = scanner.candidates[Slot::Root.index()?].error_type.clone();
     let is_untyped_bare_error = !scanner.has_root_type_key && scanner.root_error_is_object;
-    // `bareUpstreamError` first-code precedence for untyped bare envelopes:
-    // [root.error, root.last_error, response?.error, response?.incomplete_details, root]
-    let untyped_first_code = [0, 1, 2, 3, 4]
+    // `bareUpstreamError` candidate precedence (`bare-upstream-error.ts:94-100`):
+    // untyped: [root.error(0), root.last_error(1), response.error(2), response.incomplete_details(3), root(4)]
+    // typed:   [root(4), root.error(0), root.last_error(1), response.error(2), response.incomplete_details(3)]
+    let code_order: [usize; 5] = if is_untyped_bare_error {
+        [0, 1, 2, 3, 4]
+    } else {
+        [4, 0, 1, 2, 3]
+    };
+    let bare_error_code = code_order
         .into_iter()
-        .find_map(|idx| bare_class_code(scanner.candidates[idx].code.as_deref()));
+        .find_map(|idx| bare_class_code(scanner.candidates[idx].code.as_deref()))
+        .map(str::to_owned);
+    let bare_error_type = [0, 1, 2, 3]
+        .into_iter()
+        .find_map(|idx| bare_class_code(scanner.candidates[idx].error_type.as_deref()))
+        .map(str::to_owned);
     let untyped_bare_is_cyber_policy =
-        is_untyped_bare_error && is_cyber_policy_code(untyped_first_code);
+        is_untyped_bare_error && is_cyber_policy_code(bare_error_code.as_deref());
 
     // Matches `responsesCompletionError` in `src/lib/errors.ts:132-144`:
     // checks [event.error, event.last_error, response?.error, response?.last_error].
@@ -252,6 +264,8 @@ pub(crate) fn scan_terminal_json(input: &str) -> Option<ScannedTerminal> {
         event_type,
         is_untyped_bare_error,
         untyped_bare_is_cyber_policy,
+        bare_error_code,
+        bare_error_type,
         has_completion_error,
         policy_error,
     })
@@ -489,63 +503,4 @@ impl<'a> TerminalScanner<'a> {
             }
         }
     }
-}
-
-pub(crate) fn format_policy_failed_block(policy: &CyberPolicyMatch) -> Vec<u8> {
-    format_failed_envelope_block(&policy.error_type, CYBER_POLICY_ERROR_CODE, &policy.message)
-}
-
-pub(crate) fn format_replay_refusal_block(refusal_code: Option<&str>) -> Vec<u8> {
-    let (err_type, code, message) = match refusal_code {
-        Some("upstream_response_refused") => (
-            "upstream_error",
-            "upstream_response_refused",
-            "Upstream produced a non-replayable response refused by the proxy.",
-        ),
-        Some("upstream_reset_replay_refused") => (
-            "upstream_error",
-            "upstream_reset_replay_refused",
-            "Upstream connection reset before response; replay refused.",
-        ),
-        _ => (
-            "upstream_error",
-            "upstream_server_error",
-            NON_REPLAYABLE_COMPLETION_MESSAGE,
-        ),
-    };
-    format_failed_envelope_block(err_type, code, message)
-}
-
-fn format_failed_envelope_block(error_type: &str, code: &str, message: &str) -> Vec<u8> {
-    let err_type = json_escape(error_type);
-    let err_code = json_escape(code);
-    let msg = json_escape(message);
-    let err_json = format!(r#"{{"type":{err_type},"code":{err_code},"message":{msg}}}"#);
-    format!(
-        "event: response.failed\ndata: {{\"type\":\"response.failed\",\"response\":{{\"status\":\"failed\",\"error\":{err_json},\"last_error\":{err_json},\"retryable\":false}}}}"
-    )
-    .into_bytes()
-}
-
-fn json_escape(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() + 2);
-    out.push('"');
-    for ch in input.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{0008}' => out.push_str("\\b"),
-            '\u{000C}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let code = c as u32;
-                out.push_str(&format!("\\u{code:04x}"));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
