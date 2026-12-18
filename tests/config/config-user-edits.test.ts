@@ -19,6 +19,9 @@ import {
   validateConfigCandidate,
 } from "../../src/config";
 import { legacyCustomModelCatalogSlugs } from "../../src/codex/custom-model-catalog-migration";
+import { deleteCodexAccount } from "../../src/codex/account-lifecycle";
+import * as persistence from "../../src/config/persist-unlocked";
+import { commitProviderPatch } from "../../src/server/management/provider-patch-transaction";
 import { setCodexAccountAutoSwitchThresholdOverride } from "../../src/codex/account-auto-switch";
 import { rateLimitRetryPolicyFor } from "../../src/providers/key-failover";
 import {
@@ -726,6 +729,32 @@ test("unrelated live saves preserve a disk switch between Batch policies without
   expect(diskConfig()).toMatchObject({ openaiBatch: { enabled: true }, logLevel: "warn" });
   expect(diskConfig().openaiBatchAccess).toBeUndefined();
   expect(live.openaiBatchAccess).toBeUndefined();
+});
+
+test.each(["account deletion", "provider patch"])("%s rollback cannot restore paid Batch access on retry", operation => {
+  writeDiskConfig({ openaiBatch: { enabled: true },
+    codexAccounts: [{ id: "batch-rollback", email: "batch@example.test", isMain: false }] });
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  writeDiskConfig({ openaiBatch: undefined, openaiBatchAccess: "read-only" });
+  const before = diskConfig();
+  const failure = spyOn(persistence, "persistConfigUnlocked").mockImplementationOnce(() => {
+    throw new Error("interrupted test write");
+  });
+  try {
+    expect(() => {
+      if (operation === "account deletion") deleteCodexAccount(live, "batch-rollback");
+      else commitProviderPatch(live, () => { live.providers.test!.disabled = true; }, saveConfigPreservingClaudeCode);
+    }).toThrow("interrupted test write");
+  } finally { failure.mockRestore(); }
+  expect(diskConfig()).toEqual(before);
+  expect(live.codexAccounts?.[0]?.id).toBe("batch-rollback");
+  expect(live.providers.test!.disabled).toBeUndefined();
+  live.logLevel = "debug";
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatch).toBeUndefined();
+  expect(diskConfig().openaiBatchAccess).toBe("read-only");
+  expect(live.openaiBatchAccess).toBe("read-only");
 });
 
 test("OAuth and ordinary saves keep an unsaved read-only choice intact as one Batch policy", () => {

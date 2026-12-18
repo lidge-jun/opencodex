@@ -53,19 +53,15 @@ const liveConfigBaseline = new WeakMap<OcxConfig, OcxConfig>();
 // one value so disjoint edits cannot create a policy neither writer requested.
 const BATCH_ACCESS_KEYS = ["openaiBatch", "openaiBatchAccess"] as const;
 
-function adoptBatchPolicy(live: OcxConfig, persisted: OcxConfig, fallbackBaseline: OcxConfig): void {
-  const armed = liveConfigBaseline.get(live);
-  const baseline = armed ?? fallbackBaseline;
-  if (BATCH_ACCESS_KEYS.some(key => hasPendingConfigTopLevelDeletion(live, key) || !deepEqual(live[key], baseline[key]))) return;
-  if (BATCH_ACCESS_KEYS.every(key => deepEqual(live[key], persisted[key]))) return;
-  // This policy is already on disk. Advance only its baseline immediately, even if
-  // an unrelated pricing edit fails later, so a retry cannot restore stale access.
-  for (const target of armed ? [live, armed] : [live]) {
-    if (persisted.openaiBatch === undefined) delete target.openaiBatch;
-    else target.openaiBatch = structuredClone(persisted.openaiBatch);
-    if (persisted.openaiBatchAccess === undefined) delete target.openaiBatchAccess;
-    else target.openaiBatchAccess = persisted.openaiBatchAccess;
-  }
+function hasPendingBatchPolicy(live: OcxConfig, baseline: OcxConfig): boolean {
+  return BATCH_ACCESS_KEYS.some(key => hasPendingConfigTopLevelDeletion(live, key) || !deepEqual(live[key], baseline[key]));
+}
+
+function copyBatchPolicy(target: OcxConfig, persisted: OcxConfig): void {
+  if (persisted.openaiBatch === undefined) delete target.openaiBatch;
+  else target.openaiBatch = structuredClone(persisted.openaiBatch);
+  if (persisted.openaiBatchAccess === undefined) delete target.openaiBatchAccess;
+  else target.openaiBatchAccess = persisted.openaiBatchAccess;
 }
 
 /** Adopt a committed manual selection without advancing unrelated live merge baselines. */
@@ -565,7 +561,12 @@ export function reconcileLiveConfigFromDisk(config: OcxConfig, persistedBaseline
     persisted as unknown as Record<string, unknown>,
     new Set([...LIVE_TOPOLOGY_KEYS, ...BATCH_ACCESS_KEYS, ...(claudeGuardArmed ? ["claudeCode"] : [])]),
   );
-  adoptBatchPolicy(config, persisted, persistedBaseline);
+  // OAuth reads an already committed policy. Advance its baseline with the live value.
+  const armed = liveConfigBaseline.get(config);
+  if (!hasPendingBatchPolicy(config, armed ?? persistedBaseline)) {
+    copyBatchPolicy(config, persisted);
+    if (armed) copyBatchPolicy(armed, persisted);
+  }
   applyConfigObjectChildDeletions(config, childDeletions);
 
   if (claudeGuardArmed && !pendingLiveClaudeMutation) {
@@ -646,6 +647,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
     const baseline = liveConfigBaseline.get(config);
     let diskDeletedKeys = new Set<string>();
     let persistedSnapshot: OcxConfig | undefined;
+    let batchFromDisk: OcxConfig | undefined;
     if (baseline && onDisk !== undefined) {
       const persistedDiagnostics = configDiagnosticsFromRaw(JSON.stringify(onDisk));
       if (persistedDiagnostics.source === "file") {
@@ -665,8 +667,9 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
           ? new Set(["claudeCode"])
           : new Set([...LIVE_TOPOLOGY_KEYS, "claudeCode", CONFIG_REBASE_PROVENANCE_KEY]);
         for (const key of BATCH_ACCESS_KEYS) skipped.add(key);
-        adoptBatchPolicy(config, persistedDiagnostics.config, baseline);
-        // An adopted setting supersedes its old persisted deletion marker.
+        // Account and provider transactions can restore the entire live object on failure.
+        // Stage this policy on the projection so neither it nor its baseline advances alone.
+        if (!hasPendingBatchPolicy(config, baseline)) batchFromDisk = persistedDiagnostics.config;
         const deletedKeys = new Set([...diskDeletedKeys, ...configRebaseDeletionKeys(config)]);
         if (!detached) {
           const provenanceExists = configHasRebaseProvenance(config) || configHasRebaseProvenance(persistedDiagnostics.config);
@@ -697,6 +700,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
           skipped,
         );
         for (const key of deletedKeys) {
+          if (batchFromDisk && (key === "openaiBatch" || key === "openaiBatchAccess")) continue;
           if (!detached && LIVE_TOPOLOGY_KEYS.has(key)) continue;
           delete (config as unknown as Record<string, unknown>)[key];
         }
@@ -722,6 +726,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
     const desired = persistedSnapshot && !detachedConfigSnapshots.has(config)
       ? projectLiveTopology(config, persistedSnapshot, reconcileConfigRecord) : config;
     const durableProjection = { ...desired, configRebaseProvenance: projectConfigRebaseProvenance(config).configRebaseProvenance };
+    if (batchFromDisk) copyBatchPolicy(durableProjection, batchFromDisk);
     for (const key of diskDeletedKeys) {
       delete (durableProjection as unknown as Record<string, unknown>)[key];
     }
@@ -755,6 +760,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
       claudeCodeBaseline.set(config, structuredClone(config.claudeCode));
     }
     if (liveConfigBaseline.has(config)) {
+      if (batchFromDisk) copyBatchPolicy(config, projectedConfig);
       if (projectedConfig.configRebaseProvenance === undefined) delete config.configRebaseProvenance;
       else config.configRebaseProvenance = structuredClone(projectedConfig.configRebaseProvenance);
       liveConfigBaseline.set(config, structuredClone(projectedConfig));
