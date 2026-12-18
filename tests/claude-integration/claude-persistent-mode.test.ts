@@ -8,21 +8,30 @@ import {
 import { buildAnthropicModelInfos } from "../../src/claude/model-info";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
+const canonical: OcxProviderConfig = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" };
+const relay: OcxProviderConfig = { adapter: "openai-responses", baseUrl: "https://relay.example.invalid/codex", authMode: "forward" };
+
 const config = {
   port: 0,
   defaultProvider: "mock",
   providers: {
+    openai: canonical,
+    other: {
+      adapter: "openai-chat",
+      baseUrl: "http://127.0.0.1:2/v1",
+      allowPrivateNetwork: true,
+      models: ["elsewhere"],
+      modelReasoningEfforts: { elsewhere: ["high", "persistent"] },
+    },
     mock: {
       adapter: "openai-chat",
       baseUrl: "http://127.0.0.1:1/v1",
+      allowPrivateNetwork: true,
       models: ["opted", "plain", "twin", "twin--persistent"],
       modelReasoningEfforts: { opted: ["high", "persistent"], plain: ["high"], twin: ["high", "persistent"] },
     },
   },
 } as unknown as OcxConfig;
-
-const canonical: OcxProviderConfig = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" };
-const relay: OcxProviderConfig = { adapter: "openai-responses", baseUrl: "https://relay.example.invalid/codex", authMode: "forward" };
 
 describe("Claude --persistent selector", () => {
   test("decodes only selectors whose base route can run Persistent", () => {
@@ -38,6 +47,12 @@ describe("Claude --persistent selector", () => {
     expect(decodeClaudePersistentSelector("mock/opted--persistent", config)).toBe("mock/opted");
     expect(decodeClaudePersistentSelector("plain--persistent", config)).toBeNull();
     expect(decodeClaudePersistentSelector("gpt-6.3-astra--persistent", config)).toBe("gpt-6.3-astra");
+  });
+
+  test("a bare id follows the router to the provider that lists it, not the default provider", () => {
+    expect(decodeClaudePersistentSelector("elsewhere--persistent", config)).toBe("elsewhere");
+    expect(decodeClaudePersistentSelector("other/elsewhere--persistent", config)).toBe("other/elsewhere");
+    expect(decodeClaudePersistentSelector("mock/elsewhere--persistent", config)).toBeNull();
   });
 
   test("a real model whose id ends in the marker keeps its own selector", () => {

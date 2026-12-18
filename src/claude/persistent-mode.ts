@@ -12,7 +12,7 @@ import { UPSTREAM_NATIVE_ENTRIES } from "../codex/catalog/metadata";
 import { persistentNativePin, validPersistentModelMessages } from "../codex/catalog/persistent-reasoning";
 import { configuredPersistentReasoning, isPersistentReasoningEffort } from "../reasoning-effort";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
-import { knownModelIdsForProvider } from "../router";
+import { knownModelIdsForProvider, previewRouteModel } from "../router";
 import { resolveInboundModel } from "./inbound-model-options";
 import { resolveAlias } from "./alias";
 import { resolveDesktop3pAlias } from "./desktop-3p";
@@ -25,33 +25,50 @@ export function persistentSelectorId(baseId: string): string {
   return `${baseId}${PERSISTENT_SELECTOR_SUFFIX}`;
 }
 
-/** Split a decoded route into its provider and model; a bare id routes to `defaultProvider`. */
-function routeParts(route: string, config: OcxConfig): { providerName?: string; provider?: OcxProviderConfig; modelId: string } {
-  const slash = route.indexOf("/");
-  const providerName = slash < 0 ? config.defaultProvider : route.slice(0, slash);
-  const provider = providerName ? config.providers[providerName] : undefined;
-  return { providerName, provider, modelId: slash < 0 ? route : route.slice(slash + 1) };
-}
-
-/** True when a decoded route names a model the catalog or its provider configuration lists. */
-function namesKnownModel(route: string, config: OcxConfig): boolean {
-  const { providerName, provider, modelId } = routeParts(route, config);
-  if (!route.includes("/") && UPSTREAM_NATIVE_ENTRIES.has(modelId)) return true;
-  if (!providerName || !provider) return false;
+function listsModel(providerName: string, provider: OcxProviderConfig, modelId: string, config: OcxConfig): boolean {
+  if (provider.disabled === true) return false;
   const wanted = modelId.toLowerCase();
   return knownModelIdsForProvider(providerName, provider, config).some(id => id.toLowerCase() === wanted);
 }
 
 /**
- * True when a decoded route (a bare id or `provider/model`) can run Persistent, by the rule the
+ * True when a decoded route names a model the catalog or a provider lists. A qualified route asks
+ * its own provider; a bare id asks every provider, as the router's model-list lookup does.
+ */
+function namesKnownModel(route: string, config: OcxConfig): boolean {
+  const slash = route.indexOf("/");
+  if (slash >= 0) {
+    const providerName = route.slice(0, slash);
+    const provider = config.providers[providerName];
+    return provider !== undefined && listsModel(providerName, provider, route.slice(slash + 1), config);
+  }
+  if (UPSTREAM_NATIVE_ENTRIES.has(route)) return true;
+  return Object.entries(config.providers).some(([name, provider]) => listsModel(name, provider, route, config));
+}
+
+/** The destination the router would pick for `route`, without creating combo selection state. */
+function previewDestination(route: string, config: OcxConfig): { provider: OcxProviderConfig; modelId: string } | undefined {
+  try {
+    const { provider, modelId } = previewRouteModel(config, route);
+    return { provider, modelId };
+  } catch {
+    return undefined;
+  }
+}
+
+function destinationSupportsPersistent(destination: { provider: OcxProviderConfig; modelId: string }): boolean {
+  if (isCanonicalOpenAiForwardProvider(destination.provider) && persistentNativePin(destination.modelId) !== undefined) return true;
+  return destination.provider.disabled !== true && configuredPersistentReasoning(destination.provider, destination.modelId);
+}
+
+/**
+ * True when the router's destination for a decoded route can run Persistent, by the rule the
  * effort policy applies: a native catalog row on the canonical ChatGPT destination, or a routed
  * model whose own `modelReasoningEfforts` ladder lists `persistent`.
  */
 export function routeSupportsPersistent(route: string, config: OcxConfig): boolean {
-  const { provider, modelId } = routeParts(route, config);
-  const native = route.includes("/") ? provider !== undefined && isCanonicalOpenAiForwardProvider(provider) : true;
-  if (native && persistentNativePin(modelId) !== undefined) return true;
-  return provider !== undefined && provider.disabled !== true && configuredPersistentReasoning(provider, modelId);
+  const destination = previewDestination(route, config);
+  return destination !== undefined && destinationSupportsPersistent(destination);
 }
 
 /**
@@ -131,9 +148,10 @@ export function applySettledPersistentMode(
 
 /** Append the Persistent texts to an Anthropic `system` so a token count matches the real turn. */
 export function applyPersistentModeToSystem(body: Rec, route: string, config: OcxConfig, nowMs: number): boolean {
-  const { provider, modelId } = routeParts(route, config);
-  const native = route.includes("/") ? provider !== undefined && isCanonicalOpenAiForwardProvider(provider) : true;
-  const texts = native ? persistentModeTexts(modelId, nowMs) : null;
+  const destination = previewDestination(route, config);
+  const texts = destination && isCanonicalOpenAiForwardProvider(destination.provider)
+    ? persistentModeTexts(destination.modelId, nowMs)
+    : null;
   if (!texts) return false;
   const blocks = texts.map(text => ({ type: "text", text }));
   const system = body.system;

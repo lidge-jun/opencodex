@@ -101,6 +101,38 @@ test("a --persistent selector on an opted-in routed model sends Codex Persistent
   }
 });
 
+test("a bare --persistent selector reaches the provider that lists the base model, not the default provider", async () => {
+  const { server: upstream, captured } = mockChatUpstreamCapturing();
+  const base = mockConfig(`${upstream.url.toString().replace(/\/$/, "")}/v1`);
+  saveConfig({
+    ...base,
+    defaultProvider: "plain",
+    providers: {
+      plain: { ...base.providers.mock! },
+      mock: { ...base.providers.mock!, models: ["test-model"], modelReasoningEfforts: { "test-model": ["low", "high", "persistent"] } },
+    },
+  } as OcxConfig);
+  const server = startServer(0);
+  try {
+    const response = await postMessages(server.url.toString(), {
+      model: "test-model--persistent",
+      max_tokens: 1024,
+      stream: true,
+      thinking: { type: "adaptive" },
+      output_config: { effort: "high" },
+      messages: [{ role: "user", content: "hi" }],
+    });
+    const text = await response.text();
+    expect(response.status, text).toBe(200);
+    expect(captured.map(body => ({ model: body.model, effort: body.reasoning_effort }))).toEqual([
+      { model: "test-model", effort: "disabled" },
+    ]);
+  } finally {
+    await server.stop(true);
+    upstream.stop(true);
+  }
+});
+
 function serveResponsesCapture() {
   const bodies: Array<Record<string, any>> = [];
   const upstream = serveUpstream({
