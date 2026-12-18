@@ -4,9 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::codex_settings::HomeCodexSettingsDocument;
-use crate::platform::{
-    SecretBytes, SecretString, reject_symlink, volatile_zero_bytes, write_private_atomic,
-};
+use crate::platform::{SecretBytes, SecretString, reject_symlink, write_private_atomic};
 use crate::relay_auth::token_fingerprint_hex;
 
 pub const CHILD_STATE_SCHEMA: &str = "ocx.child.state/1";
@@ -20,8 +18,10 @@ pub struct ChildPaths {
     pub lock_file: PathBuf,
     pub state_file: PathBuf,
     pub key_file: PathBuf,
+    pub routing_file: PathBuf,
     pub journal_file: PathBuf,
     pub rollback_file: PathBuf,
+    pub rollback_routing_file: PathBuf,
     pub catalog_backup_file: PathBuf,
     /// Random owner id this OpenCodex home uses in a `CODEX_HOME` ownership record.
     pub owner_id_file: PathBuf,
@@ -34,8 +34,10 @@ impl ChildPaths {
             lock_file: opencodex_home.join("child.lock"),
             state_file: child_dir.join("state.json"),
             key_file: child_dir.join("link-key"),
+            routing_file: child_dir.join("codex-routing.json"),
             journal_file: child_dir.join("codex-journal.json"),
             rollback_file: child_dir.join("attach-rollback.json"),
+            rollback_routing_file: child_dir.join("attach-rollback-routing.json"),
             catalog_backup_file: child_dir.join("last-catalog.json"),
             owner_id_file: child_dir.join("codex-home-owner-id"),
             opencodex_home,
@@ -144,13 +146,26 @@ pub fn read_child_state(path: &Path) -> StateReadOutcome {
     }
 }
 
-pub fn write_child_state(path: &Path, state: &ChildStateV1) -> Result<(), String> {
+fn encode_state(state: &ChildStateV1) -> Result<SecretBytes, String> {
     let mut bytes = serde_json::to_vec_pretty(state)
         .map_err(|e| format!("failed to serialize state.json: {e}"))?;
     bytes.push(b'\n');
-    let result = write_private_atomic(path, &bytes);
-    volatile_zero_bytes(&mut bytes);
-    result
+    Ok(SecretBytes::new(bytes))
+}
+
+pub fn write_child_state(path: &Path, state: &ChildStateV1) -> Result<(), String> {
+    write_private_atomic(path, encode_state(state)?.as_slice())
+}
+
+// A daemon start can publish both a generation and a PID before attach commits.
+pub(crate) fn write_lifecycle_state(
+    paths: &ChildPaths,
+    state: &ChildStateV1,
+) -> Result<(), String> {
+    use crate::attach_plan::{Plan, Target};
+    let bytes = encode_state(state)?;
+    Plan::record(paths, [(Target::State, Some(bytes.as_slice()))])?;
+    write_private_atomic(&paths.state_file, bytes.as_slice())
 }
 
 pub fn is_valid_link_token_format(raw_token: &str) -> bool {
