@@ -19,26 +19,30 @@ pub(crate) const REPLAY_REFUSAL_CODES: &[&str] = &[
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct VetoVerdict {
     pub(crate) explicit_veto: bool,
-    pub(crate) has_refusal_code: bool,
+    pub(crate) refusal_code: Option<&'static str>,
 }
 
 impl VetoVerdict {
     pub(crate) fn is_vetoed(self) -> bool {
-        self.explicit_veto || self.has_refusal_code
+        self.explicit_veto || self.refusal_code.is_some()
     }
 }
 
-/// Returns `true` if `input` is valid JSON carrying an explicit `retryable: false`
-/// or replay-refusal code on any protocol carrier path (up to depth 12).
+/// Provider-error replay veto scanner matching `replayRefusalProviderErrorVerdict`
+/// (includes legacy `error.last_error`).
 pub(crate) fn scan_body_replay_veto(input: &str) -> bool {
-    scan_veto_verdict(input).is_some_and(VetoVerdict::is_vetoed)
+    scan_veto_verdict(input, true).is_some_and(VetoVerdict::is_vetoed)
 }
 
-/// Returns `true` if `input` is valid JSON carrying a replay-refusal code
-/// (`upstream_response_refused` / `upstream_reset_replay_refused`) on any
-/// protocol carrier path (used by `responsesCompletionError`).
+/// Canonical replay refusal scanner matching `replayRefusalVerdict`
+/// (excludes provider-only legacy `error.last_error`).
+pub(crate) fn scan_canonical_replay_verdict(input: &str) -> Option<VetoVerdict> {
+    scan_veto_verdict(input, false)
+}
+
+/// Canonical refusal-code check used by `responsesCompletionError` (`src/lib/errors.ts:128`).
 pub(crate) fn scan_replay_refusal_code(input: &str) -> bool {
-    scan_veto_verdict(input).is_some_and(|v| v.has_refusal_code)
+    scan_canonical_replay_verdict(input).is_some_and(|v| v.refusal_code.is_some())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +82,7 @@ enum VetoFrame {
         parent_slot: Option<usize>,
         expect_first: bool,
         explicit_veto: bool,
-        has_refusal_code: bool,
+        refusal_code: Option<&'static str>,
     },
     CarrierObject {
         role: CarrierRole,
@@ -86,13 +90,18 @@ enum VetoFrame {
         parent_slot: Option<usize>,
         expect_first: bool,
         retryable: Option<bool>,
-        code_is_refusal: bool,
+        own_refusal_code: Option<&'static str>,
         sub_explicit: [bool; 6],
-        sub_refusal: [bool; 6],
+        sub_refusal: [Option<&'static str>; 6],
     },
 }
 
-fn child_spec_for(role: CarrierRole, depth: usize, key: &str) -> ChildSpec {
+fn child_spec_for(
+    role: CarrierRole,
+    depth: usize,
+    key: &str,
+    include_legacy_error_last_error: bool,
+) -> ChildSpec {
     if key == "retryable" {
         return ChildSpec::RetryableField;
     }
@@ -120,11 +129,13 @@ fn child_spec_for(role: CarrierRole, depth: usize, key: &str) -> ChildSpec {
             depth: 1,
             slot: 3,
         },
-        (CarrierRole::RootError, "last_error") => ChildSpec::Object {
-            role: CarrierRole::Generic,
-            depth: 1,
-            slot: 1,
-        },
+        (CarrierRole::RootError, "last_error") if include_legacy_error_last_error => {
+            ChildSpec::Object {
+                role: CarrierRole::Generic,
+                depth: 1,
+                slot: 1,
+            }
+        }
         (CarrierRole::Response, "error") => ChildSpec::Object {
             role: CarrierRole::Generic,
             depth: 2,
@@ -153,7 +164,7 @@ fn child_spec_for(role: CarrierRole, depth: usize, key: &str) -> ChildSpec {
     }
 }
 
-pub(crate) fn scan_veto_verdict(input: &str) -> Option<VetoVerdict> {
+fn scan_veto_verdict(input: &str, include_legacy_error_last_error: bool) -> Option<VetoVerdict> {
     let mut cursor = JsonCursor::new(input);
     cursor.skip_ws();
     if cursor.peek() != Some(b'{') {
@@ -167,9 +178,9 @@ pub(crate) fn scan_veto_verdict(input: &str) -> Option<VetoVerdict> {
         parent_slot: None,
         expect_first: true,
         retryable: None,
-        code_is_refusal: false,
+        own_refusal_code: None,
         sub_explicit: [false; 6],
-        sub_refusal: [false; 6],
+        sub_refusal: [None; 6],
     }];
     let mut root_verdict = VetoVerdict::default();
 
@@ -226,7 +237,7 @@ pub(crate) fn scan_veto_verdict(input: &str) -> Option<VetoVerdict> {
                     let Some(VetoFrame::DetailsArray {
                         parent_slot,
                         explicit_veto,
-                        has_refusal_code,
+                        refusal_code,
                         ..
                     }) = stack.pop()
                     else {
@@ -238,7 +249,7 @@ pub(crate) fn scan_veto_verdict(input: &str) -> Option<VetoVerdict> {
                         parent_slot,
                         VetoVerdict {
                             explicit_veto,
-                            has_refusal_code,
+                            refusal_code,
                         },
                     );
                     continue;
@@ -273,7 +284,7 @@ pub(crate) fn scan_veto_verdict(input: &str) -> Option<VetoVerdict> {
                     let Some(VetoFrame::CarrierObject {
                         parent_slot,
                         retryable,
-                        code_is_refusal,
+                        own_refusal_code,
                         sub_explicit,
                         sub_refusal,
                         ..
@@ -284,7 +295,8 @@ pub(crate) fn scan_veto_verdict(input: &str) -> Option<VetoVerdict> {
                     let verdict = VetoVerdict {
                         explicit_veto: retryable == Some(false)
                             || sub_explicit.iter().any(|&v| v),
-                        has_refusal_code: code_is_refusal || sub_refusal.iter().any(|&v| v),
+                        refusal_code: own_refusal_code
+                            .or_else(|| sub_refusal.into_iter().flatten().next()),
                     };
                     propagate(&mut stack, &mut root_verdict, parent_slot, verdict);
                     continue;
@@ -307,8 +319,8 @@ pub(crate) fn scan_veto_verdict(input: &str) -> Option<VetoVerdict> {
                 cursor.advance();
                 cursor.skip_ws();
 
-                let spec = child_spec_for(cur_role, cur_depth, &key);
-                // Last-key-wins: clear overwritten sub-carrier slot before scanning new value.
+                let spec =
+                    child_spec_for(cur_role, cur_depth, &key, include_legacy_error_last_error);
                 if let VetoFrame::CarrierObject {
                     sub_explicit,
                     sub_refusal,
@@ -317,7 +329,7 @@ pub(crate) fn scan_veto_verdict(input: &str) -> Option<VetoVerdict> {
                     && let ChildSpec::Object { slot, .. } | ChildSpec::Details { slot, .. } = spec
                 {
                     sub_explicit[slot] = false;
-                    sub_refusal[slot] = false;
+                    sub_refusal[slot] = None;
                 }
                 scan_value(&mut cursor, &mut stack, spec)?;
             }
@@ -338,11 +350,13 @@ fn propagate(
         None => *root_verdict = child,
         Some(VetoFrame::DetailsArray {
             explicit_veto,
-            has_refusal_code,
+            refusal_code,
             ..
         }) => {
             *explicit_veto |= child.explicit_veto;
-            *has_refusal_code |= child.has_refusal_code;
+            if refusal_code.is_none() {
+                *refusal_code = child.refusal_code;
+            }
         }
         Some(VetoFrame::CarrierObject {
             sub_explicit,
@@ -351,7 +365,7 @@ fn propagate(
         }) => {
             if let Some(slot) = parent_slot {
                 sub_explicit[slot] = child.explicit_veto;
-                sub_refusal[slot] = child.has_refusal_code;
+                sub_refusal[slot] = child.refusal_code;
             }
         }
         _ => {}
@@ -361,13 +375,13 @@ fn propagate(
 fn clear_primitive_field(stack: &mut [VetoFrame], spec: ChildSpec) {
     if let Some(VetoFrame::CarrierObject {
         retryable,
-        code_is_refusal,
+        own_refusal_code,
         ..
     }) = stack.last_mut()
     {
         match spec {
             ChildSpec::RetryableField => *retryable = None,
-            ChildSpec::CodeField => *code_is_refusal = false,
+            ChildSpec::CodeField => *own_refusal_code = None,
             _ => {}
         }
     }
@@ -387,9 +401,9 @@ fn scan_value(cursor: &mut JsonCursor<'_>, stack: &mut Vec<VetoFrame>, spec: Chi
                     parent_slot: Some(slot),
                     expect_first: true,
                     retryable: None,
-                    code_is_refusal: false,
+                    own_refusal_code: None,
                     sub_explicit: [false; 6],
-                    sub_refusal: [false; 6],
+                    sub_refusal: [None; 6],
                 }),
                 ChildSpec::Details { depth, slot } => stack.push(VetoFrame::CarrierObject {
                     role: CarrierRole::Generic,
@@ -401,9 +415,9 @@ fn scan_value(cursor: &mut JsonCursor<'_>, stack: &mut Vec<VetoFrame>, spec: Chi
                     },
                     expect_first: true,
                     retryable: None,
-                    code_is_refusal: false,
+                    own_refusal_code: None,
                     sub_explicit: [false; 6],
-                    sub_refusal: [false; 6],
+                    sub_refusal: [None; 6],
                 }),
                 _ => stack.push(VetoFrame::SkipObject { expect_first: true }),
             }
@@ -422,7 +436,7 @@ fn scan_value(cursor: &mut JsonCursor<'_>, stack: &mut Vec<VetoFrame>, spec: Chi
                     },
                     expect_first: true,
                     explicit_veto: false,
-                    has_refusal_code: false,
+                    refusal_code: None,
                 }),
                 _ => stack.push(VetoFrame::SkipArray { expect_first: true }),
             }
@@ -432,10 +446,13 @@ fn scan_value(cursor: &mut JsonCursor<'_>, stack: &mut Vec<VetoFrame>, spec: Chi
             if spec == ChildSpec::CodeField {
                 let s = cursor.parse_string()?;
                 if let Some(VetoFrame::CarrierObject {
-                    code_is_refusal, ..
+                    own_refusal_code, ..
                 }) = stack.last_mut()
                 {
-                    *code_is_refusal = REPLAY_REFUSAL_CODES.contains(&s.as_str());
+                    *own_refusal_code = REPLAY_REFUSAL_CODES
+                        .iter()
+                        .copied()
+                        .find(|&code| code == s.as_str());
                 }
             } else {
                 cursor.skip_string()?;

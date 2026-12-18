@@ -10,6 +10,9 @@ use crate::json_cursor::JsonCursor;
 pub(crate) const CYBER_POLICY_ERROR_CODE: &str = "cyber_policy";
 pub(crate) const CYBER_POLICY_FALLBACK_MESSAGE: &str =
     "Request rejected due to cybersecurity policy";
+pub(crate) const NON_REPLAYABLE_COMPLETION_MESSAGE: &str =
+    "Upstream reported a non-replayable failed completion.";
+const MAX_BARE_CLASS_UTF16_UNITS: usize = 128;
 
 #[derive(Debug, Clone, Default)]
 struct CandidateFields {
@@ -91,8 +94,38 @@ enum Field {
     Message,
 }
 
-fn nonblank(s: Option<&str>) -> Option<&str> {
-    s.map(str::trim).filter(|t| !t.is_empty())
+/// Matches ECMAScript `String.prototype.trim()` WhiteSpace + LineTerminator set
+/// (includes `U+FEFF`, excludes `U+0085`).
+fn is_es_whitespace(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0009}'..='\u{000D}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+    )
+}
+
+pub(crate) fn trim_es(s: &str) -> &str {
+    s.trim_matches(is_es_whitespace)
+}
+
+pub(crate) fn nonblank(s: Option<&str>) -> Option<&str> {
+    s.map(trim_es).filter(|t| !t.is_empty())
+}
+
+/// Matches `classField` in `src/server/bare-upstream-error.ts:25-30`:
+/// rejects identifiers longer than 128 UTF-16 code units.
+fn bare_class_code(s: Option<&str>) -> Option<&str> {
+    let trimmed = nonblank(s)?;
+    (trimmed.encode_utf16().count() <= MAX_BARE_CLASS_UTF16_UNITS).then_some(trimmed)
 }
 
 pub(crate) fn is_cyber_policy_code(code: Option<&str>) -> bool {
@@ -203,7 +236,7 @@ pub(crate) fn scan_terminal_json(input: &str) -> Option<ScannedTerminal> {
     // [root.error, root.last_error, response?.error, response?.incomplete_details, root]
     let untyped_first_code = [0, 1, 2, 3, 4]
         .into_iter()
-        .find_map(|idx| nonblank(scanner.candidates[idx].code.as_deref()));
+        .find_map(|idx| bare_class_code(scanner.candidates[idx].code.as_deref()));
     let untyped_bare_is_cyber_policy =
         is_untyped_bare_error && is_cyber_policy_code(untyped_first_code);
 
@@ -456,4 +489,63 @@ impl<'a> TerminalScanner<'a> {
             }
         }
     }
+}
+
+pub(crate) fn format_policy_failed_block(policy: &CyberPolicyMatch) -> Vec<u8> {
+    format_failed_envelope_block(&policy.error_type, CYBER_POLICY_ERROR_CODE, &policy.message)
+}
+
+pub(crate) fn format_replay_refusal_block(refusal_code: Option<&str>) -> Vec<u8> {
+    let (err_type, code, message) = match refusal_code {
+        Some("upstream_response_refused") => (
+            "upstream_error",
+            "upstream_response_refused",
+            "Upstream produced a non-replayable response refused by the proxy.",
+        ),
+        Some("upstream_reset_replay_refused") => (
+            "upstream_error",
+            "upstream_reset_replay_refused",
+            "Upstream connection reset before response; replay refused.",
+        ),
+        _ => (
+            "upstream_error",
+            "upstream_server_error",
+            NON_REPLAYABLE_COMPLETION_MESSAGE,
+        ),
+    };
+    format_failed_envelope_block(err_type, code, message)
+}
+
+fn format_failed_envelope_block(error_type: &str, code: &str, message: &str) -> Vec<u8> {
+    let err_type = json_escape(error_type);
+    let err_code = json_escape(code);
+    let msg = json_escape(message);
+    let err_json = format!(r#"{{"type":{err_type},"code":{err_code},"message":{msg}}}"#);
+    format!(
+        "event: response.failed\ndata: {{\"type\":\"response.failed\",\"response\":{{\"status\":\"failed\",\"error\":{err_json},\"last_error\":{err_json},\"retryable\":false}}}}"
+    )
+    .into_bytes()
+}
+
+fn json_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 2);
+    out.push('"');
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{0008}' => out.push_str("\\b"),
+            '\u{000C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let code = c as u32;
+                out.push_str(&format!("\\u{code:04x}"));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }

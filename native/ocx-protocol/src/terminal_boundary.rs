@@ -11,8 +11,10 @@ use std::borrow::Cow;
 
 use crate::frame_buffer::{SseFrame, SseFrameBuffer, SseFrameError};
 use crate::json_lite::sse_data_payload;
-use crate::json_terminal_scan::{CYBER_POLICY_ERROR_CODE, CyberPolicyMatch, scan_terminal_json};
-use crate::json_veto_scan::scan_replay_refusal_code;
+use crate::json_terminal_scan::{
+    CyberPolicyMatch, format_policy_failed_block, format_replay_refusal_block, scan_terminal_json,
+};
+use crate::json_veto_scan::{scan_canonical_replay_verdict, scan_replay_refusal_code};
 
 const UTF8_BOM: &[u8; 3] = &[0xEF, 0xBB, 0xBF];
 
@@ -118,7 +120,12 @@ impl TerminalBoundary {
         if self.disposed || self.terminal_seen.is_some() || chunk.is_empty() {
             return Ok(Vec::new());
         }
-        let frames = self.framer.feed(chunk)?;
+        let initial_typed_bare = self.typed_bare_seen;
+        let frames = self
+            .framer
+            .feed_with_terminal_pred(chunk, |batch| {
+                batch_has_accepted_terminal(batch, initial_typed_bare)
+            })?;
         Ok(self.process_frames(frames))
     }
 
@@ -300,8 +307,14 @@ impl TerminalBoundary {
                     out.push(frame);
                 }
                 PayloadOutcome::Terminal(matched) => {
-                    if let TerminalMatch::PolicyError(ref policy) = matched {
-                        frame.block = format_policy_failed_block(policy);
+                    match matched {
+                        TerminalMatch::PolicyError(ref policy) => {
+                            frame.block = format_policy_failed_block(policy);
+                        }
+                        TerminalMatch::ReplayRefusal { refusal_code } => {
+                            frame.block = format_replay_refusal_block(refusal_code);
+                        }
+                        TerminalMatch::Standard(_) => {}
                     }
                     self.had_frames = true;
                     out.push(frame);
@@ -343,13 +356,14 @@ fn is_bare_done_block(block: &str) -> bool {
 enum TerminalMatch {
     Standard(TerminalKind),
     PolicyError(CyberPolicyMatch),
+    ReplayRefusal { refusal_code: Option<&'static str> },
 }
 
 impl TerminalMatch {
     fn kind(&self) -> TerminalKind {
         match self {
             Self::Standard(kind) => *kind,
-            Self::PolicyError(_) => TerminalKind::Failed,
+            Self::PolicyError(_) | Self::ReplayRefusal { .. } => TerminalKind::Failed,
         }
     }
 }
@@ -361,7 +375,28 @@ enum PayloadOutcome {
     Terminal(TerminalMatch),
 }
 
-/// Matches `terminalStatusFromParsed` and `isPolicyRewriteType` in `src/server/relay.ts:403-418, 853-868`.
+/// Ordered batch-level terminal predicate mirroring [`TerminalBoundary::process_frames`]
+/// so overflow recovery uses the boundary's live `typed_bare_seen` state.
+fn batch_has_accepted_terminal(frames: &[SseFrame], mut typed_bare_seen: bool) -> bool {
+    for frame in frames {
+        if frame.continuation {
+            continue;
+        }
+        let text = decode_block_for_classification(&frame.block);
+        let Some(payload) = sse_data_payload(&text) else {
+            continue;
+        };
+        match classify_boundary_payload(&payload, typed_bare_seen) {
+            PayloadOutcome::Terminal(_) => return true,
+            PayloadOutcome::Forward { typed_bare: true } => typed_bare_seen = true,
+            PayloadOutcome::Forward { typed_bare: false } | PayloadOutcome::DropUntypedBare => {}
+        }
+    }
+    false
+}
+
+/// Matches `terminalStatusFromParsed`, `reduceBareUpstreamEvidence`, and
+/// `isPolicyRewriteType` in `src/server/relay.ts:390-418, 853-868`.
 fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOutcome {
     if payload == "[DONE]" {
         return PayloadOutcome::Forward { typed_bare: false };
@@ -370,6 +405,15 @@ fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOut
         return PayloadOutcome::Forward { typed_bare: false };
     };
     if scanned.is_untyped_bare_error {
+        // Replay-refusal projection takes precedence over DropUntypedBare and over
+        // earlier typed bare evidence (`bare-upstream-error.ts:211`, `relay.ts:390-418`).
+        if let Some(verdict) = scan_canonical_replay_verdict(payload)
+            && verdict.is_vetoed()
+        {
+            return PayloadOutcome::Terminal(TerminalMatch::ReplayRefusal {
+                refusal_code: verdict.refusal_code,
+            });
+        }
         if !typed_bare_seen
             && scanned.untyped_bare_is_cyber_policy
             && let Some(policy) = scanned.policy_error
@@ -397,6 +441,13 @@ fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOut
             }
         }
         Some("error") => {
+            if let Some(verdict) = scan_canonical_replay_verdict(payload)
+                && verdict.is_vetoed()
+            {
+                return PayloadOutcome::Terminal(TerminalMatch::ReplayRefusal {
+                    refusal_code: verdict.refusal_code,
+                });
+            }
             if let Some(policy) = scanned.policy_error {
                 PayloadOutcome::Terminal(TerminalMatch::PolicyError(policy))
             } else {
@@ -416,41 +467,6 @@ pub(crate) fn is_responses_terminal_block(block: &[u8]) -> bool {
         classify_boundary_payload(&payload, false),
         PayloadOutcome::Terminal(_)
     )
-}
-
-fn format_policy_failed_block(policy: &CyberPolicyMatch) -> Vec<u8> {
-    let err_type = json_escape(&policy.error_type);
-    let msg = json_escape(&policy.message);
-    let err_json = format!(
-        r#"{{"type":{err_type},"code":"{CYBER_POLICY_ERROR_CODE}","message":{msg}}}"#
-    );
-    format!(
-        "event: response.failed\ndata: {{\"type\":\"response.failed\",\"response\":{{\"status\":\"failed\",\"error\":{err_json},\"last_error\":{err_json},\"retryable\":false}}}}"
-    )
-    .into_bytes()
-}
-
-fn json_escape(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() + 2);
-    out.push('"');
-    for ch in input.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{0008}' => out.push_str("\\b"),
-            '\u{000C}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let code = c as u32;
-                out.push_str(&format!("\\u{code:04x}"));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 #[cfg(test)]

@@ -283,22 +283,51 @@ pub(crate) fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
     ];
     roots
         .into_iter()
-        .any(|(carrier, depth)| carrier.is_some_and(|v| visit_replay_carrier(v, depth, false)))
+        .any(|(carrier, depth)| {
+            carrier.is_some_and(|v| visit_replay_carrier(v, depth, false, true))
+        })
 }
 
-fn visit_replay_carrier(value: &JsonValue, depth: usize, in_details: bool) -> bool {
+/// Canonical `replayRefusalVerdict` refusal-code check (excludes provider-only
+/// `error.last_error` and checks only refusal codes, matching `src/lib/errors.ts:128`).
+pub(crate) fn is_canonical_replay_refusal_code_value(parsed: &JsonValue) -> bool {
+    if parsed.as_object().is_none() {
+        return false;
+    }
+    let response = parsed.get("response").filter(|v| v.as_object().is_some());
+    let roots: [(Option<&JsonValue>, usize); 8] = [
+        (Some(parsed), 0),
+        (parsed.get("error"), 1),
+        (parsed.get("last_error"), 1),
+        (parsed.get("incomplete_details"), 1),
+        (response, 1),
+        (response.and_then(|r| r.get("error")), 2),
+        (response.and_then(|r| r.get("last_error")), 2),
+        (response.and_then(|r| r.get("incomplete_details")), 2),
+    ];
+    roots.into_iter().any(|(carrier, depth)| {
+        carrier.is_some_and(|v| visit_replay_carrier(v, depth, false, false))
+    })
+}
+
+fn visit_replay_carrier(
+    value: &JsonValue,
+    depth: usize,
+    in_details: bool,
+    include_explicit_veto: bool,
+) -> bool {
     if depth > MAX_REPLAY_ENVELOPE_DEPTH {
         return false;
     }
     if in_details && let Some(items) = value.as_array() {
         return items
             .iter()
-            .any(|item| visit_replay_carrier(item, depth + 1, true));
+            .any(|item| visit_replay_carrier(item, depth + 1, true, include_explicit_veto));
     }
     if value.as_object().is_none() {
         return false;
     }
-    if value.get("retryable").and_then(JsonValue::as_bool) == Some(false) {
+    if include_explicit_veto && value.get("retryable").and_then(JsonValue::as_bool) == Some(false) {
         return true;
     }
     if let Some(code) = value.get("code").and_then(JsonValue::as_str)
@@ -307,12 +336,12 @@ fn visit_replay_carrier(value: &JsonValue, depth: usize, in_details: bool) -> bo
         return true;
     }
     if let Some(cause) = value.get("cause")
-        && visit_replay_carrier(cause, depth + 1, false)
+        && visit_replay_carrier(cause, depth + 1, false, include_explicit_veto)
     {
         return true;
     }
     if let Some(details) = value.get("details")
-        && visit_replay_carrier(details, depth + 1, true)
+        && visit_replay_carrier(details, depth + 1, true, include_explicit_veto)
     {
         return true;
     }
