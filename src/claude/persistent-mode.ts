@@ -7,10 +7,12 @@
  * them, so this module supplies the selector that requests Persistent and the instruction text
  * the Codex harness would have added.
  */
-import type { OcxConfig } from "../types";
+import type { OcxConfig, OcxProviderConfig } from "../types";
+import { UPSTREAM_NATIVE_ENTRIES } from "../codex/catalog/metadata";
 import { persistentNativePin, validPersistentModelMessages } from "../codex/catalog/persistent-reasoning";
-import { configuredPersistentReasoning } from "../reasoning-effort";
+import { configuredPersistentReasoning, isPersistentReasoningEffort } from "../reasoning-effort";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
+import { knownModelIdsForProvider } from "../router";
 import { resolveInboundModel } from "./inbound-model-options";
 import { resolveAlias } from "./alias";
 import { resolveDesktop3pAlias } from "./desktop-3p";
@@ -23,32 +25,40 @@ export function persistentSelectorId(baseId: string): string {
   return `${baseId}${PERSISTENT_SELECTOR_SUFFIX}`;
 }
 
-/**
- * The native catalog slug behind a decoded route (a bare native slug or `provider/model`) when
- * it reaches the canonical ChatGPT destination, which is where the catalog Persistent row applies.
- */
-function nativePersistentSlug(route: string, config: OcxConfig): string | undefined {
+/** Split a decoded route into its provider and model; a bare id routes to `defaultProvider`. */
+function routeParts(route: string, config: OcxConfig): { providerName?: string; provider?: OcxProviderConfig; modelId: string } {
   const slash = route.indexOf("/");
-  if (slash < 0) return route;
-  const provider = config.providers[route.slice(0, slash)];
-  return provider && isCanonicalOpenAiForwardProvider(provider) ? route.slice(slash + 1) : undefined;
+  const providerName = slash < 0 ? config.defaultProvider : route.slice(0, slash);
+  const provider = providerName ? config.providers[providerName] : undefined;
+  return { providerName, provider, modelId: slash < 0 ? route : route.slice(slash + 1) };
 }
 
-/** True when the decoded route can run Persistent, by the same rule the effort policy applies. */
+/** True when a decoded route names a model the catalog or its provider configuration lists. */
+function namesKnownModel(route: string, config: OcxConfig): boolean {
+  const { providerName, provider, modelId } = routeParts(route, config);
+  if (!route.includes("/") && UPSTREAM_NATIVE_ENTRIES.has(modelId)) return true;
+  if (!providerName || !provider) return false;
+  const wanted = modelId.toLowerCase();
+  return knownModelIdsForProvider(providerName, provider, config).some(id => id.toLowerCase() === wanted);
+}
+
+/**
+ * True when a decoded route (a bare id or `provider/model`) can run Persistent, by the rule the
+ * effort policy applies: a native catalog row on the canonical ChatGPT destination, or a routed
+ * model whose own `modelReasoningEfforts` ladder lists `persistent`.
+ */
 export function routeSupportsPersistent(route: string, config: OcxConfig): boolean {
-  const slug = nativePersistentSlug(route, config);
-  if (slug !== undefined && persistentNativePin(slug) !== undefined) return true;
-  const slash = route.indexOf("/");
-  if (slash < 0) return false;
-  const provider = config.providers[route.slice(0, slash)];
-  return provider !== undefined && provider.disabled !== true
-    && configuredPersistentReasoning(provider, route.slice(slash + 1));
+  const { provider, modelId } = routeParts(route, config);
+  const native = route.includes("/") ? provider !== undefined && isCanonicalOpenAiForwardProvider(provider) : true;
+  if (native && persistentNativePin(modelId) !== undefined) return true;
+  return provider !== undefined && provider.disabled !== true && configuredPersistentReasoning(provider, modelId);
 }
 
 /**
  * The base selector of a synthetic `<selector>--persistent` id, or null when `model` is not one.
- * A selector that names a real model (an exact alias or model-map entry) keeps winning, and only
- * a base whose route can run Persistent is accepted, so the marker never reroutes a model.
+ * A selector that names a real model (a model-map entry, a Desktop alias, or a model the catalog
+ * or provider lists) keeps winning, and only a base whose route can run Persistent is accepted,
+ * so the marker never reroutes a model.
  */
 export function decodeClaudePersistentSelector(
   model: string,
@@ -59,10 +69,9 @@ export function decodeClaudePersistentSelector(
   const mapped = cc?.modelMap?.[model];
   if (typeof mapped === "string" && mapped.length > 0) return null;
   if (resolveDesktop3pAlias(model)) return null;
+  if (namesKnownModel(resolveAlias(model) ?? model, config)) return null;
   const base = model.slice(0, -PERSISTENT_SELECTOR_SUFFIX.length);
   if (!base) return null;
-  const exactRoute = resolveAlias(model);
-  if (exactRoute !== null && routeSupportsPersistent(exactRoute, config)) return null;
   return routeSupportsPersistent(resolveInboundModel(base, cc), config) ? base : null;
 }
 
@@ -71,14 +80,13 @@ function formatDeadline(epochSeconds: number): string {
 }
 
 /**
- * The developer text Codex adds to a Persistent turn on `route`, or null when the route has no
- * catalog instructions. The deadline starts at the current refresh window rather than the
- * request time, so every request inside one window renders the same text and keeps the prompt
- * cache; Codex likewise renews the deadline once per refresh interval.
+ * The developer texts Codex adds to a Persistent turn on native `slug`, or null when the catalog
+ * has none. The deadline starts at the current refresh window rather than the request time, so
+ * every request inside one window renders the same text and keeps the prompt cache; Codex likewise
+ * renews the deadline once per refresh interval.
  */
-export function persistentModeInstructions(route: string, config: OcxConfig, nowMs: number): string[] | null {
-  const slug = nativePersistentSlug(route, config);
-  const pin = slug === undefined ? undefined : persistentNativePin(slug);
+export function persistentModeTexts(slug: string, nowMs: number): string[] | null {
+  const pin = persistentNativePin(slug);
   const messages = pin ? validPersistentModelMessages(pin.model_messages) : undefined;
   if (!messages) return null;
   const budget = messages.persistent_turn_budget as {
@@ -97,9 +105,35 @@ export function persistentModeInstructions(route: string, config: OcxConfig, now
   ];
 }
 
-/** Append the Persistent instructions for `route` to an Anthropic Messages `system`. */
-export function applyPersistentModeInstructions(body: Rec, route: string, config: OcxConfig, nowMs: number): boolean {
-  const texts = persistentModeInstructions(route, config, nowMs);
+/**
+ * Add the Persistent developer messages to a translated Responses body once its route is settled.
+ * They follow any leading developer messages, which carry the caller's system prompt, so the
+ * prefix stays stable. Nothing is added unless the body asks for Persistent and the settled route
+ * is a native model on the canonical ChatGPT destination whose catalog row carries the texts.
+ */
+export function applySettledPersistentMode(
+  body: Rec,
+  route: { provider: OcxProviderConfig; modelId: string },
+  nowMs: number,
+): boolean {
+  const reasoning = body.reasoning;
+  if (!reasoning || typeof reasoning !== "object" || !isPersistentReasoningEffort((reasoning as Rec).effort)) return false;
+  if (!isCanonicalOpenAiForwardProvider(route.provider) || !Array.isArray(body.input)) return false;
+  const texts = persistentModeTexts(route.modelId, nowMs);
+  if (!texts) return false;
+  const input = body.input as unknown[];
+  let at = 0;
+  while (at < input.length && (input[at] as Rec | null)?.role === "developer") at++;
+  const items = texts.map(text => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] }));
+  body.input = [...input.slice(0, at), ...items, ...input.slice(at)];
+  return true;
+}
+
+/** Append the Persistent texts to an Anthropic `system` so a token count matches the real turn. */
+export function applyPersistentModeToSystem(body: Rec, route: string, config: OcxConfig, nowMs: number): boolean {
+  const { provider, modelId } = routeParts(route, config);
+  const native = route.includes("/") ? provider !== undefined && isCanonicalOpenAiForwardProvider(provider) : true;
+  const texts = native ? persistentModeTexts(modelId, nowMs) : null;
   if (!texts) return false;
   const blocks = texts.map(text => ({ type: "text", text }));
   const system = body.system;

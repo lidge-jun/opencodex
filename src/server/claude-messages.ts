@@ -40,7 +40,7 @@ import {
   planMessagesAntigravityDirect,
   type MessagesDirectPlan,
 } from "./messages-antigravity-direct";
-import { AnthropicRequestError, applyClassifierEffortOverride, callerCacheRetention, DesktopModelMappingUnavailableError, extractOcxEffortDirective, extractOcxRouteDirective, nativeAnthropicProjection, resolveClaudeClassifierRoute, resolveInboundModel, type ClaudeCacheKeySource } from "../claude/inbound";
+import { AnthropicRequestError, applyClassifierEffortOverride, callerCacheRetention, DesktopModelMappingUnavailableError, effortFromOutputConfig, extractOcxEffortDirective, extractOcxRouteDirective, nativeAnthropicProjection, resolveClaudeClassifierRoute, resolveInboundModel, type ClaudeCacheKeySource } from "../claude/inbound";
 import { nativeReasoningTag, type NativeReasoningOwner } from "../responses/reasoning-replay-cache";
 import { isKnownDesktop3pModelId, resolveDesktop3pAlias } from "../claude/desktop-3p";
 import { recoverDesktop3pAliasIfNeeded } from "../claude/desktop-3p-startup";
@@ -49,7 +49,7 @@ import { resolveAlias, claudeCodeNativeAlias, legacyAliasForNative } from "../cl
 import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationKey, observeWeeklyHeaders, SUBSCRIPTION_PRIORITY_HEADER } from "../claude/subscription-reserve";
 import { recordDesktopRequest } from "../claude/desktop-health";
 import { stripOneMillionMarker } from "../claude/context-windows";
-import { applyPersistentModeInstructions, decodeClaudePersistentSelector } from "../claude/persistent-mode";
+import { applyPersistentModeToSystem, applySettledPersistentMode, decodeClaudePersistentSelector } from "../claude/persistent-mode";
 import { PERSISTENT_REASONING_EFFORT } from "../reasoning-effort";
 import { captureAdmissionPolicy } from "./capture-admission-policy";
 import type { CapturedAdmissionPolicy } from "../types/admission-policy";
@@ -992,9 +992,6 @@ async function handleClaudeMessagesWithBudget(
         effort: effortOverride,
       };
       delete anthropicBody.thinking;
-      if (effortOverride === PERSISTENT_REASONING_EFFORT && typeof anthropicBody.model === "string") {
-        applyPersistentModeInstructions(anthropicBody, resolveInboundModel(anthropicBody.model, cc), config, Date.now());
-      }
     }
     anthropicHostedAdvisorSelection = hostedAdvisorSelection(anthropicBody);
     // On the direct lane the core receives only the request settings; the conversation is
@@ -1123,6 +1120,7 @@ async function handleClaudeMessagesWithBudget(
     route.provider = resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, "anthropic", route.staticPolicy);
     logCtx.routeDecision = route.routeDecision;
     settledRoute = route;
+    applySettledPersistentMode(internalBody, route, Date.now());
     // Before any route-specific shaping, so a request that leaves the lane is shaped as the bridge's.
     if (directPlan && !messagesDirectPlanHolds(directPlan, route, anthropicBody as Rec, config)) directLeaveError = leaveDirectPlan();
     if (directEncodersApply(config, route)) {
@@ -1889,11 +1887,17 @@ async function handleClaudeCountTokensInner(
     await recoverDesktop3pAliasIfNeeded(model, config, cc);
     // ocx-route override (devlog 072): keep count_tokens consistent with messages.
     const countRoute = extractOcxRouteDirective(raw);
+    let countEffort: string | null = null;
     if (countRoute) {
       model = stripOneMillionMarker(countRoute);
       raw.model = model;
+      countEffort = extractOcxEffortDirective(raw);
     }
-    model = decodeClaudePersistentSelector(model, config, cc) ?? model;
+    const countPersistentBase = decodeClaudePersistentSelector(model, config, cc);
+    if (countPersistentBase) {
+      model = countPersistentBase;
+      countEffort ??= PERSISTENT_REASONING_EFFORT;
+    }
     model = decodeNativeClaudePickerAlias(model, cc);
     raw.model = model;
     // Fast-only: count_tokens never parsed an effort row, so it must not start. It returns a
@@ -1913,6 +1917,10 @@ async function handleClaudeCountTokensInner(
     }
     // A thread delta would undercount; refuse it exactly as the translated Messages path does.
     if (carriesMessageThread(raw)) return messageThreadUnsupportedResponse();
+    const thinkingDisabled = isRec(raw.thinking) && raw.thinking.type === "disabled" && countEffort === null;
+    if (!thinkingDisabled && (countEffort ?? effortFromOutputConfig(raw.output_config)) === PERSISTENT_REASONING_EFFORT) {
+      applyPersistentModeToSystem(raw, resolvedModel, config, Date.now());
+    }
     // PF-08: an eligible managed-key route counts the body the native lane would send.
     const nativeCountBody = (await import("./messages-native")).nativeMessagesCountBody(
       config, cc, raw, { fastRow: countFastRow !== null }, captureAnthropicClientIdentity(req.headers),

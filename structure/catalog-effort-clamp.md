@@ -46,6 +46,23 @@ Routed rows advertise Persistent only when the provider's per-model ladder expli
 and the matching native pin supplies valid Persistent metadata. Only the two Persistent message
 fields are copied, and the runtime compatibility clamp removes the level on older clients.
 
+## Claude Code Persistent turns
+
+Claude Code has no Persistent effort, so `src/claude/persistent-mode.ts` gives the Claude ingress
+two ways to ask for it: a `<selector>--persistent` model id and `persistent` in the generated-agent
+effort directive. The suffix is decoded only when the full id names no real model (a model-map
+entry, a Desktop alias, a catalog row, or a model its provider lists) and the base route can run
+Persistent by the same rule as `supportsPersistent`. Discovery lists the sibling only for readable
+native ids that the catalog pins with Persistent. After `src/server/claude-messages.ts` settles the
+route, a translated turn whose effort is Persistent on a canonical ChatGPT native model receives the
+pinned `persistent_instructions` and turn-budget developer messages after its leading developer
+messages; the deadline starts at the current refresh window so the prefix stays cacheable.
+`count_tokens` appends the same texts before estimating. A redirect to a route without Persistent
+receives no texts, and the adapter lowers the effort as before.
+`tests/claude-integration/claude-persistent-mode.test.ts` and
+`tests/claude-integration/claude-messages-persistent-effort.test.ts` cover decoding, collisions,
+placement and parity.
+
 `persistEffortClamp` in `src/codex/runtime.ts` compares the existing diagnostic's runtime path and
 version and the order-independent sets of removed efforts and affected models before writing.
 An unchanged observation preserves file bytes and its timestamp and returns false; a new nonempty
