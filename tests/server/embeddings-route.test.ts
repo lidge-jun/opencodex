@@ -15,6 +15,8 @@ import * as destinationPolicy from "../../src/lib/destination-policy";
 import { carryProviderCompatFields, PROVIDER_COMPAT_CARRY_FIELDS } from "../../src/server/management/provider-overwrite-carry";
 import { providerManagementConfigError } from "../../src/server/auth-cors";
 import { handleEmbeddingsRoute, openaiEmbeddingsUrl } from "../../src/server/embeddings";
+import { createAdmittedHttpTurn } from "../../src/server/admitted-http-turn";
+import { getActiveTurnCount } from "../../src/server/lifecycle";
 import { observeRequestLogsForTests } from "../../src/server/request-log";
 import { startServer } from "../../src/server";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
@@ -308,22 +310,69 @@ describe("POST /v1/embeddings", () => {
   });
 });
 
-describe("provider kind and destination refusals", () => {
-  async function direct(config: OcxConfig, model = "embed/bge-m3"): Promise<Response> {
+describe("direct embeddings route", () => {
+  async function direct(config: OcxConfig, model = "embed/bge-m3", signal?: AbortSignal): Promise<Response> {
     return handleEmbeddingsRoute({
       req: new Request("http://127.0.0.1/v1/embeddings", {
         method: "POST",
         headers: { "content-type": "application/json" },
+        signal,
         body: JSON.stringify({ model, input: "hello" }),
       }),
       config,
       policy: config,
       requestServer: undefined,
       drainingResponse: () => new Response("draining", { status: 503 }),
-      runAdmittedHttpTurn: async (_req, _policy, work) => work({} as never),
+      runAdmittedHttpTurn: createAdmittedHttpTurn(() => undefined, () => new Response(null, { status: 503 })),
       requestMetricsLogContext: {},
     });
   }
+
+  test("holds response capacity and active turns until consumption, cancellation or disconnect", async () => {
+    const config = baseConfig({ hostname: "127.0.0.1" });
+    const before = getActiveTurnCount();
+    const client = new AbortController();
+    const held: Response[] = [];
+    try {
+      held.push(await direct(config, undefined, client.signal));
+      for (let i = 1; i < 4; i++) held.push(await direct(config));
+      expect(held.map(r => r.status)).toEqual([200, 200, 200, 200]);
+      expect(getActiveTurnCount()).toBe(before + 4);
+      const refused = await direct(config);
+      expect(refused.status).toBe(503);
+      expect(refused.headers.get("retry-after")).toBe("1");
+      expect(calls).toHaveLength(4);
+      expect(await held[1]!.text()).toBe(PAYLOAD);
+      expect(getActiveTurnCount()).toBe(before + 3);
+      held.push(await direct(config));
+      expect(held[4]!.status).toBe(200);
+      await held[2]!.body!.cancel();
+      client.abort();
+      expect(getActiveTurnCount()).toBe(before + 2);
+    } finally {
+      for (const response of held) if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+    }
+    expect(getActiveTurnCount()).toBe(before);
+  });
+
+  test("invalid UTF-8 inside a JSON string is rejected without replacing bytes", async () => {
+    const before = getActiveTurnCount();
+    installFetch(() => new Response(new Uint8Array([0x22, 0xff, 0x22])));
+    const response = await direct(baseConfig({ hostname: "127.0.0.1" }));
+    expect(response.status).toBe(502);
+    expect(getActiveTurnCount()).toBe(before);
+  });
+
+  test("failed upstream reads and invalid JSON return response capacity", async () => {
+    const config = baseConfig({ hostname: "127.0.0.1" });
+    const before = getActiveTurnCount();
+    installFetch(() => calls.length % 2
+      ? new Response(new ReadableStream({ start(controller) { controller.error(new Error("read failed")); } }))
+      : new Response("{"));
+    for (let i = 0; i < 6; i++) expect((await direct(config)).status).toBe(502);
+    expect(calls).toHaveLength(6);
+    expect(getActiveTurnCount()).toBe(before);
+  });
 
   test("refuses oauth and forward providers without a send", async () => {
     for (const authMode of ["oauth", "forward"] as const) {

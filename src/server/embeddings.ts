@@ -3,6 +3,7 @@ import { openAIChatTransport } from "../adapters/openai-chat/wire";
 import { resolveComboId } from "../combos/identifiers";
 import { providerDestinationResolvedError } from "../lib/destination-policy";
 import { isLocalUpstream } from "../lib/local-upstream";
+import { createAdmissionGate } from "../lib/admission";
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import { isDeclaredEmbeddingModel } from "../providers/embedding-models";
 import { resolveCurrentProviderApiKeyTransport } from "../providers/api-key-selection";
@@ -22,7 +23,7 @@ import {
   type RequestPolicyView,
 } from "./auth-cors";
 import type { ActiveTurnLease } from "./lifecycle";
-import { isDraining } from "./lifecycle";
+import { isDraining, registerTurn, trackStreamLifetime, unregisterTurn } from "./lifecycle";
 import { withRequestLogId } from "./index/startup-warnings";
 import {
   DecompressedBodyTooLargeError,
@@ -35,6 +36,9 @@ import { disableResponsesRequestTimeout, fetchWithHeaderTimeout, providerFetch }
 import type { WorkflowRefusalLog } from "./workflow-refusal";
 
 const EMBEDDING_RESPONSE_MAX_BYTES = 32 * 1024 * 1024;
+// Reserve a full response before dispatch, independent of the provider's Content-Length.
+const EMBEDDING_BUFFER_BUDGET = 128 * 1024 * 1024;
+const embeddingBuffers = createAdmissionGate("embedding buffers", EMBEDDING_BUFFER_BUDGET / EMBEDDING_RESPONSE_MAX_BYTES);
 const MAX_INPUTS = 2048;
 const MAX_TOKENS = 8192;
 const MAX_INPUT_CHARS = 1_000_000;
@@ -109,8 +113,8 @@ export async function handleEmbeddingsRoute(deps: EmbeddingsRouteDeps): Promise<
     ...admissionFields(admission),
   };
   let ownsRequestLog = false;
-  const response = await runAdmittedHttpTurn(req, policy, async () => withCors(
-    await serveEmbeddings(req, config, admission, logCtx, requestId, start, () => { ownsRequestLog = true; }),
+  const response = await runAdmittedHttpTurn(req, policy, async lease => withCors(
+    await serveEmbeddings(req, config, lease, admission, logCtx, requestId, start, () => { ownsRequestLog = true; }),
     req,
     policy,
   ), { requestId, start, logCtx, onLogged: () => { ownsRequestLog = true; } });
@@ -120,6 +124,7 @@ export async function handleEmbeddingsRoute(deps: EmbeddingsRouteDeps): Promise<
 async function serveEmbeddings(
   req: Request,
   config: OcxConfig,
+  lease: ActiveTurnLease,
   admission: NonNullable<ReturnType<typeof resolveResponsesApiAuth>>,
   logCtx: RequestLogContext,
   requestId: string,
@@ -175,9 +180,14 @@ async function serveEmbeddings(
     return finish(formatErrorResponse(400, "invalid_request_error", DESTINATION_REFUSED));
   }
 
+  const reservation = embeddingBuffers.tryAcquire();
+  if (!reservation) return finish(formatErrorResponse(503, "server_busy", "Embedding response capacity reached.", { retryAfter: "1" }));
   const upstream = new AbortController();
+  let handedOff = false;
   const unlink = linkAbortSignal(upstream, req.signal);
   try {
+    registerTurn(upstream, lease);
+    upstream.signal.throwIfAborted();
     const wire = embeddingsWireBody(parsed, target.modelId);
     let transport: ReturnType<typeof openAIChatTransport>;
     let url: string;
@@ -202,13 +212,14 @@ async function serveEmbeddings(
       providerFetch(active, undefined, { providerName: target.providerName, modelId: target.modelId }),
     );
     if (response.status < 200 || response.status >= 300) {
-      await cancelBody(response);
+      void cancelBody(response);
       return finish(formatErrorResponse(502, "upstream_error", UPSTREAM_ERROR));
     }
     const readMs = resolveJsonBodyReadTimeoutMs(config.stallTimeoutSec, { localUpstream: local }, config.connectTimeoutMs);
     const bounded = await readBoundedResponseBody(response, {
       signal: upstream.signal,
       maxBytes: EMBEDDING_RESPONSE_MAX_BYTES,
+      fatalUtf8: true,
       totalTimeoutMs: local ? 0 : readMs,
       inactivityTimeoutMs: readMs,
     });
@@ -223,18 +234,27 @@ async function serveEmbeddings(
     }
     const usage = usageFromEmbeddings(payload);
     if (usage) logCtx.usage = usage;
-    return finish(new Response(bounded.text, {
+    upstream.signal.throwIfAborted();
+    // Keep both reservations until the client consumes or cancels the response.
+    const stream = trackStreamLifetime(new Response(bounded.text).body!, upstream, reservation.release, lease);
+    const result = finish(new Response(stream, {
       status: response.status,
       headers: { "content-type": "application/json" },
     }));
+    handedOff = true;
+    return result;
   } catch (error) {
-    if (req.signal.aborted || upstream.signal.aborted && req.signal.aborted) {
+    if (req.signal.aborted) {
       return finish(formatErrorResponse(499, "client_cancelled", "Client cancelled request"));
     }
     if (error instanceof EmbeddingRouteError) return finish(formatErrorResponse(error.status, "invalid_request_error", error.publicMessage));
     return finish(formatErrorResponse(502, "upstream_error", UPSTREAM_ERROR));
   } finally {
     unlink();
+    if (!handedOff) {
+      reservation.release();
+      unregisterTurn(upstream);
+    }
   }
 }
 
