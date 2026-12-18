@@ -1,18 +1,22 @@
-# Protocol parity seed
+# Protocol parity crate (`ocx-protocol`)
 
-Not linked to the application. From the repository root:
+Pure sans-IO protocol library under evaluation (zero external dependencies,
+`#![forbid(unsafe_code)]`, `edition = "2024"`, `rust-version = "1.90"`). Not linked
+to the application. From the repository root:
 
     bun scripts/rust-preflight.mjs
-    cargo test --offline --locked --manifest-path native/ocx-protocol/Cargo.toml --lib optional_space_and_field_identity
+    cargo test --offline --locked --manifest-path native/ocx-protocol/Cargo.toml
     bun native/ocx-protocol/compare.ts
+    bun native/ocx-protocol/compare-stream.ts
 
-The library has no external dependencies. Only the comparison driver uses Bun to
-call the existing TypeScript oracle. It generates synthetic, already decoded lines,
-checks determinism, then compares one Rust subprocess against the reference and
-verifies that a deliberately dropped field fails. The probe is not a wire protocol.
+Modules:
+
+- `sse_field_value` (`src/lib.rs`) — field helper matching `src/lib/sse-fields.ts`
+- `sse_decoder` (`src/sse_decoder.rs`) — streaming UTF-8/SSE decoder matching `src/lib/sse-decoder.ts`
+- `frame_buffer` / `terminal_boundary` (`src/frame_buffer.rs`, `src/terminal_boundary.rs`) — byte-bounded SSE framing and single-terminal / `[DONE]` boundary matching `src/server/sse-frame-buffer.ts` and `src/server/relay.ts`
+- `turn_state` / `commit_gate` / `execution_budget` (`src/turn_state.rs`, `src/commit_gate.rs`, `src/execution_budget.rs`) — pure sans-IO `TurnCoordinatorState`, `OutputCommitGate`, `TurnReplaySeal`, and `ExecutionBudget`
+
+The library has no external dependencies. Only the comparison drivers (`compare.ts`,
+`compare-stream.ts`) use Bun to call the existing TypeScript oracles, check determinism,
+compare one Rust subprocess against the reference, and verify mutated traces fail.
 No network traffic, credentials or installed proxy are needed.
-
-Coverage ends at sseFieldValue. Before moving up to provider adapters, compare
-stream framing at every byte split, CRLF boundaries, UTF-8, EOF, cancellation,
-limits and tool-call ordering. Never substitute UTF-8 byte offsets for JS UTF-16
-indices. No release or runtime selection changes are implied.
