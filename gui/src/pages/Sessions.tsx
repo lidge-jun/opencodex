@@ -95,6 +95,8 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
+  const [clearFailure, setClearFailure] = useState<{ apiBase: string; message: string } | null>(null);
+  const clearError = clearFailure?.apiBase === apiBase ? clearFailure.message : null;
   const [error, setError] = useState<string | null>(null);
   const [notFoundSessionId, setNotFoundSessionId] = useState<string | null>(null);
 
@@ -461,12 +463,13 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
     setSettingsBusy(true);
     try {
       const res = await clearAllSessions(apiBase);
+      setClearFailure(null);
       clearSessionViewStates();
       setSettingsState(res.settings);
       setSessions([]);
       closeSession(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setClearFailure({ apiBase, message: err instanceof Error ? err.message : String(err) });
     } finally {
       setSettingsBusy(false);
     }
@@ -569,6 +572,7 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
         </div>
       </div>
 
+      {clearError && <Notice tone="err">{clearError}</Notice>}
       {(error || listError) && <Notice tone="err">{error || listError}</Notice>}
 
       {notFoundSessionId && (
@@ -581,6 +585,7 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
         <SessionSettingsPanel
           state={settingsState}
           busy={settingsBusy}
+          retryClear={!!clearError}
           onUpdate={patch => { void handleUpdateSettings(patch); }}
           onClearAll={() => { void handleClearAll(); }}
         />

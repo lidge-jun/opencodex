@@ -281,7 +281,8 @@ Delete a single session to remove its capture. **Clear all** also removes saved 
 that the dashboard could not load. It keeps your settings and leaves files outside the
 snapshot naming rules, such as `session.backup.json.gz`, untouched. A file named
 `backup.json.gz` still counts as a snapshot. If one file cannot be removed, Clear continues
-with the others and reports the error. Once the file is available, retry **Clear all**.
+with the others and reports the error. In-memory captures are cleared even if the folder is
+unavailable. The error stays visible during refresh. Once storage is available, retry **Clear all**.
 
 ### Filtering request logs
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1416,6 +1416,20 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     });
     expect(clearCapturedSessions()).toBe(1);
     expect(getSessionInspectorSettingsState().hasStoredSnapshots).toBe(false);
+  });
+
+  test("an inaccessible snapshot directory cannot prevent clearing memory-only turns", async () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: false });
+    capture("memory-only");
+    expect(listCapturedSessions()).toHaveLength(1);
+    const dir = sessionsPath();
+    if (existsSync(dir)) renameSync(dir, join(tempHome, "original-sessions"));
+    writeFileSync(dir, "preserve");
+    const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+    expect(res?.status).toBe(500);
+    expect(await res?.json()).toEqual({ error: "session_clear_failed" });
+    expect(listCapturedSessions()).toEqual([]);
+    expect(readFileSync(dir, "utf8")).toBe("preserve");
   });
 
   test("clear refuses an invalid storage directory without exposing local paths", async () => {

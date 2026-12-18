@@ -1301,12 +1301,11 @@ function clearStoredSnapshots(stems: Set<string>, remove: (path: string) => void
 export function clearCapturedSessions(remove: (path: string) => void = unlinkSync): number {
   loadSettingsIfNeeded();
   const stems = new Set(Array.from(sessions.keys(), safeSessionStem));
-  const complete = clearStoredSnapshots(stems, remove);
-  // Late completions must not rewrite snapshots already removed by a partial Clear.
+  // Clear live state even if the directory cannot be read. Late completions must not restore old turns.
   sessions.clear();
   pendingByRequestId.clear();
   turnSessionIndex.clear();
-  if (!complete) throw new Error("Could not clear all snapshots");
+  if (!clearStoredSnapshots(stems, remove)) throw new Error("Could not clear all snapshots");
   return stems.size;
 }
 

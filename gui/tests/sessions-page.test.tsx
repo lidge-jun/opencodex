@@ -54,6 +54,51 @@ afterEach(async () => {
 });
 
 describe("Sessions page", () => {
+  test("a detail 404 after a partial Clear preserves the error until a successful retry", async () => {
+    testWindow.location.hash = "#sessions?session=cleared";
+    const settings = {
+      settings: { enabled: true, persistToDisk: true, maxSessions: 40, maxTurnsPerSession: 120, maxDiskMb: 64, redactSecrets: true },
+      effectiveEnabled: true, envForced: false, sessionCount: 0, activeSessionCount: 0, storageBytes: 512,
+    };
+    let clears = 0;
+    let detailAfterClear = false;
+    let respond!: (res: Response) => void;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/clear")) {
+        if (++clears === 1) return new Promise<Response>(resolve => { respond = resolve; });
+        settings.storageBytes = 0;
+        return Response.json({ ok: true, cleared: 1, settings });
+      }
+      if (url.includes("/sessions/cleared")) {
+        if (clears > 0) detailAfterClear = true;
+        return new Response(null, { status: 404 });
+      }
+      return Response.json({ generatedAt: Date.now(), sessions: [], settings });
+    }) as typeof fetch;
+    const host = testWindow.document.createElement("div");
+    testWindow.document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<LanguageProvider><Sessions apiBase="http://127.0.0.1:10101" /></LanguageProvider>);
+    });
+    const click = (label: string) => act(async () => {
+      const button = [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
+      expect(button?.disabled).toBe(false);
+      button!.click();
+    });
+    await click("Settings");
+    await click("Clear all");
+    // A failed directory read can also hide the remaining file from the next storage count.
+    settings.storageBytes = 0;
+    await act(async () => { respond(new Response(null, { status: 500, statusText: "Clear failed" })); });
+    expect(detailAfterClear).toBe(true);
+    expect(host.textContent).toContain("500 Clear failed");
+    await click("Clear all");
+    expect(clears).toBe(2);
+    expect(host.textContent).not.toContain("500 Clear failed");
+  });
+
   test("Clear all reaches unloaded captures, including empty files, but respects busy and empty states", async () => {
     const host = testWindow.document.createElement("div");
     testWindow.document.body.appendChild(host);
