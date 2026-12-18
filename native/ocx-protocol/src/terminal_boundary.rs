@@ -166,11 +166,31 @@ impl TerminalBoundary {
 
     /// Settle the stream on an upstream mid-stream transport reset / read error.
     ///
-    /// If a Responses terminal was already emitted before the reset, the turn
-    /// stays `Complete` (with single `[DONE]` normalization); otherwise it
-    /// disposes retained bytes and reports `MidStreamReset`.
+    /// Matches `src/server/relay.ts:604-628`: attempts to flush any buffered
+    /// unterminated block first. If a Responses terminal was already seen or
+    /// completes in the flushed tail, emits it (+ single `[DONE]` normalization)
+    /// and settles `Complete`; otherwise disposes retained bytes and reports
+    /// `MidStreamReset`.
     pub fn on_mid_stream_reset(&mut self) -> (Vec<SseFrame>, BoundaryClose) {
         let mut out = Vec::new();
+        let had_partial_bytes = self.framer.pending_bytes() > 0;
+        if !self.disposed
+            && self.terminal_seen.is_none()
+            && let Ok(tail) = self.framer.finish()
+            && !tail.is_empty()
+            && is_responses_terminal_block(&tail)
+        {
+            let delimiter: &'static [u8] = if tail.windows(2).any(|w| w == b"\r\n") {
+                b"\r\n\r\n"
+            } else {
+                b"\n\n"
+            };
+            out = self.process_frames(vec![SseFrame {
+                block: tail,
+                delimiter,
+                continuation: false,
+            }]);
+        }
         if let Some(terminal) = self.terminal_seen {
             self.disposed = true;
             self.framer.dispose();
@@ -183,7 +203,6 @@ impl TerminalBoundary {
                 },
             );
         }
-        let had_partial_bytes = self.framer.pending_bytes() > 0;
         self.dispose();
         (
             out,

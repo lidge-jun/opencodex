@@ -13,13 +13,11 @@ use crate::json_lite::{JsonValue, parse_json};
 
 const MAX_REPLAY_ENVELOPE_DEPTH: usize = 12;
 
-/// Matches `NON_REPLAYABLE_UPSTREAM_CODES` in `src/lib/upstream-retry.ts:189-194`.
+/// Matches `isReplayRefusalCode` in `src/lib/upstream-retry.ts:207-209`
+/// and `HINTS` in `src/lib/turn-replay-receipt.ts:22`.
 const REPLAY_REFUSAL_CODES: &[&str] = &[
-    "upstream_no_response",
-    "upstream_closed_before_response",
     "upstream_response_refused",
     "upstream_reset_replay_refused",
-    "upstream_replay_refused",
 ];
 
 /// Irreversible reason a logical turn may no longer be dispatched again.
@@ -283,10 +281,16 @@ fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
     }
 
     let response = parsed.get("response").filter(|v| v.as_object().is_some());
-    let roots: [(Option<&JsonValue>, usize); 8] = [
+    let legacy_error_last_error = parsed
+        .get("error")
+        .filter(|v| v.as_object().is_some())
+        .and_then(|e| e.get("last_error"));
+    // Matches `replayRefusalProviderErrorVerdict` in `src/lib/upstream-retry.ts:214-255`.
+    let roots: [(Option<&JsonValue>, usize); 9] = [
         (Some(parsed), 0),
         (parsed.get("error"), 1),
         (parsed.get("last_error"), 1),
+        (legacy_error_last_error, 1),
         (parsed.get("incomplete_details"), 1),
         (response, 1),
         (response.and_then(|r| r.get("error")), 2),

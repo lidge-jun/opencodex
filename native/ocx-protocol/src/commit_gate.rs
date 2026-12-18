@@ -16,6 +16,15 @@ const CODEX_METADATA_CONTROL_EVENTS: &[&str] = &["codex.rate_limits", "codex.res
 
 const NON_REPLAYABLE_FAILED_CODES: &[&str] = &["required_tool_not_called"];
 
+/// Matches `NON_REPLAYABLE_UPSTREAM_CODES` in `src/lib/upstream-retry.ts:189-194`,
+/// checked by `failedTerminalReplayVerdict` in `src/server/responses/combo-stream-preflight.ts:465`.
+const NON_REPLAYABLE_UPSTREAM_CODES: &[&str] = &[
+    "upstream_no_response",
+    "upstream_closed_before_response",
+    "upstream_reset_replay_refused",
+    "upstream_response_refused",
+];
+
 const RETRYABLE_ZERO_OUTPUT_INCOMPLETE_REASONS: &[&str] = &[
     "adapter_eof",
     "missing_terminal_event",
@@ -277,7 +286,9 @@ fn classify_event_payload(event_type: &str, payload: &JsonValue) -> CommitDecisi
         if !root_empty || !nested_empty {
             return CommitDecision::Committed(CommitReason::OutputEvent(event_type.to_owned()));
         }
-        return if incomplete_carriers_veto_replay(payload) {
+        return if incomplete_carriers_veto_replay(payload)
+            || has_non_replayable_upstream_code(payload)
+        {
             CommitDecision::AcceptedTerminal(TerminalKind::Incomplete)
         } else {
             CommitDecision::Hold
@@ -287,7 +298,9 @@ fn classify_event_payload(event_type: &str, payload: &JsonValue) -> CommitDecisi
         if !root_empty || !nested_empty {
             return CommitDecision::Committed(CommitReason::OutputEvent(event_type.to_owned()));
         }
-        return if failed_code_is_non_replayable(payload) {
+        return if failed_code_is_non_replayable(payload)
+            || has_non_replayable_upstream_code(payload)
+        {
             CommitDecision::AcceptedTerminal(TerminalKind::Failed)
         } else {
             CommitDecision::Hold
@@ -343,6 +356,35 @@ fn failed_code_is_non_replayable(payload: &JsonValue) -> bool {
             .and_then(|c| c.get("code"))
             .and_then(JsonValue::as_str)
             && NON_REPLAYABLE_FAILED_CODES.contains(&code)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Matches `isNonReplayableUpstreamCode(payload.code) || terminalErrorRecords(payload).some(...)`
+/// in `src/server/responses/combo-stream-preflight.ts:464-465`.
+fn has_non_replayable_upstream_code(payload: &JsonValue) -> bool {
+    if payload
+        .get("code")
+        .and_then(JsonValue::as_str)
+        .is_some_and(|code| NON_REPLAYABLE_UPSTREAM_CODES.contains(&code))
+    {
+        return true;
+    }
+    let response = payload.get("response").filter(|v| v.as_object().is_some());
+    for carrier in [
+        response.and_then(|r| r.get("error")),
+        payload.get("error"),
+        response.and_then(|r| r.get("last_error")),
+        payload.get("last_error"),
+    ] {
+        if let Some(code) = carrier
+            .filter(|v| v.as_object().is_some())
+            .and_then(|c| c.get("code"))
+            .and_then(JsonValue::as_str)
+            && NON_REPLAYABLE_UPSTREAM_CODES.contains(&code)
         {
             return true;
         }
