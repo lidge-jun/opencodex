@@ -200,7 +200,7 @@ These paths still use the internal Responses bridge or are not covered:
   `auto-mode-review-unavailable` in the request's protocol trace, sets
   `x-opencodex-auto-mode-review: unavailable` on the response, and logs one
   `auto-mode-review=unavailable` line per lane. For a combo, the route that serves the response
-  determines the warning. A failed attempt does not trigger it. Select a first-party Anthropic route for server
+  determines the warning. A discarded attempt does not trigger it. Select a first-party Anthropic route for server
   review, or set `inferenceGatewayAutoModeServerChecks` to `false` in the Claude Desktop gateway
   profile and restart Claude Desktop so Claude Code uses its built-in check
   ([gateway requirements](https://claude.com/docs/third-party/claude-desktop/gateway#gateway-requirements-for-auto-mode-checks)).
