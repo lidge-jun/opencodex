@@ -25,6 +25,7 @@ describe("GUI update release notes persistence", () => {
     ["https://github.com/lidge-jun/opencodex/releases/latest", "https://github.com/lidge-jun/opencodex/releases/latest"],
     ["https://updates.example.invalid/release-notes", ""],
   ])("persists only the canonical release notes URL (%s)", (releaseNotesUrl, expected) => {
+    const beforePid: ReturnType<typeof readUpdateJob>[] = [];
     const started = startUpdateJob("latest", false, {
       checkForUpdateFn: () => ({
         currentVersion: "2.7.40",
@@ -36,17 +37,25 @@ describe("GUI update release notes persistence", () => {
         command: "npm install -g opencodex@2.7.41",
         releaseNotesUrl,
       }),
-      spawnWorkerFn: () => ({
-        pid: 888,
-        unref: () => undefined,
-        once: () => undefined,
-      }),
+      spawnWorkerFn: (jobId) => {
+        beforePid.push(readUpdateJob(jobId));
+        return {
+          pid: 888,
+          unref: () => undefined,
+          once: () => undefined,
+        };
+      },
     });
 
-    expect(readUpdateJob(started.id)).toMatchObject({
+    const persisted = {
+      id: started.id,
       status: "running",
       command: "npm install -g opencodex@2.7.41",
       releaseNotesUrl: expected,
-    });
+    };
+    expect(beforePid).toHaveLength(1);
+    expect(beforePid[0]).toMatchObject(persisted);
+    expect(beforePid[0]?.pid).toBeUndefined();
+    expect(readUpdateJob(started.id)).toMatchObject({ ...persisted, pid: 888 });
   });
 });

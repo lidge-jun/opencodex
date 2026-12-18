@@ -65,7 +65,7 @@ import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from "./tea
 import type { WorkerLaunchContext } from "./worker-launch";
 import { debPackageOwning, debUpdateHint } from "./deb-ownership";
 
-import { NPM_ERROR_CODES, POSIX_SYSCALLS, RELEASE_NOTES_URL, sanitizePersistedUpdateJob, withheldSummary } from "./job-text";
+import { isKnownNpmErrorCode, isKnownPosixSyscall, RELEASE_NOTES_URL, sanitizePersistedUpdateJob, withheldSummary } from "./job-text";
 const UPDATE_JOB_FILENAME = "update-job.json";
 export const UPDATE_TIMEOUT_MS = 480_000; // in launcher order: 75 s stop, 180 s install, 10 s tree join, one 150 s repair, 60 s status read (#9273)
 const RESTART_TIMEOUT_MS = 60_000;
@@ -640,9 +640,9 @@ const KNOWN_REGISTRY_HOSTS = new Set([
 
 const NPM_FIELD_VALIDATORS: Record<string, (value: string) => string | null> = {
   // A recognized code, nothing else.
-  code: value => (NPM_ERROR_CODES.has(value) ? value : null),
+  code: value => (isKnownNpmErrorCode(value) ? value : null),
   // A known syscall name, nothing else.
-  syscall: value => (POSIX_SYSCALLS.has(value) ? value : null),
+  syscall: value => (isKnownPosixSyscall(value) ? value : null),
   // An integer, rendered from the parsed number so the original string never passes through.
   errno: value => (/^-?\d{1,10}$/.test(value) ? String(Number(value)) : null),
   // Version resolution: the FACT only.

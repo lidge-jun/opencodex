@@ -9,7 +9,7 @@ export const RELEASE_NOTES_URL = "https://github.com/lidge-jun/opencodex/release
  * the summary then re-emits the username the withheld output was protecting. Only codes on this
  * list are surfaced, and only when they appear in npm's canonical `code <CODE>` position.
  */
-export const NPM_ERROR_CODES = new Set([
+const NPM_ERROR_CODES = new Set([
   "EACCES", "EPERM", "ENOENT", "EEXIST", "ENOTDIR", "EISDIR", "EMFILE", "ENFILE",
   "ENOSPC", "EROFS", "EXDEV", "ELOOP", "ENAMETOOLONG", "ENOTEMPTY", "EBUSY",
   "EAGAIN", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
@@ -27,7 +27,7 @@ export const NPM_ERROR_CODES = new Set([
  * `^[a-z][a-z0-9_]{1,20}$` accepts `janedoe`, which is the whole problem: allowlisting the
  * FIELD NAME while leaving its VALUE free-form just moves the leak one level in.
  */
-export const POSIX_SYSCALLS = new Set([
+const POSIX_SYSCALLS = new Set([
   "open", "openat", "close", "read", "write", "stat", "lstat", "fstat", "mkdir", "rmdir",
   "unlink", "rename", "symlink", "readlink", "link", "chmod", "chown", "utimes", "access",
   "scandir", "readdir", "copyfile", "realpath", "futime", "ftruncate", "fchmod", "fchown",
@@ -35,6 +35,14 @@ export const POSIX_SYSCALLS = new Set([
   "recv", "shutdown", "spawn", "spawnSync", "kill", "watch", "lchown", "lutimes", "mkdtemp",
 ]);
 
+
+export function isKnownNpmErrorCode(code: string): boolean {
+  return NPM_ERROR_CODES.has(code);
+}
+
+export function isKnownPosixSyscall(syscall: string): boolean {
+  return POSIX_SYSCALLS.has(syscall);
+}
 
 /**
  * Describe external text without reproducing it.
@@ -55,7 +63,7 @@ export function withheldSummary(error: unknown): string {
   // so the message does not cross this boundary at all.
   const code = (error as { code?: unknown } | null)?.code;
   // Only recognized codes — an arbitrary uppercase `error.code` can be attacker-shaped too.
-  const codeNote = typeof code === "string" && NPM_ERROR_CODES.has(code) ? ` ${code}` : "";
+  const codeNote = typeof code === "string" && isKnownNpmErrorCode(code) ? ` ${code}` : "";
   const text = error instanceof Error ? error.message : String(error ?? "");
   // Node's own errors are structured the same way npm's output is: `syscall` and `errno` are
   // named properties, not prose. Reading those gives a user the actual cause —
@@ -65,7 +73,7 @@ export function withheldSummary(error: unknown): string {
   const parts = [`${name}${codeNote}`];
   const syscall = (error as { syscall?: unknown } | null)?.syscall;
   // Same explicit vocabulary as the npm field: a shape check accepts `janedoe`.
-  if (typeof syscall === "string" && POSIX_SYSCALLS.has(syscall)) parts.push(`syscall: ${syscall}`);
+  if (typeof syscall === "string" && isKnownPosixSyscall(syscall)) parts.push(`syscall: ${syscall}`);
   const errno = (error as { errno?: unknown } | null)?.errno;
   if (typeof errno === "number" && Number.isInteger(errno)) parts.push(`errno: ${errno}`);
   parts.push(`${Buffer.byteLength(text, "utf8")} bytes withheld`);
