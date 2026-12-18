@@ -4,12 +4,18 @@
 //! `projectNativeTerminalReplayVeto` (`src/server/responses/native-terminal-replay.ts:19-45`),
 //! and `ownedChatErrorPayload` (`src/lib/client-error-body.ts:7, 113-124`).
 
+use std::collections::HashMap;
+
 use crate::frame_buffer::SseFrame;
 use crate::json_cursor::JsonCursor;
 use crate::json_terminal_scan::{
     CYBER_POLICY_ERROR_CODE, CyberPolicyMatch, NON_REPLAYABLE_COMPLETION_MESSAGE,
     is_cyber_policy_message,
 };
+use crate::sse_block_rewrite::rewrite_policy_terminal_block;
+
+/// `MAX_TAIL_ERROR_MESSAGE_CHARS` in `src/server/relay.ts:54` (UTF-16 code units).
+const MAX_TAIL_ERROR_MESSAGE_UTF16_UNITS: usize = 512;
 
 const OPENAI_ERROR_TYPES: &[&str] = &[
     "invalid_request_error",
@@ -208,7 +214,9 @@ pub(crate) fn resolve_explicit_veto_class(
 
 /// Iteratively extract top-level `(decoded_key, raw_json_value_slice)` pairs
 /// from a JSON object with JS last-key-wins deduplication and NO depth/node cap.
-fn extract_object_spans(src: &str) -> Option<Vec<(String, &str)>> {
+/// A key index keeps deduplication linear; `only` restricts collection to one key
+/// while still validating the whole object.
+fn extract_object_spans<'a>(src: &'a str, only: Option<&str>) -> Option<Vec<(String, &'a str)>> {
     let mut cursor = JsonCursor::new(src);
     cursor.skip_ws();
     if cursor.peek() != Some(b'{') {
@@ -217,6 +225,7 @@ fn extract_object_spans(src: &str) -> Option<Vec<(String, &str)>> {
     cursor.advance();
     cursor.skip_ws();
     let mut entries: Vec<(String, &str)> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
     if cursor.peek() == Some(b'}') {
         cursor.advance();
         cursor.skip_ws();
@@ -235,9 +244,12 @@ fn extract_object_spans(src: &str) -> Option<Vec<(String, &str)>> {
         cursor.skip_value()?;
         let val_end = cursor.pos();
         let raw_val = &src[val_start..val_end];
-        if let Some(existing) = entries.iter_mut().find(|(ek, _)| ek == &key) {
-            existing.1 = raw_val;
+        if only.is_some_and(|wanted| wanted != key) {
+            // Not collected; the value was still validated above.
+        } else if let Some(&slot) = index.get(&key) {
+            entries[slot].1 = raw_val;
         } else {
+            index.insert(key.clone(), entries.len());
             entries.push((key, raw_val));
         }
         cursor.skip_ws();
@@ -298,6 +310,15 @@ fn write_compact_raw_json(raw: &str, out: &mut String) {
 }
 
 fn write_error_object(err_type: &str, code: Option<&str>, message: &str, out: &mut String) {
+    write_error_object_with(err_type, code, out, |out| write_json_escaped(message, out));
+}
+
+fn write_error_object_with(
+    err_type: &str,
+    code: Option<&str>,
+    out: &mut String,
+    write_message: impl FnOnce(&mut String),
+) {
     out.push_str("{\"type\":");
     write_json_escaped(err_type, out);
     out.push_str(",\"code\":");
@@ -306,8 +327,24 @@ fn write_error_object(err_type: &str, code: Option<&str>, message: &str, out: &m
         None => out.push_str("null"),
     }
     out.push_str(",\"message\":");
-    write_json_escaped(message, out);
+    write_message(out);
     out.push('}');
+}
+
+/// Build the client block for a cyber-policy terminal. A typed source keeps its
+/// own non-data lines (`rewritePolicyTerminalBlock`, `src/server/relay.ts:414-420`);
+/// an untyped envelope gets a fresh block so its diagnostic lines are not forwarded.
+pub(crate) fn policy_terminal_block(
+    policy: &CyberPolicyMatch,
+    untyped: bool,
+    original_payload: &str,
+    original_block: &str,
+) -> Vec<u8> {
+    if untyped {
+        return format_policy_failed_block(policy, true, original_payload);
+    }
+    let payload = policy_failed_payload(policy, false, original_payload);
+    rewrite_policy_terminal_block(original_block, &payload).into_bytes()
 }
 
 /// Build a normalized `event: response.failed` block for a cyber-policy terminal.
@@ -321,30 +358,50 @@ pub(crate) fn format_policy_failed_block(
     untyped: bool,
     original_payload: &str,
 ) -> Vec<u8> {
+    let mut out = String::from("event: response.failed\ndata: ");
+    out.push_str(&policy_failed_payload(policy, untyped, original_payload));
+    out.into_bytes()
+}
+
+/// `policyFailurePayload` in `src/server/relay.ts:750-795`.
+fn policy_failed_payload(
+    policy: &CyberPolicyMatch,
+    untyped: bool,
+    original_payload: &str,
+) -> String {
     let error_type = if untyped {
         CYBER_POLICY_ERROR_CODE
     } else {
         policy.error_type.as_str()
     };
+    // The public diagnostic is bounded once and the same value fills `error` and
+    // `last_error`. This crate holds no credential mask (TS `guardBareCopy`); a
+    // caller that has one must apply it before this bound.
     let mut error_json = String::new();
-    write_error_object(
+    write_error_object_with(
         error_type,
         Some(CYBER_POLICY_ERROR_CODE),
-        &policy.message,
         &mut error_json,
+        |out| {
+            write_json_escaped_utf16_prefix(
+                &policy.message,
+                MAX_TAIL_ERROR_MESSAGE_UTF16_UNITS,
+                out,
+            );
+        },
     );
 
-    let root_spans = extract_object_spans(original_payload);
+    let root_spans = extract_object_spans(original_payload, untyped.then_some("sequence_number"));
     let resp_spans = if !untyped {
         root_spans
             .as_ref()
             .and_then(|entries| entries.iter().find(|(k, _)| k == "response"))
-            .and_then(|(_, raw)| extract_object_spans(raw))
+            .and_then(|(_, raw)| extract_object_spans(raw, None))
     } else {
         None
     };
 
-    let mut out = String::from("event: response.failed\ndata: {");
+    let mut out = String::from("{");
     let mut need_comma = false;
     if let Some(entries) = root_spans.as_ref() {
         if untyped {
@@ -403,7 +460,7 @@ pub(crate) fn format_policy_failed_block(
     out.push_str(",\"last_error\":");
     out.push_str(&error_json);
     out.push_str(",\"retryable\":false}}");
-    out.into_bytes()
+    out
 }
 
 /// Build a normalized `event: response.failed` block for a replay-refusal or
@@ -465,6 +522,37 @@ pub(crate) fn tail_frame(block: Vec<u8>) -> SseFrame {
 
 fn write_json_escaped(input: &str, out: &mut String) {
     out.push('"');
+    write_json_escaped_chars(input, out);
+    out.push('"');
+}
+
+/// `JSON.stringify(text.slice(0, max_units))`: a slice that splits a surrogate
+/// pair leaves a lone high surrogate, which `JSON.stringify` writes as `\\udXXX`.
+fn write_json_escaped_utf16_prefix(input: &str, max_units: usize, out: &mut String) {
+    let mut units = 0usize;
+    let mut end = input.len();
+    let mut lone_high: Option<u16> = None;
+    for (idx, ch) in input.char_indices() {
+        let width = ch.len_utf16();
+        if units + width > max_units {
+            end = idx;
+            if units < max_units {
+                let mut pair = [0u16; 2];
+                lone_high = Some(ch.encode_utf16(&mut pair)[0]);
+            }
+            break;
+        }
+        units += width;
+    }
+    out.push('"');
+    write_json_escaped_chars(&input[..end], out);
+    if let Some(high) = lone_high {
+        out.push_str(&format!("\\u{high:04x}"));
+    }
+    out.push('"');
+}
+
+fn write_json_escaped_chars(input: &str, out: &mut String) {
     for ch in input.chars() {
         match ch {
             '"' => out.push_str("\\\""),
@@ -481,5 +569,4 @@ fn write_json_escaped(input: &str, out: &mut String) {
             c => out.push(c),
         }
     }
-    out.push('"');
 }

@@ -255,14 +255,17 @@ pub(crate) fn scan_terminal_json(input: &str) -> Option<ScannedTerminal> {
     // `upstreamErrorMessageFromPayload` (`errors.ts:148-170`):
     // untyped: [root.error(0), root.last_error(1), response.error(2), response.last_error(6), response.incomplete_details(3)]
     // typed:   [root(4), root.error(0), root.last_error(1), response.error(2), response.last_error(6), response.incomplete_details(3)]
+    // Only a typed envelope's own message is trimmed (`field()`); a nested message is
+    // tested for blankness but kept as written, so leading padding counts against the bound.
+    let nested_message = |idx: usize| {
+        let raw = scanner.candidates[idx].message.as_deref();
+        raw.filter(|msg| nonblank(Some(msg)).is_some())
+    };
     let bare_error_message = if is_untyped_bare_error {
-        [0, 1, 2, 6, 3]
-            .into_iter()
-            .find_map(|idx| nonblank(scanner.candidates[idx].message.as_deref()))
+        [0, 1, 2, 6, 3].into_iter().find_map(nested_message)
     } else {
-        [4, 0, 1, 2, 6, 3]
-            .into_iter()
-            .find_map(|idx| nonblank(scanner.candidates[idx].message.as_deref()))
+        nonblank(scanner.candidates[4].message.as_deref())
+            .or_else(|| [0, 1, 2, 6, 3].into_iter().find_map(nested_message))
     }
     .map(|msg| truncate_utf16_units(msg, MAX_BARE_ERROR_MESSAGE_UTF16_UNITS));
     let untyped_bare_is_cyber_policy =

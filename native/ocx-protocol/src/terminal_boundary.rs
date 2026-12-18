@@ -14,7 +14,7 @@ use crate::json_lite::sse_data_payload;
 use crate::json_terminal_scan::{CyberPolicyMatch, scan_terminal_json};
 use crate::json_veto_scan::{scan_canonical_replay_verdict, scan_replay_refusal_code};
 use crate::terminal_format::{
-    format_policy_failed_block, format_replay_refusal_block, is_bare_done_block,
+    format_replay_refusal_block, is_bare_done_block, policy_terminal_block,
     resolve_explicit_veto_class, tail_frame,
 };
 
@@ -298,7 +298,7 @@ impl TerminalBoundary {
                         } => {
                             let raw_payload = payload.as_deref().unwrap_or("");
                             frame.block =
-                                format_policy_failed_block(policy, untyped, raw_payload);
+                                policy_terminal_block(policy, untyped, raw_payload, &text);
                         }
                         TerminalMatch::ReplayRefusal {
                             refusal_code,
@@ -445,6 +445,11 @@ fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOut
             }
         }
         Some("error") => {
+            // `bareUpstreamError` returns no verdict for a typed frame without a class or
+            // message (`bare-upstream-error.ts:132`), so it never becomes typed evidence.
+            let typed_bare = scanned.bare_error_code.is_some()
+                || scanned.bare_error_type.is_some()
+                || scanned.bare_error_message.is_some();
             if let Some(outcome) = replay_refusal_outcome(
                 payload,
                 scanned.policy_error.is_some(),
@@ -460,7 +465,7 @@ fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOut
                     untyped: false,
                 })
             } else {
-                PayloadOutcome::Forward { typed_bare: true }
+                PayloadOutcome::Forward { typed_bare }
             }
         }
         _ => PayloadOutcome::Forward { typed_bare: false },

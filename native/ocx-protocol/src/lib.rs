@@ -6,6 +6,7 @@ mod json_lite;
 mod json_terminal_scan;
 mod json_veto_scan;
 mod snapshot_validate;
+mod sse_block_rewrite;
 mod terminal_format;
 mod utf8_stream;
 

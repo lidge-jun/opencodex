@@ -168,9 +168,12 @@ fn cr9872_5_untyped_replay_refusal_emits_failed_terminal_instead_of_dropping() {
 
 #[test]
 fn cr9872_6_overflow_suppression_uses_boundary_typed_bare_state() {
-    // Feed 1 sets typed_bare_seen = true.
+    // Feed 1 sets typed_bare_seen = true: a typed error with a nonblank class is bare evidence
+    // (an empty `{"type":"error"}` is not; see coderabbit_9872_r4_regressions.rs).
     let mut b = TerminalBoundary::try_with_limits(4096, 1).unwrap();
-    let f1 = b.feed(b"data: {\"type\":\"error\"}\n\n").unwrap();
+    let f1 = b
+        .feed(b"data: {\"type\":\"error\",\"code\":\"server_error\"}\n\n")
+        .unwrap();
     assert_eq!(f1.len(), 1);
     assert_eq!(b.terminal_seen(), None);
 
