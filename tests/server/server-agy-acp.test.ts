@@ -445,9 +445,14 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
       return recordedLaunches().filter(args => args[0] === "acp").length;
     };
 
-    test("an API-keyed loopback caller continues its next turn on the same agy process", async () => {
+    test("an API-keyed loopback caller continues the same thread on one agy process", async () => {
       saveConfig(keyed());
-      expect(await twoTurns({ "x-opencodex-api-key": apiKey })).toBe(1);
+      expect(await twoTurns({ "x-opencodex-api-key": apiKey, "thread-id": "thread-a" })).toBe(1);
+    });
+
+    test("an API-keyed loopback caller without a thread gets a fresh agy process every turn", async () => {
+      saveConfig(keyed());
+      expect(await twoTurns({ "x-opencodex-api-key": apiKey })).toBe(2);
     });
 
     test("a keyless loopback caller gets a fresh agy process every turn", async () => {
