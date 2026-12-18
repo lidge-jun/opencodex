@@ -124,6 +124,17 @@ function sessionsDir(): string {
   return join(inspectorDir(), "sessions");
 }
 
+/** Missing storage is empty. Reject redirected paths before listing any snapshots. */
+function existingSnapshotDir(): string | undefined {
+  const dir = sessionsDir();
+  for (const path of [inspectorDir(), dir]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) return undefined;
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Invalid session storage directory");
+  }
+  return dir;
+}
+
 function safeSessionStem(id: string): string {
   return SAFE_ID_RE.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 32);
 }
@@ -521,8 +532,8 @@ function loadFromDiskIfNeeded(): void {
   if (sessionsLoaded) return;
   sessionsLoaded = true;
   try {
-    const dir = sessionsDir();
-    if (existsSync(dir) && !lstatSync(dir).isSymbolicLink()) {
+    const dir = existingSnapshotDir();
+    if (dir) {
       const entries = readdirSync(dir);
       const maxFileBytes = cachedSettings.maxDiskMb * 1024 * 1024;
       const gzFiles = newestSessionFiles(dir, entries, ".json.gz", cachedSettings.maxSessions, maxFileBytes);
@@ -616,8 +627,8 @@ function measureSessionDiskBytes(sessionId: string): number {
 function measureStorage(): { storageBytes: number; hasStoredSnapshots: boolean } {
   const usage = { storageBytes: 0, hasStoredSnapshots: false };
   try {
-    const dir = sessionsDir();
-    if (!existsSync(dir)) return usage;
+    const dir = existingSnapshotDir();
+    if (!dir) return usage;
     for (const file of readdirSync(dir)) {
       if (!snapshotStem(file)) continue;
       const bytes = snapshotBytes(join(dir, file));
@@ -1276,12 +1287,8 @@ export function deleteCapturedSession(sessionId: string): boolean {
 
 /** Clear also covers snapshots skipped by the bounded loader. Never inflate files to delete them. */
 function clearStoredSnapshots(stems: Set<string>, remove: (path: string) => void): boolean {
-  const dir = sessionsDir();
-  for (const path of [inspectorDir(), dir]) {
-    const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (!stat) return true;
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Invalid session storage directory");
-  }
+  const dir = existingSnapshotDir();
+  if (!dir) return true;
   let complete = true;
   for (const name of readdirSync(dir)) {
     const stem = snapshotStem(name);

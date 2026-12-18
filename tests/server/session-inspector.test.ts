@@ -1463,9 +1463,28 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     writeFileSync(keep, "keep");
     mkdirSync(join(tempHome, "session-inspector"));
     symlinkSync(target, sessionsPath(), process.platform === "win32" ? "junction" : "dir");
+    expect(getSessionInspectorSettingsState()).toMatchObject({
+      sessionCount: 0, storageBytes: 0, hasStoredSnapshots: false,
+    });
     const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
     expect(res?.status).toBe(500);
     expect(readFileSync(keep, "utf8")).toBe("keep");
+  });
+
+  test("a redirected inspector root is excluded from snapshot counts, loading and clear", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("outside");
+    const root = join(tempHome, "session-inspector");
+    const other = join(tempHome, "original-inspector");
+    renameSync(root, other);
+    symlinkSync(other, root, process.platform === "win32" ? "junction" : "dir");
+    resetSessionInspectorForTests();
+
+    expect(getSessionInspectorSettingsState()).toMatchObject({
+      sessionCount: 0, storageBytes: 0, hasStoredSnapshots: false,
+    });
+    expect(() => clearCapturedSessions()).toThrow("Invalid session storage directory");
+    expect(existsSync(join(other, "sessions", "outside.json.gz"))).toBe(true);
   });
 
   test("reads only the newest maxSessions snapshots", () => {
