@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! Regression tests for PR #9871 CodeRabbit Round 2 lifecycle/turn-I/O findings
 //! (#5, #9, #10, #11, #12, #13, #14, #15, #17).
 

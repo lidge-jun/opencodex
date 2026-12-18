@@ -119,7 +119,12 @@ impl TestEnv {
         self.write_executable(&self.wrapper, &script);
     }
 
-    pub fn install_custom_bun_script(&self, name: &str, ts_source: &str, extra_env: &[(&str, String)]) -> PathBuf {
+    pub fn install_custom_bun_script(
+        &self,
+        name: &str,
+        ts_source: &str,
+        extra_env: &[(&str, String)],
+    ) -> PathBuf {
         let script_path = self.root.join(format!("{name}.ts"));
         fs::write(&script_path, ts_source).expect("write ts script");
         let wrapper_path = self.root.join(format!("wrap-{name}"));
@@ -193,10 +198,7 @@ impl Drop for TestEnv {
     }
 }
 
-pub fn interactive_request(
-    prompt: &str,
-    owner: Option<&str>,
-) -> TurnRequest {
+pub fn interactive_request(prompt: &str, owner: Option<&str>) -> TurnRequest {
     TurnRequest {
         model: "antigravity-acp/gemini-4-argon".to_string(),
         reasoning_effort: None,

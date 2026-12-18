@@ -125,6 +125,10 @@ fn map_writer_error(
     }
 }
 
+/// Cancellation grace: send `session/cancel` and wait up to `cancel_grace` for the
+/// prompt reply. `decoded` holds frames already decoded but not yet handled (the
+/// current frame and the rest of its read); a matching reply there ends the wait
+/// at once, because the prompt has already answered.
 async fn run_cancel_grace(
     stdin: &mut ChildStdin,
     stdout: &mut ChildStdout,
@@ -132,8 +136,18 @@ async fn run_cancel_grace(
     state: &TurnState<'_>,
     read_buf: &mut [u8],
     child_pid: u32,
+    decoded: &[Value],
 ) -> TurnRunError {
-    if state.prompting && let Some(sid) = state.session_id.as_deref() {
+    let is_prompt_reply = |f: &Value| {
+        matches!(
+            classify_frame(f),
+            ClassifiedFrame::Response { ref id, .. } if state.prompt_id.as_ref() == Some(id)
+        )
+    };
+    if state.prompting
+        && !decoded.iter().any(is_prompt_reply)
+        && let Some(sid) = state.session_id.as_deref()
+    {
         let grace_deadline = Instant::now() + state.input.cancel_grace;
         let _ = tokio::time::timeout(
             state.input.cancel_grace,
@@ -146,13 +160,7 @@ async fn run_cancel_grace(
                 Ok(Ok(0)) | Err(_) => break,
                 Ok(Ok(n)) => {
                     if let Ok(frames) = decoder.push_bytes(&read_buf[..n])
-                        && frames.iter().any(|f| {
-                            matches!(
-                                classify_frame(f),
-                                ClassifiedFrame::Response { ref id, .. }
-                                    if state.prompt_id.as_ref() == Some(id)
-                            )
-                        })
+                        && frames.iter().any(is_prompt_reply)
                     {
                         break;
                     }
@@ -215,6 +223,7 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                     &state,
                     &mut read_buf,
                     child_pid,
+                    &[],
                 ).await);
             }
             () = tokio::time::sleep_until(turn_deadline) => {
@@ -272,13 +281,15 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                     error: map_decode_error(e),
                     retire_session_id: None,
                 })?;
-                for frame in frames {
+                let mut pending = frames.into_iter();
+                while let Some(frame) = pending.next() {
                     if state.stop_outcome.is_some() {
                         // Preserve complete post-terminal frames for the idle monitor.
                         post_terminal_frames.push(frame);
                         continue;
                     }
                     if is_cancelled_now(&cancel_rx) {
+                        let decoded: Vec<Value> = std::iter::once(frame).chain(pending).collect();
                         return Err(run_cancel_grace(
                             stdin,
                             stdout,
@@ -286,6 +297,7 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                             &state,
                             &mut read_buf,
                             child_pid,
+                            &decoded,
                         ).await);
                     }
                     if Instant::now() >= turn_deadline {

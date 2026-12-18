@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! Regression tests for PR #9871 CodeRabbit Round 2 review findings (items #1-#17).
 
 mod common;

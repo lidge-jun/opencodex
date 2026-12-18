@@ -25,6 +25,11 @@ use crate::protocol::{
 };
 
 const IDLE_REPLY_TIMEOUT: Duration = Duration::from_millis(250);
+/// One budget for the whole claim: stop, drain, and every parked reply. Each reply
+/// also has [`IDLE_REPLY_TIMEOUT`], but replies that each finish in time can still
+/// add up without bound, and preparation awaits the claim before the turn deadline
+/// or cancellation exist.
+const IDLE_CLAIM_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReclaimOutcome {
@@ -159,26 +164,35 @@ impl IdleStdoutMonitor {
     }
 
     /// Stop background draining and return the live stdio handles + refreshed `config_options`.
+    ///
+    /// Bounded by [`IDLE_CLAIM_TIMEOUT`]. On expiry the monitor is aborted and joined,
+    /// which drops its stdio handles, and the result is poisoned so preparation reaps
+    /// the child instead of reusing it.
     pub async fn claim(mut self) -> ClaimedStdout {
         if let Some(tx) = self.stop_tx.take() {
             let _ = tx.send(());
         }
-        match self.handle.take() {
-            Some(handle) => handle.await.unwrap_or(ClaimedStdout {
-                stdin: None,
-                stdout: None,
-                leftover_tail: Vec::new(),
-                config_options: Value::Null,
-                poisoned: true,
-            }),
-            None => ClaimedStdout {
-                stdin: None,
-                stdout: None,
-                leftover_tail: Vec::new(),
-                config_options: Value::Null,
-                poisoned: true,
-            },
+        let Some(mut handle) = self.handle.take() else {
+            return poisoned_claim();
+        };
+        match tokio::time::timeout(IDLE_CLAIM_TIMEOUT, &mut handle).await {
+            Ok(joined) => joined.unwrap_or_else(|_| poisoned_claim()),
+            Err(_) => {
+                handle.abort();
+                let _ = handle.await;
+                poisoned_claim()
+            }
         }
+    }
+}
+
+fn poisoned_claim() -> ClaimedStdout {
+    ClaimedStdout {
+        stdin: None,
+        stdout: None,
+        leftover_tail: Vec::new(),
+        config_options: Value::Null,
+        poisoned: true,
     }
 }
 
@@ -276,4 +290,79 @@ pub async fn wait_reclaim(
         }
     }
     rx.borrow().unwrap_or(ReclaimOutcome::ReapFailed)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+    use tokio::process::Command;
+
+    use super::IdleStdoutMonitor;
+
+    /// A child that parks `requests` permission requests and drains its stdin with
+    /// `reader`, which keeps the shell's stdout open. The throttled reader frees
+    /// 1 KiB every ~20 ms, so each idle reply finishes inside its own timeout while
+    /// the whole drain takes seconds.
+    fn spawn_slow_reader(requests: u32, reader: &str) -> tokio::process::Child {
+        let script = format!(
+            "yes '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/request_permission\",\"params\":{{}}}}' | head -n {requests} & \
+             {reader}"
+        );
+        Command::new("/bin/sh")
+            .args(["-c", &script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    }
+
+    fn start_monitor(child: &mut tokio::process::Child) -> IdleStdoutMonitor {
+        IdleStdoutMonitor::start(
+            child.stdin.take().unwrap(),
+            child.stdout.take().unwrap(),
+            Vec::new(),
+            Vec::new(),
+            "s".to_owned(),
+            Value::Null,
+        )
+    }
+
+    #[tokio::test]
+    async fn claim_is_bounded_as_a_whole_when_parked_replies_each_succeed() {
+        let mut child = spawn_slow_reader(
+            6_000,
+            "while :; do dd bs=1024 count=1 of=/dev/null 2>/dev/null; sleep 0.02; done",
+        );
+        let monitor = start_monitor(&mut child);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let started = Instant::now();
+        let claimed = tokio::time::timeout(Duration::from_secs(6), monitor.claim())
+            .await
+            .expect("idle claim must finish within its overall deadline");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        // A claim either hands back live stdio or is poisoned without it.
+        assert_eq!(claimed.poisoned, claimed.stdin.is_none());
+        assert_eq!(claimed.poisoned, claimed.stdout.is_none());
+        let _ = child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn claim_keeps_permission_refusals_within_the_deadline() {
+        let mut child = spawn_slow_reader(3, "while IFS= read -r line; do :; done");
+        let monitor = start_monitor(&mut child);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let claimed = monitor.claim().await;
+        assert!(!claimed.poisoned);
+        assert!(claimed.stdin.is_some() && claimed.stdout.is_some());
+        let _ = child.kill().await;
+    }
 }
