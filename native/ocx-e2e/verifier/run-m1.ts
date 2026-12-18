@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, posix, relative, resolve } from "node:path";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { compareTraces, validateScenarioInvariants } from "./comparator";
 import {
   executeScenario,
@@ -465,7 +466,6 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
   const toolchain = `bun ${Bun.version}`;
   const rustcVersion = getRustcVersion();
   const resolvedRust = args.rustBin ? resolve(REPO_ROOT, args.rustBin) : null;
-  const rustBinSha256 = resolvedRust ? computeFileSha256(resolvedRust) : null;
   const partialRun = M1_SCENARIOS.some((id) => !args.cases.includes(id));
 
   const needsRust = args.engineA === "rust" || args.engineB === "rust";
@@ -483,7 +483,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         os,
         toolchain,
         rustcVersion,
-        rustBinSha256,
+        rustBinSha256: null,
         buildSha: null,
         buildDirty: null,
         allowStaleRustBin: args.allowStaleRustBin,
@@ -503,48 +503,194 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
     }
   }
 
-  const upstreamOpts: UpstreamLaunchOptions = {};
-  if (upstreamSource.kind === "url") {
-    upstreamOpts.upstreamUrl = upstreamSource.url;
-  } else if (upstreamSource.kind === "cmd") {
-    upstreamOpts.upstreamCmd = upstreamSource.cmd;
-  } else {
-    const scriptAbs = resolve(REPO_ROOT, upstreamSource.script);
-    if (!existsSync(scriptAbs)) {
-      throw new Error(
-        `Upstream server script not found at ${scriptAbs}; pass --upstream-script, --upstream-cmd, or --upstream-url`,
-      );
-    }
-    upstreamOpts.upstreamScript = upstreamSource.script;
+  // Copy the Rust binary into a private immutable temp path and hash THAT copy so
+  // provenance preflight and all Rust sessions execute the exact binary recorded in rustBinSha256.
+  let stagedRustDir: string | null = null;
+  let stagedRustBin: string | null = null;
+  let rustBinSha256: string | null = null;
+  if (needsRust && resolvedRust) {
+    stagedRustDir = mkdtempSync(join(tmpdir(), "ocx-e2e-rust-bin-"));
+    stagedRustBin = join(stagedRustDir, basename(resolvedRust));
+    copyFileSync(resolvedRust, stagedRustBin);
+    chmodSync(stagedRustBin, 0o755);
+    rustBinSha256 = computeFileSha256(stagedRustBin);
+  } else if (resolvedRust && existsSync(resolvedRust)) {
+    rustBinSha256 = computeFileSha256(resolvedRust);
   }
 
-  const upstream = await startUpstream(upstreamOpts);
   try {
-    let rustBuildSha: string | null = null;
-    let rustBuildDirty: boolean | null = null;
-
-    // Fast E1 provenance preflight when Rust is requested: fail immediately with STALE (exit 3)
-    // before burning a full TS run if the binary's /healthz buildSha/buildDirty fails provenance.
-    if (needsRust && resolvedRust) {
-      const probeEngine = await startEngine({
-        kind: "rust",
-        upstreamBaseUrl: upstream.baseUrl,
-        rustBin: resolvedRust,
-      });
-      try {
-        rustBuildSha = probeEngine.buildSha;
-        rustBuildDirty = probeEngine.buildDirty;
-      } finally {
-        await probeEngine.stop();
+    const upstreamOpts: UpstreamLaunchOptions = {};
+    if (upstreamSource.kind === "url") {
+      upstreamOpts.upstreamUrl = upstreamSource.url;
+    } else if (upstreamSource.kind === "cmd") {
+      upstreamOpts.upstreamCmd = upstreamSource.cmd;
+    } else {
+      const scriptAbs = resolve(REPO_ROOT, upstreamSource.script);
+      if (!existsSync(scriptAbs)) {
+        throw new Error(
+          `Upstream server script not found at ${scriptAbs}; pass --upstream-script, --upstream-cmd, or --upstream-url`,
+        );
       }
-      const prov = evaluateRustProvenance({
-        buildSha: rustBuildSha,
-        buildDirty: rustBuildDirty,
-        candidateSha: headSha,
-        allowStale: args.allowStaleRustBin,
-      });
-      if (prov.stale) {
+      upstreamOpts.upstreamScript = upstreamSource.script;
+    }
+
+    const upstream = await startUpstream(upstreamOpts);
+    try {
+      let rustBuildSha: string | null = null;
+      let rustBuildDirty: boolean | null = null;
+
+      // Fast E1 provenance preflight when Rust is requested: fail immediately with STALE (exit 3)
+      // before burning a full TS run if the binary's /healthz buildSha/buildDirty fails provenance.
+      if (needsRust && stagedRustBin) {
+        const probeEngine = await startEngine({
+          kind: "rust",
+          upstreamBaseUrl: upstream.baseUrl,
+          rustBin: stagedRustBin,
+        });
+        try {
+          rustBuildSha = probeEngine.buildSha;
+          rustBuildDirty = probeEngine.buildDirty;
+        } finally {
+          await probeEngine.stop();
+        }
+        const prov = evaluateRustProvenance({
+          buildSha: rustBuildSha,
+          buildDirty: rustBuildDirty,
+          candidateSha: headSha,
+          allowStale: args.allowStaleRustBin,
+        });
+        if (prov.stale) {
+          const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+            run: args.runId,
+            scope: "M1-v1",
+            id,
+            ts_sha: headSha,
+            candidate_sha: headSha,
+            os,
+            toolchain,
+            rustcVersion,
+            rustBinSha256,
+            buildSha: rustBuildSha,
+            buildDirty: rustBuildDirty,
+            allowStaleRustBin: args.allowStaleRustBin,
+            partialRun,
+            fixture_hash: fixtureHash,
+            harness_hash: harnessHash,
+            ts: "NOT_RUN",
+            rust: "STALE",
+            diff: "STALE",
+            verdict: "STALE",
+            command: args.rawCommand,
+            evidence: `STALE rust binary: ${prov.reason}`,
+          }));
+          if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+          printSummaryTable(args, rows);
+          return { exitCode: 3, rows };
+        }
+      }
+
+      const suiteA = await runEngineSuite(
+        { kind: args.engineA, rustBin: stagedRustBin ?? undefined },
+        upstream.baseUrl,
+        args.cases,
+        { candidateSha: headSha, allowStale: args.allowStaleRustBin },
+      );
+      if (suiteA.staleReason) {
         const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+          run: args.runId,
+          scope: "M1-v1",
+          id,
+          ts_sha: headSha,
+          candidate_sha: headSha,
+          os,
+          toolchain,
+          rustcVersion,
+          rustBinSha256,
+          buildSha: suiteA.buildSha,
+          buildDirty: suiteA.buildDirty,
+          allowStaleRustBin: args.allowStaleRustBin,
+          partialRun,
+          fixture_hash: fixtureHash,
+          harness_hash: harnessHash,
+          ts: "NOT_RUN",
+          rust: "STALE",
+          diff: "STALE",
+          verdict: "STALE",
+          command: args.rawCommand,
+          evidence: `STALE rust binary: ${suiteA.staleReason}`,
+        }));
+        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+        printSummaryTable(args, rows);
+        return { exitCode: 3, rows };
+      }
+      const suiteB = await runEngineSuite(
+        { kind: args.engineB, rustBin: stagedRustBin ?? undefined },
+        upstream.baseUrl,
+        args.cases,
+        { candidateSha: headSha, allowStale: args.allowStaleRustBin },
+      );
+      if (suiteB.staleReason) {
+        const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+          run: args.runId,
+          scope: "M1-v1",
+          id,
+          ts_sha: headSha,
+          candidate_sha: headSha,
+          os,
+          toolchain,
+          rustcVersion,
+          rustBinSha256,
+          buildSha: suiteB.buildSha,
+          buildDirty: suiteB.buildDirty,
+          allowStaleRustBin: args.allowStaleRustBin,
+          partialRun,
+          fixture_hash: fixtureHash,
+          harness_hash: harnessHash,
+          ts: "NOT_RUN",
+          rust: "STALE",
+          diff: "STALE",
+          verdict: "STALE",
+          command: args.rawCommand,
+          evidence: `STALE rust binary: ${suiteB.staleReason}`,
+        }));
+        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+        printSummaryTable(args, rows);
+        return { exitCode: 3, rows };
+      }
+
+      const tracesA = suiteA.traces;
+      const tracesB = suiteB.traces;
+      if (args.engineB === "rust") {
+        rustBuildSha = suiteB.buildSha ?? rustBuildSha;
+        rustBuildDirty = suiteB.buildDirty ?? rustBuildDirty;
+      } else if (args.engineA === "rust") {
+        rustBuildSha = suiteA.buildSha ?? rustBuildSha;
+        rustBuildDirty = suiteA.buildDirty ?? rustBuildDirty;
+      }
+
+      const rows: RunsJsonlRow[] = [];
+      let anyFail = false;
+
+      for (const id of args.cases) {
+        const traceA = tracesA.get(id)!;
+        const traceB = tracesB.get(id)!;
+        const cmp = compareTraces(traceA, traceB);
+        const errA = validateScenarioInvariants(traceA);
+        const errB = validateScenarioInvariants(traceB);
+
+        const statusA: VerdictState = errA.length === 0 ? "PASS" : "FAIL";
+        const statusB: VerdictState = errB.length === 0 ? "PASS" : "FAIL";
+        const diffState: VerdictState = cmp.ok ? "PASS" : "FAIL";
+        const verdict: VerdictState = cmp.ok ? "PASS" : "FAIL";
+        if (verdict !== "PASS") anyFail = true;
+
+        const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
+
+        const evidence = cmp.ok
+          ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}`
+          : cmp.mismatches.slice(0, 4).join(" | ");
+
+        rows.push({
           run: args.runId,
           scope: "M1-v1",
           id,
@@ -560,150 +706,25 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           partialRun,
           fixture_hash: fixtureHash,
           harness_hash: harnessHash,
-          ts: "NOT_RUN",
-          rust: "STALE",
-          diff: "STALE",
-          verdict: "STALE",
+          ts: tsState,
+          rust: rustState,
+          diff: diffState,
+          verdict,
           command: args.rawCommand,
-          evidence: `STALE rust binary: ${prov.reason}`,
-        }));
-        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
-        printSummaryTable(args, rows);
-        return { exitCode: 3, rows };
+          evidence,
+        });
       }
-    }
 
-    const suiteA = await runEngineSuite(
-      { kind: args.engineA, rustBin: resolvedRust ?? undefined },
-      upstream.baseUrl,
-      args.cases,
-      { candidateSha: headSha, allowStale: args.allowStaleRustBin },
-    );
-    if (suiteA.staleReason) {
-      const rows: RunsJsonlRow[] = args.cases.map((id) => ({
-        run: args.runId,
-        scope: "M1-v1",
-        id,
-        ts_sha: headSha,
-        candidate_sha: headSha,
-        os,
-        toolchain,
-        rustcVersion,
-        rustBinSha256,
-        buildSha: suiteA.buildSha,
-        buildDirty: suiteA.buildDirty,
-        allowStaleRustBin: args.allowStaleRustBin,
-        partialRun,
-        fixture_hash: fixtureHash,
-        harness_hash: harnessHash,
-        ts: "NOT_RUN",
-        rust: "STALE",
-        diff: "STALE",
-        verdict: "STALE",
-        command: args.rawCommand,
-        evidence: `STALE rust binary: ${suiteA.staleReason}`,
-      }));
       if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
       printSummaryTable(args, rows);
-      return { exitCode: 3, rows };
+      return { exitCode: anyFail ? 1 : 0, rows };
+    } finally {
+      await upstream.stop();
     }
-    const suiteB = await runEngineSuite(
-      { kind: args.engineB, rustBin: resolvedRust ?? undefined },
-      upstream.baseUrl,
-      args.cases,
-      { candidateSha: headSha, allowStale: args.allowStaleRustBin },
-    );
-    if (suiteB.staleReason) {
-      const rows: RunsJsonlRow[] = args.cases.map((id) => ({
-        run: args.runId,
-        scope: "M1-v1",
-        id,
-        ts_sha: headSha,
-        candidate_sha: headSha,
-        os,
-        toolchain,
-        rustcVersion,
-        rustBinSha256,
-        buildSha: suiteB.buildSha,
-        buildDirty: suiteB.buildDirty,
-        allowStaleRustBin: args.allowStaleRustBin,
-        partialRun,
-        fixture_hash: fixtureHash,
-        harness_hash: harnessHash,
-        ts: "NOT_RUN",
-        rust: "STALE",
-        diff: "STALE",
-        verdict: "STALE",
-        command: args.rawCommand,
-        evidence: `STALE rust binary: ${suiteB.staleReason}`,
-      }));
-      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
-      printSummaryTable(args, rows);
-      return { exitCode: 3, rows };
-    }
-
-    const tracesA = suiteA.traces;
-    const tracesB = suiteB.traces;
-    if (args.engineB === "rust") {
-      rustBuildSha = suiteB.buildSha ?? rustBuildSha;
-      rustBuildDirty = suiteB.buildDirty ?? rustBuildDirty;
-    } else if (args.engineA === "rust") {
-      rustBuildSha = suiteA.buildSha ?? rustBuildSha;
-      rustBuildDirty = suiteA.buildDirty ?? rustBuildDirty;
-    }
-
-    const rows: RunsJsonlRow[] = [];
-    let anyFail = false;
-
-    for (const id of args.cases) {
-      const traceA = tracesA.get(id)!;
-      const traceB = tracesB.get(id)!;
-      const cmp = compareTraces(traceA, traceB);
-      const errA = validateScenarioInvariants(traceA);
-      const errB = validateScenarioInvariants(traceB);
-
-      const statusA: VerdictState = errA.length === 0 ? "PASS" : "FAIL";
-      const statusB: VerdictState = errB.length === 0 ? "PASS" : "FAIL";
-      const diffState: VerdictState = cmp.ok ? "PASS" : "FAIL";
-      const verdict: VerdictState = cmp.ok ? "PASS" : "FAIL";
-      if (verdict !== "PASS") anyFail = true;
-
-      const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
-
-      const evidence = cmp.ok
-        ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}`
-        : cmp.mismatches.slice(0, 4).join(" | ");
-
-      rows.push({
-        run: args.runId,
-        scope: "M1-v1",
-        id,
-        ts_sha: headSha,
-        candidate_sha: headSha,
-        os,
-        toolchain,
-        rustcVersion,
-        rustBinSha256,
-        buildSha: rustBuildSha,
-        buildDirty: rustBuildDirty,
-        allowStaleRustBin: args.allowStaleRustBin,
-        partialRun,
-        fixture_hash: fixtureHash,
-        harness_hash: harnessHash,
-        ts: tsState,
-        rust: rustState,
-        diff: diffState,
-        verdict,
-        command: args.rawCommand,
-        evidence,
-      });
-    }
-
-    if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
-    printSummaryTable(args, rows);
-    return { exitCode: anyFail ? 1 : 0, rows };
   } finally {
-    await upstream.stop();
+    if (stagedRustDir) {
+      rmSync(stagedRustDir, { recursive: true, force: true });
+    }
   }
 }
 

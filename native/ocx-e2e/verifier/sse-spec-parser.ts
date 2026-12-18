@@ -73,8 +73,12 @@ function extractUsageFromRecord(record: Record<string, unknown>): UsageTokens | 
 }
 
 export interface SseSpecParser {
-  /** Feed raw UTF-8 bytes incrementally (handles split UTF-8 and split CRLF across chunks). */
-  push(chunk: Uint8Array): SseEvent[];
+  /**
+   * Feed raw UTF-8 bytes incrementally (handles split UTF-8 and split CRLF across chunks).
+   * If `onEvent` returns `false`, parsing stops immediately after that event and later frames
+   * in the same chunk are not recorded.
+   */
+  push(chunk: Uint8Array, onEvent?: (ev: SseEvent) => boolean | void): SseEvent[];
   /** Finalize at EOF (MUST be called after stream ends; never stops early on terminal events). */
   finish(): SseParseResult;
 }
@@ -107,6 +111,7 @@ export function createSseSpecParser(): SseSpecParser {
   const terminalEvents: TerminalEventRecord[] = [];
   const textDeltas: string[] = [];
   const fnCallOrder: string[] = [];
+  const fnCallByOutputIndex = new Map<number, string>();
   const fnCallMap = new Map<
     string,
     { id: string | null; callId: string | null; name: string | null; argChunks: string[]; finalArgs: string | null }
@@ -115,6 +120,7 @@ export function createSseSpecParser(): SseSpecParser {
   let hasMalformedJson = false;
   let malformedJsonCount = 0;
   let hadReplacementChar = false;
+  let stopped = false;
 
   function ensureFnCall(key: string) {
     let entry = fnCallMap.get(key);
@@ -158,6 +164,9 @@ export function createSseSpecParser(): SseSpecParser {
         asStringOrNull(item.call_id) ??
         `idx:${typeof payload.output_index === "number" ? payload.output_index : fnCallOrder.length}`;
       const entry = ensureFnCall(key);
+      if (typeof payload.output_index === "number") {
+        fnCallByOutputIndex.set(payload.output_index, key);
+      }
       if (typeof item.id === "string") entry.id = item.id;
       if (typeof item.call_id === "string") entry.callId = item.call_id;
       if (typeof item.name === "string") entry.name = item.name;
@@ -167,20 +176,36 @@ export function createSseSpecParser(): SseSpecParser {
     }
 
     if (evType === "response.function_call_arguments.delta" && typeof payload.delta === "string") {
+      const outputIndexKey =
+        typeof payload.output_index === "number"
+          ? (fnCallByOutputIndex.get(payload.output_index) ?? `idx:${payload.output_index}`)
+          : null;
       const key =
         asStringOrNull(payload.item_id) ??
         asStringOrNull(payload.call_id) ??
+        outputIndexKey ??
         (fnCallOrder.length > 0 ? fnCallOrder[fnCallOrder.length - 1]! : "idx:0");
       const entry = ensureFnCall(key);
+      if (typeof payload.output_index === "number" && !fnCallByOutputIndex.has(payload.output_index)) {
+        fnCallByOutputIndex.set(payload.output_index, key);
+      }
       entry.argChunks.push(payload.delta);
     }
 
     if (evType === "response.function_call_arguments.done" && typeof payload.arguments === "string") {
+      const outputIndexKey =
+        typeof payload.output_index === "number"
+          ? (fnCallByOutputIndex.get(payload.output_index) ?? `idx:${payload.output_index}`)
+          : null;
       const key =
         asStringOrNull(payload.item_id) ??
         asStringOrNull(payload.call_id) ??
+        outputIndexKey ??
         (fnCallOrder.length > 0 ? fnCallOrder[fnCallOrder.length - 1]! : "idx:0");
       const entry = ensureFnCall(key);
+      if (typeof payload.output_index === "number" && !fnCallByOutputIndex.has(payload.output_index)) {
+        fnCallByOutputIndex.set(payload.output_index, key);
+      }
       entry.finalArgs = payload.arguments;
     }
 
@@ -197,7 +222,7 @@ export function createSseSpecParser(): SseSpecParser {
     }
   }
 
-  function dispatchEvent(out: SseEvent[]): void {
+  function dispatchEvent(out: SseEvent[], onEvent?: (ev: SseEvent) => boolean | void): void {
     const hadData = dataLines.length > 0;
     if (!hadData) {
       eventType = "";
@@ -258,11 +283,15 @@ export function createSseSpecParser(): SseSpecParser {
     explicitEvent = false;
     currentRetry = null;
     hasFieldInCurrentBlock = false;
+
+    if (onEvent && onEvent(ev) === false) {
+      stopped = true;
+    }
   }
 
-  function processLine(line: string, out: SseEvent[]): void {
+  function processLine(line: string, out: SseEvent[], onEvent?: (ev: SseEvent) => boolean | void): void {
     if (line.length === 0) {
-      dispatchEvent(out);
+      dispatchEvent(out, onEvent);
       return;
     }
     if (line.startsWith(":")) {
@@ -303,8 +332,12 @@ export function createSseSpecParser(): SseSpecParser {
     // Unknown fields are ignored per WHATWG spec.
   }
 
-  function consumeDecodedText(text: string, out: SseEvent[]): void {
-    if (text.length === 0) return;
+  function consumeDecodedText(
+    text: string,
+    out: SseEvent[],
+    onEvent?: (ev: SseEvent) => boolean | void,
+  ): void {
+    if (text.length === 0 || stopped) return;
     let i = 0;
     if (!seenFirstChar) {
       seenFirstChar = true;
@@ -312,11 +345,12 @@ export function createSseSpecParser(): SseSpecParser {
         i = 1;
       }
     }
-    if (text.includes("\uFFFD")) {
-      hadReplacementChar = true;
-    }
     for (; i < text.length; i++) {
+      if (stopped) break;
       const ch = text[i]!;
+      if (ch === "\uFFFD") {
+        hadReplacementChar = true;
+      }
       if (pendingCr) {
         pendingCr = false;
         if (ch === "\n") {
@@ -325,12 +359,14 @@ export function createSseSpecParser(): SseSpecParser {
         }
       }
       if (ch === "\r") {
-        processLine(lineBuffer, out);
+        const currentLine = lineBuffer;
         lineBuffer = "";
         pendingCr = true;
+        processLine(currentLine, out, onEvent);
       } else if (ch === "\n") {
-        processLine(lineBuffer, out);
+        const currentLine = lineBuffer;
         lineBuffer = "";
+        processLine(currentLine, out, onEvent);
       } else {
         lineBuffer += ch;
       }
@@ -338,18 +374,21 @@ export function createSseSpecParser(): SseSpecParser {
   }
 
   return {
-    push(chunk: Uint8Array): SseEvent[] {
+    push(chunk: Uint8Array, onEvent?: (ev: SseEvent) => boolean | void): SseEvent[] {
+      if (stopped) return [];
       rawByteLength += chunk.byteLength;
       const out: SseEvent[] = [];
       const text = decoder.decode(chunk, { stream: true });
-      consumeDecodedText(text, out);
+      consumeDecodedText(text, out, onEvent);
       return out;
     },
 
     finish(): SseParseResult {
-      const out: SseEvent[] = [];
-      const tail = decoder.decode();
-      consumeDecodedText(tail, out);
+      if (!stopped) {
+        const out: SseEvent[] = [];
+        const tail = decoder.decode();
+        consumeDecodedText(tail, out);
+      }
 
       // Per WHATWG SSE spec, an event is only dispatched on a blank line;
       // any remaining buffered field or non-empty line without a trailing blank line

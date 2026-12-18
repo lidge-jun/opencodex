@@ -784,7 +784,8 @@ async function runR07B(ctx: ScenarioContext): Promise<void> {
     return;
   }
 
-  if (!beginSse(ctx)) return;
+  // R07B requires an orderly TCP FIN after the truncated SSE frame, not keep-alive reuse.
+  if (!beginSse(ctx, { connection: "close" })) return;
   const model = requestModel(ctx.record.body);
   const { res, abortSignal } = ctx;
 

@@ -45,6 +45,7 @@ export interface GateSnapshot {
 export interface ControlInspectResponse {
   scenario: ScenarioId;
   activeResponses: number;
+  admittedRequests: number;
   dispatches: UpstreamDispatchRecord[];
   dispatchesByTarget: Record<TargetName, number>;
   gates: Record<GateName, GateSnapshot>;

@@ -241,6 +241,28 @@ async function waitForProcessExit(proc: ReturnType<typeof Bun.spawn>, graceMs = 
   }
 }
 
+async function assertNotListening(baseUrl: string, timeoutMs = 2_000): Promise<void> {
+  const parsed = new URL(baseUrl);
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  const port = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const stillOpen = await new Promise<boolean>((resolveOpen) => {
+      const sock = net.connect({ host, port });
+      const done = (open: boolean) => {
+        sock.destroy();
+        resolveOpen(open);
+      };
+      sock.once("connect", () => done(true));
+      sock.once("error", () => done(false));
+      sock.setTimeout(150, () => done(false));
+    });
+    if (!stillOpen) return;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  throw new Error(`Upstream fixture at ${baseUrl} remained listening after stop() (leaked child process)`);
+}
+
 export async function startUpstream(options: UpstreamLaunchOptions): Promise<UpstreamHandle> {
   if (options.upstreamUrl) {
     const baseUrl = validateLoopbackUpstreamUrl(options.upstreamUrl);
@@ -319,10 +341,10 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
             throw new Error(`Unexpected upstream first stdout line: ${JSON.stringify(firstLine)}`);
           }
           const parsed = JSON.parse(firstLine.slice("READY ".length)) as { port?: number; baseUrl?: string };
-          if (typeof parsed.baseUrl !== "string" || !parsed.baseUrl.startsWith("http://127.0.0.1:")) {
+          if (typeof parsed.baseUrl !== "string") {
             throw new Error(`Invalid READY payload: ${firstLine}`);
           }
-          baseUrl = parsed.baseUrl.replace(/\/+$/, "");
+          baseUrl = validateLoopbackUpstreamUrl(parsed.baseUrl);
           break;
         }
       }
@@ -354,6 +376,7 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
     baseUrl,
     stop: async () => {
       await waitForProcessExit(proc);
+      await assertNotListening(baseUrl);
     },
   };
 }
@@ -689,11 +712,10 @@ export function sendResponsesRequest(opts: StreamingRequestOptions): Promise<Tur
           const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
           rawChunks.push(buf);
           if (isSse) {
-            const parsed = sseParser.push(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
-            for (const ev of parsed) {
+            sseParser.push(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), (ev) => {
               opts.onEvent?.(ev, { abortClient });
-              if (abortedByClient || settled) break;
-            }
+              if (abortedByClient || settled) return false;
+            });
           }
         });
 

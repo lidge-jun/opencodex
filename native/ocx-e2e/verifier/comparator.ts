@@ -86,6 +86,18 @@ function normalizeUpstreamRequestHeaders(
   return out;
 }
 
+const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function isValidTimestampValue(value: unknown): boolean {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value > 0;
+  }
+  if (typeof value === "string") {
+    return ISO_TS_RE.test(value) && !Number.isNaN(Date.parse(value));
+  }
+  return false;
+}
+
 function normalizeJsonValue(value: unknown, reqIdSlots?: Map<string, string>): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === "string") {
@@ -97,7 +109,10 @@ function normalizeJsonValue(value: unknown, reqIdSlots?: Map<string, string>): u
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value).sort()) {
-      if (key === "created_at" || key === "completed_at" || key === "timestamp" || key === "generatedAt") {
+      if (
+        (key === "created_at" || key === "completed_at" || key === "timestamp" || key === "generatedAt") &&
+        isValidTimestampValue(value[key])
+      ) {
         out[key] = "<ts>";
       } else if ((key === "requestId" || key === "request_id") && typeof value[key] === "string") {
         out[key] = reqIdSlots?.get(value[key] as string) ?? "<request-id>";
@@ -197,9 +212,9 @@ function assertTerminalFollowedByDone(
   const nextIdx = term.index + 1;
   const lastIdx = sse.events.length - 1;
   const doneEv = sse.events[nextIdx];
-  if (nextIdx !== lastIdx || !doneEv || doneEv.effectiveType !== "[DONE]") {
+  if (nextIdx !== lastIdx || !doneEv || doneEv.data.trim() !== "[DONE]" || doneEv.json !== null) {
     errors.push(
-      `${label}: expected final data: [DONE] immediately after terminal event at index ${term.index}, got tail=${JSON.stringify(sse.events.slice(nextIdx).map((e) => e.effectiveType))}`,
+      `${label}: expected final data: [DONE] sentinel immediately after terminal event at index ${term.index}, got tail=${JSON.stringify(sse.events.slice(nextIdx).map((e) => ({ effectiveType: e.effectiveType, data: e.data })))}`,
     );
   }
 }
@@ -288,6 +303,8 @@ function normalizeTurn(turn: TurnTrace, reqIdSlots?: Map<string, string>) {
             event: ev.event,
             explicitEvent: ev.explicitEvent,
             effectiveType: ev.effectiveType,
+            sseId: ev.id,
+            sseRetry: ev.retry,
             ...extractEventIds(ev),
             json: normalizeSseEventJson(ev, reqIdSlots),
             hasJsonError: ev.jsonError !== null,
@@ -306,6 +323,7 @@ function normalizeTurn(turn: TurnTrace, reqIdSlots?: Map<string, string>) {
         }
       : null,
     jsonBody: turn.jsonBody ? normalizeJsonValue(turn.jsonBody, reqIdSlots) : null,
+    nonSseRawBody: !turn.sse && turn.jsonBody === null ? normalizeVolatileText(turn.rawBodyText) : null,
   };
 }
 
@@ -415,6 +433,9 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
   for (const turn of trace.turns) {
     if (turn.status === 500 || turn.status === 0) {
       errors.push(`${sc} turn[${turn.turnIndex}]: forbidden HTTP status ${turn.status}`);
+    }
+    if (turn.networkError !== null) {
+      errors.push(`${sc} turn[${turn.turnIndex}]: unexpected client transport error: ${turn.networkError}`);
     }
     const headerReqId = turn.headers["x-opencodex-request-id"];
     if (typeof headerReqId !== "string" || headerReqId.trim().length === 0) {

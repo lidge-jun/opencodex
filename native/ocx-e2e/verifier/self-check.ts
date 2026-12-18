@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compareTraces, MAX_R04_ABORT_PROPAGATION_MS, validateScenarioInvariants } from "./comparator";
-import { fetchManagementSnapshot, REPO_ROOT, sendResponsesRequest } from "./engine-runner";
+import { fetchManagementSnapshot, REPO_ROOT, sendResponsesRequest, startUpstream } from "./engine-runner";
 import { runNegativeControls } from "./negative-controls";
 import {
   computeEngineColumns,
@@ -926,7 +926,81 @@ function assertSseSpecParser(): void {
   assert.ok(validateScenarioInvariants(makeGoodR08({ t2Text: "wrong" })).some((e) => e.includes("r08-p2-ok")));
   assert.ok(validateScenarioInvariants(makeGoodR08({ t2InTokens: 1 })).some((e) => e.includes("R08 turn[2]: unexpected SSE usage")));
 
-  console.log("[PASS] WHATWG SSE spec parser & strict Audit-2/D002/Audit-1 invariant checks (P1-E1..E5 + E1/E2/E4 + 26 CodeRabbit guards)");
+  // CodeRabbit R2 #5: invalid/null timestamp must NOT be masked to "<ts>", while two valid timestamps match.
+  const tsValidA = makeR01WithEvent("ts", "response.output_text.delta");
+  const tsValidB = makeR01WithEvent("rust", "response.output_text.delta");
+  const tsNullB = makeR01WithEvent("rust", "response.output_text.delta");
+  tsValidA.turns[0]!.sse = parseSseText(tsValidA.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","created_at":1700000001'));
+  tsValidB.turns[0]!.sse = parseSseText(tsValidB.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","created_at":1700000999'));
+  tsNullB.turns[0]!.sse = parseSseText(tsNullB.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","created_at":null'));
+  assert.equal(compareTraces(tsValidA, tsValidB).ok, true, "two valid numeric timestamps must compare equal");
+  assert.equal(compareTraces(tsValidA, tsNullB).ok, false, "R2 #5: null created_at must NOT be masked to <ts>");
+
+  // CodeRabbit R2 #6: data: {"type":"[DONE]"} must NOT satisfy [DONE] sentinel check.
+  const fakeDoneJson = r07cGoodSse.replace("data: [DONE]\n\n", 'data: {"type":"[DONE]"}\n\n');
+  assert.ok(
+    validateScenarioInvariants(makeR07CTrace(fakeDoneJson)).some((e) => e.includes("[DONE] sentinel")),
+    "R2 #6: JSON type=[DONE] must NOT pass [DONE] sentinel check",
+  );
+
+  // CodeRabbit R2 #7: SSE id: and retry: differences must fail compareTraces.
+  const sseIdA = makeR01WithEvent("ts", "response.output_text.delta");
+  const sseIdB = makeR01WithEvent("rust", "response.output_text.delta");
+  sseIdA.turns[0]!.sse = parseSseText(`id: cursor-a\nretry: 1000\n${sseIdA.turns[0]!.rawBodyText}`);
+  sseIdB.turns[0]!.sse = parseSseText(`id: cursor-b\nretry: 1000\n${sseIdB.turns[0]!.rawBodyText}`);
+  assert.equal(compareTraces(sseIdA, sseIdB).ok, false, "R2 #7: SSE id: mismatch must fail compareTraces");
+  const sseRetryB = makeR01WithEvent("rust", "response.output_text.delta");
+  sseRetryB.turns[0]!.sse = parseSseText(`id: cursor-a\nretry: 2500\n${sseRetryB.turns[0]!.rawBodyText}`);
+  assert.equal(compareTraces(sseIdA, sseRetryB).ok, false, "R2 #7: SSE retry: mismatch must fail compareTraces");
+
+  // CodeRabbit R2 #8: non-SSE response with failed JSON parse must compare rawBodyText.
+  const rawBodyA = makeGoodR08();
+  const rawBodyB = makeGoodR08();
+  rawBodyA.turns[1]!.jsonBody = null;
+  rawBodyA.turns[1]!.rawBodyText = "";
+  rawBodyB.turns[1]!.jsonBody = null;
+  rawBodyB.turns[1]!.rawBodyText = "bad request";
+  assert.ok(
+    compareTraces(rawBodyA, rawBodyB).mismatches.some((m) => m.includes("nonSseRawBody")),
+    "R2 #8: differing non-SSE rawBodyText when jsonBody===null must produce diff mismatch",
+  );
+
+  // CodeRabbit R2 #9: non-null networkError (e.g. client deadline after [DONE]) must fail per-turn invariant.
+  const deadlineHit = makeR01WithEvent("ts", "response.output_text.delta");
+  deadlineHit.turns[0]!.networkError = "request deadline exceeded after 20000ms";
+  assert.ok(
+    validateScenarioInvariants(deadlineHit).some((e) => e.includes("client transport error")),
+    "R2 #9: non-null networkError must fail per-turn invariant",
+  );
+
+  // CodeRabbit R2 #12: sseParser.push with onEvent returning false stops immediately inside same chunk.
+  const abortChunkParser = createSseSpecParser();
+  const combinedChunk = enc.encode(
+    'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"abort-me"}\n\n' +
+      'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_r04","status":"completed"}}\n\n',
+  );
+  abortChunkParser.push(combinedChunk, (ev) => {
+    if (ev.effectiveType === "response.output_text.delta") return false;
+  });
+  const abortChunkRes = abortChunkParser.finish();
+  assert.equal(abortChunkRes.events.length, 1, "R2 #12: parser must stop at cancelling event within same chunk");
+  assert.equal(abortChunkRes.terminalCount, 0, "R2 #12: later terminal frame in same chunk must not be recorded");
+
+  // CodeRabbit R2 #14: function_call_arguments.delta/.done without IDs resolves by output_index before last-call fallback.
+  const multiFnSse = parseSseText(
+    [
+      'event: response.output_item.added\ndata: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_0","type":"function_call","call_id":"call_0","name":"fn0","arguments":""}}\n\n',
+      'event: response.output_item.added\ndata: {"type":"response.output_item.added","output_index":1,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"fn1","arguments":""}}\n\n',
+      'event: response.function_call_arguments.delta\ndata: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\\"k\\":0}"}\n\n',
+      'event: response.function_call_arguments.done\ndata: {"type":"response.function_call_arguments.done","output_index":0,"arguments":"{\\"k\\":0}"}\n\n',
+      'event: response.function_call_arguments.delta\ndata: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\\"k\\":1}"}\n\n',
+    ].join(""),
+  );
+  assert.equal(multiFnSse.functionCalls[0]!.deltaArguments, '{"k":0}', "R2 #14: output_index=0 delta must attach to fc_0");
+  assert.equal(multiFnSse.functionCalls[0]!.finalArguments, '{"k":0}', "R2 #14: output_index=0 done must attach to fc_0");
+  assert.equal(multiFnSse.functionCalls[1]!.deltaArguments, '{"k":1}', "R2 #14: output_index=1 delta must attach to fc_1");
+
+  console.log("[PASS] WHATWG SSE spec parser & strict CodeRabbit R2/Audit-2/D002/Audit-1 invariant checks");
 }
 
 async function assertCliAndRunnerGuards(): Promise<void> {
@@ -1125,7 +1199,41 @@ async function assertCliAndRunnerGuards(): Promise<void> {
     await new Promise<void>((resolveClose) => aliasSrv.close(() => resolveClose()));
   }
 
-  console.log("[PASS] CLI validation, quoting, fixture hash, loopback, exact SSE media type, wall-clock deadline, P1-E2 strict keys & mgmt 500 rejection");
+  // CodeRabbit R2 #11: spawned READY payload with spoofed userinfo loopback prefix must be rejected.
+  await assert.rejects(
+    () =>
+      startUpstream({
+        upstreamCmd: `printf 'READY {"port":80,"baseUrl":"http://127.0.0.1:80@example.com"}\\n'`,
+      }),
+    /must not embed credentials|loopback/i,
+  );
+
+  // CodeRabbit R2 #15: test-stub-upstream control validation must return 400 on null reset / unknown release gate.
+  const stubHandle = await startUpstream({ upstreamScript: "native/ocx-e2e/verifier/test-stub-upstream.ts" });
+  try {
+    const nullReset = await fetch(`${stubHandle.baseUrl}/control/reset`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "null",
+    });
+    assert.equal(nullReset.status, 400, "R2 #15: stub /control/reset null body must return 400");
+    const badGate = await fetch(`${stubHandle.baseUrl}/control/release`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gate: "unknown" }),
+    });
+    assert.equal(badGate.status, 400, "R2 #15: stub /control/release unknown gate must return 400");
+    const nullGate = await fetch(`${stubHandle.baseUrl}/control/release`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gate: null }),
+    });
+    assert.equal(nullGate.status, 400, "R2 #15: stub /control/release null gate must return 400");
+  } finally {
+    await stubHandle.stop();
+  }
+
+  console.log("[PASS] CLI validation, quoting, fixture hash, loopback, exact SSE media type, wall-clock deadline, P1-E2 strict keys, R2 #11/#15 & mgmt 500 rejection");
 }
 
 function assertNegativeControls(): void {

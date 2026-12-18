@@ -4,6 +4,7 @@ import http from "node:http";
 import net from "node:net";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
+import { startUpstreamServer } from "./server";
 import type {
   ControlInspectResponse,
   ControlReleaseResponse,
@@ -506,6 +507,7 @@ async function verifyR07B(baseUrl: string): Promise<void> {
     body: JSON.stringify({ model: "m-r07b", input: "eof" }),
   });
   assert.equal(res.status, 200);
+  assert.equal(res.headers.get("connection")?.toLowerCase(), "close", "R07B must send Connection: close");
   const raw = await res.text();
   const { events, trailing } = parseSseText(raw);
 
@@ -513,6 +515,58 @@ async function verifyR07B(baseUrl: string): Promise<void> {
   assert.ok(events.some((ev) => ev.json?.type === "response.output_text.delta" && ev.json?.delta === "before-eof"));
   assert.equal(events.some((ev) => ev.json?.type === "response.completed"), false);
   assert.equal(trailing, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"trun");
+
+  // Also verify on a raw HTTP/1.1 keep-alive client socket that R07B reaches orderly TCP EOF (FIN).
+  await controlReset(baseUrl, "R07B");
+  const finResult = await new Promise<{ status: number; connectionHeader: string | undefined; socketEnded: boolean }>((resolve, reject) => {
+    const req = http.request(
+      `${baseUrl}/p1/v1/responses`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", connection: "keep-alive" },
+      },
+      (httpRes) => {
+        let socketEnded = false;
+        const sock = httpRes.socket;
+        const onSockEnd = () => {
+          socketEnded = true;
+        };
+        sock?.once("end", onSockEnd);
+        httpRes.resume();
+        httpRes.once("end", () => {
+          if (socketEnded || sock?.readableEnded) {
+            resolve({
+              status: httpRes.statusCode ?? 0,
+              connectionHeader: httpRes.headers.connection,
+              socketEnded: true,
+            });
+            return;
+          }
+          const timer = setTimeout(() => {
+            sock?.off("end", onSockEnd);
+            resolve({
+              status: httpRes.statusCode ?? 0,
+              connectionHeader: httpRes.headers.connection,
+              socketEnded: Boolean(sock?.readableEnded || sock?.destroyed),
+            });
+          }, 500);
+          sock?.once("end", () => {
+            clearTimeout(timer);
+            resolve({
+              status: httpRes.statusCode ?? 0,
+              connectionHeader: httpRes.headers.connection,
+              socketEnded: true,
+            });
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end(JSON.stringify({ model: "m-r07b", input: "eof-fin" }));
+  });
+  assert.equal(finResult.status, 200);
+  assert.equal(finResult.connectionHeader?.toLowerCase(), "close");
+  assert.equal(finResult.socketEnded, true, "R07B socket must reach orderly EOF (FIN) after truncated body");
 
   const inspect = await controlInspect(baseUrl);
   assert.equal(inspect.activeResponses, 0, "R07B must leave activeResponses===0");
@@ -699,19 +753,47 @@ async function verifyControlAndEpochIsolation(baseUrl: string): Promise<void> {
     "aborted /control/release upload must not release gate",
   );
 
+  const waitForAdmitted = async (expectedMin: number) => {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      const snap = await controlInspect(baseUrl);
+      if (snap.admittedRequests >= expectedMin) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`timed out waiting for admittedRequests >= ${expectedMin}`);
+  };
+
+  // 2b. Invalid /control/release bodies ({"gate":null}, []) must return 400 without releasing gate.
+  await controlReset(baseUrl, "R01");
+  for (const badBody of ['{"gate":null}', "[]", '{"gate":"unknown"}']) {
+    const badRes = await fetch(`${baseUrl}/control/release`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: badBody,
+    });
+    assert.equal(badRes.status, 400, `expected 400 for invalid release body ${badBody}`);
+  }
+  const afterBadRelease = await controlInspect(baseUrl);
+  assert.equal(afterBadRelease.gates.r01_completion.released, false, "invalid release body must not open gate");
+
   // 3. Pending /p1/v1/responses upload when /control/reset runs MUST be cancelled and not recorded.
   await controlReset(baseUrl, "R01");
   const uploadResult = await new Promise<{ closed: boolean; data: string }>((resolve, reject) => {
     const body = JSON.stringify({ model: "m-r01", input: "slow-upload" });
     const sock = net.connect(portNum, hostname, async () => {
-      sock.write(
-        `POST /p1/v1/responses HTTP/1.1\r\nHost: ${hostname}:${portNum}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body.slice(0, 5)}`,
-      );
-      await new Promise((r) => setTimeout(r, 25));
-      await controlReset(baseUrl, "R08");
-      await new Promise((r) => setTimeout(r, 25));
-      if (!sock.destroyed) {
-        sock.write(body.slice(5));
+      try {
+        sock.write(
+          `POST /p1/v1/responses HTTP/1.1\r\nHost: ${hostname}:${portNum}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body.slice(0, 5)}`,
+        );
+        await waitForAdmitted(1);
+        await controlReset(baseUrl, "R08");
+        await new Promise((r) => setTimeout(r, 15));
+        if (!sock.destroyed) {
+          sock.write(body.slice(5));
+        }
+      } catch (err) {
+        sock.destroy();
+        reject(err);
       }
     });
     let data = "";
@@ -736,12 +818,17 @@ async function verifyControlAndEpochIsolation(baseUrl: string): Promise<void> {
   const staleReleaseResponse = await new Promise<string>((resolve, reject) => {
     const body = JSON.stringify({ gate: "r01_completion" });
     const sock = net.connect(portNum, hostname, async () => {
-      sock.write(
-        `POST /control/release HTTP/1.1\r\nHost: ${hostname}:${portNum}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body.slice(0, 4)}`,
-      );
-      await new Promise((r) => setTimeout(r, 25));
-      await controlReset(baseUrl, "R01");
-      sock.write(body.slice(4));
+      try {
+        sock.write(
+          `POST /control/release HTTP/1.1\r\nHost: ${hostname}:${portNum}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body.slice(0, 4)}`,
+        );
+        await waitForAdmitted(1);
+        await controlReset(baseUrl, "R01");
+        sock.write(body.slice(4));
+      } catch (err) {
+        sock.destroy();
+        reject(err);
+      }
     });
     let resp = "";
     sock.on("data", (c) => {
@@ -790,7 +877,14 @@ async function main(): Promise<void> {
     await verifyControlAndEpochIsolation(ready.baseUrl);
 
     await stopServer(child);
-    console.log("upstream self-check passed: health, R01, R02, R03, R04, R05, R06, R07A, R07B, R07C, R08, epoch-isolation, SIGTERM");
+
+    // Verify concurrent close() calls share the same shutdown promise and wait for full close.
+    const inProc = await startUpstreamServer({ port: 0 });
+    const [p1, p2] = [inProc.close(), inProc.close()];
+    assert.strictEqual(p1, p2, "concurrent close() calls must return the same shutdown promise");
+    await Promise.all([p1, p2]);
+
+    console.log("upstream self-check passed: health, R01, R02, R03, R04, R05, R06, R07A, R07B, R07C, R08, epoch-isolation, concurrent-close, SIGTERM");
   } catch (err) {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGKILL");

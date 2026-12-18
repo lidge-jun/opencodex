@@ -21,6 +21,7 @@ interface GateInternal {
 interface EpochState {
   scenario: ScenarioId;
   nextSeq: number;
+  admittedRequests: number;
   dispatches: UpstreamDispatchRecord[];
   dispatchesByTarget: Record<TargetName, number>;
   gates: Record<GateName, GateInternal>;
@@ -35,6 +36,7 @@ function createEpoch(scenario: ScenarioId): EpochState {
   return {
     scenario,
     nextSeq: 0,
+    admittedRequests: 0,
     dispatches: [],
     dispatchesByTarget: { p1: 0, p2: 0 },
     gates: {
@@ -159,6 +161,10 @@ function readRawBody(req: IncomingMessage, signal?: AbortSignal): Promise<RawBod
   });
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function parseJsonBody(raw: string): { ok: true; value: unknown } | { ok: false } {
   const trimmed = raw.trim();
   if (trimmed.length === 0) return { ok: true, value: {} };
@@ -224,6 +230,7 @@ export async function startUpstreamServer(options?: {
     pathname: string,
   ): Promise<void> => {
     const currentEpoch = epoch;
+    currentEpoch.admittedRequests += 1;
     const startedAtMs = Date.now();
     const abortController = new AbortController();
     currentEpoch.activeAborts.add(abortController);
@@ -356,6 +363,7 @@ export async function startUpstreamServer(options?: {
       const payload: ControlInspectResponse = {
         scenario: epoch.scenario,
         activeResponses: epoch.activeResponses.size,
+        admittedRequests: epoch.admittedRequests,
         dispatches: epoch.dispatches,
         dispatchesByTarget: { ...epoch.dispatchesByTarget },
         gates: {
@@ -376,11 +384,11 @@ export async function startUpstreamServer(options?: {
         return;
       }
       const parsed = parseJsonBody(body.raw);
-      if (!parsed.ok || !parsed.value || typeof parsed.value !== "object") {
+      if (!parsed.ok || !isPlainObject(parsed.value)) {
         sendJson(res, 400, { ok: false, error: "invalid JSON body" });
         return;
       }
-      const scenario = (parsed.value as { scenario?: unknown }).scenario;
+      const scenario = parsed.value.scenario;
       if (!isScenarioId(scenario)) {
         sendJson(res, 400, { ok: false, error: "invalid scenario" });
         return;
@@ -394,17 +402,19 @@ export async function startUpstreamServer(options?: {
 
     if (method === "POST" && pathname === "/control/release") {
       const targetEpoch = epoch;
+      targetEpoch.admittedRequests += 1;
       const body = await readRawBody(req);
       if (body.aborted || res.destroyed) {
         destroyResponseHard(res, req);
         return;
       }
       const parsed = parseJsonBody(body.raw);
-      if (!parsed.ok || !parsed.value || typeof parsed.value !== "object") {
+      if (!parsed.ok || !isPlainObject(parsed.value)) {
         sendJson(res, 400, { ok: false, error: "invalid JSON body" });
         return;
       }
-      const gateName = (parsed.value as { gate?: unknown }).gate ?? "r01_completion";
+      const hasGate = "gate" in parsed.value;
+      const gateName = hasGate ? parsed.value.gate : "r01_completion";
       if (gateName !== "r01_completion") {
         sendJson(res, 400, { ok: false, error: "unknown gate" });
         return;
@@ -479,18 +489,20 @@ export async function startUpstreamServer(options?: {
   const port = address.port;
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  let closed = false;
-  const close = async (): Promise<void> => {
-    if (closed) return;
-    closed = true;
-    teardownEpoch(epoch);
-    for (const socket of sockets) {
-      socket.destroy();
-    }
-    sockets.clear();
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-    });
+  let closePromise: Promise<void> | null = null;
+  const close = (): Promise<void> => {
+    if (closePromise) return closePromise;
+    closePromise = (async () => {
+      teardownEpoch(epoch);
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      sockets.clear();
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    })();
+    return closePromise;
   };
 
   return { server, port, baseUrl, close };

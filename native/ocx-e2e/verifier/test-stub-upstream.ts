@@ -880,7 +880,7 @@ async function handleUpstreamPost(
 
   if (ep.scenario === "R07B") {
     record.statusSent = 200;
-    startSse(res);
+    startSse(res, { connection: "close" });
     writeAndFlush(
       res,
       sseFrame("response.created", {
@@ -996,6 +996,20 @@ function parsePortArg(argv: string[]): number {
 
 const requestedPort = parsePortArg(process.argv.slice(2));
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseControlJsonBody(raw: string): { ok: true; value: unknown } | { ok: false } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { ok: true, value: {} };
+  try {
+    return { ok: true, value: JSON.parse(trimmed) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const pathname = url.pathname;
@@ -1012,9 +1026,13 @@ const server = http.createServer(async (req, res) => {
         destroyResponseHard(res, req);
         return;
       }
-      const parsed = body.raw ? (JSON.parse(body.raw) as { scenario?: string }) : {};
-      const scenario = parsed.scenario as ScenarioId | undefined;
-      if (!scenario || !VALID_SCENARIOS.has(scenario)) {
+      const parsed = parseControlJsonBody(body.raw);
+      if (!parsed.ok || !isPlainObject(parsed.value)) {
+        sendJson(res, 400, { ok: false, error: "invalid_json_body" });
+        return;
+      }
+      const scenario = parsed.value.scenario as ScenarioId | undefined;
+      if (typeof scenario !== "string" || !VALID_SCENARIOS.has(scenario)) {
         sendJson(res, 400, { ok: false, error: "invalid_scenario" });
         return;
       }
@@ -1027,6 +1045,17 @@ const server = http.createServer(async (req, res) => {
       const body = await readBodyText(req);
       if (body.aborted || res.destroyed) {
         destroyResponseHard(res, req);
+        return;
+      }
+      const parsed = parseControlJsonBody(body.raw);
+      if (!parsed.ok || !isPlainObject(parsed.value)) {
+        sendJson(res, 400, { ok: false, error: "invalid_json_body" });
+        return;
+      }
+      const hasGate = "gate" in parsed.value;
+      const gateName = hasGate ? parsed.value.gate : "r01_completion";
+      if (gateName !== "r01_completion") {
+        sendJson(res, 400, { ok: false, error: "unknown_gate" });
         return;
       }
       if (targetEpoch !== activeEpoch || targetEpoch.resetting) {
