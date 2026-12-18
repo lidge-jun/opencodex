@@ -11,6 +11,7 @@ use serde::Serialize;
 use tokio::sync::Notify;
 
 use crate::config::HostConfig;
+use crate::diagnostics;
 
 /// P1-S2: Upper bound on retained in-memory request log rows (FIFO eviction).
 pub const MAX_IN_MEMORY_LOGS: usize = 2000;
@@ -202,7 +203,7 @@ impl UsageLogWriter {
                     };
                     if let Err(msg) = sink(&item.0, &item.1) {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
-                        eprintln!("ocx-host: {msg}");
+                        diagnostics::emit(msg);
                     }
                     let mut q = worker_shared
                         .queue
@@ -215,9 +216,12 @@ impl UsageLogWriter {
             Ok(h) => Some(h),
             Err(err) => {
                 shared.write_failures.fetch_add(1, Ordering::Relaxed);
-                let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-                q.worker_exited = true;
-                eprintln!("ocx-host: failed to spawn usage.jsonl writer thread: {err}");
+                shared
+                    .queue
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .worker_exited = true;
+                diagnostics::emit(format!("failed to spawn usage.jsonl writer thread: {err}"));
                 None
             }
         };
@@ -228,15 +232,20 @@ impl UsageLogWriter {
     }
 
     pub fn enqueue_line(&self, request_id: String, line: String) {
-        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-        if q.shutdown || q.worker_exited || q.lines.len() >= USAGE_WRITER_QUEUE_CAP {
-            self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
-            eprintln!("ocx-host: usage.jsonl writer dropped entry for request_id={request_id}");
-            return;
+        {
+            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            if !(q.shutdown || q.worker_exited || q.lines.len() >= USAGE_WRITER_QUEUE_CAP) {
+                q.lines.push_back((request_id, line));
+                q.enqueued_seq = q.enqueued_seq.saturating_add(1);
+                self.shared.work_cv.notify_one();
+                return;
+            }
         }
-        q.lines.push_back((request_id, line));
-        q.enqueued_seq = q.enqueued_seq.saturating_add(1);
-        self.shared.work_cv.notify_one();
+        // The failure is counted first; the diagnostic is queued after the lock is released.
+        self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
+        diagnostics::emit(format!(
+            "usage.jsonl writer dropped entry for request_id={request_id}"
+        ));
     }
 
     fn record_failure(&self) {
@@ -254,10 +263,11 @@ impl UsageLogWriter {
         while q.completed_seq < target && !q.worker_exited {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                 let unconfirmed = target.saturating_sub(q.completed_seq);
+                drop(q);
                 self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
-                eprintln!(
-                    "ocx-host: usage.jsonl flush timed out with {unconfirmed} unconfirmed entries"
-                );
+                diagnostics::emit(format!(
+                    "usage.jsonl flush timed out with {unconfirmed} unconfirmed entries"
+                ));
                 return false;
             };
             let (guard, _) = self
@@ -274,18 +284,14 @@ impl UsageLogWriter {
 impl Drop for UsageLogWriter {
     fn drop(&mut self) {
         let deadline = Instant::now() + USAGE_DROP_TIMEOUT;
+        let mut timed_out_unconfirmed = 0;
         let exited = {
             let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
             q.shutdown = true;
             self.shared.work_cv.notify_all();
             while !q.worker_exited {
                 let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                    let unconfirmed = q.enqueued_seq.saturating_sub(q.completed_seq);
-                    if unconfirmed > 0 {
-                        eprintln!(
-                            "ocx-host: usage.jsonl shutdown timed out with {unconfirmed} unconfirmed entries"
-                        );
-                    }
+                    timed_out_unconfirmed = q.enqueued_seq.saturating_sub(q.completed_seq);
                     break;
                 };
                 let (guard, _) = self
@@ -297,6 +303,11 @@ impl Drop for UsageLogWriter {
             }
             q.worker_exited
         };
+        if timed_out_unconfirmed > 0 {
+            diagnostics::emit(format!(
+                "usage.jsonl shutdown timed out with {timed_out_unconfirmed} unconfirmed entries"
+            ));
+        }
         if let Some(handle) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take()
             && exited
         {
@@ -440,9 +451,9 @@ impl HostState {
             Ok(line) => self.usage_writer.enqueue_line(req_id, line),
             Err(err) => {
                 self.usage_writer.record_failure();
-                eprintln!(
-                    "ocx-host: failed to serialize usage.jsonl entry for request_id={req_id}: {err}"
-                );
+                diagnostics::emit(format!(
+                    "failed to serialize usage.jsonl entry for request_id={req_id}: {err}"
+                ));
             }
         }
     }

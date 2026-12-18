@@ -100,7 +100,9 @@ fn sanitize_out_of_range_json_numbers(input: &str) -> String {
                 i += 1;
             }
             let token = &input[start..i];
-            if token.parse::<f64>().is_ok_and(|n| !n.is_finite()) {
+            // Only a token that is a JSON number may become null; anything else stays
+            // as written so serde rejects it the way JSON.parse would.
+            if is_json_number_grammar(token) && token.parse::<f64>().is_ok_and(|n| !n.is_finite()) {
                 out.push_str("null");
             } else {
                 out.push_str(token);
@@ -112,6 +114,42 @@ fn sanitize_out_of_range_json_numbers(input: &str) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+/// RFC 8259 `number`: `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?`.
+fn is_json_number_grammar(token: &str) -> bool {
+    let b = token.as_bytes();
+    let digits_from = |mut i: usize| {
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        i
+    };
+    let mut i = usize::from(b.first() == Some(&b'-'));
+    i = match b.get(i) {
+        Some(b'0') => i + 1,
+        Some(b'1'..=b'9') => digits_from(i + 1),
+        _ => return false,
+    };
+    if b.get(i) == Some(&b'.') {
+        let end = digits_from(i + 1);
+        if end == i + 1 {
+            return false;
+        }
+        i = end;
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(b.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let end = digits_from(i);
+        if end == i {
+            return false;
+        }
+        i = end;
+    }
+    i == b.len()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -398,4 +436,26 @@ pub fn record_terminal_relay(
         attempts,
         spend,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_json_lenient;
+
+    #[test]
+    fn overflowing_number_is_replaced_only_when_it_is_valid_json_grammar() {
+        let parsed = parse_json_lenient(r#"{"a":1e400,"b":-1E+400,"c":2}"#).unwrap();
+        assert!(parsed["a"].is_null() && parsed["b"].is_null());
+        assert_eq!(parsed["c"], 2);
+        // JSON.parse rejects these; replacing them with null would accept invalid JSON.
+        for invalid in [
+            r#"{"a":01e400}"#,
+            r#"{"a":1.e400}"#,
+            r#"{"a":-.5e999}"#,
+            r#"{"a":1e+400.5}"#,
+            r#"{"a":-01e999}"#,
+        ] {
+            assert!(parse_json_lenient(invalid).is_none(), "{invalid}");
+        }
+    }
 }
