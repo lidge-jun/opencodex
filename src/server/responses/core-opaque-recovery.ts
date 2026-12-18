@@ -14,7 +14,9 @@ import type { OcxParsedRequest } from "../../types";
 import type { RequestLogContext } from "../request-log";
 import { takeLocalFailureState } from "../request-log-failure-detail";
 import type { AttemptRecoveryKind } from "../../usage/log";
-import { reasoningCiphertextFingerprint, rememberReasoningReplayOpaqueBlobRejection } from "../../responses/reasoning-replay-cache";
+import {
+  MAX_OPAQUE_BLOB_REJECTION_FINGERPRINTS, reasoningCiphertextFingerprint, rememberReasoningReplayOpaqueBlobRejection,
+} from "../../responses/reasoning-replay-cache";
 import { resolvedAdapterWire } from "../../responses/continuation-ownership";
 
 export const OPAQUE_RESPONSES_INPUT_TYPES = new Set([
@@ -517,9 +519,16 @@ export function isXaiReasoningDecryptRejection(bodyText: string): boolean {
   }
 }
 
-function reasoningCiphertexts(input: unknown[] | undefined): string[] {
-  return (input ?? []).flatMap(item => isPlainObject(item) && item.type === "reasoning"
-    && typeof item.encrypted_content === "string" && item.encrypted_content.length > 0 ? [item.encrypted_content] : []);
+function reasoningCiphertexts(input: unknown[] | undefined): Set<string> | undefined {
+  const blobs = new Set<string>();
+  for (const item of input ?? []) {
+    if (!isPlainObject(item) || item.type !== "reasoning") continue;
+    const blob = item.encrypted_content;
+    if (typeof blob !== "string" || !blob) continue;
+    blobs.add(blob);
+    if (blobs.size > MAX_OPAQUE_BLOB_REJECTION_FINGERPRINTS) return undefined;
+  }
+  return blobs.size ? blobs : undefined;
 }
 
 /**
@@ -538,7 +547,7 @@ export async function rememberVetoedReasoningCiphertextRejection(args: {
   const scope = args.parsed._reasoningReplayScope;
   if (args.response.status !== 400 || !scope) return;
   const blobs = reasoningCiphertexts(outboundResponsesInput(args.outboundBody));
-  if (blobs.length === 0) return;
+  if (!blobs) return;
   let text: string;
   try {
     const body = await readBoundedResponseBody(args.response.clone(), { signal: args.signal });
@@ -548,7 +557,7 @@ export async function rememberVetoedReasoningCiphertextRejection(args: {
     return;
   }
   if (!isXaiReasoningDecryptRejection(text)) return;
-  rememberReasoningReplayOpaqueBlobRejection(scope, new Set(blobs.map(reasoningCiphertextFingerprint)));
+  rememberReasoningReplayOpaqueBlobRejection(scope, new Set(Array.from(blobs, reasoningCiphertextFingerprint)), "veto");
 }
 
 
