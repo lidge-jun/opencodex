@@ -1260,16 +1260,34 @@ export function deleteCapturedSession(sessionId: string): boolean {
   return true;
 }
 
-export function clearCapturedSessions(): number {
-  loadFromDiskIfNeeded();
-  const count = sessions.size;
-  for (const id of sessions.keys()) {
-    removeSessionDiskFile(id);
+/** Clear also covers snapshots skipped by the bounded loader. Never inflate files to delete them. */
+function clearStoredSnapshots(stems: Set<string>): void {
+  const dir = sessionsDir();
+  for (const path of [inspectorDir(), dir]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) return;
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Invalid session storage directory");
   }
+  for (const name of readdirSync(dir)) {
+    const suffix = name.endsWith(".json.gz") ? ".json.gz" : name.endsWith(".json") ? ".json" : undefined;
+    if (!suffix) continue;
+    const stem = name.slice(0, -suffix.length);
+    if (!SAFE_ID_RE.test(stem)) continue;
+    const path = join(dir, name);
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
+    unlinkSync(path);
+    stems.add(stem);
+  }
+}
+
+export function clearCapturedSessions(): number {
+  loadSettingsIfNeeded();
+  const stems = new Set(Array.from(sessions.keys(), safeSessionStem));
+  clearStoredSnapshots(stems);
   sessions.clear();
   pendingByRequestId.clear();
   turnSessionIndex.clear();
-  return count;
+  return stems.size;
 }
 
 /** Test helper: resets in-memory cache so tests get a clean slate. */

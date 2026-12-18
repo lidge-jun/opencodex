@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1315,6 +1315,53 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1024 * 1024 });
     resetSessionInspectorForTests();
     expect(listCapturedSessions().map(session => session.id)).toEqual(["conv-small"]);
+  });
+
+  test("clear removes unloaded and legacy snapshots without clearing settings or unrelated files", async () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("conv-small");
+    const dir = sessionsPath();
+    const large = copySnapshot("conv-small", "conv-large", 2 * 1024 * 1024);
+    setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1024 * 1024 });
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions().map(session => session.id)).toEqual(["conv-small"]);
+    expect(existsSync(large)).toBe(true);
+    writeFileSync(join(dir, "conv-legacy.json"), "{}");
+    writeFileSync(join(dir, "conv-small.json"), "{}");
+    writeFileSync(join(dir, "keep.txt"), "keep");
+    writeFileSync(join(dir, "session.json.gz.tmp"), "pending");
+    mkdirSync(join(dir, "keep.json"));
+    const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+    expect(res?.status).toBe(200);
+    expect(await res?.json()).toMatchObject({ ok: true, cleared: 3 });
+    expect(readdirSync(dir).sort()).toEqual(["keep.json", "keep.txt", "session.json.gz.tmp"]);
+    setSessionInspectorLoadLimitsForTests(null);
+    resetSessionInspectorForTests();
+    expect(isSessionInspectorEnabled()).toBe(true);
+    expect(listCapturedSessions()).toEqual([]);
+    expect(clearCapturedSessions()).toBe(0);
+  });
+
+  test("clear refuses an invalid storage directory without exposing local paths", async () => {
+    const dir = sessionsPath();
+    mkdirSync(join(tempHome, "session-inspector"), { recursive: true });
+    writeFileSync(dir, "preserve");
+    const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+    expect(res?.status).toBe(500);
+    expect(await res?.json()).toEqual({ error: "session_clear_failed" });
+    expect(readFileSync(dir, "utf8")).toBe("preserve");
+  });
+
+  test("clear leaves a redirected snapshot directory untouched", async () => {
+    const target = join(tempHome, "elsewhere");
+    mkdirSync(target);
+    const keep = join(target, "sample.json.gz");
+    writeFileSync(keep, "keep");
+    mkdirSync(join(tempHome, "session-inspector"));
+    symlinkSync(target, sessionsPath(), process.platform === "win32" ? "junction" : "dir");
+    const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+    expect(res?.status).toBe(500);
+    expect(readFileSync(keep, "utf8")).toBe("keep");
   });
 
   test("reads only the newest maxSessions snapshots", () => {

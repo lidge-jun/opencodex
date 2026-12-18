@@ -78,7 +78,12 @@ export async function handleSessionInspectorRoutes(ctx: ManagementContext): Prom
   }
 
   if (url.pathname === "/api/session-inspector/clear" && req.method === "POST") {
-    const cleared = clearCapturedSessions();
+    let cleared: number;
+    try {
+      cleared = clearCapturedSessions();
+    } catch {
+      return jsonResponse({ error: "session_clear_failed" }, 500, req, config);
+    }
     return jsonResponse({ ok: true, cleared, settings: getSessionInspectorSettingsState() }, 200, req, config);
   }
 
