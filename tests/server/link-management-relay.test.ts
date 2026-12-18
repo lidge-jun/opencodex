@@ -585,7 +585,10 @@ describe("Remote Link management relay on the Home", () => {
     expect(models.status).toBe(200);
     const modelsText = await models.text();
     expect(modelsText).not.toContain(PROVIDER_SECRET);
-    expect(Array.isArray(JSON.parse(modelsText))).toBe(true);
+    // The configured roster without discovery: the static `models` id, not ids only discovery finds.
+    const rows = JSON.parse(modelsText) as Array<{ provider: string; id: string; namespaced?: string }>;
+    expect(rows.some(row => row.provider === "mock" && row.id === "test-model")).toBe(true);
+    expect(rows.filter(row => row.provider === "live")).toEqual([]);
     expect(upstreamHits).toBe(0);
   });
 

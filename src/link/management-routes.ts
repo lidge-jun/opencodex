@@ -57,10 +57,11 @@ const READ_PATHS = new Set(LINK_MANAGEMENT_READ_PATHS);
  * `/api/model-presets`, `/api/subagent-models` and `/api/subagent-model-fallback` are absent for
  * the same reason: they run live provider discovery and may persist initial model selection. The
  * preset preview exists only to decide a write a Child cannot make. `/api/models` and
- * `/api/selected-models` are listed because inside a passive read the management model rows and
- * `fetchAllModels` skip discovery and the entitlement refresh (`src/server/management/model-rows.ts`,
- * `src/server/management/shared.ts`) and the price-catalog refresh does not start, so they answer
- * with the native, custom and selected rows the Home already holds (#9865).
+ * `/api/selected-models` are listed because a passive read skips discovery, the entitlement
+ * refresh and the price-catalog refresh (#9865). `/api/models` then lists the native and custom
+ * rows plus each provider's configured ids (`configuredProviderRoster`: default seed, `models`,
+ * `retainModels`); ids only discovery would find are absent. `/api/selected-models` answers the
+ * stored selections, with an empty `available` map.
  */
 const REFRESH_KEYS = ["refresh", "reload", "force", "quota"];
 
