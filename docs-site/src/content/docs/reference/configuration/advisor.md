@@ -16,6 +16,9 @@ never sees — even a worker that never spawns anything can be advised.
 
 ## External clients and full context
 
+`ocx advisor mcp` accepts both legacy clients and clients that negotiate MCP `2026-07-28`.
+Codex can share one helper between chats when their launch settings, working directory and account match. Project-specific launch settings can produce separate helpers. A model request starts when a client calls the consultation tool.
+
 `autoMountMcp` defaults to `false`. Enable it with `ocx advisor set --auto-mount-mcp on` to follow compatible active routes, or choose explicit clients with `--mcp-clients <ids>`; `auto` clears the explicit list and `none` selects no clients. External clients can use the `consult_advisor` MCP tool served by `ocx advisor mcp`, or start a consultation with `ocx advisor consult --question "..."` and poll it with `ocx advisor consult --consultation-id <id>`. Current context-sharing consent is required.
 
 `context` is the default bounded context. `question-only` sends the question alone and pauses automatic consultations. In `full` mode, context limits expand. Local transcript attachment requires `full` mode in both the CLI and the management API. Operators select the matching transcript with `--task-id` in the CLI, or with `sessionId`, `taskId`, or a permitted `transcriptPath` in the API. MCP session and task IDs only scope the adaptive consultation budget. In MCP, include relevant material in `question` for `question-only` mode and in `context` for `context` or `full` mode. If a transcript is found and attached, its text and tool results may be sent to the configured Advisor provider.

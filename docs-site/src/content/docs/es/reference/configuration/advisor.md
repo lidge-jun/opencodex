@@ -11,6 +11,9 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 ## Clientes externos y contexto completo
 
+`ocx advisor mcp` admite clientes anteriores y clientes que negocian MCP `2026-07-28`.
+Codex puede compartir un proceso entre chats cuando coinciden la configuración de inicio, el directorio de trabajo y la cuenta. Una configuración específica del proyecto puede crear procesos separados. La solicitud al modelo empieza cuando un cliente llama a la herramienta de consulta.
+
 `autoMountMcp` está desactivado por defecto. Actívalo con `ocx advisor set --auto-mount-mcp on` para seguir rutas compatibles, o elige clientes con `--mcp-clients <ids>`. `auto` borra la lista explícita y `none` no selecciona clientes. Los clientes externos pueden usar `consult_advisor` mediante `ocx advisor mcp`, o `ocx advisor consult --question "..."` y consultar el resultado con `ocx advisor consult --consultation-id <id>`. Se exige consentimiento vigente.
 
 `context` comparte contexto limitado. `question-only` envía solo la pregunta y pausa las consultas automáticas. Para adjuntar una transcripción local que coincida, el operador debe usar el modo `full` e indicar `--task-id` en la CLI, o bien `sessionId`, `taskId` o una ruta permitida en `transcriptPath` en la API de administración. En MCP, los ID solo sirven para aplicar el límite de consultas adaptativas. En MCP, incluye el material pertinente en `question` en el modo `question-only` y en `context` en los modos `context` y `full`. El texto de la transcripción y los resultados de las herramientas pueden enviarse al proveedor del asesor si se encuentra la transcripción.
