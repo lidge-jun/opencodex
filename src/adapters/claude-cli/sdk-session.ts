@@ -39,6 +39,7 @@ import type { CodeBuddyToolBridge } from "../codebuddy/tool-bridge";
 import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import {
   claimClaudeSession,
+  matchesClaudeSession,
   keepClaudeSession,
   scheduleWorkspaceRemovalOnClose,
   sha256Hex,
@@ -52,6 +53,7 @@ import { trackClaudeChild } from "./shutdown";
 import {
   buildStableClaudeConversationInput,
   buildStableClaudeDeltaInput,
+  planClaudeReplay,
   hashCanonicalClaudeMessage,
 } from "./stable-replay";
 import {
@@ -731,13 +733,65 @@ function enrichFreshUserFrame(line: string, sessionId: string, uuid: string): st
   return line;
 }
 
+function sessionFingerprint(input: PersistentClaudeTurnInput, binary: string): ClaudeSessionFingerprint {
+  const { parsed, bridge, stagedSystemPrompt } = input;
+  return {
+    modelId: parsed.modelId,
+    effort: input.effort ?? "",
+    thinkingKey: JSON.stringify({
+      thinkingEnabled: parsed.options.thinkingEnabled ?? null,
+      hideThinkingSummary: parsed.options.hideThinkingSummary ?? null,
+    }),
+    systemKey: sha256Hex(stagedSystemPrompt),
+    toolsKey: sha256Hex(JSON.stringify({
+      tools: bridge.tools,
+      emitted: [...bridge.emittedNameMap],
+      requireToolCall: bridge.requireToolCall,
+      toolChoice: parsed.options.toolChoice ?? null,
+    })),
+    envKey: sha256Hex(JSON.stringify({
+      binary,
+      configDir: process.env.CLAUDE_CONFIG_DIR?.trim() ?? "",
+      autoCompactWindow: input.autoCompactWindow ?? null,
+    })),
+  };
+}
+
+function replayOptions({ provider, parsed, toolBridge }: PersistentClaudeTurnInput) {
+  const vendorNameByWire = toolBridge?.projectHistoryToolNames
+    ? new Map([...toolBridge.emittedNameMap].map(([emitted, wire]) => [wire, emitted]))
+    : undefined;
+
+  const explicitWindow = modelRecordValue(provider.modelContextWindows, parsed.modelId);
+  const suffixed1m = explicitWindow === undefined && /\[1m\]$/i.test(parsed.modelId) ? 1_000_000 : undefined;
+  const baseModelId = modelIdWithoutBracketSuffix(parsed.modelId);
+  const baseWindow = explicitWindow === undefined && suffixed1m === undefined && baseModelId !== parsed.modelId
+    ? modelRecordValue(provider.modelContextWindows, baseModelId)
+    : undefined;
+  const historyCharLimit = projectedHistoryCharLimit(
+    explicitWindow ?? suffixed1m ?? baseWindow ?? provider.contextWindow,
+  );
+  return { vendorNameByWire, historyCharLimit };
+}
+
+/** Only block a lossy fallback when the retained session could have accepted the delta. */
+export function storageFallbackLosesHistory(input: PersistentClaudeTurnInput): boolean {
+  const { provider, parsed, owner, deps } = input;
+  const profile = resolveProfileByBaseUrl(CLAUDE_CLI_PROFILES, provider.baseUrl);
+  const binary = profile && resolveCodingAgentBinary(profile, deps.which);
+  if (!binary || !matchesClaudeSession(owner, sessionFingerprint(input, binary),
+    parsed.context.messages.filter(message => message.role !== "developer"))) return false;
+  const { vendorNameByWire, historyCharLimit } = replayOptions(input);
+  return planClaudeReplay(parsed, { vendorNameByWire, maxHistoryChars: historyCharLimit }).omitted > 0;
+}
+
 /**
  * Run one owned-conversation Claude CLI turn using persistent stream-json sessions with live
  * process reuse, `--resume=<session_id>` continuation, strict prefix/config validation, and
  * GOAT2 stream-json control/diagnostics parity.
  */
 export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput): Promise<void> {
-  const { provider, parsed, incoming, emit, owner, bridge, toolBridge, stagedSystemPrompt, deps } = input;
+  const { provider, parsed, incoming, emit, owner, toolBridge, stagedSystemPrompt, deps } = input;
   const spawnFn = deps.spawn ?? nodeSpawn;
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
@@ -780,27 +834,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
     return;
   }
 
-  const fingerprint: ClaudeSessionFingerprint = {
-    modelId: parsed.modelId,
-    effort: input.effort ?? "",
-    thinkingKey: JSON.stringify({
-      thinkingEnabled: parsed.options.thinkingEnabled ?? null,
-      hideThinkingSummary: parsed.options.hideThinkingSummary ?? null,
-    }),
-    systemKey: sha256Hex(stagedSystemPrompt),
-    toolsKey: sha256Hex(JSON.stringify({
-      tools: bridge.tools,
-      emitted: [...bridge.emittedNameMap],
-      requireToolCall: bridge.requireToolCall,
-      toolChoice: parsed.options.toolChoice ?? null,
-    })),
-    envKey: sha256Hex(JSON.stringify({
-      binary,
-      configDir: process.env.CLAUDE_CONFIG_DIR?.trim() ?? "",
-      autoCompactWindow: input.autoCompactWindow ?? null,
-    })),
-  };
-
+  const fingerprint = sessionFingerprint(input, binary);
   const nonDeveloperMessages = parsed.context.messages.filter(m => m.role !== "developer");
   let claimed = claimClaudeSession<LiveClaudeProcess>(owner, fingerprint, nonDeveloperMessages);
   if (claimed?.reaping) {
@@ -818,19 +852,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
     ? new Set(toolBridge.emittedNameMap.values())
     : undefined;
   const allowedToolNames = toolBridge ? new Set(toolBridge.emittedNameMap.keys()) : undefined;
-  const vendorNameByWire = toolBridge?.projectHistoryToolNames
-    ? new Map([...toolBridge.emittedNameMap].map(([emitted, wire]) => [wire, emitted]))
-    : undefined;
-
-  const explicitWindow = modelRecordValue(provider.modelContextWindows, parsed.modelId);
-  const suffixed1m = explicitWindow === undefined && /\[1m\]$/i.test(parsed.modelId) ? 1_000_000 : undefined;
-  const baseModelId = modelIdWithoutBracketSuffix(parsed.modelId);
-  const baseWindow = explicitWindow === undefined && suffixed1m === undefined && baseModelId !== parsed.modelId
-    ? modelRecordValue(provider.modelContextWindows, baseModelId)
-    : undefined;
-  const historyCharLimit = projectedHistoryCharLimit(
-    explicitWindow ?? suffixed1m ?? baseWindow ?? provider.contextWindow,
-  );
+  const { vendorNameByWire, historyCharLimit } = replayOptions(input);
 
   let sendOrdinal = 0;
 

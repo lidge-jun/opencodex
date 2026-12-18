@@ -161,6 +161,22 @@ function retireKept(entry: KeptClaudeSession, removeWorkspace = true): Promise<v
   );
 }
 
+/** Check without consuming a live child or its cold-resume entry. */
+export function matchesClaudeSession(
+  owner: ClaudeResumeOwner,
+  fingerprint: ClaudeSessionFingerprint,
+  messages: readonly OcxMessage[],
+): boolean {
+  const entry = keptSessions.get(owner.key);
+  if (!entry || owner.signal.aborted || !fingerprintsEqual(entry.fingerprint, fingerprint)
+    || messages.length <= entry.expectedHashes.length) return false;
+  try {
+    return entry.expectedHashes.every((hash, index) => hashCanonicalClaudeMessage(messages[index]!) === hash);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Claim a kept session for an owned conversation if and only if:
  * - the owner lifetime is still active,
@@ -180,26 +196,12 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
   const entry = keptSessions.get(owner.key);
   if (!entry) return undefined;
 
+  const prefixMatches = matchesClaudeSession(owner, fingerprint, nonDeveloperMessages);
   keptSessions.delete(owner.key);
   entry.clearTimeoutFn(entry.timer);
   if (entry.liveTimer !== undefined) {
     entry.clearTimeoutFn(entry.liveTimer);
     entry.liveTimer = undefined;
-  }
-
-  let prefixMatches = fingerprintsEqual(entry.fingerprint, fingerprint)
-    && nonDeveloperMessages.length > entry.expectedHashes.length;
-  if (prefixMatches) {
-    try {
-      for (let i = 0; i < entry.expectedHashes.length; i++) {
-        if (hashCanonicalClaudeMessage(nonDeveloperMessages[i]!) !== entry.expectedHashes[i]) {
-          prefixMatches = false;
-          break;
-        }
-      }
-    } catch {
-      prefixMatches = false;
-    }
   }
 
   if (!prefixMatches) {

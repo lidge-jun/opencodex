@@ -19,8 +19,8 @@ import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import { checkClaudeUsageAdmission, containsClaudeResetClock, recordClaudeUsageRefusal, type ClaudeAdmission } from "./usage-admission";
 import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stableClaudeToolBridge } from "./stable-replay";
 import { parseValidAutoCompactWindow } from "./stream-control";
-import { runPersistentClaudeTurn, type ClaudePersistentDeps } from "./sdk-session";
-import { claudeTranscriptCapacity } from "./transcript-capacity";
+import { runPersistentClaudeTurn, storageFallbackLosesHistory, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
+import { claudeTranscriptCapacity, waitForTranscriptCapacity } from "./transcript-capacity";
 export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
@@ -375,10 +375,15 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
       };
 
       const owner = parsed._acpResumeOwner;
-      const keepSession = owner && !owner.signal.aborted && await (deps.transcriptCapacity ?? claudeTranscriptCapacity)();
-      if (keepSession && !owner.signal.aborted) {
+      const keepSession = owner && !owner.signal.aborted
+        && await waitForTranscriptCapacity(deps.transcriptCapacity ?? claudeTranscriptCapacity, incoming.abortSignal);
+      if (incoming.abortSignal?.aborted) {
+        emit({ type: "error", message: "Coding-agent turn was aborted before start.", retryable: false });
+        return;
+      }
+      if (owner && !owner.signal.aborted) {
         const autoCompactWindow = parseValidAutoCompactWindow(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
-        await runPersistentClaudeTurn({
+        const turn: PersistentClaudeTurnInput = {
           provider,
           parsed,
           incoming,
@@ -395,8 +400,24 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           classifyFailure: classifyClaudeFailure,
           onCliOutputError,
           deps: { ...deps, which: deps.which ?? findClaudeCliBinary },
-        });
-        return;
+        };
+        if (keepSession) {
+          await runPersistentClaudeTurn(turn);
+          return;
+        }
+        let losesHistory: boolean;
+        try {
+          losesHistory = storageFallbackLosesHistory(turn);
+        } catch {
+          emit({ type: "error", status: 502, errorType: "upstream_error", message: "Claude replay could not be prepared.", retryable: false });
+          return;
+        }
+        if (losesHistory) {
+          emit({ type: "error", status: 413, errorType: "invalid_request_error", code: "context_length_exceeded",
+            message: "Claude session storage is unavailable and stateless replay would omit history. Restore storage or compact the conversation.",
+            retryable: false });
+          return;
+        }
       }
 
       // argv is world-readable via process listing, so the folded system+developer prompt is staged

@@ -167,6 +167,7 @@ function standardDeps(spawn: ClaudeCliAdapterDeps["spawn"], extra: Partial<Claud
   return {
     which: () => "/usr/local/bin/claude",
     usageAdmission: async () => ({ state: "ok" }),
+    transcriptCapacity: async () => true,
     killGraceMs: 25,
     reapTimeoutMs: 100,
     interruptGraceMs: 40,
@@ -177,6 +178,44 @@ function standardDeps(spawn: ClaudeCliAdapterDeps["spawn"], extra: Partial<Claud
 }
 
 describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & --resume", () => {
+  test("a lossy storage fallback fails before dispatch and preserves the matching session", async () => {
+    const { owner } = makeOwner("storage-continuity");
+    let capacity = true;
+    let sends = 0;
+    let spawns = 0;
+    const adapter = createClaudeCliAdapter(makeProvider(), standardDeps(() => {
+      spawns++;
+      return createInteractiveChild((frame, child) => {
+        if (frame.type === "control_request") {
+          child.emitFrame({ type: "control_response",
+            response: { subtype: "success", request_id: frame.request_id, response: { commands: [] } } });
+        } else if (frame.type === "user") {
+          sends++;
+          child.emitFrame({ type: "stream_event",
+            event: { type: "content_block_delta", delta: { type: "text_delta", text: "OK" } } });
+          child.emitFrame({ type: "result", subtype: "success", is_error: false, session_id: "storage-session",
+            usage: { input_tokens: 5, output_tokens: 2 } });
+        }
+      }) as unknown as ChildProcess;
+    }, { transcriptCapacity: async () => capacity }));
+    const first: OcxMessage = { role: "user", content: "x".repeat(200_001), timestamp: 1 };
+    const start = makeParsed({ _acpResumeOwner: owner, context: { messages: [first] } });
+    expect((await runTurn(adapter, start)).at(-1)?.type).toBe("done");
+    const follow = makeParsed({ _acpResumeOwner: owner, context: { messages: [
+      first, { role: "assistant", content: [{ type: "text", text: "OK" }], timestamp: 2 },
+      { role: "user", content: "next", timestamp: 3 },
+    ] } });
+    capacity = false;
+    expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining({
+      type: "error", status: 413, code: "context_length_exceeded", retryable: false,
+    })]);
+    expect(sends).toBe(1);
+    capacity = true;
+    expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+    expect(sends).toBe(2);
+    expect(spawns).toBe(1);
+  });
+
   test("multi-turn owned conversation reuses live process and sends ONLY the delta turn", async () => {
     const { owner } = makeOwner("conv-live-1");
     const spawnedArgs: string[][] = [];

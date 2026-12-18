@@ -4,10 +4,57 @@ import { join, resolve } from "node:path";
 
 // Admission thresholds, not a disk quota. Already-running children can still append.
 const DEFAULT_LIMITS = { bytes: 256 * 1024 * 1024, entries: 512 };
-const pending = new Map<string, Promise<boolean>>();
+// Timed-out filesystem calls are not cancellable. Retain their settled admission
+// until the underlying work drains, even if the configured directory changes.
+export function createTranscriptAdmission(
+  inspect: (directory: string, signal: AbortSignal) => Promise<boolean>,
+  timeoutMs = 1_500,
+) {
+  const pending = new Map<string, Promise<boolean>>();
+  return (directory: string): Promise<boolean> => {
+    const current = pending.get(directory);
+    if (current) return current;
+    if (pending.size >= 4) return Promise.resolve(false);
+    const controller = new AbortController();
+    const admission = new Promise<boolean>(resolve => {
+      const timer = setTimeout(() => {
+        controller.abort();
+        resolve(false);
+      }, timeoutMs);
+      const finish = (allowed: boolean) => {
+        clearTimeout(timer);
+        pending.delete(directory);
+        resolve(allowed);
+      };
+      void Promise.resolve().then(() => inspect(directory, controller.signal))
+        .then(finish, () => finish(false));
+    });
+    pending.set(directory, admission);
+    return admission;
+  };
+}
+
+const admit = createTranscriptAdmission((directory, signal) =>
+  projectHasTranscriptCapacity(directory, DEFAULT_LIMITS, signal));
+
+/** Only detach this waiter. Other turns can still use the shared result. */
+export async function waitForTranscriptCapacity(
+  check: () => Promise<boolean>, signal?: AbortSignal,
+): Promise<boolean> {
+  if (signal?.aborted) return false;
+  if (!signal) return check();
+  let cancel!: () => void;
+  const aborted = new Promise<false>(resolve => { cancel = () => resolve(false); });
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    return await Promise.race([check(), aborted]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
 
 /** Inspect one project, without reading transcripts, traversing subdirectories or deleting files. */
-export async function projectHasTranscriptCapacity(directory: string, limits = DEFAULT_LIMITS): Promise<boolean> {
+export async function projectHasTranscriptCapacity(directory: string, limits = DEFAULT_LIMITS, signal?: AbortSignal): Promise<boolean> {
   try {
     let project;
     try {
@@ -15,21 +62,30 @@ export async function projectHasTranscriptCapacity(directory: string, limits = D
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOENT";
     }
-    if (!project.isDirectory() || project.isSymbolicLink()) return false;
+    if (signal?.aborted || !project.isDirectory() || project.isSymbolicLink()) return false;
     let bytes = 0;
     let entries = 0;
     const batch: string[] = [];
     const measure = async (): Promise<boolean> => {
-      const files = await Promise.all(batch.map(path => lstat(path)));
+      if (signal?.aborted) return false;
+      const files = await Promise.allSettled(batch.map(path => lstat(path)));
       batch.length = 0;
-      for (const file of files) {
+      if (signal?.aborted) return false;
+      for (const result of files) {
+        if (result.status === "rejected") return false;
+        const file = result.value;
         if (!file.isFile() || !Number.isSafeInteger(file.size) || file.size < 0) return false;
         bytes += file.size;
       }
       return bytes < limits.bytes;
     };
-    for await (const entry of await opendir(directory)) {
-      if (++entries >= limits.entries) return false;
+    const handle = await opendir(directory);
+    if (signal?.aborted) {
+      await handle.close();
+      return false;
+    }
+    for await (const entry of handle) {
+      if (signal?.aborted || ++entries >= limits.entries) return false;
       if (!entry.name.endsWith(".jsonl")) continue;
       batch.push(join(directory, entry.name));
       if (batch.length === 16 && !await measure()) return false;
@@ -49,11 +105,7 @@ export function claudeTranscriptCapacity(): Promise<boolean> {
     if (!project || project.length > 200) return Promise.resolve(false);
     const config = process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
     const directory = resolve(config, "projects", project);
-    const current = pending.get(directory);
-    if (current) return current;
-    const check = projectHasTranscriptCapacity(directory).finally(() => pending.delete(directory));
-    pending.set(directory, check);
-    return check;
+    return admit(directory);
   } catch {
     return Promise.resolve(false);
   }

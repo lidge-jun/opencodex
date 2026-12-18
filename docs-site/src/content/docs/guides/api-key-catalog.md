@@ -977,6 +977,8 @@ without an active conversation owner, and persistent/resumable sessions with `--
   directory, OpenCodex switches to stateless replay for subsequent turns. Replay can use more
   input tokens. The same fallback applies if the directory cannot be checked safely, including
   [long project names that Claude Code hashes](https://code.claude.com/docs/en/sessions).
+  The check times out after 1.5 seconds. If replay would omit history from a matching retained
+  session, the turn fails with HTTP 413. Restore storage access or compact the conversation.
   Existing transcripts stay in place. Active turns can still write past the threshold.
 - **System prompt:** the caller's system and developer prompts replace the Claude Code preset
   (`--system-prompt-file`), so the turn answers the client's contract rather than the harness

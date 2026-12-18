@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
-import { claudeTranscriptCapacity, projectHasTranscriptCapacity } from "../../src/adapters/claude-cli/transcript-capacity";
+import { claudeTranscriptCapacity, createTranscriptAdmission, projectHasTranscriptCapacity } from "../../src/adapters/claude-cli/transcript-capacity";
 import { Readable, Writable } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -432,6 +432,57 @@ describe("claude-cli runTurn fails closed before any spawn", () => {
 });
 
 describe("claude-cli transcript storage", () => {
+  test("a stalled inventory expires once and does not queue replacement work before draining", async () => {
+    let release!: (value: boolean) => void;
+    const stalled = new Promise<boolean>(resolve => { release = resolve; });
+    const probes: AbortSignal[] = [];
+    const admit = createTranscriptAdmission(async (_path, signal) => {
+      probes.push(signal);
+      return probes.length === 1 ? stalled : true;
+    }, 10);
+    const first = admit("fixture");
+    expect(admit("fixture")).toBe(first);
+    expect(await first).toBe(false);
+    expect(probes[0]?.aborted).toBe(true);
+    expect(admit("fixture")).toBe(first);
+    expect(probes).toHaveLength(1);
+    release(true);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(await first).toBe(false);
+    expect(await admit("fixture")).toBe(true);
+    expect(probes).toHaveLength(2);
+  });
+
+  test("aborting one owner releases its wait without starting a runner or cancelling a peer", async () => {
+    let started!: () => void;
+    let finish!: (allowed: boolean) => void;
+    const waiting = new Promise<void>(resolve => { started = resolve; });
+    const pending = new Promise<boolean>(resolve => { finish = resolve; });
+    let checks = 0;
+    const admit = createTranscriptAdmission(async () => { checks++; started(); return pending; });
+    const controller = new AbortController();
+    const owner = new AbortController();
+    let launches = 0;
+    const adapter = createClaudeCliAdapter(provider(), {
+      usageAdmission: async () => ({ state: "ok" }),
+      transcriptCapacity: () => admit("fixture"),
+      which: () => { launches++; return undefined; },
+    });
+    const events: AdapterEvent[] = [];
+    const turn = adapter.runTurn!(parsed({ _acpResumeOwner: { key: "storage", signal: owner.signal } }),
+      incoming(controller.signal), e => events.push(e));
+    await waiting;
+    const peer = admit("fixture");
+    controller.abort();
+    await turn;
+    expect(events).toEqual([expect.objectContaining({ type: "error", retryable: false })]);
+    expect(launches).toBe(0);
+    finish(true);
+    expect(await peer).toBe(true);
+    expect(checks).toBe(1);
+    owner.abort();
+  });
+
   test("coalesces only overlapping checks and respects the child configuration root", async () => {
     const root = mkdtempSync(join(tmpdir(), "ocx-cli-project-"));
     const previous = process.env.CLAUDE_CONFIG_DIR;
