@@ -16,6 +16,7 @@ import {
 } from "../src/components/session-inspector/scroll-memory";
 import type { CapturedTurn, SessionSummary } from "../src/components/session-inspector/api";
 import Sessions from "../src/pages/Sessions";
+import { SessionSettingsPanel } from "../src/components/session-inspector/SessionSettingsPanel";
 
 const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "Node", "Element", "IS_REACT_ACT_ENVIRONMENT"] as const;
 let previousGlobals: Record<(typeof globals)[number], unknown>;
@@ -53,6 +54,30 @@ afterEach(async () => {
 });
 
 describe("Sessions page", () => {
+  test("Clear all reaches unloaded captures, including empty files, but respects busy and empty states", async () => {
+    const host = testWindow.document.createElement("div");
+    testWindow.document.body.appendChild(host);
+    root = createRoot(host);
+    let clicks = 0;
+    const button = async (storageBytes: number, hasStoredSnapshots?: boolean, busy = false) => {
+      const state = {
+        settings: { enabled: false, persistToDisk: false, maxSessions: 40, maxTurnsPerSession: 120, maxDiskMb: 64, redactSecrets: true },
+        effectiveEnabled: false, envForced: false, sessionCount: 0, activeSessionCount: 0, storageBytes, hasStoredSnapshots,
+      };
+      await act(async () => {
+        root!.render(<LanguageProvider><SessionSettingsPanel state={state} busy={busy}
+          onUpdate={() => {}} onClearAll={() => { clicks++; }} /></LanguageProvider>);
+      });
+      return [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === "Clear all")!;
+    };
+    expect((await button(0)).disabled).toBe(true);
+    expect((await button(1024)).disabled).toBe(false);
+    expect((await button(0, true, true)).disabled).toBe(true);
+    (await button(0, true)).click();
+    expect(clicks).toBe(1);
+    expect((await button(0, false)).disabled).toBe(true);
+  });
+
   test("lists sessions and opens the inspector with tree, divergence banner, cache cutoff, and outline", async () => {
     const settings = {
       settings: { enabled: true, persistToDisk: true, maxSessions: 40, maxTurnsPerSession: 120, maxDiskMb: 64, redactSecrets: true },

@@ -600,29 +600,33 @@ export function getSessionInspectorSettings(): SessionInspectorSettings {
   return { ...cachedSettings };
 }
 
-function snapshotBytes(path: string): number {
+function snapshotBytes(path: string): number | undefined {
   try {
     const entry = lstatSync(path, { throwIfNoEntry: false });
-    return entry?.isFile() ? entry.size : 0;
+    return entry?.isFile() ? entry.size : undefined;
   } catch {
-    return 0;
+    return undefined;
   }
 }
 
 function measureSessionDiskBytes(sessionId: string): number {
-  return snapshotBytes(sessionGzPath(sessionId)) + snapshotBytes(legacySessionJsonPath(sessionId));
+  return (snapshotBytes(sessionGzPath(sessionId)) ?? 0) + (snapshotBytes(legacySessionJsonPath(sessionId)) ?? 0);
 }
 
-function measureStorageBytes(): number {
-  let total = 0;
+function measureStorage(): { storageBytes: number; hasStoredSnapshots: boolean } {
+  const usage = { storageBytes: 0, hasStoredSnapshots: false };
   try {
     const dir = sessionsDir();
-    if (!existsSync(dir)) return 0;
+    if (!existsSync(dir)) return usage;
     for (const file of readdirSync(dir)) {
-      if (snapshotStem(file)) total += snapshotBytes(join(dir, file));
+      if (!snapshotStem(file)) continue;
+      const bytes = snapshotBytes(join(dir, file));
+      if (bytes === undefined) continue;
+      usage.hasStoredSnapshots = true;
+      usage.storageBytes += bytes;
     }
   } catch { /* ignore */ }
-  return total;
+  return usage;
 }
 
 export function getSessionInspectorSettingsState(): SessionInspectorSettingsState {
@@ -638,7 +642,7 @@ export function getSessionInspectorSettingsState(): SessionInspectorSettingsStat
     envForced: isSessionInspectorEnvForced(),
     sessionCount: sessions.size,
     activeSessionCount,
-    storageBytes: measureStorageBytes(),
+    ...measureStorage(),
   };
 }
 
@@ -754,7 +758,7 @@ function enforceRetention(): void {
   // before ever deleting whole sessions.
   if (cachedSettings.persistToDisk) {
     const maxBytes = cachedSettings.maxDiskMb * 1024 * 1024;
-    let totalBytes = measureStorageBytes();
+    let totalBytes = measureStorage().storageBytes;
 
     // 3a: strip remaining rawBodyJson from oldest sessions first and re-persist.
     if (totalBytes > maxBytes) {
@@ -1271,30 +1275,38 @@ export function deleteCapturedSession(sessionId: string): boolean {
 }
 
 /** Clear also covers snapshots skipped by the bounded loader. Never inflate files to delete them. */
-function clearStoredSnapshots(stems: Set<string>): void {
+function clearStoredSnapshots(stems: Set<string>, remove: (path: string) => void): boolean {
   const dir = sessionsDir();
   for (const path of [inspectorDir(), dir]) {
     const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (!stat) return;
+    if (!stat) return true;
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Invalid session storage directory");
   }
+  let complete = true;
   for (const name of readdirSync(dir)) {
     const stem = snapshotStem(name);
     if (!stem) continue;
-    const path = join(dir, name);
-    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
-    unlinkSync(path);
-    stems.add(stem);
+    try {
+      const path = join(dir, name);
+      if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
+      remove(path);
+      stems.add(stem);
+    } catch {
+      complete = false;
+    }
   }
+  return complete;
 }
 
-export function clearCapturedSessions(): number {
+export function clearCapturedSessions(remove: (path: string) => void = unlinkSync): number {
   loadSettingsIfNeeded();
   const stems = new Set(Array.from(sessions.keys(), safeSessionStem));
-  clearStoredSnapshots(stems);
+  const complete = clearStoredSnapshots(stems, remove);
+  // Late completions must not rewrite snapshots already removed by a partial Clear.
   sessions.clear();
   pendingByRequestId.clear();
   turnSessionIndex.clear();
+  if (!complete) throw new Error("Could not clear all snapshots");
   return stems.size;
 }
 

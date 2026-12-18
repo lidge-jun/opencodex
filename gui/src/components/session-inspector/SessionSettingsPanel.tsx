@@ -47,7 +47,7 @@ export function SessionSettingsPanel({ state, busy, onUpdate, onClearAll }: Sess
           <button
             type="button"
             className={quietButton}
-            disabled={busy || state.sessionCount === 0}
+            disabled={busy || (state.sessionCount === 0 && !(state.hasStoredSnapshots ?? state.storageBytes > 0))}
             onClick={onClearAll}
           >
             <IconTrash />

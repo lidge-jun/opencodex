@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1373,6 +1373,49 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     resetSessionInspectorForTests();
     expect(listCapturedSessions().map(session => session.id)).toEqual(["conv-kept"]);
     expect(getSessionInspectorSettingsState().storageBytes).toBe(size);
+  });
+
+  test("a partial clear continues past a failed file and forgets in-flight captures", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    for (const id of ["first", "second", "third"]) {
+      captureSessionTurn({
+        requestId: id, conversationId: id, provider: "anthropic", model: "claude-sonnet-4-6",
+        wireFormatHint: "anthropic", payloadSource: "outbound",
+        body: { messages: [{ role: "user", content: "previous" }] },
+      });
+    }
+    expect(listCapturedSessions()).toHaveLength(3);
+    const attempted: string[] = [];
+    expect(() => clearCapturedSessions(path => {
+      attempted.push(path);
+      if (attempted.length === 2) throw new Error("simulated removal failure");
+      unlinkSync(path);
+    })).toThrow("Could not clear all snapshots");
+    expect(attempted).toHaveLength(3);
+    expect(attempted.map(path => existsSync(path))).toEqual([false, true, false]);
+    expect(listCapturedSessions()).toHaveLength(0);
+    for (const requestId of ["first", "second", "third"]) {
+      finalizeSessionTurn({ requestId, status: 200, durationMs: 1 });
+    }
+    expect(attempted.map(path => existsSync(path))).toEqual([false, true, false]);
+    const removed = ["first", "second", "third"].find(id => attempted[0] === join(sessionsPath(), id + ".json.gz"))!;
+    expect(removed).toBeDefined();
+    capture(removed);
+    resetSessionInspectorForTests();
+    expect(getCapturedSessionDetail(removed)?.turns).toHaveLength(1);
+    expect(clearCapturedSessions()).toBe(2);
+    expect(readdirSync(sessionsPath())).toEqual([]);
+  });
+
+  test("a zero-byte managed snapshot remains clearable with no loaded sessions", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    writeFileSync(join(sessionsPath(), "empty.json.gz"), "");
+    resetSessionInspectorForTests();
+    expect(getSessionInspectorSettingsState()).toMatchObject({
+      sessionCount: 0, storageBytes: 0, hasStoredSnapshots: true,
+    });
+    expect(clearCapturedSessions()).toBe(1);
+    expect(getSessionInspectorSettingsState().hasStoredSnapshots).toBe(false);
   });
 
   test("clear refuses an invalid storage directory without exposing local paths", async () => {

@@ -274,8 +274,14 @@ not establish that a provider missed its cache.
 Captured material may include private messages and tool output. Redaction covers known
 patterns only. Disk persistence stores compressed, unencrypted files under
 `OPENCODEX_HOME/session-inspector/sessions`. Turning off capture stops new recordings.
-Use the delete or clear controls to remove previous captures. If the newest request and its
-response exceed the disk limit even after compression, they stay in memory only.
+If the newest request and its response exceed the disk limit even after compression, they stay
+in memory only.
+
+Delete a single session to remove its capture. **Clear all** also removes saved captures
+that the dashboard could not load. It keeps your settings and leaves files outside the
+snapshot naming rules, such as `session.backup.json.gz`, untouched. A file named
+`backup.json.gz` still counts as a snapshot. If one file cannot be removed, Clear continues
+with the others and reports the error. Once the file is available, retry **Clear all**.
 
 ### Filtering request logs
 
