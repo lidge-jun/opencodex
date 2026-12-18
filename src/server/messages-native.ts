@@ -233,6 +233,7 @@ type FinishLog = NativeMessagesFinishLog;
 
 interface NativeMessagesExecution extends HandleNativeMessagesOptions {
   finishLog: NativeMessagesFinishLog;
+  reviewForwarded?: WeakSet<RequestLogContext>;
   sendBudget?: RequestExecutionBudget;
   comboDispatchPermit?: SingleUseDispatchPermit;
   turnAdmissionLease?: AdmissionLease;
@@ -244,12 +245,22 @@ interface NativeMessagesExecution extends HandleNativeMessagesOptions {
 export function createNativeMessagesComboSource(input: Omit<HandleNativeMessagesOptions, "route" | "body"> & {
   envelope: ProtocolEnvelope;
 }): ComboProtocolSource {
+  // The final response and protocol trace belong to the parent. Discarded candidates
+  // must not mark it or consume the one-time warning for a lane.
+  const reviewForwarded = requestsAutoModeReview(input.callerAnthropicBeta, input.envelope.readBody())
+    ? new WeakSet<RequestLogContext>() : undefined;
   return {
     inbound: "messages",
     envelope: input.envelope,
     selector: input.selector,
+    onChildCommitted(childLog, native) {
+      if (reviewForwarded && !reviewForwarded.has(childLog)) {
+        reportAutoModeReviewUnavailable(input.logCtx, native ? "native" : "translated");
+      }
+    },
     dispatchNativeChild: child => runNativeMessagesAttempt({
       ...input, logIds: undefined, logCtx: child.childLog, route: child.route,
+      reviewForwarded,
       body: nativeAnthropicProjection(child.body, input.translatorBudget),
       selector: { ...input.selector, routeSelector: String(child.body.model ?? "") },
       finishLog: child.finishLog, sendBudget: child.sendBudget,
@@ -731,7 +742,11 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
     }
     if (built.strippedOpaqueState) addProtocolEntryReason(logCtx, "opaque-state-stripped");
     // The review pair goes out only to first-party Anthropic for a recognized client.
-    if (requestsAutoModeReview(options.callerAnthropicBeta, body) && !Object.hasOwn(built.wireBody, "safeguards")) {
+    if (options.reviewForwarded) {
+      // A credential change rebuilds the wire body. Only its last disposition counts.
+      if (Object.hasOwn(built.wireBody, "safeguards")) options.reviewForwarded.add(logCtx);
+      else options.reviewForwarded.delete(logCtx);
+    } else if (requestsAutoModeReview(options.callerAnthropicBeta, body) && !Object.hasOwn(built.wireBody, "safeguards")) {
       reportAutoModeReviewUnavailable(logCtx, "native");
     }
     return built;
