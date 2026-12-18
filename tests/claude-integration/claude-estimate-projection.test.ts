@@ -195,22 +195,22 @@ test("count_tokens prices the wire the modelAdapters override selects, in both d
   // wire the same way that turn does. Routing fills in the provider's registry adapter, and a
   // per-model override lands afterwards — pricing the provider-wide adapter instead gets the
   // answer backwards whenever the two disagree, which is precisely the case overrides exist for.
+  const thinking = { type: "thinking", thinking: "Visible reasoning. ".repeat(200) };
+  const text = { type: "text", text: "a" };
+  const user = { role: "user", content: "u" };
   const body = {
     model: "mock/test-model",
-    messages: [
-      { role: "user", content: "u" },
-      {
-        role: "assistant",
-        content: [
-          { type: "thinking", thinking: "T".repeat(4_000), signature: "S".repeat(4_000) },
-          { type: "text", text: "a" },
-        ],
-      },
-    ],
+    messages: [user, { role: "assistant", content: [
+      { ...thinking, signature: "S".repeat(20_000) },
+      { type: "redacted_thinking", data: "R".repeat(20_000) },
+      text,
+    ] }],
   };
-  const chatWire = estimateClaudeRequestTokens(body, "mock/test-model", { text: false, signature: false, redacted: false });
-  const nativeWire = estimateClaudeRequestTokens(body, "mock/test-model", CLAUDE_NATIVE_THINKING);
-  const countFor = async (providerAdapter: string, override: string): Promise<number> => {
+  const chatWire = estimateClaudeRequestTokens({ messages: [user, { role: "assistant", content: [text] }] }, body.model);
+  const responsesBody = { messages: [user, { role: "assistant", content: [thinking, text] }] };
+  const responsesWire = estimateClaudeRequestTokens(responsesBody, body.model);
+  const nativeWire = estimateClaudeRequestTokens(body, body.model);
+  const countFor = async (providerAdapter: string, override?: string, model = body.model): Promise<number> => {
     const config = {
       port: 0,
       defaultProvider: "mock",
@@ -220,24 +220,31 @@ test("count_tokens prices the wire the modelAdapters override selects, in both d
           baseUrl: "http://127.0.0.1:1/v1",
           apiKey: "k",
           allowPrivateNetwork: true,
-          modelAdapters: { "test-model": override },
+          ...(override ? { modelAdapters: { "test-model": override } } : {}),
         },
       },
+      claudeCode: { modelMap: { "claude-mapped": body.model } },
     } as unknown as OcxConfig;
     const response = await handleClaudeCountTokens(new Request("http://localhost/v1/messages/count_tokens", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, model }),
     }), config);
     expect(response.status).toBe(200);
     return ((await response.json()) as { input_tokens: number }).input_tokens;
   };
   // Provider says Responses, the model says Chat: the Chat body is the one that gets sent.
   expect(await countFor("openai-responses", "openai-chat")).toBe(chatWire);
-  // And the reverse: a Chat provider whose model speaks Responses forwards the thinking verbatim.
-  expect(await countFor("openai-chat", "openai-responses")).toBe(nativeWire);
-  // The two directions must stay distinguishable, or the assertions above are vacuous.
-  expect(chatWire).toBeLessThan(nativeWire / 20);
+  // Responses keeps visible reasoning in the estimate, regardless of how its wire was selected.
+  expect(await countFor("openai-chat", "openai-responses")).toBe(responsesWire);
+  expect(await countFor("openai-responses")).toBe(responsesWire);
+  // modelMap chooses the wire, but the client label still selects the token estimate ratio.
+  const mappedWire = estimateClaudeRequestTokens(responsesBody, "claude-mapped");
+  expect(mappedWire).not.toBe(responsesWire);
+  expect(await countFor("openai-chat", "openai-responses", "claude-mapped")).toBe(mappedWire);
+  expect(await countFor("anthropic")).toBe(nativeWire);
+  expect(chatWire).toBeLessThan(responsesWire);
+  expect(responsesWire).toBeLessThan(nativeWire);
 });
 
 test("message_start floor describes the prompt the Chat wire actually sent, not the replayed thinking", async () => {
@@ -312,6 +319,75 @@ const CHAT_SSE_FRAMES = [
   `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 12, completion_tokens: 3 } })}\n\n`,
   "data: [DONE]\n\n",
 ].join("");
+
+const RESPONSES_PARTIAL = 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"fixture reply"}\n\n';
+
+async function readMessagesEvents(response: Response) {
+  expect(response.status).toBe(200);
+  return (await response.text()).split("\n")
+    .filter(line => line.startsWith("data: "))
+    .map(line => JSON.parse(line.slice(6)));
+}
+
+test("Responses estimates exclude opaque replay without changing the sent reasoning or terminal usage", async () => {
+  setUpIsolatedHome();
+  const encrypted = "synthetic-ciphertext-".repeat(1_000);
+  const reasoning = { type: "reasoning", id: "rs_fixture", summary: [{ type: "summary_text", text: "Visible plan." }], encrypted_content: encrypted };
+  const upstreamUsage = { input_tokens: 7, output_tokens: 3, total_tokens: 10 };
+  const completed = `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { status: "completed", usage: upstreamUsage } })}\n\n`;
+  const wires: { path: string; input: Array<{ type: string }> }[] = [];
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      wires.push({ path: new URL(req.url).pathname, input: ((await req.json()) as { input: Array<{ type: string }> }).input });
+      const frames = wires.length === 1
+        ? `event: response.output_item.done\ndata: ${JSON.stringify({ type: "response.output_item.done", output_index: 0, item: reasoning })}\n\n${completed}`
+        : RESPONSES_PARTIAL + (wires.length === 2 ? "" : completed);
+      return new Response(frames, { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const config = mockConfig(new URL("/v1", upstream.url).href);
+  config.providers.mock!.adapter = "openai-responses";
+  const body = { model: "mock/test-model", max_tokens: 128, stream: true, thinking: { type: "adaptive" } };
+  const firstUser = { role: "user", content: "first" };
+  const nextUser = { role: "user", content: "continue" };
+  const send = async (messages: unknown[]) => readMessagesEvents(await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...body, messages }),
+  }), config, { model: "", provider: "" }, { requestId: crypto.randomUUID(), start: Date.now() }));
+  try {
+    const priorEvents = await send([firstUser]);
+    expect(priorEvents.at(-1).type).toBe("message_stop");
+    const signature = priorEvents.find(event => event.delta?.type === "signature_delta")?.delta.signature;
+    expect(typeof signature).toBe("string");
+    const thinking = { type: "thinking", thinking: "Visible plan." };
+    const redacted = { type: "redacted_thinking", data: "R".repeat(20_000) };
+    const messages = [firstUser, { role: "assistant", content: [{ ...thinking, signature }, redacted] }, nextUser];
+    const withoutSignature = estimateClaudeRequestTokens({
+      messages: [firstUser, { role: "assistant", content: [thinking] }, nextUser],
+    }, body.model);
+    expect(withoutSignature).toBeGreaterThan(upstreamUsage.input_tokens);
+    const events = await send(messages);
+    expect(events.at(-1).type).toBe("error");
+    expect(events.some(event => event.delta?.text === "fixture reply")).toBe(true);
+    expect(wires[1]?.path).toBe("/v1/responses");
+    expect(wires[1]?.input.find(item => item.type === "reasoning")).toMatchObject({
+      encrypted_content: encrypted,
+      summary: reasoning.summary,
+    });
+    const start = events.find(event => event.type === "message_start").message;
+    expect(start.usage.input_tokens).toBe(withoutSignature);
+
+    const success = await send(messages);
+    expect(success.find(event => event.type === "message_start").message.usage.input_tokens).toBe(withoutSignature);
+    expect(success.find(event => event.type === "message_delta").usage).toMatchObject({ input_tokens: 7, output_tokens: 3 });
+    expect(success.at(-1).type).toBe("message_stop");
+  } finally {
+    upstream.stop(true);
+  }
+}, { timeout: SERVER_BUDGET_MS });
 
 const COMBO_THINKING = {
   type: "thinking",
@@ -434,6 +510,21 @@ test("a combo failover publishes the floor of the target that answered, not the 
   expect(published).toBeGreaterThan(chatWire * 20);
   expect(published).toBeLessThan(nativeWire * 1.5);
   expect(published).toBeGreaterThan(nativeWire * 0.5);
+}, { timeout: SERVER_BUDGET_MS });
+
+test("a combo that fails over from Chat to Responses estimates the actual Responses send", async () => {
+  const { published, secondBodies } = await comboFailoverFloor({
+    provider: "b", model: "m2", adapter: "openai-responses", frames: RESPONSES_PARTIAL,
+  });
+  expect(secondBodies[0]!.input).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: "reasoning", summary: [{ type: "summary_text", text: COMBO_THINKING.thinking }] }),
+  ]));
+  const messages = [
+    COMBO_MESSAGES[0],
+    { role: "assistant", content: [{ type: "thinking", thinking: COMBO_THINKING.thinking }, { type: "text", text: "answer" }] },
+    COMBO_MESSAGES[2],
+  ];
+  expect(published).toBe(estimateClaudeRequestTokens({ messages }, "combo/pair"));
 }, { timeout: SERVER_BUDGET_MS });
 
 test("a combo failover to a registry provider prices its merged preserve list", async () => {

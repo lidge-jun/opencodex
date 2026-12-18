@@ -14,6 +14,7 @@ import { budgetOwner } from "../helpers/send-budget-owner";
 let home: string;
 let originalHome: string | undefined;
 let releaseHome: () => void;
+const ingressPolicy = { ...CODEX_TEXT_GUARDED_BUDGET_POLICY, accountRejectionTraversal: true };
 beforeEach(() => {
   originalHome = process.env.OPENCODEX_HOME;
   home = mkdtempSync(join(tmpdir(), "ocx-inference-budget-"));
@@ -156,7 +157,7 @@ describe("createInferenceSendBudget", () => {
     const logCtx: RequestLogContext = { model: "m", provider: "p" };
     const req = new Request("http://localhost/v1/responses", { method: "POST" });
     const budget = createInferenceSendBudget(req, logCtx);
-    expect(budget.policy).toEqual(CODEX_TEXT_GUARDED_BUDGET_POLICY);
+    expect(budget.policy).toEqual(ingressPolicy);
     expect(typeof budget.logicalRequestId).toBe("string");
     expect(budget.used).toBe(0);
     expect(logCtx.spendTracker).toBeDefined();
@@ -181,9 +182,9 @@ describe("createInferenceSendBudget", () => {
     expandInferenceOAuthSendBudget(child, 4);
     expect(budget.policy.baseSendAllowance).toBe(4 * TRANSIENT_RETRY_MAX_ATTEMPTS);
     expect(budget.policy.maxTotalModelSends).toBe(4 * TRANSIENT_RETRY_MAX_ATTEMPTS);
-    for (const unexpanded of [other, exact, child]) {
-      expect(unexpanded.policy).toEqual(CODEX_TEXT_GUARDED_BUDGET_POLICY);
-    }
+    expect(other.policy).toEqual(ingressPolicy);
+    expect(child.policy).toEqual(ingressPolicy);
+    expect(exact.policy).toEqual(CODEX_TEXT_GUARDED_BUDGET_POLICY);
     // Later cooldowns or logins cannot shrink or replenish this request's snapshot.
     expandInferenceOAuthSendBudget(budget, 2);
     expandInferenceOAuthSendBudget(budget, 8);
@@ -200,12 +201,12 @@ describe("createInferenceSendBudget", () => {
     const req = new Request("http://localhost/v1/responses");
     const single = createInferenceSendBudget(req, { model: "m", provider: "p" });
     expandInferenceOAuthSendBudget(single, 1);
-    expect(single.policy).toEqual(CODEX_TEXT_GUARDED_BUDGET_POLICY);
+    expect(single.policy).toEqual(ingressPolicy);
     const started = createInferenceSendBudget(req, { model: "m", provider: "p" });
     const send = started.reserveDispatch({ sendClass: "initial", targetKey: "physical-url" });
     if (send.allowed) send.permit.use();
     expandInferenceOAuthSendBudget(started, 4);
-    expect(started.policy).toEqual(CODEX_TEXT_GUARDED_BUDGET_POLICY);
+    expect(started.policy).toEqual(ingressPolicy);
   });
 });
 

@@ -254,7 +254,7 @@ function resolveScope(ctx: AsideProfileContext, profile: AsideProfile): AsidePro
   return scope;
 }
 
-export async function asideWriteInput(ctx: AsideProfileContext, scope: AsideProfileScope): Promise<IntegrationWriteInput> {
+export async function asideWriteInput(ctx: AsideProfileContext, scope: AsideProfileScope): Promise<IntegrationWriteInput & { clientId: "aside" }> {
   const models = await ctx.models();
   scope.assertBoundary();
   return {

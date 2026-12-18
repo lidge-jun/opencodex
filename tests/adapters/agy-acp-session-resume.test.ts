@@ -88,6 +88,118 @@ describe("session resume", () => {
     }
   });
 
+  describe("tool-call resume requires the history before the call to be unchanged", () => {
+    const callId = "call_compaction_fixture";
+    const toolCall = { role: "assistant" as const, content: [{ type: "toolCall" as const, id: callId, name: "read_fixture", arguments: {} }] };
+    const toolResult = { role: "toolResult" as const, toolCallId: callId, toolName: "read_fixture", content: "RESULT", isError: false };
+    const originalHistory = [
+      { role: "user" as const, content: "ORIGINAL-LONG-HISTORY" },
+      { role: "assistant" as const, content: [{ type: "text" as const, text: "earlier answer" }] },
+      { role: "user" as const, content: "read the fixture" },
+    ];
+    const keptWithRemovalSignal = () => {
+      const removed = Promise.withResolvers<void>();
+      const workspace = { dir: "fixture", tmp: "fixture", remove: async () => { removed.resolve(); } };
+      keepSessionForTests(fixtureResumeOwner, callId, "pre-compaction-session", workspace, "gemini-3.8-flash", originalHistory);
+      return { workspace, removed: removed.promise };
+    };
+    const followUp = (messages: ReturnType<typeof parsed>["context"]["messages"]) => {
+      const request = parsed();
+      request.context.systemPrompt = [];
+      request.context.messages = messages;
+      return request;
+    };
+
+    test("an ordinary tool-result follow-up with the same earlier history resumes the kept session", () => {
+      const { workspace } = keptWithRemovalSignal();
+      const request = followUp([...structuredClone(originalHistory), toolCall, toolResult]);
+      const resumed = takeKeptSession(request, request.modelId);
+      expect(resumed?.sessionId).toBe("pre-compaction-session");
+      expect(resumed?.workspace).toBe(workspace);
+      expect(resumed?.delta.context.messages).toEqual([toolCall, toolResult]);
+    });
+
+    test("a compacted history that kept the last tool call starts fresh and retires the pre-compaction session", async () => {
+      const { removed } = keptWithRemovalSignal();
+      const compacted = followUp([
+        { role: "user", content: "<summary>ORIGINAL-LONG-HISTORY condensed</summary>" },
+        { role: "user", content: "read the fixture" },
+        toolCall,
+        toolResult,
+      ]);
+      expect(takeKeptSession(compacted, compacted.modelId)).toBeUndefined();
+      await removed;
+      const replay = followUp([...structuredClone(originalHistory), toolCall, toolResult]);
+      expect(takeKeptSession(replay, replay.modelId)).toBeUndefined();
+    });
+
+    test("an earlier history whose tool results swapped calls starts fresh and retires the kept session", async () => {
+      const pair = (firstCall: string, secondCall: string) => [
+        { role: "assistant" as const, content: [
+          { type: "toolCall" as const, id: "call_a", name: "read_fixture", arguments: {} },
+          { type: "toolCall" as const, id: "call_b", name: "read_fixture", arguments: {} },
+        ] },
+        { ...toolResult, toolCallId: firstCall, content: "one" },
+        { ...toolResult, toolCallId: secondCall, content: "two" },
+      ];
+      const removed = Promise.withResolvers<void>();
+      const workspace = { dir: "fixture", tmp: "fixture", remove: async () => { removed.resolve(); } };
+      keepSessionForTests(fixtureResumeOwner, callId, "associated-session", workspace, "gemini-3.8-flash",
+        [...originalHistory, ...pair("call_a", "call_b")]);
+      const swapped = followUp([...structuredClone(originalHistory), ...pair("call_b", "call_a"), toolCall, toolResult]);
+      expect(takeKeptSession(swapped, swapped.modelId)).toBeUndefined();
+      await removed.promise;
+    });
+
+    test("a compacted history that starts with the kept tool call starts fresh and retires the pre-compaction session", async () => {
+      const { removed } = keptWithRemovalSignal();
+      const compacted = followUp([toolCall, toolResult]);
+      expect(takeKeptSession(compacted, compacted.modelId)).toBeUndefined();
+      await removed;
+    });
+
+    test("a real tool-call turn records its own request history, so the next tool-result turn resumes and a compacted one does not", async () => {
+      const fakeHome = mkdtempSync(join(tmpdir(), "ocx-agy-compaction-home-"));
+      try {
+        let promptId: unknown;
+        const firstRemoved = Promise.withResolvers<void>();
+        const firstWorkspace = async () => {
+          const created = await createTurnWorkspace(fakeHome);
+          return { ...created, remove: async () => { await created.remove(); firstRemoved.resolve(); } };
+        };
+        const toolCatalog = [{ name: "read_fixture", description: "Read a test fixture", parameters: { type: "object", properties: {} } }];
+        const firstRequest = followUp(structuredClone(originalHistory));
+        firstRequest.context.tools = toolCatalog;
+        const first = await run(script((frame, api) => {
+          if (frame.method === "session/prompt") {
+            promptId = frame.id;
+            api.notify({ sessionUpdate: "tool_call", toolCallId: "local-1", name: "mcp_opencodex_read_fixture", rawInput: { toolSummary: "Read fixture" } });
+            return true;
+          }
+          if (frame.method === "session/cancel") {
+            api.reply(promptId, { stopReason: "cancelled" });
+            api.exit(0);
+            return true;
+          }
+        }, { resume: true }), { parsed: firstRequest, deps: { createWorkspace: firstWorkspace } });
+        const minted = first.events.find((e): e is Extract<AdapterEvent, { type: "tool_call_start" }> => e.type === "tool_call_start")!.id;
+        const mintedCall = { role: "assistant" as const, content: [{ type: "toolCall" as const, id: minted, name: "read_fixture", arguments: {} }] };
+        const mintedResult = { ...toolResult, toolCallId: minted };
+
+        const compacted = followUp([{ role: "user", content: "<summary>condensed</summary>" }, mintedCall, mintedResult]);
+        compacted.context.tools = toolCatalog;
+        const fresh = await run(script(undefined, { resume: true }), { parsed: compacted, deps: { createWorkspace: () => createTurnWorkspace(fakeHome) } });
+        expect(methods(fresh)).toContain("session/new");
+        expect(methods(fresh)).not.toContain("session/resume");
+        await firstRemoved.promise;
+        expect(existsSync(first.cwd)).toBe(false);
+      } finally {
+        clearKeptSessionsForTests();
+        await removeTreeWithRetry(fakeHome);
+      }
+    });
+  });
+
   test("end_turn reply resumes for matching history and does not resume when earlier history differs", async () => {
     const firstRequest = parsed();
     firstRequest.context.messages = [
@@ -152,7 +264,8 @@ describe("session resume", () => {
   test("a fresh or separate conversation replays the original request and tool result without consuming the owner's session", async () => {
     const workspace = { dir: "fixture", tmp: "fixture", remove: async () => {} };
     const followUp = parsed();
-    keepSessionForTests(fixtureResumeOwner, "fixture-call", "fixture-session", workspace, followUp.modelId);
+    keepSessionForTests(fixtureResumeOwner, "fixture-call", "fixture-session", workspace, followUp.modelId,
+      [{ role: "user", content: "fixture original request" }]);
     followUp.context.systemPrompt = [];
     followUp.context.messages = [
       { role: "user", content: "fixture original request" },

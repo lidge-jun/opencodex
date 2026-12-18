@@ -28,7 +28,7 @@ import type { MultiAgentModelMode } from "../../types/multi-agent";
 import { captureConfigTopLevelRollback, parsedConfigRebaseDeletionKeys, projectConfigRebaseProvenance } from "../../config/rebase-provenance";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { anthropicSidecarPatchError } from "../../config/schema/anthropic-account-pool";
-import { agyAcpUnattendedTargetIssues } from "../../config/schema/agy-acp-references";
+import { localAcpProvidersUnattendedTargetIssues } from "../../config/schema/vibe-acp-references";
 import { isAnthropicInstanceId } from "../../providers/anthropic-instance-id";
 import {
   adoptPersistedClaudeCode,
@@ -815,7 +815,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         return jsonResponse({ error: "syncCodexSubagentDefaults requires a supported Codex reasoning effort" }, 400);
       }
       if (nextSyncCodexSubagentDefaults) {
-        const issue = agyAcpUnattendedTargetIssues({ ...config, injectionModel: nextModel, syncCodexSubagentDefaults: true })
+        const issue = localAcpProvidersUnattendedTargetIssues({ ...config, injectionModel: nextModel, syncCodexSubagentDefaults: true })
           .find(({ path }) => path[0] === "injectionModel");
         if (issue) return jsonResponse({ error: `injectionModel: ${issue.message}` }, 400);
       }

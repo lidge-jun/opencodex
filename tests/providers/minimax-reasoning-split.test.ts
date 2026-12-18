@@ -376,17 +376,14 @@ describe("MiniMax split reasoning", () => {
   });
 });
 
-describe("MiniMax-M3.1-Flash reasoning wire", () => {
-  // Probed 2026-09-30: thinking cannot be turned off (effort none or thinking disabled
-  // answers 400 code 2013), effort low..max is accepted as-is, reasoning_split is ignored
-  // and thinking always returns as reasoning_content.
-  const PREVIEW = "MiniMax-M3.1-Flash";
+describe.each(["MiniMax-M3.1-Flash", "MiniMax-M4"])("%s reasoning wire", (model) => {
+  // Both models use identity effort values and return thinking as reasoning_content.
 
   test("Codex efforts go out as identity reasoning_effort and never disable thinking", () => {
-    const route = minimaxRoute(PREVIEW);
+    const route = minimaxRoute(model);
     for (const effort of ["low", "medium", "high", "xhigh", "max"] as const) {
       const sent = body(route.provider, route.modelId, effort);
-      expect(sent).toMatchObject({ model: PREVIEW, reasoning_effort: effort });
+      expect(sent).toMatchObject({ model: model, reasoning_effort: effort });
       expect(sent).not.toHaveProperty("thinking");
       expect(sent).not.toHaveProperty("reasoning_split");
     }
@@ -397,17 +394,17 @@ describe("MiniMax-M3.1-Flash reasoning wire", () => {
     expect(none).not.toHaveProperty("thinking");
   });
 
-  test("the preview advertises low..max with max as the default", () => {
-    const route = minimaxRoute(PREVIEW);
-    expect(route.provider.modelReasoningEfforts?.[PREVIEW]).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(route.provider.modelDefaultReasoningEfforts?.[PREVIEW]).toBe("max");
-    expect(route.provider.thinkingToggleModels ?? []).not.toContain(PREVIEW);
-    expect(route.provider.reasoningSplitModels ?? []).not.toContain(PREVIEW);
-    expect(route.provider.reasoningDetailsModels ?? []).not.toContain(PREVIEW);
+  test("the model advertises low..max with max as the default", () => {
+    const route = minimaxRoute(model);
+    expect(route.provider.modelReasoningEfforts?.[model]).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(route.provider.modelDefaultReasoningEfforts?.[model]).toBe("max");
+    expect(route.provider.thinkingToggleModels ?? []).not.toContain(model);
+    expect(route.provider.reasoningSplitModels ?? []).not.toContain(model);
+    expect(route.provider.reasoningDetailsModels ?? []).not.toContain(model);
   });
 
   test("prior thinking replays as reasoning_content", () => {
-    const route = minimaxRoute(PREVIEW);
+    const route = minimaxRoute(model);
     const request = createOpenAIChatAdapter(route.provider).buildRequest({
       modelId: route.modelId,
       context: {
@@ -433,7 +430,7 @@ describe("MiniMax-M3.1-Flash reasoning wire", () => {
   });
 
   test("streamed reasoning_content deltas surface as reasoning", async () => {
-    const route = minimaxRoute(PREVIEW);
+    const route = minimaxRoute(model);
     const chunks = [
       { choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "The user" } }] },
       { choices: [{ index: 0, delta: { reasoning_content: " asks" } }] },

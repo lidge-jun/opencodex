@@ -1,4 +1,5 @@
-// Deliberate pure port of gui/src/model-picker-order.ts; test-only conformance guards drift.
+import { rankPickerUsage } from "../codex/catalog/picker-order-policy";
+// Mirrors the dashboard ordering; usage attribution is shared with the catalog policy.
 export type ModelPickerOrderMode = "default" | "alphabetical" | "provider" | "most-used" | "custom";
 export type SavedModelPickerOrderMode = Exclude<ModelPickerOrderMode, "default" | "custom">;
 export interface ModelPickerUsage {
@@ -59,37 +60,7 @@ export function modelPickerOrder(
   const unique = [...new Set(models)];
   if (mode === "alphabetical") return unique.sort((a, b) => compare(parts(a)[1], parts(b)[1]) || byProvider(a, b));
   if (mode === "provider") return unique.sort(byProvider);
-  const candidates = new Set(unique);
-  const raw = new Map<string, Set<string>>();
-  const owners = new Map<string, Set<string>>();
-  for (const row of identities) {
-    if (!candidates.has(row.namespaced)) continue;
-    const key = JSON.stringify([row.provider, row.id]);
-    const values = raw.get(key) ?? new Set<string>();
-    values.add(row.namespaced);
-    raw.set(key, values);
-    const sources = owners.get(row.namespaced) ?? new Set<string>();
-    sources.add(key);
-    owners.set(row.namespaced, sources);
-  }
-  const unambiguous = (slug: string): string | null => (owners.get(slug)?.size ?? 0) > 1 ? null : slug;
-  const resolve = (provider: string, id: string): string | null | undefined => {
-    const exact = raw.get(JSON.stringify([provider, id]));
-    if (exact) return exact.size === 1 ? unambiguous([...exact][0]!) : null;
-    // A raw upstream slash is not a namespace. Use the observed identity table above;
-    // only fall back to an exact same-provider catalog id or an ordinary bare model id.
-    if (id.startsWith(`${provider}/`) && candidates.has(id)) return unambiguous(id);
-    const slug = `${provider}/${id}`;
-    return !id.includes("/") && candidates.has(slug) ? unambiguous(slug) : undefined;
-  };
-  const counts = new Map<string, number>();
-  for (const row of usage) {
-    // Summary buckets are keyed by requested model. resolvedModel is only a
-    // representative observation, not proof that every request used that target.
-    const target = resolve(row.provider, row.model);
-    if (target) counts.set(target, (counts.get(target) ?? 0) + row.requests);
-  }
-  return unique.sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || byProvider(a, b));
+  return rankPickerUsage(unique, usage, identities);
 }
 
 /** Resolve exact canonical ids before legacy provider/raw spellings; never guess a bare native id. */

@@ -43,6 +43,11 @@ export function nativeReasoningTagMatches(expected: string | undefined, presente
   if (!expected || !presented || !/^[a-f0-9]{64}$/.test(expected) || !/^[a-f0-9]{64}$/.test(presented)) return false;
   return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(presented, "hex"));
 }
+
+/** Digest of one reasoning ciphertext a destination refused, in the selective rejection memo's format. */
+export function reasoningCiphertextFingerprint(blob: string): string {
+  return createHash("sha256").update("reasoning-ciphertext\0").update(blob).digest("hex");
+}
 const MAX_TOTAL_BYTES = 256 * 1024;
 const TTL_MS = 60 * 60 * 1000;
 const OPAQUE_BLOB_REJECTION_TTL_MS = 5 * 60 * 1000;

@@ -24,12 +24,12 @@ const PLAINTEXT_V2_AGENT_MESSAGE_TOOL_NAMES = new Map<string, string>(
 export function shouldPreparePlaintextV2AgentMessages(args: {
   enabled: boolean;
   inboundWire: string;
-  canonicalChatGpt: boolean;
+  supportedDestination: boolean;
   requestBody: unknown;
 }): boolean {
   return args.enabled
     && args.inboundWire === "responses"
-    && args.canonicalChatGpt
+    && args.supportedDestination
     && hasPlaintextV2CollaborationCatalog(args.requestBody);
 }
 

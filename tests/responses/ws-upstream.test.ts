@@ -944,6 +944,12 @@ describe("codexWsUpstreamFetch", () => {
       expect(await response.json()).toEqual({ error: refusal.error });
     });
 
+    test("preserves a strong-session 403 from the WebSocket prelude", async () => {
+      const error = { code: "daybreak_red_strong_session_required" }; const response = await receive({ type: "error", status_code: 403, error });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error });
+    });
+
     test.each([
       { status_code: undefined }, { status_code: null }, { status_code: "429" }, { status_code: true },
       { status_code: 429.5 }, { status_code: 399 }, { status_code: 500 }, { status_code: 502 },

@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { repoPath } from "../helpers/repo-root";
 import { createUpdateServiceHomePolicy } from "../../src/update/service-home-policy.mjs";
 import { guardedRun, materializeMutationData, UpdateMutationRefusedError } from "../../src/update/mutation-guard.mjs";
+import * as processControl from "../../src/lib/process-control";
+import { holderPidMayBeAlive } from "../../src/lib/process-holder.mjs";
 
 // Execute the production orchestration with only OS I/O replaced. No signals,
 // TCP deletions, or service/tray commands reach this machine.
@@ -115,10 +117,50 @@ test("Windows kill refusal propagates even when a later liveness check would rep
   let reads = 0;
   const fn = adapter("guardedKillProxy", {
     process: { platform: "win32", env: {} }, isProcessAlive: () => ++reads === 1, waitForExit: () => true,
+    startIdentityOf: () => undefined,
     guardedExecFileSync: () => { throw new UpdateMutationRefusedError(); },
   });
   expect(() => fn(() => false, "runtime", 4242)).toThrow(UpdateMutationRefusedError);
   expect(reads).toBe(1);
+});
+
+// #9704: taskkill can miss a proxy the service manager stop already ended. Only the OS reads are simulated;
+// the stopped-PID classification and the identity comparison are the production helpers.
+function windowsKillAdapter(probes: string[], createdMsAfter: number, taskkillStatus: number) {
+  const created = 1_797_345_000_000;
+  let index = 0, taskkills = 0;
+  const io = {
+    platform: "win32" as const, timeoutMs: 120,
+    kill: () => { const probe = probes[Math.min(index++, probes.length - 1)]; if (probe !== "ok") throw Object.assign(new Error(probe), { code: probe }); return true; },
+    readWindowsTicks: () => 621_355_968_000_000_000n + BigInt(created) * 10_000n,
+    readWindowsCreationMs: () => created + createdMsAfter,
+  };
+  const fn = adapter("guardedKillProxy", {
+    process: { platform: "win32", env: {} },
+    isProcessAlive: (pid: number) => holderPidMayBeAlive(pid, io), waitForExit: () => { throw new Error("unexpected POSIX wait"); },
+    startIdentityOf: (pid: number) => processControl.startIdentityOf(pid, io),
+    confirmForcedStop: (pid: number, startTime: string | undefined, failure?: unknown) => processControl.confirmForcedStop(pid, startTime, failure, io),
+    guardedExecFileSync: (authorize: (kind: string) => boolean, kind: string) => {
+      if (authorize(kind) !== true) throw new UpdateMutationRefusedError();
+      taskkills++;
+      if (taskkillStatus) throw Object.assign(new Error("Command failed: taskkill.exe /PID 3372 /T /F"), { status: taskkillStatus });
+    },
+  });
+  return { kill: () => fn(() => true, "runtime", 3372), taskkills: () => taskkills };
+}
+
+test("a Windows update kill whose target exited before taskkill reached it is a completed stop", () => {
+  const dying = windowsKillAdapter(["ok", "EPERM", "ESRCH"], 0, 128);
+  expect(dying.kill).not.toThrow();
+  expect(dying.taskkills()).toBe(1);
+  const reused = windowsKillAdapter(["ok"], 60_000, 128);
+  expect(reused.kill).not.toThrow();
+  expect(reused.taskkills()).toBe(1);
+});
+
+test("a Windows update kill still fails while the PID refuses the probe or stays the same live process", () => {
+  expect(windowsKillAdapter(["ok", "EPERM"], 0, 128).kill).toThrow("taskkill.exe");
+  expect(windowsKillAdapter(["ok"], 0, 1).kill).toThrow("taskkill.exe");
 });
 
 test("guarded TCP adapter carries the authorizer through netstat preparation", () => {
