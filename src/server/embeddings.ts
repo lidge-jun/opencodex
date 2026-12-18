@@ -14,6 +14,7 @@ import { routedProviderConfig } from "../providers/routed-config";
 import { resolveConnectTimeoutMs, resolveJsonBodyReadTimeoutMs } from "../stall-timeout";
 import type { OcxConfig, OcxProviderConfig, OcxUsage } from "../types";
 import { usageClientLogContext } from "../usage/client";
+import type { createAdmittedHttpTurn } from "./admitted-http-turn";
 import { admissionScopeDenial } from "./admission-model-scope";
 import {
   admissionFields,
@@ -33,7 +34,6 @@ import {
 import { addFinalRequestLog, nextRequestLogId, type RequestLogContext } from "./request-log";
 import { linkAbortSignal } from "./responses/core-lifetime";
 import { disableResponsesRequestTimeout, fetchWithHeaderTimeout, providerFetch } from "./responses/fetch-helpers";
-import type { WorkflowRefusalLog } from "./workflow-refusal";
 
 const EMBEDDING_RESPONSE_MAX_BYTES = 32 * 1024 * 1024;
 // Reserve a full response before dispatch, independent of the provider's Content-Length.
@@ -64,12 +64,7 @@ export interface EmbeddingsRouteDeps {
   policy: RequestPolicyView;
   requestServer: Parameters<typeof disableResponsesRequestTimeout>[1];
   drainingResponse: (req: Request, policy: RequestPolicyView) => Response;
-  runAdmittedHttpTurn: (
-    req: Request,
-    policy: RequestPolicyView,
-    work: (lease: ActiveTurnLease) => Promise<Response>,
-    refusalLog?: WorkflowRefusalLog,
-  ) => Promise<Response>;
+  runAdmittedHttpTurn: ReturnType<typeof createAdmittedHttpTurn>;
   requestMetricsLogContext: Partial<Pick<RequestLogContext, "requestMetricsRecorder">>;
 }
 
@@ -117,7 +112,7 @@ export async function handleEmbeddingsRoute(deps: EmbeddingsRouteDeps): Promise<
     await serveEmbeddings(req, config, lease, admission, logCtx, requestId, start, () => { ownsRequestLog = true; }),
     req,
     policy,
-  ), { requestId, start, logCtx, onLogged: () => { ownsRequestLog = true; } });
+  ), { requestId, start, logCtx, onLogged: () => { ownsRequestLog = true; } }, { releaseWorkflowOnResponse: true });
   return ownsRequestLog ? withRequestLogId(response, requestId) : response;
 }
 
@@ -235,7 +230,7 @@ async function serveEmbeddings(
     const usage = usageFromEmbeddings(payload);
     if (usage) logCtx.usage = usage;
     upstream.signal.throwIfAborted();
-    // Keep both reservations until the client consumes or cancels the response.
+    // Only the active turn and buffer slot follow the server-side response stream.
     const stream = trackStreamLifetime(new Response(bounded.text).body!, upstream, reservation.release, lease);
     const result = finish(new Response(stream, {
       status: response.status,

@@ -16,7 +16,8 @@ import { carryProviderCompatFields, PROVIDER_COMPAT_CARRY_FIELDS } from "../../s
 import { providerManagementConfigError } from "../../src/server/auth-cors";
 import { handleEmbeddingsRoute, openaiEmbeddingsUrl } from "../../src/server/embeddings";
 import { createAdmittedHttpTurn } from "../../src/server/admitted-http-turn";
-import { getActiveTurnCount } from "../../src/server/lifecycle";
+import { getActiveTurnCount, trackStreamLifetime } from "../../src/server/lifecycle";
+import { resetWorkflowBudgetsForTest, workflowBudgetSnapshot } from "../../src/lib/workflow-budget";
 import { observeRequestLogsForTests } from "../../src/server/request-log";
 import { startServer } from "../../src/server";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
@@ -311,11 +312,11 @@ describe("POST /v1/embeddings", () => {
 });
 
 describe("direct embeddings route", () => {
-  async function direct(config: OcxConfig, model = "embed/bge-m3", signal?: AbortSignal): Promise<Response> {
+  async function direct(config: OcxConfig, model = "embed/bge-m3", signal?: AbortSignal, root?: string): Promise<Response> {
     return handleEmbeddingsRoute({
       req: new Request("http://127.0.0.1/v1/embeddings", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(root && { "x-codex-parent-thread-id": root }) },
         signal,
         body: JSON.stringify({ model, input: "hello" }),
       }),
@@ -351,6 +352,44 @@ describe("direct embeddings route", () => {
       expect(getActiveTurnCount()).toBe(before + 2);
     } finally {
       for (const response of held) if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+    }
+    expect(getActiveTurnCount()).toBe(before);
+  });
+
+  test("buffered embeddings return workflow slots while a provider stream keeps its own", async () => {
+    const root = "embeddings-handoff";
+    const config = baseConfig({ hostname: "127.0.0.1" });
+    const before = getActiveTurnCount();
+    const active = () => workflowBudgetSnapshot(root)?.active;
+    const duringDispatch: Array<number | undefined> = [];
+    installFetch(() => {
+      duringDispatch.push(active());
+      return new Response(PAYLOAD);
+    });
+    const held: Response[] = [];
+    try {
+      for (let i = 0; i < 2; i++) held.push(await direct(config, undefined, undefined, root));
+      expect(held.map(r => r.status)).toEqual([200, 200]);
+      expect(duringDispatch).toEqual([1, 1]);
+      expect(getActiveTurnCount()).toBe(before + 2);
+      expect(active()).toBe(0);
+
+      const run = createAdmittedHttpTurn(() => undefined, () => new Response(null, { status: 503 }));
+      const req = new Request("http://127.0.0.1/v1/responses", {
+        method: "POST", headers: { "x-codex-parent-thread-id": root }, body: "{}",
+      });
+      const streamed = await run(req, config, async lease =>
+        new Response(trackStreamLifetime(new Response("ok").body!, new AbortController(), undefined, lease)));
+      held.push(streamed);
+      expect(active()).toBe(1);
+      await held[0]!.body!.cancel();
+      expect(await held[1]!.text()).toBe(PAYLOAD);
+      expect(active()).toBe(1);
+      expect(await streamed.text()).toBe("ok");
+      expect(active()).toBe(0);
+    } finally {
+      for (const response of held) if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+      resetWorkflowBudgetsForTest();
     }
     expect(getActiveTurnCount()).toBe(before);
   });

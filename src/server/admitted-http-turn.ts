@@ -10,6 +10,8 @@ import { admitHttpWorkflowTurn, workflowDecisionRefusalResponse, type WorkflowRe
 export interface AdmittedHttpTurnOptions {
   /** Polling or downloading a previously created job uses listener capacity without starting model work. */
   existingJobRead?: boolean;
+  /** Only for handlers that finish all provider work before returning a buffered response. */
+  releaseWorkflowOnResponse?: boolean;
   mapRefusal?: (response: Response) => Response;
   onAdmissionError?: (error: unknown) => Response;
 }
@@ -53,7 +55,9 @@ export function createAdmittedHttpTurn(
           }
           return withCors(map(options.onAdmissionError!(error)), req, policy);
         } : undefined);
+      // Early workflow release is idempotent with the attached lease's cancellation and stream cleanup.
       if (!lease.isTransferred()) lease.release();
+      else if (options?.releaseWorkflowOnResponse && workflow?.admitted) workflow.lease.release();
       return response;
     } catch (error) {
       lease.release();
