@@ -7,6 +7,7 @@ use ocx_protocol::{DispatchIntent, SendClass, SseDecoder, TerminalBoundary, is_b
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::combo_cooldown::{combo_unavailable_response, cool_failed_target};
 use crate::management::RespBody;
 use crate::preflight::{PreflightOutcome, preflight_sse_stream};
 use crate::relay::start_sse_response;
@@ -48,7 +49,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         }
     };
 
-    let plan = match state.config.resolve_model(&requested_model) {
+    let mut plan = match state.config.resolve_model(&requested_model) {
         Ok(p) => p,
         Err(msg) => {
             return error_with_request_id(
@@ -59,6 +60,15 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             );
         }
     };
+
+    // Aside X1: a combo turn skips targets still cooling from an earlier pre-output failure.
+    if let Some(combo_id) = plan.combo_id.clone()
+        && let Err(wait) = state
+            .combo_cooldowns()
+            .filter_plan(&combo_id, &mut plan, Instant::now())
+    {
+        return combo_unavailable_response(wait, &request_id);
+    }
 
     let expect_stream = payload_val
         .get("stream")
@@ -110,6 +120,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             configured_attempts
         };
 
+        let mut attempted = false;
         for local_try in 0..max_target_attempts {
             let has_more_local_retries = local_try + 1 < max_target_attempts;
             let send_class = if ordinal == 0 {
@@ -131,6 +142,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             }
 
             ordinal += 1;
+            attempted = true;
             let attempt_start = Instant::now();
             guard.in_flight = Some(InFlightAttempt {
                 ordinal,
@@ -314,6 +326,9 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     break;
                 }
 
+                if is_retryable_http_status(http_status) {
+                    cool_failed_target(&state, &plan, target, Some(&upstream_headers));
+                }
                 let (_turn_guard, attempts) = guard.disarm();
                 record_non_stream_final(
                     &state,
@@ -535,6 +550,11 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     cancel,
                 );
             }
+        }
+        // The target was abandoned after a pre-output failure: cool it for later turns.
+        if attempted {
+            let headers = last_error_response.as_ref().and_then(|e| e.2.as_ref());
+            cool_failed_target(&state, &plan, target, headers);
         }
     }
 

@@ -153,9 +153,19 @@ pub fn load_or_create_admin_token(home: &Path, env_override: Option<&str>) -> io
     Ok(token)
 }
 
-fn write_secret_file_atomic(home: &Path, target: &Path, content: &str) -> io::Result<()> {
+pub(crate) fn write_secret_file_atomic(
+    home: &Path,
+    target: &Path,
+    content: &str,
+) -> io::Result<()> {
     let suffix = generate_csprng_hex_token()?;
-    let tmp_path = home.join(format!(".admin-api-token.tmp.{}", &suffix[..16]));
+    let tmp_path = {
+        let name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("secret");
+        home.join(format!(".{name}.tmp.{}", &suffix[..16]))
+    };
 
     let write_res: io::Result<()> = (|| {
         #[cfg(unix)]

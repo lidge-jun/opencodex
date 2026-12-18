@@ -1,11 +1,15 @@
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
-use hyper::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
+use hyper::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderValue, RETRY_AFTER};
 use hyper::{HeaderMap, Response, StatusCode, Uri};
 use serde_json::{Value, json};
 
+use crate::attestation;
 use crate::state::{HostState, now_iso8601_utc};
+use crate::usage_store::UsageRange;
+
+pub const VERSION: &str = "0.1.0-rust-m1";
 
 pub type RespBody = BoxBody<Bytes, std::io::Error>;
 
@@ -50,13 +54,16 @@ pub fn build_dirty() -> bool {
     !matches!(option_env!("OCX_BUILD_DIRTY"), Some("false"))
 }
 
-pub fn handle_healthz(state: &HostState) -> Response<RespBody> {
-    json_response(
+/// `GET /healthz`. A valid `x-opencodex-attestation-challenge` adds
+/// `x-opencodex-attestation-proof`; an invalid one is ignored (`serve-options.ts:612-636`).
+pub fn handle_healthz(state: &HostState, headers: &HeaderMap) -> Response<RespBody> {
+    let mut resp = json_response(
         StatusCode::OK,
         &json!({
             "status": "ok",
             "service": "opencodex",
-            "version": "0.1.0-rust-m1",
+            "version": VERSION,
+            "uptime": state.uptime_secs(),
             "pid": std::process::id(),
             "port": state.port(),
             "engine": "rust-m1",
@@ -64,18 +71,84 @@ pub fn handle_healthz(state: &HostState) -> Response<RespBody> {
             "buildShaSource": BUILD_SHA_SOURCE,
             "buildDirty": build_dirty(),
         }),
-    )
+    );
+    let challenge = headers
+        .get(attestation::CHALLENGE_HEADER)
+        .and_then(|v| v.to_str().ok());
+    if let (Some(secret), Some(challenge)) = (state.attestation_secret(), challenge)
+        && let Some(proof) = attestation::proof(secret, challenge, std::process::id(), state.port())
+        && let Ok(value) = HeaderValue::from_str(&proof)
+    {
+        resp.headers_mut().insert(attestation::PROOF_HEADER, value);
+    }
+    resp
 }
 
-pub fn handle_readyz(state: &HostState) -> Response<RespBody> {
-    if state.is_draining() {
-        json_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &json!({ "status": "pending" }),
-        )
-    } else {
-        json_response(StatusCode::OK, &json!({ "status": "ready" }))
+/// The decoded readiness path (`/readyz` or `/readyz/`), compared after
+/// `decodeURIComponent` so `/readyz%2F` cannot reach another route. Malformed
+/// encoding is not a readiness path (`serve-options.ts:359-369`).
+pub fn readyz_path(raw_path: &str) -> Option<&'static str> {
+    let decoded = percent_decode_path(raw_path)?;
+    match decoded.as_str() {
+        "/readyz" => Some("/readyz"),
+        "/readyz/" => Some("/readyz/"),
+        _ => None,
     }
+}
+
+fn percent_decode_path(raw: &str) -> Option<String> {
+    if !raw.contains('%') {
+        return Some(raw.to_owned());
+    }
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = hex_nibble(*bytes.get(i + 1)?)?;
+            let lo = hex_nibble(*bytes.get(i + 2)?)?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// `GET /readyz`: `ready` is 200; `pending` (draining) is 503 with `Retry-After: 1`.
+/// This host has no startup sync gate, so it is ready once it serves requests.
+pub fn handle_readyz(state: &HostState, headers: &HeaderMap) -> Response<RespBody> {
+    let draining = state.is_draining();
+    let management_url = headers
+        .get(HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(|host| format!("http://{host}"));
+    let mut resp = json_response(
+        if draining {
+            StatusCode::SERVICE_UNAVAILABLE
+        } else {
+            StatusCode::OK
+        },
+        &json!({
+            "service": "opencodex",
+            "version": VERSION,
+            "uptime": state.uptime_secs(),
+            "pid": std::process::id(),
+            "port": state.port(),
+            "status": if draining { "pending" } else { "ready" },
+            "protocol": 1,
+            "minimumClientProtocol": 1,
+            "managementUrl": management_url,
+            "features": [],
+        }),
+    );
+    if draining {
+        resp.headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+    }
+    resp
 }
 
 pub fn is_authorized(headers: &HeaderMap, expected_token: &str) -> bool {
@@ -151,19 +224,20 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
         );
     };
     // CR#5 & CR-R2#3: Validate decoded filters; do not return unfiltered usage under another filter.
-    if range != "all" || surface != "all" {
+    let Some(parsed_range) = UsageRange::parse(&range).filter(|_| surface == "all") else {
         return error_json_response(
             StatusCode::BAD_REQUEST,
             "unsupported_filter",
-            "ocx-host M1 /api/usage only supports range=all and surface=all",
+            "ocx-host /api/usage supports range=today|7d|30d|all and surface=all",
         );
-    }
-    let summary = state.summarize_usage();
+    };
+    let (summary, since) = state.summarize_usage_range(parsed_range);
     json_response(
         StatusCode::OK,
         &json!({
-            "range": range,
+            "range": parsed_range.as_str(),
             "surface": surface,
+            "since": since,
             "generatedAt": now_iso8601_utc(),
             "summary": summary,
         }),

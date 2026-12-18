@@ -205,6 +205,9 @@ pub struct HostConfig {
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default)]
     pub combos: BTreeMap<String, ComboConfig>,
+    /// `dashboardTrustedProxy` (#8338); parsed by `peer_scope`, refused when malformed.
+    #[serde(default)]
+    pub dashboard_trusted_proxy: Option<serde_json::Value>,
 }
 
 fn default_hostname() -> String {
@@ -222,6 +225,7 @@ impl Default for HostConfig {
             retry_on_reset: None,
             providers: BTreeMap::new(),
             combos: BTreeMap::new(),
+            dashboard_trusted_proxy: None,
         }
     }
 }
@@ -239,6 +243,8 @@ pub struct RoutePlan {
     pub log_provider: String,
     pub log_model: String,
     pub is_combo: bool,
+    /// Canonical combo id (the `combos` key) for combo plans.
+    pub combo_id: Option<String>,
     pub targets: Vec<ResolvedTarget>,
 }
 
@@ -349,6 +355,14 @@ impl HostConfig {
                 ));
             }
         }
+        if let Some(raw) = &self.dashboard_trusted_proxy {
+            crate::peer_scope::parse_dashboard_trusted_proxy(raw).map_err(|err| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("dashboardTrustedProxy: {err}"),
+                )
+            })?;
+        }
         for (id, c) in &self.combos {
             if let Some(strategy) = c.strategy.as_deref()
                 && !matches!(strategy, "fallback" | "failover" | "priority")
@@ -391,6 +405,7 @@ impl HostConfig {
                     log_provider: provider_id.to_owned(),
                     log_model: model.to_owned(),
                     is_combo: false,
+                    combo_id: None,
                     targets: vec![ResolvedTarget {
                         provider_id: provider_id.to_owned(),
                         model: model.to_owned(),
@@ -408,6 +423,7 @@ impl HostConfig {
                     log_provider: default_id.clone(),
                     log_model: trimmed.to_owned(),
                     is_combo: false,
+                    combo_id: None,
                     targets: vec![ResolvedTarget {
                         provider_id: default_id.clone(),
                         model: trimmed.to_owned(),
@@ -427,6 +443,7 @@ impl HostConfig {
                 log_provider: provider_id.clone(),
                 log_model: trimmed.to_owned(),
                 is_combo: false,
+                combo_id: None,
                 targets: vec![ResolvedTarget {
                     provider_id: provider_id.clone(),
                     model: trimmed.to_owned(),
@@ -465,6 +482,7 @@ impl HostConfig {
             log_provider: "combo".to_owned(),
             log_model: requested_model.to_owned(),
             is_combo: true,
+            combo_id: Some(combo_id.to_owned()),
             targets,
         })
     }

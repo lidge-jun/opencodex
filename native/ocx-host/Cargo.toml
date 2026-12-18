@@ -24,6 +24,7 @@ hyper-util = { version = "0.1", features = ["http1", "tokio"] }
 ocx-protocol = { path = "../ocx-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = "0.7"
 

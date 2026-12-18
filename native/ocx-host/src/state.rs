@@ -7,11 +7,15 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
+use crate::combo_cooldown::ComboCooldowns;
 use crate::config::HostConfig;
 use crate::diagnostics;
+use crate::peer_scope::ProxyDeclaration;
+use crate::usage_store::{LogStore, UsageRange};
+pub use crate::usage_store::{now_iso8601_utc, unix_now_ms};
 
 /// P1-S2: Upper bound on retained in-memory request log rows (FIFO eviction).
 pub const MAX_IN_MEMORY_LOGS: usize = 2000;
@@ -25,7 +29,7 @@ const USAGE_WRITER_QUEUE_CAP: usize = 4096;
 /// P1-H2: MSB bit in `turn_state` atomically marks draining alongside active turn count.
 const DRAINING_BIT: usize = 1usize << (usize::BITS - 1);
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageTotals {
     pub input_tokens: u64,
@@ -44,7 +48,7 @@ impl UsageTotals {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttemptLog {
     pub ordinal: usize,
@@ -61,11 +65,11 @@ pub struct AttemptLog {
     pub total_tokens: Option<u64>,
     pub stream_aborted: bool,
     pub error_code: Option<String>,
-    #[serde(skip_serializing)]
+    #[serde(skip_serializing, default)]
     pub settled: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpendSummary {
     pub sends: u64,
@@ -73,7 +77,7 @@ pub struct SpendSummary {
     pub unresolved: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestLogEntry {
     pub request_id: String,
@@ -110,13 +114,6 @@ pub struct UsageSummary {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub total_tokens: u64,
-}
-
-#[derive(Default)]
-struct LogStore {
-    entries: VecDeque<RequestLogEntry>,
-    total_count: u64,
-    summary: UsageSummary,
 }
 
 #[derive(Default)]
@@ -327,6 +324,10 @@ pub struct HostState {
     next_request_seq: AtomicU64,
     logs: Mutex<LogStore>,
     usage_writer: Arc<UsageLogWriter>,
+    started_at: Instant,
+    attestation_secret: Option<String>,
+    combo_cooldowns: ComboCooldowns,
+    proxy_declaration: ProxyDeclaration,
 }
 
 fn resolve_sse_idle_timeout_ms() -> u64 {
@@ -339,6 +340,23 @@ fn resolve_sse_idle_timeout_ms() -> u64 {
 
 impl HostState {
     pub fn new(config: HostConfig, home_dir: PathBuf, admin_token: String, port: u16) -> Arc<Self> {
+        // Read history before the writer can append to the same file.
+        let (logs, skipped) = LogStore::load_jsonl(&home_dir.join("usage.jsonl"), unix_now_ms());
+        if skipped > 0 {
+            diagnostics::emit(format!(
+                "usage.jsonl reload skipped {skipped} unreadable lines"
+            ));
+        }
+        // Without a stored secret /healthz omits the proof, as TS does for an invalid secret.
+        let attestation_secret = match crate::attestation::create_and_store_secret(&home_dir) {
+            Ok(secret) => Some(secret),
+            Err(err) => {
+                diagnostics::emit(format!("attestation secret unavailable: {err}"));
+                None
+            }
+        };
+        let proxy_declaration =
+            ProxyDeclaration::from_config(config.dashboard_trusted_proxy.as_ref());
         let usage_writer = Arc::new(UsageLogWriter::spawn(home_dir.clone()));
         Arc::new(Self {
             config,
@@ -349,9 +367,29 @@ impl HostState {
             turn_state: AtomicUsize::new(0),
             drain_notify: Notify::new(),
             next_request_seq: AtomicU64::new(1),
-            logs: Mutex::new(LogStore::default()),
+            logs: Mutex::new(logs),
             usage_writer,
+            started_at: Instant::now(),
+            attestation_secret,
+            combo_cooldowns: ComboCooldowns::default(),
+            proxy_declaration,
         })
+    }
+
+    pub fn uptime_secs(&self) -> f64 {
+        self.started_at.elapsed().as_secs_f64()
+    }
+
+    pub fn attestation_secret(&self) -> Option<&str> {
+        self.attestation_secret.as_deref()
+    }
+
+    pub fn combo_cooldowns(&self) -> &ComboCooldowns {
+        &self.combo_cooldowns
+    }
+
+    pub fn proxy_declaration(&self) -> &ProxyDeclaration {
+        &self.proxy_declaration
     }
 
     pub fn sse_idle_timeout(&self) -> Duration {
@@ -440,12 +478,7 @@ impl HostState {
         let json_line = serde_json::to_string(&entry);
         {
             let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-            accumulate_usage(&mut store.summary, &entry);
-            store.total_count = store.total_count.saturating_add(1);
-            if store.entries.len() >= MAX_IN_MEMORY_LOGS {
-                store.entries.pop_front();
-            }
-            store.entries.push_back(entry);
+            store.record(entry, unix_now_ms());
         }
         match json_line {
             Ok(line) => self.usage_writer.enqueue_line(req_id, line),
@@ -480,28 +513,11 @@ impl HostState {
         let store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
         store.summary.clone()
     }
-}
 
-fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {
-    summary.requests = summary.requests.saturating_add(1);
-    summary.attempt_count = summary
-        .attempt_count
-        .saturating_add(entry.attempts.len() as u64);
-    summary.sends = summary.sends.saturating_add(entry.spend.sends);
-    summary.settled_sends = summary.settled_sends.saturating_add(entry.spend.settled);
-    summary.unresolved_sends = summary
-        .unresolved_sends
-        .saturating_add(entry.spend.unresolved);
-    if entry.usage_status == "reported" {
-        summary.reported_requests = summary.reported_requests.saturating_add(1);
-        summary.measured_requests = summary.measured_requests.saturating_add(1);
-        if let Some(usage) = &entry.usage {
-            summary.input_tokens = summary.input_tokens.saturating_add(usage.input_tokens);
-            summary.output_tokens = summary.output_tokens.saturating_add(usage.output_tokens);
-            summary.total_tokens = summary.total_tokens.saturating_add(usage.total_tokens);
-        }
-    } else {
-        summary.unreported_requests = summary.unreported_requests.saturating_add(1);
+    /// Usage for `range` and the window start in Unix ms (`None` for `all`).
+    pub fn summarize_usage_range(&self, range: UsageRange) -> (UsageSummary, Option<i64>) {
+        let store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        store.summary_for(range, unix_now_ms())
     }
 }
 
@@ -535,49 +551,5 @@ pub fn compute_spend(attempts: &[AttemptLog]) -> SpendSummary {
         sends,
         settled,
         unresolved,
-    }
-}
-
-pub fn now_iso8601_utc() -> String {
-    let dur = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = dur.as_secs() as i64;
-    let millis = dur.subsec_millis();
-    let days = secs.div_euclid(86_400);
-    let secs_of_day = secs.rem_euclid(86_400);
-    let hour = secs_of_day / 3600;
-    let minute = (secs_of_day % 3600) / 60;
-    let second = secs_of_day % 60;
-    let (year, month, day) = civil_from_days(days);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
-}
-
-/// Howard Hinnant's civil-from-days algorithm (UTC Gregorian calendar).
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + if m <= 2 { 1 } else { 0 };
-    (year, m as u32, d as u32)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{civil_from_days, now_iso8601_utc};
-
-    #[test]
-    fn formats_iso8601_utc_cleanly() {
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(20_000), (2024, 10, 4));
-        let ts = now_iso8601_utc();
-        assert!(ts.ends_with('Z'));
-        assert_eq!(ts.len(), 24);
     }
 }
