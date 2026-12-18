@@ -44,6 +44,25 @@ describe("anthropic empty content block guard", () => {
     expect(msg.content).toEqual([{ type: "text", text: "hello" }]);
   });
 
+  test("keeps an inline image between Unicode text blocks when removing empty parts", async () => {
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const content = [
+      { type: "text", text: "图一 📈" },
+      { type: "text", text: "" },
+      { type: "image", imageUrl: `data:image/png;base64,${data}` },
+      { type: "text", text: "下一行\n说明" },
+    ] satisfies Array<{ type: "text"; text: string } | { type: "image"; imageUrl: string }>;
+    const request = parsed([{ role: "user", content, timestamp: 0 }]);
+    const before = structuredClone(request.context.messages);
+    const body = await bodyOf(request);
+    expect(body.messages).toEqual([{ role: "user", content: [
+      { type: "text", text: "图一 📈" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data } },
+      { type: "text", text: "下一行\n说明" },
+    ] }]);
+    expect(request.context.messages).toEqual(before);
+  });
+
   test("assistant message with empty text part is dropped silently", async () => {
     const body = await bodyOf(parsed([
       { role: "user", content: "start", timestamp: 0 },
