@@ -20,11 +20,19 @@ export function codexUltraFastDispatchEligible(
   if (context.ultraFast !== true) return true;
   const accountId = context.kind === "main" ? MAIN_CODEX_ACCOUNT_ID : context.accountId;
   if (config.ultraFastAccountIds && !config.ultraFastAccountIds.includes(accountId)) return false;
+  return !codexDispatchQuotaFull(context, config, headers, Date.now());
+}
+
+/** Credit permission can keep a full account in rotation. It cannot make Auto accelerate it. */
+export function codexDispatchQuotaFull(
+  context: UltraFastDispatchContext, config: UltraFastDispatchPolicy, headers: Headers, now: number,
+): boolean {
   // Request-owned main quota is relevant only when it belongs to the credential being sent.
-  if (context.kind === "main" && !callerMatchesObservedMain(headers)) return true;
+  if (context.kind === "main" && !callerMatchesObservedMain(headers)) return false;
+  const accountId = context.kind === "main" ? MAIN_CODEX_ACCOUNT_ID : context.accountId;
   const quota = context.kind === "main" ? getMainPolicyQuota() : getAccountQuota(accountId);
   const plan = context.kind === "main" ? undefined : accountId === MAIN_CODEX_ACCOUNT_ID
     ? getMainAccountPlan()
     : config.codexAccounts?.find(account => isSelectableCodexPoolAccount(account) && account.id === accountId)?.plan;
-  return !isCodexUsageLimitReached(quota, plan, Date.now());
+  return isCodexUsageLimitReached(quota, plan, now);
 }

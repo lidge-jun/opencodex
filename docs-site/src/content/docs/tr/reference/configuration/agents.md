@@ -160,8 +160,14 @@ gerekir. Mod bağımsız boole değerini değiştirmez; moddan çıkınca öncek
 Derleyici mevcut V2 oturumları dahil sonraki uygun isteklerde geçerli ayarı izler.
 Çağıran Responses protokolünü kullanmalı ve son hedef kurallı ChatGPT Codex iletimi
 olmalıdır: `adapter: "openai-responses"`, `authMode: "forward"` ve tam olarak
-`https://chatgpt.com/backend-api/codex`. API anahtarlı OpenAI sağlayıcıları, özel
-uyumlu ağ geçitleri, diğer sağlayıcılara rotalar ve Responses dışı çağıranlar hariçtir.
+`https://chatgpt.com/backend-api/codex`. Varsayılan koşul budur. Resmî OpenAI API üzerinde
+çalışan bir alt ajanın ürettiği **yeni** V2 mesajlarını denemek için proxy sürecinde
+`OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1` değerini de ayarlayın; mevcut düz metin ayarı da gönderen
+model için etkin olmalıdır. Bu anahtar yalnızca `https://api.openai.com/v1/responses`
+adresine gönderen, anahtarla kimlik doğrulayan bir `openai-responses` bağdaştırıcısı ekler.
+Alt ajan yanıtları alıcı sağlayıcı tarafından okunabilir ve geçmişte tutulabilir. Özel ağ
+geçitleri, diğer sağlayıcılara rotalar ve Responses dışı çağıranlar hariç kalır; iki ayar da
+eski mesajları çözmez.
 Mevcut şifreli metin çözülmez, kayıtlı geçmiş yeniden yazılmaz ve devre dışı bırakma
 geçmişte, sağlayıcı isteklerinde veya yerel yanıt/hata ayıklama durumunda tutulmuş
 kopyaları silmez. [Alt ajan yüzeyleri](/tr/guides/sub-agent-surface/) ve

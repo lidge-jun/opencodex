@@ -44,7 +44,7 @@ import {
   type TranslatorBudget,
   type TranslatorBufferKind,
 } from "../lib/translator-budget";
-import { adapterFailureFromEvent, emptyChunks, joinChunks, responsesUsage, toolCallArgumentsUsable, uuid, webSearchAction, webSearchCellItemId } from "./internal";
+import { adapterFailureFromEvent, emptyChunks, joinChunks, responsesUsage, toolCallArgumentsUsable, undeclaredToolCallMessageFor, undeclaredToolError, uuid, webSearchAction, webSearchCellItemId } from "./internal";
 import type { OutputItem, StringChunks } from "./internal";
 import { bridgeToResponsesSSE } from "./sse";
 import { createMaxOutputCompletion, type MaxOutputCompletionOptions } from "./max-output-completion";
@@ -102,6 +102,7 @@ function buildResponseJSONWithBudget(
     bareCustomToolNames?: ReadonlySet<string>;
     /** See `bridgeToResponsesSSE`: enforcement is separate from normalization (#4735). */
     enforceDeclaredToolNames?: boolean;
+    comboAttempt?: boolean;
     /**
      * Escape a quoted `<oai-mem-citation>` tag in visible text (default true). The Codex client
      * parses the tag and hides the rest of the answer; Chat Completions and Messages deliveries,
@@ -201,6 +202,8 @@ function buildResponseJSONWithBudget(
   };
   let usage: OcxUsage | undefined;
   let errorEvent: Extract<AdapterEvent, { type: "error" }> | undefined;
+  /** Set only for a direct-request undeclared-tool refusal; applied after classification. */
+  let undeclaredToolMessage: string | undefined;
   let incompleteEvent: Extract<AdapterEvent, { type: "incomplete" }> | undefined;
   let endTurn: boolean | undefined;
   let stopReason: string | undefined;
@@ -521,9 +524,9 @@ function buildResponseJSONWithBudget(
           errorEvent = {
             type: "error",
             message: UNDECLARED_TOOL_CALL_MESSAGE,
-            status: 502,
-            errorType: "upstream_error",
+            ...undeclaredToolError(options?.comboAttempt),
           };
+          if (!options?.comboAttempt) undeclaredToolMessage = undeclaredToolCallMessageFor(e.name);
           break;
         }
         currentToolCallId = e.id;
@@ -670,6 +673,7 @@ function buildResponseJSONWithBudget(
   }
 
   const failure = errorEvent ? adapterFailureFromEvent(errorEvent) : undefined;
+  if (failure && undeclaredToolMessage !== undefined) failure.error.message = undeclaredToolMessage;
   const gracefulComplete = maxOutputCompletion.completed && !errorEvent;
   const status = errorEvent
     ? "failed"

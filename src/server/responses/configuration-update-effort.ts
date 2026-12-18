@@ -23,6 +23,8 @@ const DECLARED_REASONING_EFFORTS: ReadonlySet<string> = new Set([
   "xhigh",
   "max",
   "ultra",
+  "disabled",
+  "persistent",
 ]);
 
 const MAX_RESPONSE_ID_BYTES = 4096;

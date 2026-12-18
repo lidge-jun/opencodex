@@ -89,6 +89,7 @@ for (const scenario of ["start", "ensure", "service", "supervised", "sibling", "
         honorSiblingMarker: () => null, consumeSiblingHandoff() {},
         takeRestartHandoffMarkers: () => scenario === "restart-parent" ? pid : null,
         probeOwnerPastRestartParent: probe => probe(), duplicateRuntimeMessage: () => "Proxy already running",
+        releaseStaleServiceOwner: async live => live,
         markSiblingStart: () => events.push("sibling"),
         markCrossHomeSibling: async () => { events.push("cross-home"); return markCrossHomeSibling(); },
         markLiveHomeSibling: async () => false,

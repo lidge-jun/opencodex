@@ -38,10 +38,44 @@ if (probeMode === "exit-before-read") {
   mark({ phase: "exiting" });
   process.exit(9);
 }
-let input = "";
-for await (const chunk of process.stdin) input += chunk;
-const frame = JSON.parse(input.trim());
 const emit = (value: unknown) => process.stdout.write(JSON.stringify(value) + "\n");
+let frame: any;
+let stdinBuffer = "";
+const handleLine = (rawLine: string): boolean => {
+  const trimmed = rawLine.trim();
+  if (!trimmed) return false;
+  const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+  if (parsed.type === "control_request" && typeof parsed.request_id === "string") {
+    const req = (parsed.request ?? {}) as Record<string, unknown>;
+    if (req.subtype === "initialize") {
+      emit({ type: "control_response", response: { subtype: "success", request_id: parsed.request_id, response: { commands: [] } } });
+      return false;
+    }
+    if (req.subtype === "interrupt") {
+      emit({ type: "control_response", response: { subtype: "success", request_id: parsed.request_id, response: {} } });
+      process.exit(0);
+    }
+    emit({ type: "control_response", response: { subtype: "error", request_id: parsed.request_id, error: `Unsupported control request: ${String(req.subtype ?? "")}` } });
+    return false;
+  }
+  frame = parsed;
+  return true;
+};
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) {
+  stdinBuffer += chunk;
+  let newlineIndex: number;
+  while ((newlineIndex = stdinBuffer.indexOf("\n")) !== -1) {
+    const line = stdinBuffer.slice(0, newlineIndex);
+    stdinBuffer = stdinBuffer.slice(newlineIndex + 1);
+    if (handleLine(line)) break;
+  }
+  if (frame !== undefined) break;
+}
+if (frame === undefined && stdinBuffer.trim()) {
+  handleLine(stdinBuffer);
+}
+if (frame === undefined) process.exit(0);
 
 interface ReplayHooks {
   /** Called in the write's own tick with its return value and the frame's byte count. */

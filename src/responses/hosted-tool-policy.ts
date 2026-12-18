@@ -45,6 +45,7 @@ export const DECLARABLE_HOSTED_TOOL_TYPES: ReadonlySet<string> = new Set([
   "tool_search",
   "local_shell",
   "x_search",
+  "video_read",
 ]);
 
 /**

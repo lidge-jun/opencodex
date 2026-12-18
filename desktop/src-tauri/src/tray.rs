@@ -337,9 +337,9 @@ pub fn set_owned(app: &AppHandle, owned: bool) {
     }
 }
 
-pub fn show_update_available(app: &AppHandle, version: &str) {
+pub fn show_update_available(app: &AppHandle, label: String) {
     if let Some(menu) = menu_handles(app) {
-        let _ = menu.install_update.set_text(updater::update_label(version));
+        let _ = menu.install_update.set_text(label);
         let _ = menu.install_update.set_enabled(true);
         let _ = menu.check_updates.set_enabled(true);
         let _ = menu.check_updates.set_text("Check for Updates…");
@@ -354,6 +354,7 @@ pub fn show_up_to_date(app: &AppHandle) {
             .set_text(format!("Up to date (v{})", env!("CARGO_PKG_VERSION")));
         let _ = menu.check_updates.set_enabled(true);
         let _ = menu.install_update.set_enabled(false);
+        let _ = menu.install_update.set_text("Install update");
     }
     apply_update_indicator(app, false);
 }

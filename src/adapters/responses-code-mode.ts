@@ -1,5 +1,5 @@
 import { toolChoiceToolPredicate, type OcxParsedRequest, type OcxProviderConfig } from "../types";
-import { isOpenAiOperatedResponsesDestination } from "../providers/openai-tiers";
+import { isOpenAiOperatedResponsesDestination, supportsNativeResponsesCompactionTrigger } from "../providers/openai-tiers";
 import { CODE_MODE_HOST_CONTRACT_SENTENCE, CODE_MODE_RESULT_ECHO_SENTENCE, annotateCodeModeHostFailure, normalizeEmptyExecToolResultText } from "./exec-tool-result-normalize";
 import { isBareShellBridgeTool, isCodexCodeModeExecTool } from "./tool-catalog-nudge";
 
@@ -39,7 +39,10 @@ function appendMissing(instructions: string, sentences: readonly string[]): stri
 
 /** Native routed Responses needs the same first-call/output contract as translated adapters. */
 export function normalizeResponsesCodeMode(body: unknown, parsed: OcxParsedRequest, provider: OcxProviderConfig): unknown {
-  if (!record(body) || parsed._compactionRequest || isOpenAiOperatedResponsesDestination(provider)) return body;
+  if (!record(body) || isOpenAiOperatedResponsesDestination(provider)) return body;
+  // Native compaction can reuse the ordinary request prefix only if both receive the same tool guidance.
+  // Leave portable compaction alone because its later serializer builds a separate summarization prompt.
+  if (parsed._compactionRequest && (parsed._portableCompaction || !supportsNativeResponsesCompactionTrigger(provider))) return body;
   const visible = parsed.context.tools?.filter(toolChoiceToolPredicate(parsed.options.toolChoice, parsed.context.tools));
   if (!visible?.some(isCodexCodeModeExecTool) || visible.some(isBareShellBridgeTool)) return body;
   const instructions = typeof body.instructions === "string" ? body.instructions : "";

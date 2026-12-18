@@ -1,3 +1,8 @@
+import { normalizeJevQuotaPacingReport } from "../lib/jev-quota-pacing-report";
+import { clientDeliveryField, type ClientDeliveryFacts } from "./client-delivery";
+import { inferenceProviderField, type InferenceProviderFields } from "./inference-provider";
+import { validProviderCost } from "./provider-cost";
+import { attemptWireField, type AttemptWire } from "./attempt-wire";
 import type { FailureDetail } from "../lib/failure-detail";
 import {
   boundedModelIdentity,
@@ -157,7 +162,7 @@ export function isKnownCacheTelemetryProvenance(value: unknown): value is CacheT
   return typeof value === "string" && KNOWN_CACHE_PROVENANCE.has(value as CacheTelemetryProvenance);
 }
 
-export interface PersistedUsageAttempt {
+export interface PersistedUsageAttempt extends InferenceProviderFields {
   ordinal: number;
   provider: string;
   /** Absent on historic attempts and routes whose subscription attribution is unknown. */
@@ -219,6 +224,8 @@ export interface PersistedUsageAttempt {
    * account identifiers.
    */
   codexWsStage?: CodexWsStageRecord;
+  /** #9434: transport, pacing wait, time to headers or first event, and bytes of the send that served it. */
+  wire?: AttemptWire;
   /**
    * What this attempt delivered, as five bounded counts (#3983). Absent on attempts whose
    * transport does not pass through the Responses bridge and on pre-instrumentation rows.
@@ -324,7 +331,7 @@ export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | u
   };
 }
 
-export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields {
+export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields, InferenceProviderFields {
   requestedAlias?: string;
   requestId: string;
   /** Best-effort classified client; absent only for records predating attribution. */
@@ -451,6 +458,8 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
   protocolTrace?: ProtocolTraceV1;
   /** The request body as received (#3023): wire bytes, Content-Encoding, decoded bytes. Absent on older rows. */
   requestBody?: RequestBodyFacts;
+  /** How a Claude Messages response reached the client (#9692): counters and offsets only. */
+  clientDelivery?: ClientDeliveryFacts;
   /**
    * How far this request got and why it failed (#2366). Projected from the attempt that ended
    * the request so every surface reads the answer off the same row. Absent on a completed
@@ -638,6 +647,7 @@ export function usageStatusForFinalLog(usage: OcxUsage | undefined): UsageStatus
 
 function normalizeUsageValue(usage: OcxUsage | undefined): OcxUsage | undefined {
   if (!usage) return undefined;
+  const providerCost = validProviderCost(usage.providerCost);
   return {
     inputTokens: usage.inputTokens,
     outputTokens: usage.outputTokens,
@@ -657,6 +667,7 @@ function normalizeUsageValue(usage: OcxUsage | undefined): OcxUsage | undefined 
     // Persist invalid readings as a JSON-safe negative sentinel, so they cannot become
     // indistinguishable from a missing reading after serialization.
     ...(usage.providerCredits !== undefined ? { providerCredits: isNonNegativeFiniteNumber(usage.providerCredits) ? usage.providerCredits : -1 } : {}),
+    ...(providerCost ? { providerCost } : {}),
     ...(usage.estimated ? { estimated: true } : {}),
   };
 }
@@ -737,7 +748,9 @@ function normalizeAttemptTierOutcome(raw: unknown): AttemptTierOutcome | null {
   if ("responseTierAuthoritative" in outcome && typeof outcome.responseTierAuthoritative !== "boolean") return null;
   const wireValue = sanitizeLogMetadataString(outcome.wireValue);
   const responseServiceTier = boundedServiceTier(outcome.responseServiceTier);
+  const jevQuotaPacing = normalizeJevQuotaPacingReport(outcome.jevQuotaPacing);
   return {
+    ...(jevQuotaPacing ? { jevQuotaPacing } : {}),
     ...(outcome.canonical === "priority" ? { canonical: "priority" as const } : {}),
     ...(outcome.wireKind === null
       || outcome.wireKind === "service-tier"
@@ -874,6 +887,8 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
       : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
     ...(codexWsStage ? { codexWsStage } : {}),
+    ...attemptWireField(attempt.wire),
+    ...inferenceProviderField(attempt),
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),
   };
@@ -1157,6 +1172,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
       : {}),
     ...(responseServiceTier ? { responseServiceTier } : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
+    ...inferenceProviderField(entry),
     status: entry.status,
     durationMs: entry.durationMs,
     ...(isNonNegativeFiniteNumber(entry.firstOutputMs)
@@ -1195,7 +1211,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
     ...(jevDecision ? { jevDecision } : {}),
     ...(claudeCompatibility ? { claudeCompatibility } : {}),
     ...(protocolTrace ? { protocolTrace } : {}),
-    ...requestBodyField(entry.requestBody),
+    ...requestBodyField(entry.requestBody), ...clientDeliveryField(entry.clientDelivery),
     ...normalizeRequestFailureAttribution(entry),
   };
   if (normalized.attemptNormalizationDropped !== true && (entry.attemptNormalizationDropped === true

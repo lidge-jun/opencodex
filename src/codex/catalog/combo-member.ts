@@ -100,7 +100,7 @@ import type {
   CatalogSourceEvidence,
   CatalogTrustedOpenAiApiPolicySnapshot,
 } from "../convergence-types";
-import { applyProviderConfigHints, configuredAutoCompactTokenLimit, positiveSafeInteger, withVisionSidecarInput } from "./model-hints";
+import { applyProviderConfigHints, catalogModelPolicy, hostedSearchType, configuredAutoCompactTokenLimit, positiveSafeInteger, withVisionSidecarInput } from "./model-hints";
 import type { RouteResult } from "../../router";
 import { resolveConcreteRoute } from "./concrete-route";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
@@ -264,12 +264,16 @@ export function resolveComboCatalogMember(
   metadataConfigDir?: string,
   visionSidecarEnabled = true,
 ): CatalogModel | undefined {
-  const existing = memberByKey.get(targetKey(target));
+  let existing = memberByKey.get(targetKey(target));
   const prov = providers.get(target.provider);
   const fallback = callerFallback ?? vendorMetadataComboFallback(target);
   // Disabled providers never contribute members — even a complete discovery row
   // is unusable for catalog derivation while the provider is off.
   if (prov?.disabled === true) return undefined;
+  if (!prov && existing?.webSearchToolType !== undefined) {
+    const { webSearchToolType: _stale, ...rest } = existing;
+    existing = rest;
+  }
 
   /** Preserve custom modality overrides while filling missing provider metadata. */
   const withProviderHints = (model: CatalogModel): CatalogModel => {
@@ -329,9 +333,17 @@ export function resolveComboCatalogMember(
     // Live discovery can explicitly say text-only even when configured routing
     // supplies a vision sidecar. Apply the same provider hints used for thin
     // rows before deriving a combo from this complete row.
-    const hinted = prov && isModelVisionSidecarConsumer(prov, existing.id)
-      ? withProviderHints(existing)
-      : existing;
+    let hinted = existing;
+    if (prov && isModelVisionSidecarConsumer(prov, existing.id)) {
+      hinted = withProviderHints(existing);
+    } else if (prov) {
+      // Complete custom rows bypass general hinting to preserve their own context and effort.
+      const search = hostedSearchType(catalogModelPolicy(target.provider, prov, existing.id));
+      if (search !== existing.webSearchToolType) {
+        const { webSearchToolType: _stale, ...rest } = existing;
+        hinted = search ? { ...rest, webSearchToolType: search } : rest;
+      }
+    }
     const capped = applyProviderContextCap(hinted.contextWindow, contextCap);
     if (capped === undefined || capped === existing.contextWindow) {
       return withFallbackMetadata(hinted);
