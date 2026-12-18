@@ -676,7 +676,7 @@ function assertSseSpecParser(): void {
     'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"before-rst"}\n\n' +
     'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"upstream_reset"}}}\n\n' +
     "data: [DONE]\n\n";
-  const makeR07CTrace = (rawSse: string, rstInjected = true): ScenarioTrace => ({
+  const makeR07CTrace = (rawSse: string, rstInjected = true, firstDeltaBeforeRelease: boolean | null = true): ScenarioTrace => ({
     engine: "ts",
     scenario: "R07C",
     turns: [
@@ -689,7 +689,7 @@ function assertSseSpecParser(): void {
         sse: parseSseText(rawSse),
         jsonBody: null,
         rawBodyText: rawSse,
-        firstDeltaBeforeRelease: null,
+        firstDeltaBeforeRelease,
         abortedByClient: false,
         clientAbortedAtMs: null,
         abortPropagationMs: null,
@@ -719,6 +719,12 @@ function assertSseSpecParser(): void {
     validateScenarioInvariants(makeR07CTrace(r07cGoodSse, false)).some((e) => e.includes("rstInjected")),
     "P1-E3: R07C with rstInjected!==true must fail",
   );
+  for (const notGated of [false, null]) {
+    assert.ok(
+      validateScenarioInvariants(makeR07CTrace(r07cGoodSse, true, notGated)).some((e) => e.includes("firstDeltaBeforeRelease")),
+      "R07C whose RST was not gated on the client receiving before-rst must fail",
+    );
+  }
   assert.ok(
     validateScenarioInvariants(makeR07CTrace(r07cGoodSse.replace("data: [DONE]\n\n", ""))).some((e) => e.includes("[DONE]")),
     "R07C missing [DONE] must fail",

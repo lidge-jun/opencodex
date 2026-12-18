@@ -570,7 +570,9 @@ export async function resetUpstream(upstreamBaseUrl: string, scenario: ScenarioI
   }
 }
 
-export async function releaseUpstreamGate(upstreamBaseUrl: string, gate = "r01_completion"): Promise<void> {
+export type UpstreamGate = "r01_completion" | "r07c_rst";
+
+export async function releaseUpstreamGate(upstreamBaseUrl: string, gate: UpstreamGate = "r01_completion"): Promise<void> {
   const res = await httpRequestJson(`${upstreamBaseUrl}/control/release`, {
     method: "POST",
     body: { gate },
@@ -973,6 +975,49 @@ async function pollUpstreamAborted(upstreamBaseUrl: string, timeoutMs = 3_000): 
   return latest;
 }
 
+/**
+ * Releases one upstream gate once, retrying the control call up to three times. A failed
+ * release aborts the client stream so the scenario ends instead of waiting for the deadline.
+ */
+function createGateReleaser(upstreamBaseUrl: string, gate: UpstreamGate) {
+  const state = { attempted: false, acked: false, error: null as string | null };
+  let inFlight: Promise<void> | null = null;
+  const trigger = (abortClient: () => void): Promise<void> => {
+    if (state.acked) return Promise.resolve();
+    if (inFlight) return inFlight;
+    state.attempted = true;
+    const task = (async () => {
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await releaseUpstreamGate(upstreamBaseUrl, gate);
+          state.acked = true;
+          state.error = null;
+          return;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+          }
+        }
+      }
+      state.error = lastErr instanceof Error ? lastErr.message : String(lastErr);
+      abortClient();
+    })().finally(() => {
+      if (inFlight === task) {
+        inFlight = null;
+      }
+    });
+    inFlight = task;
+    return task;
+  };
+  const settle = async (): Promise<void> => {
+    if (inFlight) await inFlight;
+  };
+  const isIdle = (): boolean => !state.acked && inFlight === null;
+  return { state, trigger, settle, isIdle };
+}
+
 export async function executeScenario(
   engine: EngineHandle,
   upstreamBaseUrl: string,
@@ -984,41 +1029,8 @@ export async function executeScenario(
   const turns: TurnTrace[] = [];
 
   if (scenario === "R01") {
-    let releaseAcked = false;
-    let releaseAttempted = false;
-    let releaseInFlight: Promise<void> | null = null;
-    let releaseError: string | null = null;
+    const gate = createGateReleaser(upstreamBaseUrl, "r01_completion");
     let firstDeltaBeforeRelease = false;
-
-    const triggerRelease = (abortClient: () => void): Promise<void> => {
-      if (releaseAcked) return Promise.resolve();
-      if (releaseInFlight) return releaseInFlight;
-      releaseAttempted = true;
-      const task = (async () => {
-        let lastErr: unknown = null;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          try {
-            await releaseUpstreamGate(upstreamBaseUrl, "r01_completion");
-            releaseAcked = true;
-            releaseError = null;
-            return;
-          } catch (err) {
-            lastErr = err;
-            if (attempt < 2) {
-              await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
-            }
-          }
-        }
-        releaseError = lastErr instanceof Error ? lastErr.message : String(lastErr);
-        abortClient();
-      })().finally(() => {
-        if (releaseInFlight === task) {
-          releaseInFlight = null;
-        }
-      });
-      releaseInFlight = task;
-      return task;
-    };
 
     const trace = await sendResponsesRequest({
       engineBaseUrl: engine.baseUrl,
@@ -1030,26 +1042,24 @@ export async function executeScenario(
         input: [{ role: "user", content: "r01-gated-stream" }],
       },
       onEvent: (ev, { abortClient }) => {
-        if (!releaseAttempted && ev.effectiveType === "response.output_text.delta") {
+        if (!gate.state.attempted && ev.effectiveType === "response.output_text.delta") {
           firstDeltaBeforeRelease = true;
-          void triggerRelease(abortClient);
+          void gate.trigger(abortClient);
         }
       },
       fallbackReleaseAfterMs: {
         ms: 3_000,
         onTimeout: async ({ abortClient }) => {
-          if (!releaseAcked && !releaseInFlight) {
-            await triggerRelease(abortClient);
+          if (gate.isIdle()) {
+            await gate.trigger(abortClient);
           }
         },
       },
     });
-    if (releaseInFlight) {
-      await releaseInFlight;
-    }
+    await gate.settle();
     trace.firstDeltaBeforeRelease = firstDeltaBeforeRelease;
-    if (releaseError !== null) {
-      throw new Error(`R01 /control/release failed (firstDeltaBeforeRelease=${firstDeltaBeforeRelease}): ${releaseError}`);
+    if (gate.state.error !== null) {
+      throw new Error(`R01 /control/release failed (firstDeltaBeforeRelease=${firstDeltaBeforeRelease}): ${gate.state.error}`);
     }
     turns.push(trace);
   } else if (scenario === "R02") {
@@ -1183,6 +1193,12 @@ export async function executeScenario(
     });
     turns.push(trace);
   } else if (scenario === "R07C") {
+    // The upstream holds the RST until this client has received the pre-RST delta through
+    // the engine, so the engine has read those bytes before the RST can discard them. A
+    // fallback release keeps a buffering engine from hanging; its trace then fails the
+    // firstDeltaBeforeRelease invariant.
+    const gate = createGateReleaser(upstreamBaseUrl, "r07c_rst");
+    let firstDeltaBeforeRelease = false;
     const trace = await sendResponsesRequest({
       engineBaseUrl: engine.baseUrl,
       turnIndex: 0,
@@ -1192,7 +1208,26 @@ export async function executeScenario(
         stream: true,
         input: [{ role: "user", content: "r07c-tcp-rst" }],
       },
+      onEvent: (ev, { abortClient }) => {
+        if (!gate.state.attempted && ev.effectiveType === "response.output_text.delta") {
+          firstDeltaBeforeRelease = true;
+          void gate.trigger(abortClient);
+        }
+      },
+      fallbackReleaseAfterMs: {
+        ms: 3_000,
+        onTimeout: async ({ abortClient }) => {
+          if (gate.isIdle()) {
+            await gate.trigger(abortClient);
+          }
+        },
+      },
     });
+    await gate.settle();
+    trace.firstDeltaBeforeRelease = firstDeltaBeforeRelease;
+    if (gate.state.error !== null) {
+      throw new Error(`R07C /control/release failed (firstDeltaBeforeRelease=${firstDeltaBeforeRelease}): ${gate.state.error}`);
+    }
     turns.push(trace);
   } else if (scenario === "R08") {
     turns.push(

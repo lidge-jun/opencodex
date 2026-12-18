@@ -127,7 +127,7 @@ async function controlInspect(baseUrl: string): Promise<ControlInspectResponse> 
   return (await res.json()) as ControlInspectResponse;
 }
 
-async function controlRelease(baseUrl: string, gate?: "r01_completion"): Promise<ControlReleaseResponse> {
+async function controlRelease(baseUrl: string, gate?: "r01_completion" | "r07c_rst"): Promise<ControlReleaseResponse> {
   const res = await fetch(`${baseUrl}/control/release`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -589,6 +589,22 @@ async function verifyR07C(baseUrl: string): Promise<void> {
   const decoder = new TextDecoder("utf-8");
   let collected = "";
   let sawError = false;
+
+  // The RST is gated: the delta arrives and the socket stays open until r07c_rst is released.
+  while (!collected.includes("\"delta\":\"before-rst\"")) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false, "R07C stream ended before the before-rst delta");
+    collected += decoder.decode(chunk.value, { stream: true });
+  }
+  await new Promise((r) => setTimeout(r, 100));
+  const held = await controlInspect(baseUrl);
+  assert.equal(held.gates.r07c_rst?.waiting, true, "R07C must hold the RST until r07c_rst is released");
+  assert.equal(held.gates.r07c_rst?.released, false);
+  assert.equal(held.dispatches[0]!.rstInjected, false, "R07C must not inject the RST before release");
+  assert.equal(held.activeResponses, 1, "R07C keeps the stream open while held");
+
+  const release = await controlRelease(baseUrl, "r07c_rst");
+  assert.deepEqual(release, { ok: true, released: true, wasWaiting: true });
 
   try {
     while (true) {
