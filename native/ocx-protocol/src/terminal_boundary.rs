@@ -1,16 +1,22 @@
 //! Frame-aware Responses SSE terminal boundary matching `src/server/relay.ts`.
 //!
 //! Drops every frame/byte after the first Responses terminal (including
-//! cyber-policy `error` terminals normalized to `response.failed`), strips a
-//! block-leading UTF-8 BOM for classification without mutating forwarded raw
-//! bytes, normalizes `data: [DONE]` to emit at most once, and distinguishes
-//! clean completion, incomplete EOF, and mid-stream transport resets.
+//! `response.completed` embedded errors, `response.incomplete` / `error` /
+//! untyped-bare `cyber_policy` terminals normalized to `response.failed`),
+//! strips a block-leading UTF-8 BOM for classification without mutating
+//! forwarded raw bytes, normalizes `data: [DONE]` to emit at most once, and
+//! distinguishes clean completion, incomplete EOF, and mid-stream resets.
 
 use std::borrow::Cow;
 
 use crate::frame_buffer::{SseFrame, SseFrameBuffer, SseFrameError};
 use crate::json_lite::sse_data_payload;
-use crate::json_terminal_scan::{CYBER_POLICY_ERROR_CODE, CyberPolicyMatch, scan_terminal_json};
+use crate::json_terminal_scan::{CyberPolicyMatch, scan_terminal_json};
+use crate::json_veto_scan::{scan_canonical_replay_verdict, scan_replay_refusal_code};
+use crate::terminal_format::{
+    format_replay_refusal_block, is_bare_done_block, policy_terminal_block,
+    resolve_explicit_veto_class, tail_frame,
+};
 
 const UTF8_BOM: &[u8; 3] = &[0xEF, 0xBB, 0xBF];
 
@@ -45,6 +51,7 @@ pub enum BoundaryClose {
 pub struct TerminalBoundary {
     framer: SseFrameBuffer,
     terminal_seen: Option<TerminalKind>,
+    typed_bare_seen: bool,
     done_seen: bool,
     done_emitted: bool,
     pending_done: Option<SseFrame>,
@@ -81,6 +88,7 @@ impl TerminalBoundary {
         Self {
             framer,
             terminal_seen: None,
+            typed_bare_seen: false,
             done_seen: false,
             done_emitted: false,
             pending_done: None,
@@ -114,7 +122,12 @@ impl TerminalBoundary {
         if self.disposed || self.terminal_seen.is_some() || chunk.is_empty() {
             return Ok(Vec::new());
         }
-        let frames = self.framer.feed(chunk)?;
+        let initial_typed_bare = self.typed_bare_seen;
+        let frames = self
+            .framer
+            .feed_with_terminal_pred(chunk, |batch| {
+                batch_has_accepted_terminal(batch, initial_typed_bare)
+            })?;
         Ok(self.process_frames(frames))
     }
 
@@ -128,16 +141,7 @@ impl TerminalBoundary {
         if !self.disposed && self.terminal_seen.is_none() {
             let tail = self.framer.finish()?;
             if !tail.is_empty() {
-                let delimiter: &'static [u8] = if tail.windows(2).any(|w| w == b"\r\n") {
-                    b"\r\n\r\n"
-                } else {
-                    b"\n\n"
-                };
-                out = self.process_frames(vec![SseFrame {
-                    block: tail,
-                    delimiter,
-                    continuation: false,
-                }]);
+                out = self.process_frames(vec![tail_frame(tail)]);
             }
         }
         self.disposed = true;
@@ -178,18 +182,9 @@ impl TerminalBoundary {
             && self.terminal_seen.is_none()
             && let Ok(tail) = self.framer.finish()
             && !tail.is_empty()
-            && is_responses_terminal_block(&tail)
+            && self.tail_is_terminal(&tail)
         {
-            let delimiter: &'static [u8] = if tail.windows(2).any(|w| w == b"\r\n") {
-                b"\r\n\r\n"
-            } else {
-                b"\n\n"
-            };
-            out = self.process_frames(vec![SseFrame {
-                block: tail,
-                delimiter,
-                continuation: false,
-            }]);
+            out = self.process_frames(vec![tail_frame(tail)]);
         }
         if let Some(terminal) = self.terminal_seen {
             self.disposed = true;
@@ -210,6 +205,17 @@ impl TerminalBoundary {
                 had_frames: self.had_frames,
                 had_partial_bytes,
             },
+        )
+    }
+
+    fn tail_is_terminal(&self, block: &[u8]) -> bool {
+        let text = decode_block_for_classification(block);
+        let Some(payload) = sse_data_payload(&text) else {
+            return false;
+        };
+        matches!(
+            classify_boundary_payload(&payload, self.typed_bare_seen),
+            PayloadOutcome::Terminal(_)
         )
     }
 
@@ -270,22 +276,53 @@ impl TerminalBoundary {
                 continue;
             }
 
-            let terminal_match = payload
+            let outcome = payload
                 .as_deref()
-                .and_then(classify_responses_terminal_payload);
-            if let Some(TerminalMatch::PolicyError(ref policy)) = terminal_match {
-                frame.block = format_policy_failed_block(policy);
-            }
-            self.had_frames = true;
-            out.push(frame);
-            if let Some(matched) = terminal_match {
-                terminal_in_batch = true;
-                self.terminal_seen = Some(matched.kind());
-                if let Some(done_frame) = self.pending_done.take()
-                    && !self.done_emitted
-                {
-                    out.push(done_frame);
-                    self.done_emitted = true;
+                .map(|p| classify_boundary_payload(p, self.typed_bare_seen))
+                .unwrap_or(PayloadOutcome::Forward { typed_bare: false });
+
+            match outcome {
+                PayloadOutcome::DropUntypedBare => continue,
+                PayloadOutcome::Forward { typed_bare } => {
+                    if typed_bare {
+                        self.typed_bare_seen = true;
+                    }
+                    self.had_frames = true;
+                    out.push(frame);
+                }
+                PayloadOutcome::Terminal(matched) => {
+                    match matched {
+                        TerminalMatch::PolicyError {
+                            ref policy,
+                            untyped,
+                        } => {
+                            let raw_payload = payload.as_deref().unwrap_or("");
+                            frame.block =
+                                policy_terminal_block(policy, untyped, raw_payload, &text);
+                        }
+                        TerminalMatch::ReplayRefusal {
+                            refusal_code,
+                            ref explicit_error_type,
+                            ref explicit_code,
+                        } => {
+                            frame.block = format_replay_refusal_block(
+                                refusal_code,
+                                explicit_error_type.as_deref(),
+                                explicit_code.as_deref(),
+                            );
+                        }
+                        TerminalMatch::Standard(_) => {}
+                    }
+                    self.had_frames = true;
+                    out.push(frame);
+                    terminal_in_batch = true;
+                    self.terminal_seen = Some(matched.kind());
+                    if let Some(done_frame) = self.pending_done.take()
+                        && !self.done_emitted
+                    {
+                        out.push(done_frame);
+                        self.done_emitted = true;
+                    }
                 }
             }
         }
@@ -304,41 +341,155 @@ pub(crate) fn decode_block_for_classification(block: &[u8]) -> Cow<'_, str> {
     String::from_utf8_lossy(without_bom)
 }
 
-fn is_bare_done_block(block: &str) -> bool {
-    let trimmed = block.trim();
-    let Some(rest) = trimmed.strip_prefix("data:") else {
-        return false;
-    };
-    rest.trim_matches(|ch| ch == ' ' || ch == '\t') == "[DONE]"
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TerminalMatch {
     Standard(TerminalKind),
-    PolicyError(CyberPolicyMatch),
+    PolicyError {
+        policy: CyberPolicyMatch,
+        untyped: bool,
+    },
+    ReplayRefusal {
+        refusal_code: Option<&'static str>,
+        explicit_error_type: Option<String>,
+        explicit_code: Option<String>,
+    },
 }
 
 impl TerminalMatch {
     fn kind(&self) -> TerminalKind {
         match self {
             Self::Standard(kind) => *kind,
-            Self::PolicyError(_) => TerminalKind::Failed,
+            Self::PolicyError { .. } | Self::ReplayRefusal { .. } => TerminalKind::Failed,
         }
     }
 }
 
-fn classify_responses_terminal_payload(payload: &str) -> Option<TerminalMatch> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PayloadOutcome {
+    Forward { typed_bare: bool },
+    DropUntypedBare,
+    Terminal(TerminalMatch),
+}
+
+/// Ordered batch-level terminal predicate mirroring [`TerminalBoundary::process_frames`]
+/// so overflow recovery uses the boundary's live `typed_bare_seen` state.
+fn batch_has_accepted_terminal(frames: &[SseFrame], mut typed_bare_seen: bool) -> bool {
+    for frame in frames {
+        if frame.continuation {
+            continue;
+        }
+        let text = decode_block_for_classification(&frame.block);
+        let Some(payload) = sse_data_payload(&text) else {
+            continue;
+        };
+        match classify_boundary_payload(&payload, typed_bare_seen) {
+            PayloadOutcome::Terminal(_) => return true,
+            PayloadOutcome::Forward { typed_bare: true } => typed_bare_seen = true,
+            PayloadOutcome::Forward { typed_bare: false } | PayloadOutcome::DropUntypedBare => {}
+        }
+    }
+    false
+}
+
+/// Matches `terminalStatusFromParsed`, `reduceBareUpstreamEvidence`, and
+/// `isPolicyRewriteType` in `src/server/relay.ts:390-418, 853-868`.
+fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOutcome {
     if payload == "[DONE]" {
+        return PayloadOutcome::Forward { typed_bare: false };
+    }
+    let Some(scanned) = scan_terminal_json(payload) else {
+        return PayloadOutcome::Forward { typed_bare: false };
+    };
+    if scanned.is_untyped_bare_error {
+        // Replay-refusal projection takes precedence over DropUntypedBare and over
+        // earlier typed bare evidence (`bare-upstream-error.ts:211`, `relay.ts:390-418`).
+        if let Some(outcome) = replay_refusal_outcome(
+            payload,
+            scanned.untyped_bare_is_cyber_policy,
+            scanned.bare_error_type,
+            scanned.bare_error_code,
+            scanned.bare_error_message.as_deref(),
+        ) {
+            return outcome;
+        }
+        if !typed_bare_seen
+            && scanned.untyped_bare_is_cyber_policy
+            && let Some(policy) = scanned.policy_error
+        {
+            return PayloadOutcome::Terminal(TerminalMatch::PolicyError {
+                policy,
+                untyped: true,
+            });
+        }
+        return PayloadOutcome::DropUntypedBare;
+    }
+    match scanned.event_type.as_deref() {
+        Some("response.completed") => {
+            if scanned.has_completion_error || scan_replay_refusal_code(payload) {
+                PayloadOutcome::Terminal(TerminalMatch::Standard(TerminalKind::Failed))
+            } else {
+                PayloadOutcome::Terminal(TerminalMatch::Standard(TerminalKind::Completed))
+            }
+        }
+        Some("response.failed") => {
+            PayloadOutcome::Terminal(TerminalMatch::Standard(TerminalKind::Failed))
+        }
+        Some("response.incomplete") => {
+            if let Some(policy) = scanned.policy_error {
+                PayloadOutcome::Terminal(TerminalMatch::PolicyError {
+                    policy,
+                    untyped: false,
+                })
+            } else {
+                PayloadOutcome::Terminal(TerminalMatch::Standard(TerminalKind::Incomplete))
+            }
+        }
+        Some("error") => {
+            // `bareUpstreamError` returns no verdict for a typed frame without a class or
+            // message (`bare-upstream-error.ts:132`), so it never becomes typed evidence.
+            let typed_bare = scanned.bare_error_code.is_some()
+                || scanned.bare_error_type.is_some()
+                || scanned.bare_error_message.is_some();
+            if let Some(outcome) = replay_refusal_outcome(
+                payload,
+                scanned.policy_error.is_some(),
+                scanned.bare_error_type,
+                scanned.bare_error_code,
+                scanned.bare_error_message.as_deref(),
+            ) {
+                return outcome;
+            }
+            if let Some(policy) = scanned.policy_error {
+                PayloadOutcome::Terminal(TerminalMatch::PolicyError {
+                    policy,
+                    untyped: false,
+                })
+            } else {
+                PayloadOutcome::Forward { typed_bare }
+            }
+        }
+        _ => PayloadOutcome::Forward { typed_bare: false },
+    }
+}
+
+fn replay_refusal_outcome(
+    payload: &str,
+    is_policy: bool,
+    bare_type: Option<String>,
+    bare_code: Option<String>,
+    bare_message: Option<&str>,
+) -> Option<PayloadOutcome> {
+    let verdict = scan_canonical_replay_verdict(payload)?;
+    if !verdict.is_vetoed() {
         return None;
     }
-    let scanned = scan_terminal_json(payload)?;
-    match scanned.event_type.as_deref()? {
-        "response.completed" => Some(TerminalMatch::Standard(TerminalKind::Completed)),
-        "response.failed" => Some(TerminalMatch::Standard(TerminalKind::Failed)),
-        "response.incomplete" => Some(TerminalMatch::Standard(TerminalKind::Incomplete)),
-        "error" => scanned.policy_error.map(TerminalMatch::PolicyError),
-        _ => None,
-    }
+    let (explicit_error_type, explicit_code) =
+        resolve_explicit_veto_class(is_policy, bare_type, bare_code, bare_message);
+    Some(PayloadOutcome::Terminal(TerminalMatch::ReplayRefusal {
+        refusal_code: verdict.refusal_code,
+        explicit_error_type,
+        explicit_code,
+    }))
 }
 
 pub(crate) fn is_responses_terminal_block(block: &[u8]) -> bool {
@@ -346,42 +497,10 @@ pub(crate) fn is_responses_terminal_block(block: &[u8]) -> bool {
     let Some(payload) = sse_data_payload(&text) else {
         return false;
     };
-    classify_responses_terminal_payload(&payload).is_some()
-}
-
-fn format_policy_failed_block(policy: &CyberPolicyMatch) -> Vec<u8> {
-    let err_type = json_escape(&policy.error_type);
-    let msg = json_escape(&policy.message);
-    let err_json = format!(
-        r#"{{"type":{err_type},"code":"{CYBER_POLICY_ERROR_CODE}","message":{msg}}}"#
-    );
-    format!(
-        "event: response.failed\ndata: {{\"type\":\"response.failed\",\"response\":{{\"status\":\"failed\",\"error\":{err_json},\"last_error\":{err_json},\"retryable\":false}}}}"
+    matches!(
+        classify_boundary_payload(&payload, false),
+        PayloadOutcome::Terminal(_)
     )
-    .into_bytes()
-}
-
-fn json_escape(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() + 2);
-    out.push('"');
-    for ch in input.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{0008}' => out.push_str("\\b"),
-            '\u{000C}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let code = c as u32;
-                out.push_str(&format!("\\u{code:04x}"));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 #[cfg(test)]

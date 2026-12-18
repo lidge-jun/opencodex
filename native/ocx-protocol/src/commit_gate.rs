@@ -3,7 +3,9 @@
 
 use crate::frame_buffer::{DEFAULT_MAX_SSE_FRAME_BYTES, TerminalKind, max_sse_frames_per_feed};
 use crate::json_lite::{JsonValue, parse_json};
+use crate::json_terminal_scan::{is_cyber_policy_code, is_cyber_policy_message, nonblank};
 use crate::snapshot_validate::{output_field_is_empty, pre_output_control_is_safe};
+use crate::turn_state::{is_body_replay_veto_value, is_canonical_replay_refusal_code_value};
 
 const PRE_OUTPUT_CONTROL_EVENTS: &[&str] = &[
     "response.created",
@@ -276,18 +278,25 @@ fn classify_event_payload(event_type: &str, payload: &JsonValue) -> CommitDecisi
         .map(|r| output_field_is_empty(r.get("output")))
         .unwrap_or(true);
     if event_type == "response.completed" {
-        return if root_empty && nested_empty {
-            CommitDecision::AcceptedTerminal(TerminalKind::Completed)
+        if !root_empty || !nested_empty {
+            return CommitDecision::Committed(CommitReason::OutputEvent(event_type.to_owned()));
+        }
+        return if completion_has_embedded_error(payload) {
+            CommitDecision::AcceptedTerminal(TerminalKind::Failed)
         } else {
-            CommitDecision::Committed(CommitReason::OutputEvent(event_type.to_owned()))
+            CommitDecision::AcceptedTerminal(TerminalKind::Completed)
         };
     }
     if event_type == "response.incomplete" {
         if !root_empty || !nested_empty {
             return CommitDecision::Committed(CommitReason::OutputEvent(event_type.to_owned()));
         }
+        if has_cyber_policy_terminal_error(payload) {
+            return CommitDecision::AcceptedTerminal(TerminalKind::Failed);
+        }
         return if incomplete_carriers_veto_replay(payload)
             || has_non_replayable_upstream_code(payload)
+            || is_body_replay_veto_value(payload)
         {
             CommitDecision::AcceptedTerminal(TerminalKind::Incomplete)
         } else {
@@ -300,6 +309,7 @@ fn classify_event_payload(event_type: &str, payload: &JsonValue) -> CommitDecisi
         }
         return if failed_code_is_non_replayable(payload)
             || has_non_replayable_upstream_code(payload)
+            || is_body_replay_veto_value(payload)
         {
             CommitDecision::AcceptedTerminal(TerminalKind::Failed)
         } else {
@@ -385,6 +395,66 @@ fn has_non_replayable_upstream_code(payload: &JsonValue) -> bool {
             .and_then(|c| c.get("code"))
             .and_then(JsonValue::as_str)
             && NON_REPLAYABLE_UPSTREAM_CODES.contains(&code)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Matches `responsesCompletionError` in `src/lib/errors.ts:116-145`:
+/// checks canonical `replayRefusalVerdict` refusal codes and non-blank error
+/// strings or `{type|code|message}` objects across the 4 completion error slots.
+fn completion_has_embedded_error(payload: &JsonValue) -> bool {
+    if is_canonical_replay_refusal_code_value(payload) {
+        return true;
+    }
+    let response = payload.get("response").filter(|v| v.as_object().is_some());
+    for candidate in [
+        payload.get("error"),
+        payload.get("last_error"),
+        response.and_then(|r| r.get("error")),
+        response.and_then(|r| r.get("last_error")),
+    ] {
+        let Some(val) = candidate else {
+            continue;
+        };
+        if let Some(s) = val.as_str() {
+            if nonblank(Some(s)).is_some() {
+                return true;
+            }
+        } else if val.as_object().is_some() {
+            let has_field = ["type", "code", "message"]
+                .into_iter()
+                .any(|k| nonblank(val.get(k).and_then(JsonValue::as_str)).is_some());
+            if has_field {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Matches `cyberPolicyTerminalError` in `src/server/relay.ts:663-695`.
+fn has_cyber_policy_terminal_error(payload: &JsonValue) -> bool {
+    let response = payload.get("response").filter(|v| v.as_object().is_some());
+    let candidates = [
+        payload.get("error"),
+        payload.get("last_error"),
+        response.and_then(|r| r.get("error")),
+        response.and_then(|r| r.get("incomplete_details")),
+        Some(payload),
+        response,
+    ];
+    for cand in candidates.into_iter().flatten() {
+        if cand.as_object().is_none() {
+            continue;
+        }
+        if is_cyber_policy_code(cand.get("code").and_then(JsonValue::as_str)) {
+            return true;
+        }
+        if nonblank(cand.get("message").and_then(JsonValue::as_str))
+            .is_some_and(is_cyber_policy_message)
         {
             return true;
         }

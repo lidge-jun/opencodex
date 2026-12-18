@@ -1,20 +1,33 @@
 //! Non-recursive, zero-tree RFC 8259 JSON terminal scanner and cyber-policy classifier.
 //!
 //! Validates the entire JSON payload in O(N) time without building a `JsonValue`
-//! tree for unrelated fields, so valid in-limit terminals with deeply nested or
-//! large flat arrays are still recognized with exact last-key-wins semantics.
+//! tree for unrelated fields, matching `terminalStatusFromParsed`,
+//! `cyberPolicyTerminalError`, `responsesCompletionError`, and
+//! `isUntypedBareUpstreamError` in TypeScript.
 
-use crate::json_lite::parse_hex4_at;
+use crate::json_cursor::JsonCursor;
 
 pub(crate) const CYBER_POLICY_ERROR_CODE: &str = "cyber_policy";
 pub(crate) const CYBER_POLICY_FALLBACK_MESSAGE: &str =
     "Request rejected due to cybersecurity policy";
+pub(crate) const NON_REPLAYABLE_COMPLETION_MESSAGE: &str =
+    "Upstream reported a non-replayable failed completion.";
+const MAX_BARE_CLASS_UTF16_UNITS: usize = 128;
+const MAX_BARE_ERROR_MESSAGE_UTF16_UNITS: usize = 512;
 
 #[derive(Debug, Clone, Default)]
 struct CandidateFields {
     code: Option<String>,
     message: Option<String>,
     error_type: Option<String>,
+}
+
+impl CandidateFields {
+    fn has_nonblank_error_field(&self) -> bool {
+        nonblank(self.error_type.as_deref()).is_some()
+            || nonblank(self.code.as_deref()).is_some()
+            || nonblank(self.message.as_deref()).is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +39,12 @@ pub(crate) struct CyberPolicyMatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScannedTerminal {
     pub(crate) event_type: Option<String>,
+    pub(crate) is_untyped_bare_error: bool,
+    pub(crate) untyped_bare_is_cyber_policy: bool,
+    pub(crate) bare_error_code: Option<String>,
+    pub(crate) bare_error_type: Option<String>,
+    pub(crate) bare_error_message: Option<String>,
+    pub(crate) has_completion_error: bool,
     pub(crate) policy_error: Option<CyberPolicyMatch>,
 }
 
@@ -37,6 +56,7 @@ enum Slot {
     RootLastError,
     Response,
     ResponseError,
+    ResponseLastError,
     ResponseIncompleteDetails,
 }
 
@@ -49,7 +69,18 @@ impl Slot {
             Self::ResponseIncompleteDetails => Some(3),
             Self::Root => Some(4),
             Self::Response => Some(5),
+            Self::ResponseLastError => Some(6),
             Self::Skip => None,
+        }
+    }
+
+    fn completion_error_index(self) -> Option<usize> {
+        match self {
+            Self::RootError => Some(0),
+            Self::RootLastError => Some(1),
+            Self::ResponseError => Some(2),
+            Self::ResponseLastError => Some(3),
+            _ => None,
         }
     }
 }
@@ -60,8 +91,49 @@ enum Frame {
     Object { slot: Slot, expect_first: bool },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Type,
+    Code,
+    Message,
+}
+
+/// Matches ECMAScript `String.prototype.trim()` WhiteSpace + LineTerminator set
+/// (includes `U+FEFF`, excludes `U+0085`).
+fn is_es_whitespace(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0009}'..='\u{000D}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+    )
+}
+
+pub(crate) fn trim_es(s: &str) -> &str {
+    s.trim_matches(is_es_whitespace)
+}
+
+pub(crate) fn nonblank(s: Option<&str>) -> Option<&str> {
+    s.map(trim_es).filter(|t| !t.is_empty())
+}
+
+/// Matches `classField` in `src/server/bare-upstream-error.ts:25-30`:
+/// rejects identifiers longer than 128 UTF-16 code units.
+fn bare_class_code(s: Option<&str>) -> Option<&str> {
+    let trimmed = nonblank(s)?;
+    (trimmed.encode_utf16().count() <= MAX_BARE_CLASS_UTF16_UNITS).then_some(trimmed)
+}
+
 pub(crate) fn is_cyber_policy_code(code: Option<&str>) -> bool {
-    code.is_some_and(|c| c.trim() == CYBER_POLICY_ERROR_CODE)
+    nonblank(code) == Some(CYBER_POLICY_ERROR_CODE)
 }
 
 /// Matches `isCyberPolicyMessage` in `src/lib/errors.ts:192-203`.
@@ -81,20 +153,25 @@ pub(crate) fn is_cyber_policy_message(text: &str) -> bool {
         && (lower.contains("cybersecurity") || lower.contains("cyber activity"))
 }
 
+fn skip_es_ws(s: &str, mut pos: usize) -> usize {
+    while let Some(ch) = s[pos..].chars().next() {
+        if is_es_whitespace(ch) {
+            pos += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    pos
+}
+
 fn has_serialized_cyber_policy_code(lower: &str) -> bool {
     let bytes = lower.as_bytes();
     let needle = b"\"code\"";
     let mut start = 0;
     while let Some(rel) = lower[start..].find("\"code\"") {
-        let mut i = start + rel + needle.len();
-        while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
-            i += 1;
-        }
+        let mut i = skip_es_ws(lower, start + rel + needle.len());
         if bytes.get(i) == Some(&b':') {
-            i += 1;
-            while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
-                i += 1;
-            }
+            i = skip_es_ws(lower, i + 1);
             if lower[i..].starts_with("\"cyber_policy\"") {
                 return true;
             }
@@ -116,15 +193,9 @@ fn has_kv_cyber_policy_code(lower: &str) -> bool {
         let pos = start + rel;
         let left_ok = pos == 0 || !is_word_byte(bytes[pos - 1]);
         if left_ok {
-            let mut i = pos + needle.len();
-            while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
-                i += 1;
-            }
+            let mut i = skip_es_ws(lower, pos + needle.len());
             if matches!(bytes.get(i), Some(b':' | b'=')) {
-                i += 1;
-                while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
-                    i += 1;
-                }
+                i = skip_es_ws(lower, i + 1);
                 if matches!(bytes.get(i), Some(b'"' | b'\'')) {
                     i += 1;
                 }
@@ -146,44 +217,105 @@ fn has_kv_cyber_policy_code(lower: &str) -> bool {
 /// fields without allocating a JSON tree for unrelated values.
 pub(crate) fn scan_terminal_json(input: &str) -> Option<ScannedTerminal> {
     let mut scanner = TerminalScanner {
-        src: input,
-        bytes: input.as_bytes(),
-        pos: 0,
+        cursor: JsonCursor::new(input),
         candidates: Default::default(),
+        has_root_type_key: false,
+        root_error_is_object: false,
+        completion_string_errors: [false; 4],
     };
-    scanner.skip_ws();
-    if scanner.bytes.get(scanner.pos) != Some(&b'{') {
+    scanner.cursor.skip_ws();
+    if scanner.cursor.peek() != Some(b'{') {
         return None;
     }
     scanner.scan_root_object()?;
-    scanner.skip_ws();
-    if scanner.pos != scanner.bytes.len() {
+    scanner.cursor.skip_ws();
+    if !scanner.cursor.is_eof() {
         return None;
     }
 
     let event_type = scanner.candidates[Slot::Root.index()?].error_type.clone();
+    let is_untyped_bare_error = !scanner.has_root_type_key && scanner.root_error_is_object;
+    // `bareUpstreamError` candidate precedence (`bare-upstream-error.ts:94-100`):
+    // untyped: [root.error(0), root.last_error(1), response.error(2), response.incomplete_details(3), root(4)]
+    // typed:   [root(4), root.error(0), root.last_error(1), response.error(2), response.incomplete_details(3)]
+    let code_order: [usize; 5] = if is_untyped_bare_error {
+        [0, 1, 2, 3, 4]
+    } else {
+        [4, 0, 1, 2, 3]
+    };
+    let bare_error_code = code_order
+        .into_iter()
+        .find_map(|idx| bare_class_code(scanner.candidates[idx].code.as_deref()))
+        .map(str::to_owned);
+    let bare_error_type = [0, 1, 2, 3]
+        .into_iter()
+        .find_map(|idx| bare_class_code(scanner.candidates[idx].error_type.as_deref()))
+        .map(str::to_owned);
+    // Matches `bareUpstreamError` (`bare-upstream-error.ts:106-116`) +
+    // `upstreamErrorMessageFromPayload` (`errors.ts:148-170`):
+    // untyped: [root.error(0), root.last_error(1), response.error(2), response.last_error(6), response.incomplete_details(3)]
+    // typed:   [root(4), root.error(0), root.last_error(1), response.error(2), response.last_error(6), response.incomplete_details(3)]
+    // Only a typed envelope's own message is trimmed (`field()`); a nested message is
+    // tested for blankness but kept as written, so leading padding counts against the bound.
+    let nested_message = |idx: usize| {
+        let raw = scanner.candidates[idx].message.as_deref();
+        raw.filter(|msg| nonblank(Some(msg)).is_some())
+    };
+    let bare_error_message = if is_untyped_bare_error {
+        [0, 1, 2, 6, 3].into_iter().find_map(nested_message)
+    } else {
+        nonblank(scanner.candidates[4].message.as_deref())
+            .or_else(|| [0, 1, 2, 6, 3].into_iter().find_map(nested_message))
+    }
+    .map(|msg| truncate_utf16_units(msg, MAX_BARE_ERROR_MESSAGE_UTF16_UNITS));
+    let untyped_bare_is_cyber_policy =
+        is_untyped_bare_error && is_cyber_policy_code(bare_error_code.as_deref());
+
+    // Matches `responsesCompletionError` in `src/lib/errors.ts:132-144`:
+    // checks [event.error, event.last_error, response?.error, response?.last_error].
+    let has_completion_error = scanner.completion_string_errors.iter().any(|&v| v)
+        || [0, 1, 2, 6]
+            .into_iter()
+            .any(|idx| scanner.candidates[idx].has_nonblank_error_field());
+
     let policy_error = extract_cyber_policy_match(&scanner.candidates);
     Some(ScannedTerminal {
         event_type,
+        is_untyped_bare_error,
+        untyped_bare_is_cyber_policy,
+        bare_error_code,
+        bare_error_type,
+        bare_error_message,
+        has_completion_error,
         policy_error,
     })
 }
 
-fn extract_cyber_policy_match(candidates: &[CandidateFields; 6]) -> Option<CyberPolicyMatch> {
-    for cand in candidates {
+fn truncate_utf16_units(s: &str, max_units: usize) -> String {
+    let mut units = 0usize;
+    let mut end = 0usize;
+    for (idx, ch) in s.char_indices() {
+        let next = units + ch.len_utf16();
+        if next > max_units {
+            break;
+        }
+        units = next;
+        end = idx + ch.len_utf8();
+    }
+    s[..end].to_owned()
+}
+
+fn extract_cyber_policy_match(candidates: &[CandidateFields; 7]) -> Option<CyberPolicyMatch> {
+    // Matches `cyberPolicyTerminalError` candidate order in `src/server/relay.ts:667-674`:
+    // [root.error, root.last_error, response?.error, response?.incomplete_details, root, response]
+    const ORDER: [usize; 6] = [0, 1, 2, 3, 4, 5];
+    for idx in ORDER {
+        let cand = &candidates[idx];
         if is_cyber_policy_code(cand.code.as_deref()) {
-            let message = cand
-                .message
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            let message = nonblank(cand.message.as_deref())
                 .unwrap_or(CYBER_POLICY_FALLBACK_MESSAGE)
                 .to_owned();
-            let error_type = cand
-                .error_type
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            let error_type = nonblank(cand.error_type.as_deref())
                 .unwrap_or(CYBER_POLICY_ERROR_CODE)
                 .to_owned();
             return Some(CyberPolicyMatch {
@@ -192,19 +324,12 @@ fn extract_cyber_policy_match(candidates: &[CandidateFields; 6]) -> Option<Cyber
             });
         }
     }
-    for cand in candidates {
-        if let Some(msg) = cand
-            .message
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+    for idx in ORDER {
+        let cand = &candidates[idx];
+        if let Some(msg) = nonblank(cand.message.as_deref())
             && is_cyber_policy_message(msg)
         {
-            let error_type = cand
-                .error_type
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            let error_type = nonblank(cand.error_type.as_deref())
                 .unwrap_or(CYBER_POLICY_ERROR_CODE)
                 .to_owned();
             return Some(CyberPolicyMatch {
@@ -217,45 +342,36 @@ fn extract_cyber_policy_match(candidates: &[CandidateFields; 6]) -> Option<Cyber
 }
 
 struct TerminalScanner<'a> {
-    src: &'a str,
-    bytes: &'a [u8],
-    pos: usize,
-    candidates: [CandidateFields; 6],
+    cursor: JsonCursor<'a>,
+    candidates: [CandidateFields; 7],
+    has_root_type_key: bool,
+    root_error_is_object: bool,
+    completion_string_errors: [bool; 4],
 }
 
 impl<'a> TerminalScanner<'a> {
-    fn skip_ws(&mut self) {
-        while let Some(&b) = self.bytes.get(self.pos) {
-            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
-    }
-
     fn scan_root_object(&mut self) -> Option<()> {
-        self.pos += 1; // '{'
+        self.cursor.advance(); // '{'
         let mut stack = vec![Frame::Object {
             slot: Slot::Root,
             expect_first: true,
         }];
 
         while let Some(top) = stack.last_mut() {
-            self.skip_ws();
+            self.cursor.skip_ws();
             match *top {
                 Frame::Array { expect_first } => {
-                    if self.bytes.get(self.pos) == Some(&b']') {
-                        self.pos += 1;
+                    if self.cursor.peek() == Some(b']') {
+                        self.cursor.advance();
                         stack.pop();
                         continue;
                     }
                     if !expect_first {
-                        if self.bytes.get(self.pos) != Some(&b',') {
+                        if self.cursor.peek() != Some(b',') {
                             return None;
                         }
-                        self.pos += 1;
-                        self.skip_ws();
+                        self.cursor.advance();
+                        self.cursor.skip_ws();
                     }
                     *top = Frame::Array {
                         expect_first: false,
@@ -263,57 +379,75 @@ impl<'a> TerminalScanner<'a> {
                     self.scan_value(&mut stack, Slot::Skip, None)?;
                 }
                 Frame::Object { slot, expect_first } => {
-                    if self.bytes.get(self.pos) == Some(&b'}') {
-                        self.pos += 1;
+                    if self.cursor.peek() == Some(b'}') {
+                        self.cursor.advance();
                         stack.pop();
                         continue;
                     }
                     if !expect_first {
-                        if self.bytes.get(self.pos) != Some(&b',') {
+                        if self.cursor.peek() != Some(b',') {
                             return None;
                         }
-                        self.pos += 1;
-                        self.skip_ws();
+                        self.cursor.advance();
+                        self.cursor.skip_ws();
                     }
                     *top = Frame::Object {
                         slot,
                         expect_first: false,
                     };
                     let key_name = if slot == Slot::Skip {
-                        self.skip_string()?;
+                        self.cursor.skip_string()?;
                         None
                     } else {
-                        Some(self.parse_string()?)
+                        Some(self.cursor.parse_string()?)
                     };
-                    self.skip_ws();
-                    if self.bytes.get(self.pos) != Some(&b':') {
+                    self.cursor.skip_ws();
+                    if self.cursor.peek() != Some(b':') {
                         return None;
                     }
-                    self.pos += 1;
-                    self.skip_ws();
+                    self.cursor.advance();
+                    self.cursor.skip_ws();
+
+                    if slot == Slot::Root && key_name.as_deref() == Some("type") {
+                        self.has_root_type_key = true;
+                    }
 
                     let (child_slot, capture_field) = match (slot, key_name.as_deref()) {
                         (Slot::Root, Some("error")) => (Slot::RootError, None),
                         (Slot::Root, Some("last_error")) => (Slot::RootLastError, None),
                         (Slot::Root, Some("response")) => (Slot::Response, None),
                         (Slot::Response, Some("error")) => (Slot::ResponseError, None),
+                        (Slot::Response, Some("last_error")) => (Slot::ResponseLastError, None),
                         (Slot::Response, Some("incomplete_details")) => {
                             (Slot::ResponseIncompleteDetails, None)
                         }
-                        (s, Some("type")) if s != Slot::Skip => (Slot::Skip, Some((s, Field::Type))),
-                        (s, Some("code")) if s != Slot::Skip => (Slot::Skip, Some((s, Field::Code))),
+                        (s, Some("type")) if s != Slot::Skip => {
+                            (Slot::Skip, Some((s, Field::Type)))
+                        }
+                        (s, Some("code")) if s != Slot::Skip => {
+                            (Slot::Skip, Some((s, Field::Code)))
+                        }
                         (s, Some("message")) if s != Slot::Skip => {
                             (Slot::Skip, Some((s, Field::Message)))
                         }
                         _ => (Slot::Skip, None),
                     };
 
-                    // Last-key-wins: overwriting a tracked nested object resets its prior fields.
+                    // Last-key-wins: overwriting a tracked nested slot resets its prior fields.
+                    if child_slot == Slot::RootError {
+                        self.root_error_is_object = self.cursor.peek() == Some(b'{');
+                    }
+                    if let Some(cidx) = child_slot.completion_error_index() {
+                        self.completion_string_errors[cidx] = false;
+                    }
                     if let Some(idx) = child_slot.index() {
                         self.candidates[idx] = CandidateFields::default();
                         if child_slot == Slot::Response {
                             self.candidates[2] = CandidateFields::default();
                             self.candidates[3] = CandidateFields::default();
+                            self.candidates[6] = CandidateFields::default();
+                            self.completion_string_errors[2] = false;
+                            self.completion_string_errors[3] = false;
                         }
                     }
                     self.scan_value(&mut stack, child_slot, capture_field)?;
@@ -329,10 +463,10 @@ impl<'a> TerminalScanner<'a> {
         child_slot: Slot,
         capture: Option<(Slot, Field)>,
     ) -> Option<()> {
-        let &b = self.bytes.get(self.pos)?;
+        let b = self.cursor.peek()?;
         match b {
             b'{' => {
-                self.pos += 1;
+                self.cursor.advance();
                 if let Some((slot, field)) = capture {
                     self.set_field(slot, field, None);
                 }
@@ -343,7 +477,7 @@ impl<'a> TerminalScanner<'a> {
                 Some(())
             }
             b'[' => {
-                self.pos += 1;
+                self.cursor.advance();
                 if let Some((slot, field)) = capture {
                     self.set_field(slot, field, None);
                 }
@@ -352,36 +486,39 @@ impl<'a> TerminalScanner<'a> {
             }
             b'"' => {
                 if let Some((slot, field)) = capture {
-                    let s = self.parse_string()?;
+                    let s = self.cursor.parse_string()?;
                     self.set_field(slot, field, Some(s));
+                } else if let Some(cidx) = child_slot.completion_error_index() {
+                    let s = self.cursor.parse_string()?;
+                    self.completion_string_errors[cidx] = nonblank(Some(&s)).is_some();
                 } else {
-                    self.skip_string()?;
+                    self.cursor.skip_string()?;
                 }
                 Some(())
             }
             b't' => {
-                self.expect_lit(b"true")?;
+                self.cursor.expect_lit(b"true")?;
                 if let Some((slot, field)) = capture {
                     self.set_field(slot, field, None);
                 }
                 Some(())
             }
             b'f' => {
-                self.expect_lit(b"false")?;
+                self.cursor.expect_lit(b"false")?;
                 if let Some((slot, field)) = capture {
                     self.set_field(slot, field, None);
                 }
                 Some(())
             }
             b'n' => {
-                self.expect_lit(b"null")?;
+                self.cursor.expect_lit(b"null")?;
                 if let Some((slot, field)) = capture {
                     self.set_field(slot, field, None);
                 }
                 Some(())
             }
             b'-' | b'0'..=b'9' => {
-                self.skip_number()?;
+                self.cursor.skip_number()?;
                 if let Some((slot, field)) = capture {
                     self.set_field(slot, field, None);
                 }
@@ -400,155 +537,4 @@ impl<'a> TerminalScanner<'a> {
             }
         }
     }
-
-    fn expect_lit(&mut self, lit: &[u8]) -> Option<()> {
-        if self.bytes.get(self.pos..)?.starts_with(lit) {
-            self.pos += lit.len();
-            Some(())
-        } else {
-            None
-        }
-    }
-
-    fn skip_string(&mut self) -> Option<()> {
-        if self.bytes.get(self.pos) != Some(&b'"') {
-            return None;
-        }
-        self.pos += 1;
-        while let Some(&b) = self.bytes.get(self.pos) {
-            match b {
-                b'"' => {
-                    self.pos += 1;
-                    return Some(());
-                }
-                b'\\' => {
-                    self.pos += 1;
-                    let &esc = self.bytes.get(self.pos)?;
-                    self.pos += 1;
-                    match esc {
-                        b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {}
-                        b'u' => {
-                            let _ = parse_hex4_at(self.bytes, &mut self.pos)?;
-                        }
-                        _ => return None,
-                    }
-                }
-                0x00..=0x1F => return None,
-                _ => self.pos += 1,
-            }
-        }
-        None
-    }
-
-    fn parse_string(&mut self) -> Option<String> {
-        if self.bytes.get(self.pos) != Some(&b'"') {
-            return None;
-        }
-        self.pos += 1;
-        let mut out = String::new();
-        let mut run_start = self.pos;
-        while let Some(&b) = self.bytes.get(self.pos) {
-            match b {
-                b'"' => {
-                    if self.pos > run_start {
-                        out.push_str(&self.src[run_start..self.pos]);
-                    }
-                    self.pos += 1;
-                    return Some(out);
-                }
-                b'\\' => {
-                    if self.pos > run_start {
-                        out.push_str(&self.src[run_start..self.pos]);
-                    }
-                    self.pos += 1;
-                    let &esc = self.bytes.get(self.pos)?;
-                    self.pos += 1;
-                    match esc {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{0008}'),
-                        b'f' => out.push('\u{000C}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => {
-                            let code = parse_hex4_at(self.bytes, &mut self.pos)?;
-                            if (0xD800..=0xDBFF).contains(&code) {
-                                if self.bytes.get(self.pos..self.pos + 2) == Some(b"\\u") {
-                                    let saved = self.pos;
-                                    self.pos += 2;
-                                    let low = parse_hex4_at(self.bytes, &mut self.pos)?;
-                                    if (0xDC00..=0xDFFF).contains(&low) {
-                                        let combined = 0x10000
-                                            + ((u32::from(code) - 0xD800) << 10)
-                                            + (u32::from(low) - 0xDC00);
-                                        out.push(char::from_u32(combined).unwrap_or('\u{FFFD}'));
-                                        run_start = self.pos;
-                                        continue;
-                                    }
-                                    self.pos = saved;
-                                }
-                                out.push('\u{FFFD}');
-                            } else if (0xDC00..=0xDFFF).contains(&code) {
-                                out.push('\u{FFFD}');
-                            } else {
-                                out.push(char::from_u32(u32::from(code)).unwrap_or('\u{FFFD}'));
-                            }
-                        }
-                        _ => return None,
-                    }
-                    run_start = self.pos;
-                }
-                0x00..=0x1F => return None,
-                _ => self.pos += 1,
-            }
-        }
-        None
-    }
-
-    fn skip_number(&mut self) -> Option<()> {
-        if self.bytes.get(self.pos) == Some(&b'-') {
-            self.pos += 1;
-        }
-        match self.bytes.get(self.pos)? {
-            b'0' => self.pos += 1,
-            b'1'..=b'9' => {
-                self.pos += 1;
-                while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                    self.pos += 1;
-                }
-            }
-            _ => return None,
-        }
-        if self.bytes.get(self.pos) == Some(&b'.') {
-            self.pos += 1;
-            if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                return None;
-            }
-            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
-        }
-        if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
-            self.pos += 1;
-            if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
-                self.pos += 1;
-            }
-            if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                return None;
-            }
-            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
-        }
-        Some(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Field {
-    Type,
-    Code,
-    Message,
 }
