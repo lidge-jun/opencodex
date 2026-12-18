@@ -475,6 +475,29 @@ describe("WebSocket commit point and eviction", () => {
     }
   });
 
+  test("bridge-generated errors omit quota while upstream errors keep their response headers", async () => {
+    for (const body of [null, "not an event stream", "{}"]) {
+      const upstream = body === "{}";
+      const headers = quota();
+      const frames: string[] = [];
+      const ws = socket([]);
+      ws.send = payload => { frames.push(String(payload)); return 1; };
+      const order: string[] = [];
+      const response = new Response(body, { status: upstream ? 502 : 200, headers });
+      await sendResponseToWebSocket(ws, response, () => true, observe(order));
+      expect(frames).toHaveLength(1);
+      const frame = JSON.parse(frames[0]);
+      expect(frame.status).toBe(502);
+      expect(order).toEqual(upstream ? ["commit"] : []);
+      if (upstream) {
+        expect(frame.headers["x-codex-primary-reset-at"]).toBe(headers.get("x-codex-primary-reset-at"));
+      } else {
+        expect(frame.error.code).toBe("websocket_protocol_error");
+        expect(frame.headers).toEqual({});
+      }
+    }
+  });
+
   test("a dropped write, a throwing socket and a local protocol error cannot commit quota", async () => {
     const order: string[] = [];
     const ws = socket(order, 0);

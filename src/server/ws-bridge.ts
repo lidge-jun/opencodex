@@ -781,11 +781,7 @@ export async function sendResponseToWebSocket(
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   if (!response.body) {
     options.onTerminal?.("incomplete");
-    sendJsonFrame(ws, buildWsErrorFrame(502, {
-      type: "protocol_error",
-      code: "websocket_protocol_error",
-      message: `Unexpected successful upstream response without a body (${response.status})`,
-    }, response.headers));
+    sendProtocolError(ws, 502, `Unexpected successful upstream response without a body (${response.status})`);
     return;
   }
 
@@ -823,11 +819,7 @@ export async function sendResponseToWebSocket(
   }
 
   options.onTerminal?.("incomplete");
-  sendJsonFrame(ws, buildWsErrorFrame(502, {
-    type: "protocol_error",
-    code: "websocket_protocol_error",
-    message: `Unexpected successful non-SSE upstream response (${contentType || "missing content-type"})`,
-  }, response.headers));
+  sendProtocolError(ws, 502, `Unexpected successful non-SSE upstream response (${contentType || "missing content-type"})`);
 }
 
 export async function readBoundedPrefix(
