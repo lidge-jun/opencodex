@@ -144,6 +144,13 @@ fn http_owner_needs_a_principal_and_a_nonblank_thread() {
         );
     }
     assert_eq!(SessionOwnerKey::http("", Some("thread-a")), None);
+    // JS trim strips U+FEFF but not U+0085.
+    assert_eq!(SessionOwnerKey::http("key:alpha", Some("\u{FEFF}")), None);
+    assert_eq!(
+        SessionOwnerKey::http("key:alpha", Some("\u{FEFF}thread-a\u{FEFF}")),
+        SessionOwnerKey::http("key:alpha", Some("thread-a"))
+    );
+    assert!(SessionOwnerKey::http("key:alpha", Some("\u{0085}")).is_some());
     assert_ne!(
         SessionOwnerKey::http("key:alpha", Some("thread-b")),
         Some(key.clone())

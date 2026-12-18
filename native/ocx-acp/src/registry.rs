@@ -15,6 +15,27 @@ const MAX_RETIRED_SESSIONS: usize = 256;
 /// Neutral one-shot clarification prepended on the first resumed turn after planned idle reclaim.
 pub const AGY_IDLE_RESUME_CLARIFICATION: &str = "[Runtime note: OpenCodex cleanly stopped and resumed this idle Antigravity process to save memory. The proxy did not restart or crash; any generic \"server restart\" notice at the start of this turn is a false alarm from that planned recycle and applies only to this resume.]";
 
+/// ECMAScript `String.prototype.trim` (WhiteSpace + LineTerminator): unlike `str::trim`
+/// it strips U+FEFF and keeps U+0085, so a thread TS treats as blank is blank here too.
+fn trim_es(s: &str) -> &str {
+    s.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\u{0009}'..='\u{000D}'
+                | '\u{0020}'
+                | '\u{00A0}'
+                | '\u{1680}'
+                | '\u{2000}'..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+        )
+    })
+}
+
 /// Retention scope for keyed reuse. Keyless callers pass `None` and never look up or
 /// retain pooled sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -30,7 +51,7 @@ impl SessionOwnerKey {
         if principal.is_empty() {
             return None;
         }
-        let thread = thread_id.map(str::trim).filter(|t| !t.is_empty())?;
+        let thread = thread_id.map(trim_es).filter(|t| !t.is_empty())?;
         let own_thread = serde_json::to_string(&json!(["http", thread])).ok()?;
         let material =
             serde_json::to_string(&json!(["ocx-response-owner-v1", principal, own_thread])).ok()?;
