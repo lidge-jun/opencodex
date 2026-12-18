@@ -140,7 +140,7 @@ function assertSseSpecParser(): void {
         model: "p1/m1",
         status: 200,
         contentType: "text/event-stream; charset=utf-8",
-        headers: { "content-type": "text/event-stream; charset=utf-8" },
+        headers: { "content-type": "text/event-stream; charset=utf-8", "x-opencodex-request-id": "ocx-r02-1" },
         sse: corruptDeltaSse,
         jsonBody: null,
         rawBodyText: "",
@@ -160,7 +160,7 @@ function assertSseSpecParser(): void {
       activeTurnCount: 0,
       isDraining: false,
       logsTotal: 1,
-      logs: [{ status: 200, closeReason: "terminal", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: 12, outputTokens: 8, totalTokens: 20, attemptCount: 1 }],
+      logs: [{ requestId: "ocx-r02-1", status: 200, closeReason: "terminal", terminalSource: "upstream", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: 12, outputTokens: 8, totalTokens: 20, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 }],
       usageTotals: null,
     },
   };
@@ -170,11 +170,21 @@ function assertSseSpecParser(): void {
   );
 
   // 8. SSE event name mismatch must fail comparison even with identical JSON effectiveType.
-  const makeR01WithEvent = (engine: "ts" | "rust", eventName: string, logsCount = 1): ScenarioTrace => {
+  const makeR01WithEvent = (
+    engine: "ts" | "rust",
+    eventName: string | null,
+    logsCount = 1,
+    opts?: { respId?: string; logReqId?: string; injectMalformed?: boolean },
+  ): ScenarioTrace => {
+    const evLine = eventName !== null ? `event: ${eventName}\n` : "";
+    const respId = opts?.respId ?? "resp_r01";
+    const reqId = `ocx-${engine}-r01`;
     const raw = [
-      `event: ${eventName}\ndata: {"type":"response.output_text.delta","delta":"first"}\n\n`,
-      `event: ${eventName}\ndata: {"type":"response.output_text.delta","delta":" second"}\n\n`,
-      'event: response.completed\ndata: {"type":"response.completed","response":{"id":"r1","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}\n\n',
+      `${evLine}data: {"type":"response.output_text.delta","delta":"first"}\n\n`,
+      `${evLine}data: {"type":"response.output_text.delta","delta":" second"}\n\n`,
+      ...(opts?.injectMalformed ? ["data: {malformed-json\n\n"] : []),
+      `event: response.completed\ndata: {"type":"response.completed","response":{"id":"${respId}","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}\n\n`,
+      "data: [DONE]\n\n",
     ].join("");
     return {
       engine,
@@ -185,7 +195,7 @@ function assertSseSpecParser(): void {
           model: "p1/m1",
           status: 200,
           contentType: "text/event-stream; charset=utf-8",
-          headers: { "content-type": "text/event-stream; charset=utf-8" },
+          headers: { "content-type": "text/event-stream; charset=utf-8", "x-opencodex-request-id": reqId },
           sse: parseSseText(raw),
           jsonBody: null,
           rawBodyText: raw,
@@ -206,8 +216,10 @@ function assertSseSpecParser(): void {
         isDraining: false,
         logsTotal: logsCount,
         logs: Array.from({ length: logsCount }, () => ({
+          requestId: opts?.logReqId ?? reqId,
           status: 200,
           closeReason: "terminal",
+          terminalSource: "upstream",
           provider: "p1",
           model: "m1",
           requestedModel: "p1/m1",
@@ -215,16 +227,54 @@ function assertSseSpecParser(): void {
           outputTokens: 5,
           totalTokens: 15,
           attemptCount: 1,
+          spendSends: 1,
+          spendSettled: 1,
+          spendUnresolved: 0,
         })),
         usageTotals: null,
       },
     };
   };
+  assert.equal(
+    compareTraces(
+      makeR01WithEvent("ts", "response.output_text.delta"),
+      makeR01WithEvent("rust", "response.output_text.delta"),
+    ).ok,
+    true,
+    "matching R01 traces with distinct random requestIds must pass after structural requestId masking",
+  );
   const evNameDiff = compareTraces(
     makeR01WithEvent("ts", "response.output_text.delta"),
     makeR01WithEvent("rust", "message"),
   );
   assert.equal(evNameDiff.ok, false, "SSE event name mismatch must fail compareTraces");
+  // P0-E2E-2: explicit `event: message` vs omitted `event:` must fail diff on explicitEvent.
+  const explicitEventDiff = compareTraces(
+    makeR01WithEvent("ts", "message"),
+    makeR01WithEvent("rust", null),
+  );
+  assert.equal(explicitEventDiff.ok, false, "explicitEvent mismatch must fail compareTraces");
+  // P0-E2E-2: malformed JSON frame on normal turn must fail invariant.
+  assert.ok(
+    validateScenarioInvariants(makeR01WithEvent("ts", "response.output_text.delta", 1, { injectMalformed: true })).some(
+      (e) => e.includes("malformed JSON"),
+    ),
+    "normal turn must reject malformed JSON frames",
+  );
+  // P0-E2E-2: upstream response ID mangling must fail invariant & diff.
+  assert.ok(
+    validateScenarioInvariants(makeR01WithEvent("ts", "response.output_text.delta", 1, { respId: "resp_wrong" })).some(
+      (e) => e.includes("resp_r01"),
+    ),
+    "R01 must reject missing/mangled upstream response id",
+  );
+  // P0-E2E-5: x-opencodex-request-id <-> /api/logs[].requestId mismatch must fail invariant.
+  assert.ok(
+    validateScenarioInvariants(makeR01WithEvent("ts", "response.output_text.delta", 1, { logReqId: "ocx-wrong-id" })).some(
+      (e) => e.includes("requestId"),
+    ),
+    "requestId mismatch between response header and /api/logs must fail",
+  );
 
   // 9. Matching empty /api/logs must fail R01 invariant.
   const emptyLogsCmp = compareTraces(
@@ -233,8 +283,11 @@ function assertSseSpecParser(): void {
   );
   assert.equal(emptyLogsCmp.ok, false, "empty /api/logs readback must fail R01 even when both engines match");
 
-  // 10. Multi-value rejected combo header ("0, 100" / "99, 10") must fail R05 invariant, while "100" passes.
-  const makeR05Trace = (headers: Record<string, string>): ScenarioTrace => ({
+  // 10. Multi-value rejected combo header ("0, 100" / "99, 10") & R05 log fields (provider=combo, attemptCount=2, spendSends=2).
+  const makeR05Trace = (
+    headers: Record<string, string>,
+    logOverride?: Partial<ScenarioTrace["management"]["logs"][number]>,
+  ): ScenarioTrace => ({
     engine: "ts",
     scenario: "R05",
     turns: [
@@ -243,10 +296,11 @@ function assertSseSpecParser(): void {
         model: "combo/ov",
         status: 200,
         contentType: "text/event-stream; charset=utf-8",
-        headers,
+        headers: { "x-opencodex-request-id": "ocx-r05-1", ...headers },
         sse: parseSseText(
           'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"from-p2"}\n\n' +
-            'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_p2","status":"completed","output":[],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}}}\n\n',
+            'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_p2","status":"completed","output":[],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}}}\n\n' +
+            "data: [DONE]\n\n",
         ),
         jsonBody: null,
         rawBodyText: "",
@@ -266,28 +320,54 @@ function assertSseSpecParser(): void {
       activeTurnCount: 0,
       isDraining: false,
       logsTotal: 1,
-      logs: [{ status: 200, closeReason: "terminal", provider: "p2", model: "m2", requestedModel: "combo/ov", inputTokens: 20, outputTokens: 10, totalTokens: 30, attemptCount: 2 }],
+      logs: [
+        {
+          requestId: "ocx-r05-1",
+          status: 200,
+          closeReason: "terminal",
+          terminalSource: "upstream",
+          provider: "combo",
+          model: "m2",
+          requestedModel: "combo/ov",
+          inputTokens: 20,
+          outputTokens: 10,
+          totalTokens: 30,
+          attemptCount: 2,
+          spendSends: 2,
+          spendSettled: 2,
+          spendUnresolved: 0,
+          ...logOverride,
+        },
+      ],
       usageTotals: null,
     },
   });
   assert.equal(validateScenarioInvariants(makeR05Trace({ "x-ratelimit-remaining-requests": "100" })).length, 0);
   assert.ok(validateScenarioInvariants(makeR05Trace({ "x-ratelimit-remaining-requests": "0, 100" })).length > 0);
   assert.ok(validateScenarioInvariants(makeR05Trace({ "x-codex-primary-used-percent": "99, 10" })).length > 0);
+  assert.ok(
+    validateScenarioInvariants(makeR05Trace({ "x-ratelimit-remaining-requests": "100" }, { spendSends: 1 })).length > 0,
+    "R05 must reject spend.sends !== 2",
+  );
+  assert.ok(
+    validateScenarioInvariants(makeR05Trace({ "x-ratelimit-remaining-requests": "100" }, { provider: "p2" })).length > 0,
+    "R05 must reject provider !== combo",
+  );
 
-  // 11. R08 turn[0] / turn[2] must require response.completed, rejecting response.failed.
+  // 11. R08 turn[0] / turn[2] must require response.completed, rejecting response.failed; also reject duplicate requestIds.
   const failedSse = parseSseText(
     'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"boom"}}}\n\n',
   );
   const okSse = parseSseText(
-    'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n',
+    'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_r08_p2_4","status":"completed","output":[]}}\n\n',
   );
   const r08BadTrace: ScenarioTrace = {
     engine: "ts",
     scenario: "R08",
     turns: [
-      { turnIndex: 0, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: {}, sse: failedSse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
-      { turnIndex: 1, model: "p1/m-fail", status: 400, contentType: "application/json", headers: {}, sse: null, jsonBody: { error: { code: "invalid_request" } }, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
-      { turnIndex: 2, model: "combo/ov", status: 200, contentType: "text/event-stream", headers: {}, sse: okSse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
+      { turnIndex: 0, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r08-1" }, sse: failedSse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
+      { turnIndex: 1, model: "p1/m-fail", status: 400, contentType: "application/json", headers: { "x-opencodex-request-id": "ocx-r08-2" }, sse: null, jsonBody: { error: { code: "invalid_request" } }, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
+      { turnIndex: 2, model: "combo/ov", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r08-3" }, sse: okSse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
     ],
     upstream: {
       scenario: "R08",
@@ -300,9 +380,9 @@ function assertSseSpecParser(): void {
       isDraining: false,
       logsTotal: 3,
       logs: [
-        { status: 200, closeReason: "terminal", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: 100, outputTokens: 40, totalTokens: 140, attemptCount: 1 },
-        { status: 400, closeReason: "error", provider: "p1", model: "m-fail", requestedModel: "p1/m-fail", inputTokens: 0, outputTokens: 0, totalTokens: 0, attemptCount: 1 },
-        { status: 200, closeReason: "terminal", provider: "p2", model: "m2", requestedModel: "combo/ov", inputTokens: 200, outputTokens: 50, totalTokens: 250, attemptCount: 2 },
+        { requestId: "ocx-r08-1", status: 200, closeReason: "terminal", terminalSource: "upstream", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: 100, outputTokens: 40, totalTokens: 140, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 },
+        { requestId: "ocx-r08-2", status: 400, closeReason: "non_stream", terminalSource: null, provider: "p1", model: "m-fail", requestedModel: "p1/m-fail", inputTokens: 0, outputTokens: 0, totalTokens: 0, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 },
+        { requestId: "ocx-r08-3", status: 200, closeReason: "terminal", terminalSource: "upstream", provider: "combo", model: "m2", requestedModel: "combo/ov", inputTokens: 200, outputTokens: 50, totalTokens: 250, attemptCount: 2, spendSends: 2, spendSettled: 2, spendUnresolved: 0 },
       ],
       usageTotals: { requests: 3, sends: 4, settledSends: 4, unresolvedSends: 0, inputTokens: 300, outputTokens: 90, totalTokens: 390 },
     },
@@ -317,18 +397,20 @@ function assertSseSpecParser(): void {
     'event: response.output_item.added\ndata: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_r03_1","type":"function_call","call_id":"call_r03_1","name":"probe","arguments":""}}\n\n' +
       'event: response.function_call_arguments.delta\ndata: {"type":"response.function_call_arguments.delta","item_id":"fc_r03_1","delta":"{\\"q\\":\\"ok\\"}"}\n\n' +
       'event: response.output_item.done\ndata: {"type":"response.output_item.done","output_index":0,"item":{"id":"fc_r03_1","type":"function_call","call_id":"call_r03_1","name":"probe","arguments":"{\\"q\\":\\"ok\\"}"}}\n\n' +
-      'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[],"usage":{"input_tokens":15,"output_tokens":7,"total_tokens":22}}}\n\n',
+      'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_r03_1","status":"completed","output":[],"usage":{"input_tokens":15,"output_tokens":7,"total_tokens":22}}}\n\n' +
+      "data: [DONE]\n\n",
   );
   const r03Turn2Sse = parseSseText(
     'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"tool-resumed-ok"}\n\n' +
-      'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[],"usage":{"input_tokens":25,"output_tokens":6,"total_tokens":31}}}\n\n',
+      'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_r03_2","status":"completed","output":[],"usage":{"input_tokens":25,"output_tokens":6,"total_tokens":31}}}\n\n' +
+      "data: [DONE]\n\n",
   );
   const r03TamperedOutput: ScenarioTrace = {
     engine: "rust",
     scenario: "R03",
     turns: [
-      { turnIndex: 0, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: {}, sse: r03Turn1Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
-      { turnIndex: 1, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: {}, sse: r03Turn2Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
+      { turnIndex: 0, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r03-1" }, sse: r03Turn1Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
+      { turnIndex: 1, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r03-2" }, sse: r03Turn2Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
     ],
     upstream: {
       scenario: "R03",
@@ -364,8 +446,8 @@ function assertSseSpecParser(): void {
       isDraining: false,
       logsTotal: 2,
       logs: [
-        { status: 200, closeReason: "terminal", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: 15, outputTokens: 7, totalTokens: 22, attemptCount: 1 },
-        { status: 200, closeReason: "terminal", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: 25, outputTokens: 6, totalTokens: 31, attemptCount: 1 },
+        { requestId: "ocx-r03-1", status: 200, closeReason: "terminal", terminalSource: "upstream", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: 15, outputTokens: 7, totalTokens: 22, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 },
+        { requestId: "ocx-r03-2", status: 200, closeReason: "terminal", terminalSource: "upstream", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: 25, outputTokens: 6, totalTokens: 31, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 },
       ],
       usageTotals: null,
     },
@@ -375,7 +457,125 @@ function assertSseSpecParser(): void {
     "R03 must reject tampered function_call_output.output",
   );
 
-  console.log("[PASS] WHATWG SSE spec parser & strict invariant checks (BOM, deltaArgs, event name, logs, R03 output, R05 headers, R08 tuples)");
+  // 13. P0-E2E-1: extractTerminalTuple must read strictly from payload.response (never flat or top-level error/status/incomplete_details).
+  const flatFailed = parseSseText(
+    'event: response.failed\ndata: {"type":"response.failed","status":"failed","error":{"code":"server_is_overloaded"}}\n\n',
+  );
+  assert.deepEqual(flatFailed.terminalTuple, {
+    type: "response.failed",
+    responseStatus: null,
+    errorCode: null,
+    incompleteReason: null,
+  });
+  const topOverridesResp = parseSseText(
+    'event: response.failed\ndata: {"type":"response.failed","error":{"code":"server_is_overloaded"},"response":{"status":"failed","error":{"code":"wrong_nested_code"}}}\n\n',
+  );
+  assert.equal(
+    topOverridesResp.terminalTuple?.errorCode,
+    "wrong_nested_code",
+    "top-level error.code must never shadow payload.response.error.code",
+  );
+  const flatIncomplete = parseSseText(
+    'event: response.incomplete\ndata: {"type":"response.incomplete","status":"incomplete","incomplete_details":{"reason":"adapter_eof"}}\n\n',
+  );
+  assert.deepEqual(flatIncomplete.terminalTuple, {
+    type: "response.incomplete",
+    responseStatus: null,
+    errorCode: null,
+    incompleteReason: null,
+  });
+
+  // 14. P0-E2E-8 & P0-E2E-5: R07A/R07B require HTTP 200, text/event-stream, [DONE] immediately after synthetic terminal,
+  //     hasTrailingTruncatedFrame===false, terminalSource==="synthetic", and R07B allows at most 1 malformed frame.
+  const makeR07ATrace = (rawSse: string, terminalSource = "synthetic"): ScenarioTrace => ({
+    engine: "ts",
+    scenario: "R07A",
+    turns: [
+      {
+        turnIndex: 0,
+        model: "p1/m1",
+        status: 200,
+        contentType: "text/event-stream; charset=utf-8",
+        headers: { "content-type": "text/event-stream; charset=utf-8", "x-opencodex-request-id": "ocx-r07a-1" },
+        sse: parseSseText(rawSse),
+        jsonBody: null,
+        rawBodyText: rawSse,
+        firstDeltaBeforeRelease: null,
+        abortedByClient: false,
+        networkError: null,
+        elapsedMs: 1,
+      },
+    ],
+    upstream: { scenario: "R07A", dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    management: {
+      activeTurnCount: 0,
+      isDraining: false,
+      logsTotal: 1,
+      logs: [{ requestId: "ocx-r07a-1", status: 502, closeReason: "terminal", terminalSource, provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: null, outputTokens: null, totalTokens: null, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 }],
+      usageTotals: null,
+    },
+  });
+  const r07aGoodSse =
+    'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r07a","status":"in_progress"}}\n\n' +
+    'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"before-reset"}\n\n' +
+    'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"upstream_reset"}}}\n\n' +
+    "data: [DONE]\n\n";
+  const r07aMissingDoneSse = r07aGoodSse.replace("data: [DONE]\n\n", "");
+  assert.equal(validateScenarioInvariants(makeR07ATrace(r07aGoodSse)).length, 0);
+  assert.ok(
+    validateScenarioInvariants(makeR07ATrace(r07aMissingDoneSse)).some((e) => e.includes("[DONE]")),
+    "R07A missing [DONE] must fail",
+  );
+  assert.ok(
+    validateScenarioInvariants(makeR07ATrace(r07aGoodSse, "upstream")).some((e) => e.includes("synthetic")),
+    "R07A with terminalSource !== synthetic must fail",
+  );
+
+  const makeR07BTrace = (rawSse: string): ScenarioTrace => ({
+    engine: "ts",
+    scenario: "R07B",
+    turns: [
+      {
+        turnIndex: 0,
+        model: "p1/m1",
+        status: 200,
+        contentType: "text/event-stream; charset=utf-8",
+        headers: { "content-type": "text/event-stream; charset=utf-8", "x-opencodex-request-id": "ocx-r07b-1" },
+        sse: parseSseText(rawSse),
+        jsonBody: null,
+        rawBodyText: rawSse,
+        firstDeltaBeforeRelease: null,
+        abortedByClient: false,
+        networkError: null,
+        elapsedMs: 1,
+      },
+    ],
+    upstream: { scenario: "R07B", dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    management: {
+      activeTurnCount: 0,
+      isDraining: false,
+      logsTotal: 1,
+      logs: [{ requestId: "ocx-r07b-1", status: 502, closeReason: "terminal", terminalSource: "synthetic", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: null, outputTokens: null, totalTokens: null, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 }],
+      usageTotals: null,
+    },
+  });
+  const r07bGoodSse =
+    'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r07b","status":"in_progress"}}\n\n' +
+    'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"before-eof"}\n\n' +
+    'data: {"type":"response.output_text.delta","delta":"trun\n\n' +
+    'event: response.incomplete\ndata: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"adapter_eof"}}}\n\n' +
+    "data: [DONE]\n\n";
+  assert.equal(validateScenarioInvariants(makeR07BTrace(r07bGoodSse)).length, 0);
+  assert.ok(
+    validateScenarioInvariants(makeR07BTrace(`${r07bGoodSse}data: unterminated`)).some((e) => e.includes("trailing truncated")),
+    "R07B with trailing truncated frame after [DONE] must fail",
+  );
+  assert.ok(
+    validateScenarioInvariants(makeR07BTrace(r07bGoodSse.replace("data: [DONE]\n\n", ""))).some((e) => e.includes("[DONE]")),
+    "R07B missing [DONE] must fail",
+  );
+
+  console.log("[PASS] WHATWG SSE spec parser & strict Audit-1 P0 invariant checks (P0-E2E-1/2/5/6/7/8 + 26 CodeRabbit guards)");
 }
 
 async function assertCliAndRunnerGuards(): Promise<void> {

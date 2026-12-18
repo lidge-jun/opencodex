@@ -819,19 +819,39 @@ export async function fetchManagementSnapshot(
     ) {
       failures.push(`/api/usage (HTTP ${usageOutcome.value.status}, invalid payload)`);
     } else {
-      totals = isRec(usageOutcome.value.json.summary)
+      const candidate = isRec(usageOutcome.value.json.summary)
         ? usageOutcome.value.json.summary
         : (usageOutcome.value.json.totals as Record<string, unknown>);
+      const requiredUsageKeys = [
+        "requests",
+        "sends",
+        "settledSends",
+        "unresolvedSends",
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+      ] as const;
+      const badUsageField = requiredUsageKeys.find(
+        (key) => typeof candidate[key] !== "number" || !Number.isFinite(candidate[key]),
+      );
+      if (badUsageField) {
+        failures.push(`/api/usage (HTTP ${usageOutcome.value.status}, invalid numeric field ${badUsageField})`);
+      } else {
+        totals = candidate;
+      }
     }
 
     if (failures.length === 0 && rawLogs !== null && totals !== null) {
       const allLogs: NormalizedLogRow[] = rawLogs.map((entry) => {
         const rec = isRec(entry) ? entry : {};
         const usage = isRec(rec.usage) ? rec.usage : null;
+        const spend = isRec(rec.spend) ? rec.spend : null;
         const attempts = Array.isArray(rec.attempts) ? rec.attempts : [];
         return {
+          requestId: asStringOrNull(rec.requestId),
           status: asNumberOrNull(rec.status),
           closeReason: asStringOrNull(rec.closeReason),
+          terminalSource: asStringOrNull(rec.terminalSource),
           provider: asStringOrNull(rec.provider),
           model: asStringOrNull(rec.model),
           requestedModel: asStringOrNull(rec.requestedModel),
@@ -839,18 +859,21 @@ export async function fetchManagementSnapshot(
           outputTokens: usage ? asNumberOrNull(usage.outputTokens ?? usage.output_tokens) : null,
           totalTokens: usage ? asNumberOrNull(usage.totalTokens ?? usage.total_tokens) : null,
           attemptCount: attempts.length,
+          spendSends: spend ? asNumberOrNull(spend.sends) : null,
+          spendSettled: spend ? asNumberOrNull(spend.settled) : null,
+          spendUnresolved: spend ? asNumberOrNull(spend.unresolved) : null,
         };
       });
       const logs = beforeLogCount > 0 ? allLogs.slice(beforeLogCount) : allLogs;
 
       const usageTotals: UsageTotalsSnapshot = {
-        requests: Number(totals.requests ?? 0),
-        sends: Number(totals.sends ?? 0),
-        settledSends: Number(totals.settledSends ?? 0),
-        unresolvedSends: Number(totals.unresolvedSends ?? 0),
-        inputTokens: Number(totals.inputTokens ?? 0),
-        outputTokens: Number(totals.outputTokens ?? 0),
-        totalTokens: Number(totals.totalTokens ?? 0),
+        requests: totals.requests as number,
+        sends: totals.sends as number,
+        settledSends: totals.settledSends as number,
+        unresolvedSends: totals.unresolvedSends as number,
+        inputTokens: totals.inputTokens as number,
+        outputTokens: totals.outputTokens as number,
+        totalTokens: totals.totalTokens as number,
       };
 
       lastValidSnapshot = {
@@ -887,10 +910,10 @@ export async function fetchManagementSnapshot(
     }
   }
 
-  if (lastValidSnapshot !== null) {
+  if (lastFailure === null && lastValidSnapshot !== null) {
     return lastValidSnapshot;
   }
-  throw new Error(`Management API read failed before poll deadline (${pollTimeoutMs}ms): ${lastFailure ?? "unknown error"}`);
+  throw new Error(`Management API read failed before poll deadline (${pollTimeoutMs}ms): ${lastFailure ?? "no valid snapshot"}`);
 }
 
 async function pollUpstreamAborted(upstreamBaseUrl: string, timeoutMs = 3_000): Promise<UpstreamInspectResponse> {
@@ -1159,7 +1182,7 @@ export async function executeScenario(
     );
   }
 
-  const upstream =
+  let upstream =
     scenario === "R04"
       ? await pollUpstreamAborted(upstreamBaseUrl, 3_000)
       : await inspectUpstream(upstreamBaseUrl);
@@ -1172,6 +1195,13 @@ export async function executeScenario(
     expectUsageRequests: scenario === "R08" ? 3 : undefined,
     pollTimeoutMs: scenario === "R04" || scenario === "R08" ? 5_000 : 2_000,
   });
+
+  if (scenario === "R04") {
+    // Stabilization wait after activeTurnCount===0 & 499 log to catch any detached
+    // backoff/failover task firing a late p2 dispatch post-abort.
+    await new Promise((r) => setTimeout(r, 500));
+    upstream = await inspectUpstream(upstreamBaseUrl);
+  }
 
   return {
     engine: engine.kind,

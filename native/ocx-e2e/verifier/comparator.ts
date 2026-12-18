@@ -2,6 +2,7 @@ import type {
   ComparisonResult,
   ScenarioId,
   ScenarioTrace,
+  SseEvent,
   TerminalTuple,
   TurnTrace,
   UpstreamDispatchRecord,
@@ -112,6 +113,59 @@ function normalizeDispatch(d: UpstreamDispatchRecord) {
   };
 }
 
+function extractEventIds(ev: SseEvent): {
+  responseId: string | null;
+  itemId: string | null;
+  callId: string | null;
+} {
+  const json = ev.json;
+  if (!json) return { responseId: null, itemId: null, callId: null };
+  const response = isRecord(json.response) ? json.response : null;
+  const item = isRecord(json.item) ? json.item : null;
+  const responseId = response && typeof response.id === "string" ? response.id : null;
+  const itemId =
+    item && typeof item.id === "string"
+      ? item.id
+      : typeof json.item_id === "string"
+        ? json.item_id
+        : null;
+  const callId =
+    item && typeof item.call_id === "string"
+      ? item.call_id
+      : typeof json.call_id === "string"
+        ? json.call_id
+        : null;
+  return { responseId, itemId, callId };
+}
+
+function collectResponseIds(sse: NonNullable<TurnTrace["sse"]>): string[] {
+  const ids: string[] = [];
+  for (const ev of sse.events) {
+    const { responseId } = extractEventIds(ev);
+    if (responseId !== null && !ids.includes(responseId)) {
+      ids.push(responseId);
+    }
+  }
+  return ids;
+}
+
+function assertTerminalFollowedByDone(
+  errors: string[],
+  label: string,
+  sse: NonNullable<TurnTrace["sse"]>,
+): void {
+  const term = sse.terminalEvents[0];
+  if (!term) return;
+  const nextIdx = term.index + 1;
+  const lastIdx = sse.events.length - 1;
+  const doneEv = sse.events[nextIdx];
+  if (nextIdx !== lastIdx || !doneEv || doneEv.effectiveType !== "[DONE]") {
+    errors.push(
+      `${label}: expected final data: [DONE] immediately after terminal event at index ${term.index}, got tail=${JSON.stringify(sse.events.slice(nextIdx).map((e) => e.effectiveType))}`,
+    );
+  }
+}
+
 function normalizeTurn(turn: TurnTrace) {
   return {
     turnIndex: turn.turnIndex,
@@ -127,7 +181,9 @@ function normalizeTurn(turn: TurnTrace) {
           eventTypes: turn.sse.eventTypes,
           eventFrames: turn.sse.events.map((ev) => ({
             event: ev.event,
+            explicitEvent: ev.explicitEvent,
             effectiveType: ev.effectiveType,
+            ...extractEventIds(ev),
           })),
           terminalCount: turn.sse.terminalCount,
           terminalTuple: turn.sse.terminalTuple,
@@ -137,6 +193,8 @@ function normalizeTurn(turn: TurnTrace) {
           functionCalls: turn.sse.functionCalls,
           usage: turn.sse.usage,
           hadReplacementChar: turn.sse.hadReplacementChar,
+          hasMalformedJson: turn.sse.hasMalformedJson,
+          malformedJsonCount: turn.sse.malformedJsonCount,
           hasTrailingTruncatedFrame: turn.sse.hasTrailingTruncatedFrame,
         }
       : null,
@@ -145,6 +203,21 @@ function normalizeTurn(turn: TurnTrace) {
 }
 
 export function normalizeTraceForDiff(trace: ScenarioTrace) {
+  const turnReqIdToSlot = new Map<string, string>();
+  for (const turn of trace.turns) {
+    const reqId = turn.headers["x-opencodex-request-id"];
+    if (typeof reqId === "string" && reqId.trim().length > 0 && !turnReqIdToSlot.has(reqId)) {
+      turnReqIdToSlot.set(reqId, `<turn-${turn.turnIndex}-request-id>`);
+    }
+  }
+  const normalizedLogs = trace.management.logs.map((row) => ({
+    ...row,
+    requestId:
+      row.requestId === null
+        ? null
+        : (turnReqIdToSlot.get(row.requestId) ?? "<unmatched-request-id>"),
+  }));
+
   return {
     scenario: trace.scenario,
     turns: trace.turns.map(normalizeTurn),
@@ -160,7 +233,7 @@ export function normalizeTraceForDiff(trace: ScenarioTrace) {
       activeTurnCount: trace.management.activeTurnCount,
       isDraining: trace.management.isDraining,
       logsTotal: trace.management.logsTotal,
-      logs: trace.management.logs,
+      logs: normalizedLogs,
       usageTotals: trace.scenario === "R08" ? trace.management.usageTotals : null,
     },
   };
@@ -229,10 +302,31 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
   const sc: ScenarioId = trace.scenario;
 
   // Global rule: HTTP 500 is NEVER a valid passing outcome on any M1 scenario.
+  // Also enforce malformed-JSON, trailing-frame, and x-opencodex-request-id <-> /api/logs 1:1 matching.
+  const turnReqIds: string[] = [];
   for (const turn of trace.turns) {
     if (turn.status === 500 || turn.status === 0) {
       errors.push(`${sc} turn[${turn.turnIndex}]: forbidden HTTP status ${turn.status}`);
     }
+    const headerReqId = turn.headers["x-opencodex-request-id"];
+    if (typeof headerReqId !== "string" || headerReqId.trim().length === 0) {
+      errors.push(`${sc} turn[${turn.turnIndex}]: missing response header x-opencodex-request-id`);
+    } else {
+      turnReqIds.push(headerReqId);
+    }
+    if (turn.sse) {
+      if (sc !== "R07B" && (turn.sse.hasMalformedJson || turn.sse.malformedJsonCount > 0)) {
+        errors.push(
+          `${sc} turn[${turn.turnIndex}]: unexpected malformed JSON frames in SSE (count=${turn.sse.malformedJsonCount})`,
+        );
+      }
+      if (sc !== "R04" && turn.sse.hasTrailingTruncatedFrame) {
+        errors.push(`${sc} turn[${turn.turnIndex}]: unexpected trailing truncated SSE frame at EOF`);
+      }
+    }
+  }
+  if (turnReqIds.length === trace.turns.length && new Set(turnReqIds).size !== turnReqIds.length) {
+    errors.push(`${sc}: duplicate x-opencodex-request-id across turns: ${JSON.stringify(turnReqIds)}`);
   }
 
   if (trace.management.activeTurnCount !== 0) {
@@ -244,6 +338,26 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       errors.push(
         `${sc}: expected ${expectedLogs} new /api/logs row(s), got logs.length=${trace.management.logs.length} logsTotal=${trace.management.logsTotal}`,
       );
+    }
+  }
+  if (turnReqIds.length === trace.turns.length && trace.management.logs.length === trace.turns.length) {
+    const logReqIds: string[] = [];
+    for (let i = 0; i < trace.management.logs.length; i++) {
+      const row = trace.management.logs[i]!;
+      const expectedReqId = turnReqIds[i]!;
+      if (typeof row.requestId !== "string" || row.requestId.trim().length === 0) {
+        errors.push(`${sc} logs[${i}]: missing /api/logs requestId`);
+      } else {
+        logReqIds.push(row.requestId);
+        if (row.requestId !== expectedReqId) {
+          errors.push(
+            `${sc} logs[${i}]: /api/logs requestId=${JSON.stringify(row.requestId)} does not match turn[${i}] x-opencodex-request-id=${JSON.stringify(expectedReqId)}`,
+          );
+        }
+      }
+    }
+    if (logReqIds.length === trace.management.logs.length && new Set(logReqIds).size !== logReqIds.length) {
+      errors.push(`${sc}: duplicate /api/logs requestId values: ${JSON.stringify(logReqIds)}`);
     }
   }
 
@@ -272,6 +386,9 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       });
       if (t.sse.textConcat !== "first second") {
         errors.push(`R01: expected textConcat="first second", got ${JSON.stringify(t.sse.textConcat)}`);
+      }
+      if (!collectResponseIds(t.sse).includes("resp_r01")) {
+        errors.push(`R01: expected upstream response id "resp_r01", got ${JSON.stringify(collectResponseIds(t.sse))}`);
       }
       if (
         !t.sse.usage ||
@@ -313,6 +430,9 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
         errors.push(
           `R02: expected tool args & deltaArguments '{"text":"한글𐐀"}', got ${JSON.stringify(fn)}`,
         );
+      }
+      if (!collectResponseIds(t.sse).includes("resp_r02")) {
+        errors.push(`R02: expected upstream response id "resp_r02", got ${JSON.stringify(collectResponseIds(t.sse))}`);
       }
       if (
         !t.sse.usage ||
@@ -367,6 +487,12 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     ) {
       errors.push(`R03 turn[1]: unexpected usage ${JSON.stringify(t2.sse?.usage)}`);
     }
+    if (t1.sse && !collectResponseIds(t1.sse).includes("resp_r03_1")) {
+      errors.push(`R03 turn[0]: expected upstream response id "resp_r03_1", got ${JSON.stringify(collectResponseIds(t1.sse))}`);
+    }
+    if (t2.sse && !collectResponseIds(t2.sse).includes("resp_r03_2")) {
+      errors.push(`R03 turn[1]: expected upstream response id "resp_r03_2", got ${JSON.stringify(collectResponseIds(t2.sse))}`);
+    }
     if (trace.upstream.dispatchesByTarget.p1 !== 2 || trace.upstream.dispatchesByTarget.p2 !== 0) {
       errors.push(`R03: expected dispatches {p1:2,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
     }
@@ -400,17 +526,27 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     if (!t.sse || !t.sse.textConcat.includes("abort-me")) {
       errors.push(`R04: expected first delta "abort-me" before cancel, got ${JSON.stringify(t.sse?.textConcat)}`);
     }
+    if (t.sse && !collectResponseIds(t.sse).includes("resp_r04")) {
+      errors.push(`R04: expected upstream response id "resp_r04", got ${JSON.stringify(collectResponseIds(t.sse))}`);
+    }
     if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
       errors.push(`R04: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
     }
     if (!trace.upstream.dispatches[0]?.aborted) {
       errors.push("R04: upstream did not observe aborted===true");
     }
+    if (trace.management.logs.length !== 1 || trace.management.logsTotal !== 1) {
+      errors.push(
+        `R04: expected 1 /api/logs row, got logs.length=${trace.management.logs.length} logsTotal=${trace.management.logsTotal}`,
+      );
+    }
     const cancelLog = trace.management.logs.find(
       (row) => row.status === 499 && row.closeReason === "client_cancel",
     );
     if (!cancelLog) {
       errors.push(`R04: /api/logs missing {status:499, closeReason:"client_cancel"}, got ${JSON.stringify(trace.management.logs)}`);
+    } else if (cancelLog.spendSends !== 1) {
+      errors.push(`R04: /api/logs expected spend.sends===1, got ${JSON.stringify(cancelLog)}`);
     }
   } else if (sc === "R05") {
     const t = trace.turns[0];
@@ -433,6 +569,10 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       if (t.sse.textConcat !== "from-p2") {
         errors.push(`R05: expected textConcat="from-p2", got ${JSON.stringify(t.sse.textConcat)}`);
       }
+      const r05Ids = collectResponseIds(t.sse);
+      if (!r05Ids.includes("resp_p2") || r05Ids.includes("resp_p1")) {
+        errors.push(`R05: expected upstream response id "resp_p2" without "resp_p1", got ${JSON.stringify(r05Ids)}`);
+      }
       if (
         !t.sse.usage ||
         t.sse.usage.input_tokens !== 20 ||
@@ -444,6 +584,18 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     }
     if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 1) {
       errors.push(`R05: expected dispatches {p1:1,p2:1}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+    const r05Log = trace.management.logs[0];
+    if (
+      !r05Log ||
+      r05Log.provider !== "combo" ||
+      r05Log.status !== 200 ||
+      r05Log.attemptCount !== 2 ||
+      r05Log.spendSends !== 2
+    ) {
+      errors.push(
+        `R05: /api/logs expected {provider:"combo", status:200, attemptCount:2, spendSends:2}, got ${JSON.stringify(r05Log)}`,
+      );
     }
   } else if (sc === "R06") {
     const t = trace.turns[0];
@@ -461,6 +613,9 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       if (t.sse.textConcat !== "partial") {
         errors.push(`R06: expected textConcat="partial", got ${JSON.stringify(t.sse.textConcat)}`);
       }
+      if (!collectResponseIds(t.sse).includes("resp_r06")) {
+        errors.push(`R06: expected upstream response id "resp_r06", got ${JSON.stringify(collectResponseIds(t.sse))}`);
+      }
       if (t.sse.terminalCount !== 1) errors.push(`R06: expected terminalCount===1, got ${t.sse.terminalCount}`);
       assertExactTuple(errors, "R06", t.sse.terminalTuple, {
         type: "response.failed",
@@ -469,11 +624,19 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
         incompleteReason: null,
       });
     }
+    const r06Log = trace.management.logs[0];
+    if (!r06Log || r06Log.terminalSource !== "synthetic" || r06Log.spendSends !== 1) {
+      errors.push(`R06: /api/logs expected {terminalSource:"synthetic", spendSends:1}, got ${JSON.stringify(r06Log)}`);
+    }
   } else if (sc === "R07A") {
     const t = trace.turns[0];
     if (!t) {
       errors.push("R07A: missing turn 0");
       return errors;
+    }
+    if (t.status !== 200) errors.push(`R07A: expected HTTP 200, got ${t.status}`);
+    if (normalizeMediaType(t.contentType) !== "text/event-stream") {
+      errors.push(`R07A: expected text/event-stream, got ${t.contentType}`);
     }
     if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
       errors.push(`R07A: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
@@ -481,6 +644,9 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     if (!t.sse) {
       errors.push("R07A: missing parsed SSE");
     } else {
+      if (!collectResponseIds(t.sse).includes("resp_r07a")) {
+        errors.push(`R07A: expected upstream response id "resp_r07a", got ${JSON.stringify(collectResponseIds(t.sse))}`);
+      }
       if (t.sse.textConcat !== "before-reset") {
         errors.push(`R07A: expected textConcat="before-reset", got ${JSON.stringify(t.sse.textConcat)}`);
       }
@@ -491,6 +657,13 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
         errorCode: "upstream_reset",
         incompleteReason: null,
       });
+      assertTerminalFollowedByDone(errors, "R07A", t.sse);
+    }
+    const r07aLog = trace.management.logs[0];
+    if (!r07aLog || r07aLog.terminalSource !== "synthetic" || r07aLog.spendSends !== 1) {
+      errors.push(
+        `R07A: /api/logs expected {terminalSource:"synthetic", spendSends:1}, got ${JSON.stringify(r07aLog)}`,
+      );
     }
   } else if (sc === "R07B") {
     const t = trace.turns[0];
@@ -498,12 +671,22 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       errors.push("R07B: missing turn 0");
       return errors;
     }
+    if (t.status !== 200) errors.push(`R07B: expected HTTP 200, got ${t.status}`);
+    if (normalizeMediaType(t.contentType) !== "text/event-stream") {
+      errors.push(`R07B: expected text/event-stream, got ${t.contentType}`);
+    }
     if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
       errors.push(`R07B: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
     }
     if (!t.sse) {
       errors.push("R07B: missing parsed SSE");
     } else {
+      if (!collectResponseIds(t.sse).includes("resp_r07b")) {
+        errors.push(`R07B: expected upstream response id "resp_r07b", got ${JSON.stringify(collectResponseIds(t.sse))}`);
+      }
+      if (t.sse.malformedJsonCount > 1) {
+        errors.push(`R07B: expected at most 1 malformed JSON frame (flushed truncated tail), got ${t.sse.malformedJsonCount}`);
+      }
       if (t.sse.textConcat !== "before-eof") {
         errors.push(`R07B: expected textConcat="before-eof", got ${JSON.stringify(t.sse.textConcat)}`);
       }
@@ -514,6 +697,13 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
         errorCode: null,
         incompleteReason: "adapter_eof",
       });
+      assertTerminalFollowedByDone(errors, "R07B", t.sse);
+    }
+    const r07bLog = trace.management.logs[0];
+    if (!r07bLog || r07bLog.terminalSource !== "synthetic" || r07bLog.spendSends !== 1) {
+      errors.push(
+        `R07B: /api/logs expected {terminalSource:"synthetic", spendSends:1}, got ${JSON.stringify(r07bLog)}`,
+      );
     }
   } else if (sc === "R08") {
     const [t1, t2, t3] = trace.turns;
@@ -530,6 +720,9 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
         errorCode: null,
         incompleteReason: null,
       });
+      if (!collectResponseIds(t1.sse).some((id) => id.startsWith("resp_r08_p1"))) {
+        errors.push(`R08 turn[0]: expected upstream response id "resp_r08_p1*", got ${JSON.stringify(collectResponseIds(t1.sse))}`);
+      }
     }
     if (t2.status !== 400) {
       errors.push(`R08 turn[1]: expected HTTP 400, got ${t2.status}`);
@@ -543,6 +736,9 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
         errorCode: null,
         incompleteReason: null,
       });
+      if (!collectResponseIds(t3.sse).some((id) => id.startsWith("resp_r08_p2"))) {
+        errors.push(`R08 turn[2]: expected upstream response id "resp_r08_p2*", got ${JSON.stringify(collectResponseIds(t3.sse))}`);
+      }
     }
     checkNoRejectedComboMetadata(errors, t3, "R08 turn[2]");
     if (trace.upstream.dispatchesByTarget.p1 !== 3 || trace.upstream.dispatchesByTarget.p2 !== 1) {
@@ -552,6 +748,13 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       errors.push(
         `R08: expected 3 /api/logs entries, got logs.length=${trace.management.logs.length} logsTotal=${trace.management.logsTotal}`,
       );
+    } else {
+      const [l0, l1, l2] = trace.management.logs;
+      if (l0!.spendSends !== 1 || l1!.spendSends !== 1 || l2!.spendSends !== 2 || l2!.provider !== "combo" || l2!.attemptCount !== 2) {
+        errors.push(
+          `R08: /api/logs spend/combo mismatch: ${JSON.stringify(trace.management.logs.map((l) => ({ provider: l.provider, attemptCount: l.attemptCount, spendSends: l.spendSends })))}`,
+        );
+      }
     }
     const u = trace.management.usageTotals;
     if (

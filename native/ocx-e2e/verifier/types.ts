@@ -83,6 +83,7 @@ export interface SseParseResult {
   terminalCount: number;
   terminalTuple: TerminalTuple | null;
   hasMalformedJson: boolean;
+  malformedJsonCount: number;
   hasTrailingTruncatedFrame: boolean;
   trailingBuffer: string;
   rawByteLength: number;
@@ -139,8 +140,10 @@ export interface TurnTrace {
 }
 
 export interface NormalizedLogRow {
+  requestId: string | null;
   status: number | null;
   closeReason: string | null;
+  terminalSource: string | null;
   provider: string | null;
   model: string | null;
   requestedModel: string | null;
@@ -148,6 +151,9 @@ export interface NormalizedLogRow {
   outputTokens: number | null;
   totalTokens: number | null;
   attemptCount: number;
+  spendSends: number | null;
+  spendSettled: number | null;
+  spendUnresolved: number | null;
 }
 
 export interface UsageTotalsSnapshot {

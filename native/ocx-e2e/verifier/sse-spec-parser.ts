@@ -31,7 +31,8 @@ export function extractTerminalTuple(event: SseEvent): TerminalTuple | null {
     return null;
   }
   const payload = event.json;
-  if (!payload) {
+  const response = payload && isRecord(payload.response) ? payload.response : null;
+  if (!response) {
     return {
       type: effectiveType,
       responseStatus: null,
@@ -39,20 +40,11 @@ export function extractTerminalTuple(event: SseEvent): TerminalTuple | null {
       incompleteReason: null,
     };
   }
-  const response = isRecord(payload.response) ? payload.response : null;
-  const responseStatus = response ? asStringOrNull(response.status) : asStringOrNull(payload.status);
-  const topError = isRecord(payload.error) ? payload.error : null;
-  const respError = response && isRecord(response.error) ? response.error : null;
-  const errorCode =
-    (topError ? asStringOrNull(topError.code) : null) ??
-    (respError ? asStringOrNull(respError.code) : null) ??
-    asStringOrNull(payload.code);
-  const respIncomplete =
-    response && isRecord(response.incomplete_details) ? response.incomplete_details : null;
-  const topIncomplete = isRecord(payload.incomplete_details) ? payload.incomplete_details : null;
-  const incompleteReason =
-    (respIncomplete ? asStringOrNull(respIncomplete.reason) : null) ??
-    (topIncomplete ? asStringOrNull(topIncomplete.reason) : null);
+  const responseStatus = asStringOrNull(response.status);
+  const respError = isRecord(response.error) ? response.error : null;
+  const errorCode = respError ? asStringOrNull(respError.code) : null;
+  const respIncomplete = isRecord(response.incomplete_details) ? response.incomplete_details : null;
+  const incompleteReason = respIncomplete ? asStringOrNull(respIncomplete.reason) : null;
 
   return {
     type: effectiveType,
@@ -121,6 +113,7 @@ export function createSseSpecParser(): SseSpecParser {
   >();
   let latestUsage: UsageTokens | null = null;
   let hasMalformedJson = false;
+  let malformedJsonCount = 0;
   let hadReplacementChar = false;
 
   function ensureFnCall(key: string) {
@@ -228,10 +221,12 @@ export function createSseSpecParser(): SseSpecParser {
         } else {
           jsonError = "JSON payload is not an object";
           hasMalformedJson = true;
+          malformedJsonCount += 1;
         }
       } catch (err) {
         jsonError = err instanceof Error ? err.message : String(err);
         hasMalformedJson = true;
+        malformedJsonCount += 1;
       }
     }
 
@@ -392,6 +387,7 @@ export function createSseSpecParser(): SseSpecParser {
         terminalCount,
         terminalTuple,
         hasMalformedJson,
+        malformedJsonCount,
         hasTrailingTruncatedFrame,
         trailingBuffer,
         rawByteLength,

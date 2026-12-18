@@ -70,8 +70,10 @@ function buildBaselineR01Trace(engine: "ts" | "rust"): ScenarioTrace {
       logsTotal: 1,
       logs: [
         {
+          requestId: `ocx-${engine}-req-1`,
           status: 200,
           closeReason: "terminal",
+          terminalSource: "upstream",
           provider: "p1",
           model: "m1",
           requestedModel: "p1/m1",
@@ -79,6 +81,9 @@ function buildBaselineR01Trace(engine: "ts" | "rust"): ScenarioTrace {
           outputTokens: 5,
           totalTokens: 15,
           attemptCount: 1,
+          spendSends: 1,
+          spendSettled: 1,
+          spendUnresolved: 0,
         },
       ],
       usageTotals: null,
