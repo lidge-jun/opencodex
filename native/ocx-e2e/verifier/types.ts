@@ -7,6 +7,7 @@ export type ScenarioId =
   | "R06"
   | "R07A"
   | "R07B"
+  | "R07C"
   | "R08";
 
 export const M1_SCENARIOS: readonly ScenarioId[] = [
@@ -18,6 +19,7 @@ export const M1_SCENARIOS: readonly ScenarioId[] = [
   "R06",
   "R07A",
   "R07B",
+  "R07C",
   "R08",
 ] as const;
 
@@ -111,6 +113,7 @@ export interface UpstreamDispatchRecord {
 
 export interface UpstreamInspectResponse {
   scenario: ScenarioId;
+  activeResponses: number;
   dispatches: UpstreamDispatchRecord[];
   dispatchesByTarget: {
     p1: number;
@@ -135,6 +138,8 @@ export interface TurnTrace {
   rawBodyText: string;
   firstDeltaBeforeRelease: boolean | null;
   abortedByClient: boolean;
+  clientAbortedAtMs: number | null;
+  abortPropagationMs: number | null;
   networkError: string | null;
   elapsedMs: number;
 }
@@ -209,6 +214,11 @@ export interface RunsJsonlRow {
   candidate_sha: string | null;
   os: string;
   toolchain: string | null;
+  rustcVersion: string | null;
+  rustBinSha256: string | null;
+  buildSha: string | null;
+  buildDirty: boolean | null;
+  partialRun: boolean;
   fixture_hash: string | null;
   harness_hash: string | null;
   ts: VerdictState;

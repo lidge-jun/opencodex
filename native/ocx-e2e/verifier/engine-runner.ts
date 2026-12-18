@@ -42,6 +42,8 @@ export interface EngineHandle {
   baseUrl: string;
   adminToken: string;
   homeDir: string;
+  buildSha: string | null;
+  buildDirty: boolean | null;
   stop: () => Promise<void>;
 }
 
@@ -468,6 +470,8 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
 
   let healthOk = false;
   let readyOk = false;
+  let buildSha: string | null = null;
+  let buildDirty: boolean | null = null;
   while (Date.now() < deadline) {
     if (exitedEarly) {
       rmSync(rootDir, { recursive: true, force: true });
@@ -480,7 +484,16 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
         const remaining = deadline - Date.now();
         if (remaining <= 0) break;
         const h = await httpRequestJson(`${baseUrl}/healthz`, { timeoutMs: Math.min(1_000, remaining) });
-        if (h.status === 200) healthOk = true;
+        if (h.status === 200) {
+          healthOk = true;
+          if (isRec(h.json)) {
+            buildSha =
+              typeof h.json.buildSha === "string" && h.json.buildSha.trim().length > 0
+                ? h.json.buildSha.trim()
+                : null;
+            buildDirty = typeof h.json.buildDirty === "boolean" ? h.json.buildDirty : null;
+          }
+        }
       }
       if (healthOk) {
         const remaining = deadline - Date.now();
@@ -514,6 +527,8 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     baseUrl,
     adminToken,
     homeDir: rootDir,
+    buildSha,
+    buildDirty,
     stop: async () => {
       await waitForProcessExit(proc);
       rmSync(rootDir, { recursive: true, force: true });
@@ -584,6 +599,7 @@ export function sendResponsesRequest(opts: StreamingRequestOptions): Promise<Tur
     let headers: Record<string, string> = {};
     let isSse = false;
     let abortedByClient = false;
+    let clientAbortedAtMs: number | null = null;
     let networkError: string | null = null;
     let settled = false;
     let releaseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -627,6 +643,8 @@ export function sendResponsesRequest(opts: StreamingRequestOptions): Promise<Tur
         rawBodyText,
         firstDeltaBeforeRelease: null,
         abortedByClient,
+        clientAbortedAtMs,
+        abortPropagationMs: null,
         networkError,
         elapsedMs: Date.now() - startedAt,
       });
@@ -636,6 +654,7 @@ export function sendResponsesRequest(opts: StreamingRequestOptions): Promise<Tur
     const abortClient = () => {
       if (abortedByClient) return;
       abortedByClient = true;
+      clientAbortedAtMs = Date.now();
       activeRes?.destroy();
       req.destroy();
       finishTrace();
@@ -1143,6 +1162,18 @@ export async function executeScenario(
       },
     });
     turns.push(trace);
+  } else if (scenario === "R07C") {
+    const trace = await sendResponsesRequest({
+      engineBaseUrl: engine.baseUrl,
+      turnIndex: 0,
+      model: "p1/m1",
+      body: {
+        model: "p1/m1",
+        stream: true,
+        input: [{ role: "user", content: "r07c-tcp-rst" }],
+      },
+    });
+    turns.push(trace);
   } else if (scenario === "R08") {
     turns.push(
       await sendResponsesRequest({
@@ -1182,24 +1213,37 @@ export async function executeScenario(
     );
   }
 
-  let upstream =
-    scenario === "R04"
-      ? await pollUpstreamAborted(upstreamBaseUrl, 3_000)
-      : await inspectUpstream(upstreamBaseUrl);
-
-  const management = await fetchManagementSnapshot(engine, {
-    beforeLogCount,
-    expectActiveZero: true,
-    expectLogCount: scenario === "R08" ? 3 : scenario === "R03" ? 2 : 1,
-    expectLog499: scenario === "R04",
-    expectUsageRequests: scenario === "R08" ? 3 : undefined,
-    pollTimeoutMs: scenario === "R04" || scenario === "R08" ? 5_000 : 2_000,
-  });
+  let upstream: UpstreamInspectResponse;
+  let management: ManagementSnapshot;
 
   if (scenario === "R04") {
+    const firstAbortInspect = await pollUpstreamAborted(upstreamBaseUrl, 3_000);
+    management = await fetchManagementSnapshot(engine, {
+      beforeLogCount,
+      expectActiveZero: true,
+      expectLogCount: 1,
+      expectLog499: true,
+      pollTimeoutMs: 5_000,
+    });
     // Stabilization wait after activeTurnCount===0 & 499 log to catch any detached
     // backoff/failover task firing a late p2 dispatch post-abort.
     await new Promise((r) => setTimeout(r, 500));
+    upstream = await inspectUpstream(upstreamBaseUrl);
+
+    const turn0 = turns[0];
+    const upstreamAbortedAtMs =
+      upstream.dispatches[0]?.abortedAtMs ?? firstAbortInspect.dispatches[0]?.abortedAtMs ?? null;
+    if (turn0 && turn0.clientAbortedAtMs !== null && upstreamAbortedAtMs !== null) {
+      turn0.abortPropagationMs = Math.max(0, upstreamAbortedAtMs - turn0.clientAbortedAtMs);
+    }
+  } else {
+    management = await fetchManagementSnapshot(engine, {
+      beforeLogCount,
+      expectActiveZero: true,
+      expectLogCount: scenario === "R08" ? 3 : scenario === "R03" ? 2 : 1,
+      expectUsageRequests: scenario === "R08" ? 3 : undefined,
+      pollTimeoutMs: scenario === "R08" ? 5_000 : 2_000,
+    });
     upstream = await inspectUpstream(upstreamBaseUrl);
   }
 

@@ -515,8 +515,48 @@ async function verifyR07B(baseUrl: string): Promise<void> {
   assert.equal(trailing, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"trun");
 
   const inspect = await controlInspect(baseUrl);
+  assert.equal(inspect.activeResponses, 0, "R07B must leave activeResponses===0");
   assert.equal(inspect.dispatches[0]!.completed, true);
   assert.equal(inspect.dispatches[0]!.statusSent, 200);
+}
+
+async function verifyR07C(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R07C");
+
+  const res = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer synth-key" },
+    body: JSON.stringify({ model: "m-r07c", input: "rst" }),
+  });
+  assert.equal(res.status, 200);
+  assert.ok(res.body);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let collected = "";
+  let sawError = false;
+
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      collected += decoder.decode(chunk.value, { stream: true });
+    }
+  } catch {
+    sawError = true;
+  }
+
+  assert.ok(collected.includes("\"delta\":\"before-rst\""), "R07C must emit before-rst delta prior to TCP RST");
+  assert.equal(sawError, true, "R07C must fail stream reading when server sends TCP RST");
+
+  const inspect = await controlInspect(baseUrl);
+  assert.equal(inspect.activeResponses, 0, "R07C must leave activeResponses===0");
+  assert.equal(inspect.dispatches.length, 1);
+  assert.equal(inspect.dispatches[0]!.completed, false);
+  assert.equal(inspect.dispatches[0]!.aborted, false);
+  assert.equal(inspect.dispatches[0]!.statusSent, 200);
+  assert.equal(inspect.dispatches[0]!.headers["authorization"], "Bearer synth-key");
+  assert.equal("host" in inspect.dispatches[0]!.headers, false, "volatile host header must be stripped");
 }
 
 async function verifyR08(baseUrl: string): Promise<void> {
@@ -744,11 +784,12 @@ async function main(): Promise<void> {
     await verifyR05AndR06(ready.baseUrl);
     await verifyR07A(ready.baseUrl);
     await verifyR07B(ready.baseUrl);
+    await verifyR07C(ready.baseUrl);
     await verifyR08(ready.baseUrl);
     await verifyControlAndEpochIsolation(ready.baseUrl);
 
     await stopServer(child);
-    console.log("upstream self-check passed: health, R01, R02, R03, R04, R05, R06, R07A, R07B, R08, epoch-isolation, SIGTERM");
+    console.log("upstream self-check passed: health, R01, R02, R03, R04, R05, R06, R07A, R07B, R07C, R08, epoch-isolation, SIGTERM");
   } catch (err) {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGKILL");

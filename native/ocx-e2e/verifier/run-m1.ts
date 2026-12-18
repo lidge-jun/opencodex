@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, posix, relative, resolve } from "node:path";
 import { compareTraces, validateScenarioInvariants } from "./comparator";
 import {
   executeScenario,
@@ -21,23 +21,13 @@ import {
 } from "./types";
 
 const DEFAULT_UPSTREAM_SCRIPT = "native/ocx-e2e/upstream/server.ts";
-const DEFAULT_UPSTREAM_FIXTURE_FILES = [
-  "native/ocx-e2e/upstream/types.ts",
-  "native/ocx-e2e/upstream/scenarios.ts",
-  "native/ocx-e2e/upstream/server.ts",
-] as const;
-const HARNESS_FILES = [
-  "native/ocx-e2e/verifier/types.ts",
-  "native/ocx-e2e/verifier/sse-spec-parser.ts",
-  "native/ocx-e2e/verifier/comparator.ts",
-  "native/ocx-e2e/verifier/negative-controls.ts",
-  "native/ocx-e2e/verifier/engine-runner.ts",
-  "native/ocx-e2e/verifier/run-m1.ts",
-] as const;
+const UPSTREAM_DIR_REL = "native/ocx-e2e/upstream";
+const VERIFIER_DIR_REL = "native/ocx-e2e/verifier";
 const KNOWN_CLI_FLAGS = new Set([
   "--engine-a",
   "--engine-b",
   "--rust-bin",
+  "--allow-stale-rust-bin",
   "--upstream-script",
   "--upstream-cmd",
   "--upstream-url",
@@ -52,6 +42,7 @@ export interface CliArgs {
   engineA: EngineKind;
   engineB: EngineKind;
   rustBin?: string;
+  allowStaleRustBin: boolean;
   upstreamScript?: string;
   upstreamCmd?: string;
   upstreamUrl?: string;
@@ -104,6 +95,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let engineA: EngineKind = "ts";
   let engineB: EngineKind = "ts";
   let rustBin: string | undefined;
+  let allowStaleRustBin = false;
   let upstreamScript: string | undefined;
   let upstreamCmd: string | undefined;
   let upstreamUrl: string | undefined;
@@ -122,6 +114,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
     } else if (arg === "--rust-bin") {
       rustBin = requireOperand(argv, i, "--rust-bin");
       i++;
+    } else if (arg === "--allow-stale-rust-bin") {
+      allowStaleRustBin = true;
     } else if (arg === "--upstream-script") {
       upstreamScript = requireOperand(argv, i, "--upstream-script");
       i++;
@@ -161,6 +155,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
     engineA,
     engineB,
     rustBin,
+    allowStaleRustBin,
     upstreamScript,
     upstreamCmd,
     upstreamUrl,
@@ -183,24 +178,68 @@ function getGitHeadSha(): string | null {
   return null;
 }
 
-function computeHarnessHash(): string {
+export function getRustcVersion(): string | null {
+  try {
+    const res = Bun.spawnSync(["rustc", "--version"], { cwd: REPO_ROOT });
+    if (res.exitCode === 0) {
+      return new TextDecoder().decode(res.stdout).trim() || null;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export function computeFileSha256(absPath: string): string | null {
+  if (!existsSync(absPath)) return null;
+  return createHash("sha256").update(readFileSync(absPath)).digest("hex");
+}
+
+function listTsFilesSorted(dirRel: string): string[] {
+  const rootAbs = resolve(REPO_ROOT, dirRel);
+  if (!existsSync(rootAbs)) return [];
+  const results: string[] = [];
+  const walk = (currentAbs: string) => {
+    for (const entry of readdirSync(currentAbs, { withFileTypes: true })) {
+      const childAbs = resolve(currentAbs, entry.name);
+      if (entry.isDirectory()) {
+        walk(childAbs);
+      } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+        const rel = relative(REPO_ROOT, childAbs).split("\\").join(posix.sep);
+        results.push(rel);
+      }
+    }
+  };
+  walk(rootAbs);
+  results.sort();
+  return results;
+}
+
+function hashFiles(relPaths: string[]): string | null {
+  if (relPaths.length === 0) return null;
   const hash = createHash("sha256");
-  for (const rel of HARNESS_FILES) {
+  let foundAny = false;
+  for (const rel of relPaths) {
     const abs = resolve(REPO_ROOT, rel);
     hash.update(rel);
     hash.update("\0");
     if (existsSync(abs)) {
+      foundAny = true;
       hash.update(readFileSync(abs));
     }
     hash.update("\0");
   }
-  return hash.digest("hex").slice(0, 16);
+  return foundAny ? hash.digest("hex").slice(0, 16) : null;
+}
+
+export function computeHarnessHash(): string {
+  return hashFiles(listTsFilesSorted(VERIFIER_DIR_REL)) ?? createHash("sha256").digest("hex").slice(0, 16);
 }
 
 type ResolvedUpstreamSource =
   | { kind: "url"; url: string }
   | { kind: "cmd"; cmd: string }
-  | { kind: "script"; script: string; isDefaultFixture: boolean };
+  | { kind: "script"; script: string; isUpstreamDirFixture: boolean };
 
 export function resolveUpstreamSource(args: Pick<CliArgs, "upstreamUrl" | "upstreamCmd" | "upstreamScript">): ResolvedUpstreamSource {
   const specified = Number(Boolean(args.upstreamUrl)) + Number(Boolean(args.upstreamCmd)) + Number(Boolean(args.upstreamScript));
@@ -216,8 +255,13 @@ export function resolveUpstreamSource(args: Pick<CliArgs, "upstreamUrl" | "upstr
     return { kind: "cmd", cmd: args.upstreamCmd };
   }
   const script = args.upstreamScript ?? DEFAULT_UPSTREAM_SCRIPT;
-  const isDefaultFixture = resolve(REPO_ROOT, script) === resolve(REPO_ROOT, DEFAULT_UPSTREAM_SCRIPT);
-  return { kind: "script", script, isDefaultFixture };
+  const upstreamDirAbs = resolve(REPO_ROOT, UPSTREAM_DIR_REL);
+  const scriptAbs = resolve(REPO_ROOT, script);
+  const isUpstreamDirFixture =
+    scriptAbs === resolve(REPO_ROOT, DEFAULT_UPSTREAM_SCRIPT) ||
+    scriptAbs.startsWith(`${upstreamDirAbs}/`) ||
+    scriptAbs.startsWith(`${upstreamDirAbs}\\`);
+  return { kind: "script", script, isUpstreamDirFixture };
 }
 
 export function computeFixtureHash(source: ResolvedUpstreamSource): string | null {
@@ -230,19 +274,8 @@ export function computeFixtureHash(source: ResolvedUpstreamSource): string | nul
     hash.update(`cmd:${source.cmd}`);
     return hash.digest("hex").slice(0, 16);
   }
-  if (source.isDefaultFixture) {
-    let foundAny = false;
-    for (const rel of DEFAULT_UPSTREAM_FIXTURE_FILES) {
-      const abs = resolve(REPO_ROOT, rel);
-      hash.update(rel);
-      hash.update("\0");
-      if (existsSync(abs)) {
-        foundAny = true;
-        hash.update(readFileSync(abs));
-      }
-      hash.update("\0");
-    }
-    return foundAny ? hash.digest("hex").slice(0, 16) : null;
+  if (source.isUpstreamDirFixture) {
+    return hashFiles(listTsFilesSorted(UPSTREAM_DIR_REL));
   }
   const abs = resolve(REPO_ROOT, source.script);
   if (existsSync(abs)) {
@@ -251,6 +284,28 @@ export function computeFixtureHash(source: ResolvedUpstreamSource): string | nul
   }
   hash.update(`missing:${source.script}`);
   return hash.digest("hex").slice(0, 16);
+}
+
+export function evaluateRustProvenance(opts: {
+  buildSha: string | null;
+  buildDirty: boolean | null;
+  candidateSha: string | null;
+  allowStale: boolean;
+}): { stale: boolean; reason: string | null } {
+  const reasons: string[] = [];
+  if (!opts.buildSha) {
+    reasons.push("missing buildSha in /healthz");
+  } else if (opts.candidateSha !== null && opts.buildSha !== opts.candidateSha) {
+    reasons.push(`buildSha=${opts.buildSha} !== candidate_sha=${opts.candidateSha}`);
+  }
+  if (opts.buildDirty === true) {
+    reasons.push("buildDirty=true in /healthz");
+  }
+  if (reasons.length === 0) {
+    return { stale: false, reason: null };
+  }
+  const reason = reasons.join("; ");
+  return { stale: !opts.allowStale, reason };
 }
 
 function osLabel(): string {
@@ -267,7 +322,7 @@ function osLabel(): string {
  * - Non-interfering scenarios share one clean boot (with R04 before R05)
  */
 function buildIsolatedSessions(cases: ScenarioId[]): ScenarioId[][] {
-  const group1Order: ScenarioId[] = ["R01", "R02", "R03", "R07A", "R07B", "R04", "R05"];
+  const group1Order: ScenarioId[] = ["R01", "R02", "R03", "R07A", "R07B", "R07C", "R04", "R05"];
   const requested = new Set(cases);
   const sessions: ScenarioId[][] = [];
 
@@ -283,9 +338,17 @@ async function runEngineSuite(
   engineOptions: Omit<EngineLaunchOptions, "upstreamBaseUrl">,
   upstreamBaseUrl: string,
   cases: ScenarioId[],
-): Promise<Map<ScenarioId, ScenarioTrace>> {
+  provenanceCheck?: { candidateSha: string | null; allowStale: boolean },
+): Promise<{
+  traces: Map<ScenarioId, ScenarioTrace>;
+  buildSha: string | null;
+  buildDirty: boolean | null;
+  staleReason: string | null;
+}> {
   const traces = new Map<ScenarioId, ScenarioTrace>();
   const sessions = buildIsolatedSessions(cases);
+  let buildSha: string | null = null;
+  let buildDirty: boolean | null = null;
 
   for (const sessionCases of sessions) {
     const engine = await startEngine({
@@ -293,6 +356,21 @@ async function runEngineSuite(
       upstreamBaseUrl,
     });
     try {
+      if (engineOptions.kind === "rust") {
+        buildSha = engine.buildSha;
+        buildDirty = engine.buildDirty;
+        if (provenanceCheck) {
+          const prov = evaluateRustProvenance({
+            buildSha: engine.buildSha,
+            buildDirty: engine.buildDirty,
+            candidateSha: provenanceCheck.candidateSha,
+            allowStale: provenanceCheck.allowStale,
+          });
+          if (prov.stale) {
+            return { traces, buildSha, buildDirty, staleReason: prov.reason ?? "stale rust binary" };
+          }
+        }
+      }
       for (const scenario of sessionCases) {
         const trace = await executeScenario(engine, upstreamBaseUrl, scenario);
         traces.set(scenario, trace);
@@ -302,7 +380,7 @@ async function runEngineSuite(
     }
   }
 
-  return traces;
+  return { traces, buildSha, buildDirty, staleReason: null };
 }
 
 function writeJsonlRows(outPath: string, rows: RunsJsonlRow[]): void {
@@ -379,10 +457,13 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
   const fixtureHash = computeFixtureHash(upstreamSource);
   const os = osLabel();
   const toolchain = `bun ${Bun.version}`;
+  const rustcVersion = getRustcVersion();
+  const resolvedRust = args.rustBin ? resolve(REPO_ROOT, args.rustBin) : null;
+  const rustBinSha256 = resolvedRust ? computeFileSha256(resolvedRust) : null;
+  const partialRun = M1_SCENARIOS.some((id) => !args.cases.includes(id));
 
   const needsRust = args.engineA === "rust" || args.engineB === "rust";
   if (needsRust) {
-    const resolvedRust = args.rustBin ? resolve(REPO_ROOT, args.rustBin) : null;
     if (!resolvedRust || !existsSync(resolvedRust)) {
       const reason = resolvedRust
         ? `rust binary not found at ${resolvedRust}`
@@ -395,6 +476,11 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         candidate_sha: null,
         os,
         toolchain,
+        rustcVersion,
+        rustBinSha256,
+        buildSha: null,
+        buildDirty: null,
+        partialRun,
         fixture_hash: fixtureHash,
         harness_hash: harnessHash,
         ts: "NOT_RUN",
@@ -427,16 +513,134 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
 
   const upstream = await startUpstream(upstreamOpts);
   try {
-    const tracesA = await runEngineSuite(
-      { kind: args.engineA, rustBin: args.rustBin ? resolve(REPO_ROOT, args.rustBin) : undefined },
+    let rustBuildSha: string | null = null;
+    let rustBuildDirty: boolean | null = null;
+
+    // Fast E1 provenance preflight when Rust is requested: fail immediately with STALE (exit 3)
+    // before burning a full TS run if the binary's /healthz buildSha/buildDirty fails provenance.
+    if (needsRust && resolvedRust) {
+      const probeEngine = await startEngine({
+        kind: "rust",
+        upstreamBaseUrl: upstream.baseUrl,
+        rustBin: resolvedRust,
+      });
+      try {
+        rustBuildSha = probeEngine.buildSha;
+        rustBuildDirty = probeEngine.buildDirty;
+      } finally {
+        await probeEngine.stop();
+      }
+      const prov = evaluateRustProvenance({
+        buildSha: rustBuildSha,
+        buildDirty: rustBuildDirty,
+        candidateSha: headSha,
+        allowStale: args.allowStaleRustBin,
+      });
+      if (prov.stale) {
+        const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+          run: args.runId,
+          scope: "M1-v1",
+          id,
+          ts_sha: headSha,
+          candidate_sha: headSha,
+          os,
+          toolchain,
+          rustcVersion,
+          rustBinSha256,
+          buildSha: rustBuildSha,
+          buildDirty: rustBuildDirty,
+          partialRun,
+          fixture_hash: fixtureHash,
+          harness_hash: harnessHash,
+          ts: "NOT_RUN",
+          rust: "STALE",
+          diff: "STALE",
+          verdict: "STALE",
+          command: args.rawCommand,
+          evidence: `STALE rust binary: ${prov.reason}`,
+        }));
+        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+        printSummaryTable(args, rows);
+        return { exitCode: 3, rows };
+      }
+    }
+
+    const suiteA = await runEngineSuite(
+      { kind: args.engineA, rustBin: resolvedRust ?? undefined },
       upstream.baseUrl,
       args.cases,
+      { candidateSha: headSha, allowStale: args.allowStaleRustBin },
     );
-    const tracesB = await runEngineSuite(
-      { kind: args.engineB, rustBin: args.rustBin ? resolve(REPO_ROOT, args.rustBin) : undefined },
+    if (suiteA.staleReason) {
+      const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+        run: args.runId,
+        scope: "M1-v1",
+        id,
+        ts_sha: headSha,
+        candidate_sha: headSha,
+        os,
+        toolchain,
+        rustcVersion,
+        rustBinSha256,
+        buildSha: suiteA.buildSha,
+        buildDirty: suiteA.buildDirty,
+        partialRun,
+        fixture_hash: fixtureHash,
+        harness_hash: harnessHash,
+        ts: "NOT_RUN",
+        rust: "STALE",
+        diff: "STALE",
+        verdict: "STALE",
+        command: args.rawCommand,
+        evidence: `STALE rust binary: ${suiteA.staleReason}`,
+      }));
+      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+      printSummaryTable(args, rows);
+      return { exitCode: 3, rows };
+    }
+    const suiteB = await runEngineSuite(
+      { kind: args.engineB, rustBin: resolvedRust ?? undefined },
       upstream.baseUrl,
       args.cases,
+      { candidateSha: headSha, allowStale: args.allowStaleRustBin },
     );
+    if (suiteB.staleReason) {
+      const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+        run: args.runId,
+        scope: "M1-v1",
+        id,
+        ts_sha: headSha,
+        candidate_sha: headSha,
+        os,
+        toolchain,
+        rustcVersion,
+        rustBinSha256,
+        buildSha: suiteB.buildSha,
+        buildDirty: suiteB.buildDirty,
+        partialRun,
+        fixture_hash: fixtureHash,
+        harness_hash: harnessHash,
+        ts: "NOT_RUN",
+        rust: "STALE",
+        diff: "STALE",
+        verdict: "STALE",
+        command: args.rawCommand,
+        evidence: `STALE rust binary: ${suiteB.staleReason}`,
+      }));
+      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+      printSummaryTable(args, rows);
+      return { exitCode: 3, rows };
+    }
+
+    const tracesA = suiteA.traces;
+    const tracesB = suiteB.traces;
+    if (args.engineB === "rust") {
+      rustBuildSha = suiteB.buildSha ?? rustBuildSha;
+      rustBuildDirty = suiteB.buildDirty ?? rustBuildDirty;
+    } else if (args.engineA === "rust") {
+      rustBuildSha = suiteA.buildSha ?? rustBuildSha;
+      rustBuildDirty = suiteA.buildDirty ?? rustBuildDirty;
+    }
 
     const rows: RunsJsonlRow[] = [];
     let anyFail = false;
@@ -468,6 +672,11 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         candidate_sha: headSha,
         os,
         toolchain,
+        rustcVersion,
+        rustBinSha256,
+        buildSha: rustBuildSha,
+        buildDirty: rustBuildDirty,
+        partialRun,
         fixture_hash: fixtureHash,
         harness_hash: harnessHash,
         ts: tsState,

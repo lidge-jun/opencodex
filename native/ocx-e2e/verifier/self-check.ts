@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { compareTraces, validateScenarioInvariants } from "./comparator";
+import { compareTraces, MAX_R04_ABORT_PROPAGATION_MS, validateScenarioInvariants } from "./comparator";
 import { fetchManagementSnapshot, REPO_ROOT, sendResponsesRequest } from "./engine-runner";
 import { runNegativeControls } from "./negative-controls";
-import { computeEngineColumns, computeFixtureHash, parseCliArgs, resolveUpstreamSource } from "./run-m1";
+import {
+  computeEngineColumns,
+  computeFixtureHash,
+  computeHarnessHash,
+  evaluateRustProvenance,
+  parseCliArgs,
+  resolveUpstreamSource,
+} from "./run-m1";
 import { createSseSpecParser, parseSseBytes, parseSseText } from "./sse-spec-parser";
 import { M1_SCENARIOS, type RunsJsonlRow, type ScenarioTrace } from "./types";
 
@@ -89,12 +96,15 @@ function assertSseSpecParser(): void {
         rawBodyText: '{"error":{"message":"boom"}}',
         firstDeltaBeforeRelease: false,
         abortedByClient: false,
+        clientAbortedAtMs: null,
+        abortPropagationMs: null,
         networkError: null,
         elapsedMs: 1,
       },
     ],
     upstream: {
       scenario: "R01",
+      activeResponses: 0,
       dispatches: [],
       dispatchesByTarget: { p1: 0, p2: 0 },
       gates: { r01_completion: { waiting: false, released: false } },
@@ -146,12 +156,15 @@ function assertSseSpecParser(): void {
         rawBodyText: "",
         firstDeltaBeforeRelease: null,
         abortedByClient: false,
+        clientAbortedAtMs: null,
+        abortPropagationMs: null,
         networkError: null,
         elapsedMs: 1,
       },
     ],
     upstream: {
       scenario: "R02",
+      activeResponses: 0,
       dispatches: [],
       dispatchesByTarget: { p1: 1, p2: 0 },
       gates: { r01_completion: { waiting: false, released: false } },
@@ -201,12 +214,15 @@ function assertSseSpecParser(): void {
           rawBodyText: raw,
           firstDeltaBeforeRelease: true,
           abortedByClient: false,
+          clientAbortedAtMs: null,
+          abortPropagationMs: null,
           networkError: null,
           elapsedMs: 1,
         },
       ],
       upstream: {
         scenario: "R01",
+        activeResponses: 0,
         dispatches: [],
         dispatchesByTarget: { p1: 1, p2: 0 },
         gates: { r01_completion: { waiting: false, released: true } },
@@ -306,12 +322,15 @@ function assertSseSpecParser(): void {
         rawBodyText: "",
         firstDeltaBeforeRelease: null,
         abortedByClient: false,
+        clientAbortedAtMs: null,
+        abortPropagationMs: null,
         networkError: null,
         elapsedMs: 1,
       },
     ],
     upstream: {
       scenario: "R05",
+      activeResponses: 0,
       dispatches: [],
       dispatchesByTarget: { p1: 1, p2: 1 },
       gates: { r01_completion: { waiting: false, released: false } },
@@ -365,12 +384,13 @@ function assertSseSpecParser(): void {
     engine: "ts",
     scenario: "R08",
     turns: [
-      { turnIndex: 0, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r08-1" }, sse: failedSse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
-      { turnIndex: 1, model: "p1/m-fail", status: 400, contentType: "application/json", headers: { "x-opencodex-request-id": "ocx-r08-2" }, sse: null, jsonBody: { error: { code: "invalid_request" } }, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
-      { turnIndex: 2, model: "combo/ov", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r08-3" }, sse: okSse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
+      { turnIndex: 0, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r08-1" }, sse: failedSse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, clientAbortedAtMs: null, abortPropagationMs: null, networkError: null, elapsedMs: 1 },
+      { turnIndex: 1, model: "p1/m-fail", status: 400, contentType: "application/json", headers: { "x-opencodex-request-id": "ocx-r08-2" }, sse: null, jsonBody: { error: { code: "invalid_request" } }, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, clientAbortedAtMs: null, abortPropagationMs: null, networkError: null, elapsedMs: 1 },
+      { turnIndex: 2, model: "combo/ov", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r08-3" }, sse: okSse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, clientAbortedAtMs: null, abortPropagationMs: null, networkError: null, elapsedMs: 1 },
     ],
     upstream: {
       scenario: "R08",
+      activeResponses: 0,
       dispatches: [],
       dispatchesByTarget: { p1: 3, p2: 1 },
       gates: { r01_completion: { waiting: false, released: false } },
@@ -409,15 +429,16 @@ function assertSseSpecParser(): void {
     engine: "rust",
     scenario: "R03",
     turns: [
-      { turnIndex: 0, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r03-1" }, sse: r03Turn1Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
-      { turnIndex: 1, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r03-2" }, sse: r03Turn2Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, networkError: null, elapsedMs: 1 },
+      { turnIndex: 0, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r03-1" }, sse: r03Turn1Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, clientAbortedAtMs: null, abortPropagationMs: null, networkError: null, elapsedMs: 1 },
+      { turnIndex: 1, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r03-2" }, sse: r03Turn2Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, clientAbortedAtMs: null, abortPropagationMs: null, networkError: null, elapsedMs: 1 },
     ],
     upstream: {
       scenario: "R03",
+      activeResponses: 0,
       dispatchesByTarget: { p1: 2, p2: 0 },
       gates: { r01_completion: { waiting: false, released: false } },
       dispatches: [
-        { seq: 1, target: "p1", scenario: "R03", method: "POST", path: "/p1/v1/responses", headers: {}, body: { model: "m1", input: [{ role: "user", content: "r03-turn-1" }] }, startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 },
+        { seq: 1, target: "p1", scenario: "R03", method: "POST", path: "/p1/v1/responses", headers: {}, body: { model: "m1", stream: true, input: [{ role: "user", content: "r03-turn-1" }], tools: [{ type: "function", name: "probe" }] }, startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 },
         {
           seq: 2,
           target: "p1",
@@ -502,11 +523,13 @@ function assertSseSpecParser(): void {
         rawBodyText: rawSse,
         firstDeltaBeforeRelease: null,
         abortedByClient: false,
+        clientAbortedAtMs: null,
+        abortPropagationMs: null,
         networkError: null,
         elapsedMs: 1,
       },
     ],
-    upstream: { scenario: "R07A", dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    upstream: { scenario: "R07A", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
     management: {
       activeTurnCount: 0,
       isDraining: false,
@@ -546,11 +569,13 @@ function assertSseSpecParser(): void {
         rawBodyText: rawSse,
         firstDeltaBeforeRelease: null,
         abortedByClient: false,
+        clientAbortedAtMs: null,
+        abortPropagationMs: null,
         networkError: null,
         elapsedMs: 1,
       },
     ],
-    upstream: { scenario: "R07B", dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    upstream: { scenario: "R07B", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
     management: {
       activeTurnCount: 0,
       isDraining: false,
@@ -575,7 +600,119 @@ function assertSseSpecParser(): void {
     "R07B missing [DONE] must fail",
   );
 
-  console.log("[PASS] WHATWG SSE spec parser & strict Audit-1 P0 invariant checks (P0-E2E-1/2/5/6/7/8 + 26 CodeRabbit guards)");
+  // 15. E2 & E4 checks: external activeResponses leak, R04 abortPropagationMs ceiling, full SSE JSON & upstream header/body diff, R07C invariants.
+  const leakedActive = makeR01WithEvent("ts", "response.output_text.delta");
+  leakedActive.upstream.activeResponses = 1;
+  assert.ok(
+    validateScenarioInvariants(leakedActive).some((e) => e.includes("upstream.activeResponses")),
+    "external upstream.activeResponses > 0 must fail even when engine claims activeTurnCount===0",
+  );
+
+  const r01JsonA = makeR01WithEvent("ts", "response.output_text.delta");
+  const r01JsonB = makeR01WithEvent("rust", "response.output_text.delta");
+  const r01MutatedRaw = r01JsonB.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","model":"wrong-model"');
+  r01JsonB.turns[0]!.rawBodyText = r01MutatedRaw;
+  r01JsonB.turns[0]!.sse = parseSseText(r01MutatedRaw);
+  assert.equal(compareTraces(r01JsonA, r01JsonB).ok, false, "full SSE JSON payload diff must catch model divergence");
+
+  const r01ReqA = makeR01WithEvent("ts", "response.output_text.delta");
+  const r01ReqB = makeR01WithEvent("rust", "response.output_text.delta");
+  r01ReqA.upstream.dispatches = [
+    { seq: 1, target: "p1", scenario: "R01", method: "POST", path: "/p1/v1/responses", headers: { authorization: "Bearer synth-key" }, body: { model: "m1", stream: true }, startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 },
+  ];
+  r01ReqB.upstream.dispatches = [
+    { seq: 1, target: "p1", scenario: "R01", method: "POST", path: "/p1/v1/responses", headers: { authorization: "Bearer wrong-key" }, body: { model: "m1", stream: true }, startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 },
+  ];
+  assert.equal(compareTraces(r01ReqA, r01ReqB).ok, false, "upstream request header diff must catch authorization mismatch");
+
+  const slowAbortR04: ScenarioTrace = {
+    engine: "rust",
+    scenario: "R04",
+    turns: [
+      {
+        turnIndex: 0,
+        model: "combo/ov",
+        status: 200,
+        contentType: "text/event-stream; charset=utf-8",
+        headers: { "content-type": "text/event-stream; charset=utf-8", "x-opencodex-request-id": "ocx-r04-slow" },
+        sse: parseSseText(
+          'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r04","status":"in_progress"}}\n\n' +
+            'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"abort-me"}\n\n',
+        ),
+        jsonBody: null,
+        rawBodyText: "",
+        firstDeltaBeforeRelease: null,
+        abortedByClient: true,
+        clientAbortedAtMs: 1000,
+        abortPropagationMs: MAX_R04_ABORT_PROPAGATION_MS + 500,
+        networkError: null,
+        elapsedMs: 10,
+      },
+    ],
+    upstream: {
+      scenario: "R04",
+      activeResponses: 0,
+      dispatchesByTarget: { p1: 1, p2: 0 },
+      gates: { r01_completion: { waiting: false, released: false } },
+      dispatches: [
+        { seq: 1, target: "p1", scenario: "R04", method: "POST", path: "/p1/v1/responses", headers: {}, body: {}, startedAtMs: 990, aborted: true, abortedAtMs: 1000 + MAX_R04_ABORT_PROPAGATION_MS + 500, completed: false, statusSent: 200 },
+      ],
+    },
+    management: {
+      activeTurnCount: 0,
+      isDraining: false,
+      logsTotal: 1,
+      logs: [{ requestId: "ocx-r04-slow", status: 499, closeReason: "client_cancel", terminalSource: null, provider: "combo", model: "m-combo-fail", requestedModel: "combo/ov", inputTokens: null, outputTokens: null, totalTokens: null, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 }],
+      usageTotals: null,
+    },
+  };
+  assert.ok(
+    validateScenarioInvariants(slowAbortR04).some((e) => e.includes("abortPropagationMs")),
+    "R04 delayed abort (2.5s) must fail abortPropagationMs ceiling",
+  );
+
+  const r07cGoodSse =
+    'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r07c","status":"in_progress"}}\n\n' +
+    'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"before-rst"}\n\n' +
+    'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"upstream_reset"}}}\n\n' +
+    "data: [DONE]\n\n";
+  const makeR07CTrace = (rawSse: string): ScenarioTrace => ({
+    engine: "ts",
+    scenario: "R07C",
+    turns: [
+      {
+        turnIndex: 0,
+        model: "p1/m1",
+        status: 200,
+        contentType: "text/event-stream; charset=utf-8",
+        headers: { "content-type": "text/event-stream; charset=utf-8", "x-opencodex-request-id": "ocx-r07c-1" },
+        sse: parseSseText(rawSse),
+        jsonBody: null,
+        rawBodyText: rawSse,
+        firstDeltaBeforeRelease: null,
+        abortedByClient: false,
+        clientAbortedAtMs: null,
+        abortPropagationMs: null,
+        networkError: null,
+        elapsedMs: 1,
+      },
+    ],
+    upstream: { scenario: "R07C", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    management: {
+      activeTurnCount: 0,
+      isDraining: false,
+      logsTotal: 1,
+      logs: [{ requestId: "ocx-r07c-1", status: 502, closeReason: "terminal", terminalSource: "synthetic", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: null, outputTokens: null, totalTokens: null, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 }],
+      usageTotals: null,
+    },
+  });
+  assert.equal(validateScenarioInvariants(makeR07CTrace(r07cGoodSse)).length, 0);
+  assert.ok(
+    validateScenarioInvariants(makeR07CTrace(r07cGoodSse.replace("data: [DONE]\n\n", ""))).some((e) => e.includes("[DONE]")),
+    "R07C missing [DONE] must fail",
+  );
+
+  console.log("[PASS] WHATWG SSE spec parser & strict D002/Audit-1 invariant checks (E1/E2/E4 + P0-E2E-1..8 + 26 CodeRabbit guards)");
 }
 
 async function assertCliAndRunnerGuards(): Promise<void> {
@@ -612,6 +749,16 @@ async function assertCliAndRunnerGuards(): Promise<void> {
   );
   assert.ok(defaultHash && defaultHash !== serverOnlyHash, "default fixture hash must include scenarios.ts");
   assert.equal(defaultHash, explicitDefaultHash);
+  assert.equal(computeHarnessHash().length, 16);
+
+  // E1 provenance unit checks (missing buildSha, mismatched SHA, dirty=true, matching clean, allowStale override).
+  assert.equal(evaluateRustProvenance({ buildSha: null, buildDirty: false, candidateSha: "abc", allowStale: false }).stale, true);
+  assert.equal(evaluateRustProvenance({ buildSha: "def", buildDirty: false, candidateSha: "abc", allowStale: false }).stale, true);
+  assert.equal(evaluateRustProvenance({ buildSha: "abc", buildDirty: true, candidateSha: "abc", allowStale: false }).stale, true);
+  assert.equal(evaluateRustProvenance({ buildSha: "abc", buildDirty: false, candidateSha: "abc", allowStale: false }).stale, false);
+  assert.equal(evaluateRustProvenance({ buildSha: "def", buildDirty: true, candidateSha: "abc", allowStale: true }).stale, false);
+  assert.equal(parseCliArgs(["--allow-stale-rust-bin"]).allowStaleRustBin, true);
+  assert.equal(parseCliArgs([]).allowStaleRustBin, false);
 
   // Live loopback check: exact SSE media-type check + wall-clock deadline + Management API 500 rejection.
   const srv = http.createServer((req, res) => {
@@ -689,7 +836,7 @@ async function assertCliAndRunnerGuards(): Promise<void> {
     await assert.rejects(
       () =>
         fetchManagementSnapshot(
-          { kind: "ts", port, baseUrl, adminToken: "t", homeDir: "", stop: async () => undefined },
+          { kind: "ts", port, baseUrl, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined },
           { pollTimeoutMs: 150 },
         ),
       /\/api\/logs/,
@@ -747,7 +894,75 @@ async function assertRustMissingBinaryBlocked(tmpDir: string): Promise<void> {
   assert.equal(row.rust, "BLOCKED");
   assert.equal(row.diff, "BLOCKED");
   assert.equal(row.verdict, "BLOCKED");
-  console.log(`[PASS] Rust missing-binary gate exited ${exitCode} with verdict=BLOCKED (never SKIP)`);
+  assert.equal(row.partialRun, true, "--cases R01 must mark partialRun=true");
+  console.log(`[PASS] Rust missing-binary gate exited ${exitCode} with verdict=BLOCKED & partialRun=true (never SKIP)`);
+}
+
+async function assertRustStaleBinaryRejected(tmpDir: string): Promise<void> {
+  const fakeBin = join(tmpDir, "fake-stale-rust-bin");
+  const outJsonl = join(tmpDir, "rust-stale.jsonl");
+  const fakeScript = [
+    `#!${process.execPath}`,
+    'import http from "node:http";',
+    'const idx = process.argv.indexOf("--port");',
+    'const port = idx >= 0 ? Number(process.argv[idx + 1]) : 0;',
+    'const srv = http.createServer((req, res) => {',
+    '  if (req.url === "/healthz") {',
+    '    res.writeHead(200, { "content-type": "application/json" });',
+    '    res.end(JSON.stringify({ status: "ok", buildSha: "0000000000000000000000000000000000000000", buildDirty: false }));',
+    '    return;',
+    '  }',
+    '  if (req.url === "/readyz") {',
+    '    res.writeHead(200, { "content-type": "application/json" });',
+    '    res.end(JSON.stringify({ ready: true }));',
+    '    return;',
+    '  }',
+    '  res.writeHead(404); res.end();',
+    '});',
+    'srv.listen(port, "127.0.0.1");',
+    'process.on("SIGTERM", () => srv.close(() => process.exit(0)));',
+  ].join("\n");
+  writeFileSync(fakeBin, fakeScript, "utf8");
+  chmodSync(fakeBin, 0o755);
+
+  const proc = Bun.spawn(
+    [
+      process.execPath,
+      "native/ocx-e2e/verifier/run-m1.ts",
+      "--engine-a",
+      "ts",
+      "--engine-b",
+      "rust",
+      "--rust-bin",
+      fakeBin,
+      "--upstream-script",
+      "native/ocx-e2e/verifier/test-stub-upstream.ts",
+      "--cases",
+      "R01",
+      "--out-jsonl",
+      outJsonl,
+      "--run-id",
+      "self-check-rust-stale",
+    ],
+    {
+      cwd: REPO_ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const exitCode = await proc.exited;
+  assert.equal(exitCode, 3, `stale rust binary MUST exit 3, got ${exitCode}`);
+  const lines = readFileSync(outJsonl, "utf8").trim().split("\n");
+  assert.equal(lines.length, 1);
+  const row = JSON.parse(lines[0]!) as RunsJsonlRow;
+  assert.equal(row.verdict, "STALE");
+  assert.equal(row.rust, "STALE");
+  assert.equal(row.diff, "STALE");
+  assert.equal(row.partialRun, true);
+  assert.equal(row.buildSha, "0000000000000000000000000000000000000000");
+  assert.equal(row.buildDirty, false);
+  assert.ok(typeof row.rustBinSha256 === "string" && row.rustBinSha256.length === 64, "rustBinSha256 must be recorded");
+  console.log(`[PASS] E1 STALE negative control exited ${exitCode} with verdict=STALE, buildSha=${row.buildSha?.slice(0, 8)}, rustBinSha256=${row.rustBinSha256.slice(0, 12)}...`);
 }
 
 async function assertTsVsTsDeterminism(tmpDir: string): Promise<void> {
@@ -783,11 +998,12 @@ async function assertTsVsTsDeterminism(tmpDir: string): Promise<void> {
     const row = rows.find((r) => r.id === expectedId);
     assert.ok(row, `missing JSONL row for ${expectedId}`);
     assert.equal(row.scope, "M1-v1");
+    assert.equal(row.partialRun, false, "full M1 run must mark partialRun=false");
     assert.equal(row.ts, "PASS", `${expectedId} ts=${row.ts} evidence=${row.evidence}`);
     assert.equal(row.diff, "PASS", `${expectedId} diff=${row.diff} evidence=${row.evidence}`);
     assert.equal(row.verdict, "PASS", `${expectedId} verdict=${row.verdict} evidence=${row.evidence}`);
   }
-  console.log(`[PASS] TS-vs-TS black-box determinism passed across all ${M1_SCENARIOS.length} M1-v1 scenarios`);
+  console.log(`[PASS] TS-vs-TS black-box determinism passed across all ${M1_SCENARIOS.length} M1-v1 scenarios (incl. R07A/R07B/R07C)`);
 }
 
 async function main(): Promise<void> {
@@ -797,8 +1013,9 @@ async function main(): Promise<void> {
     assertNegativeControls();
     await assertCliAndRunnerGuards();
     await assertRustMissingBinaryBlocked(tmpDir);
+    await assertRustStaleBinaryRejected(tmpDir);
     await assertTsVsTsDeterminism(tmpDir);
-    console.log("\nALL SELF-CHECKS PASSED (SSE spec + NC01~NC04 + Rust BLOCKED + TS-vs-TS R01~R08)");
+    console.log("\nALL SELF-CHECKS PASSED (SSE spec + NC01~NC04 + E1 STALE + Rust BLOCKED + TS-vs-TS R01~R08 incl. R07C)");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

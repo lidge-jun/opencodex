@@ -17,7 +17,19 @@ const VALID_SCENARIOS = new Set<ScenarioId>([
   "R06",
   "R07A",
   "R07B",
+  "R07C",
   "R08",
+]);
+
+const VOLATILE_REQUEST_HEADERS = new Set([
+  "host",
+  "content-length",
+  "user-agent",
+  "connection",
+  "accept-encoding",
+  "x-request-id",
+  "transfer-encoding",
+  "keep-alive",
 ]);
 
 interface GateState {
@@ -376,9 +388,12 @@ async function handleUpstreamPost(
     }
 
     const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(req.headers)) {
-      if (typeof v === "string") headers[k.toLowerCase()] = v;
-      else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
+    for (const k of Object.keys(req.headers).sort()) {
+      const lower = k.toLowerCase();
+      if (VOLATILE_REQUEST_HEADERS.has(lower)) continue;
+      const v = req.headers[k];
+      if (typeof v === "string") headers[lower] = v;
+      else if (Array.isArray(v)) headers[lower] = v.join(", ");
     }
 
     const record: UpstreamDispatchRecord = {
@@ -888,6 +903,36 @@ async function handleUpstreamPost(
     return;
   }
 
+  if (ep.scenario === "R07C") {
+    record.statusSent = 200;
+    startSse(res);
+    writeAndFlush(
+      res,
+      sseFrame("response.created", {
+        type: "response.created",
+        response: { id: "resp_r07c", object: "response", status: "in_progress", output: [] },
+      }),
+    );
+    writeAndFlush(
+      res,
+      sseFrame("response.output_text.delta", {
+        type: "response.output_text.delta",
+        item_id: "msg_r07c",
+        output_index: 0,
+        content_index: 0,
+        delta: "before-rst",
+      }),
+    );
+    const stillAlive = await sleepAbortable(25, abortController.signal);
+    if (!stillAlive || ep.resetting || res.destroyed) return;
+    if (typeof req.socket.resetAndDestroy === "function") {
+      req.socket.resetAndDestroy();
+    } else {
+      req.socket.destroy();
+    }
+    return;
+  }
+
   if (ep.scenario === "R08") {
     const model =
       parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody) && typeof (parsedBody as { model?: unknown }).model === "string"
@@ -996,6 +1041,7 @@ const server = http.createServer(async (req, res) => {
       const p2 = activeEpoch.dispatches.filter((d) => d.target === "p2").length;
       sendJson(res, 200, {
         scenario: activeEpoch.scenario,
+        activeResponses: activeEpoch.activeResponses.size,
         dispatches: activeEpoch.dispatches,
         dispatchesByTarget: { p1, p2 },
         gates: {

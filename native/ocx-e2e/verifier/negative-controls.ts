@@ -39,12 +39,15 @@ function buildBaselineR01Trace(engine: "ts" | "rust"): ScenarioTrace {
         rawBodyText: rawSse,
         firstDeltaBeforeRelease: true,
         abortedByClient: false,
+        clientAbortedAtMs: null,
+        abortPropagationMs: null,
         networkError: null,
         elapsedMs: 12,
       },
     ],
     upstream: {
       scenario: "R01",
+      activeResponses: 0,
       dispatchesByTarget: { p1: 1, p2: 0 },
       dispatches: [
         {

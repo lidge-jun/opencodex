@@ -8,6 +8,8 @@ import type {
   UpstreamDispatchRecord,
 } from "./types";
 
+export const MAX_R04_ABORT_PROPAGATION_MS = 2_000;
+
 const VOLATILE_RESPONSE_HEADERS = new Set([
   "date",
   "x-opencodex-request-id",
@@ -16,6 +18,17 @@ const VOLATILE_RESPONSE_HEADERS = new Set([
   "content-length",
   "transfer-encoding",
   "connection",
+  "keep-alive",
+]);
+
+const VOLATILE_UPSTREAM_REQUEST_HEADERS = new Set([
+  "host",
+  "content-length",
+  "user-agent",
+  "connection",
+  "accept-encoding",
+  "x-request-id",
+  "transfer-encoding",
   "keep-alive",
 ]);
 
@@ -56,18 +69,40 @@ export function normalizeResponseHeaders(headers: Record<string, string>): Recor
   return out;
 }
 
-function normalizeJsonValue(value: unknown): unknown {
+function normalizeUpstreamRequestHeaders(
+  headers: Record<string, string | string[] | undefined>,
+  reqIdSlots?: Map<string, string>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(headers).sort()) {
+    const lower = key.toLowerCase();
+    if (VOLATILE_UPSTREAM_REQUEST_HEADERS.has(lower)) continue;
+    const rawVal = headers[key];
+    if (rawVal === undefined) continue;
+    const joined = Array.isArray(rawVal) ? rawVal.join(", ") : rawVal;
+    const normalized = normalizeVolatileText(joined);
+    out[lower] = reqIdSlots?.get(normalized) ?? normalized;
+  }
+  return out;
+}
+
+function normalizeJsonValue(value: unknown, reqIdSlots?: Map<string, string>): unknown {
   if (value === null || value === undefined) return value;
-  if (typeof value === "string") return normalizeVolatileText(value);
+  if (typeof value === "string") {
+    if (reqIdSlots?.has(value)) return reqIdSlots.get(value)!;
+    return normalizeVolatileText(value);
+  }
   if (typeof value === "number" || typeof value === "boolean") return value;
-  if (Array.isArray(value)) return value.map(normalizeJsonValue);
+  if (Array.isArray(value)) return value.map((item) => normalizeJsonValue(item, reqIdSlots));
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value).sort()) {
       if (key === "created_at" || key === "completed_at" || key === "timestamp" || key === "generatedAt") {
         out[key] = "<ts>";
+      } else if ((key === "requestId" || key === "request_id") && typeof value[key] === "string") {
+        out[key] = reqIdSlots?.get(value[key] as string) ?? "<request-id>";
       } else {
-        out[key] = normalizeJsonValue(value[key]);
+        out[key] = normalizeJsonValue(value[key], reqIdSlots);
       }
     }
     return out;
@@ -98,7 +133,7 @@ function summarizeDispatchInputOrder(body: unknown): Array<{
   });
 }
 
-function normalizeDispatch(d: UpstreamDispatchRecord) {
+function normalizeDispatch(d: UpstreamDispatchRecord, reqIdSlots?: Map<string, string>) {
   const model = isRecord(d.body) && typeof d.body.model === "string" ? d.body.model : null;
   return {
     seq: d.seq,
@@ -106,6 +141,8 @@ function normalizeDispatch(d: UpstreamDispatchRecord) {
     method: d.method,
     path: d.path,
     model,
+    headers: normalizeUpstreamRequestHeaders(d.headers, reqIdSlots),
+    body: normalizeJsonValue(d.body, reqIdSlots),
     aborted: d.aborted,
     completed: d.completed,
     statusSent: d.statusSent,
@@ -166,7 +203,7 @@ function assertTerminalFollowedByDone(
   }
 }
 
-function normalizeTurn(turn: TurnTrace) {
+function normalizeTurn(turn: TurnTrace, reqIdSlots?: Map<string, string>) {
   return {
     turnIndex: turn.turnIndex,
     model: turn.model,
@@ -184,6 +221,8 @@ function normalizeTurn(turn: TurnTrace) {
             explicitEvent: ev.explicitEvent,
             effectiveType: ev.effectiveType,
             ...extractEventIds(ev),
+            json: ev.json ? normalizeJsonValue(ev.json, reqIdSlots) : null,
+            hasJsonError: ev.jsonError !== null,
           })),
           terminalCount: turn.sse.terminalCount,
           terminalTuple: turn.sse.terminalTuple,
@@ -198,7 +237,7 @@ function normalizeTurn(turn: TurnTrace) {
           hasTrailingTruncatedFrame: turn.sse.hasTrailingTruncatedFrame,
         }
       : null,
-    jsonBody: turn.jsonBody ? normalizeJsonValue(turn.jsonBody) : null,
+    jsonBody: turn.jsonBody ? normalizeJsonValue(turn.jsonBody, reqIdSlots) : null,
   };
 }
 
@@ -220,14 +259,15 @@ export function normalizeTraceForDiff(trace: ScenarioTrace) {
 
   return {
     scenario: trace.scenario,
-    turns: trace.turns.map(normalizeTurn),
+    turns: trace.turns.map((turn) => normalizeTurn(turn, turnReqIdToSlot)),
     upstream: {
       scenario: trace.upstream.scenario,
+      activeResponses: trace.upstream.activeResponses,
       dispatchesByTarget: {
         p1: trace.upstream.dispatchesByTarget.p1,
         p2: trace.upstream.dispatchesByTarget.p2,
       },
-      dispatches: trace.upstream.dispatches.map(normalizeDispatch),
+      dispatches: trace.upstream.dispatches.map((d) => normalizeDispatch(d, turnReqIdToSlot)),
     },
     management: {
       activeTurnCount: trace.management.activeTurnCount,
@@ -331,6 +371,11 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
 
   if (trace.management.activeTurnCount !== 0) {
     errors.push(`${sc}: activeTurnCount must be 0 after completion, got ${trace.management.activeTurnCount}`);
+  }
+  if (trace.upstream.activeResponses !== 0) {
+    errors.push(
+      `${sc}: upstream.activeResponses must be 0 after completion (external leak check), got ${trace.upstream.activeResponses}`,
+    );
   }
   if (sc !== "R04" && sc !== "R08") {
     const expectedLogs = sc === "R03" ? 2 : 1;
@@ -496,6 +541,18 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     if (trace.upstream.dispatchesByTarget.p1 !== 2 || trace.upstream.dispatchesByTarget.p2 !== 0) {
       errors.push(`R03: expected dispatches {p1:2,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
     }
+    const d1 = trace.upstream.dispatches[0];
+    if (
+      !d1 ||
+      !isRecord(d1.body) ||
+      d1.body.stream !== true ||
+      !Array.isArray(d1.body.tools) ||
+      d1.body.tools.length < 1 ||
+      !isRecord(d1.body.tools[0]) ||
+      d1.body.tools[0].name !== "probe"
+    ) {
+      errors.push(`R03: turn 1 upstream request missing stream=true or tools[0].name="probe": ${JSON.stringify(d1?.body)}`);
+    }
     const d2 = trace.upstream.dispatches[1];
     const inputOrder = d2 ? summarizeDispatchInputOrder(d2.body) : null;
     if (
@@ -534,6 +591,13 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     }
     if (!trace.upstream.dispatches[0]?.aborted) {
       errors.push("R04: upstream did not observe aborted===true");
+    }
+    if (t.abortPropagationMs === null) {
+      errors.push("R04: missing abortPropagationMs measurement");
+    } else if (t.abortPropagationMs > MAX_R04_ABORT_PROPAGATION_MS) {
+      errors.push(
+        `R04: abortPropagationMs=${t.abortPropagationMs}ms exceeded max ${MAX_R04_ABORT_PROPAGATION_MS}ms`,
+      );
     }
     if (trace.management.logs.length !== 1 || trace.management.logsTotal !== 1) {
       errors.push(
@@ -703,6 +767,43 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     if (!r07bLog || r07bLog.terminalSource !== "synthetic" || r07bLog.spendSends !== 1) {
       errors.push(
         `R07B: /api/logs expected {terminalSource:"synthetic", spendSends:1}, got ${JSON.stringify(r07bLog)}`,
+      );
+    }
+  } else if (sc === "R07C") {
+    const t = trace.turns[0];
+    if (!t) {
+      errors.push("R07C: missing turn 0");
+      return errors;
+    }
+    if (t.status !== 200) errors.push(`R07C: expected HTTP 200, got ${t.status}`);
+    if (normalizeMediaType(t.contentType) !== "text/event-stream") {
+      errors.push(`R07C: expected text/event-stream, got ${t.contentType}`);
+    }
+    if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
+      errors.push(`R07C: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+    if (!t.sse) {
+      errors.push("R07C: missing parsed SSE");
+    } else {
+      if (!collectResponseIds(t.sse).includes("resp_r07c")) {
+        errors.push(`R07C: expected upstream response id "resp_r07c", got ${JSON.stringify(collectResponseIds(t.sse))}`);
+      }
+      if (t.sse.textConcat !== "before-rst") {
+        errors.push(`R07C: expected textConcat="before-rst", got ${JSON.stringify(t.sse.textConcat)}`);
+      }
+      if (t.sse.terminalCount !== 1) errors.push(`R07C: expected terminalCount===1, got ${t.sse.terminalCount}`);
+      assertExactTuple(errors, "R07C", t.sse.terminalTuple, {
+        type: "response.failed",
+        responseStatus: "failed",
+        errorCode: "upstream_reset",
+        incompleteReason: null,
+      });
+      assertTerminalFollowedByDone(errors, "R07C", t.sse);
+    }
+    const r07cLog = trace.management.logs[0];
+    if (!r07cLog || r07cLog.terminalSource !== "synthetic" || r07cLog.spendSends !== 1) {
+      errors.push(
+        `R07C: /api/logs expected {terminalSource:"synthetic", spendSends:1}, got ${JSON.stringify(r07cLog)}`,
       );
     }
   } else if (sc === "R08") {

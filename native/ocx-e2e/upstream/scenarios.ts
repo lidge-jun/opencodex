@@ -825,6 +825,64 @@ async function runR07B(ctx: ScenarioContext): Promise<void> {
   finishSse(ctx);
 }
 
+async function runR07C(ctx: ScenarioContext): Promise<void> {
+  if (ctx.target !== "p1") {
+    await sendSimpleTextTurn(ctx, {
+      responseId: "resp_r07c_p2",
+      messageId: "msg_r07c_p2",
+      text: "unexpected-p2",
+      usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+    });
+    return;
+  }
+
+  if (!beginSse(ctx)) return;
+  const model = requestModel(ctx.record.body);
+  const { req, res, abortSignal } = ctx;
+
+  if (!(await writeEvent(res, "response.created", {
+    type: "response.created",
+    response: { id: "resp_r07c", object: "response", status: "in_progress", model, output: [] },
+  }, abortSignal))) return;
+
+  if (!(await writeEvent(res, "response.output_item.added", {
+    type: "response.output_item.added",
+    output_index: 0,
+    item: makeMessageItem("msg_r07c", "", "in_progress"),
+  }, abortSignal))) return;
+
+  if (!(await writeEvent(res, "response.content_part.added", {
+    type: "response.content_part.added",
+    item_id: "msg_r07c",
+    output_index: 0,
+    content_index: 0,
+    part: { type: "output_text", text: "", annotations: [] },
+  }, abortSignal))) return;
+
+  if (!(await writeEvent(res, "response.output_text.delta", {
+    type: "response.output_text.delta",
+    item_id: "msg_r07c",
+    output_index: 0,
+    content_index: 0,
+    delta: "before-rst",
+  }, abortSignal))) return;
+
+  const stillAlive = await delayAbortable(20, abortSignal);
+  if (!stillAlive) return;
+
+  ctx.markServerDestroy();
+  const socket = req.socket ?? res.socket;
+  if (socket && !socket.destroyed) {
+    if (typeof socket.resetAndDestroy === "function") {
+      socket.resetAndDestroy();
+    } else {
+      socket.destroy();
+    }
+  } else {
+    res.destroy();
+  }
+}
+
 async function runR08(ctx: ScenarioContext): Promise<void> {
   const model = requestModel(ctx.record.body, "");
   if (ctx.target === "p1") {
@@ -887,6 +945,8 @@ export async function dispatchScenario(
       return await runR07A(ctx);
     case "R07B":
       return await runR07B(ctx);
+    case "R07C":
+      return await runR07C(ctx);
     case "R08":
       return await runR08(ctx);
   }

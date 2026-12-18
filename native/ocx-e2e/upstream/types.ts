@@ -7,6 +7,7 @@ export const SCENARIO_IDS = [
   "R06",
   "R07A",
   "R07B",
+  "R07C",
   "R08",
 ] as const;
 
@@ -42,6 +43,7 @@ export interface GateSnapshot {
 
 export interface ControlInspectResponse {
   scenario: ScenarioId;
+  activeResponses: number;
   dispatches: UpstreamDispatchRecord[];
   dispatchesByTarget: Record<TargetName, number>;
   gates: Record<GateName, GateSnapshot>;

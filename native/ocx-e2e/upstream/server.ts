@@ -77,10 +77,26 @@ function teardownEpoch(epoch: EpochState): void {
   epoch.activeResponses.clear();
 }
 
+const VOLATILE_REQUEST_HEADERS = new Set([
+  "host",
+  "content-length",
+  "user-agent",
+  "connection",
+  "accept-encoding",
+  "x-request-id",
+  "transfer-encoding",
+  "keep-alive",
+]);
+
 function normalizeHeaders(headers: http.IncomingHttpHeaders): Record<string, string | string[] | undefined> {
   const out: Record<string, string | string[] | undefined> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    if (value !== undefined) out[key] = value;
+  for (const key of Object.keys(headers).sort()) {
+    const lower = key.toLowerCase();
+    if (VOLATILE_REQUEST_HEADERS.has(lower)) continue;
+    const value = headers[key];
+    if (value !== undefined) {
+      out[lower] = Array.isArray(value) ? value.join(", ") : value;
+    }
   }
   return out;
 }
@@ -334,6 +350,7 @@ export async function startUpstreamServer(options?: {
     if (method === "GET" && pathname === "/control/inspect") {
       const payload: ControlInspectResponse = {
         scenario: epoch.scenario,
+        activeResponses: epoch.activeResponses.size,
         dispatches: epoch.dispatches,
         dispatchesByTarget: { ...epoch.dispatchesByTarget },
         gates: {
