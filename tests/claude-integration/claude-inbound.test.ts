@@ -909,6 +909,7 @@ describe("ocx-route directive (devlog 072)", () => {
     expect(extractOcxEffortDirective({
       system: [{ type: "text", text: "<!-- ocx-effort: xhigh -->" }],
     })).toBe("xhigh");
+    expect(extractOcxEffortDirective({ system: "<!-- ocx-effort: persistent -->" })).toBe("persistent");
     expect(extractOcxEffortDirective({ system: "<!-- ocx-effort: ultra -->" })).toBeNull();
   });
 

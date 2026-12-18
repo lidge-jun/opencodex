@@ -802,7 +802,7 @@ export function warnDegradedApiKeys(rawParsed: unknown, validated: OcxConfig): v
   }
 }
 
-export const CLAUDE_SUBAGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const CLAUDE_SUBAGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max", "persistent"] as const;
 
 export function isClaudeSubagentEffort(value: unknown): value is NonNullable<OcxClaudeCodeConfig["subagentEffort"]> {
   return typeof value === "string" && CLAUDE_SUBAGENT_EFFORTS.includes(value as typeof CLAUDE_SUBAGENT_EFFORTS[number]);

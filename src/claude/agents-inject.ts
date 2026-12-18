@@ -23,6 +23,7 @@ import { DEFAULT_SUBAGENT_MODELS } from "../config";
 import { effectiveBlockedSkillNames, resolveInboundModel } from "./inbound";
 import { AnthropicRequestError } from "./inbound-records";
 import { siblingOfLivePort } from "../codex/sibling-start";
+import { PERSISTENT_REASONING_EFFORT } from "../reasoning-effort";
 
 export interface ClaudeAgentDef {
   file: string;
@@ -165,7 +166,7 @@ function renderAgentDef(def: ClaudeAgentDef): string {
     `name: ${JSON.stringify(def.name)}`,
     `description: ${JSON.stringify(def.description)}`,
     `model: ${JSON.stringify(def.model)}`,
-    ...(def.effort ? [`effort: ${JSON.stringify(def.effort)}`] : []),
+    ...(def.effort && def.effort !== PERSISTENT_REASONING_EFFORT ? [`effort: ${JSON.stringify(def.effort)}`] : []),
     "---",
     "",
     `<!-- ${GENERATED_MARKER} -->`,
