@@ -216,7 +216,7 @@ pub fn handle_logs(state: &HostState) -> Response<RespBody> {
 }
 
 pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
-    let Ok((range, surface)) = parse_usage_query(uri.query()) else {
+    let Ok((ranges, surfaces)) = parse_usage_query(uri.query()) else {
         return error_json_response(
             StatusCode::BAD_REQUEST,
             "unsupported_filter",
@@ -224,7 +224,12 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
         );
     };
     // CR#5 & CR-R2#3: Validate decoded filters; do not return unfiltered usage under another filter.
-    let Some(parsed_range) = UsageRange::parse(&range).filter(|_| surface == "all") else {
+    // Every occurrence counts: a duplicate must repeat the same supported value.
+    let surface = single_query_value(&surfaces, "all");
+    let Some(parsed_range) = single_query_value(&ranges, "all")
+        .and_then(UsageRange::parse)
+        .filter(|_| surface == Some("all"))
+    else {
         return error_json_response(
             StatusCode::BAD_REQUEST,
             "unsupported_filter",
@@ -236,7 +241,7 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
         StatusCode::OK,
         &json!({
             "range": parsed_range.as_str(),
-            "surface": surface,
+            "surface": "all",
             "since": since,
             "generatedAt": now_iso8601_utc(),
             "summary": summary,
@@ -244,9 +249,16 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
     )
 }
 
-fn parse_usage_query(query: Option<&str>) -> Result<(String, String), ()> {
-    let mut range: Option<String> = None;
-    let mut surface: Option<String> = None;
+/// The one value a parameter names: `default` when absent, `None` when occurrences disagree.
+fn single_query_value<'a>(values: &'a [String], default: &'a str) -> Option<&'a str> {
+    let first = values.first().map_or(default, String::as_str);
+    values.iter().all(|v| v == first).then_some(first)
+}
+
+/// Every decoded `range` and `surface` occurrence, in order.
+fn parse_usage_query(query: Option<&str>) -> Result<(Vec<String>, Vec<String>), ()> {
+    let mut ranges = Vec::new();
+    let mut surfaces = Vec::new();
     if let Some(q) = query {
         for pair in q.split('&') {
             if pair.is_empty() {
@@ -255,26 +267,14 @@ fn parse_usage_query(query: Option<&str>) -> Result<(String, String), ()> {
             let (raw_k, raw_v) = pair.split_once('=').unwrap_or((pair, ""));
             let k = percent_decode_query_component(raw_k).ok_or(())?;
             let v = percent_decode_query_component(raw_v).ok_or(())?;
-            // Fail closed on any explicit unsupported/empty value (including duplicates).
             match k.as_str() {
-                "range" => {
-                    if range.as_deref().is_none_or(|cur| cur == "all") {
-                        range = Some(v);
-                    }
-                }
-                "surface" => {
-                    if surface.as_deref().is_none_or(|cur| cur == "all") {
-                        surface = Some(v);
-                    }
-                }
+                "range" => ranges.push(v),
+                "surface" => surfaces.push(v),
                 _ => {}
             }
         }
     }
-    Ok((
-        range.unwrap_or_else(|| "all".to_owned()),
-        surface.unwrap_or_else(|| "all".to_owned()),
-    ))
+    Ok((ranges, surfaces))
 }
 
 fn percent_decode_query_component(raw: &str) -> Option<String> {

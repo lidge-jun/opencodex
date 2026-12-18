@@ -123,6 +123,8 @@ pub async fn start_server(
     let listener = TcpListener::bind((bind_ip, port)).await?;
     let addr = listener.local_addr()?;
     state.set_port(addr.port());
+    // Publish only now that this process owns the listener (CodeRabbit r1 #7).
+    state.publish_attestation_secret();
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let server_state = Arc::clone(&state);
@@ -285,6 +287,28 @@ async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Respons
     if path == "/api" || path.starts_with("/api/") {
         if !is_authorized(req.headers(), &state.admin_token) {
             return unauthorized_response();
+        }
+        // The Tier 1 dashboard reads keep the `is_local_client` boundary captured per request:
+        // a relayed or declared-proxy peer is remote even when it carries the admin token.
+        let dashboard_read = matches!(
+            path,
+            "/api/system/health"
+                | "/api/config"
+                | "/api/providers"
+                | "/api/models"
+                | "/api/combos"
+                | "/api/settings"
+        );
+        let local = req
+            .extensions()
+            .get::<RequestPeerSnapshot>()
+            .is_some_and(|snapshot| snapshot.local);
+        if dashboard_read && !local {
+            return error_json_response(
+                StatusCode::FORBIDDEN,
+                "forbidden_peer",
+                "Dashboard reads require a local client",
+            );
         }
         return match (method.clone(), path) {
             (Method::GET, "/api/system/health") => handle_system_health(&state),

@@ -6,12 +6,13 @@ use std::time::Instant;
 use bytes::Bytes;
 use http_body::{Body, Frame};
 use http_body_util::BodyExt;
-use hyper::header::{CACHE_CONTROL, CONTENT_TYPE};
+use hyper::header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
 use hyper::{Response, StatusCode};
 use ocx_protocol::{BoundaryClose, SseDecoder, TerminalBoundary, TurnCoordinatorState};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::combo_cooldown::cool_relayed_target_after_failure;
 use crate::config::{ResolvedTarget, RoutePlan};
 use crate::management::RespBody;
 use crate::relay_settle::{
@@ -67,6 +68,10 @@ pub struct LiveRelayContext {
     pub requested_model: String,
     pub log_provider: String,
     pub log_model: String,
+    /// Canonical combo id when this relay serves a combo's target.
+    pub combo_id: Option<String>,
+    /// A relayed frame carried a retryable error before any committed output.
+    pub retryable_pre_output_error: bool,
     pub prior_attempts: Vec<AttemptLog>,
     pub target: ResolvedTarget,
     pub attempt_ordinal: usize,
@@ -127,6 +132,8 @@ pub fn start_sse_response(
         requested_model: plan.requested_model,
         log_provider: plan.log_provider,
         log_model: plan.log_model,
+        combo_id: plan.combo_id,
+        retryable_pre_output_error: false,
         prior_attempts,
         target,
         attempt_ordinal,
@@ -239,8 +246,8 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                     for sse_frame in framed {
                         let raw = frame_to_bytes(&sse_frame);
                         let is_term = !sse_frame.continuation && is_responses_terminal_raw(&raw);
-                        if !sse_frame.continuation {
-                            observe_relayed_frame(
+                        if !sse_frame.continuation
+                            && observe_relayed_frame(
                                 &mut ctx.decoder,
                                 &mut ctx.coord,
                                 &mut ctx.observed_usage,
@@ -250,7 +257,9 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                                 &mut ctx.terminal_error_status,
                                 &mut ctx.incomplete_reason,
                                 &raw,
-                            );
+                            )
+                        {
+                            ctx.retryable_pre_output_error = true;
                         }
                         if send_chunk(&ctx.tx, &ctx.cancel, raw).await {
                             if is_term {
@@ -344,6 +353,14 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
             error_code,
             stream_aborted,
         } => {
+            cool_relayed_target_after_failure(
+                &ctx.state,
+                ctx.combo_id.as_deref(),
+                &ctx.target,
+                ctx.upstream.headers.get(RETRY_AFTER),
+                terminal_status.as_deref(),
+                ctx.retryable_pre_output_error,
+            );
             record_terminal_relay(
                 ctx,
                 status,

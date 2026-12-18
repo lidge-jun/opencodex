@@ -519,6 +519,8 @@ async fn r2_10_deterministic_cancel_and_control_at_synthetic_terminal_send() {
             requested_model: "p1/m1".to_owned(),
             log_provider: "p1".to_owned(),
             log_model: "m1".to_owned(),
+            combo_id: None,
+            retryable_pre_output_error: false,
             prior_attempts: Vec::new(),
             target,
             attempt_ordinal: 1,

@@ -1,18 +1,21 @@
 use bytes::Bytes;
 use http_body::Frame;
 use ocx_protocol::{
-    BoundaryClose, SseDecoder, SseFrame, SseRecord, TerminalBoundary, TurnCoordinatorState,
+    BoundaryClose, CommitDecision, SseDecoder, SseFrame, SseRecord, TerminalBoundary,
+    TurnCoordinatorState, is_body_replay_veto,
 };
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::relay::LiveRelayContext;
 use crate::sse_helpers::{
-    BareErrorEvidence, extract_bare_error_evidence, extract_error_code_from_json,
-    extract_error_status_from_json, extract_error_type_from_json,
+    BareErrorEvidence, classify_pre_output_sse_error, extract_bare_error_evidence,
+    extract_error_code_from_json, extract_error_status_from_json, extract_error_type_from_json,
     extract_incomplete_reason_from_json, extract_usage_from_json, frame_to_bytes,
-    status_for_terminal, synthetic_adapter_eof_sse, synthetic_bare_error_failed_sse,
-    synthetic_stall_timeout_sse, synthetic_upstream_reset_sse, terminal_kind_str,
+    is_bare_error_event, status_for_terminal, synthetic_adapter_eof_sse,
+    synthetic_bare_error_failed_sse, synthetic_stall_timeout_sse, synthetic_upstream_reset_sse,
+    terminal_kind_str,
 };
 use crate::state::{AttemptLog, RequestLogEntry, UsageTotals, compute_spend, now_iso8601_utc};
 
@@ -152,6 +155,8 @@ fn is_json_number_grammar(token: &str) -> bool {
     i == b.len()
 }
 
+/// Observe one relayed SSE frame. Returns whether it carried a retryable pre-output
+/// error, the same evidence on which preflight fails over to the next target.
 #[allow(clippy::too_many_arguments)]
 pub fn observe_relayed_frame(
     decoder: &mut SseDecoder,
@@ -163,9 +168,10 @@ pub fn observe_relayed_frame(
     terminal_error_status: &mut Option<u16>,
     incomplete_reason: &mut Option<String>,
     raw_frame: &[u8],
-) {
+) -> bool {
+    let mut retryable_pre_output = false;
     let Ok(records) = decoder.feed(raw_frame) else {
-        return;
+        return false;
     };
     for rec in records {
         let SseRecord::Event(ev) = rec else {
@@ -174,7 +180,13 @@ pub fn observe_relayed_frame(
         if ev.data.trim() == "[DONE]" {
             continue;
         }
-        let _ = coord.observe_sse_event(ev.event.as_deref(), &ev.data, raw_frame.len());
+        let committed_before = coord.is_output_committed();
+        let decision = coord.observe_sse_event(ev.event.as_deref(), &ev.data, raw_frame.len());
+        if !committed_before
+            && is_retryable_pre_output_error(ev.event.as_deref(), &ev.data, &decision)
+        {
+            retryable_pre_output = true;
+        }
         if let Some(bare) = extract_bare_error_evidence(ev.event.as_deref(), &ev.data) {
             *bare_error = Some(bare);
         }
@@ -202,6 +214,40 @@ pub fn observe_relayed_frame(
             }
         }
     }
+    retryable_pre_output
+}
+
+/// `replayUnsafe` (or `replay_unsafe`) on the frame or its `response`.
+pub(crate) fn json_is_replay_unsafe(val: &Value) -> bool {
+    let check = |obj: &Value| {
+        obj.get("replayUnsafe")
+            .or_else(|| obj.get("replay_unsafe"))
+            .is_some_and(|v| v.as_bool() != Some(false))
+    };
+    check(val) || val.get("response").is_some_and(check)
+}
+
+/// Preflight's failover test for one event observed before any committed output: a
+/// bare error that is neither vetoed nor replay-unsafe, or a typed event the commit
+/// gate still holds, classified as a retryable pre-output error.
+fn is_retryable_pre_output_error(
+    event: Option<&str>,
+    data: &str,
+    decision: &CommitDecision,
+) -> bool {
+    let parsed = parse_json_lenient(data);
+    let ev_type = parsed
+        .as_ref()
+        .and_then(|v| v.get("type"))
+        .and_then(Value::as_str);
+    if is_bare_error_event(event, ev_type) {
+        if is_body_replay_veto(data) || parsed.as_ref().is_some_and(json_is_replay_unsafe) {
+            return false;
+        }
+    } else if !matches!(decision, CommitDecision::Hold) {
+        return false;
+    }
+    classify_pre_output_sse_error(event, data).is_some_and(|err| err.retryable)
 }
 
 /// Observe and flush tail SSE frames to the client.
@@ -214,8 +260,8 @@ pub async fn flush_tail_frames(
     for f in tail_frames {
         let raw = frame_to_bytes(&f);
         let is_term = !f.continuation && is_responses_terminal_raw(&raw);
-        if !f.continuation {
-            observe_relayed_frame(
+        if !f.continuation
+            && observe_relayed_frame(
                 &mut ctx.decoder,
                 &mut ctx.coord,
                 &mut ctx.observed_usage,
@@ -225,7 +271,9 @@ pub async fn flush_tail_frames(
                 &mut ctx.terminal_error_status,
                 &mut ctx.incomplete_reason,
                 &raw,
-            );
+            )
+        {
+            ctx.retryable_pre_output_error = true;
         }
         if send_chunk(&ctx.tx, &ctx.cancel, raw).await {
             if is_term {

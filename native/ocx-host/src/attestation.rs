@@ -5,7 +5,7 @@
 //! "opencodex-local-management-v1\n{challenge}\n{pid}\n{port}"))`. The secret is the
 //! 43-character base64url text itself (Node `createHmac("sha256", secret)` keys on its
 //! UTF-8 bytes). It is created per process, written `0600` under the home directory
-//! for local verifiers, and never served.
+//! for local verifiers only after this process owns its listener, and never served.
 
 use std::io;
 use std::path::Path;
@@ -77,12 +77,11 @@ pub fn create_secret() -> io::Result<String> {
     Ok(base64url_encode(&bytes))
 }
 
-/// Create this process's secret and write it `0600` (atomic replace) for local verifiers.
-pub fn create_and_store_secret(home: &Path) -> io::Result<String> {
-    let secret = create_secret()?;
+/// Write `secret` `0600` (atomic replace) for local verifiers. Call only after the
+/// listener is bound: a host that fails to start must not replace a running host's file.
+pub fn store_secret(home: &Path, secret: &str) -> io::Result<()> {
     std::fs::create_dir_all(home)?;
-    crate::security::write_secret_file_atomic(home, &home.join(SECRET_FILE), &secret)?;
-    Ok(secret)
+    crate::security::write_secret_file_atomic(home, &home.join(SECRET_FILE), secret)
 }
 
 /// `createLocalAttestationProof`: `None` for a malformed secret, challenge, pid or port.

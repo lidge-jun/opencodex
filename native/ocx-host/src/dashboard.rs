@@ -142,11 +142,7 @@ fn provider_dto(p: &ProviderConfig) -> Map<String, Value> {
 }
 
 fn combo_dto(id: &str, combo: &ComboConfig) -> Map<String, Value> {
-    let alias = combo
-        .alias
-        .as_deref()
-        .map(str::trim)
-        .filter(|a| !a.is_empty());
+    let alias = combo.normalized_alias();
     let mut dto = Map::new();
     dto.insert("id".into(), json!(id));
     dto.insert(

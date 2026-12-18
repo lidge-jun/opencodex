@@ -26,13 +26,21 @@ pub const DEFAULT_COOLDOWN: Duration = Duration::from_secs(60);
 /// `MAX_SERVER_DELAY_MS` (`retry-after-delay.ts:4`).
 pub const MAX_SERVER_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// `(combo id, provider id, model)` kept as separate components: provider ids and
+/// models may both contain `/`, so any joined string can collide.
+type CooldownKey = (String, String, String);
+
 #[derive(Default)]
 pub struct ComboCooldowns {
-    until: Mutex<HashMap<String, Instant>>,
+    until: Mutex<HashMap<CooldownKey, Instant>>,
 }
 
-fn key(combo_id: &str, target: &ResolvedTarget) -> String {
-    format!("{combo_id}\0{}/{}", target.provider_id, target.model)
+fn key(combo_id: &str, target: &ResolvedTarget) -> CooldownKey {
+    (
+        combo_id.to_owned(),
+        target.provider_id.clone(),
+        target.model.clone(),
+    )
 }
 
 impl ComboCooldowns {
@@ -93,20 +101,45 @@ impl ComboCooldowns {
 }
 
 /// Cool `target` of a combo plan after a pre-output failure, honoring the failed
-/// response's `Retry-After`. Direct (non-combo) plans are never cooled.
+/// attempt's `Retry-After`. Direct (non-combo) plans are never cooled.
 pub fn cool_failed_target(
     state: &HostState,
     plan: &RoutePlan,
     target: &ResolvedTarget,
-    headers: Option<&HeaderMap>,
+    retry_after: Option<&HeaderValue>,
 ) {
-    if let Some(combo_id) = plan.combo_id.as_deref() {
-        let retry_after = headers
-            .and_then(|h| h.get(RETRY_AFTER))
-            .and_then(|v| v.to_str().ok());
+    cool_combo_target(state, plan.combo_id.as_deref(), target, retry_after);
+}
+
+fn cool_combo_target(
+    state: &HostState,
+    combo_id: Option<&str>,
+    target: &ResolvedTarget,
+    retry_after: Option<&HeaderValue>,
+) {
+    if let Some(combo_id) = combo_id {
+        let retry_after = retry_after.and_then(|v| v.to_str().ok());
         state
             .combo_cooldowns()
             .cool(combo_id, target, retry_after, Instant::now());
+    }
+}
+
+/// The live SSE relay's settlement for a combo target it streams without preflight
+/// (the final target): a failed turn whose stream carried the retryable pre-output
+/// error preflight would have failed over on cools the target. Successful streams,
+/// failures after output, transport resets, EOFs, stalls and vetoed or replay-unsafe
+/// errors do not.
+pub fn cool_relayed_target_after_failure(
+    state: &HostState,
+    combo_id: Option<&str>,
+    target: &ResolvedTarget,
+    retry_after: Option<&HeaderValue>,
+    terminal_status: Option<&str>,
+    retryable_pre_output_error: bool,
+) {
+    if retryable_pre_output_error && matches!(terminal_status, Some("failed" | "incomplete")) {
+        cool_combo_target(state, combo_id, target, retry_after);
     }
 }
 
@@ -140,32 +173,58 @@ pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     }
 }
 
-/// `Sun, 06 Nov 1994 08:49:37 GMT` to Unix seconds.
+/// `Sun, 06 Nov 1994 08:49:37 GMT` to Unix seconds, matching the legacy IMF-fixdate
+/// branch of `parseHttpDate` (`src/lib/http-date.ts`) that combo cooldowns use: names
+/// are case-insensitive, every numeric field is exactly sized unsigned digits, and the
+/// date must exist on the UTC calendar (`Date.UTC` round-trip, so no leap second and
+/// no year below 100).
 fn parse_imf_fixdate(text: &str) -> Option<i64> {
     let parts: Vec<&str> = text.split(' ').collect();
-    let [weekday, day, month, year, time, "GMT"] = parts.as_slice() else {
+    let [weekday, day, month, year, time, zone] = parts.as_slice() else {
         return None;
     };
-    if !weekday.ends_with(',') || day.len() != 2 || year.len() != 4 || time.len() != 8 {
+    const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let weekday = weekday.strip_suffix(',')?;
+    if !zone.eq_ignore_ascii_case("GMT")
+        || !WEEKDAYS.iter().any(|w| weekday.eq_ignore_ascii_case(w))
+    {
         return None;
     }
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let month = MONTHS.iter().position(|m| m == month)? as i64 + 1;
-    let day: i64 = day.parse().ok()?;
-    let year: i64 = year.parse().ok()?;
-    let hms: Vec<i64> = time
-        .split(':')
-        .map(|p| p.parse().ok())
-        .collect::<Option<_>>()?;
-    let [h, m, s] = hms.as_slice() else {
+    let month = MONTHS.iter().position(|m| month.eq_ignore_ascii_case(m))? as i64 + 1;
+    let day = fixed_digits(day, 2)?;
+    let year = fixed_digits(year, 4)?;
+    let clock = time.as_bytes();
+    if clock.len() != 8 || clock[2] != b':' || clock[5] != b':' {
         return None;
-    };
-    if !(1..=31).contains(&day) || *h > 23 || *m > 59 || *s > 60 {
+    }
+    let h = fixed_digits(&time[0..2], 2)?;
+    let m = fixed_digits(&time[3..5], 2)?;
+    let s = fixed_digits(&time[6..8], 2)?;
+    if year < 100 || !(1..=days_in_month(year, month)).contains(&day) || h > 23 || m > 59 || s > 59
+    {
         return None;
     }
     Some(days_from_civil(year, month, day) * 86_400 + h * 3600 + m * 60 + s)
+}
+
+/// Exactly `len` ASCII digits (`\d{len}`), with no sign or whitespace.
+fn fixed_digits(text: &str, len: usize) -> Option<i64> {
+    if text.len() != len || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 /// Howard Hinnant's days-from-civil (UTC Gregorian calendar).

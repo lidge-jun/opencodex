@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -325,7 +325,9 @@ pub struct HostState {
     logs: Mutex<LogStore>,
     usage_writer: Arc<UsageLogWriter>,
     started_at: Instant,
-    attestation_secret: Option<String>,
+    /// Generated at construction, published by `publish_attestation_secret` after bind.
+    attestation_pending: Mutex<Option<String>>,
+    attestation_secret: OnceLock<String>,
     combo_cooldowns: ComboCooldowns,
     proxy_declaration: ProxyDeclaration,
 }
@@ -341,14 +343,19 @@ fn resolve_sse_idle_timeout_ms() -> u64 {
 impl HostState {
     pub fn new(config: HostConfig, home_dir: PathBuf, admin_token: String, port: u16) -> Arc<Self> {
         // Read history before the writer can append to the same file.
-        let (logs, skipped) = LogStore::load_jsonl(&home_dir.join("usage.jsonl"), unix_now_ms());
+        let usage_path = home_dir.join("usage.jsonl");
+        let (logs, skipped) = LogStore::load_jsonl(&usage_path, unix_now_ms());
         if skipped > 0 {
             diagnostics::emit(format!(
                 "usage.jsonl reload skipped {skipped} unreadable lines"
             ));
         }
+        // Frame an unterminated tail before the writer's first append joins it.
+        if let Err(err) = crate::usage_store::terminate_unterminated_tail(&usage_path) {
+            diagnostics::emit(format!("usage.jsonl tail repair failed: {err}"));
+        }
         // Without a stored secret /healthz omits the proof, as TS does for an invalid secret.
-        let attestation_secret = match crate::attestation::create_and_store_secret(&home_dir) {
+        let attestation_pending = match crate::attestation::create_secret() {
             Ok(secret) => Some(secret),
             Err(err) => {
                 diagnostics::emit(format!("attestation secret unavailable: {err}"));
@@ -370,7 +377,8 @@ impl HostState {
             logs: Mutex::new(logs),
             usage_writer,
             started_at: Instant::now(),
-            attestation_secret,
+            attestation_pending: Mutex::new(attestation_pending),
+            attestation_secret: OnceLock::new(),
             combo_cooldowns: ComboCooldowns::default(),
             proxy_declaration,
         })
@@ -381,7 +389,29 @@ impl HostState {
     }
 
     pub fn attestation_secret(&self) -> Option<&str> {
-        self.attestation_secret.as_deref()
+        self.attestation_secret.get().map(String::as_str)
+    }
+
+    /// Write the attestation secret for local verifiers once this process owns its
+    /// listener, then start signing `/healthz` proofs with it. Until then, and if the
+    /// write fails, no proof is served, so a verifier never sees a proof it cannot check.
+    pub fn publish_attestation_secret(&self) {
+        let pending = self
+            .attestation_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let Some(secret) = pending else {
+            return;
+        };
+        match crate::attestation::store_secret(&self.home_dir, &secret) {
+            Ok(()) => {
+                let _ = self.attestation_secret.set(secret);
+            }
+            Err(err) => {
+                diagnostics::emit(format!("attestation secret unavailable: {err}"));
+            }
+        }
     }
 
     pub fn combo_cooldowns(&self) -> &ComboCooldowns {

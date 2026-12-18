@@ -78,14 +78,12 @@ fn resolve_build_dirty(cwd: &Path) -> &'static str {
         }
     }
     match cmd.current_dir(cwd).output() {
-        Ok(out) if out.status.success() => {
-            if String::from_utf8_lossy(&out.stdout).trim().is_empty() {
-                "false"
-            } else {
-                "true"
-            }
+        Ok(out)
+            if out.status.success() && String::from_utf8_lossy(&out.stdout).trim().is_empty() =>
+        {
+            "false"
         }
-        // Fail-closed: if git status cannot be checked, mark build as dirty.
+        // Dirty tree, or fail-closed when git status cannot be checked.
         _ => "true",
     }
 }

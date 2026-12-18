@@ -158,12 +158,36 @@ fn canonical_https_origin(raw: &str) -> Result<String, String> {
         return Err(SHAPE.to_owned());
     }
     let (host, port) = split_host_port(authority).ok_or(SHAPE)?;
-    if host.is_empty() {
+    if host.is_empty() || (!host.starts_with('[') && !is_plain_url_host(host)) {
         return Err(SHAPE.to_owned());
     }
     Ok(match port {
         Some(p) if p != 443 => format!("https://{host}:{p}"),
         _ => format!("https://{host}"),
+    })
+}
+
+/// An unbracketed host `new URL` accepts unchanged: ASCII with none of the WHATWG
+/// forbidden domain code points (`:`, `^`, `|`, `<`, `>`, brackets, controls and the
+/// rest). Non-ASCII would be IDNA-mapped by `new URL`, so this exact-origin check refuses it.
+fn is_plain_url_host(host: &str) -> bool {
+    host.bytes().all(|b| {
+        b.is_ascii_graphic()
+            && !matches!(
+                b,
+                b'#' | b'%'
+                    | b'/'
+                    | b':'
+                    | b'<'
+                    | b'>'
+                    | b'?'
+                    | b'@'
+                    | b'['
+                    | b'\\'
+                    | b']'
+                    | b'^'
+                    | b'|'
+            )
     })
 }
 

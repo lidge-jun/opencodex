@@ -9,7 +9,7 @@ use ocx_protocol::{
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::relay_settle::{observe_relayed_frame, parse_json_lenient};
+use crate::relay_settle::{json_is_replay_unsafe, observe_relayed_frame, parse_json_lenient};
 use crate::sse_helpers::{
     BareErrorEvidence, classify_pre_output_sse_error, extract_bare_error_evidence,
     extract_error_code_from_json, extract_error_status_from_json, extract_error_type_from_json,
@@ -35,6 +35,8 @@ pub struct PreflightReady {
     pub stall_timeout: bool,
 }
 
+// One outcome per attempt, moved straight into the relay; boxing buys nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum PreflightOutcome {
     RetryableFail {
         status: u16,
@@ -248,15 +250,6 @@ impl PreflightAcc {
 
         Ok(committed_now)
     }
-}
-
-fn json_is_replay_unsafe(val: &Value) -> bool {
-    let check = |obj: &Value| {
-        obj.get("replayUnsafe")
-            .or_else(|| obj.get("replay_unsafe"))
-            .is_some_and(|v| v.as_bool() != Some(false))
-    };
-    check(val) || val.get("response").is_some_and(check)
 }
 
 /// Buffers replay-safe pre-output SSE frames under `OutputCommitGate`.

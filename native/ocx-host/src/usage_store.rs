@@ -7,8 +7,8 @@
 //! starts at the beginning of the day 0, 6 or 29 days back (this host reports UTC).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -124,10 +124,9 @@ impl LogStore {
                 }
             }
             if line.len() > MAX_RELOAD_LINE_BYTES && line.last() != Some(&b'\n') {
-                // Over-long line: skip the rest of it.
+                // Over-long line: skip the rest of it one buffer at a time.
                 skipped += 1;
-                let mut rest = Vec::new();
-                if reader.read_until(b'\n', &mut rest).is_err() {
+                if discard_through_newline(&mut reader).is_err() {
                     break;
                 }
                 continue;
@@ -143,6 +142,56 @@ impl LogStore {
         }
         (store, skipped)
     }
+}
+
+/// Consume input through the next newline (or EOF) without collecting it, holding at
+/// most one reader buffer. Returns the bytes discarded.
+pub fn discard_through_newline<R: BufRead>(reader: &mut R) -> io::Result<u64> {
+    let mut discarded = 0u64;
+    loop {
+        let buf = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        if buf.is_empty() {
+            return Ok(discarded);
+        }
+        match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => {
+                reader.consume(i + 1);
+                return Ok(discarded + i as u64 + 1);
+            }
+            None => {
+                let n = buf.len();
+                reader.consume(n);
+                discarded += n as u64;
+            }
+        }
+    }
+}
+
+/// Give a `usage.jsonl` that does not end in a newline its missing delimiter before the
+/// writer appends. A complete final record stays restorable, and a truncated tail
+/// becomes its own (skipped) line instead of absorbing the next record. Returns whether
+/// a newline was added; a missing or empty file needs none.
+pub fn terminate_unterminated_tail(path: &Path) -> io::Result<bool> {
+    let mut file = match OpenOptions::new().read(true).append(true).open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)?;
+    if last[0] == b'\n' {
+        return Ok(false);
+    }
+    file.write_all(b"\n")?;
+    Ok(true)
 }
 
 fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {

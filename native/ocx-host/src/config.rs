@@ -186,6 +186,17 @@ pub struct ComboConfig {
     pub targets: Vec<ComboTarget>,
 }
 
+impl ComboConfig {
+    /// The alias clients address: trimmed, absent when blank (`src/combos/identifiers.ts`).
+    /// Resolution and the dashboard DTO share it so an advertised alias always resolves.
+    pub fn normalized_alias(&self) -> Option<&str> {
+        self.alias
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostConfig {
@@ -393,7 +404,7 @@ impl HostConfig {
         }
 
         for (combo_id, combo) in &self.combos {
-            if combo.alias.as_deref() == Some(trimmed) || combo_id == trimmed {
+            if combo.normalized_alias() == Some(trimmed) || combo_id == trimmed {
                 return self.resolve_combo(combo_id, trimmed);
             }
         }
