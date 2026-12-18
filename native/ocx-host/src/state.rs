@@ -22,6 +22,10 @@ pub const USAGE_READ_FLUSH_TIMEOUT: Duration = Duration::from_millis(150);
 pub const USAGE_SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 const USAGE_DROP_TIMEOUT: Duration = Duration::from_millis(500);
 const USAGE_WRITER_QUEUE_CAP: usize = 4096;
+// The ring counts serialized UTF-8 bytes. The writer charges the capacity of both strings.
+const MAX_RETAINED_LOG_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PENDING_LOG_BYTES: usize = 16 * 1024 * 1024;
+const MAX_USAGE_FILE_BYTES: u64 = 128 * 1024 * 1024;
 /// P1-H2: MSB bit in `turn_state` atomically marks draining alongside active turn count.
 const DRAINING_BIT: usize = 1usize << (usize::BITS - 1);
 
@@ -114,14 +118,35 @@ pub struct UsageSummary {
 
 #[derive(Default)]
 struct LogStore {
-    entries: VecDeque<RequestLogEntry>,
+    entries: VecDeque<(RequestLogEntry, usize)>,
+    retained_bytes: usize,
     total_count: u64,
     summary: UsageSummary,
+}
+
+impl LogStore {
+    fn record(&mut self, entry: RequestLogEntry, bytes: usize, limit: usize) {
+        accumulate_usage(&mut self.summary, &entry);
+        self.total_count = self.total_count.saturating_add(1);
+        if bytes > limit {
+            return;
+        }
+        while self.entries.len() >= MAX_IN_MEMORY_LOGS || self.retained_bytes > limit - bytes {
+            let Some((_, evicted)) = self.entries.pop_front() else {
+                break;
+            };
+            self.retained_bytes -= evicted;
+        }
+        self.retained_bytes += bytes;
+        self.entries.push_back((entry, bytes));
+    }
 }
 
 #[derive(Default)]
 struct UsageWriterQueue {
     lines: VecDeque<(String, String)>,
+    // Includes the line held by the worker until its sink returns.
+    pending_bytes: usize,
     enqueued_seq: u64,
     completed_seq: u64,
     shutdown: bool,
@@ -143,6 +168,17 @@ pub struct UsageLogWriter {
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// Only the background worker touches disk. Do not truncate existing history to make room.
+fn append_usage_line(file: &mut fs::File, line: &str, limit: u64) -> std::io::Result<()> {
+    // The worker opens a fresh handle per write. Closing it releases this lock on all paths.
+    file.try_lock()?;
+    let available = limit.saturating_sub(file.metadata()?.len());
+    if line.len() as u64 >= available {
+        return Err(std::io::Error::other("usage log byte limit reached"));
+    }
+    writeln!(file, "{line}")
+}
+
 impl UsageLogWriter {
     fn spawn(home_dir: PathBuf) -> Self {
         let mut dir_created = false;
@@ -156,12 +192,14 @@ impl UsageLogWriter {
             let path = home_dir.join("usage.jsonl");
             let mut file = OpenOptions::new()
                 .create(true)
+                // Windows cannot lock an append-only handle. Keep Unix append permissions sufficient.
+                .read(cfg!(windows))
                 .append(true)
                 .open(&path)
                 .map_err(|err| {
                     format!("failed to open usage.jsonl for request_id={request_id}: {err}")
                 })?;
-            writeln!(file, "{line}").map_err(|err| {
+            append_usage_line(&mut file, line, MAX_USAGE_FILE_BYTES).map_err(|err| {
                 format!("failed to write usage.jsonl for request_id={request_id}: {err}")
             })
         })
@@ -201,6 +239,7 @@ impl UsageLogWriter {
                             return;
                         }
                     };
+                    let bytes = item.0.capacity() + item.1.capacity();
                     if let Err(msg) = sink(&item.0, &item.1) {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
                         diagnostics::emit(msg);
@@ -209,6 +248,7 @@ impl UsageLogWriter {
                         .queue
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
+                    q.pending_bytes -= bytes;
                     q.completed_seq = q.completed_seq.saturating_add(1);
                     worker_shared.done_cv.notify_all();
                 }
@@ -232,9 +272,15 @@ impl UsageLogWriter {
     }
 
     pub fn enqueue_line(&self, request_id: String, line: String) {
+        let bytes = request_id.capacity().saturating_add(line.capacity());
         {
             let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-            if !(q.shutdown || q.worker_exited || q.lines.len() >= USAGE_WRITER_QUEUE_CAP) {
+            if !q.shutdown
+                && !q.worker_exited
+                && q.lines.len() < USAGE_WRITER_QUEUE_CAP
+                && bytes <= MAX_PENDING_LOG_BYTES.saturating_sub(q.pending_bytes)
+            {
+                q.pending_bytes += bytes;
                 q.lines.push_back((request_id, line));
                 q.enqueued_seq = q.enqueued_seq.saturating_add(1);
                 self.shared.work_cv.notify_one();
@@ -440,12 +486,8 @@ impl HostState {
         let json_line = serde_json::to_string(&entry);
         {
             let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-            accumulate_usage(&mut store.summary, &entry);
-            store.total_count = store.total_count.saturating_add(1);
-            if store.entries.len() >= MAX_IN_MEMORY_LOGS {
-                store.entries.pop_front();
-            }
-            store.entries.push_back(entry);
+            let bytes = json_line.as_ref().map_or(usize::MAX, String::len);
+            store.record(entry, bytes, MAX_RETAINED_LOG_BYTES);
         }
         match json_line {
             Ok(line) => self.usage_writer.enqueue_line(req_id, line),
@@ -473,7 +515,14 @@ impl HostState {
 
     pub fn snapshot_logs(&self) -> (u64, Vec<RequestLogEntry>) {
         let store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-        (store.total_count, store.entries.iter().cloned().collect())
+        (
+            store.total_count,
+            store
+                .entries
+                .iter()
+                .map(|(entry, _)| entry.clone())
+                .collect(),
+        )
     }
 
     pub fn summarize_usage(&self) -> UsageSummary {
@@ -570,7 +619,90 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{civil_from_days, now_iso8601_utc};
+    use super::*;
+
+    fn row(id: &str) -> RequestLogEntry {
+        RequestLogEntry {
+            request_id: id.to_owned(),
+            logical_request_id: id.to_owned(),
+            timestamp: now_iso8601_utc(),
+            provider: "provider".into(),
+            model: "model".into(),
+            requested_model: "model".into(),
+            status: 200,
+            terminal_status: None,
+            close_reason: "terminal".into(),
+            error_code: None,
+            terminal_source: None,
+            usage_status: "reported".into(),
+            usage: Some(UsageTotals::from_counts(1, 2, Some(3))),
+            total_tokens: Some(3),
+            attempts: vec![],
+            spend: SpendSummary::default(),
+        }
+    }
+
+    #[test]
+    fn byte_eviction_retains_newest_rows_and_all_usage_totals() {
+        let mut store = LogStore::default();
+        for (id, bytes) in [("a", 3), ("b", 4), ("c", 7), ("d", 3), ("oversize", 11)] {
+            store.record(row(id), bytes, 10);
+        }
+        assert_eq!(store.retained_bytes, 10);
+        assert_eq!(store.entries.len(), 2);
+        assert_eq!(store.entries[0].0.request_id, "c");
+        assert_eq!(store.entries[1].0.request_id, "d");
+        assert_eq!(store.total_count, 5);
+        assert_eq!(store.summary.total_tokens, 15);
+    }
+
+    #[test]
+    fn pending_bytes_include_an_in_flight_write_until_it_finishes() {
+        let (started, ready) = std::sync::mpsc::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let writer = UsageLogWriter::spawn_with_sink(move |id, _| {
+            if id == "a" {
+                started.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            Ok(())
+        });
+        let line = || String::with_capacity(MAX_PENDING_LOG_BYTES / 2 + 1);
+        writer.enqueue_line("a".into(), line());
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        writer.enqueue_line("b".into(), line());
+        assert_eq!(writer.failures(), 1);
+        release.send(()).unwrap();
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        writer.enqueue_line("c".into(), line());
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        assert_eq!(writer.failures(), 1);
+    }
+
+    #[test]
+    fn append_budget_counts_the_newline_and_preserves_prior_rows() {
+        let path = std::env::temp_dir().join(format!(
+            "usage-budget-{}-{}.jsonl",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let open = || {
+            OpenOptions::new()
+                .read(true)
+                .append(true)
+                .open(&path)
+                .unwrap()
+        };
+        fs::File::create_new(&path).unwrap();
+        append_usage_line(&mut open(), "{}", 6).unwrap();
+        append_usage_line(&mut open(), "{}", 6).unwrap();
+        assert!(append_usage_line(&mut open(), "{}", 6).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n{}\n");
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn formats_iso8601_utc_cleanly() {

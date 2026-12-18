@@ -37,7 +37,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
     };
 
     let requested_model = match payload_val.get("model").and_then(Value::as_str) {
-        Some(m) if !m.trim().is_empty() => m.trim().to_owned(),
+        Some(m) if !m.trim().is_empty() => m,
         _ => {
             return error_with_request_id(
                 StatusCode::BAD_REQUEST,
@@ -48,7 +48,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         }
     };
 
-    let plan = match state.config.resolve_model(&requested_model) {
+    let plan = match state.config.resolve_model(requested_model) {
         Ok(p) => p,
         Err(msg) => {
             return error_with_request_id(
