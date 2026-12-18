@@ -141,7 +141,7 @@ impl TestEnv {
         wrapper_path
     }
 
-    fn write_executable(&self, path: &Path, content: &str) {
+    pub fn write_executable(&self, path: &Path, content: &str) {
         fs::write(path, content).expect("write wrapper");
         #[cfg(unix)]
         {

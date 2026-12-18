@@ -1,18 +1,30 @@
-//! Idle stdout drainer for parked live processes and reclaim-in-progress coordination.
+//! Idle stdio monitor for parked live processes and reclaim-in-progress coordination.
 //!
 //! Ensures:
 //! - Post-terminal frames from the same read and unsolicited idle notifications
 //!   (`config_option_update`) are drained and applied before the next live kickoff.
+//! - Any already-readable bytes in stdout are drained non-blockingly when `claim()` runs.
+//! - Parked ACP requests (`session/request_permission` -> `cancelled`, others -> `-32601`)
+//!   receive bounded-timeout replies; write failure poisons the connection against reuse.
 //! - Reclaim-in-progress is tracked distinctly from a cold session so concurrent
 //!   checkouts or shutdowns never reuse or delete a workspace before reaping completes.
 
+use std::pin::Pin;
+use std::task::Poll;
+use std::time::Duration;
+
 use serde_json::Value;
-use tokio::io::AsyncReadExt;
-use tokio::process::ChildStdout;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
+use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{oneshot, watch};
 
 use crate::options::parse_config_options;
-use crate::protocol::{ClassifiedFrame, NdjsonLineDecoder, classify_frame};
+use crate::protocol::{
+    ClassifiedFrame, NdjsonLineDecoder, classify_frame, method_not_found_frame,
+    permission_cancelled_frame,
+};
+
+const IDLE_REPLY_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReclaimOutcome {
@@ -22,13 +34,14 @@ pub enum ReclaimOutcome {
 }
 
 pub struct ClaimedStdout {
+    pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub leftover_tail: Vec<u8>,
     pub config_options: Value,
     pub poisoned: bool,
 }
 
-/// Background stdout drainer attached to a live `ManagedChild` while parked in `SessionPool`.
+/// Background stdio monitor attached to a live `ManagedChild` while parked in `SessionPool`.
 pub struct IdleStdoutMonitor {
     stop_tx: Option<oneshot::Sender<()>>,
     handle: Option<tokio::task::JoinHandle<ClaimedStdout>>,
@@ -36,6 +49,7 @@ pub struct IdleStdoutMonitor {
 
 impl IdleStdoutMonitor {
     pub fn start(
+        mut stdin: ChildStdin,
         mut stdout: ChildStdout,
         leftover_tail: Vec<u8>,
         post_terminal_frames: Vec<Value>,
@@ -49,7 +63,7 @@ impl IdleStdoutMonitor {
 
             // Immediately apply any complete frames decoded in the same read after stop_outcome.
             for frame in &post_terminal_frames {
-                if !apply_idle_frame(frame, &session_id, &mut config_options) {
+                if !apply_idle_frame(frame, &session_id, &mut config_options, &mut stdin).await {
                     poisoned = true;
                     break;
                 }
@@ -60,12 +74,48 @@ impl IdleStdoutMonitor {
                 tokio::select! {
                     biased;
                     _ = &mut stop_rx => {
-                        return ClaimedStdout {
-                            stdout: Some(stdout),
-                            leftover_tail: decoder.into_tail(),
-                            config_options,
-                            poisoned: false,
-                        };
+                        // Drain any bytes already buffered in the kernel pipe before handing back.
+                        loop {
+                            match try_read_nonblocking(&mut stdout, &mut buf).await {
+                                Ok(None) => {
+                                    return ClaimedStdout {
+                                        stdin: Some(stdin),
+                                        stdout: Some(stdout),
+                                        leftover_tail: decoder.into_tail(),
+                                        config_options,
+                                        poisoned: false,
+                                    };
+                                }
+                                Ok(Some(0)) | Err(_) => {
+                                    poisoned = true;
+                                    break;
+                                }
+                                Ok(Some(n)) => match decoder.push_bytes(&buf[..n]) {
+                                    Ok(frames) => {
+                                        for frame in &frames {
+                                            if !apply_idle_frame(
+                                                frame,
+                                                &session_id,
+                                                &mut config_options,
+                                                &mut stdin,
+                                            )
+                                            .await
+                                            {
+                                                poisoned = true;
+                                                break;
+                                            }
+                                        }
+                                        if poisoned {
+                                            break;
+                                        }
+                                    }
+                                    Err(_) => {
+                                        poisoned = true;
+                                        break;
+                                    }
+                                },
+                            }
+                        }
                     }
                     read_res = stdout.read(&mut buf) => {
                         match read_res {
@@ -73,7 +123,14 @@ impl IdleStdoutMonitor {
                             Ok(n) => match decoder.push_bytes(&buf[..n]) {
                                 Ok(frames) => {
                                     for frame in &frames {
-                                        if !apply_idle_frame(frame, &session_id, &mut config_options) {
+                                        if !apply_idle_frame(
+                                            frame,
+                                            &session_id,
+                                            &mut config_options,
+                                            &mut stdin,
+                                        )
+                                        .await
+                                        {
                                             poisoned = true;
                                             break;
                                         }
@@ -87,6 +144,7 @@ impl IdleStdoutMonitor {
             }
 
             ClaimedStdout {
+                stdin: None,
                 stdout: None,
                 leftover_tail: Vec::new(),
                 config_options,
@@ -100,19 +158,21 @@ impl IdleStdoutMonitor {
         }
     }
 
-    /// Stop background draining and return the live stdout + refreshed `config_options`.
+    /// Stop background draining and return the live stdio handles + refreshed `config_options`.
     pub async fn claim(mut self) -> ClaimedStdout {
         if let Some(tx) = self.stop_tx.take() {
             let _ = tx.send(());
         }
         match self.handle.take() {
             Some(handle) => handle.await.unwrap_or(ClaimedStdout {
+                stdin: None,
                 stdout: None,
                 leftover_tail: Vec::new(),
                 config_options: Value::Null,
                 poisoned: true,
             }),
             None => ClaimedStdout {
+                stdin: None,
                 stdout: None,
                 leftover_tail: Vec::new(),
                 config_options: Value::Null,
@@ -130,34 +190,77 @@ impl Drop for IdleStdoutMonitor {
     }
 }
 
-fn apply_idle_frame(frame: &Value, session_id: &str, config_options: &mut Value) -> bool {
-    let ClassifiedFrame::Notification { method, params } = classify_frame(frame) else {
-        return true;
-    };
-    if method != "session/update" {
-        return true;
-    }
-    let Some(p_obj) = params.as_object() else {
-        return true;
-    };
-    if let Some(sid) = p_obj.get("sessionId").and_then(Value::as_str)
-        && sid != session_id
-    {
-        return true;
-    }
-    let Some(update) = p_obj.get("update").and_then(Value::as_object) else {
-        return true;
-    };
-    if update.get("sessionUpdate").and_then(Value::as_str) == Some("config_option_update") {
-        let Some(raw) = update.get("configOptions") else {
-            return false;
-        };
-        if parse_config_options(Some(raw)).is_none() {
-            return false;
+async fn try_read_nonblocking(
+    stdout: &mut ChildStdout,
+    buf: &mut [u8],
+) -> std::io::Result<Option<usize>> {
+    std::future::poll_fn(|cx| {
+        let mut read_buf = ReadBuf::new(buf);
+        match Pin::new(&mut *stdout).poll_read(cx, &mut read_buf) {
+            Poll::Ready(Ok(())) => Poll::Ready(Ok(Some(read_buf.filled().len()))),
+            Poll::Ready(Err(err)) => Poll::Ready(Err(err)),
+            Poll::Pending => Poll::Ready(Ok(None)),
         }
-        *config_options = raw.clone();
+    })
+    .await
+}
+
+async fn write_idle_reply(stdin: &mut ChildStdin, frame: &Value) -> bool {
+    let Ok(mut line) = serde_json::to_string(frame) else {
+        return false;
+    };
+    line.push('\n');
+    let write_fut = async {
+        stdin.write_all(line.as_bytes()).await?;
+        stdin.flush().await
+    };
+    matches!(
+        tokio::time::timeout(IDLE_REPLY_TIMEOUT, write_fut).await,
+        Ok(Ok(()))
+    )
+}
+
+async fn apply_idle_frame(
+    frame: &Value,
+    session_id: &str,
+    config_options: &mut Value,
+    stdin: &mut ChildStdin,
+) -> bool {
+    match classify_frame(frame) {
+        ClassifiedFrame::Request { id, method, .. } => {
+            let reply = if method == "session/request_permission" {
+                permission_cancelled_frame(&id)
+            } else {
+                method_not_found_frame(&id)
+            };
+            write_idle_reply(stdin, &reply).await
+        }
+        ClassifiedFrame::Notification { method, params } => {
+            if method != "session/update" {
+                return true;
+            }
+            let Some(p_obj) = params.as_object() else {
+                return true;
+            };
+            if p_obj.get("sessionId").and_then(Value::as_str) != Some(session_id) {
+                return true;
+            }
+            let Some(update) = p_obj.get("update").and_then(Value::as_object) else {
+                return true;
+            };
+            if update.get("sessionUpdate").and_then(Value::as_str) == Some("config_option_update") {
+                let Some(raw) = update.get("configOptions") else {
+                    return false;
+                };
+                if parse_config_options(Some(raw)).is_none() {
+                    return false;
+                }
+                *config_options = raw.clone();
+            }
+            true
+        }
+        _ => true,
     }
-    true
 }
 
 /// Wait for an in-progress reclaim to settle and return its final outcome.

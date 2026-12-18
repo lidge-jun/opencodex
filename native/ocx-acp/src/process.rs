@@ -180,6 +180,10 @@ impl ManagedChild {
         self.stderr_stats.lock().map(|g| *g).unwrap_or_default()
     }
 
+    pub(crate) fn stderr_stats_handle(&self) -> Arc<Mutex<StderrStats>> {
+        Arc::clone(&self.stderr_stats)
+    }
+
     /// Observe whether the leader has exited WITHOUT reaping it on Unix (`waitid(WNOWAIT)`),
     /// keeping the zombie leader to pin the PGID until group signaling finishes.
     pub fn has_leader_exited(&mut self) -> bool {
@@ -295,8 +299,10 @@ impl ManagedChild {
     }
 
     async fn finish_stderr_task(&mut self) {
-        if let Some(mut task) = self.stderr_task.take() {
-            let _ = tokio::time::timeout(Duration::from_millis(250), &mut task).await;
+        if let Some(task) = self.stderr_task.as_mut() {
+            let _ = tokio::time::timeout(Duration::from_millis(250), task).await;
+        }
+        if let Some(task) = self.stderr_task.take() {
             // Abort if a descendant outside the process group still holds stderr open.
             task.abort();
         }

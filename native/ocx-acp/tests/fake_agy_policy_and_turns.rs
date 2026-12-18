@@ -456,7 +456,7 @@ process.stdin.on("data", (c: string) => {
     assert!(!child_env.contains_key("ANTHROPIC_API_KEY"));
     assert_eq!(
         child_env.get("HTTPS_PROXY").map(String::as_str),
-        Some("http://proxy.example.test:8080")
+        Some("http://proxy.example.test:8080/")
     );
     assert_eq!(
         child_env.get("SSL_CERT_FILE").map(String::as_str),

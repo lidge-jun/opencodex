@@ -67,10 +67,12 @@ pub(crate) enum TurnRunError {
     },
 }
 
-/// Stdin writer that keeps cancellation and the turn deadline active during every write.
+/// Stdin writer that keeps cancellation, deadline, and fatal stderr active during every write.
 pub(crate) struct TurnWriter<'a> {
     stdin: &'a mut ChildStdin,
     cancel_rx: &'a mut Option<watch::Receiver<bool>>,
+    stderr_rx: &'a mut StderrFailureReceiver,
+    stderr_action: Option<StderrFailureAction>,
     turn_deadline: Instant,
     child_pid: u32,
 }
@@ -100,9 +102,75 @@ impl<'a> TurnWriter<'a> {
             () = tokio::time::sleep_until(self.turn_deadline) => {
                 Err(AcpError::failure(AcpFailureCode::Protocol, Some("timed out")))
             }
+            Some(action) = self.stderr_rx.wait_failure() => {
+                self.stderr_action = Some(action);
+                Err(AcpError::failure(AcpFailureCode::HarnessFailed, None))
+            }
             res = write_fut => res,
         }
     }
+}
+
+fn map_writer_error(
+    error: AcpError,
+    stderr_action: Option<StderrFailureAction>,
+    state: &TurnState<'_>,
+) -> TurnRunError {
+    let retire_session_id = (stderr_action == Some(StderrFailureAction::FailAndRetire))
+        .then(|| state.active_session_id())
+        .flatten();
+    TurnRunError::Acp {
+        error,
+        retire_session_id,
+    }
+}
+
+async fn run_cancel_grace(
+    stdin: &mut ChildStdin,
+    stdout: &mut ChildStdout,
+    decoder: &mut NdjsonLineDecoder,
+    state: &TurnState<'_>,
+    read_buf: &mut [u8],
+    child_pid: u32,
+) -> TurnRunError {
+    if state.prompting && let Some(sid) = state.session_id.as_deref() {
+        let grace_deadline = Instant::now() + state.input.cancel_grace;
+        let _ = tokio::time::timeout(
+            state.input.cancel_grace,
+            write_frame_raw(stdin, &session_cancel_frame(sid)),
+        )
+        .await;
+        while Instant::now() < grace_deadline {
+            let rem = grace_deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(rem, stdout.read(read_buf)).await {
+                Ok(Ok(0)) | Err(_) => break,
+                Ok(Ok(n)) => {
+                    if let Ok(frames) = decoder.push_bytes(&read_buf[..n])
+                        && frames.iter().any(|f| {
+                            matches!(
+                                classify_frame(f),
+                                ClassifiedFrame::Response { ref id, .. }
+                                    if state.prompt_id.as_ref() == Some(id)
+                            )
+                        })
+                    {
+                        break;
+                    }
+                }
+                Ok(Err(_)) => break,
+            }
+        }
+    }
+    TurnRunError::Acp {
+        error: AcpError::Cancelled {
+            child_pid: Some(child_pid),
+        },
+        retire_session_id: None,
+    }
+}
+
+fn is_cancelled_now(cancel_rx: &Option<watch::Receiver<bool>>) -> bool {
+    cancel_rx.as_ref().is_some_and(|rx| *rx.borrow())
 }
 
 pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
@@ -122,14 +190,13 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
         let mut writer = TurnWriter {
             stdin,
             cancel_rx: &mut cancel_rx,
+            stderr_rx,
+            stderr_action: None,
             turn_deadline,
             child_pid,
         };
         if let Err(error) = state.kickoff(&mut writer).await {
-            return Err(TurnRunError::Acp {
-                error,
-                retire_session_id: None,
-            });
+            return Err(map_writer_error(error, writer.stderr_action, &state));
         }
     }
 
@@ -141,38 +208,14 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
         tokio::select! {
             biased;
             () = cancel_fut => {
-                if state.prompting && let Some(sid) = state.session_id.as_deref() {
-                    let grace_deadline = Instant::now() + state.input.cancel_grace;
-                    let _ = tokio::time::timeout(
-                        state.input.cancel_grace,
-                        write_frame_raw(stdin, &session_cancel_frame(sid)),
-                    )
-                    .await;
-                    while Instant::now() < grace_deadline {
-                        let rem = grace_deadline.saturating_duration_since(Instant::now());
-                        match tokio::time::timeout(rem, stdout.read(&mut read_buf)).await {
-                            Ok(Ok(0)) | Err(_) => break,
-                            Ok(Ok(n)) => {
-                                if let Ok(frames) = decoder.push_bytes(&read_buf[..n])
-                                    && frames.iter().any(|f| {
-                                        matches!(
-                                            classify_frame(f),
-                                            ClassifiedFrame::Response { ref id, .. }
-                                                if state.prompt_id.as_ref() == Some(id)
-                                        )
-                                    })
-                                {
-                                    break;
-                                }
-                            }
-                            Ok(Err(_)) => break,
-                        }
-                    }
-                }
-                return Err(TurnRunError::Acp {
-                    error: AcpError::Cancelled { child_pid: Some(child_pid) },
-                    retire_session_id: None,
-                });
+                return Err(run_cancel_grace(
+                    stdin,
+                    stdout,
+                    &mut decoder,
+                    &state,
+                    &mut read_buf,
+                    child_pid,
+                ).await);
             }
             () = tokio::time::sleep_until(turn_deadline) => {
                 return Err(TurnRunError::Acp {
@@ -205,16 +248,14 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                         let mut writer = TurnWriter {
                             stdin,
                             cancel_rx: &mut cancel_rx,
+                            stderr_rx,
+                            stderr_action: None,
                             turn_deadline,
                             child_pid,
                         };
-                        state
-                            .handle_frame(&frame, &mut writer, &mut on_event)
-                            .await
-                            .map_err(|error| TurnRunError::Acp {
-                                error,
-                                retire_session_id: None,
-                            })?;
+                        if let Err(error) = state.handle_frame(&frame, &mut writer, &mut on_event).await {
+                            return Err(map_writer_error(error, writer.stderr_action, &state));
+                        }
                     }
                     if state.stop_outcome.is_none() {
                         return Err(TurnRunError::Acp {
@@ -237,19 +278,42 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                         post_terminal_frames.push(frame);
                         continue;
                     }
+                    if is_cancelled_now(&cancel_rx) {
+                        return Err(run_cancel_grace(
+                            stdin,
+                            stdout,
+                            &mut decoder,
+                            &state,
+                            &mut read_buf,
+                            child_pid,
+                        ).await);
+                    }
+                    if Instant::now() >= turn_deadline {
+                        return Err(TurnRunError::Acp {
+                            error: AcpError::failure(AcpFailureCode::Protocol, Some("timed out")),
+                            retire_session_id: None,
+                        });
+                    }
+                    if let Some(action) = stderr_rx.current() {
+                        let retire = (action == StderrFailureAction::FailAndRetire)
+                            .then(|| state.active_session_id())
+                            .flatten();
+                        return Err(TurnRunError::Acp {
+                            error: AcpError::failure(AcpFailureCode::HarnessFailed, None),
+                            retire_session_id: retire,
+                        });
+                    }
                     let mut writer = TurnWriter {
                         stdin,
                         cancel_rx: &mut cancel_rx,
+                        stderr_rx,
+                        stderr_action: None,
                         turn_deadline,
                         child_pid,
                     };
-                    state
-                        .handle_frame(&frame, &mut writer, &mut on_event)
-                        .await
-                        .map_err(|error| TurnRunError::Acp {
-                            error,
-                            retire_session_id: None,
-                        })?;
+                    if let Err(error) = state.handle_frame(&frame, &mut writer, &mut on_event).await {
+                        return Err(map_writer_error(error, writer.stderr_action, &state));
+                    }
                 }
             }
         }

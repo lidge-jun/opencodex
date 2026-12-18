@@ -343,8 +343,13 @@ impl<'a> TurnState<'a> {
                 if self.prompting
                     && let Some(sid) = self.session_id.as_deref()
                 {
-                    let _ = writer.write_frame(&session_cancel_frame(sid)).await;
-                    return Err(AcpError::failure(AcpFailureCode::ModelSwitched, None));
+                    return match writer.write_frame(&session_cancel_frame(sid)).await {
+                        Err(err @ AcpError::Cancelled { .. }) => Err(err),
+                        Err(err @ AcpError::Failure { code: AcpFailureCode::HarnessFailed, .. }) => {
+                            Err(err)
+                        }
+                        _ => Err(AcpError::failure(AcpFailureCode::ModelSwitched, None)),
+                    };
                 }
                 return Err(AcpError::failure(AcpFailureCode::ModelUnproven, None));
             }

@@ -139,6 +139,18 @@ fn is_inside(child: &Path, parent: &Path) -> bool {
     child == parent || child.starts_with(parent)
 }
 
+fn create_private_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir(path)
+    }
+}
+
 /// Private per-turn workspace guaranteed to live outside `opencodex_home` with `0700` mode on Unix.
 #[derive(Debug, Clone)]
 pub struct TurnWorkspace {
@@ -168,7 +180,7 @@ impl TurnWorkspace {
             .unwrap_or(0);
         let pid = std::process::id();
         let created = root.join(format!("ocx-agy-acp-{pid}-{seq}-{nanos}"));
-        std::fs::create_dir(&created)?;
+        create_private_dir(&created)?;
 
         let result = (|| -> io::Result<Self> {
             let dir = std::fs::canonicalize(&created)?;
@@ -184,7 +196,7 @@ impl TurnWorkspace {
                 std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
             }
             let tmp = dir.join(".tmp");
-            std::fs::create_dir(&tmp)?;
+            create_private_dir(&tmp)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

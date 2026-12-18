@@ -16,6 +16,7 @@ pub mod policy;
 pub mod pool;
 pub mod process;
 pub mod protocol;
+mod registry;
 pub mod session;
 mod session_prep;
 pub mod stderr;

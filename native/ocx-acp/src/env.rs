@@ -198,61 +198,32 @@ fn validate_proxy_url(raw: &str) -> Result<(String, bool), EgressError> {
     if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(invalid_proxy_err());
     }
-    let (scheme, after_scheme) = trimmed.split_once("://").ok_or_else(invalid_proxy_err)?;
-    let lower_scheme = scheme.to_ascii_lowercase();
-    let is_socks5 = lower_scheme == "socks5" || lower_scheme == "socks5h";
-    if !matches!(lower_scheme.as_str(), "http" | "https" | "socks5" | "socks5h") {
-        return Err(invalid_proxy_err());
-    }
+    let (_, after_scheme) = trimmed.split_once("://").ok_or_else(invalid_proxy_err)?;
     let authority_end = after_scheme
         .find(['/', '?', '#'])
         .unwrap_or(after_scheme.len());
     let authority = &after_scheme[..authority_end];
-    if authority.is_empty() {
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, hp)| hp)
+        .unwrap_or(authority);
+    if host_port.is_empty() || host_port.ends_with(':') {
         return Err(invalid_proxy_err());
     }
-    let host_port = match authority.rsplit_once('@') {
-        Some((_, hp)) => hp,
-        None => authority,
-    };
-    if host_port.is_empty() {
+    let parsed = url::Url::parse(trimmed).map_err(|_| invalid_proxy_err())?;
+    let scheme = parsed.scheme();
+    let is_socks5 = matches!(scheme, "socks5" | "socks5h");
+    if !matches!(scheme, "http" | "https" | "socks5" | "socks5h") {
         return Err(invalid_proxy_err());
     }
-    if let Some(rest) = host_port.strip_prefix('[') {
-        let (addr_str, tail) = rest.split_once(']').ok_or_else(invalid_proxy_err)?;
-        addr_str
-            .parse::<std::net::Ipv6Addr>()
-            .map_err(|_| invalid_proxy_err())?;
-        if !tail.is_empty() {
-            let port_str = tail.strip_prefix(':').ok_or_else(invalid_proxy_err)?;
-            validate_port(port_str)?;
-        }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return Err(invalid_proxy_err());
+    }
+    if is_socks5 {
+        Ok((trimmed.to_string(), true))
     } else {
-        let (host, port_opt) = match host_port.rsplit_once(':') {
-            Some((h, p)) => (h, Some(p)),
-            None => (host_port, None),
-        };
-        if host.is_empty()
-            || host.contains(':')
-            || !host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
-        {
-            return Err(invalid_proxy_err());
-        }
-        if let Some(port_str) = port_opt {
-            validate_port(port_str)?;
-        }
+        Ok((parsed.to_string(), false))
     }
-    Ok((trimmed.to_string(), is_socks5))
-}
-
-fn validate_port(port_str: &str) -> Result<(), EgressError> {
-    if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(invalid_proxy_err());
-    }
-    port_str.parse::<u16>().map_err(|_| invalid_proxy_err())?;
-    Ok(())
 }
 
 fn merge_no_proxy(

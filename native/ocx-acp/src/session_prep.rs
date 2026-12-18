@@ -82,7 +82,7 @@ pub(crate) async fn prepare_turn_process(
         }
     }
 
-    // 2. Validate live executable identity & delegation mode before reuse (#18).
+    // 2. Validate live executable identity & delegation mode before reuse (#18, #9).
     if let Some(ref mut t) = taken
         && let Some(ref lv) = t.live
         && (lv.executable_identity != identity.fingerprint
@@ -90,7 +90,16 @@ pub(crate) async fn prepare_turn_process(
         && let Some(mut old) = t.live.take()
     {
         drop(old.stdout_monitor.take());
-        if old.child.reap_process_tree(reap_opts).await.is_err() {
+        let reap_ok = old.child.reap_process_tree(reap_opts).await.is_ok();
+        if old.child.stderr_failure() == Some(StderrFailureAction::FailAndRetire) {
+            let mut guard = pool.lock().await;
+            guard.retired.retire(&t.session_id);
+            guard.idle_reclaimed.remove(&t.profile_key, &t.session_id);
+            if reap_ok {
+                let _ = t.workspace.remove();
+            }
+            taken = None;
+        } else if !reap_ok {
             taken = None;
         }
     }
@@ -152,9 +161,12 @@ pub(crate) async fn prepare_turn_process(
             Some(c)
                 if !c.poisoned
                     && post_claim_stderr.is_none()
-                    && !live.child.has_leader_exited() =>
+                    && !live.child.has_leader_exited()
+                    && c.stdin.is_some()
+                    && c.stdout.is_some() =>
             {
-                if let Some(stdout) = c.stdout {
+                if let (Some(stdin), Some(stdout)) = (c.stdin, c.stdout) {
+                    live.child.put_stdin(stdin);
                     claimed_live = Some((
                         live.child,
                         stdout,
@@ -203,9 +215,7 @@ pub(crate) async fn prepare_turn_process(
 
     let current_id = read_executable_identity(&config.binary);
     if current_id.as_ref().map(|i| &i.fingerprint) != Some(&identity.fingerprint) {
-        if taken.is_none() {
-            let _ = workspace.remove();
-        }
+        let _ = workspace.remove();
         return Err(AcpError::failure(
             AcpFailureCode::Unavailable,
             Some("the Antigravity CLI changed during startup"),
@@ -221,9 +231,7 @@ pub(crate) async fn prepare_turn_process(
     let mut child = match ManagedChild::spawn(&spec) {
         Ok(c) => c,
         Err(_) => {
-            if taken.is_none() {
-                let _ = workspace.remove();
-            }
+            let _ = workspace.remove();
             return Err(AcpError::failure(AcpFailureCode::Unavailable, None));
         }
     };

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -20,7 +21,7 @@ use crate::pool::{
     ChatMessage, KeptSession, LiveProcess, ReclaimTicket, SessionLiveState, SessionPool,
     TakeOutcome, TakenSession, end_turn_session_key, retire_kept_sessions, system_key_of,
 };
-use crate::process::{ManagedChild, TurnWorkspace};
+use crate::process::{ManagedChild, ReapOptions, TurnWorkspace};
 use crate::protocol::{AcpFailureCode, TurnEvent};
 use crate::session_prep::{PreparedProcess, prepare_turn_process};
 use crate::stderr::{StderrFailureAction, StderrStats};
@@ -29,11 +30,55 @@ use crate::types::{
     AcpClientConfig, AcpError, CleanupStatus, TurnOutcome, TurnRequest, TurnStopReason,
 };
 
+struct ReclaimResult {
+    pid: u32,
+    reap_ok: bool,
+    outcome: ReclaimOutcome,
+    workspace_remove_failed: bool,
+    post_reap_stderr: Option<StderrFailureAction>,
+    is_incoming: bool,
+}
+
+/// Spawn an independent background owner for a reclaim ticket so caller cancellation
+/// never strands an entry in `SessionLiveState::Reclaiming`.
+fn spawn_reclaim_ticket(
+    pool: Arc<Mutex<SessionPool>>,
+    reap_opts: ReapOptions,
+    mut ticket: ReclaimTicket,
+) -> tokio::task::JoinHandle<ReclaimResult> {
+    tokio::spawn(async move {
+        let pid = ticket.live.child.pid();
+        drop(ticket.live.stdout_monitor.take());
+        let was_alive = !ticket.live.child.has_leader_exited();
+        let reap_ok = ticket.live.child.reap_process_tree(reap_opts).await.is_ok();
+        let post_reap_stderr = ticket.live.child.stderr_failure();
+        let (outcome, ws_to_remove) = pool.lock().await.finish_reclaim(
+            &ticket.pool_key,
+            ticket.generation,
+            &ticket.profile_key,
+            &ticket.session_id,
+            reap_ok,
+            was_alive,
+            post_reap_stderr,
+            ticket.tx,
+        );
+        let workspace_remove_failed = ws_to_remove.is_some_and(|ws| ws.remove().is_err());
+        ReclaimResult {
+            pid,
+            reap_ok,
+            outcome,
+            workspace_remove_failed,
+            post_reap_stderr,
+            is_incoming: ticket.is_incoming,
+        }
+    })
+}
+
 /// Runtime managing version cache, keyed session pool, and clean process-group shutdown.
 pub struct AcpRuntime {
     config: AcpClientConfig,
     version_cache: Mutex<BTreeMap<PathBuf, (String, VersionProbeResult)>>,
-    pool: Mutex<SessionPool>,
+    pool: Arc<Mutex<SessionPool>>,
 }
 
 impl AcpRuntime {
@@ -42,7 +87,7 @@ impl AcpRuntime {
         Self {
             config,
             version_cache: Mutex::new(BTreeMap::new()),
-            pool: Mutex::new(SessionPool::new(limits)),
+            pool: Arc::new(Mutex::new(SessionPool::new(limits))),
         }
     }
 
@@ -55,6 +100,7 @@ impl AcpRuntime {
     }
 
     /// Reclaim idle live child processes cleanly while keeping workspaces for `session/resume`.
+    /// Each ticket runs on an independent task so caller cancellation still finishes cleanup.
     /// Returns ONLY PIDs whose process-tree cleanup was confirmed.
     pub async fn reclaim_idle_live(&self, force_all: bool) -> Vec<u32> {
         let tickets = self
@@ -62,10 +108,17 @@ impl AcpRuntime {
             .lock()
             .await
             .begin_idle_reclaim(Instant::now(), force_all);
-        let mut confirmed_pids = Vec::with_capacity(tickets.len());
-        for ticket in tickets {
-            if let Some(pid) = self.execute_reclaim_ticket(ticket).await {
-                confirmed_pids.push(pid);
+        let reap_opts = self.config.reap_options();
+        let handles: Vec<_> = tickets
+            .into_iter()
+            .map(|t| spawn_reclaim_ticket(Arc::clone(&self.pool), reap_opts, t))
+            .collect();
+        let mut confirmed_pids = Vec::with_capacity(handles.len());
+        for handle in handles {
+            if let Ok(res) = handle.await
+                && res.reap_ok
+            {
+                confirmed_pids.push(res.pid);
             }
         }
         confirmed_pids
@@ -74,34 +127,8 @@ impl AcpRuntime {
     /// Reap every live process (awaiting any in-progress reclaims) and remove kept workspaces.
     pub async fn shutdown(&self) {
         let sessions = self.pool.lock().await.drain_all();
-        retire_kept_sessions(sessions, self.config.reap_options()).await;
-    }
-
-    async fn execute_reclaim_ticket(&self, mut ticket: ReclaimTicket) -> Option<u32> {
-        let pid = ticket.live.child.pid();
-        drop(ticket.live.stdout_monitor.take());
-        let was_alive = !ticket.live.child.has_leader_exited();
-        let reap_ok = ticket
-            .live
-            .child
-            .reap_process_tree(self.config.reap_options())
-            .await
-            .is_ok();
-        // Sample stderr AFTER reap_process_tree finishes draining stderr_task (#15).
-        let post_reap_stderr = ticket.live.child.stderr_failure();
-        let ws_to_remove = self.pool.lock().await.finish_reclaim(
-            &ticket.pool_key,
-            &ticket.profile_key,
-            &ticket.session_id,
-            reap_ok,
-            was_alive,
-            post_reap_stderr,
-            ticket.tx,
-        );
-        if let Some(ws) = ws_to_remove {
-            let _ = ws.remove();
-        }
-        reap_ok.then_some(pid)
+        let reap_opts = self.config.reap_options();
+        let _ = tokio::spawn(retire_kept_sessions(sessions, reap_opts)).await;
     }
 
     /// Execute one ACP turn, streaming events to `on_event`.
@@ -287,16 +314,16 @@ impl AcpRuntime {
                 end_turn_session_key(&requested_model, &history)
             }
         {
-            let stats = child.stderr_stats();
+            let stats_handle = child.stderr_stats_handle();
             let config_opts = output.last_config_options.unwrap_or(Value::Null);
             let monitor = IdleStdoutMonitor::start(
+                stdin,
                 stdout,
                 output.leftover_tail,
                 output.post_terminal_frames,
                 output.session_id.clone(),
                 config_opts,
             );
-            child.put_stdin(stdin);
             let live = LiveProcess {
                 child,
                 stdout_monitor: Some(monitor),
@@ -311,25 +338,69 @@ impl AcpRuntime {
                 workspace,
                 model: requested_model,
                 system_key: system_key_of(request.system_prompt.as_deref()),
-                profile_key,
+                profile_key: profile_key.clone(),
                 delegation_opt_in,
                 kept_at: Instant::now(),
                 state: SessionLiveState::Live(live),
             };
             let (retired_entries, tickets) = self.pool.lock().await.keep(owner, &end_key, entry);
-            let retained = self.config.pool_limits.max_kept_sessions > 0;
-            retire_kept_sessions(retired_entries, self.config.reap_options()).await;
-            for ticket in tickets {
-                let _ = self.execute_reclaim_ticket(ticket).await;
+            let reap_opts = self.config.reap_options();
+            let retire_handle = tokio::spawn(retire_kept_sessions(retired_entries, reap_opts));
+            let ticket_handles: Vec<_> = tickets
+                .into_iter()
+                .map(|t| spawn_reclaim_ticket(Arc::clone(&self.pool), reap_opts, t))
+                .collect();
+            let retire_statuses = retire_handle.await.unwrap_or_default();
+            let mut incoming_reclaim: Option<ReclaimResult> = None;
+            for handle in ticket_handles {
+                if let Ok(res) = handle.await
+                    && res.is_incoming
+                {
+                    incoming_reclaim = Some(res);
+                }
             }
-            (
-                stats,
-                if retained {
-                    CleanupStatus::RetainedInPool
+            let stats = stats_handle.lock().map(|g| *g).unwrap_or_default();
+
+            if self.config.pool_limits.max_kept_sessions == 0 {
+                if let Some(action) = stderr_rx.current() {
+                    if action == StderrFailureAction::FailAndRetire && !output.session_id.is_empty()
+                    {
+                        let mut pool = self.pool.lock().await;
+                        pool.retired.retire(&output.session_id);
+                        pool.idle_reclaimed.remove(&profile_key, &output.session_id);
+                    }
+                    return Err(AcpError::failure(AcpFailureCode::HarnessFailed, None));
+                }
+                let status = retire_statuses
+                    .into_iter()
+                    .next()
+                    .unwrap_or(CleanupStatus::UnconfirmedReap);
+                (stats, status)
+            } else if let Some(incoming) = incoming_reclaim {
+                if let Some(action) = stderr_rx.current().or(incoming.post_reap_stderr) {
+                    if action == StderrFailureAction::FailAndRetire && !output.session_id.is_empty()
+                    {
+                        let mut pool = self.pool.lock().await;
+                        pool.retired.retire(&output.session_id);
+                        pool.idle_reclaimed.remove(&profile_key, &output.session_id);
+                    }
+                    return Err(AcpError::failure(AcpFailureCode::HarnessFailed, None));
+                }
+                let status = if !incoming.reap_ok {
+                    CleanupStatus::UnconfirmedReap
+                } else if incoming.outcome == ReclaimOutcome::Retired {
+                    if incoming.workspace_remove_failed {
+                        CleanupStatus::WorkspaceRemovalFailed
+                    } else {
+                        CleanupStatus::Clean
+                    }
                 } else {
-                    CleanupStatus::Clean
-                },
-            )
+                    CleanupStatus::RetainedInPool
+                };
+                (stats, status)
+            } else {
+                (stats, CleanupStatus::RetainedInPool)
+            }
         } else {
             drop(stdin);
             drop(stdout);
