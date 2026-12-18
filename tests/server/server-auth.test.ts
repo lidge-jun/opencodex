@@ -13,6 +13,8 @@ import { join } from "node:path";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { getTrackedCodexWebSocketCountForAccount } from "../../src/codex/websocket-registry";
 import { INTERNAL_DEADLINE_MS, SERVER_BUDGET_MS } from "../helpers/test-budget";
+import { flushConfigDirHardeningForTests } from "../../src/config/paths";
+import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { clearAccountNeedsReauth, clearAccountQuota, getAccountQuota, isAccountNeedsReauth, markAccountNeedsReauth, updateAccountQuota } from "../../src/codex/auth-api";
 import {
   CODEX_THREAD_AFFINITY_IDLE_TTL_MS,
@@ -1419,7 +1421,23 @@ describe("server local API auth", () => {
    */
   const inspectNativeCodexOwnership = ownedServiceHomeInspection("OpenAI option auth matrix test");
 
-  test("OpenAI option auth matrix keeps direct, pool, and API credentials independent", async () => {
+  // These cases exercise synthetic credentials across local HTTP/WS turns.
+  // Keep real stores, requests and assertions, without launching icacls for each write.
+  function isolatedAuthCase(run: () => Promise<void>) {
+    return async () => {
+      if (process.platform !== "win32") return run();
+      const ok = { success: true, exitCode: 0, timedOut: false, stdout: "" };
+      setIcaclsRunnerForTests(() => ok);
+      setAsyncIcaclsRunnerForTests(async () => ok);
+      try { await run(); }
+      finally {
+        try { await flushConfigDirHardeningForTests(); }
+        finally { setIcaclsRunnerForTests(null); setAsyncIcaclsRunnerForTests(null); }
+      }
+    };
+  }
+
+  test("OpenAI option auth matrix keeps direct, pool, and API credentials independent", isolatedAuthCase(async () => {
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
     mkdirSync(TEST_DIR, { recursive: true });
     process.env.OPENCODEX_HOME = TEST_DIR;
@@ -1798,7 +1816,7 @@ describe("server local API auth", () => {
       } as OcxConfig);
       clearAccountNeedsReauth("pool-a");
       clearAccountNeedsReauth("pool-b");
-      const sequential = startServer(0);
+      const sequential = startServer(0, { inspectNativeCodexOwnership });
       const wsUrl = new URL("/v1/responses", sequential.url);
       wsUrl.protocol = "ws:";
       const beforeHandshake = seen.length;
@@ -1861,9 +1879,9 @@ describe("server local API auth", () => {
       if (globalThis.fetch === matrixFetch) globalThis.fetch = originalGlobalFetch;
       await upstream.stop(true);
     }
-  }, { timeout: SERVER_BUDGET_MS });
+  }), { timeout: SERVER_BUDGET_MS });
 
-  test("internal web-search and vision never forward a non-ChatGPT bearer as Direct sidecar auth", async () => {
+  test("internal web-search and vision never forward a non-ChatGPT bearer as Direct sidecar auth", isolatedAuthCase(async () => {
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
     mkdirSync(TEST_DIR, { recursive: true });
     process.env.OPENCODEX_HOME = TEST_DIR;
@@ -1890,7 +1908,7 @@ describe("server local API auth", () => {
         openai: canonicalDirect,
       },
     });
-    const server = startServer(0);
+    const server = startServer(0, { inspectNativeCodexOwnership });
     try {
       for (const authorization of [
         "Bearer bearer-admission-secret",
@@ -1923,7 +1941,7 @@ describe("server local API auth", () => {
       globalThis.fetch = originalGlobalFetch;
       await server.stop(true);
     }
-  });
+  }));
 
   test("internal vision sidecar still accepts a canonical ChatGPT bearer for Direct sidecar auth", async () => {
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
@@ -2114,7 +2132,7 @@ describe("server local API auth", () => {
     }
   });
 
-  test("websocket passthrough refreshes pool auth for each response.create turn", async () => {
+  test("websocket passthrough refreshes pool auth for each response.create turn", isolatedAuthCase(async () => {
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
     mkdirSync(TEST_DIR, { recursive: true });
     process.env.OPENCODEX_HOME = TEST_DIR;
@@ -2186,7 +2204,7 @@ describe("server local API auth", () => {
         }
         return originalFetch(input, init);
     }) as typeof fetch;
-    const server = startServer(0);
+    const server = startServer(0, { inspectNativeCodexOwnership });
     const wsUrl = new URL("/v1/responses", server.url);
     wsUrl.protocol = "ws:";
     try {
@@ -2225,9 +2243,9 @@ describe("server local API auth", () => {
       await server.stop(true);
       await upstream.stop(true);
     }
-  });
+  }));
 
-  test("websocket routed adapter records completed usage in request logs", async () => {
+  test("websocket routed adapter records completed usage in request logs", isolatedAuthCase(async () => {
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
     mkdirSync(TEST_DIR, { recursive: true });
     process.env.OPENCODEX_HOME = TEST_DIR;
@@ -2262,7 +2280,7 @@ describe("server local API auth", () => {
       },
     } as OcxConfig);
 
-    const server = startServer(0);
+    const server = startServer(0, { inspectNativeCodexOwnership });
     const wsUrl = new URL("/v1/responses", server.url);
     wsUrl.protocol = "ws:";
     try {
@@ -2308,7 +2326,7 @@ describe("server local API auth", () => {
       await server.stop(true);
       await upstream.stop(true);
     }
-  });
+  }));
 
   test("Activation A: allow-listed 400 retries once on another eligible pool account", async () => {
     setDebugSettings({ debug: true });
