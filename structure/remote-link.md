@@ -1,7 +1,9 @@
 # Remote Link
 
 The Link data-plane route allowlist in `src/link/routes.ts` includes POST
-`/v1/memories/trace_summarize`; the listener revalidates the admitting Link key before dispatch.
+`/v1/memories/trace_summarize`. The listener revalidates the admitting Link key before dispatch.
+`src/server/memories.ts` checks access to the native OpenAI provider before account selection and
+again at dispatch. The service chooses the model, so a model allowlist cannot authorize this operation.
 The lightweight `ocx-child` relay mirrors it in `POST_DATA_PATHS` (`native/ocx-child/src/routes.rs`),
 checked by row `post_data_22` of `tests/fixtures/link/ocx-child-conformance.json`.
 
