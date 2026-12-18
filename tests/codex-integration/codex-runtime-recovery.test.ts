@@ -22,7 +22,7 @@ test("a compatible catalog never invokes recovery", () => {
 });
 
 import { afterEach } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../../src/codex/runtime-recovery";
@@ -38,6 +38,7 @@ function fixture(origin: "pinned" | "discovered" = "pinned") {
   for (const path of [old, newer]) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "binary"); chmodSync(path, 0o755); }
   persistCodexRuntime({ command: old, version: "0.177.3", source: "configured" }, { configDir }, origin);
   const deps = { configDir, env: { HOME: home, PATH: "" }, platform: "linux" as const, arch: "x64",
+    existsSync: (command: string) => command.startsWith(root) && existsSync(command),
     trustedInstall: (command: string) => command.startsWith(root),
     execFileSync: (file: string) => {
       if (file === old) return "codex-cli 0.177.3";
@@ -72,9 +73,8 @@ test("recovery restricts both discovery and confirmation to the pin and trusted 
   const f = fixture();
   const pathDir = join(f.root, "other", "bin");
   const vendor = join(pathDir, "../lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex");
-  const local = join(f.home, ".local/bin/codex");
   const shim = join(f.root, "shim/codex");
-  for (const path of [join(pathDir, "codex"), vendor, local, shim]) {
+  for (const path of [join(pathDir, "codex"), vendor, shim]) {
     mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "fixture"); chmodSync(path, 0o755);
   }
   writeFileSync(join(f.configDir, "codex-shim.json"), JSON.stringify({ originalPath: shim }));
@@ -85,7 +85,6 @@ test("recovery restricts both discovery and confirmation to the pin and trusted 
     execFileSync(file) { probed.add(file); return f.deps.execFileSync(file); },
   });
   expect(result.kind).toBe("repinned");
-  expect(checked.has(local)).toBe(true);
   for (const path of [vendor, shim, join(pathDir, "codex"), "codex"]) expect(checked.has(path)).toBe(false);
   expect(probed).toEqual(new Set([f.old, f.newer]));
 });
@@ -200,6 +199,35 @@ test.skipIf(process.platform === "win32")("recovery reads the replacement's actu
   const deps = { ...rest, execFileSync: (file: string) => file === f.old ? "codex-cli 0.167.0" : rest.execFileSync(file) };
   expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps).kind).toBe("repinned");
   expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
+});
+
+test("an unverified installed CLI blocks confirmation of a discovery without being probed", () => {
+  const f = fixture();
+  const newest = join(f.home, ".local/bin/codex");
+  mkdirSync(dirname(newest), { recursive: true }); writeFileSync(newest, "binary"); chmodSync(newest, 0o755);
+  const probed = new Set<string>(), checked = new Set<string>();
+  const deps = { ...f.deps,
+    trustedInstall(file: string) { checked.add(file); return file === f.newer; },
+    execFileSync(file: string) {
+      probed.add(file);
+      return file === newest ? "codex-cli 0.179.0" : f.deps.execFileSync(file);
+    },
+    supportedEfforts(runtime: { command: string }) {
+      probed.add(runtime.command);
+      return f.deps.supportedEfforts(runtime);
+    },
+  };
+  // A compatible operator pin cannot be superseded by the installed candidate.
+  expect(recoverCodexRuntimeForCatalog(() => true, deps).kind).toBe("already-compatible");
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps);
+  expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
+  expect(runtimeRecoveryResolved(result)).toBe(false);
+  // The replacement is now a discovery. Rechecking it must still refuse catalog admission.
+  expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
+  expect(() => assertClientCatalogCompatible(body, { supportedEfforts: () => new Set(["high"]),
+    recoverRuntime: accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, deps)) })).toThrow(ClientCatalogIncompatibleError);
+  expect(checked.has(newest)).toBe(true);
+  expect(probed).toEqual(new Set([f.old, f.newer]));
 });
 
 test("recovery does not report success when a newer incompatible install would supersede its choice", () => {

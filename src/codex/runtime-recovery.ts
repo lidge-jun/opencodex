@@ -40,6 +40,7 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   // strictly newer installed CLI, which may be the incompatible one.
   const effectiveAccepts = (chosen: ResolvedCodexRuntime): boolean => {
     const observation = discoverCodexRuntimeCandidates(deps, deps.trustedInstall, false);
+    if (observation.unverifiedInstall) return false;
     if (!observation.valid.some(item => item.source === "configured" && item.command === chosen.command)) return false;
     const effective = observation.result.runtime;
     if (effective.command === chosen.command) return true;

@@ -1287,6 +1287,7 @@ type ResolveStep =
  */
 interface CatalogDiscovery {
   valid: ResolvedCodexRuntime[];
+  unverifiedInstall: boolean;
   trusted: (path: string) => boolean;
 }
 
@@ -1367,7 +1368,13 @@ function* resolveCodexRuntimeSteps(
     seen.add(key);
     if (recovery) {
       const explicitPin = candidate.source === "configured" && persisted?.origin === "pinned";
-      if (!isAbsolute(candidate.command) || (!explicitPin && !recovery.trusted(candidate.command))) return;
+      if (!isAbsolute(candidate.command) || (!explicitPin && !recovery.trusted(candidate.command))) {
+        // After the priority filter, an existing install could supersede a discovery.
+        // Its version must stay unknown because we cannot probe excluded commands.
+        if (deps.discoverAlternatives === false && candidate.source === "installed"
+          && (deps.existsSync ?? existsSync)(candidate.command)) recovery.unverifiedInstall = true;
+        return;
+      }
     }
     const probed = (yield { kind: "probe", candidate }) as VersionProbeResult;
     if (!probed.ok) {
@@ -1534,10 +1541,12 @@ function resolveCodexRuntimeUncached(deps: ResolveCodexRuntimeDeps = {}, recover
 
 /** Catalog recovery and its final priority check share the same pre-probe boundary. */
 export function discoverCodexRuntimeCandidates(deps: ResolveCodexRuntimeDeps = {},
-  trusted = codexLaunchProjectAliasIsOwned, discoverAlternatives = true): { result: ResolveCodexRuntimeResult; valid: ResolvedCodexRuntime[] } {
-  const valid: ResolvedCodexRuntime[] = [];
-  const result = resolveCodexRuntimeUncached({ ...deps, discoverAlternatives, probeVersion: true }, { valid, trusted });
-  return { result, valid };
+  trusted = codexLaunchProjectAliasIsOwned, discoverAlternatives = true): {
+    result: ResolveCodexRuntimeResult; valid: ResolvedCodexRuntime[]; unverifiedInstall: boolean;
+  } {
+  const recovery: CatalogDiscovery = { valid: [], trusted, unverifiedInstall: false };
+  const result = resolveCodexRuntimeUncached({ ...deps, discoverAlternatives, probeVersion: true }, recovery);
+  return { result, valid: recovery.valid, unverifiedInstall: recovery.unverifiedInstall };
 }
 
 async function resolveCodexRuntimeUncachedAsync(deps: ResolveCodexRuntimeDeps): Promise<ResolveCodexRuntimeResult> {

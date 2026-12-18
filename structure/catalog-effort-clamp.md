@@ -31,8 +31,10 @@ resolve may first select an earlier valid candidate (an older PATH CLI), and cat
 records the newer one. For recovery, `src/codex/runtime-recovery.ts` limits both discovery and
 confirmation to absolute paths. Explicit pins are retained as operator choices. Other candidates
 require a verified ownership chain before probing. Shim records, PATH launchers, PATH-derived
-npm roots and the bare fallback are excluded. Recovery reports success only when the runtime the priority-only resolver
-then selects also accepts the catalog; otherwise the existing catalog is kept (`unstable_selection`).
+npm roots and the bare fallback are excluded. If priority-only resolution could supersede a
+discovered selection with an existing install that fails ownership verification, recovery
+refuses confirmation without probing that install. Recovery requires a compatible effective
+selection. Failed confirmation preserves the existing catalog (`unstable_selection`).
 The recovery and race cases are covered by `tests/codex-integration/codex-runtime-recovery.test.ts`.
 
 Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the
