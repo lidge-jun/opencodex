@@ -817,7 +817,7 @@ describe("server local API auth", () => {
     expect(resolveGuiFilePath(root, "/%00")).toBeNull();
   });
 
-  test("/v1/models requires API auth and local Origin on non-loopback bindings", async () => {
+  test("/v1/models requires API auth and local Origin on non-loopback bindings", isolatedAuthCase(async () => {
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
     mkdirSync(TEST_DIR, { recursive: true });
     process.env.OPENCODEX_HOME = TEST_DIR;
@@ -835,7 +835,7 @@ describe("server local API auth", () => {
       },
     } as OcxConfig);
 
-    const server = startServer(0);
+    const server = startServer(0, { inspectNativeCodexOwnership });
     const modelsUrl = `http://127.0.0.1:${server.port}/v1/models`;
     try {
       const missingAuth = await fetch(modelsUrl);
@@ -859,7 +859,7 @@ describe("server local API auth", () => {
     } finally {
       await server.stop(true);
     }
-  }, 15_000);
+  }), 15_000);
 
   test("safeConfigDTO exposes the freeTier badge flag (WP040)", async () => {
     const { safeConfigDTO } = await import("../../src/server/auth-cors");
