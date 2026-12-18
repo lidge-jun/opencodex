@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use http_body::Frame;
 use ocx_protocol::{
-    BoundaryClose, SseDecoder, SseFrame, SseRecord, TurnCoordinatorState,
+    BoundaryClose, SseDecoder, SseFrame, SseRecord, TerminalBoundary, TurnCoordinatorState,
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -42,23 +42,76 @@ pub async fn send_chunk(
     }
 }
 
+/// CR-R2#5: Classify terminal frames via `ocx_protocol::TerminalBoundary` so
+/// host detection matches `scan_terminal_json` even when numbers overflow `f64` (e.g. `1e400`).
 pub fn is_responses_terminal_raw(raw: &[u8]) -> bool {
-    let mut dec = SseDecoder::new();
-    let Ok(records) = dec.feed(raw) else {
-        return false;
-    };
-    for rec in records {
-        if let SseRecord::Event(ev) = rec
-            && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&ev.data)
-            && matches!(
-                parsed.get("type").and_then(|v| v.as_str()),
-                Some("response.completed" | "response.failed" | "response.incomplete")
-            )
-        {
-            return true;
-        }
+    let mut probe = TerminalBoundary::new();
+    let _ = probe.feed(raw);
+    if probe.terminal_seen().is_some() {
+        return true;
     }
-    false
+    let _ = probe.finish_eof();
+    probe.terminal_seen().is_some()
+}
+
+/// Fast-path `serde_json::from_str`; on error (e.g. an out-of-range JSON number
+/// like `1e400` that `ocx-protocol`'s scanner accepts), replaces only valid
+/// overflowing JSON numeric literals with `null` and retries so usage/error fields survive.
+pub(crate) fn parse_json_lenient(data: &str) -> Option<serde_json::Value> {
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
+        return Some(val);
+    }
+    let sanitized = sanitize_out_of_range_json_numbers(data);
+    serde_json::from_str::<serde_json::Value>(&sanitized).ok()
+}
+
+fn sanitize_out_of_range_json_numbers(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_str = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            let ch = input[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            if b == b'\\' && i < bytes.len() {
+                let esc = input[i..].chars().next().unwrap();
+                out.push(esc);
+                i += esc.len_utf8();
+            } else if b == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if b == b'-' || b.is_ascii_digit() {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && matches!(bytes[i], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+            {
+                i += 1;
+            }
+            let token = &input[start..i];
+            if token.parse::<f64>().is_ok_and(|n| !n.is_finite()) {
+                out.push_str("null");
+            } else {
+                out.push_str(token);
+            }
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -87,7 +140,7 @@ pub fn observe_relayed_frame(
         if let Some(bare) = extract_bare_error_evidence(ev.event.as_deref(), &ev.data) {
             *bare_error = Some(bare);
         }
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&ev.data) {
+        if let Some(parsed) = parse_json_lenient(&ev.data) {
             if let Some(u) = extract_usage_from_json(&parsed) {
                 *observed_usage = Some(u);
             }
@@ -156,6 +209,21 @@ pub async fn settle_synthetic_error(
     terminal_sent_to_client: bool,
 ) -> Settlement {
     let include_done = !ctx.boundary.done_emitted();
+    // CR-R2#6: Report idle timeout as 504 when the live deadline ended the stream,
+    // even if a bare error event arrived earlier before the upstream went silent.
+    if stall_timeout {
+        let synth = synthetic_stall_timeout_sse(include_done);
+        if !send_chunk(&ctx.tx, &ctx.cancel, synth).await && !terminal_sent_to_client {
+            return Settlement::Cancelled;
+        }
+        return Settlement::Terminal {
+            status: 504,
+            terminal_status: Some("failed".to_owned()),
+            terminal_source: Some("synthetic".to_owned()),
+            error_code: Some("upstream_stall_timeout".to_owned()),
+            stream_aborted: true,
+        };
+    }
     if let Some(bare) = ctx.bare_error.as_ref() {
         let synth = synthetic_bare_error_failed_sse(bare, include_done);
         // CR#9: If client disconnected before synthetic terminal was delivered, classify 499.
@@ -167,19 +235,6 @@ pub async fn settle_synthetic_error(
             terminal_status: Some("failed".to_owned()),
             terminal_source: Some("synthetic".to_owned()),
             error_code: Some(bare.code.clone()),
-            stream_aborted: true,
-        };
-    }
-    if stall_timeout {
-        let synth = synthetic_stall_timeout_sse(include_done);
-        if !send_chunk(&ctx.tx, &ctx.cancel, synth).await && !terminal_sent_to_client {
-            return Settlement::Cancelled;
-        }
-        return Settlement::Terminal {
-            status: 504,
-            terminal_status: Some("failed".to_owned()),
-            terminal_source: Some("synthetic".to_owned()),
-            error_code: Some("upstream_stall_timeout".to_owned()),
             stream_aborted: true,
         };
     }

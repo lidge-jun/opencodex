@@ -3,10 +3,9 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tokio::sync::Notify;
@@ -17,6 +16,10 @@ use crate::config::HostConfig;
 pub const MAX_IN_MEMORY_LOGS: usize = 2000;
 /// CR#7: Default per-chunk SSE idle read timeout across preflight and live relay.
 pub const DEFAULT_SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// CR-R2#7: Bounded wait for management reads and shutdown usage.jsonl barriers.
+pub const USAGE_READ_FLUSH_TIMEOUT: Duration = Duration::from_millis(150);
+pub const USAGE_SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+const USAGE_DROP_TIMEOUT: Duration = Duration::from_millis(500);
 const USAGE_WRITER_QUEUE_CAP: usize = 4096;
 /// P1-H2: MSB bit in `turn_state` atomically marks draining alongside active turn count.
 const DRAINING_BIT: usize = 1usize << (usize::BITS - 1);
@@ -115,116 +118,188 @@ struct LogStore {
     summary: UsageSummary,
 }
 
-enum UsageWriteCmd {
-    Line { request_id: String, line: String },
-    Flush(SyncSender<()>),
-    Shutdown,
+#[derive(Default)]
+struct UsageWriterQueue {
+    lines: VecDeque<(String, String)>,
+    enqueued_seq: u64,
+    completed_seq: u64,
+    shutdown: bool,
+    worker_exited: bool,
 }
 
-struct UsageLogWriter {
-    tx: SyncSender<UsageWriteCmd>,
+struct UsageWriterShared {
+    queue: Mutex<UsageWriterQueue>,
+    work_cv: Condvar,
+    done_cv: Condvar,
+    write_failures: AtomicU64,
+}
+
+/// CR-R2#7: Bounded background usage.jsonl writer whose enqueue, flush barrier,
+/// and Drop cleanup all enforce strict wall-clock deadlines so a stalled
+/// filesystem can never hang `/api/logs`, `/api/usage`, or server shutdown.
+pub struct UsageLogWriter {
+    shared: Arc<UsageWriterShared>,
     worker: Mutex<Option<JoinHandle<()>>>,
-    write_failures: Arc<AtomicU64>,
 }
 
 impl UsageLogWriter {
     fn spawn(home_dir: PathBuf) -> Self {
-        let (tx, rx) = mpsc::sync_channel::<UsageWriteCmd>(USAGE_WRITER_QUEUE_CAP);
-        let write_failures = Arc::new(AtomicU64::new(0));
-        let worker_failures = Arc::clone(&write_failures);
+        let mut dir_created = false;
+        Self::spawn_with_sink(move |request_id, line| {
+            if !dir_created {
+                fs::create_dir_all(&home_dir).map_err(|err| {
+                    format!("failed to create usage.jsonl dir for request_id={request_id}: {err}")
+                })?;
+                dir_created = true;
+            }
+            let path = home_dir.join("usage.jsonl");
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .map_err(|err| {
+                    format!("failed to open usage.jsonl for request_id={request_id}: {err}")
+                })?;
+            writeln!(file, "{line}").map_err(|err| {
+                format!("failed to write usage.jsonl for request_id={request_id}: {err}")
+            })
+        })
+    }
+
+    pub fn spawn_with_sink<F>(mut sink: F) -> Self
+    where
+        F: FnMut(&str, &str) -> Result<(), String> + Send + 'static,
+    {
+        let shared = Arc::new(UsageWriterShared {
+            queue: Mutex::new(UsageWriterQueue::default()),
+            work_cv: Condvar::new(),
+            done_cv: Condvar::new(),
+            write_failures: AtomicU64::new(0),
+        });
+        let worker_shared = Arc::clone(&shared);
         let handle = match thread::Builder::new()
             .name("ocx-usage-log".to_owned())
             .spawn(move || {
-                let mut dir_created = false;
-                while let Ok(cmd) = rx.recv() {
-                    match cmd {
-                        UsageWriteCmd::Line { request_id, line } => {
-                            if !dir_created {
-                                match fs::create_dir_all(&home_dir) {
-                                    Ok(()) => dir_created = true,
-                                    Err(err) => {
-                                        worker_failures.fetch_add(1, Ordering::Relaxed);
-                                        eprintln!(
-                                            "ocx-host: failed to create usage.jsonl dir for request_id={request_id}: {err}"
-                                        );
-                                        continue;
-                                    }
-                                }
-                            }
-                            let path = home_dir.join("usage.jsonl");
-                            match OpenOptions::new().create(true).append(true).open(&path) {
-                                Ok(mut file) => {
-                                    if let Err(err) = writeln!(file, "{line}") {
-                                        worker_failures.fetch_add(1, Ordering::Relaxed);
-                                        eprintln!(
-                                            "ocx-host: failed to write usage.jsonl for request_id={request_id}: {err}"
-                                        );
-                                    }
-                                }
-                                Err(err) => {
-                                    worker_failures.fetch_add(1, Ordering::Relaxed);
-                                    eprintln!(
-                                        "ocx-host: failed to open usage.jsonl for request_id={request_id}: {err}"
-                                    );
-                                }
-                            }
+                loop {
+                    let item = {
+                        let mut q = worker_shared
+                            .queue
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        while q.lines.is_empty() && !q.shutdown {
+                            q = worker_shared
+                                .work_cv
+                                .wait(q)
+                                .unwrap_or_else(|e| e.into_inner());
                         }
-                        UsageWriteCmd::Flush(ack) => {
-                            let _ = ack.send(());
+                        if let Some(entry) = q.lines.pop_front() {
+                            entry
+                        } else {
+                            q.worker_exited = true;
+                            worker_shared.done_cv.notify_all();
+                            return;
                         }
-                        UsageWriteCmd::Shutdown => break,
+                    };
+                    if let Err(msg) = sink(&item.0, &item.1) {
+                        worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
+                        eprintln!("ocx-host: {msg}");
                     }
+                    let mut q = worker_shared
+                        .queue
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    q.completed_seq = q.completed_seq.saturating_add(1);
+                    worker_shared.done_cv.notify_all();
                 }
             }) {
             Ok(h) => Some(h),
             Err(err) => {
-                write_failures.fetch_add(1, Ordering::Relaxed);
+                shared.write_failures.fetch_add(1, Ordering::Relaxed);
+                let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                q.worker_exited = true;
                 eprintln!("ocx-host: failed to spawn usage.jsonl writer thread: {err}");
                 None
             }
         };
         Self {
-            tx,
+            shared,
             worker: Mutex::new(handle),
-            write_failures,
         }
     }
 
-    fn enqueue_line(&self, request_id: String, line: String) {
-        if let Err(err) = self
-            .tx
-            .try_send(UsageWriteCmd::Line {
-                request_id: request_id.clone(),
-                line,
-            })
-        {
-            self.write_failures.fetch_add(1, Ordering::Relaxed);
-            eprintln!(
-                "ocx-host: usage.jsonl writer dropped entry for request_id={request_id}: {err}"
-            );
+    pub fn enqueue_line(&self, request_id: String, line: String) {
+        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if q.shutdown || q.worker_exited || q.lines.len() >= USAGE_WRITER_QUEUE_CAP {
+            self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
+            eprintln!("ocx-host: usage.jsonl writer dropped entry for request_id={request_id}");
+            return;
         }
+        q.lines.push_back((request_id, line));
+        q.enqueued_seq = q.enqueued_seq.saturating_add(1);
+        self.shared.work_cv.notify_one();
     }
 
     fn record_failure(&self) {
-        self.write_failures.fetch_add(1, Ordering::Relaxed);
+        self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn failures(&self) -> u64 {
-        self.write_failures.load(Ordering::Relaxed)
+    pub fn failures(&self) -> u64 {
+        self.shared.write_failures.load(Ordering::Relaxed)
     }
 
-    fn flush_sync(&self) {
-        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
-        if self.tx.send(UsageWriteCmd::Flush(ack_tx)).is_ok() {
-            let _ = ack_rx.recv();
+    pub fn flush_bounded(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let target = q.enqueued_seq;
+        while q.completed_seq < target && !q.worker_exited {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                let unconfirmed = target.saturating_sub(q.completed_seq);
+                self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
+                eprintln!(
+                    "ocx-host: usage.jsonl flush timed out with {unconfirmed} unconfirmed entries"
+                );
+                return false;
+            };
+            let (guard, _) = self
+                .shared
+                .done_cv
+                .wait_timeout(q, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            q = guard;
         }
+        q.completed_seq >= target
     }
 }
 
 impl Drop for UsageLogWriter {
     fn drop(&mut self) {
-        let _ = self.tx.send(UsageWriteCmd::Shutdown);
-        if let Some(handle) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let deadline = Instant::now() + USAGE_DROP_TIMEOUT;
+        let exited = {
+            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.shutdown = true;
+            self.shared.work_cv.notify_all();
+            while !q.worker_exited {
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    let unconfirmed = q.enqueued_seq.saturating_sub(q.completed_seq);
+                    if unconfirmed > 0 {
+                        eprintln!(
+                            "ocx-host: usage.jsonl shutdown timed out with {unconfirmed} unconfirmed entries"
+                        );
+                    }
+                    break;
+                };
+                let (guard, _) = self
+                    .shared
+                    .done_cv
+                    .wait_timeout(q, remaining)
+                    .unwrap_or_else(|e| e.into_inner());
+                q = guard;
+            }
+            q.worker_exited
+        };
+        if let Some(handle) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take()
+            && exited
+        {
             let _ = handle.join();
         }
     }
@@ -372,9 +447,17 @@ impl HostState {
         }
     }
 
-    pub async fn flush_usage_log_async(&self) {
+    pub async fn flush_usage_log_bounded(&self, timeout: Duration) -> bool {
         let writer = Arc::clone(&self.usage_writer);
-        let _ = tokio::task::spawn_blocking(move || writer.flush_sync()).await;
+        tokio::task::spawn_blocking(move || writer.flush_bounded(timeout))
+            .await
+            .unwrap_or(false)
+    }
+
+    pub async fn flush_usage_log_async(&self) {
+        let _ = self
+            .flush_usage_log_bounded(USAGE_SHUTDOWN_FLUSH_TIMEOUT)
+            .await;
     }
 
     pub fn snapshot_logs(&self) -> (u64, Vec<RequestLogEntry>) {

@@ -5,6 +5,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// CR-R2#1: Exact set of build inputs shared between Cargo rerun hints and
+/// `git status` dirty-state evaluation so cached and fresh builds stay aligned.
+const BUILD_INPUT_PATHS: &[&str] = &[
+    "src",
+    "build.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    "../ocx-protocol/src",
+    "../ocx-protocol/Cargo.toml",
+];
+
 fn main() {
     println!("cargo:rerun-if-env-changed=OCX_BUILD_SHA");
     println!("cargo:rerun-if-env-changed=OCX_BUILD_DIRTY");
@@ -15,21 +26,22 @@ fn main() {
 
     emit_git_rerun_hints(&manifest_dir);
 
-    let build_sha = resolve_build_sha(&manifest_dir);
+    let (build_sha, build_sha_source) = resolve_build_sha(&manifest_dir);
     let build_dirty = resolve_build_dirty(&manifest_dir);
 
     println!("cargo:rustc-env=OCX_BUILD_SHA={build_sha}");
+    println!("cargo:rustc-env=OCX_BUILD_SHA_SOURCE={build_sha_source}");
     println!("cargo:rustc-env=OCX_BUILD_DIRTY={build_dirty}");
 }
 
-fn resolve_build_sha(cwd: &Path) -> String {
+fn resolve_build_sha(cwd: &Path) -> (String, &'static str) {
     if let Ok(raw) = env::var("OCX_BUILD_SHA") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
-            return trimmed.to_owned();
+            return (trimmed.to_owned(), "env");
         }
     }
-    match Command::new("git")
+    let sha = match Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(cwd)
         .output()
@@ -43,7 +55,8 @@ fn resolve_build_sha(cwd: &Path) -> String {
             }
         }
         _ => "unknown".to_owned(),
-    }
+    };
+    (sha, "git")
 }
 
 fn resolve_build_dirty(cwd: &Path) -> &'static str {
@@ -57,11 +70,14 @@ fn resolve_build_dirty(cwd: &Path) -> &'static str {
             };
         }
     }
-    match Command::new("git")
-        .args(["status", "--porcelain", "--untracked-files=no"])
-        .current_dir(cwd)
-        .output()
-    {
+    let mut cmd = Command::new("git");
+    cmd.args(["status", "--porcelain", "--untracked-files=no", "--"]);
+    for rel in BUILD_INPUT_PATHS {
+        if cwd.join(rel).exists() {
+            cmd.arg(rel);
+        }
+    }
+    match cmd.current_dir(cwd).output() {
         Ok(out) if out.status.success() => {
             if String::from_utf8_lossy(&out.stdout).trim().is_empty() {
                 "false"
@@ -75,15 +91,8 @@ fn resolve_build_dirty(cwd: &Path) -> &'static str {
 }
 
 fn emit_git_rerun_hints(start: &Path) {
-    // P1-H1 & CR#1: Re-run build script when crate or path-dependency sources/manifests
-    // change so `OCX_BUILD_DIRTY` never sticks at `false` after local edits.
-    for rel in [
-        "src",
-        "Cargo.toml",
-        "Cargo.lock",
-        "../ocx-protocol/src",
-        "../ocx-protocol/Cargo.toml",
-    ] {
+    // P1-H1 & CR-R2#1: Watch the exact same host + protocol paths queried by `git status`.
+    for rel in BUILD_INPUT_PATHS {
         let path = start.join(rel);
         if path.exists() {
             println!("cargo:rerun-if-changed={}", path.display());

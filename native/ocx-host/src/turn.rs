@@ -16,8 +16,8 @@ use crate::sse_helpers::{
 use crate::state::{AttemptLog, HostState};
 use crate::turn_guard::{
     InFlightAttempt, PreResponseGuard, build_coordinator, build_passthrough_response,
-    error_with_request_id, failed_attempt, header_content_type, max_attempts_for_target,
-    policy_rejected_attempt, record_non_stream_final, rewrite_model_field,
+    combo_target_send_allowance, error_with_request_id, failed_attempt, header_content_type,
+    max_attempts_for_target, policy_rejected_attempt, record_non_stream_final, rewrite_model_field,
 };
 use crate::upstream_http::{UpstreamError, post_responses};
 
@@ -94,8 +94,21 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         if ordinal > 0 && !coord.can_replay() {
             break;
         }
-        let has_more_targets = target_idx + 1 < plan.targets.len();
-        let max_target_attempts = max_attempts_for_target(target);
+        let targets_after = plan.targets.len().saturating_sub(target_idx + 1);
+        let has_more_targets = targets_after > 0;
+        let configured_attempts = max_attempts_for_target(target);
+        // CR-R2#8: Apply per-target combo holdback so earlier retry streaks leave
+        // a send slot for every later declared target.
+        let max_target_attempts = if plan.is_combo {
+            combo_target_send_allowance(
+                coord.budget().policy(),
+                coord.budget().spent(),
+                targets_after,
+                configured_attempts,
+            )
+        } else {
+            configured_attempts
+        };
 
         for local_try in 0..max_target_attempts {
             let has_more_local_retries = local_try + 1 < max_target_attempts;

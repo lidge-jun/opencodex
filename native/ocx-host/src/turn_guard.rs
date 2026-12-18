@@ -342,6 +342,26 @@ pub fn build_coordinator(plan: &RoutePlan) -> TurnCoordinatorState {
     TurnCoordinatorState::with_config(policy, OutputCommitGateOptions::default())
 }
 
+/// CR-R2#8: Matches `comboTargetSendBudget` in `src/server/responses/core-combo.ts:223-239`.
+/// Holds back one send per later declared combo target so an earlier target's
+/// local retry streak cannot starve downstream targets of their send slot.
+pub fn combo_target_send_allowance(
+    policy: ExecutionBudgetPolicy,
+    spent_before_target: u32,
+    targets_declared_after_this_one: usize,
+    configured_attempts: u32,
+) -> u32 {
+    let target_base = ExecutionBudgetPolicy::codex_text_guarded().base_send_allowance;
+    let held_for_later = targets_declared_after_this_one as u32;
+    let ceiling = policy
+        .max_total_model_sends
+        .saturating_sub(held_for_later)
+        .max(1);
+    let allowed_cumulative = ceiling.min(spent_before_target.saturating_add(target_base));
+    let per_target_cap = allowed_cumulative.saturating_sub(spent_before_target).max(1);
+    configured_attempts.min(per_target_cap)
+}
+
 pub fn max_attempts_for_target(target: &ResolvedTarget) -> u32 {
     match &target.provider.transient_retry_on_5xx {
         Some(cfg) if cfg.enabled && cfg.attempts > 1 => cfg.attempts,

@@ -44,6 +44,7 @@ pub fn not_found_response(method: &str, path: &str) -> Response<RespBody> {
 }
 
 pub const BUILD_SHA: &str = env!("OCX_BUILD_SHA");
+pub const BUILD_SHA_SOURCE: &str = env!("OCX_BUILD_SHA_SOURCE");
 
 pub fn build_dirty() -> bool {
     !matches!(option_env!("OCX_BUILD_DIRTY"), Some("false"))
@@ -60,6 +61,7 @@ pub fn handle_healthz(state: &HostState) -> Response<RespBody> {
             "port": state.port(),
             "engine": "rust-m1",
             "buildSha": BUILD_SHA,
+            "buildShaSource": BUILD_SHA_SOURCE,
             "buildDirty": build_dirty(),
         }),
     )
@@ -141,8 +143,14 @@ pub fn handle_logs(state: &HostState) -> Response<RespBody> {
 }
 
 pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
-    let (range, surface) = parse_usage_query(uri.query());
-    // CR#5: Do not return unfiltered usage labeled with an unsupported filter.
+    let Ok((range, surface)) = parse_usage_query(uri.query()) else {
+        return error_json_response(
+            StatusCode::BAD_REQUEST,
+            "unsupported_filter",
+            "Malformed query encoding on /api/usage",
+        );
+    };
+    // CR#5 & CR-R2#3: Validate decoded filters; do not return unfiltered usage under another filter.
     if range != "all" || surface != "all" {
         return error_json_response(
             StatusCode::BAD_REQUEST,
@@ -162,21 +170,74 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
     )
 }
 
-fn parse_usage_query(query: Option<&str>) -> (String, String) {
-    let mut range = "all".to_owned();
-    let mut surface = "all".to_owned();
+fn parse_usage_query(query: Option<&str>) -> Result<(String, String), ()> {
+    let mut range: Option<String> = None;
+    let mut surface: Option<String> = None;
     if let Some(q) = query {
         for pair in q.split('&') {
-            if let Some((k, v)) = pair.split_once('=') {
-                match k {
-                    "range" if !v.is_empty() => range = v.to_owned(),
-                    "surface" if !v.is_empty() => surface = v.to_owned(),
-                    _ => {}
+            if pair.is_empty() {
+                continue;
+            }
+            let (raw_k, raw_v) = pair.split_once('=').unwrap_or((pair, ""));
+            let k = percent_decode_query_component(raw_k).ok_or(())?;
+            let v = percent_decode_query_component(raw_v).ok_or(())?;
+            // Fail closed on any explicit unsupported/empty value (including duplicates).
+            match k.as_str() {
+                "range" => {
+                    if range.as_deref().is_none_or(|cur| cur == "all") {
+                        range = Some(v);
+                    }
                 }
+                "surface" => {
+                    if surface.as_deref().is_none_or(|cur| cur == "all") {
+                        surface = Some(v);
+                    }
+                }
+                _ => {}
             }
         }
     }
-    (range, surface)
+    Ok((
+        range.unwrap_or_else(|| "all".to_owned()),
+        surface.unwrap_or_else(|| "all".to_owned()),
+    ))
+}
+
+fn percent_decode_query_component(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' => {
+                if i + 2 >= bytes.len() {
+                    return None;
+                }
+                let hi = hex_nibble(bytes[i + 1])?;
+                let lo = hex_nibble(bytes[i + 2])?;
+                out.push((hi << 4) | lo);
+                i += 3;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

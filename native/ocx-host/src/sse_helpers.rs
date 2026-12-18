@@ -239,13 +239,21 @@ fn classify_terminal_error_status(error_type: Option<&str>, error_code: Option<&
     502
 }
 
+/// CR-R2#4: Treat an SSE frame as a bare `error` event ONLY when the JSON payload
+/// either declares `type: "error"` or omits `type` while carrying `event: error`.
+/// Never let an `event: error` name override a conflicting typed Responses event
+/// (e.g. `type: "response.completed"`).
+pub fn is_bare_error_event(event_name: Option<&str>, ev_type: Option<&str>) -> bool {
+    ev_type == Some("error") || (ev_type.is_none() && event_name == Some("error"))
+}
+
 pub fn extract_bare_error_evidence(
     event_name: Option<&str>,
     data: &str,
 ) -> Option<BareErrorEvidence> {
     let parsed: Value = serde_json::from_str(data).ok()?;
     let ev_type = parsed.get("type").and_then(Value::as_str);
-    if ev_type != Some("error") && event_name != Some("error") {
+    if !is_bare_error_event(event_name, ev_type) {
         return None;
     }
     let err_obj = parsed.get("error").filter(|v| v.is_object()).unwrap_or(&parsed);
@@ -279,25 +287,23 @@ pub fn classify_pre_output_sse_error(
 ) -> Option<PreOutputSseError> {
     let parsed: Value = serde_json::from_str(data).ok()?;
     let ev_type = parsed.get("type").and_then(Value::as_str);
-    let is_error_event = ev_type == Some("error") || event_name == Some("error");
+    let is_error_event = is_bare_error_event(event_name, ev_type);
     let is_failed_event = ev_type == Some("response.failed");
     if !is_error_event && !is_failed_event {
         return None;
     }
 
-    if is_failed_event {
-        let root_has_output = parsed
-            .get("output")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| !arr.is_empty());
-        let nested_has_output = parsed
-            .get("response")
-            .and_then(|r| r.get("output"))
-            .and_then(Value::as_array)
-            .is_some_and(|arr| !arr.is_empty());
-        if root_has_output || nested_has_output {
-            return None;
-        }
+    let root_has_output = parsed
+        .get("output")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    let nested_has_output = parsed
+        .get("response")
+        .and_then(|r| r.get("output"))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    if root_has_output || nested_has_output {
+        return None;
     }
 
     let code = extract_error_code_from_json(&parsed);

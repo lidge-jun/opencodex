@@ -5,7 +5,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
-use hyper::header::{ACCEPT, AUTHORIZATION, CONNECTION, CONTENT_TYPE, HOST};
+use hyper::header::{ACCEPT, AUTHORIZATION, CONNECTION, CONTENT_TYPE, HOST, HeaderValue};
 use hyper::{HeaderMap, Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::{TcpStream, lookup_host};
@@ -54,6 +54,11 @@ pub struct ParsedHttpUrl {
 
 pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamError> {
     let trimmed = base_url.trim();
+    if trimmed.contains('#') {
+        return Err(UpstreamError::InvalidUrl(format!(
+            "URI fragment not allowed in '{trimmed}'"
+        )));
+    }
     let rest = trimmed
         .strip_prefix("http://")
         .ok_or_else(|| UpstreamError::InvalidUrl(format!("unsupported scheme in '{trimmed}'")))?;
@@ -100,6 +105,23 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
         path_and_query.push_str(q);
     }
 
+    // CR-R2#2: Validate final origin-form HTTP request target & Host header upfront so
+    // unusable URLs (raw spaces, fragments, control chars, `//authority`) fail closed.
+    let valid_origin_target = !path_and_query.starts_with("//")
+        && !path_and_query.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        && hyper::Uri::try_from(path_and_query.as_str())
+            .is_ok_and(|u| u.scheme().is_none() && u.authority().is_none());
+    if !valid_origin_target {
+        return Err(UpstreamError::InvalidUrl(format!(
+            "invalid HTTP request target '{path_and_query}' in '{trimmed}'"
+        )));
+    }
+    if HeaderValue::from_str(&host_header).is_err() {
+        return Err(UpstreamError::InvalidUrl(format!(
+            "invalid Host header '{host_header}' in '{trimmed}'"
+        )));
+    }
+
     Ok(ParsedHttpUrl {
         host,
         port,
@@ -109,11 +131,24 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
 }
 
 fn parse_authority(authority: &str) -> Result<(String, u16), UpstreamError> {
+    if authority.contains('@')
+        || authority.bytes().any(|b| b <= 0x20 || b == 0x7f)
+    {
+        return Err(UpstreamError::InvalidUrl(format!(
+            "invalid authority '{authority}'"
+        )));
+    }
     if let Some(bracketed) = authority.strip_prefix('[') {
         let end = bracketed
             .find(']')
             .ok_or_else(|| UpstreamError::InvalidUrl(format!("malformed IPv6 '{authority}'")))?;
         let host = bracketed[..end].to_owned();
+        // CR-R2#9: Reject empty bracketed host such as `http://[]?region=us`.
+        if host.is_empty() {
+            return Err(UpstreamError::InvalidUrl(format!(
+                "empty bracketed host in '{authority}'"
+            )));
+        }
         let after = &bracketed[end + 1..];
         let port = if let Some(port_str) = after.strip_prefix(':') {
             port_str
@@ -130,13 +165,18 @@ fn parse_authority(authority: &str) -> Result<(String, u16), UpstreamError> {
     }
 
     match authority.rsplit_once(':') {
-        Some((host, port_str)) if !host.is_empty() => {
+        Some((host, port_str)) => {
+            if host.is_empty() {
+                return Err(UpstreamError::InvalidUrl(format!(
+                    "missing host in '{authority}'"
+                )));
+            }
             let port = port_str
                 .parse::<u16>()
                 .map_err(|_| UpstreamError::InvalidUrl(format!("invalid port in '{authority}'")))?;
             Ok((host.to_owned(), port))
         }
-        _ => Ok((authority.to_owned(), 80)),
+        None => Ok((authority.to_owned(), 80)),
     }
 }
 

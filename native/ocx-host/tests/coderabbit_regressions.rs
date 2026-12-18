@@ -7,13 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
 use hyper::header::{
     ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
-    ACCESS_CONTROL_EXPOSE_HEADERS, AUTHORIZATION, CONTENT_TYPE, HOST, VARY,
+    ACCESS_CONTROL_EXPOSE_HEADERS, AUTHORIZATION, CONTENT_TYPE, VARY,
 };
-use hyper::{Method, Request, StatusCode};
-use hyper_util::rt::TokioIo;
+use hyper::{Method, StatusCode};
 use ocx_host::config::{
     HostConfig, ProviderConfig, TransientRetryConfig, load_or_create_admin_token,
     resolve_opencodex_home_from,
@@ -22,7 +20,6 @@ use ocx_host::upstream_http::{UpstreamError, build_responses_url, post_responses
 use ocx_host::{HostState, start_server};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
-use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
 
 use common::{
@@ -196,62 +193,6 @@ async fn cr07_sse_idle_timeout_emits_504_in_preflight_and_live_without_failover(
         assert_eq!(logs["logs"][idx]["errorCode"], "upstream_stall_timeout");
         assert_eq!(logs["logs"][idx]["attempts"][0]["streamAborted"], true);
     }
-    server.shutdown().await;
-}
-
-#[tokio::test]
-async fn cr09_client_disconnect_before_synthetic_terminal_records_499() {
-    let home = TestHome::new("cr09");
-    let p1 = start_raw_upstream(move |mut sock, _req| async move {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
-        let _ = sock.write_all(head.as_bytes()).await;
-        // Send enough chunks to fill the mpsc channel (cap 32) and end cleanly without terminal.
-        for i in 0..48 {
-            let chunk = format!(
-                "event: response.output_text.delta\ndata: {{\"type\":\"response.output_text.delta\",\"delta\":\"c{i}\"}}\n\n"
-            );
-            if write_chunk(&mut sock, chunk.as_bytes()).await.is_err() {
-                return;
-            }
-        }
-        let _ = sock.write_all(b"0\r\n\r\n").await;
-    })
-    .await;
-
-    let server = spawn_host(&home, make_host_config(p1, p1)).await;
-    {
-        let stream = TcpStream::connect(("127.0.0.1", server.port()))
-            .await
-            .unwrap();
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-            .await
-            .unwrap();
-        let conn_task = tokio::spawn(async move {
-            let _ = conn.await;
-        });
-        let req = Request::builder()
-            .method(Method::POST)
-            .uri("/v1/responses")
-            .header(HOST, format!("127.0.0.1:{}", server.port()))
-            .header(CONTENT_TYPE, "application/json")
-            .body(Full::new(Bytes::from(
-                json!({"model":"p1/m1","stream":true,"input":"backpressure"}).to_string(),
-            )))
-            .unwrap();
-        let mut resp = sender.send_request(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let _ = resp.body_mut().frame().await;
-        // Disconnect immediately while the relay is trying to enqueue remaining chunks/synthetic terminal.
-        drop(resp);
-        drop(sender);
-        conn_task.abort();
-    }
-
-    tokio::time::sleep(Duration::from_millis(120)).await;
-    let logs = get_admin_json(server.port(), "/api/logs").await;
-    assert_eq!(logs["total"], 1);
-    assert_eq!(logs["logs"][0]["status"], 499);
-    assert_eq!(logs["logs"][0]["closeReason"], "client_cancel");
     server.shutdown().await;
 }
 

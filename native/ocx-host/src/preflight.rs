@@ -9,11 +9,12 @@ use ocx_protocol::{
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::relay_settle::observe_relayed_frame;
+use crate::relay_settle::{observe_relayed_frame, parse_json_lenient};
 use crate::sse_helpers::{
     BareErrorEvidence, classify_pre_output_sse_error, extract_bare_error_evidence,
     extract_error_code_from_json, extract_error_status_from_json, extract_error_type_from_json,
     extract_incomplete_reason_from_json, extract_usage_from_json, frame_to_bytes,
+    is_bare_error_event,
 };
 use crate::state::UsageTotals;
 use crate::upstream_http::UpstreamResponse;
@@ -176,9 +177,10 @@ impl PreflightAcc {
                 if ev.data.trim() == "[DONE]" {
                     continue;
                 }
-                let parsed = serde_json::from_str::<Value>(&ev.data).ok();
+                let parsed = parse_json_lenient(&ev.data);
                 let ev_type = parsed.as_ref().and_then(|v| v.get("type")).and_then(Value::as_str);
-                let is_bare_error = ev_type == Some("error") || ev.event.as_deref() == Some("error");
+                // CR-R2#4: Never let `event: error` override a conflicting typed Responses event.
+                let is_bare_error = is_bare_error_event(ev.event.as_deref(), ev_type);
 
                 if is_bare_error {
                     let veto = is_body_replay_veto(&ev.data);

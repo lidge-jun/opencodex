@@ -25,7 +25,7 @@ use crate::security::{
     is_json_content_type, is_loopback_host_header, is_loopback_origin_header,
     resolve_loopback_bind_ip,
 };
-use crate::state::HostState;
+use crate::state::{HostState, USAGE_READ_FLUSH_TIMEOUT, USAGE_SHUTDOWN_FLUSH_TIMEOUT};
 use crate::turn::handle_post_responses;
 use crate::turn_guard::{apply_data_plane_cors_headers, error_with_request_id};
 
@@ -197,7 +197,9 @@ async fn serve_loop(
 
     conn_cancel.cancel();
     let _ = tokio::time::timeout(CONN_FLUSH_TIMEOUT, tracker.wait_all_closed()).await;
-    state.flush_usage_log_async().await;
+    let _ = state
+        .flush_usage_log_bounded(USAGE_SHUTDOWN_FLUSH_TIMEOUT)
+        .await;
 }
 
 fn spawn_connection(
@@ -275,11 +277,16 @@ async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Respons
         return match (method.clone(), path) {
             (Method::GET, "/api/system/memory") => handle_system_memory(&state),
             (Method::GET, "/api/logs") => {
-                state.flush_usage_log_async().await;
+                // CR-R2#7: Bounded flush falls back to in-memory snapshot if disk stalls.
+                let _ = state
+                    .flush_usage_log_bounded(USAGE_READ_FLUSH_TIMEOUT)
+                    .await;
                 handle_logs(&state)
             }
             (Method::GET, "/api/usage") => {
-                state.flush_usage_log_async().await;
+                let _ = state
+                    .flush_usage_log_bounded(USAGE_READ_FLUSH_TIMEOUT)
+                    .await;
                 handle_usage(&state, &uri)
             }
             _ => not_found_response(method.as_str(), path),

@@ -29,6 +29,13 @@ async fn e1_healthz_exposes_build_sha_and_build_dirty() {
             || (build_sha.len() == 40 && build_sha.bytes().all(|b| b.is_ascii_hexdigit())),
         "unexpected buildSha: {build_sha}"
     );
+    let build_sha_source = parsed["buildShaSource"]
+        .as_str()
+        .expect("buildShaSource must be string");
+    assert!(
+        matches!(build_sha_source, "git" | "env"),
+        "unexpected buildShaSource: {build_sha_source}"
+    );
     assert!(
         parsed["buildDirty"].is_boolean(),
         "buildDirty must be boolean: {parsed}"
