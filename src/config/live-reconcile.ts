@@ -14,12 +14,13 @@ import {
   clearConfigTopLevelDeletionIntent,
   configHasRebaseProvenance,
   configRebaseDeletionKeys,
+  hasPendingConfigTopLevelDeletion,
   CONFIG_REBASE_PROVENANCE_KEY,
   projectConfigRebaseProvenance,
 } from "./rebase-provenance";
 import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } from "./mutation-lock";
 import { ConfigWritePublishedError, persistConfigUnlocked, readRawConfigJson } from "./persist-unlocked";
-import { configDiagnosticsFromRaw, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
+import { configDiagnosticsFromRaw, openaiBatchConfigError, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
 import { normalizePersistedClaudeCode } from "./load-degrade";
 import { reconcileApiKeys } from "./api-key-reconcile";
 import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology } from "./live-topology";
@@ -47,6 +48,25 @@ const claudeCodeBaseline = new WeakMap<OcxConfig, unknown>();
  * reconciliation paths below.
  */
 const liveConfigBaseline = new WeakMap<OcxConfig, OcxConfig>();
+
+// The legacy submission opt-in and the read-only key are alternatives. Treat them as
+// one value so disjoint edits cannot create a policy neither writer requested.
+const BATCH_ACCESS_KEYS = ["openaiBatch", "openaiBatchAccess"] as const;
+
+function adoptBatchPolicy(live: OcxConfig, persisted: OcxConfig, fallbackBaseline: OcxConfig): void {
+  const armed = liveConfigBaseline.get(live);
+  const baseline = armed ?? fallbackBaseline;
+  if (BATCH_ACCESS_KEYS.some(key => hasPendingConfigTopLevelDeletion(live, key) || !deepEqual(live[key], baseline[key]))) return;
+  if (BATCH_ACCESS_KEYS.every(key => deepEqual(live[key], persisted[key]))) return;
+  // This policy is already on disk. Advance only its baseline immediately, even if
+  // an unrelated pricing edit fails later, so a retry cannot restore stale access.
+  for (const target of armed ? [live, armed] : [live]) {
+    if (persisted.openaiBatch === undefined) delete target.openaiBatch;
+    else target.openaiBatch = structuredClone(persisted.openaiBatch);
+    if (persisted.openaiBatchAccess === undefined) delete target.openaiBatchAccess;
+    else target.openaiBatchAccess = persisted.openaiBatchAccess;
+  }
+}
 
 /** Adopt a committed manual selection without advancing unrelated live merge baselines. */
 export function adoptPersistedCodexAccountSelection(
@@ -543,8 +563,9 @@ export function reconcileLiveConfigFromDisk(config: OcxConfig, persistedBaseline
     config as unknown as Record<string, unknown>,
     persistedBaseline as unknown as Record<string, unknown>,
     persisted as unknown as Record<string, unknown>,
-    new Set([...LIVE_TOPOLOGY_KEYS, ...(claudeGuardArmed ? ["claudeCode"] : [])]),
+    new Set([...LIVE_TOPOLOGY_KEYS, ...BATCH_ACCESS_KEYS, ...(claudeGuardArmed ? ["claudeCode"] : [])]),
   );
+  adoptBatchPolicy(config, persisted, persistedBaseline);
   applyConfigObjectChildDeletions(config, childDeletions);
 
   if (claudeGuardArmed && !pendingLiveClaudeMutation) {
@@ -605,6 +626,8 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
   if (pinError) throw new Error(pinError);
   let published = false;
   const persist = (candidate: OcxConfig): void => {
+    const batchError = openaiBatchConfigError(candidate);
+    if (batchError) throw new Error(batchError);
     if (modelCostReplacements.has(config)) {
       const validation = validateConfigCandidate(candidate);
       if (!validation.ok) throw new Error(validation.error);
@@ -638,10 +661,13 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
             ownConfigValue(config as unknown as Record<string, unknown>, key),
             ownConfigValue(baseline as unknown as Record<string, unknown>, key))) diskDeletedKeys.delete(key);
         }
-        const deletedKeys = new Set([...diskDeletedKeys, ...configRebaseDeletionKeys(config)]);
         const skipped = detached
           ? new Set(["claudeCode"])
           : new Set([...LIVE_TOPOLOGY_KEYS, "claudeCode", CONFIG_REBASE_PROVENANCE_KEY]);
+        for (const key of BATCH_ACCESS_KEYS) skipped.add(key);
+        adoptBatchPolicy(config, persistedDiagnostics.config, baseline);
+        // An adopted setting supersedes its old persisted deletion marker.
+        const deletedKeys = new Set([...diskDeletedKeys, ...configRebaseDeletionKeys(config)]);
         if (!detached) {
           const provenanceExists = configHasRebaseProvenance(config) || configHasRebaseProvenance(persistedDiagnostics.config);
           // Without provenance, disk-only keys remain subject to the legacy whole-
@@ -659,9 +685,6 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
             "compactionRecovery",
             // The CLI can opt in to Antigravity task delegation while the server still has no agyDelegation section.
             "agyDelegation",
-            // The Batch CLI reads the file. A policy switch can remove one key and add the
-            // other while the running proxy only knows about the original key.
-            "openaiBatch", "openaiBatchAccess",
           ]);
           for (const key of Object.keys(persistedDiagnostics.config as unknown as Record<string, unknown>)) {
             if (!rebaseableKeys.has(key)) skipped.add(key);

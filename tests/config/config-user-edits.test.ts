@@ -728,6 +728,62 @@ test("unrelated live saves preserve a disk switch between Batch policies without
   expect(live.openaiBatchAccess).toBeUndefined();
 });
 
+test("OAuth and ordinary saves keep an unsaved read-only choice intact as one Batch policy", () => {
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const beforeLogin = loadConfig();
+  live.openaiBatchAccess = "read-only";
+  writeDiskConfig({ openaiBatch: { enabled: true } });
+  reconcileLiveConfigFromDisk(live, beforeLogin);
+  expect(live.openaiBatch).toBeUndefined();
+  expect(live.openaiBatchAccess).toBe("read-only");
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatch).toBeUndefined();
+  expect(diskConfig().openaiBatchAccess).toBe("read-only");
+});
+
+test("a conflicting live Batch policy cannot replace a valid file on an ordinary save", () => {
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const before = diskConfig();
+  live.openaiBatch = { enabled: true };
+  live.openaiBatchAccess = "read-only";
+  expect(() => saveConfigPreservingClaudeCode(live)).toThrow("openaiBatch");
+  expect(diskConfig()).toEqual(before);
+});
+
+test("a new disk opt-in supersedes an old Batch deletion but not a pending deletion", () => {
+  const initial = loadConfig();
+  deleteConfigTopLevelKey(initial, "openaiBatchAccess");
+  saveConfig(initial);
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const edited = loadConfig();
+  edited.openaiBatchAccess = "read-only";
+  saveConfig(edited);
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatchAccess).toBe("read-only");
+  expect(diskConfig().configRebaseProvenance).toBeUndefined();
+
+  const beforeLogin = loadConfig();
+  deleteConfigTopLevelKey(live, "openaiBatchAccess");
+  reconcileLiveConfigFromDisk(live, beforeLogin);
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatchAccess).toBeUndefined();
+});
+
+test("an explicit Batch deletion wins over an opt-in absent at proxy startup", () => {
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const beforeLogin = loadConfig();
+  writeDiskConfig({ openaiBatchAccess: "read-only" });
+  deleteConfigTopLevelKey(live, "openaiBatchAccess");
+  reconcileLiveConfigFromDisk(live, beforeLogin);
+  expect(live.openaiBatchAccess).toBeUndefined();
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatchAccess).toBeUndefined();
+});
+
 test("a live save respects removal of a disk-only Batch opt-in", () => {
   const live = loadConfig();
   armClaudeCodeBaseline(live);

@@ -27,8 +27,9 @@ After recursive reconciliation under the config mutation lock, it reapplies that
 deletion) and validates the final candidate before publication. This prevents concurrent mode
 changes from mixing Custom fields into Flat/Automatic policies, and honors replacement even
 when the submitted base rates equal the old baseline. Unrelated saves still adopt disk edits.
-This includes both [Batch access settings](config.md), so saving a price cannot drop a
-switch to retrieval-only access made on disk after startup.
+Both [Batch access settings](config.md) form one policy. OAuth and live saves adopt a disk
+policy and its baseline together unless a local edit is pending. Even a failed pricing PUT
+must leave a later change to retrieval-only access intact, as covered by the route tests above.
 `src/cli/models-runtime.ts` reads the complete policy in `cost` and projects only base rates in
 `effectiveCost`. `set-price` reads the current row first and carries that model's policy into
 the replacement row, so a base-rate edit never silently drops a Flat or Custom policy; its receipt

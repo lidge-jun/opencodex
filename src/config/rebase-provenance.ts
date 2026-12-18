@@ -149,6 +149,11 @@ export function applyConfigObjectChildDeletions(
   }
 }
 
+/** An uncommitted deletion is live intent even if the key was already absent at startup. */
+export function hasPendingConfigTopLevelDeletion(config: OcxConfig, key: keyof OcxConfig): boolean {
+  return config[key] === undefined && pendingTopLevelDeletions.get(config)?.has(key) === true;
+}
+
 export function clearPendingConfigTopLevelDeletions(config: OcxConfig): void {
   pendingTopLevelDeletions.delete(config);
 }
