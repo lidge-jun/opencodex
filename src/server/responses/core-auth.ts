@@ -2,7 +2,7 @@ import { markProxyError } from "../../lib/client-error-body";
 import { applyClaudeBridgePoolSession } from "../claude-bridge-pool-session";
 import type { OcxProviderConfig, OcxConfig } from "../../types";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
-import type { CodexAuthContext } from "../../codex/auth-context";
+import type { CodexAuthContext, ResolveCodexAuthContextOptions } from "../../codex/auth-context";
 import type { RouteResult } from "../../router";
 import { routeConcreteModel } from "../../router";
 import type { HandleResponsesOptions } from "./core-options";
@@ -241,6 +241,7 @@ export async function resolveResponsesCodexAuth(
   credentialDomainWasRewritten = false,
   retainAccountForUploadedFiles = false,
   serviceTier?: string,
+  daybreakSelection?: ResolveCodexAuthContextOptions["daybreakSelection"],
 ): Promise<ResponsesAuthResolution> {
   let authCtx: CodexAuthContext | undefined;
   // Ingress already refuses assertion_only; a later internal hop must not reach a pool or
@@ -314,7 +315,8 @@ export async function resolveResponsesCodexAuth(
         codexAuthPolicy: options.codexAuthPolicy,
         accountId: route.codexAccountId,
         modelId: route.modelId,
-        ...(isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(route.modelId)
+        ...(daybreakSelection ? { daybreakSelection }
+          : isCanonicalOpenAiForwardProvider(route.provider) && isCodexDaybreakAlias(route.modelId)
           ? { daybreakSelection: { model: route.provider.codexDaybreakModel } } : {}),
         substituteMainCredentialForDirect: substituteMainCredential,
         requestScopedMainCredential,

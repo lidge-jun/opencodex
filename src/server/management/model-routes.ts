@@ -464,7 +464,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   if (url.pathname === "/api/catalog" && req.method === "GET") {
     // Shared with GET|HEAD /v1/catalog (#809) so both planes emit identical bytes.
     const { serializePersistedCatalog, persistedCodexVersion } = await import("../catalog-download");
-    const serialized = await serializePersistedCatalog();
+    const serialized = await serializePersistedCatalog(config);
     // No size ceiling here on purpose: this route's behavior predates the shared serializer
     // and a 2,000-model catalog (~92 MB, within the supported bound) must keep working.
     if (serialized.body === null) return jsonResponse({ error: "catalog not found" }, 404, req, config);
@@ -713,9 +713,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       if (!(error instanceof ClientPathError)) throw error;
       return jsonResponse({ error: error.message }, 400, req, config);
     }
-    if ((requested === "t3code" || requested === "raycast" || requested === "droid" || requested === "qoder" || requested === "qoder-cn" || requested === "workbuddy" || requested === "workbuddy-ai") && shouldInjectApiAuthHeader(config)) {
+    if ((requested === "t3code" || requested === "github-copilot-app" || requested === "github-copilot" || requested === "raycast" || requested === "droid" || requested === "qoder" || requested === "qoder-cn" || requested === "workbuddy" || requested === "workbuddy-ai") && shouldInjectApiAuthHeader(config)) {
       return jsonResponse({
-        error: `${requested === "t3code" ? "T3 Code" : requested === "droid" ? "Factory Droid" : requested.startsWith("qoder") ? "Qoder" : requested.startsWith("workbuddy") ? "WorkBuddy" : "Raycast"} export requires an unauthenticated loopback destination; this listener requires an admission header the client cannot supply.`,
+        error: `${requested === "github-copilot-app" ? "GitHub Copilot Desktop App" : requested === "github-copilot" ? "GitHub Copilot CLI" : requested === "t3code" ? "T3 Code" : requested === "droid" ? "Factory Droid" : requested.startsWith("qoder") ? "Qoder" : requested.startsWith("workbuddy") ? "WorkBuddy" : "Raycast"} export requires an unauthenticated loopback destination; this listener requires an admission header the client cannot supply.`,
         reason: "non_loopback",
       }, 400, req, config);
     }

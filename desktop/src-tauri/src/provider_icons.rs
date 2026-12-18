@@ -61,6 +61,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("meta-model", "meta.svg"),
     ("meta-muse", "meta.svg"),
     ("mistral", "mistral-color.svg"),
+    ("mistral-vibe-acp", "mistral-color.svg"),
     ("minimax", "minimax.svg"),
     ("minimax-cn", "minimax.svg"),
     ("moonshot", "moonshot-color.svg"),

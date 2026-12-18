@@ -34,11 +34,11 @@ import {
   META_MUSE_CONTEXT_WINDOW,
   META_MUSE_MODELS,
   META_MUSE_WONDER_MODEL,
-  MINIMAX_M31_DEFAULT_REASONING_EFFORT,
-  MINIMAX_M31_FLASH,
-  MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS,
   MINIMAX_MODELS,
   MINIMAX_MODELS_BEFORE_M31,
+  MINIMAX_MODELS_BEFORE_M4,
+  MINIMAX_MODEL_DEFAULT_REASONING_EFFORTS,
+  MINIMAX_MODEL_MAX_OUTPUT_TOKENS,
   MINIMAX_MODEL_CONTEXT_WINDOWS,
   NEURALWATT_MODEL_HINTS,
   GOOGLE_GEMINI_API_MODELS,
@@ -161,17 +161,16 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
       destinationBaseUrls,
     };
   }),
-  ...["minimax", "minimax-cn"].map(provider => ({
-    provider,
-    from: MINIMAX_MODELS_BEFORE_M31,
+  ...["minimax", "minimax-cn"].flatMap(provider => [MINIMAX_MODELS_BEFORE_M4, MINIMAX_MODELS_BEFORE_M31].map(from => ({
+    provider, from,
     to: MINIMAX_MODELS,
-    contextWindows: { [MINIMAX_M31_FLASH]: MINIMAX_MODEL_CONTEXT_WINDOWS[MINIMAX_M31_FLASH]! },
-    maxOutputTokens: { [MINIMAX_M31_FLASH]: MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS },
-    defaultReasoningEfforts: { [MINIMAX_M31_FLASH]: MINIMAX_M31_DEFAULT_REASONING_EFFORT },
+    contextWindows: MINIMAX_MODEL_CONTEXT_WINDOWS,
+    maxOutputTokens: MINIMAX_MODEL_MAX_OUTPUT_TOKENS,
+    defaultReasoningEfforts: MINIMAX_MODEL_DEFAULT_REASONING_EFFORTS,
     // #7807: Custom destinations keep their roster and partial metadata maps.
     destinationBaseUrls: ["https://api.minimax.io/v1", "https://api.minimaxi.com/v1", "https://api.minimax.cn/v1"]
       .flatMap(url => [url, `${url}/chat/completions`]),
-  })),
+  }))),
   ...[
     {
       provider: "alibaba-token-plan", from: ALIBABA_TOKEN_PLAN_MODELS_BEFORE_1017, to: ALIBABA_TOKEN_PLAN_MODELS,

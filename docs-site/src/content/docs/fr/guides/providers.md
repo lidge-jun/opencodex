@@ -310,7 +310,7 @@ existante n'est pas concernée.
 
 ## 3. Catalogue des clés API
 
-opencodex fournit 116 préréglages intégrés : 94 à clé, 18 OAuth, trois locaux et un préréglage par défaut de
+opencodex fournit 121 préréglages intégrés : 97 à clé, 18 OAuth, cinq locaux et un préréglage par défaut de
 transfert ChatGPT. Dans le tableau de bord, le sélecteur **Ajouter un fournisseur** ouvre le tableau de bord du
 fournisseur à clé, valide la clé et l'enregistre ; la validation dépend du fournisseur. Parmi les entrées notables :
 
@@ -710,6 +710,8 @@ Faites pointer opencodex vers un serveur local compatible OpenAI, généralement
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (API Responses, le préréglage active l'inférence de phase des messages) |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## Tout point de terminaison compatible OpenAI
 

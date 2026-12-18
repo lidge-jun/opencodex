@@ -183,6 +183,10 @@ actualización de protocolo del cliente.
 
 En el punto final Responses, cuando una solicitud declara un catálogo de herramientas, una respuesta de paso a través nativa que llama a una herramienta ejecutada por el cliente fuera de ese catálogo falla el turno en lugar de retransmitir la llamada: un evento `response.failed` con el código de error `undeclared_tool_call`, luego `data: [DONE]`; JSON almacenado en memoria intermedia devuelve HTTP 502 con el mismo código. El rechazo se ejecuta antes de que la respuesta pueda entrar en estado de continuación, y se desactiva solo para `authMode: "forward"` proveedores o una solicitud sin catálogo declarado.
 
+Cuando el puente de Responses rechaza una llamada a una herramienta no declarada en una solicitud directa, `error.type` y `error.code` son ambos `invalid_request_error` en las respuestas de flujo continuo y en las almacenadas en memoria intermedia, para que el cliente deje de reintentar la misma solicitud. El mensaje termina con el nombre que llamó el modelo, por ejemplo `(called tool: linear_list_issues)`, cuando ese nombre tiene como máximo 64 letras, dígitos, `_`, `.` o `-` y no contiene nada que parezca una credencial; si no, es solo la frase fija. En un combo, el puente conserva el error aguas arriba y la frase fija para que el enrutador pueda probar un respaldo antes de que ninguna salida llegue al cliente.
+
+En las rutas traducidas que no son `authMode: "forward"`, el proxy comprueba las llamadas a herramientas antes del puente si el catálogo está explícitamente vacío (`tools: []`) o la solicitud reproduce historial mediante `previous_response_id`. Las llamadas rechazadas en ese paso mantienen `upstream_error` como tipo y `undeclared_tool_call` como código.
+
 Los puntos finales Chat Completions y Messages honran catálogos de herramientas diferidos: esos clientes pueden declarar un catálogo parcial y descubrir el resto en entorno de ejecución a través de su propio registro de herramientas, que, no la instantánea del catálogo traducida, posee el límite de declaración completo. Una llamada fuera de la lista declarada se retransmite para que el cliente valide; una llamada inventada contra un `tools: []` explícitamente vacío todavía se rechaza, porque no existe ningún registro diferido bajo una declaración vacía. Esto se aplica a las rutas nativas administradas y las respuestas traducidas, incluidas las llamadas de herramientas de cliente en las respuestas finales de búsqueda alojada, imagen o video. Solo se aplica la declaración del turno actual; los catálogos omitidos, parciales y solo alojados mantienen su comportamiento existente. Las rutas de reenvío de llamadas conservan su exención y las operaciones internas alojadas no se ven afectadas. Esas denegaciones mantienen el código `undeclared_tool_call` en cada cable:
 
 - **Chat Completions:** una trama `data:` que contiene un objeto OpenAI-estilo `error` que lleva el código, entonces el flujo se cierra sin una finalización satisfactoria o `[DONE]`; JSON almacenado en memoria intermedia devuelve HTTP 502 con el código.
@@ -203,6 +207,7 @@ Por separado, en cada cable de entrada, una llamada con espacio de nombres `defa
 | --- | --- | --- | --- |
 | OpenAI Responses | `POST /v1/responses` | Responses JSON | Responses SSE o Responses JSON marcos de texto sobre WebSocket |
 | OpenAI Chat Completions | `POST /v1/chat/completions` | `chat.completion` JSON | `chat.completion.chunk` SSE terminado en `[DONE]` |
+| OpenAI Embeddings | `POST /v1/embeddings` | Embeddings JSON | No se aplica |
 | Anthropic Messages | `POST /v1/messages` | Anthropic `message` JSON | Anthropic Messages SSE |
 | Anthropic recuento de tokens | `POST /v1/messages/count_tokens` | `{ "input_tokens": number }` | No se requiere |
 | Descubrimiento del modelo | `GET /v1/models` | Catálogo o instantánea de escritorio explícita | No se requiere |
@@ -475,6 +480,12 @@ El texto de rechazo permanece separado del texto de respuesta: las finalizacione
 Debido a que la ruta de ejecución interna está basada en Responses, un adaptador de proveedor puede imponer un conjunto de características más estrecho. Por ejemplo, una característica de solicitud que no puede ser representada por el adaptador seleccionado se devuelve como un error en lugar de cambiar silenciosamente su significado.
 
 <a id="post-v1messages-and-count_tokens"></a>
+
+## `POST /v1/embeddings`
+
+`POST /v1/embeddings` atiende una solicitud de embeddings compatible con OpenAI para un `provider/model` explícito. El adaptador del proveedor debe ser `openai-chat`, y el id nativo debe ser una entrada exacta de `embeddingModels`. Un id de modelo sin proveedor, un id de combo, un proveedor desconocido o un modelo que no está en la lista responden `404` con `model_not_found` y no se envían aguas arriba. Un proveedor cuyo `authMode` es `oauth` o `forward` es rechazado. Los combos de embeddings quedan fuera de alcance, y la entrada de Link no expone esta ruta. El socket de loopback sin autenticación la sirve igual que `POST /v1/chat/completions`.
+
+La admisión coincide con Chat Completions: se aceptan el bearer de `Authorization` y `x-opencodex-api-key`, y se rechaza `x-api-key`. El alcance de modelos de una clave configurada se aplica al proveedor y al id nativo resueltos. El cuerpo JSON puede incluir `model`, `input`, `dimensions`, `encoding_format` (`float` o `base64`) y `user`. Cualquier otro campo se rechaza. `model` se sustituye por el id nativo antes del envío, y los valores de `Authorization`, `x-api-key` y `x-opencodex-api-key` del cliente no se reenvían. La credencial del proveedor se envía como `Authorization`. Un destino privado o de metadatos se rechaza salvo que `allowPrivateNetwork` esté activo, y no se envía nada. Un cuerpo JSON de éxito del proveedor se devuelve sin cambios. Cualquier otro estado aguas arriba, incluido un redirect, se convierte en un error fijo. No se hace eco del cuerpo, del texto de estado ni de `Location`. `prompt_tokens` y `total_tokens` del objeto `usage` aguas arriba se guardan en el registro de la solicitud como tokens de entrada y totales, con cero tokens de salida. El uso ausente no se estima y la solicitud no se reintenta.
 
 ## `POST /v1/messages` y `count_tokens`
 

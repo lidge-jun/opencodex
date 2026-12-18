@@ -210,7 +210,7 @@ Kiro のログインには Kiro CLI が必要です。Unix では `curl -fsSL ht
 
 ## 3. API キーカタログ
 
-opencodex には組み込みプリセットが 116 個含まれています。キー方式 94、OAuth 18、ローカル 3、
+opencodex には組み込みプリセットが 121 個含まれています。キー方式 97、OAuth 18、ローカル 5、
 デフォルト ChatGPT 転送プリセット 1 です。ダッシュボードの **Add provider** ピッカーはキー発行ページを開き、
 入力したキーを検証した後保存します(検証はプロバイダー固有です)。主な項目は以下のとおりです:
 
@@ -546,6 +546,8 @@ opencodex をローカルの OpenAI 互換サーバーに向けてください �
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1`（Responses API。プリセットでメッセージ phase の推定が有効になります） |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## すべての OpenAI 互換エンドポイント
 

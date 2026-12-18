@@ -40,6 +40,8 @@ type ResponsesTerminalReporter = (status: ResponsesTerminalStatus) => void;
 type ResponsesPayloadObserver = (payload: string) => void;
 
 export interface WsData {
+  /** One-shot, called synchronously right before the next frame is written (#9414 upstream-account commit). */
+  beforeFirstSend?: () => void;
   client?: UsageClient;
   responsesActivity?: CodexWebSocketActivity;
   nativeControl?: NativeResponseControl;
@@ -222,14 +224,37 @@ function frameLeavesAcpThread(frame: Record<string, unknown>, thread: string): b
     || (typeof source.history_initialization === "string" && /fork/i.test(source.history_initialization)));
 }
 
+/**
+ * Codex Desktop repeats `history_initialization: "new"` on every tool round of a new history's turn
+ * (#9734). The generation a new-history frame opened remembers that frame's turn, so only the first
+ * frame of the turn retires the previous generation and the later rounds can claim what it kept.
+ */
+const newHistoryTurnByConnection = new WeakMap<NonNullable<WsData["acpResumeConnection"]>, string>();
+
+/** The turn id of a frame whose own turn metadata names the handshake thread's turn and no fork parent. */
+function newHistoryTurn(frame: Record<string, unknown>, thread: string): string | undefined {
+  const client = isPlainObject(frame.client_metadata) ? frame.client_metadata : undefined;
+  const metadata = client ? turnMetadataRecord(client[CODEX_TURN_METADATA_HEADER]) : undefined;
+  if (!metadata || metadata.thread_id !== thread || metadata.request_kind !== "turn") return undefined;
+  if (metadata.forked_from_thread_id != null) return undefined;
+  const turn = metadata.turn_id;
+  return typeof turn === "string" && turn.length > 0 && turn.trim() === turn ? turn : undefined;
+}
+
 export function acpResumeConnectionForFrame(data: WsData, frame: Record<string, unknown>, headers: Headers) {
   const current = data.acpResumeConnection;
   if (!current || current.lifetime.signal.aborted || data.link) return undefined;
   const alternate = frame.conversation != null || frame.previous_response_id != null || Object.hasOwn(frame, "stream_id")
     || frameLeavesAcpThread(frame, current.thread);
-  if (alternate || codexTurnStartsNewHistory(frame, headers, "websocket")) {
+  const startsNew = codexTurnStartsNewHistory(frame, headers, "websocket");
+  const turn = startsNew && !alternate ? newHistoryTurn(frame, current.thread) : undefined;
+  if (turn !== undefined && newHistoryTurnByConnection.get(current) === turn) return current;
+  // Any other frame ends the run of repeated markers: a later marker of that turn starts fresh again.
+  newHistoryTurnByConnection.delete(current);
+  if (alternate || startsNew) {
     current.lifetime.abort();
     data.acpResumeConnection = newAcpResumeConnection(current.thread, current.owner);
+    if (turn !== undefined) newHistoryTurnByConnection.set(data.acpResumeConnection, turn);
   }
   return alternate ? undefined : data.acpResumeConnection;
 }
@@ -355,6 +380,8 @@ export function buildWarmupCompletionFrames(frame: Record<string, unknown>): str
 
 export function sendTextFrame(ws: ServerWebSocket<WsData>, payload: string): void {
   if (ws.readyState !== OPEN) throw new WsSendDroppedError();
+  const beforeSend = ws.data.beforeFirstSend;
+  if (beforeSend) { ws.data.beforeFirstSend = undefined; beforeSend(); }
   const result = ws.send(payload);
   if (result === 0) throw new WsSendDroppedError();
   // Bun returns -1 when queued with backpressure. That is accepted; a later 0 is the hard failure.

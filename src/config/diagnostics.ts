@@ -1,4 +1,5 @@
 import { aliasTemplateError } from "../providers/alias-template";
+import { validateAgyDelegationConfigCandidate } from "../agy-delegation/config";
 import { CLAUDE_CLASSIFIER_EFFORTS, isClaudeClassifierEffort } from "../claude/classifier-routing";
 import { redactSecretString } from "../lib/redact";
 import { parseDashboardTrustedProxy } from "./dashboard-trusted-proxy";
@@ -9,6 +10,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as z from "zod/v4";
+import { autoSpeedSchema } from "./schema/auto-speed";
 import { compactionRecoveryConfigError } from "./schema/compaction-recovery";
 import { nativeReasoningRetentionConfigError } from "./schema/native-reasoning-retention";
 import { WORKFLOW_BUDGET_SHAPE_HINT, workflowBudgetConfigError } from "./schema/workflow-budget";
@@ -818,7 +820,26 @@ export function telemetryConfigError(value: unknown): string | null {
   return "schema_invalid: telemetry" + (field ? "." + field : "") + ": " + (issue?.message ?? "invalid configuration");
 }
 
+function agyDelegationConfigError(value: unknown): string | null {
+  const raw = rawConfigRecord(value)?.agyDelegation;
+  if (raw === undefined) return null;
+  const issues = validateAgyDelegationConfigCandidate(raw);
+  if (!issues.length) return null;
+  const first = issues[0]!;
+  return redactSecretString(`schema_invalid: ${first.path.join(".")}: ${first.message}`);
+}
+
 export function validateConfigCandidate(value: unknown): { ok: true; config: OcxConfig } | { ok: false; error: string } {
+  // The read schema tolerates hand-edited settings. A write must not silently erase them.
+  const autoSpeed = rawConfigRecord(value)?.autoSpeed;
+  if (autoSpeed !== undefined) {
+    const result = autoSpeedSchema.safeParse(autoSpeed);
+    if (!result.success) {
+      const issue = result.error.issues[0];
+      const field = issue?.path.join(".");
+      return { ok: false, error: redactSecretString(`schema_invalid: autoSpeed${field ? "." + field : ""}: ${issue?.message ?? "invalid configuration"}`) };
+    }
+  }
   if (!ultraFastAccountIdsSchema.safeParse(rawConfigRecord(value)?.ultraFastAccountIds).success) {
     return { ok: false, error: "schema_invalid: ultraFastAccountIds: expected an array of nonempty account IDs" };
   }
@@ -903,6 +924,7 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
     ?? dashboardTrustedProxyConfigError(value)
     ?? metricsExportConfigError(value)
     ?? openaiBatchConfigError(value)
+    ?? agyDelegationConfigError(value)
     ?? serviceHealthRecoveryConfigError(value)
     ?? telemetryConfigError(value)
     ?? skillsConfigError(value);

@@ -16,6 +16,7 @@ import type { OcxConfig } from "../types";
 import { resolveAdvisorModelForRoute } from "./advisor-destination";
 import { configuredAnthropicInstance } from "../providers/anthropic-instance";
 import { isCommandCodeDecisionRoute } from "../providers/command-code-decision-models";
+import { isDeclaredEmbeddingModel } from "../providers/embedding-models";
 import { requiresVisionPreprocessing } from "../vision";
 import { resolvePinnedEffort } from "./effort-policy";
 
@@ -140,6 +141,7 @@ export function nativeMessagesDeclineReason(
   config: OcxConfig,
   selector: NativeMessagesSelector = {},
 ): NativeMessagesDeclineReason | undefined {
+  if (isDeclaredEmbeddingModel(route.provider, route.modelId)) return "compatibility-reject";
   if (!resolveProtocolSettings(config, route.providerName).rollout.managedMessagesNative) return "rollout-disabled";
   const provider = route.provider;
   if (provider.adapter !== "anthropic") return "cross-wire-ir";
