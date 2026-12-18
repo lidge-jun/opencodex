@@ -31,16 +31,24 @@ export async function createBatchStage(destinationDir: string, fallbacks: readon
   const destination = realpathSync(destinationDir);
   const device = statSync(destination, { bigint: true }).dev;
   const seen = new Set<string>();
+  let unverified = false;
   for (const candidate of [destination, ...fallbacks]) {
     try {
       const path = realpathSync(candidate);
       if (seen.has(path)) continue;
       seen.add(path);
-      if (statSync(path, { bigint: true }).dev === device && await trustedAncestry(path))
-        return mkdtempSync(join(path, ".ocx-batch-"));
+      if (statSync(path, { bigint: true }).dev !== device) continue;
+      if (!await trustedAncestry(path)) {
+        unverified = true;
+        continue;
+      }
+      return mkdtempSync(join(path, ".ocx-batch-"));
     } catch (error) {
       if (!["EACCES", "EPERM", "EROFS", "ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
     }
   }
-  throw new Error("No writable trusted staging directory on this filesystem. Choose a directory controlled by your account.");
+  const hint = unverified
+    ? "Check permissions on the directory and its parents up to the volume root, or choose another trusted volume."
+    : "Choose a writable directory controlled by your account.";
+  throw new Error(`No writable trusted staging directory on this filesystem. ${hint} To preview without saving, keep --dry-run and omit --output FILE.`);
 }

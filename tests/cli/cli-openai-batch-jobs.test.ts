@@ -222,6 +222,38 @@ describe("offline Batch JSONL export", () => {
     }
   });
 
+  test.skipIf(process.platform !== "win32")("explains an unverified staging path without exposing the input or submitting", async () => {
+    const { setWindowsOwnerAclRunnerForTests } = await import("../../src/lib/windows-owner-acl");
+    const load = mock(never);
+    const fetcher = mock(never);
+    const out = spyOn(console, "log").mockImplementation(() => {});
+    const err = spyOn(console, "error").mockImplementation(() => {});
+    const output = join(home, "private-filename.jsonl");
+    const before = readdirSync(home).sort();
+    setWindowsOwnerAclRunnerForTests(() => ({ success: false, timedOut: true, stdout: "" }));
+    try {
+      const preview = [...submit, "--dry-run", "--json"];
+      expect(await handleOpenAiBatchCommand([...preview, "--output", output], load, fake(fetcher), human)).not.toBe(0);
+      expect(out).not.toHaveBeenCalled();
+      const message = err.mock.calls.flat().join(" ");
+      expect(message).toContain("volume root");
+      expect(message).toContain("keep --dry-run");
+      expect(message).toContain("omit --output");
+      expect(message).not.toContain(prompt);
+      expect(message).not.toContain(home);
+      expect(message).not.toContain("private-filename");
+      expect(readdirSync(home).sort()).toEqual(before);
+      expect(await handleOpenAiBatchCommand(preview, load, fake(fetcher), human)).toBe(0);
+      expect(JSON.parse(String(out.mock.calls[0][0])).submitted).toBe(false);
+      expect(load).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      setWindowsOwnerAclRunnerForTests(null);
+      err.mockRestore();
+      out.mockRestore();
+    }
+  });
+
   test.skipIf(process.platform !== "win32")("checks inherited permissions on the direct Windows staging parent", async () => {
     const { createBatchStage } = await import("../../src/cli/openai-batch-stage");
     const { setWindowsOwnerAclRunnerForTests, windowsOwnerAclDefaultRunnerForTests } = await import("../../src/lib/windows-owner-acl");
