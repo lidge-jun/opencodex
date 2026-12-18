@@ -250,6 +250,8 @@ export interface HandleResponsesOptions {
   clientDeclaredEmptyToolCatalog?: boolean;
   nativeReasoningReplay?: ReadonlyMap<string, string>;
   nativeReasoningMint?: { owner?: NativeReasoningOwner };
+  /** The Claude turn asked for Codex Persistent; kept only for `inboundWire: "anthropic"`. */
+  claudePersistentInstructions?: boolean;
   /** The Claude client's typed `web_search_*` / `web_fetch_*` declarations; kept only for `inboundWire: "anthropic"`. */
   anthropicServerTools?: readonly Record<string, unknown>[];
   /** The original Messages choice names a typed hosted Advisor, possibly with a duplicate name. */

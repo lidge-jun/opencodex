@@ -51,17 +51,21 @@ fields are copied, and the runtime compatibility clamp removes the level on olde
 Claude Code has no Persistent effort, so `src/claude/persistent-mode.ts` gives the Claude ingress
 two ways to ask for it: a `<selector>--persistent` model id and `persistent` in the generated-agent
 effort directive. The suffix is decoded only when the full id names no real model (a model-map
-entry, a Desktop alias, a catalog row, or a model a provider lists) and the router's destination
-for the base (`previewRouteModel`) can run Persistent by the same rule as `supportsPersistent`. Discovery lists the sibling only for readable
-native ids that the catalog pins with Persistent. After `src/server/claude-messages.ts` settles the
-route, a translated turn whose effort is Persistent on a canonical ChatGPT native model receives the
-pinned `persistent_instructions` and turn-budget developer messages after its leading developer
-messages; the deadline starts at the current refresh window so the prefix stays cacheable.
-`count_tokens` appends the same texts before estimating. A redirect to a route without Persistent
-receives no texts, and the adapter lowers the effort as before.
-`tests/claude-integration/claude-persistent-mode.test.ts` and
-`tests/claude-integration/claude-messages-persistent-effort.test.ts` cover decoding, collisions,
-placement and parity.
+entry, a Desktop alias, a catalog row, or a model a provider lists under its name or alias, the
+whole id included) and the router's destination for the base (`previewRouteModel`) can run
+Persistent by the same rule as `supportsPersistent`, `noReasoningModels` included. Discovery lists
+the sibling only for readable native ids that the catalog pins with Persistent.
+
+The Persistent texts are added per physical attempt, not at ingress. A Claude turn that asks for
+Persistent carries `_claudePersistentInstructions`; on the canonical ChatGPT destination,
+`src/adapters/openai-responses/persistent-mode-input.ts` adds the pinned `persistent_instructions`
+and turn-budget developer messages after the leading developer messages only when the final wire
+effort is `disabled`. A combo child or policy-fallback hop therefore receives the texts exactly when
+it sends Persistent. The deadline starts at the current refresh window so the prefix stays
+cacheable, and `count_tokens` appends the same texts when the destination supports Persistent.
+`tests/claude-integration/claude-persistent-mode.test.ts`,
+`tests/claude-integration/claude-messages-persistent-effort.test.ts` and
+`tests/responses/persistent-mode-input.test.ts` cover decoding, collisions, placement and parity.
 
 `persistEffortClamp` in `src/codex/runtime.ts` compares the existing diagnostic's runtime path and
 version and the order-independent sets of removed efforts and affected models before writing.

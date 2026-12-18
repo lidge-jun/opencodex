@@ -108,6 +108,7 @@
   "passthrough-headers.test.ts": "responses",
   "passthrough-media-type.test.ts": "responses",
   "passthrough-override.test.ts": "responses",
+  "persistent-mode-input.test.ts": "responses",
   "persistent-request-path.test.ts": "responses",
   "plaintext-v2-agent-messages.test.ts": "responses",
   "pool-retry-client-metadata.test.ts": "responses",

@@ -4,13 +4,14 @@
  * Codex runs a Persistent turn as three parts: `reasoning.effort: "disabled"`, the catalog's
  * `persistent_instructions` in a `<persistent_mode>` developer fragment, and the
  * `persistent_turn_budget` instructions with a rendered deadline. Claude Code can send none of
- * them, so this module supplies the selector that requests Persistent and the instruction text
- * the Codex harness would have added.
+ * them. This module owns the selector that requests Persistent; the canonical wire adds the texts
+ * per attempt (`src/adapters/openai-responses/persistent-mode-input.ts`).
  */
 import type { OcxConfig, OcxProviderConfig } from "../types";
+import { modelInList } from "../types";
 import { UPSTREAM_NATIVE_ENTRIES } from "../codex/catalog/metadata";
-import { persistentNativePin, validPersistentModelMessages } from "../codex/catalog/persistent-reasoning";
-import { configuredPersistentReasoning, isPersistentReasoningEffort } from "../reasoning-effort";
+import { persistentModeTexts, persistentNativePin } from "../codex/catalog/persistent-reasoning";
+import { configuredPersistentReasoning } from "../reasoning-effort";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
 import { knownModelIdsForProvider, previewRouteModel } from "../router";
 import { resolveInboundModel } from "./inbound-model-options";
@@ -33,17 +34,22 @@ function listsModel(providerName: string, provider: OcxProviderConfig, modelId: 
 
 /**
  * True when a decoded route names a model the catalog or a provider lists. A qualified route asks
- * its own provider; a bare id asks every provider, as the router's model-list lookup does.
+ * the provider its namespace names (by name or alias); any id, including one whose slash is part
+ * of the model name, is also looked up whole across every provider, as the router's model-list
+ * lookup does.
  */
 function namesKnownModel(route: string, config: OcxConfig): boolean {
+  const providers = Object.entries(config.providers);
   const slash = route.indexOf("/");
   if (slash >= 0) {
-    const providerName = route.slice(0, slash);
-    const provider = config.providers[providerName];
-    return provider !== undefined && listsModel(providerName, provider, route.slice(slash + 1), config);
+    const namespace = route.slice(0, slash);
+    const modelId = route.slice(slash + 1);
+    if (providers.some(([name, provider]) => (name === namespace || provider.alias === namespace)
+      && listsModel(name, provider, modelId, config))) return true;
+  } else if (UPSTREAM_NATIVE_ENTRIES.has(route)) {
+    return true;
   }
-  if (UPSTREAM_NATIVE_ENTRIES.has(route)) return true;
-  return Object.entries(config.providers).some(([name, provider]) => listsModel(name, provider, route, config));
+  return providers.some(([name, provider]) => listsModel(name, provider, route, config));
 }
 
 /** The destination the router would pick for `route`, without creating combo selection state. */
@@ -57,8 +63,10 @@ function previewDestination(route: string, config: OcxConfig): { provider: OcxPr
 }
 
 function destinationSupportsPersistent(destination: { provider: OcxProviderConfig; modelId: string }): boolean {
-  if (isCanonicalOpenAiForwardProvider(destination.provider) && persistentNativePin(destination.modelId) !== undefined) return true;
-  return destination.provider.disabled !== true && configuredPersistentReasoning(destination.provider, destination.modelId);
+  const { provider, modelId } = destination;
+  if (provider.disabled === true || modelInList(provider.noReasoningModels, modelId)) return false;
+  if (isCanonicalOpenAiForwardProvider(provider) && persistentNativePin(modelId) !== undefined) return true;
+  return configuredPersistentReasoning(provider, modelId);
 }
 
 /**
@@ -92,64 +100,10 @@ export function decodeClaudePersistentSelector(
   return routeSupportsPersistent(resolveInboundModel(base, cc), config) ? base : null;
 }
 
-function formatDeadline(epochSeconds: number): string {
-  return `${new Date(epochSeconds * 1000).toISOString().slice(0, 19).replace("T", " ")} UTC`;
-}
-
-/**
- * The developer texts Codex adds to a Persistent turn on native `slug`, or null when the catalog
- * has none. The deadline starts at the current refresh window rather than the request time, so
- * every request inside one window renders the same text and keeps the prompt cache; Codex likewise
- * renews the deadline once per refresh interval.
- */
-export function persistentModeTexts(slug: string, nowMs: number): string[] | null {
-  const pin = persistentNativePin(slug);
-  const messages = pin ? validPersistentModelMessages(pin.model_messages) : undefined;
-  if (!messages) return null;
-  const budget = messages.persistent_turn_budget as {
-    instructions: string;
-    deadline_template: string;
-    budget_seconds: number;
-    refresh_interval_seconds?: number;
-  };
-  const refresh = budget.refresh_interval_seconds ?? budget.budget_seconds;
-  const nowSeconds = Math.floor(nowMs / 1000);
-  const windowStart = nowSeconds - (nowSeconds % refresh);
-  const deadline = budget.deadline_template.replace("{{ deadline }}", formatDeadline(windowStart + budget.budget_seconds));
-  return [
-    `<persistent_mode>\n${messages.persistent_instructions.trim()}\n</persistent_mode>`,
-    `<developer_instructions>${budget.instructions}</developer_instructions>\n\n${deadline}`,
-  ];
-}
-
-/**
- * Add the Persistent developer messages to a translated Responses body once its route is settled.
- * They follow any leading developer messages, which carry the caller's system prompt, so the
- * prefix stays stable. Nothing is added unless the body asks for Persistent and the settled route
- * is a native model on the canonical ChatGPT destination whose catalog row carries the texts.
- */
-export function applySettledPersistentMode(
-  body: Rec,
-  route: { provider: OcxProviderConfig; modelId: string },
-  nowMs: number,
-): boolean {
-  const reasoning = body.reasoning;
-  if (!reasoning || typeof reasoning !== "object" || !isPersistentReasoningEffort((reasoning as Rec).effort)) return false;
-  if (!isCanonicalOpenAiForwardProvider(route.provider) || !Array.isArray(body.input)) return false;
-  const texts = persistentModeTexts(route.modelId, nowMs);
-  if (!texts) return false;
-  const input = body.input as unknown[];
-  let at = 0;
-  while (at < input.length && (input[at] as Rec | null)?.role === "developer") at++;
-  const items = texts.map(text => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] }));
-  body.input = [...input.slice(0, at), ...items, ...input.slice(at)];
-  return true;
-}
-
 /** Append the Persistent texts to an Anthropic `system` so a token count matches the real turn. */
 export function applyPersistentModeToSystem(body: Rec, route: string, config: OcxConfig, nowMs: number): boolean {
   const destination = previewDestination(route, config);
-  const texts = destination && isCanonicalOpenAiForwardProvider(destination.provider)
+  const texts = destination && isCanonicalOpenAiForwardProvider(destination.provider) && destinationSupportsPersistent(destination)
     ? persistentModeTexts(destination.modelId, nowMs)
     : null;
   if (!texts) return false;
