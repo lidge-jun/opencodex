@@ -428,3 +428,9 @@ committing it.
   chevron in a single black ink on a transparent ground. The Logs and Usage client marks list it as
   monochrome, so dark themes invert it like the other single-ink client marks. Used for the `goat`
   client.
+
+## GitHub Copilot Desktop App
+
+- `github-copilot-color.svg` — reused without modification from the existing
+  GitHub Copilot provider asset in this repository (`8dc2dea9`). The artwork
+  uses a single dark ink, so the client mark is masked to follow the theme.

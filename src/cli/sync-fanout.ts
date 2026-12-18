@@ -14,7 +14,7 @@ export type HomeResult = { state: "synced" | "stale" | "skipped" | "failed"; exi
 export type ChildResult = { linkId: string; alias: string; state: "synced" | "skipped" | "failed" | "timed-out"; reason: string | null; exit: number | null; hint?: string };
 export type FanoutDocument = { schema: "ocx.sync.fanout/1"; home: HomeResult; fanout: { state: "ran" | "disabled" | "not-applicable" | "failed"; reason: string | null }; children: ChildResult[] };
 /** The reason on a synced row whose requested restart did not certainly happen (040 decision 1). Each one exits 6. */
-export type RestartNote = "restart-skipped:link-active" | "restart-skipped:activity-unknown" | "restart-skipped:windows"
+export type RestartNote = "restart-skipped:link-active" | "restart-skipped:activity-unknown" | "restart-skipped:child-busy" | "restart-skipped:windows"
   | "restart-unsupported:ocx-child" | "restart-not-run" | "restart-result-unknown";
 /** readActivity: a fresh status read for this link; null when unknown (D5: unknown is never idle). */
 export type ChildRunOptions = { restart?: ChildRestartRequest; readActivity: () => Promise<{ inFlight: number } | null> };
@@ -110,6 +110,7 @@ export function restartNote(done: SyncThenRestart<{ state: string; reason: strin
     case "ocx-child": return "restart-unsupported:ocx-child";
     case "activity-unknown": return "restart-skipped:activity-unknown";
     case "link-active": return "restart-skipped:link-active";
+    case "child-busy": return "restart-skipped:child-busy";
     case "second-not-run": return "restart-not-run";
   }
 }
@@ -120,6 +121,7 @@ function childRestartHint(reason: string, link: LinkRecord, restart: ChildRestar
   const retry = `ocx sync --child ${link.id} --restart-children${restart === "codex" ? "=codex --yes" : ""}`;
   switch (reason as RestartNote) {
     case "restart-skipped:link-active": return `A model request was running on ${link.alias}; its Codex was not restarted. Retry when it is idle: ${retry}.`;
+    case "restart-skipped:child-busy": return `Codex on ${link.alias} was not idle, so its SSH app-server was not restarted. Retry when it is idle: ${retry}.`;
     case "restart-skipped:activity-unknown": return cause === "absent"
       ? `This Home's OpenCodex runtime did not report ${link.alias}'s activity; restart or update it, then retry ${retry}.`
       : `The Home could not read ${link.alias}'s activity (the status read failed or timed out); retry ${retry}.`;

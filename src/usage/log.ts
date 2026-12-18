@@ -30,6 +30,7 @@ import type { AttemptTierOutcome, CacheAffinityLogReason, CacheAffinityOutcome, 
 import { normalizeRouteDecisionTrace, type RouteDecisionTraceV1 } from "../routing/trace";
 import { parseProtocolTraceV1, type ProtocolTraceV1 } from "../protocols/dto";
 import { requestBodyField, type RequestBodyFacts } from "./request-body";
+import { inferenceProviderField, type InferenceProviderFields } from "./inference-provider";
 import { ACCOUNT_LOG_LABEL_RE, CODEX_ACCOUNT_LOG_LABEL_RE } from "../codex/account-label";
 import { claudeCompatibilityReason, normalizeClaudeFeatureCodes, type ClaudeFeatureCode } from "../claude/compatibility";
 import type { UpstreamCondition } from "../lib/upstream-condition";
@@ -117,7 +118,7 @@ export function isKnownCacheTelemetryProvenance(value: unknown): value is CacheT
   return typeof value === "string" && KNOWN_CACHE_PROVENANCE.has(value as CacheTelemetryProvenance);
 }
 
-export interface PersistedUsageAttempt {
+export interface PersistedUsageAttempt extends InferenceProviderFields {
   ordinal: number;
   provider: string;
   /** Absent on historic attempts and routes whose subscription attribution is unknown. */
@@ -284,7 +285,7 @@ export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | u
   };
 }
 
-export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields {
+export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields, InferenceProviderFields {
   requestedAlias?: string;
   requestId: string;
   /** Best-effort classified client; absent only for records predating attribution. */
@@ -834,6 +835,7 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
       : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
     ...(codexWsStage ? { codexWsStage } : {}),
+    ...inferenceProviderField(attempt),
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),
   };
@@ -1117,6 +1119,7 @@ function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageEntry {
       : {}),
     ...(responseServiceTier ? { responseServiceTier } : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
+    ...inferenceProviderField(entry),
     status: entry.status,
     durationMs: entry.durationMs,
     ...(isNonNegativeFiniteNumber(entry.firstOutputMs)

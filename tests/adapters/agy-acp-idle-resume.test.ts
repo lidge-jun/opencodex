@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { acpPromptBlocks, buildAcpPrompt, MAX_ACP_PROMPT_BYTES, type AcpPromptStats } from "../../src/adapters/agy-acp/acp";
+import { ACP_TRUNCATION_NOTICE, acpPromptBlocks, buildAcpPrompt, MAX_ACP_PROMPT_BYTES, type AcpPromptStats } from "../../src/adapters/agy-acp/acp";
 import { clearKeptSessionsForTests, createAgyAcpAdapter } from "../../src/adapters/agy-acp/adapter";
 import { stageClientTools } from "../../src/adapters/agy-acp/client-tools";
 import {
@@ -296,7 +296,7 @@ describe("Prompt-cache stability and Issue #9344 long-conversation verification"
     const stats: AcpPromptStats[] = [];
     const blocks = acpPromptBlocks(longRequest, false, undefined, s => stats.push(s));
     const rendered = blocks.map(b => b.type === "text" ? b.text : "").join("");
-    expect(rendered.startsWith("[truncated]\n")).toBe(true);
+    expect(rendered.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
     expect(Buffer.byteLength(rendered, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
     expect(rendered).toContain("TURN_2_SHORT_FOLLOWUP_QUESTION");
     expect(rendered).toContain("TURN_1_FINAL_ANSWER");

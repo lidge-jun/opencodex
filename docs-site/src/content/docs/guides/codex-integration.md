@@ -729,10 +729,13 @@ separately opted-in `allowDevinInvalidArgument` case covers only those remaining
 only on an identified compaction request. The emergency attempt shares the original request's
 send budget and never starts a second recovery attempt.
 
-Native encrypted compaction is outside this recovery path: its original error is retained.
-There is no automatic local truncation mode. A response being accepted is not proof that a
-long conversation retained its goals; verify the next turn on the original model before
-treating an emergency summary as a recovered task.
+Native encrypted compaction is outside this recovery path: its original error is retained. A response being accepted is not
+proof that a long conversation retained its goals; verify the next turn on the original model before treating an emergency
+summary as a recovered task. With `"compactionOverflowShrink": true` (default off), a routed compaction that the provider rejects
+before any output with a classified context overflow (HTTP 400, 413, 422 or 5xx) is retried once on the same route and model with a smaller input, the remedy Codex applies to its own local
+compaction: oversized tool outputs keep their beginning and end, then the oldest model responses are left out whole, each with its reasoning, text, tool calls and their outputs,
+while user, developer and system messages, delegated sub-agent task inputs, earlier summaries and unknown items stay. The provider's
+"X tokens > Y" numbers set the target size when given, otherwise the target is half the input. Protected items can keep the retry above that target. Reasoning does not count toward the target and leaves only with its response, because whether the provider receives it depends on the route, so a history dominated by reasoning can still overflow on the retry. The retry shares the send budget and follows the same refusals as `compactionRecovery`, except the requirement to use a different model. A source reached through a cross-provider redirect is not shrunk. If nothing can be shortened, a configured `compactionRecovery` model is tried as before. If the shortened retry fails or overflows again, the original failure is returned and the emergency model is not tried. A terminal replay refusal from the retry is returned with its retry directive instead, as with `compactionRecovery`. The recovered summary notes that history was shortened.
 
 ### Authless Codex Desktop (opt-in)
 
@@ -1328,6 +1331,9 @@ If prerequisites are missing, observation stays off and the model proxy continue
 Saving this preference does not start or stop the current service. Use its separate service
 controls for immediate changes. If a save cannot be confirmed, refresh its status before retrying.
 
+To keep Send open while the ChatGPT account is exhausted and another provider is available, see
+[Codex Desktop routed mode](/guides/codex-desktop-routed-mode/).
+
 A running service does not establish that Codex is connected through it. A normal app launch or
 an app updater can omit the managed connection argument. Save drafts, close Codex, then use
 **Open Codex** in this panel to restore that connection. This control never closes the app for you.
@@ -1461,7 +1467,7 @@ Catalog sync makes the selected sub-agent models available to Codex; see [Codex 
 
 ## Codex account warmup
 
-When a ChatGPT account is added or reauthenticated, OpenCodex normally verifies it before saving with a small streaming request to the Codex Responses backend. It waits for `response.completed`, defaults to `gpt-5.6-luna`, and retries with `gpt-5.5` on HTTP 400 or HTTP 404. Public errors contain fixed failure categories rather than raw upstream response bodies.
+When a ChatGPT account is added or reauthenticated, OpenCodex normally verifies it before saving with a small streaming request to the Codex Responses backend. It waits for `response.completed`, defaults to `gpt-5.6-luna`, and retries with `gpt-5.5` and then `gpt-6-luna` on HTTP 400 or HTTP 404. Public errors contain fixed failure categories rather than raw upstream response bodies.
 
 An HTTP 429 from an attempted warmup is reported as `codex_warmup_rate_limited`. Retry after the temporary restriction clears or the usage limit resets; signing in again does not reset these limits. A failed attempted warmup does not add a new account or replace existing credentials. This differs from quota-confirmed deferred registration below, which can save a restricted account without a model request. HTTP 401/403 failures retain the authentication guidance.
 

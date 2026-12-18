@@ -30,7 +30,7 @@ import {
   getAccountSet,
 } from "../../oauth/store";
 import { refreshKiroAccountModelsDetached } from "../../providers/kiro-model-catalog";
-import { bindCodexDaybreakWire } from "./codex-daybreak-wire";
+import { bindCodexDaybreakWire, isCodexDaybreakAlias, requestsNativeDaybreak } from "./codex-daybreak-wire";
 import type { ProviderAdapter, AdapterRequest } from "../../adapters/base";
 import { copyVertexRequestAuthority, hasVertexRequestAuthority, vertexRequestAuthorityIsCurrent } from "../../lib/gcp-adc";
 import { registerProviderResponseProvenance, releaseProviderRequestSlot, waitForProviderRequestSlot, type ProviderRequestSlot } from "../../providers/request-pacing";
@@ -758,7 +758,8 @@ export async function prepareResponsesTransport(
   const resolveSelectionAdapter = (provider: OcxProviderConfig, retention = config.cacheRetention): ProviderAdapter => {
     if (copilotAutoAdapter) provider = { ...provider, adapter: copilotAutoAdapter };
     const resolved = resolveAdapter(provider, retention, route.providerName);
-    bindCodexDaybreakWire(resolved, provider, route.modelId, admissionState.authCtx, requestState.substituteMainCredential, logCtx);
+    bindCodexDaybreakWire(resolved, provider, route.modelId, admissionState.authCtx, requestState.substituteMainCredential,
+      !isCodexDaybreakAlias(route.modelId) && requestsNativeDaybreak(provider, parsed._rawBody));
     // Capture this physical adapter's destination. A retry/rebind gets a fresh decision, and
     // each build projects a copy so unselected fallbacks retain the original tool catalog.
     const discovery = options.anthropicToolLoadingSource;

@@ -104,6 +104,22 @@ describe("use policy", () => {
     expect(frame(meta("manual"))).toBeUndefined();
   });
 
+  test("an automatic compaction refusal tells the user how to compact instead", () => {
+    const meta = JSON.stringify({ request_kind: "compaction", compaction: { trigger: "auto", implementation: "responses" } });
+    const viaHeader = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, local: true });
+    const viaFrame = agyAcpPolicyRefusal({ headers: new Headers(), inboundTransport: "websocket", local: true,
+      body: { client_metadata: { "x-codex-turn-metadata": meta } } });
+    for (const refusal of [viaHeader, viaFrame]) {
+      expect(refusal?.code).toBe("agy_acp_interactive_only");
+      expect(refusal?.message).toContain("Run /compact");
+      expect(refusal?.message).toContain("compactionRouting with \"auto\" in its triggers");
+    }
+    const memory = agyAcpPolicyRefusal({ headers: new Headers({ "x-openai-subagent": "memory_consolidation" }), body: {}, local: true });
+    expect(memory?.message).not.toContain("/compact");
+    const delegated = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, comboAttempt: true, local: true });
+    expect(delegated?.message).not.toContain("/compact");
+  });
+
   test("a refused combo candidate can hop before any ACP send", () => {
     const response = runWithRequestPeer({ local: true }, () => agyAcpPreflightResponse({
       adapterName: "agy-acp", requestHeaders: new Headers(), forwardHeaders: new Headers(), body: {},

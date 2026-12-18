@@ -116,6 +116,8 @@ describe("service selected-runtime admission", () => {
         };
         const effects: WindowsServiceInstallDeps = {
           ...admission,
+          // A fresh install: no registered task to keep, proven without a live Task Scheduler query.
+          readSchedulerXml: () => "", probeScheduler: () => ({ status: "absent" }),
           recordSchedulerOwnership: () => { order.push("ownership"); return true; },
           removeNativeService: () => { order.push("remove-native"); },
           stopScheduler: () => { order.push("installer-stop"); },
@@ -166,6 +168,7 @@ describe("service selected-runtime admission", () => {
       const deps: WindowsServiceInstallDeps = {
         platform: "win32", configDir: () => home, selectRuntime: () => runtime,
         assertRuntimeWritable: admitted => { probes++; order.push("preflight"); expect(Object.isFrozen(admitted)).toBe(true); },
+        readSchedulerXml: () => "", probeScheduler: () => ({ status: "absent" }),
         recordSchedulerOwnership: () => true, removeNativeService: () => {}, stopScheduler: () => { order.push("stop"); },
         writeSchedulerAssets: () => { order.push("assets"); }, schedulerCommand: () => "",
         assertNativeAccount: () => {}, prepareNativeConfig: () => { order.push("config"); },

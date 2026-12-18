@@ -7,7 +7,7 @@ import { classifySyncResult, childSkipHint } from "./sync-fanout-classify";
 import { OPTIONAL_CLIENT_WARNINGS_HINT, OPTIONAL_CLIENT_WARNINGS_REASON } from "./route-sync-warnings";
 import { parseStrictSemver } from "../lib/strict-semver";
 import type { LinkRecord } from "./store";
-import { RESTART_SKIPPED, type ChildJob, type ChildJobItem, type ChildOpsEnv, type ChildRestart, type ItemOutcome,
+import { RESTART_SKIPPED, RESTART_SKIPPED_CHILD_BUSY, type ChildJob, type ChildJobItem, type ChildOpsEnv, type ChildRestart, type ItemOutcome,
   type ItemRunner } from "./child-ops-types";
 import { withoutCarriedFields, type ChildObservation } from "./child-observations";
 import { pinnedSyncRanNothing, RESTART_RESULT_UNKNOWN, syncThenRestart } from "./sync-then-restart";
@@ -130,8 +130,8 @@ export async function pinnedSync(record: LinkRecord, platform: Platform, restart
  */
 async function syncWithRestart(record: LinkRecord, platform: Platform, requested: ChildRestart,
   env: ChildOpsEnv, idleGate?: { idleAtStart: boolean }, ignoreActivity = false,
-  onSelected?: (version: string | null) => void): Promise<{ sync: SyncResult; restart?: RestartReport; restartUnknown?: true }> {
-  const { sync, restart, restartUnknown } = await syncThenRestart({ requested, platform, childKind: record.childKind,
+  onSelected?: (version: string | null) => void): Promise<{ sync: SyncResult; restart?: RestartReport; restartUnknown?: true; skipReason: string }> {
+  const { sync, restart, restartUnknown, withheld } = await syncThenRestart({ requested, platform, childKind: record.childKind,
     runPinned: next => runPinnedSync(record, platform, next, env, onSelected),
     // linkBusy's rule: unknown (null) counts as in flight. An automatic restart (050 Revision 6) also needs the idle
     // window, both when its item started and just before the restart goes out; a link short of it reads as active.
@@ -142,7 +142,9 @@ async function syncWithRestart(record: LinkRecord, platform: Platform, requested
       if (!idleGate || activity === null) return activity;
       return idleGate.idleAtStart && activity.idle ? activity : { inFlight: Math.max(1, activity.inFlight) };
     } });
-  return { sync, ...(restart ? { restart } : {}), ...(restartUnknown ? { restartUnknown } : {}) };
+  // A skipped restart names who withheld it: the Home's activity gate or the Child's own idle check.
+  const skipReason = withheld === "child-busy" ? RESTART_SKIPPED_CHILD_BUSY : RESTART_SKIPPED;
+  return { sync, ...(restart ? { restart } : {}), ...(restartUnknown ? { restartUnknown } : {}), skipReason };
 }
 
 export function syncOutcome(sync: SyncResult): ItemOutcome {
@@ -235,7 +237,7 @@ export const runSyncItem: ItemRunner = async (record, job, env) => {
   if (typeof platform !== "string") return platform;
   const ignore = job.restart !== "none" && ignoresActivity(record, job, env);
   let selected: string | null | undefined;
-  const { sync, restart, restartUnknown } = await syncWithRestart(record, platform, job.restart, env, idleGate, ignore, version => { selected ??= version; });
+  const { sync, restart, restartUnknown, skipReason } = await syncWithRestart(record, platform, job.restart, env, idleGate, ignore, version => { selected ??= version; });
   // A Child is observed only on a check or an update, so its cached facts outlive a Home or Child update; the sync that
   // just reached it says when they did, and one observe brings them back.
   if (selected !== undefined && observationStale(record, env.readObservation(record.id), selected, env.homeVersion)
@@ -248,7 +250,7 @@ export const runSyncItem: ItemRunner = async (record, job, env) => {
   const outcome = syncOutcome(sync);
   if (restart) outcome.restart = restart;
   // The sync is the job's purpose here; a withheld restart is reported, not a failure (A2).
-  if (restart?.outcome === "skipped" && outcome.state === "succeeded") outcome.reason = RESTART_SKIPPED;
+  if (restart?.outcome === "skipped" && outcome.state === "succeeded") outcome.reason = skipReason;
   return outcome;
 };
 
@@ -272,11 +274,11 @@ export const runRestartCodexItem: ItemRunner = async (record, job, env) => {
   const ignore = ignoresActivity(record, job, env);
   if (!ignore && linkBusy(record, env)) return { state: "busy", reason: RESTART_SKIPPED, restart: { requested, outcome: "skipped" } };
   // Revision 4: same two-step path as sync with a restart, so activity is read again just before the restart goes out.
-  const { sync, restart, restartUnknown } = await syncWithRestart(record, platform, requested, env, undefined, ignore);
+  const { sync, restart, restartUnknown, skipReason } = await syncWithRestart(record, platform, requested, env, undefined, ignore);
   if (restartUnknown) return { state: "uncertain", reason: RESTART_RESULT_UNKNOWN, sync, restart };
   if (restart!.outcome === "unsupported") return syncOutcome(sync).state === "succeeded"
     ? { ...refused("ephemeral-restart"), sync } : { ...syncOutcome(sync), restart: { requested, outcome: "not-run" } };
-  if (restart!.outcome === "skipped") return { state: "busy", reason: RESTART_SKIPPED, sync, restart };
+  if (restart!.outcome === "skipped") return { state: "busy", reason: skipReason, sync, restart };
   return { ...syncOutcome(sync), restart };
 };
 
@@ -378,10 +380,10 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
   if (verdict.state !== "succeeded") return { state: verdict.state, reason: verdict.reason,
     ...(desktop && verdict.reason && Object.hasOwn(DESKTOP_HINTS, verdict.reason) ? { hint: DESKTOP_HINTS[verdict.reason] } : {}), ...verdictVersions };
   // Always resync: an unsupervised stop removed routing and start alone does not reapply it. The restart obeys A2.
-  let { sync, restart, restartUnknown } = await syncWithRestart(record, "posix", job.restart, env);
+  let { sync, restart, restartUnknown, skipReason } = await syncWithRestart(record, "posix", job.restart, env);
   if (sync.state === "skipped" && sync.reason === "child-updating") {
     await env.sleep(POST_UPDATE_SYNC_RETRY_MS);
-    ({ sync, restart, restartUnknown } = await syncWithRestart(record, "posix", job.restart, env));
+    ({ sync, restart, restartUnknown, skipReason } = await syncWithRestart(record, "posix", job.restart, env));
   }
   // The Child's own result names the version it now runs; the Home target stands in when that is not a strict version.
   const installed = verdict.toVersion && verdict.toVersion.length <= 128 && parseStrictSemver(verdict.toVersion) ? verdict.toVersion : target;
@@ -391,7 +393,7 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
   // The update stands in every branch below; only what follows it is reported.
   if (restartUnknown) return { state: "succeeded", reason: RESTART_RESULT_UNKNOWN, ...extra };
   return sync.state === "synced"
-    ? { state: "succeeded", reason: restart?.outcome === "skipped" ? RESTART_SKIPPED
+    ? { state: "succeeded", reason: restart?.outcome === "skipped" ? skipReason
       : sync.reason === OPTIONAL_CLIENT_WARNINGS_REASON ? OPTIONAL_CLIENT_WARNINGS_REASON : null,
     ...(sync.reason === OPTIONAL_CLIENT_WARNINGS_REASON ? { hint: OPTIONAL_CLIENT_WARNINGS_HINT } : {}), ...extra }
     // Revision 4 (4529522006): the update stands, but routing may be gone; the CLI exits 6 for this reason (Section 3).

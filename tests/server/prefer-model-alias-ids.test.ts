@@ -28,6 +28,10 @@ setDefaultTimeout(SERVER_BUDGET_MS);
 
 let home: ReturnType<typeof createTempHome>;
 
+function startAliasListingServer() {
+  return startServer(0, { inspectNativeCodexOwnership: ownedServiceHomeInspection("Model alias listing fixture") });
+}
+
 function aliasConfig(prefer: boolean): OcxConfig {
   return {
     port: 0,
@@ -86,7 +90,7 @@ test("one listing reuses each provider's alias view and the next request observe
     },
   };
   saveConfig(config);
-  const server = startServer(0, { inspectNativeCodexOwnership: ownedServiceHomeInspection("Model alias listing fixture") });
+  const server = startAliasListingServer();
   const compute = modelAliases.effectiveModelAliases;
   const computations = new Map<string, number>();
   const aliasView = spyOn(modelAliases, "effectiveModelAliases").mockImplementation((...args) => {
@@ -129,7 +133,7 @@ test("one listing reuses each provider's alias view and the next request observe
 describe("preferModelAliasIds on /v1/models", () => {
   test("default (off): row id is provider/nativeId, no native_id field", async () => {
     saveConfig(aliasConfig(false));
-    const server = startServer(0);
+    const server = startAliasListingServer();
     try {
       const res = await fetch(new URL("/v1/models", server.url));
       expect(res.status).toBe(200);
@@ -149,7 +153,7 @@ describe("preferModelAliasIds on /v1/models", () => {
 
   test("on: row id becomes the effective alias, native_id preserves original", async () => {
     saveConfig(aliasConfig(true));
-    const server = startServer(0);
+    const server = startAliasListingServer();
     try {
       const res = await fetch(new URL("/v1/models", server.url));
       expect(res.status).toBe(200);
@@ -179,7 +183,7 @@ describe("preferModelAliasIds on /v1/models", () => {
       models: ["test-model"],
     };
     saveConfig(config);
-    const server = startServer(0);
+    const server = startAliasListingServer();
     try {
       const res = await fetch(new URL("/v1/models", server.url));
       expect(res.status).toBe(200);
@@ -201,7 +205,7 @@ test("shared aliases remain qualified, unique and routable", async () => {
   const config = aliasConfig(true);
   config.providers.other = { ...config.providers.seek!, alias: "OTH" };
   saveConfig(config);
-  const server = startServer(0);
+  const server = startAliasListingServer();
   try {
     const body = await (await fetch(new URL("/v1/models", server.url))).json() as { data: { id: string }[] };
     const ids = body.data.map(row => row.id);
@@ -218,7 +222,7 @@ test("a shadowed alias never advertises a different provider's route", async () 
   config.providers.seek!.modelAliases = { "glm-4.7-flash": "plain-native" };
   config.providers.plain = { adapter: "openai-chat", baseUrl: "https://plain.example/v1", liveModels: false, models: ["plain-native"] };
   saveConfig(config);
-  const server = startServer(0);
+  const server = startAliasListingServer();
   try {
     const body = await (await fetch(new URL("/v1/models", server.url))).json() as { data: { id: string; owned_by: string }[] };
     const row = body.data.find(row => row.owned_by === "seek")!;
@@ -244,7 +248,7 @@ test("built-in aliases preserve routable Fast siblings", async () => {
   config.providers.seek!.modelAliases = {};
   config.providers.seek!.supportsServiceTier = true;
   saveConfig(config);
-  const server = startServer(0);
+  const server = startAliasListingServer();
   try {
     const body = await (await fetch(new URL("/v1/models", server.url))).json() as { data: { id: string }[] };
     const fast = body.data.filter(row => row.id.endsWith("--fast"));
@@ -262,7 +266,7 @@ test("Codex and Anthropic discovery retain one unchanged identity per model", as
   const snapshots: string[][][] = [];
   for (const prefer of [false, true]) {
     saveConfig(aliasConfig(prefer));
-    const server = startServer(0);
+    const server = startAliasListingServer();
     try {
       const codex = await (await fetch(new URL("/v1/models?client_version=0.130.0", server.url))).json() as { models: { slug: string }[] };
       const anthropic = await (await fetch(new URL("/v1/models", server.url), { headers: { "anthropic-version": "2023-06-01", "user-agent": "claude-code/2.1.207" } })).json() as { data: { id: string }[] };
@@ -284,7 +288,7 @@ test("Cursor Fast listing keeps the advertised Fast identity", async () => {
   config.defaultProvider = "cursor";
   config.providers = { cursor: { adapter: "openai-chat", baseUrl: "https://cursor.example/v1", liveModels: false, models: ["claude-opus-5"], modelAliases: { "claude-opus-5": "opus-pick" } } };
   saveConfig(config);
-  const server = startServer(0);
+  const server = startAliasListingServer();
   try {
     const body = await (await fetch(new URL("/v1/models", server.url))).json() as { data: { id: string; native_id?: string }[] };
     expect(body.data.map(row => row.id)).toContain("cursor/claude-opus-5-thinking-fast");

@@ -22,7 +22,7 @@ function consumeRequest(operationId: string, tokenId?: string): ManagementContex
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ accountId: "acc-1", tokenId, operationId }),
   });
-  return { req, url, config: {} as OcxConfig, deps: {} as never, version: "test" } as ManagementContext;
+  return { req, url, principal: "gui-session", config: {} as OcxConfig, deps: {} as never, version: "test" } as ManagementContext;
 }
 
 const TOKEN = { tokenId: "tok-live", validityStart: "2026-01-01T00:00:00Z", validityEnd: "2999-01-01T00:00:00Z" };

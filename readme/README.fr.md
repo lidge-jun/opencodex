@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">Une passerelle locale pour vos outils de programmation IA et vos modèles.</h3>
-<p align="center"><b>Utilisez les modèles de votre choix avec Codex, Claude Code, Claude Desktop et Grok Build,<br>et connectez OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code et d’autres outils grâce aux configurations gérées.</b><br>
+<p align="center"><b>Utilisez les modèles de votre choix avec Codex, Claude Code, Claude Desktop et Grok Build,<br>et connectez OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App et d’autres outils grâce aux configurations gérées.</b><br>
 <a href="https://opencodex.me/fr/reference/client-support/">Voir tous les outils pris en charge →</a></p>
 <p align="center">Fait partie de GOAT : faites tourner vos agents de code sur n'importe quel modèle, sur n'importe quelle machine → <a href="https://trygoat.ai">trygoat.ai</a></p>
 

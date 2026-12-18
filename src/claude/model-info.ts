@@ -155,7 +155,7 @@ export function buildAnthropicModelInfos(
   // Presence is the feature gate: the caller passes undefined when `fastRows` is off, so a
   // default install publishes nothing. The predicate answers ELIGIBILITY, not enablement.
   fastRows?: (model: CatalogModel | { provider: string; id: string }) => boolean,
-  ordering?: { modelPickerOrder?: readonly string[]; featured?: readonly string[] },
+  ordering?: { modelPickerOrder?: readonly string[]; modelPickerOrderMode?: OcxConfig["modelPickerOrderMode"]; featured?: readonly string[] },
   // Operator label for a routed row (`providers.<p>.modelDisplayNames`); undefined keeps the
   // raw-id label. Native rows never consult it, so a configured name cannot rename a native.
   routedDisplayName?: (model: CatalogModel) => string | undefined,
@@ -305,12 +305,12 @@ export function buildAnthropicModelInfos(
     if (fastRows?.(m) === true) pushFastVariant(info);
     routedGroups.set(m, out.slice(groupStart));
   }
-  if (!ordering?.modelPickerOrder?.length) return out;
+  if (!ordering?.modelPickerOrder?.length && !ordering?.modelPickerOrderMode) return out;
   // Sort only after deduplication, preserving the registry's original collision winner
   // and keeping each model's base/1M/Fast siblings together.
   return [
     ...out.slice(0, nativeEnd),
-    ...orderForModelPicker([...routedGroups.keys()], ordering.modelPickerOrder, ordering.featured)
+    ...orderForModelPicker([...routedGroups.keys()], ordering.modelPickerOrder, ordering.featured, ordering.modelPickerOrderMode)
       .flatMap(model => routedGroups.get(model)!),
   ];
 }

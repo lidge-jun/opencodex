@@ -128,6 +128,7 @@ import {
 } from "../grok-upstream-envelope-echo";
 import {
   createPlaintextV2AgentMessageCallRestoreRewrite,
+  restorePlaintextV2AgentMessageCalls,
   restorePlaintextV2AgentMessageCallsInJsonResult,
   PLAINTEXT_V2_AGENT_MESSAGE_RESTORE_OVERFLOW_MESSAGE,
 } from "../../responses/plaintext-v2-agent-messages";
@@ -949,6 +950,11 @@ export async function deliverPassthroughResponse(
         item = restoreMuseToolNames(item, responseEffects.routedMuseToolNameAliases).value;
         item = restoreRoutedNamespaceCalls(item, responseEffects.routedNamespaceToolAliases).value;
         item = restoreRoutedNamespaceCalls(item, authorizedBareNamespaceToolAliases).value;
+        // Same order as client delivery: flat names first, then request-scoped V2 aliases.
+        if (responseEffects.plaintextV2AgentMessageToolNames.size > 0) {
+          item = restorePlaintextV2AgentMessageCalls(item, responseEffects.plaintextV2AgentMessageToolNames,
+            responseEffects.plaintextV2AgentMessageAliasedToolNames).value;
+        }
         return normalizeDefaultNamespaceInItem(item, declaredWireToolNames, declaredBareWireToolNames).value;
       };
       const requiredStreamGuard = options.comboAttempt && clientRequestedStream === true

@@ -231,4 +231,24 @@ describe("quota summary", () => {
     expect(rows[1]!.windows.some(window => window.labelKey === "quotaSummary.credits")).toBe(false);
     expect(rows[2]!.windows.some(window => window.labelKey === "quotaSummary.credits")).toBe(false);
   });
+
+  test("active full standard windows (5h, weekly, 30-day monthly) take headline precedence while expired resets and vendor custom windows do not", () => {
+    const future = now + 3_600_000;
+    const past = now - 60_000;
+    const reports = freshQuotaReportsFromResponse([
+      { provider: "short-full", updatedAt: now, quota: { fiveHourPercent: 100, fiveHourResetAt: future, weeklyPercent: 30, weeklyResetAt: future, updatedAt: now } },
+      { provider: "monthly-full", updatedAt: now, quota: { fiveHourPercent: 20, monthlyPercent: 100, monthlyResetAt: future, weeklyPercent: 40, updatedAt: now } },
+      { provider: "short-expired", updatedAt: now, quota: { fiveHourPercent: 100, fiveHourResetAt: past, weeklyPercent: 30, weeklyResetAt: future, updatedAt: now } },
+      { provider: "weekly-expired", updatedAt: now, quota: { fiveHourPercent: 25, fiveHourResetAt: future, weeklyPercent: 100, weeklyResetAt: past, updatedAt: now } },
+      { provider: "vendor-custom", updatedAt: now, quota: { fiveHourPercent: 10, weeklyPercent: 30, customWindows: [{ label: "Opus", percent: 100, resetAt: future }], updatedAt: now } },
+    ], now);
+    const rows = buildQuotaSummary(reports, name, now);
+    expect(rows.map(row => [row.provider, row.headline.labelKey, row.headline.percent, row.severity])).toEqual([
+      ["short-full", "quota.fiveHourLimit", 100, "critical"],
+      ["monthly-full", "quota.monthlyLimit", 100, "critical"],
+      ["short-expired", "quota.weeklyLimit", 30, "normal"],
+      ["weekly-expired", "quota.fiveHourLimit", 25, "normal"],
+      ["vendor-custom", "quota.weeklyLimit", 30, "normal"],
+    ]);
+  });
 });

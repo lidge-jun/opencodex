@@ -58,6 +58,7 @@
   "service-disconnected-client-restart.test.ts": "service",
   "service-restart-registration-guard.test.ts": "service",
   "service-scheduler-restart-cleanup.test.ts": "service",
+  "service-scheduler-headless.test.ts": "service",
   "service-scheduler-restart-respawn-refusal.test.ts": "service",
   "client-restart-sync-fence.test.ts": "clients", "client-sync-stale-fence.test.ts": "clients",
   "route-intent-connect-post-commit.test.ts": "clients",
