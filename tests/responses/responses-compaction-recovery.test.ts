@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { ADAPTER_REGISTRY } from "../../src/adapters/registry";
 import { getDefaultConfig } from "../../src/config";
 import { handleResponses, handleResponsesCompact } from "../../src/server/responses";
-import { runWithCompactionRecovery } from "../../src/server/responses/compaction-recovery";
-import { decodeCompactionSummary } from "../../src/responses/compaction";
-import { decodeRetainedCompaction } from "../../src/responses/retained-compaction";
+import { compactionShrinkSizing, runWithCompactionRecovery } from "../../src/server/responses/compaction-recovery";
+import { decodeCompactionSummary, encodeCompactionSummary } from "../../src/responses/compaction";
+import { decodeRetainedCompaction, encodeRetainedCompaction, expandRetainedCompactionInput } from "../../src/responses/retained-compaction";
+import { shrinkCompactionInputForOverflow } from "../../src/responses/compaction-overflow-shrink";
+import { applyReasoningRetention } from "../../src/responses/reasoning-retention";
+import { encodeReasoningEnvelope } from "../../src/responses/reasoning-envelope";
 import { COMPACTION_IMAGE_NOTE } from "../../src/responses/compaction-images";
 import * as visionModule from "../../src/vision";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
@@ -19,6 +22,9 @@ import { installCompactionHttpMock } from "../helpers/compaction-routing-fixture
 const originalFetch = globalThis.fetch;
 const sourceError: AdapterEvent = { type: "error", status: 400, code: "invalid_argument", message: "Source rejected compact fixture" };
 let sourceEvents: AdapterEvent[];
+/** Events for the second and later source sends; undefined repeats {@link sourceEvents}. */
+let sourceRetryEvents: AdapterEvent[] | undefined;
+let sourceCalls = 0;
 let fallbackEvents: AdapterEvent[];
 let calls: Array<{ model: string; parsed: OcxParsedRequest; headers: Headers }>;
 let releaseSpend: (() => void) | undefined;
@@ -63,6 +69,8 @@ beforeEach(() => {
   releaseSpend = acquireOwnedSpendHome();
   calls = [];
   sourceEvents = [sourceError];
+  sourceRetryEvents = undefined;
+  sourceCalls = 0;
   fallbackEvents = [
     { type: "thinking_delta", thinking: "Prepare the handoff." },
     { type: "text_delta", text: "Work is pending; resume the report." },
@@ -84,7 +92,12 @@ beforeEach(() => {
       incoming.onPhysicalSend?.({ ordinal: 1 });
       calls.push({ model: parsed.modelId, parsed: structuredClone(parsed), headers: new Headers(incoming.headers) });
       const isSource = context.providerId === "source";
-      for (const event of isSource ? sourceEvents : fallbackEvents) emit(event);
+      let events = fallbackEvents;
+      if (isSource) {
+        events = sourceCalls > 0 && sourceRetryEvents ? sourceRetryEvents : sourceEvents;
+        sourceCalls += 1;
+      }
+      for (const event of events) emit(event);
       if (isSource) abortOnSource?.abort();
     },
   }));
@@ -923,5 +936,400 @@ describe("emergency compaction provider allowance matrix", () => {
     expect(emergencyRequests).toBe(expectedEmergencySends);
     expect(budget.used).toBe(1 + emergencyRequests);
     expect(budget.used).toBeLessThanOrEqual(sharedCap);
+  });
+});
+
+describe("same-route compaction overflow shrink", () => {
+  const overflow: AdapterEvent = {
+    type: "error", status: 400, code: "context_length_exceeded", errorType: "invalid_request_error",
+    message: "Prompt is too long: 65618 tokens > 65536 maximum context length",
+  };
+  const bigOutput = "HEAD-MARK " + "0123456789abcdef".repeat(10_000) + " TAIL-MARK";
+  function bigBody(stream = false, compact = true): Record<string, unknown> {
+    return {
+      model: "source/swe-2", stream, store: false, max_output_tokens: 512,
+      input: [
+        { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+        { type: "function_call", call_id: "call_ls", name: "exec_command", arguments: "{\"cmd\":\"ls\"}" },
+        { type: "function_call_output", call_id: "call_ls", output: bigOutput },
+        { type: "message", role: "assistant", content: "Listed." },
+        { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+        ...(compact ? [{ type: "compaction_trigger" }] : []),
+      ],
+    };
+  }
+  function shrinkSettings(withEmergency: boolean): OcxConfig {
+    const config = settings();
+    config.compactionOverflowShrink = true;
+    if (!withEmergency) delete config.compactionRecovery;
+    return config;
+  }
+  const sentText = (index: number) => JSON.stringify(calls[index]!.parsed.context.messages);
+
+  beforeEach(() => {
+    sourceEvents = [overflow];
+    sourceRetryEvents = [{ type: "text_delta", text: "Shrunk summary keeps ALPHA-729." }, { type: "done" }];
+  });
+
+  test.each([false, true])("v2 overflow retries its own route once with a trimmed input (emergency configured=%s)", async withEmergency => {
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = await handleResponses(request(bigBody()), shrinkSettings(withEmergency), log);
+    const json = await response.json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).not.toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("HEAD-MARK");
+    expect(sentText(1)).toContain("TAIL-MARK");
+    expect(sentText(1)).toContain("Latest goal: finish the report");
+    expect(sentText(1).length).toBeLessThan(sentText(0).length * 0.9);
+    const summary = decodeCompactionSummary(json.output.find((item: { type: string }) => item.type === "compaction").encrypted_content);
+    expect(summary).toContain("Shrunk summary keeps ALPHA-729.");
+    expect(summary).toContain("OpenCodeX note: the first compaction attempt exceeded the model's context window");
+    expect(summary).toContain("Latest goal: finish the report");
+    expect(log.provider).toBe("source");
+  });
+
+  test("streaming v2 carries the same recovered summary", async () => {
+    const response = await handleResponses(request(bigBody(true)), shrinkSettings(false), { model: "", provider: "" });
+    const terminal = (await response.text()).split("\n").filter(line => line.startsWith("data: {"))
+      .map(line => JSON.parse(line.slice(6))).find(event => event.type === "response.completed");
+    const summary = decodeCompactionSummary(terminal.response.output.find((item: { type: string }) => item.type === "compaction").encrypted_content);
+    expect(summary).toContain("OpenCodeX note");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+  });
+
+  test("routed v1 returns replacement history from the shrunk retry", async () => {
+    const response = await handleResponsesCompact(request(bigBody(false, false), "responses/compact"), shrinkSettings(false), { model: "", provider: "" });
+    expect(response.status).toBe(200);
+    const output = JSON.stringify((await response.json()).output);
+    expect(output).toContain("Shrunk summary keeps ALPHA-729.");
+    expect(output).toContain("OpenCodeX note");
+    expect(output).toContain("Latest goal: finish the report");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+  });
+
+  test("off by default: an overflow without the opt-in keeps the original failure", async () => {
+    const config = settings();
+    delete config.compactionRecovery;
+    const response = await handleResponses(request(bigBody()), config, { model: "", provider: "" });
+    expect((await response.json()).status).toBe("failed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+
+  test("a non-overflow failure still goes to the emergency model", async () => {
+    sourceEvents = [sourceError];
+    const response = await handleResponses(request(bigBody()), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+  });
+
+  test("nothing to trim keeps the original failure and sends nothing more", async () => {
+    const usersOnly = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(usersOnly), shrinkSettings(false), { model: "", provider: "" });
+    expect(response.status).toBe(400);
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+
+  test("a lone assistant turn is enough to retry once without it", async () => {
+    const response = await handleResponses(request(body()), shrinkSettings(false), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).toContain("Recorded.");
+    expect(sentText(1)).not.toContain("Recorded.");
+  });
+
+  test("a retry that overflows again returns the original failure; there is no second retry", async () => {
+    sourceRetryEvents = [overflow];
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = await handleResponses(request(bigBody()), shrinkSettings(true), log);
+    expect(response.status).toBe(400);
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(log.provider).toBe("source");
+  });
+
+  test("partial output before the overflow is never replayed", async () => {
+    sourceEvents = [{ type: "text_delta", text: "partial" }, overflow];
+    await (await handleResponses(request(bigBody()), shrinkSettings(false), { model: "", provider: "" })).text();
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+
+  test.each(["v2", "v1"] as const)("%s: a shrunk retry that still overflows with emergency configured sends twice to the source and never to the emergency model", async kind => {
+    // The oversized tool result sits inside the only model round, so only trimming can help.
+    sourceRetryEvents = [{ ...overflow, message: "Prompt is too long: 40100 tokens > 32768 maximum context length" }];
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = kind === "v2"
+      ? await handleResponses(request(bigBody()), shrinkSettings(true), log)
+      : await handleResponsesCompact(request(bigBody(false, false), "responses/compact"), shrinkSettings(true), log);
+    const text = await response.text();
+    expect(response.status).toBe(400);
+    expect(text).toContain("context_length_exceeded");
+    expect(text).toContain("65618 tokens > 65536");
+    expect(text).not.toContain("40100 tokens");
+    expect(sourceCalls).toBe(2);
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).not.toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("Remember marker ALPHA-729.");
+    expect(sentText(1)).toContain("Latest goal: finish the report");
+    expect(sentText(1).length).toBeLessThan(sentText(0).length * 0.9);
+    expect(log.provider).toBe("source");
+  });
+
+  test.each(["off", "on"] as const)("history made only of protected items is never shrunk or retried on the source (emergency %s)", async emergency => {
+    const withEmergency = emergency === "on";
+    const seed = { type: "function_call_output", id: "seed_1", name: "spawn_agent", namespace: "multi_agent", output: "Delegated task MARKER-TASK-55." };
+    const payload = { ...body(), input: [
+      { type: "message", role: "system", content: "System rule MARKER-SYS-11." },
+      { type: "message", role: "developer", content: "Developer rule MARKER-DEV-12." },
+      seed,
+      { type: "compaction", encrypted_content: encodeCompactionSummary("Earlier summary MARKER-CMP-13.") },
+      { type: "message", role: "user", content: "Remember marker ALPHA-729. " + "keep ".repeat(20_000) },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(withEmergency), { model: "", provider: "" });
+    expect(sourceCalls).toBe(1);
+    expect(calls.map(call => call.model)).toEqual(withEmergency ? ["swe-2", "rescue"] : ["swe-2"]);
+    if (!withEmergency) {
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("65618 tokens > 65536");
+      return;
+    }
+    expect((await response.json()).status).toBe("completed");
+    const sent = JSON.stringify(calls[1]!.parsed.context);
+    expect(sent).not.toContain("characters omitted by OpenCodeX");
+    for (const marker of ["MARKER-SYS-11", "MARKER-DEV-12", "MARKER-TASK-55", "MARKER-CMP-13", "Latest goal: finish the report"]) {
+      expect(sent).toContain(marker);
+    }
+    expect(sent.split("keep ").length - 1).toBe(20_000);
+  });
+
+  test("a Codex pre-turn model-downshift compaction that overflows the smaller model is retried shrunk", async () => {
+    // Switching an existing long thread to a smaller-window model makes Codex compact on the new
+    // model before the turn. That compaction carries the whole history and can itself overflow.
+    const metadata = JSON.stringify({
+      request_kind: "compaction", thread_id: "thr_shrink_fixture", turn_id: "turn_shrink_fixture",
+      compaction: { trigger: "auto", reason: "model_downshift", implementation: "responses_compaction_v2", phase: "pre_turn", strategy: "memento" },
+    });
+    const downshift = new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json", session_id: "recovery-fixture", "x-codex-turn-metadata": metadata },
+      body: JSON.stringify(bigBody()),
+    });
+    const log: RequestLogContext = { model: "", provider: "" };
+    const json = await (await handleResponses(downshift, shrinkSettings(false), log)).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+    expect(log.provider).toBe("source");
+  });
+
+  test("a same-route shrink keeps one redirect hop: a -> b stays on b even when b -> c is also configured", async () => {
+    const config = shrinkSettings(false);
+    config.blockedModelRedirects = { "swe-2": "swe-3", "swe-3": "swe-4" };
+    const response = await handleResponses(request(bigBody()), config, { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-3", "swe-3"]);
+  });
+
+  test("a same-route shrink re-sends the first attempt's credentials to the same destination", async () => {
+    const original = request(bigBody());
+    const sent: Headers[] = [];
+    const response = await runWithCompactionRecovery(
+      original, shrinkSettings(false), { model: "", provider: "" },
+      { translatorBudget: createTranslatorBudget(), sendBudget: createRequestExecutionBudget() },
+      async (child, config, log, options) => {
+        sent.push(new Headers(child.headers));
+        return handleResponses(child, config, log, { ...options, compactionRecoveryAttempted: true });
+      },
+    );
+    expect((await response.json()).status).toBe("completed");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.get("authorization")).toBe("Bearer inbound-fixture");
+    expect(sent[1]!.get("authorization")).toBe(sent[0]!.get("authorization"));
+    expect(sent[1]!.get("chatgpt-account-id")).toBe(sent[0]!.get("chatgpt-account-id"));
+  });
+
+  test("a delegated sub-agent task seed survives the shrink untouched", async () => {
+    // Larger than the oversized tool output, so trimming it would be the cheapest cut if it were a tool result.
+    const task = "Delegated task MARKER-TASK-55: " + "keep every constraint. ".repeat(9_000);
+    const seed = { type: "function_call_output", id: "seed_1", name: "spawn_agent", namespace: "multi_agent", output: task };
+    const payload = bigBody();
+    (payload.input as unknown[]).unshift(seed);
+    const json = await (await handleResponses(request(payload), shrinkSettings(false), { model: "", provider: "" })).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(1)).toContain("MARKER-TASK-55");
+    expect(sentText(1).split("keep every constraint.").length - 1).toBe(9_000);
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+  });
+
+  test.each([false, true])("a source reached through a cross-provider redirect skips the shrink (emergency configured=%s)", async withEmergency => {
+    const config = shrinkSettings(withEmergency);
+    config.providers.relay = { ...config.providers.source! };
+    config.blockedModelRedirects = { "relay/swe-2": "source/swe-2" };
+    const response = await handleResponses(request({ ...bigBody(), model: "relay/swe-2" }), config, { model: "", provider: "" });
+    expect(calls.map(call => call.model)).toEqual(withEmergency ? ["swe-2", "rescue"] : ["swe-2"]);
+    if (withEmergency) {
+      expect((await response.json()).status).toBe("completed");
+      expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+    } else {
+      expect(response.status).toBe(400);
+      await response.text();
+    }
+  });
+
+  test("reasoning held by local retention survives the shrink and reaches the retained compaction", async () => {
+    // A routed v2 attempt keeps reasoning out of the summarizer request when retention is on, so
+    // the shrink must neither count it nor drop it with the assistant turn it opened.
+    const config = shrinkSettings(false);
+    config.reasoningRetention = { enabled: true };
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "reasoning", summary: [{ type: "summary_text", text: "REASONING-MARK-31 " + "weigh the options carefully. ".repeat(1_000) }] },
+      { type: "message", role: "assistant", content: "Long draft ASSISTANT-MARK. " + "draft line. ".repeat(4_000) },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const json = await (await handleResponses(request(payload), config, { model: "", provider: "" })).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).toContain("ASSISTANT-MARK");
+    expect(sentText(1)).not.toContain("ASSISTANT-MARK");
+    expect(sentText(0) + sentText(1)).not.toContain("REASONING-MARK-31");
+    const data = decodeRetainedCompaction(json.output[0].encrypted_content);
+    expect(data?.reasoning[0]).toContain("REASONING-MARK-31");
+    expect(data?.summary).toContain("Shrunk summary keeps ALPHA-729.");
+    expect(data?.summary).toContain("OpenCodeX note");
+  });
+
+  test("a reasoning-only round is never a shrink, so the emergency model runs", async () => {
+    // Whether a route sends reasoning depends on retention, the parser and the adapter. Here the
+    // translated route never sends this native ciphertext, so removing it alone would spend the one
+    // retry on the same upstream input and skip the emergency model.
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "reasoning", id: "rs_native", summary: [], encrypted_content: "gAAAAB" + "0123456789abcdef".repeat(12_500) },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+  });
+
+  test.each([false, true])("an empty assistant turn is never a shrink, so the emergency model runs (empty assistant=%s)", async withEmpty => {
+    // The parser builds no text from an empty assistant message and Devin omits that turn, so
+    // removing it would send the same upstream history again.
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729. " + "Keep every constraint. ".repeat(4_000) },
+      ...(withEmpty ? [{ type: "message", role: "assistant", content: [] }] : []),
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+  });
+
+  test("the final answer that bounds an earlier image's omission is never removed, so the emergency model runs", async () => {
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "Original chart" }, { type: "input_image", image_url: "data:image/png;base64,OLD_SHRINK_FIXTURE" }] },
+      { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Chart total: 42. " + "Detail line. ".repeat(4_000) }] },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(0)).toContain(COMPACTION_IMAGE_NOTE);
+    expect(sentText(0)).not.toContain("OLD_SHRINK_FIXTURE");
+  });
+
+  test("retention keeps reasoning in place only on a routed v2 attempt that withholds it", () => {
+    const config = settings();
+    const native = { type: "reasoning", summary: [], encrypted_content: "gAAAAB-native" };
+    const readable = { type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] };
+    const localOnly = (kind: "compaction-v1" | "compaction-v2", input: unknown[] = [native, readable]) =>
+      compactionShrinkSizing(config, kind, input).localOnly!;
+    expect(localOnly("compaction-v2")(readable)).toBe(false);
+    expect(localOnly("compaction-v2")(native)).toBe(false);
+    config.reasoningRetention = { enabled: true };
+    expect(localOnly("compaction-v2")(readable)).toBe(true);
+    expect(localOnly("compaction-v2")(native)).toBe(true);
+    expect(localOnly("compaction-v1")(readable)).toBe(false);
+    // Without readable reasoning, retention leaves the body unchanged.
+    expect(localOnly("compaction-v2", [native])(native)).toBe(false);
+  });
+
+  test("with retention on but no readable reasoning, a redacted reasoning block leaves with its round", () => {
+    // prepareCompactionRetention leaves the body unchanged when no reasoning is readable, so a
+    // redacted-only block is not held locally and leaves with the assistant turn it opened.
+    const config = settings();
+    config.reasoningRetention = { enabled: true };
+    const redacted = { type: "reasoning", summary: [], encrypted_content: encodeReasoningEnvelope({ red: ["REDACTED-" + "r".repeat(60_000)] }) };
+    const input = [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      redacted,
+      { type: "message", role: "assistant", content: "Short draft." },
+      { type: "message", role: "user", content: "Latest goal." },
+      { type: "compaction_trigger" },
+    ];
+    const sizing = compactionShrinkSizing(config, "compaction-v2", input);
+    expect(sizing.localOnly!(redacted)).toBe(false);
+    const result = shrinkCompactionInputForOverflow(input, 0.5, sizing);
+    expect(JSON.stringify(result.input)).not.toContain("REDACTED-");
+    expect(result.droppedItems).toBe(2);
+    // Readable reasoning anywhere in the history makes retention withhold every reasoning item.
+    const withReadable = [{ type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] }, ...input];
+    expect(compactionShrinkSizing(config, "compaction-v2", withReadable).localOnly!(redacted)).toBe(true);
+  });
+
+  test("an earlier retained envelope counts at the size the provider receives and stays unchanged", () => {
+    const config = settings();
+    config.reasoningRetention = { enabled: true };
+    const frames = applyReasoningRetention([{ type: "reasoning", summary: [{ type: "summary_text", text: "EARLIER-REASONING " + "r".repeat(120_000) }] }],
+      { archiveDir: "/nonexistent-archive-dir" }).retainedReasoning!;
+    const envelope = { type: "compaction", encrypted_content: encodeRetainedCompaction("Earlier summary.", frames.map(frame => frame.content[0]!.text)) };
+    const tail = [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "function_call", call_id: "c1", name: "exec_command", arguments: "{}" },
+      { type: "function_call_output", call_id: "c1", output: "LOG-HEAD " + "0123456789abcdef".repeat(2_500) },
+      { type: "message", role: "user", content: "Latest goal." },
+      { type: "compaction_trigger" },
+    ];
+    const run = (input: unknown[]) => shrinkCompactionInputForOverflow(input, 0.5, compactionShrinkSizing(config, "compaction-v2", input));
+    const fromEnvelope = run([envelope, ...tail]);
+    const fromExpanded = run([...(expandRetainedCompactionInput([envelope]) as unknown[]), ...tail]);
+    for (const result of [fromEnvelope, fromExpanded]) {
+      expect(result.droppedItems).toBe(0);
+      expect(result.trimmedOutputs).toBe(1);
+    }
+    expect(fromEnvelope.beforeChars).toBe(fromExpanded.beforeChars);
+    expect(fromEnvelope.input[0]).toBe(envelope);
+  });
+
+  test("a shrunk v2 retry keeps the reasoning of an earlier retained compaction", async () => {
+    const config = shrinkSettings(false);
+    config.reasoningRetention = { enabled: true };
+    const frames = applyReasoningRetention([{ type: "reasoning", summary: [{ type: "summary_text", text: "EARLIER-REASONING-77 keep this." }] }],
+      { archiveDir: "/nonexistent-archive-dir" }).retainedReasoning!;
+    const payload = bigBody();
+    (payload.input as unknown[]).unshift({ type: "compaction", encrypted_content: encodeRetainedCompaction("Earlier summary.", frames.map(frame => frame.content[0]!.text)) });
+    const json = await (await handleResponses(request(payload), config, { model: "", provider: "" })).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("Earlier summary.");
+    expect(sentText(0) + sentText(1)).not.toContain("EARLIER-REASONING-77");
+    expect(decodeRetainedCompaction(json.output[0].encrypted_content)?.reasoning.join("\n")).toContain("EARLIER-REASONING-77");
   });
 });

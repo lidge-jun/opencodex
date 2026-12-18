@@ -64,6 +64,7 @@ import { orderDevinMessagesOutput } from "../../claude/devin-output-order";
 import { unboundPoolSpendRefusalMessage } from "../workflow-refusal";
 import { claudeUsagePreflight } from "../../adapters/claude-cli/usage-admission";
 import { responsesHasInstructionImage } from "../../adapters/claude-cli/instruction-images";
+import { recordSessionInspectorPayload } from "../../session-inspector/request-log-hook";
 
 // LOCAL PATCH (runturn-websearch): top-level fields route binding or the
 // adapter itself may write during a turn. Iteration-local `turnParsed` objects
@@ -161,6 +162,16 @@ export async function executeResponsesRunTurn(
     rememberKiroDeliveredFinalAnswer,
     responseStateOptions,
   } = requestState;
+  recordSessionInspectorPayload(logCtx, {
+    replayedResponseId: parsed._previousResponseInputExpanded ? parsed.previousResponseId : undefined,
+    body: parsed._rawBody,
+    headers: requestState.selectedForwardHeaders,
+    provider: route.providerName,
+    model: parsed.modelId,
+    // Bridges can already have converted Chat or Messages to Responses at this point.
+    wireFormatHint: inboundWire === "responses" ? "openai-responses" : undefined,
+    payloadSource: "inbound-fallback",
+  });
   const {
     adapterDispatchBudget,
     noteAdapterPhysicalSend,
@@ -974,6 +985,7 @@ export async function executeResponsesRunTurn(
           declaredToolNames,
           bareCustomToolNames,
           enforceDeclaredToolNames,
+          comboAttempt: options.comboAttempt,
           // Same wire split: only a Responses client (Codex) needs the refusal as a failure.
           terminalRefusalAsFailed: enforceDeclaredToolNames,
           escapeMemoryCitationTags: enforceDeclaredToolNames,
@@ -1148,6 +1160,7 @@ export async function executeResponsesRunTurn(
         toolNsMap,
         declaredToolNames,
         enforceDeclaredToolNames,
+        comboAttempt: options.comboAttempt,
         escapeMemoryCitationTags: enforceDeclaredToolNames,
         toolParameterSchemas,
         freeformToolNames,

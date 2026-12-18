@@ -33,7 +33,7 @@ test("importing the unactivated subsystem allocates no listener, timer, child or
   expect(errors).toBe(""); expect(output).toBe(""); expect(exitCode).toBe(0);
 });
 
-test("messaging activation is command-local, never on an ordinary proxy startup path", async () => {
+test("local messaging and restart probes stay off the ordinary proxy startup path", async () => {
   // Native parser inventory, not graph completeness: catches static/dynamic literal imports.
   const allowed = new Set(["src/cli/message-args.ts", "src/cli/message-command.ts", "src/cli/message-remote-args.ts", "src/cli/message-remote-command.ts", "src/cli/message-mcp-command.ts", "src/cli/message-claude-command.ts"]);
   const transpiler = new Bun.Transpiler({ loader: "ts" });
@@ -42,7 +42,12 @@ test("messaging activation is command-local, never on an ordinary proxy startup 
     if (path.startsWith("src/messaging/") || /\.d\.(?:ts|mts)$/.test(path)) continue;
     const imports = transpiler.scanImports(readFileSync(repoPath(path), "utf8").replace(/^#![^\n]*\n/, ""));
     const incoming = imports.filter(entry => /(?:^|\/)messaging(?:\/|$)/.test(entry.path));
-    if (!allowed.has(path)) expect(incoming, path).toEqual([]);
+    if (path === "src/codex/app-server-macos-ssh.ts") {
+      for (const entry of incoming) {
+        expect(["../messaging/budget", "../messaging/rpc", "../messaging/socket"]).toContain(entry.path);
+        expect(entry.kind).toBe("dynamic-import");
+      }
+    } else if (!allowed.has(path)) expect(incoming, path).toEqual([]);
     for (const entry of imports.filter(entry => entry.path.endsWith("/message-claude-command"))) {
       expect(path).toBe("src/cli/message-command.ts");
       expect(entry.kind).toBe("dynamic-import");

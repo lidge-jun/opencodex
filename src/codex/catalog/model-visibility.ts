@@ -1,4 +1,5 @@
 import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
+import { isDeclaredEmbeddingModel } from "../../providers/embedding-models";
 import { antigravityFamilyDisabled, collapseAntigravityPublicModels, projectAntigravitySelectedModels } from "../../providers/antigravity-effort-families";
 import { XAI_OAUTH_FAST_VARIANT_IDS } from "../../providers/xai-fast-model";
 import { initialModelSelectionPending } from "../../providers/initial-model-selection";
@@ -243,10 +244,14 @@ export function mergeConfiguredModelsIntoLiveCatalog(opts: {
     metadataConfigDir,
     includeVisionSidecar,
   } = opts;
-  const out = [...opts.models];
+  const out = opts.models.filter(model => !isDeclaredEmbeddingModel(prov, model.id));
   const present = new Set(out.map(model => model.id));
   const droppedConfiguredIds: string[] = [];
   for (const candidate of configured) {
+    if (isDeclaredEmbeddingModel(prov, candidate.id)) {
+      droppedConfiguredIds.push(candidate.id);
+      continue;
+    }
     if (present.has(candidate.id)) continue;
     const dated = out.find(live => isDatedVariantId(live.id, candidate.id));
     if (dated) {

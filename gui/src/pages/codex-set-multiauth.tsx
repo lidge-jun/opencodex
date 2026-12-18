@@ -250,7 +250,7 @@ function CodexSetMultiauthForProxy({ apiBase, targetKey }: { apiBase: string; ta
         advancedExtras={<>
           <CodexAccountPickerSetting apiBase={apiBase} />
           <DefaultModeRequestUserInputSetting apiBase={apiBase} />
-          <UltraFastTierSetting apiBase={apiBase} />
+          <UltraFastTierSetting apiBase={apiBase} controller={poolController} />
         </>}
       />
     </>

@@ -25,6 +25,7 @@ import {
 import { CursorRootEnvelopeLimitError } from "./cursor-errors";
 import { buildSelectedContext } from "./images";
 import { estimateTokens } from "../../lib/token-estimate";
+import { collectCursorWireToolsForTrace, type CursorWireToolMeta } from "./client-tool-trace";
 import {
   AgentClientMessageSchema,
   AgentRunRequestSchema,
@@ -98,6 +99,8 @@ export interface PreparedCursorRunRequest {
   blobRequestScope: CursorBlobRequestScopeToken;
   /** Only present when the caller asked for it; see prepareCursorRunRequest(). */
   estimatedInputTokens?: number;
+  /** Metadata-only wire tool registrations captured while client-tool trace is armed. */
+  wireTools?: readonly CursorWireToolMeta[];
 }
 
 /**
@@ -483,7 +486,14 @@ function buildPreparedCursorRunRequest(
     message: { case: "runRequest", value: runRequest },
   });
   const bytes = toBinary(AgentClientMessageSchema, message);
-  if (!options?.estimateInputTokens) return { bytes, blobRequestScope: requestScope };
+  const wireTools = collectCursorWireToolsForTrace(
+    visibleTools,
+    request.toolChoice,
+    request._clientToolTraceTurn !== undefined,
+  );
+  if (!options?.estimateInputTokens) {
+    return { bytes, blobRequestScope: requestScope, ...(wireTools ? { wireTools } : {}) };
+  }
 
   // Same instances that produced `bytes`, so the estimate cannot count history or
   // tools the payload dropped — the defect that blocked PR #376.
@@ -511,6 +521,7 @@ function buildPreparedCursorRunRequest(
     bytes,
     blobRequestScope: requestScope,
     estimatedInputTokens: estimateTokens(modelVisibleParts.join("\n"), request.modelId),
+    ...(wireTools ? { wireTools } : {}),
   };
 }
 

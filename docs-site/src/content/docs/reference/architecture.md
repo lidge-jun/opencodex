@@ -52,7 +52,8 @@ the `server/responses.ts` facade and its `server/responses/*.ts` modules:
    records request lifecycle metadata. Drain responses use the receiving listener's CORS policy. It serves `GET /v1/models`, `POST /v1/responses`,
    `POST /v1/responses/compact`, `POST /v1/images/generations` / `POST /v1/images/edits`
    (relayed to an OpenAI-family upstream by `server/images.ts` for codex's built-in `image_gen`
-   tool), `POST /v1/live` / `POST /v1/realtime/calls` (ChatGPT / Codex App voice and OpenAI
+   tool), `POST /v1/memories/trace_summarize` (relayed to the configured native ChatGPT provider),
+   `POST /v1/live` / `POST /v1/realtime/calls` (ChatGPT / Codex App voice and OpenAI
    Realtime call-create, relayed by `server/live.ts`), sideband WebSocket joins on
    `/v1/live/{callId}` (and `/v1/realtime?call_id=`), and the optional WebSocket upgrade on
    `/v1/responses`.
@@ -197,6 +198,10 @@ terminal `response.failed` event with `context_length_exceeded` instead of relay
 unknown status. This lets Codex stop its reconnect loop and apply its own context-compaction policy
 on the next turn. OpenCodex does not silently delete prompts or images; reduce the current input or
 retry after compaction. Non-streaming API callers continue to receive the provider's HTTP 413.
+A translated route whose provider answers HTTP 400 or 422 with a definite overflow verdict, such as
+Anthropic's `prompt is too long: N tokens > M maximum`, ends the same way and keeps the provider's
+wording. Non-streaming callers receive HTTP 400 with `context_length_exceeded`. Overflow wording quoted
+inside a parameter validation error, or a per-minute token limit, keeps its ordinary classification.
 
 Codex context compaction works for routed models. `server/responses/compact.ts` handles
 `POST /v1/responses/compact` by running an internal routed summarization turn and returning compacted

@@ -14,7 +14,7 @@ import type { OcxParsedRequest } from "../../types";
 import type { RequestLogContext } from "../request-log";
 import { takeLocalFailureState } from "../request-log-failure-detail";
 import type { AttemptRecoveryKind } from "../../usage/log";
-import { rememberReasoningReplayOpaqueBlobRejection } from "../../responses/reasoning-replay-cache";
+import { reasoningCiphertextFingerprint, rememberReasoningReplayOpaqueBlobRejection } from "../../responses/reasoning-replay-cache";
 import { resolvedAdapterWire } from "../../responses/continuation-ownership";
 
 export const OPAQUE_RESPONSES_INPUT_TYPES = new Set([
@@ -502,6 +502,53 @@ export async function consoleGoUploadRejectionBody(
   } catch {
     return undefined;
   }
+}
+
+
+/** xAI's flat refusal of reasoning ciphertext it cannot decrypt, answered before any inference (#9701). */
+export function isXaiReasoningDecryptRejection(bodyText: string): boolean {
+  try {
+    const payload = JSON.parse(bodyText) as unknown;
+    if (!isPlainObject(payload)) return false;
+    return payload.code === "invalid-argument" && typeof payload.error === "string"
+      && payload.error.startsWith("Could not decrypt the provided encrypted_content");
+  } catch {
+    return false;
+  }
+}
+
+function reasoningCiphertexts(input: unknown[] | undefined): string[] {
+  return (input ?? []).flatMap(item => isPlainObject(item) && item.type === "reasoning"
+    && typeof item.encrypted_content === "string" && item.encrypted_content.length > 0 ? [item.encrypted_content] : []);
+}
+
+/**
+ * A vetoed refusal (`x-should-retry: false`, a replay seal) is never resent, so the usual rebuild
+ * cannot run and cannot record its memo. When xAI's exact 400 decrypt identity refuses reasoning
+ * ciphertext this request sent, remember those values for this thread and serving identity only.
+ * The caller still returns the original failure; a later request the client sends on its own then
+ * leaves out exactly those fragments. Nothing here sends anything (#9701).
+ */
+export async function rememberVetoedReasoningCiphertextRejection(args: {
+  response: Response;
+  outboundBody: string | undefined;
+  parsed: OcxParsedRequest;
+  signal: AbortSignal;
+}): Promise<void> {
+  const scope = args.parsed._reasoningReplayScope;
+  if (args.response.status !== 400 || !scope) return;
+  const blobs = reasoningCiphertexts(outboundResponsesInput(args.outboundBody));
+  if (blobs.length === 0) return;
+  let text: string;
+  try {
+    const body = await readBoundedResponseBody(args.response.clone(), { signal: args.signal });
+    if (!body.displaySafe || body.truncated) return;
+    text = body.text;
+  } catch {
+    return;
+  }
+  if (!isXaiReasoningDecryptRejection(text)) return;
+  rememberReasoningReplayOpaqueBlobRejection(scope, new Set(blobs.map(reasoningCiphertextFingerprint)));
 }
 
 
