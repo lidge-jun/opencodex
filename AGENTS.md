@@ -54,6 +54,15 @@ Bun-native TypeScript with no separate server compile step.
 Read the nearest nested `AGENTS.md` before changing files in a scoped
 directory (`src/`, `gui/`, `docs-site/`, `scripts/`, `.github/`).
 
+## Rust development
+
+Read the [proxy roadmap](devlog/_plan/261219_rust_proxy/00_roadmap.md) before porting.
+Keep TypeScript authoritative; add a shared regression case before changing behavior.
+For parallel builds follow the [disk and kache guide](native/BUILDING.md): use separate
+worktree targets, no incremental builds, and run `bun scripts/rust-preflight.mjs`
+before heavy local builds. Stop on refusal. Never change global settings or purge
+another worktree. Neither CI nor contributors need kache.
+
 ## Optional subsystems stay off the core path
 
 `src/lab/` (Compatibility Lab) is opt-in. A user who configures one provider and
