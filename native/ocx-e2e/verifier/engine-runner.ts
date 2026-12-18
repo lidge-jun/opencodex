@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -425,7 +426,12 @@ export function buildIsolatedConfig(port: number, upstreamBaseUrl: string): Reco
   };
 }
 
+export function createEngineAdminToken(): string {
+  return randomBytes(32).toString("hex");
+}
+
 export async function startEngine(options: EngineLaunchOptions): Promise<EngineHandle> {
+  const adminToken = createEngineAdminToken();
   const port = await allocateLoopbackPort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const rootDir = mkdtempSync(join(tmpdir(), `ocx-e2e-${options.kind}-`));
@@ -436,7 +442,6 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
   mkdirSync(fakeHome, { recursive: true, mode: 0o700 });
   mkdirSync(codexHome, { recursive: true, mode: 0o700 });
 
-  const adminToken = "synth-e2e-admin-token-m1v1";
   const config = buildIsolatedConfig(port, options.upstreamBaseUrl);
   writeFileSync(join(ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 
@@ -466,6 +471,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
   });
 
   const logs: string[] = [];
+  const startupLogs = () => logs.join("").replaceAll(adminToken, "[redacted]");
   const drainPipe = async (stream: ReadableStream<Uint8Array>, tag: string) => {
     const reader = stream.getReader();
     const dec = new TextDecoder();
@@ -499,7 +505,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     if (exitedEarly) {
       rmSync(rootDir, { recursive: true, force: true });
       throw new Error(
-        `${options.kind} engine exited early (code=${exitCode}) before /readyz.\n${logs.join("")}`,
+        `${options.kind} engine exited early (code=${exitCode}) before /readyz.\n${startupLogs()}`,
       );
     }
     try {
@@ -540,7 +546,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     await waitForProcessExit(proc);
     rmSync(rootDir, { recursive: true, force: true });
     throw new Error(
-      `${options.kind} engine did not become ready (healthOk=${healthOk}, readyOk=${readyOk}) within ${startupTimeoutMs}ms.\n${logs.join("")}`,
+      `${options.kind} engine did not become ready (healthOk=${healthOk}, readyOk=${readyOk}) within ${startupTimeoutMs}ms.\n${startupLogs()}`,
     );
   }
 
