@@ -148,6 +148,10 @@ describe("#9847 relay-suffixed encrypted-content verification rejections", () =>
       `${DECRYPT_REASON} [[hub-]]`,
       `${DECRYPT_REASON} [hub-] trailing prose`,
       `${DECRYPT_REASON} [hub-\n]`,
+      `${DECRYPT_REASON} [\u200b]`,
+      `${DECRYPT_REASON} [hub\u202e-]`,
+      `${DECRYPT_REASON} [\ud800]`,
+      `${DECRYPT_REASON} [rel\u00e9]`,
       `${DECRYPT_REASON}\n[hub-]`,
       `${DECRYPT_REASON} [hub-]\n`,
       `litellm.BadRequestError: OpenAIException - ${JSON.stringify({

@@ -264,8 +264,9 @@ const MAX_RELAY_SUFFIX_TAG_LENGTH = 32;
 
 /**
  * Strips one short trailing relay annotation such as ` [hub-]` appended after an upstream
- * verification sentence. Leaves multi-tag chains, nested brackets, blank or oversized tags,
- * control characters, and text after `]` untouched.
+ * verification sentence. Accepts only printable ASCII non-bracket characters inside the brackets;
+ * leaves multi-tag chains, nested brackets, blank or oversized tags, control or non-ASCII
+ * characters, and text after `]` untouched.
  */
 function stripSingleTrailingRelayTag(message: string): string {
   if (!message.endsWith("]")) return message;
@@ -277,13 +278,7 @@ function stripSingleTrailingRelayTag(message: string): string {
       openIndex = index;
       break;
     }
-    if (
-      code < 0x20
-      || (code >= 0x7f && code <= 0x9f)
-      || code === 0x2028
-      || code === 0x2029
-      || code === 0x5d
-    ) {
+    if (code < 0x20 || code > 0x7e || code === 0x5d) {
       return message;
     }
   }

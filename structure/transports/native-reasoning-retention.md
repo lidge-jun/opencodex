@@ -47,7 +47,8 @@ When the pinned target is unavailable or fails, normal selection and failover ru
 `src/server/responses/core-opaque-recovery.ts` selects bounded zero-output stream preflight from
 opaque state in the actual outbound body, even without a process-local serving record after restart.
 The flat SSE error projector preserves a caller-validated 400 rejection identity, including its
-dedicated code or exact verification wording. A successful native replay remains untouched.
+dedicated code or exact verification wording (and single bounded relay-suffixed verification
+rejections; see [Responses failover](responses-failover.md)). A successful native replay remains untouched.
 Only the existing explicit rejection identities can
 trigger the existing one-shot sanitized rebuild; generic 502s do not. An identified reasoning-only
 502 follows that contract too. The encrypted-function-output-specific message still requires actual
