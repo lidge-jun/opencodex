@@ -87,6 +87,15 @@ function reasoningTextOf(item: Record<string, unknown>): string {
   return collect("summary") || collect("content");
 }
 
+/**
+ * True for an item {@link applyReasoningRetention} keeps out of the summarizer request: a
+ * reasoning item or an earlier retained-reasoning frame. Callers that budget the upstream request
+ * use it to leave these items alone, since removing them loses the retained text and saves nothing.
+ */
+export function isLocallyRetainedReasoningItem(item: unknown): boolean {
+  return isRecord(item) && (item.type === "reasoning" || retainedTextOf(item) !== undefined);
+}
+
 /** Plaintext of every reasoning item in a Responses input array, order preserved. */
 export function collectReasoningTexts(input: unknown): string[] {
   if (!Array.isArray(input)) return [];
@@ -297,7 +306,7 @@ export function applyReasoningRetention(
   input = expandRetainedCompactionInput(input);
   if (!Array.isArray(input)) return { input: [] };
   const texts = collectReasoningTexts(input);
-  const retained = input.filter(item => !(isRecord(item) && (item.type === "reasoning" || retainedTextOf(item) !== undefined)));
+  const retained = input.filter(item => !isLocallyRetainedReasoningItem(item));
   if (texts.length === 0) return { input: retained.length === input.length ? input : retained };
   const window = options.contextWindow;
 

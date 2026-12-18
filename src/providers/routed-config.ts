@@ -361,6 +361,9 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
       : {}),
     ...(provider.singleLeadingSystemMessage === undefined && registryEntry.singleLeadingSystemMessage !== undefined
       ? { singleLeadingSystemMessage: registryEntry.singleLeadingSystemMessage } : {}),
+    // A config saved before the preset declared phase inference inherits it; an explicit false wins.
+    ...(provider.messagePhaseInference === undefined && registryEntry.messagePhaseInference !== undefined
+      ? { messagePhaseInference: registryEntry.messagePhaseInference } : {}),
     ...(provider.reasoningWireFormat === undefined && registryEntry.reasoningWireFormat !== undefined
       ? { reasoningWireFormat: registryEntry.reasoningWireFormat }
       : {}),

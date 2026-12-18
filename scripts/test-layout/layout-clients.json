@@ -1,4 +1,9 @@
 {
+  "messaging-mcp-handoff.test.ts": "codex-integration",
+  "link-ephemeral-lease.test.ts": "clients",
+  "link-ephemeral-routes.test.ts": "server",
+  "link-ephemeral-home.test.ts": "server",
+  "cli-link-ephemeral.test.ts": "cli",
   "link-served-runtime-trust.test.ts": "clients",
   "claude-endpoint-lifetime.test.ts": "claude-integration",
   "claude-classifier-routing.test.ts": "claude-integration",
@@ -9,6 +14,8 @@
   "windows-config-root-integration-writers.test.ts": "windows",
   "windows-cli-config-root-startup.test.ts": "windows",
   "t3code-client-lifecycle.test.ts": "clients",
+  "desktop-copilot-client.test.ts": "clients",
+  "copilot-cli-client.test.ts": "clients",
   "gateway-client-restore.test.ts": "clients",
   "gateway-client-safety.test.ts": "clients",
   "gateway-clients.test.ts": "clients",

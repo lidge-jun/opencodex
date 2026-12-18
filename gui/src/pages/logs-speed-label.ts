@@ -1,3 +1,20 @@
+import { catalogValue } from "../i18n/loader";
+import { getActiveLocale, type TFn } from "../i18n/shared";
+
+/** Localize the proxy's own choices while preserving unknown diagnostic values. */
+export function autoSpeedName(tier: string, t: TFn): string {
+  switch (tier) {
+    case "auto": return t("dash.backendAuto");
+    case "standard": return t("integrations.lazycodexRoles.auto.tierStandard");
+    case "fast": return t("cws.target.speedTier.fast");
+    case "ultrafast": return t("cws.target.speedTier.ultrafast");
+    default: return tier;
+  }
+}
+
+// The classic dashboard calls the shared badge helper without a translator.
+const activeSpeedName: TFn = key => catalogValue(getActiveLocale(), key);
+
 /**
  * Speed-badge text for one request log row.
  *
@@ -13,6 +30,9 @@
  */
 export function speedLabel(log: {
   requestedSpeedLabel?: string;
-}): string | undefined {
+  tierOutcome?: { jevQuotaPacing?: { requestedTier: string | null; sentTier: string } };
+}, t: TFn = activeSpeedName): string | undefined {
+  const pacing = log.tierOutcome?.jevQuotaPacing;
+  if (pacing?.requestedTier === "auto") return `${autoSpeedName(pacing.requestedTier, t)} → ${autoSpeedName(pacing.sentTier, t)}`;
   return log.requestedSpeedLabel || undefined;
 }

@@ -419,9 +419,11 @@ describe("uploaded-file retention reaches every account resolution (#4778)", () 
     const compact = source("src", "server", "responses", "compact.ts");
     const initialAuth = callArguments(
       compact,
-      "if (route.codexAccountMode) authCtx = await resolveCodexAuthContext(",
+      "if (compactAccountMode) authCtx = await resolveCodexAuthContext(",
     );
 
+    expect(compact).toContain('const compactAccountMode = route.codexAccountMode ?? (nativeBlue ? "direct" : undefined)');
+    expect(initialAuth).toContain("req.headers, config, compactAccountMode,");
     expect(initialAuth).toContain("retainAccountForUploadedFiles: conversationCarriesUploadedFiles(raw)");
   });
 

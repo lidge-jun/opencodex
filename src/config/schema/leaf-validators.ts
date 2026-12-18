@@ -1,6 +1,6 @@
 import * as z from "zod/v4";
 import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
-import { EXPORT_CLIENT_IDS } from "../../clients/client-ids";
+import { ROUTE_CLIENT_IDS } from "../../clients/client-ids";
 import { accountAutoPausePolicySchema, accountPauseDetailsSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
 import { join } from "node:path";
@@ -418,6 +418,7 @@ export const providerConfigSchema = z.object({
   annotateEmptyToolOutputs: z.boolean().optional(),
   foldDeveloperRoleToSystem: z.boolean().optional(),
   singleLeadingSystemMessage: z.boolean().optional(),
+  omitImageDetail: z.boolean().optional(),
   fastWire: fastWireSchema.nullable().optional(),
   responseTierAuthoritative: z.boolean().optional(),
   fastEnabled: z.boolean().optional(),
@@ -468,6 +469,9 @@ export const providerConfigSchema = z.object({
     .transform(normalizeNonBlankStringArray)
     .optional(),
   retainModels: z.array(z.string().min(1))
+    .transform(normalizeNonBlankStringArray)
+    .optional(),
+  embeddingModels: z.array(z.string().min(1))
     .transform(normalizeNonBlankStringArray)
     .optional(),
   // Provider-level discovery compatibility (#7910), unrelated to the top-level persisted
@@ -1054,7 +1058,7 @@ export const remoteGuiConfigSchema = z.object({
   allowInsecureHttp: z.boolean().optional(),
 }).strict();
 
-const connectedClientIdSchema = z.enum(["codex", "claude", "claude-desktop", "grok", ...EXPORT_CLIENT_IDS]);
+const connectedClientIdSchema = z.enum(ROUTE_CLIENT_IDS);
 const clientTimestampSchema = z.string().datetime({ offset: true });
 const clientTransportSchema = z.enum(["hub", "link"]);
 const linkTransportSchema = z.object({

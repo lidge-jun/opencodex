@@ -1,0 +1,11 @@
+# Embeddings data plane
+
+POST /v1/embeddings is an OpenAI-compatible embeddings route. The handler lives beside the other data-plane handlers under `src/server/` and is reached by one dynamic import in `src/server/index/serve-options.ts`. `src/router.ts`, `src/server/lifecycle.ts`, and `src/server/responses/core.ts` do not import it.
+
+The route accepts one explicit provider/model selector. The provider must use the openai-chat adapter, and the native model id must be listed in embeddingModels on that provider. Bare model ids, combo ids, unknown providers, and models that are not declared answer model_not_found and are not sent. oauth and forward providers are refused. Embedding combos are out of scope. Link ingress does not expose the route. The unauthenticated loopback listener admits it from `src/server/index.ts`, on the same POST allowlist line as chat, and the body limit in `src/server/inbound-body-admission.ts` applies.
+
+Admission is the Responses/Chat rule: Authorization bearer and the dedicated x-opencodex-api-key header are accepted, and x-api-key is rejected. A configured key's model scope is checked against the resolved provider and native id before any send. The upstream call uses the same destination policy as chat (`src/lib/destination-policy.ts`) and providerFetch with manual redirects. Caller credentials are not copied. A non-2xx or redirect response becomes one fixed error and does not echo the upstream body or Location. Reported prompt and total tokens are stored on the request log; missing usage is not estimated and the request is not retried.
+
+Chat discovery drops those ids. `src/codex/catalog/provider-models.ts` omits them from the configured seed and the live filter, and the merge in `src/codex/catalog/model-visibility.ts` drops them too, so neither a live catalog nor liveModels set to false lists them. Native Chat and Messages eligibility return compatibility-reject for an embedding model. `src/adapters/registry.ts` wraps buildRequest and runTurn so a translated chat turn is refused before a send. A combo target whose model is an embedding id is rejected when the combo is validated.
+
+embeddingModels is an exact native-id list on the provider schema in `src/config/schema/leaf-validators.ts`. It is carried with the other same-destination compatibility fields and is not part of OAuth reconcile.

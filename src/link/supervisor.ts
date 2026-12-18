@@ -24,6 +24,7 @@ import { effectiveLinkRoutes, emptyLinkStore, readLinkStore, type LinkRecord, ty
 import { CANDIDATE_KILL_GRACE_MS, createRouteRounds, type LinkRouteStatus } from "./route-rounds";
 import { linkSuspendedByRevoke, operationsJournalPath, revokeSuspensions } from "./operations-journal";
 import type { RouteProofRegistry } from "./route-proof";
+import { hasExpiredLease, hasLeaseRecords, LEASE_SWEEP_INTERVAL_MS } from "./ephemeral-lease";
 
 export type LinkTunnelStatus =
   | {
@@ -52,6 +53,8 @@ export interface LinkSupervisor {
   start(): void;
   ensureStarted(): Promise<void>;
   reload(): Promise<void>;
+  /** True once started and until stopped; a caller that must not start tunnels (the lease fallback sweep) checks it. */
+  running?(): boolean;
   stopLink(linkId: string): Promise<void>;
   /** Reserve a link against reconnects and automatic spawns for a removal transaction. */
   holdLink?(linkId: string): () => void;
@@ -156,6 +159,11 @@ export interface LinkSupervisorDeps {
   routeProof?: RouteProofRegistry;
   /** The operation journal; a link with an unsettled revoke there is not reconnected (src/link/operations-journal.ts). */
   operationsJournalPath?: string;
+  /**
+   * Removes every expired ephemeral lease with its key (link.ephemeral/1). The supervisor calls it from a timer that
+   * runs only while a lease exists, and only once one has expired; one call at a time. It opens no SSH.
+   */
+  sweepExpiredLeases?: () => Promise<void> | void;
 }
 
 const TIMER_MS = 1_000;
@@ -868,6 +876,31 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       clearTimer(timer);
       timer = undefined;
     }
+    syncLeaseTimer();
+  };
+
+  // Lease expiry (link.ephemeral/1). Admission already refuses an expired lease; this only cleans it up.
+  let leaseTimer: ReturnType<typeof setInterval> | undefined;
+  let leaseSweep: Promise<void> | undefined;
+  const leaseTick = (): void => {
+    if (stopping || leaseSweep || !deps.sweepExpiredLeases) return;
+    // Judged on the file, not the loaded store: a lease is due whatever wrote links.json last.
+    let current: LinkStore;
+    try { current = readStore(); } catch { current = store; }
+    if (!hasExpiredLease(current, now())) return;
+    const sweep = deps.sweepExpiredLeases;
+    leaseSweep = Promise.resolve()
+      .then(() => sweep())
+      .catch(error => { warn(`[link] lease sweep failed: ${error instanceof Error ? error.name : "unknown"}`); })
+      .finally(() => { leaseSweep = undefined; });
+  };
+  const syncLeaseTimer = (): void => {
+    const wanted = Boolean(deps.sweepExpiredLeases) && hasLeaseRecords(store) && !stopping;
+    if (wanted && leaseTimer === undefined) leaseTimer = setTimer(leaseTick, LEASE_SWEEP_INTERVAL_MS);
+    if (!wanted && leaseTimer !== undefined) {
+      clearTimer(leaseTimer);
+      leaseTimer = undefined;
+    }
   };
 
   const begin = (): void => {
@@ -941,6 +974,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     connectionGeneration(linkId) {
       return children.has(linkId) ? connectionNames.get(linkId) : undefined;
     },
+    running: () => started && !stopping,
     ensureStarted() {
       return runLifecycle(begin);
     },
@@ -1165,6 +1199,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     },
     async stop() {
       stopping = true;
+      syncLeaseTimer();
       forwardReleases.clear();
       rounds.stop();
       try {

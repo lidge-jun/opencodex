@@ -41,7 +41,7 @@ function request(omitToken = false, omitOperation = false): ManagementContext {
   const body = { ...identity(), tokenId: omitToken ? undefined : TOKEN.tokenId,
     operationId: omitOperation ? undefined : OP };
   const req = new Request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return { req, url, config: {}, deps: {}, version: "test" } as ManagementContext;
+  return { req, url, principal: "gui-session", config: {}, deps: {}, version: "test" } as ManagementContext;
 }
 
 function confirmedRedemption() {
@@ -51,6 +51,27 @@ function confirmedRedemption() {
   spies.push(auth, remaining, redeem);
   return redeem;
 }
+test.each([
+  [undefined, null], ["admin-token", null], ["gui-session", "remembered-admin"],
+] as const)("coupon consumption refuses principal %s with issuance %s before credential lookup", async (principal, guiSessionIssuance) => {
+  const redeem = confirmedRedemption();
+  const response = (await handleGrokCouponRoutes({ ...request(), principal, guiSessionIssuance }))!;
+  expect(response.status).toBe(403);
+  expect((await response.json()).error.code).toBe("session_required");
+  expect(oauth.getValidAccessSnapshotForAccount).not.toHaveBeenCalled();
+  expect(redeem).not.toHaveBeenCalled();
+  expect(fs.existsSync(ledger.grokCouponJournalPath())).toBe(false);
+});
+
+test("an admin token can still inspect available coupons", async () => {
+  const redeem = confirmedRedemption();
+  const url = new URL("http://localhost/api/grok/reset-coupons?accountId=fixture-account");
+  const response = (await handleGrokCouponRoutes({ ...request(), req: new Request(url), url, principal: "admin-token" }))!;
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ remaining: 1, tokens: [TOKEN] });
+  expect(redeem).not.toHaveBeenCalled();
+});
+
 function busySettlement() {
   return new ConfigMutationLockError("Config mutation already in progress", { cause: { code: "SQLITE_BUSY" } });
 }
@@ -95,37 +116,39 @@ test("an open-operation retry without a token reuses its journaled coupon", asyn
   expect(redeem.mock.calls[0]![0].tokenId).toBe(TOKEN.tokenId);
 });
 
-test("an omitted-account CLI retry recovers the operation's recorded account", async () => {
+test("a CLI consume confirmation cannot substitute for a dashboard session", async () => {
+  const redeem = confirmedRedemption();
+  const responses: number[] = [];
+  const deps = { baseUrl: "http://localhost", fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const response = (await handleGrokCouponRoutes({ ...request(), req, url: new URL(req.url), principal: "admin-token" }))!;
+    responses.push(response.status);
+    return response;
+  }) as typeof fetch };
+  const stderr = spyOn(console, "error").mockImplementation(() => {});
+  const stdout = spyOn(console, "log").mockImplementation(() => {});
+  spies.push(stderr, stdout);
+  expect(await handleAccountAuthCommand("grok-reset-coupons", ["--consume", "--yes", "--operation-id", OP], deps)).toBe(1);
+  expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Providers > xAI Grok > Accounts in the OCX dashboard"));
+  expect(stdout).not.toHaveBeenCalled();
+  expect(await handleAccountAuthCommand("grok-reset-coupons", ["fixture-account", "--json"], deps)).toBe(0);
+  expect(JSON.parse(stdout.mock.calls[0]![0])).toMatchObject({ remaining: 1, tokens: [TOKEN] });
+  expect(responses).toEqual([403, 200]);
+  expect(redeem).not.toHaveBeenCalled();
+});
+
+test("an omitted-account dashboard retry recovers the operation's recorded account", async () => {
   let active = "fixture-original-account";
   const selection = spyOn(oauthStore, "captureOAuthAccountSelection")
     .mockImplementation(() => ({ accountId: active }) as never);
   const redeem = confirmedRedemption().mockRejectedValue(new Error("fixture lost response"));
   spies.push(selection);
-  const calls: Array<Record<string, unknown>> = [];
-  const responses: Array<{ status: number; code: string }> = [];
-  const errors: string[] = [];
-  const originalError = console.error;
-  console.error = (...args: unknown[]) => { errors.push(args.map(String).join(" ")); };
-  const deps = { baseUrl: "http://localhost", fetchImpl: (async (_url: unknown, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body));
-    calls.push(body);
-    const ctx = request();
-    const response = (await handleGrokCouponRoutes({ ...ctx, req: new Request(ctx.url, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    }) }))!;
-    responses.push({ status: response.status, code: (await response.clone().json()).error.code });
-    return response;
-  }) as typeof fetch };
-  try {
-    expect(await handleAccountAuthCommand("grok-reset-coupons", ["--consume", "--yes", "--operation-id", OP], deps)).toBeGreaterThan(0);
-    expect(errors.join("\n")).toContain(OP);
-    active = "fixture-new-active-account";
-    expect(await handleAccountAuthCommand("grok-reset-coupons", ["--consume", "--yes", "--operation-id", OP], deps)).toBeGreaterThan(0);
-  } finally { console.error = originalError; }
-  expect(calls).toHaveLength(2);
-  expect(calls.every(body => body.accountId === undefined)).toBe(true);
-  expect(responses[0].code).toBe("attempt_unresolved");
-  expect(responses[1]).toEqual({ status: 409, code: "attempt_in_progress" });
+  const first = (await handleGrokCouponRoutes(omittedAccountRequest()))!;
+  expect(await first.json()).toMatchObject({ operationId: OP, error: { code: "attempt_unresolved" } });
+  active = "fixture-new-active-account";
+  const retry = (await handleGrokCouponRoutes(omittedAccountRequest()))!;
+  expect(retry.status).toBe(409);
+  expect(await retry.json()).toMatchObject({ operationId: OP, error: { code: "attempt_in_progress" } });
   expect(oauth.getValidAccessSnapshotForAccount).toHaveBeenLastCalledWith("xai", "fixture-original-account", { requireUsableAccount: true });
   expect(redeem).toHaveBeenCalledTimes(1);
 });

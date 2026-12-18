@@ -372,6 +372,39 @@ describe("filtered usage candidate index", () => {
     }
   });
 
+  test("the client roster is pinned to the index schema version", () => {
+    // The projection stores normalized client labels. A binary with a different roster normalizes
+    // an unknown label to "unknown", so a roster change must bump the schema: a mismatch rebuilds
+    // the projection in both directions, after an upgrade and after a downgrade.
+    expect({ schemaVersion: filterIndexModule.USAGE_FILTER_INDEX_SCHEMA_VERSION, clients: [...USAGE_CLIENTS] }).toEqual({
+      schemaVersion: 6,
+      clients: [
+        "codex_cli", "codex_desktop", "codex_ide", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside",
+        "antigravity", "agy", "t3code", "goat", "openviking-vlm", "openviking-planner", "vikingbot", "other", "unknown",
+      ],
+    });
+  });
+
+  test("a projection written before goat and t3code existed is rebuilt before it answers their filters", async () => {
+    writeRows([
+      { ...syntheticRow(0), requestId: "goat-row", client: "goat" },
+      { ...syntheticRow(1), requestId: "t3code-row", client: "t3code" },
+      syntheticRow(2),
+    ] as PersistedUsageEntry[]);
+    await getFilteredUsageAggregate({ provider: "openai" });
+    // What a schema 5 binary leaves behind: it indexed the labels it did not know as "unknown".
+    const db = new Database(usageFilterIndexPath(testDir));
+    db.query("UPDATE usage_rows SET client = 'unknown' WHERE client IN ('goat', 't3code')").run();
+    db.query("UPDATE usage_filter_index_meta SET value = '5' WHERE key = 'schema_version'").run();
+    db.close();
+    resetUsageAggregateCacheForTests();
+
+    for (const client of ["goat", "t3code"] as const) {
+      const result = await expectMatchesFullScan({ sourceFilter: { client, device: { kind: "all" } } });
+      expect({ client, requests: summary(result).summary.requests }).toEqual({ client, requests: 1 });
+    }
+  });
+
   test("a truncated ledger rebuilds instead of extending stale rows", async () => {
     const rows = Array.from({ length: 40 }, (_, index) => syntheticRow(index));
     writeRows(rows);
