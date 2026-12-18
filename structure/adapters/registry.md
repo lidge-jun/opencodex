@@ -63,9 +63,9 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   Retention requires a local Responses WebSocket pinned to its handshake thread. A keyed socket must
   retain its verified admission principal. A keyless loopback socket uses its server-issued connection
   scope for ACP continuation only. Revoking either proof retires the affected generation.
-  An HTTP Chat or Responses request retains only when it carries a current API key principal; its scope is that
-  principal plus its `thread-id` header, and revoking the key retires it through a live-config observer that aborts
-  every principal's lifetime once the key is no longer current. A keyless HTTP request, a reconnect, an
+  HTTP Chat and Responses requests retain a session only for a current API key principal and a nonblank
+  `thread-id` header. Both identify the conversation. A missing or blank header starts a fresh session.
+  A live-config observer retires the principal's sessions on key revocation. A keyless HTTP request, a reconnect, an
   unowned turn, or an explicit continuation selector starts a fresh session.
   Closing the socket or switching its conversation retires that generation's retained children and workspaces.
   A frame whose metadata names another thread, or forks away from the handshake thread, also retires the generation and
