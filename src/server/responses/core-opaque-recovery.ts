@@ -262,16 +262,53 @@ export function isLiteLlmWrappedCiphertextRejection(payload: unknown): boolean {
 }
 
 
+const MAX_RELAY_SUFFIX_TAG_LENGTH = 32;
+
+/**
+ * Strips one short trailing relay annotation such as ` [hub-]` appended after an upstream
+ * verification sentence. Accepts only printable ASCII non-bracket characters inside the brackets;
+ * leaves multi-tag chains, nested brackets, blank or oversized tags, control or non-ASCII
+ * characters, and text after `]` untouched.
+ */
+function stripSingleTrailingRelayTag(message: string): string {
+  if (!message.endsWith("]")) return message;
+  const searchFloor = Math.max(0, message.length - MAX_RELAY_SUFFIX_TAG_LENGTH - 2);
+  let openIndex = -1;
+  for (let index = message.length - 2; index >= searchFloor; index -= 1) {
+    const code = message.charCodeAt(index);
+    if (code === 0x5b) {
+      openIndex = index;
+      break;
+    }
+    if (code < 0x20 || code > 0x7e || code === 0x5d) {
+      return message;
+    }
+  }
+  if (openIndex < 0) return message;
+  const tag = message.slice(openIndex + 1, -1);
+  if (tag.length === 0 || tag.length > MAX_RELAY_SUFFIX_TAG_LENGTH || tag.trim().length === 0) {
+    return message;
+  }
+  let end = openIndex;
+  while (end > 0 && (message[end - 1] === " " || message[end - 1] === "\t")) {
+    end -= 1;
+  }
+  return message.slice(0, end);
+}
+
+
 /**
  * Official OpenAI / ChatGPT code-less verification rejections for foreign opaque items (`rs_…`
- * or `cmp_…`). Matches only the two exact verification failure reasons, keeping unrelated
+ * or `cmp_…`). Matches only the two exact verification failure reasons, optionally followed by a
+ * single bounded trailing relay annotation (for example ` [hub-]`, #9847), while keeping unrelated
  * verification errors (for example expired signatures) closed.
  */
 function isEncryptedContentVerificationRejectionMessage(message: unknown): boolean {
   if (typeof message !== "string" || !message.startsWith("The encrypted content ")) return false;
-  return message.endsWith(
+  const normalized = stripSingleTrailingRelayTag(message);
+  return normalized.endsWith(
     " could not be verified. Reason: Encrypted content could not be decrypted or parsed.",
-  ) || message.endsWith(
+  ) || normalized.endsWith(
     " could not be verified. Reason: Encrypted content item_id did not match the target item id.",
   );
 }
