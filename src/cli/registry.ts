@@ -15,7 +15,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     summary: "Review, submit and retrieve independent text tasks with OpenAI Batch.",
     details: [
       "Review and dry runs work offline. Live commands use the active key of the local official OpenAI provider over a direct route.",
-      'Set openaiBatch.access to "read-only" for list, status and results. Omit enabled in this mode.',
+      'Set openaiBatchAccess to "read-only" for list, status and results. Omit openaiBatch in this mode.',
       "Paid submit and approve require openaiBatch.enabled=true and refuse agent-driven runs. Approve also requires interactive confirmation with a default of No. No running proxy or open chat required.",
     ],
   },

@@ -7,6 +7,8 @@ import { createBatchClient } from "../../src/cli/openai-batch-wire";
 import { prepareBatch } from "../../src/cli/openai-batch-input";
 import { batchCredential, handleOpenAiBatchCommand } from "../../src/cli/openai-batch";
 import { usageLogPath } from "../../src/usage/log";
+import * as z from "zod/v4";
+import { loadConfig } from "../../src/config";
 import { configDiagnosticsFromRaw, validateConfigCandidate } from "../../src/config/diagnostics";
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import type { OcxConfig } from "../../src/types";
@@ -27,6 +29,12 @@ const ledger = (): Array<Record<string, unknown>> => existsSync(usageLogPath())
   ? readFileSync(usageLogPath(), "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>) : [];
 const fake = (handler: (url: string, init: RequestInit) => Response | Promise<Response>) => ((u, i) => handler(String(u), i!)) as typeof fetch;
 const never = () => { throw new Error("unexpected access"); };
+function readOnlyConfig(): OcxConfig {
+  const config = cfg();
+  delete config.openaiBatch;
+  config.openaiBatchAccess = "read-only";
+  return config;
+}
 
 describe("deferred OpenAI Responses work", () => {
   test("a preview reads only named UTF-8 files, not credentials, and distinguishes duplicate basenames", async () => {
@@ -435,8 +443,7 @@ describe("reviewed OpenAI Batch input", () => {
 
   test("read-only Batch refuses both paid commands before credential lookup, upload or accounting", async () => {
     const { input, receiptPath } = artifacts();
-    const config = cfg();
-    config.openaiBatch = { access: "read-only" };
+    const config = readOnlyConfig();
     const errors = spyOn(console, "error").mockImplementation(() => {});
     const transport = spyOn({ request: never }, "request");
     const key = spyOn({ get: never }, "get");
@@ -459,8 +466,7 @@ describe("reviewed OpenAI Batch input", () => {
   });
 
   test.each(["enabled", "read-only"] as const)("%s Batch reads keep the explicit project through all fetches", async mode => {
-    const config = cfg();
-    if (mode === "read-only") config.openaiBatch = { access: "read-only" };
+    const config = mode === "read-only" ? readOnlyConfig() : cfg();
     const output = spyOn(console, "log").mockImplementation(() => {});
     const requests: string[] = [];
     const transport = fake((url, init) => {
@@ -496,19 +502,46 @@ describe("reviewed OpenAI Batch input", () => {
 });
 
 describe("openaiBatch config admission", () => {
-  test("read-only is an alternative to enabled and malformed modes stay off", () => {
-    const base = getDefaultConfig();
-    const valid = { ...base, openaiBatch: { access: "read-only" } };
+  test("read-only survives older config exports and unrelated writes without enabling legacy submission", () => {
+    // The older schema drops unknown fields within openaiBatch and preserves unknown root keys.
+    const legacy = z.object({
+      openaiBatch: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
+    }).passthrough();
+    const valid = { ...getDefaultConfig(), openaiBatchAccess: "read-only" };
     expect(validateConfigCandidate(valid)).toMatchObject({ ok: true });
-    expect(configDiagnosticsFromRaw(JSON.stringify(valid)).config.openaiBatch).toEqual(valid.openaiBatch);
+    const current = configDiagnosticsFromRaw(JSON.stringify(valid)).config;
+    const prior = legacy.parse(current);
+    expect(prior.openaiBatch?.enabled).toBeUndefined();
+    for (const saved of [prior, { ...prior, port: 10101 }]) {
+      const raw = JSON.stringify(saved);
+      const restored = configDiagnosticsFromRaw(raw).config;
+      expect(restored.openaiBatchAccess).toBe("read-only");
+      expect(restored.openaiBatch).toBeUndefined();
+      expect(() => batchCredential(restored, undefined, never, human)).toThrow("read-only");
+    }
+  });
+
+  test("malformed or conflicting access stays off even when one side degrades on load", () => {
+    const base = getDefaultConfig();
     const key = spyOn({ get: never }, "get");
-    for (const openaiBatch of [
-      { access: "write" }, { access: null }, { access: true }, { access: "read-only", unexpected: 1 },
-      { access: "read-only", enabled: true }, { access: "read-only", enabled: false },
+    for (const fields of [
+      { openaiBatchAccess: "write" }, { openaiBatchAccess: null }, { openaiBatchAccess: true },
+      { openaiBatch: { access: "read-only" } },
+      { openaiBatchAccess: "read-only", openaiBatch: { enabled: true } },
+      { openaiBatchAccess: "read-only", openaiBatch: { enabled: false } },
+      { openaiBatchAccess: "read-only", openaiBatch: null },
+      { openaiBatchAccess: "bogus", openaiBatch: { enabled: true } },
     ]) {
-      expect(validateConfigCandidate({ ...base, openaiBatch })).toMatchObject({ ok: false });
-      expect(configDiagnosticsFromRaw(JSON.stringify({ ...base, openaiBatch })).config.openaiBatch).toBeUndefined();
-      const config = { ...cfg(), openaiBatch } as unknown as OcxConfig;
+      const candidate = { ...base, ...fields };
+      expect(validateConfigCandidate(candidate)).toMatchObject({ ok: false });
+      const raw = JSON.stringify(candidate);
+      writeFileSync(join(home, "config.json"), raw);
+      for (const loaded of [configDiagnosticsFromRaw(raw).config, loadConfig()]) {
+        expect(loaded.openaiBatch).toBeUndefined();
+        expect(loaded.openaiBatchAccess).toBeUndefined();
+        expect(loaded.providers).toEqual(base.providers);
+      }
+      const config = candidate as unknown as OcxConfig;
       expect(() => batchCredential(config, undefined, key, human, "read")).toThrow("openaiBatch");
       expect(() => batchCredential(config, "gpt-4.1-mini", key, human)).toThrow("openaiBatch");
     }

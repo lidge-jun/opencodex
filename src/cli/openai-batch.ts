@@ -39,10 +39,10 @@ function assertDirectEgress(config: OcxConfig, provider: NonNullable<OcxConfig["
 export function batchCredential(config: OcxConfig, model?: string, resolveKey = resolveProviderApiKeyPassively,
   env: NodeJS.ProcessEnv = process.env, operation: "create" | "read" = "create") {
   const setting = config.openaiBatch;
-  const readOnly = setting?.access === "read-only" && Object.hasOwn(setting, "access");
-  const enabled = setting?.enabled === true && Object.hasOwn(setting, "enabled");
-  if (!Object.hasOwn(config, "openaiBatch") || (!enabled && !readOnly) || openaiBatchConfigError(config)) {
-    throw new Error('OpenAI Batch is off. For queries only, set "openaiBatch": { "access": "read-only" } in config.json.');
+  const readOnly = Object.hasOwn(config, "openaiBatchAccess") && config.openaiBatchAccess === "read-only";
+  const enabled = Object.hasOwn(config, "openaiBatch") && setting?.enabled === true && Object.hasOwn(setting, "enabled");
+  if ((!enabled && !readOnly) || openaiBatchConfigError(config)) {
+    throw new Error('OpenAI Batch is off. For queries only, set "openaiBatchAccess": "read-only" and omit openaiBatch in config.json.');
   }
   if (readOnly && operation !== "read") throw new Error("OpenAI Batch is read-only. Paid submission is disabled.");
   const p = config.providers[providerName];

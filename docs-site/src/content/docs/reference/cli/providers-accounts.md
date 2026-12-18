@@ -10,12 +10,12 @@ These commands configure upstream providers, authenticate accounts, manage crede
 Batch is off by default. For a machine that only needs to retrieve existing jobs, use this setting in `config.json`.
 
 ```json
-{ "openaiBatch": { "access": "read-only" } }
+{ "openaiBatchAccess": "read-only" }
 ```
 
 This allows `list`, `status` and `results` through the local Batch CLI. Review and dry runs still work offline. Both paid commands stop before key lookup or upload. Use a [project key with only the required read permissions](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform). The local setting cannot restrict other software that has the key.
 
-For the operator's separate environment, choose the following setting instead. Use only one form. Combining `access` and `enabled` is invalid, even with `enabled` set to `false`.
+For the operator's separate environment, choose the following setting instead. Use only one form. Combining `openaiBatchAccess` with `openaiBatch` is invalid, even with `enabled` set to `false`. Older versions preserve `openaiBatchAccess` without enabling reads.
 
 ```json
 { "openaiBatch": { "enabled": true } }

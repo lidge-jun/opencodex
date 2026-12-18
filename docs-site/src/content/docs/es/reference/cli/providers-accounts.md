@@ -12,12 +12,12 @@ Estos comandos configuran proveedores ascendentes, autentican cuentas, administr
 Batch está desactivado de forma predeterminada. Para consultar trabajos existentes, usa esta opción en `config.json`.
 
 ```json
-{ "openaiBatch": { "access": "read-only" } }
+{ "openaiBatchAccess": "read-only" }
 ```
 
 La CLI local de Batch permite usar `list`, `status` y `results`. La revisión y las simulaciones siguen funcionando sin conexión. Los dos comandos de pago se detienen antes de obtener la clave o subir archivos. Usa una [clave de proyecto con los permisos de lectura necesarios](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform). Esta opción local no limita a otros programas que dispongan de la clave.
 
-En el entorno separado del operador, usa la siguiente configuración para permitir envíos de pago. Elige una sola forma. Combinar `access` y `enabled` es un error incluso si `enabled` vale `false`.
+En el entorno separado del operador, usa la siguiente configuración para permitir envíos de pago. Elige una sola forma. No combines `openaiBatchAccess` con `openaiBatch`, aunque `enabled` sea `false`. Las versiones anteriores conservan `openaiBatchAccess` sin activar las consultas.
 
 ```json
 { "openaiBatch": { "enabled": true } }
