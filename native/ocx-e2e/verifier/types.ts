@@ -1,0 +1,210 @@
+export type ScenarioId =
+  | "R01"
+  | "R02"
+  | "R03"
+  | "R04"
+  | "R05"
+  | "R06"
+  | "R07A"
+  | "R07B"
+  | "R08";
+
+export const M1_SCENARIOS: readonly ScenarioId[] = [
+  "R01",
+  "R02",
+  "R03",
+  "R04",
+  "R05",
+  "R06",
+  "R07A",
+  "R07B",
+  "R08",
+] as const;
+
+export type EngineKind = "ts" | "rust";
+
+export type TargetName = "p1" | "p2";
+
+export interface SseEvent {
+  /** Event index (0-based) in stream order. */
+  index: number;
+  /** Value of the `event` field, defaulting to "message" per WHATWG SSE spec when omitted. */
+  event: string;
+  /** Whether an explicit `event:` field was present in this frame. */
+  explicitEvent: boolean;
+  /** Joined `data` buffer with single trailing LF removed per WHATWG SSE spec. */
+  data: string;
+  /** Last event ID if set on this event. */
+  id: string | null;
+  /** Retry interval in ms if valid ASCII digits were set on this event. */
+  retry: number | null;
+  /** Parsed JSON object when `data` is valid JSON, otherwise null. */
+  json: Record<string, unknown> | null;
+  /** Parse error message if `data` was non-empty and not `[DONE]` yet failed JSON.parse. */
+  jsonError: string | null;
+  /** Effective Responses API event type (`json.type` if string, else `event`). */
+  effectiveType: string;
+}
+
+export interface TerminalTuple {
+  type: string | null;
+  responseStatus: string | null;
+  errorCode: string | null;
+  incompleteReason: string | null;
+}
+
+export interface TerminalEventRecord {
+  index: number;
+  tuple: TerminalTuple;
+  event: SseEvent;
+}
+
+export interface ExtractedFunctionCall {
+  id: string | null;
+  callId: string | null;
+  name: string | null;
+  arguments: string;
+}
+
+export interface UsageTokens {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
+export interface SseParseResult {
+  events: SseEvent[];
+  eventTypes: string[];
+  terminalEvents: TerminalEventRecord[];
+  terminalCount: number;
+  terminalTuple: TerminalTuple | null;
+  hasMalformedJson: boolean;
+  hasTrailingTruncatedFrame: boolean;
+  trailingBuffer: string;
+  rawByteLength: number;
+  textDeltas: string[];
+  textConcat: string;
+  functionCalls: ExtractedFunctionCall[];
+  usage: UsageTokens | null;
+  hadReplacementChar: boolean;
+}
+
+export interface UpstreamDispatchRecord {
+  seq: number;
+  target: TargetName;
+  scenario: ScenarioId;
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: unknown;
+  startedAtMs: number;
+  aborted: boolean;
+  abortedAtMs: number | null;
+  completed: boolean;
+  statusSent: number | null;
+}
+
+export interface UpstreamInspectResponse {
+  scenario: ScenarioId;
+  dispatches: UpstreamDispatchRecord[];
+  dispatchesByTarget: {
+    p1: number;
+    p2: number;
+  };
+  gates: {
+    r01_completion: {
+      waiting: boolean;
+      released: boolean;
+    };
+  };
+}
+
+export interface TurnTrace {
+  turnIndex: number;
+  model: string;
+  status: number;
+  contentType: string | null;
+  headers: Record<string, string>;
+  sse: SseParseResult | null;
+  jsonBody: Record<string, unknown> | null;
+  rawBodyText: string;
+  firstDeltaBeforeRelease: boolean | null;
+  abortedByClient: boolean;
+  networkError: string | null;
+  elapsedMs: number;
+}
+
+export interface NormalizedLogRow {
+  status: number | null;
+  closeReason: string | null;
+  provider: string | null;
+  model: string | null;
+  requestedModel: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  attemptCount: number;
+}
+
+export interface UsageTotalsSnapshot {
+  requests: number;
+  sends: number;
+  settledSends: number;
+  unresolvedSends: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
+export interface ManagementSnapshot {
+  activeTurnCount: number;
+  isDraining: boolean;
+  logsTotal: number;
+  logs: NormalizedLogRow[];
+  usageTotals: UsageTotalsSnapshot | null;
+}
+
+export interface ScenarioTrace {
+  engine: EngineKind;
+  scenario: ScenarioId;
+  turns: TurnTrace[];
+  upstream: UpstreamInspectResponse;
+  management: ManagementSnapshot;
+}
+
+export interface ComparisonResult {
+  ok: boolean;
+  mismatches: string[];
+  invariantErrorsA: string[];
+  invariantErrorsB: string[];
+  normalizedA: unknown;
+  normalizedB: unknown;
+}
+
+export type VerdictState =
+  | "PASS"
+  | "FAIL"
+  | "BLOCKED"
+  | "UNSUPPORTED"
+  | "SKIP"
+  | "NOT_RUN"
+  | "STALE"
+  | "FLAKY";
+
+export interface RunsJsonlRow {
+  run: string;
+  scope: "M1-v1";
+  id: ScenarioId;
+  ts_sha: string | null;
+  candidate_sha: string | null;
+  os: string;
+  toolchain: string | null;
+  fixture_hash: string | null;
+  harness_hash: string | null;
+  ts: VerdictState;
+  rust: VerdictState;
+  diff: VerdictState;
+  verdict: VerdictState;
+  command: string | null;
+  evidence: string | null;
+}

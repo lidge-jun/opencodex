@@ -1,0 +1,572 @@
+import type {
+  ComparisonResult,
+  ScenarioId,
+  ScenarioTrace,
+  TerminalTuple,
+  TurnTrace,
+  UpstreamDispatchRecord,
+} from "./types";
+
+const VOLATILE_RESPONSE_HEADERS = new Set([
+  "date",
+  "x-opencodex-request-id",
+  "x-opencodex-served-by",
+  "x-request-id",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "keep-alive",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Normalize ONLY explicitly documented nondeterminism:
+ * - loopback ephemeral ports (`127.0.0.1:<port>`)
+ * - temp paths (`/tmp/...`, `/var/folders/...`)
+ * - ISO timestamps
+ */
+export function normalizeVolatileText(text: string): string {
+  return text
+    .replace(/\b(?:127\.0\.0\.1|localhost):\d+/g, (m) =>
+      m.startsWith("localhost:") ? "localhost:<port>" : "127.0.0.1:<port>",
+    )
+    .replace(/\[::1\]:\d+/g, "[::1]:<port>")
+    .replace(/\/(?:private\/)?(?:tmp|var\/folders)\/[^\s"'`]+/g, "<tmp-path>")
+    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, "<iso-ts>");
+}
+
+export function normalizeMediaType(contentType: string | null): string | null {
+  if (!contentType) return null;
+  const semi = contentType.indexOf(";");
+  return (semi >= 0 ? contentType.slice(0, semi) : contentType).trim().toLowerCase();
+}
+
+export function normalizeResponseHeaders(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(headers).sort()) {
+    const lower = key.toLowerCase();
+    if (VOLATILE_RESPONSE_HEADERS.has(lower)) continue;
+    const raw = headers[key]!;
+    out[lower] = lower === "content-type" ? (normalizeMediaType(raw) ?? raw) : normalizeVolatileText(raw);
+  }
+  return out;
+}
+
+function normalizeJsonValue(value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") return normalizeVolatileText(value);
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) return value.map(normalizeJsonValue);
+  if (isRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      if (key === "created_at" || key === "completed_at" || key === "timestamp" || key === "generatedAt") {
+        out[key] = "<ts>";
+      } else {
+        out[key] = normalizeJsonValue(value[key]);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function summarizeDispatchInputOrder(body: unknown): Array<{ kind: string; role: string | null; callId: string | null }> | null {
+  if (!isRecord(body) || !Array.isArray(body.input)) return null;
+  return body.input.map((item) => {
+    if (!isRecord(item)) return { kind: typeof item, role: null, callId: null };
+    const type = typeof item.type === "string" ? item.type : typeof item.role === "string" ? "message" : "unknown";
+    const role = typeof item.role === "string" ? item.role : null;
+    const callId = typeof item.call_id === "string" ? item.call_id : null;
+    return { kind: type, role, callId };
+  });
+}
+
+function normalizeDispatch(d: UpstreamDispatchRecord) {
+  const model = isRecord(d.body) && typeof d.body.model === "string" ? d.body.model : null;
+  return {
+    seq: d.seq,
+    target: d.target,
+    method: d.method,
+    path: d.path,
+    model,
+    aborted: d.aborted,
+    completed: d.completed,
+    statusSent: d.statusSent,
+    inputOrder: summarizeDispatchInputOrder(d.body),
+  };
+}
+
+function normalizeTurn(turn: TurnTrace) {
+  return {
+    turnIndex: turn.turnIndex,
+    model: turn.model,
+    status: turn.status,
+    mediaType: normalizeMediaType(turn.contentType),
+    headers: normalizeResponseHeaders(turn.headers),
+    firstDeltaBeforeRelease: turn.firstDeltaBeforeRelease,
+    abortedByClient: turn.abortedByClient,
+    networkError: turn.networkError ? normalizeVolatileText(turn.networkError) : null,
+    sse: turn.sse
+      ? {
+          eventTypes: turn.sse.eventTypes,
+          terminalCount: turn.sse.terminalCount,
+          terminalTuple: turn.sse.terminalTuple,
+          terminalTuplesAll: turn.sse.terminalEvents.map((t) => t.tuple),
+          textDeltas: turn.sse.textDeltas,
+          textConcat: turn.sse.textConcat,
+          functionCalls: turn.sse.functionCalls,
+          usage: turn.sse.usage,
+          hadReplacementChar: turn.sse.hadReplacementChar,
+          hasTrailingTruncatedFrame: turn.sse.hasTrailingTruncatedFrame,
+        }
+      : null,
+    jsonBody: turn.jsonBody ? normalizeJsonValue(turn.jsonBody) : null,
+  };
+}
+
+export function normalizeTraceForDiff(trace: ScenarioTrace) {
+  return {
+    scenario: trace.scenario,
+    turns: trace.turns.map(normalizeTurn),
+    upstream: {
+      scenario: trace.upstream.scenario,
+      dispatchesByTarget: {
+        p1: trace.upstream.dispatchesByTarget.p1,
+        p2: trace.upstream.dispatchesByTarget.p2,
+      },
+      dispatches: trace.upstream.dispatches.map(normalizeDispatch),
+    },
+    management: {
+      activeTurnCount: trace.management.activeTurnCount,
+      isDraining: trace.management.isDraining,
+      logsTotal: trace.management.logsTotal,
+      logs: trace.management.logs,
+      usageTotals: trace.scenario === "R08" ? trace.management.usageTotals : null,
+    },
+  };
+}
+
+function tuplesEqual(a: TerminalTuple | null, b: TerminalTuple | null): boolean {
+  if (a === null && b === null) return true;
+  if (a === null || b === null) return false;
+  return (
+    a.type === b.type &&
+    a.responseStatus === b.responseStatus &&
+    a.errorCode === b.errorCode &&
+    a.incompleteReason === b.incompleteReason
+  );
+}
+
+function assertExactTuple(
+  errors: string[],
+  label: string,
+  actual: TerminalTuple | null,
+  expected: TerminalTuple,
+): void {
+  if (!tuplesEqual(actual, expected)) {
+    errors.push(
+      `${label}: terminal tuple mismatch: actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`,
+    );
+  }
+}
+
+function checkNoRejectedComboMetadata(errors: string[], turn: TurnTrace, label: string): void {
+  const rlRemaining = turn.headers["x-ratelimit-remaining-requests"];
+  if (rlRemaining === "0") {
+    errors.push(`${label}: leaked rejected p1 header x-ratelimit-remaining-requests: 0`);
+  }
+  const primaryUsed = turn.headers["x-codex-primary-used-percent"];
+  if (primaryUsed === "99") {
+    errors.push(`${label}: leaked rejected p1 header x-codex-primary-used-percent: 99`);
+  }
+  if (turn.sse) {
+    for (const ev of turn.sse.events) {
+      if (ev.effectiveType === "codex.rate_limits" || ev.event === "codex.rate_limits") {
+        errors.push(`${label}: leaked rejected combo event codex.rate_limits`);
+      }
+      if (ev.effectiveType === "codex.response.metadata" || ev.event === "codex.response.metadata") {
+        errors.push(`${label}: leaked rejected combo event codex.response.metadata`);
+      }
+      if (ev.data.includes("server_is_overloaded")) {
+        errors.push(`${label}: leaked rejected combo error code server_is_overloaded`);
+      }
+    }
+  }
+}
+
+/**
+ * Strict scenario invariants applied independently to EVERY trace BEFORE A-vs-B diffing.
+ * Ensures two equally broken engines (e.g. both returning HTTP 500 or both omitting a terminal
+ * or both leaking combo metadata) NEVER pass!
+ */
+export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
+  const errors: string[] = [];
+  const sc: ScenarioId = trace.scenario;
+
+  // Global rule: HTTP 500 is NEVER a valid passing outcome on any M1 scenario.
+  for (const turn of trace.turns) {
+    if (turn.status === 500 || turn.status === 0) {
+      errors.push(`${sc} turn[${turn.turnIndex}]: forbidden HTTP status ${turn.status}`);
+    }
+  }
+
+  if (trace.management.activeTurnCount !== 0) {
+    errors.push(`${sc}: activeTurnCount must be 0 after completion, got ${trace.management.activeTurnCount}`);
+  }
+
+  if (sc === "R01") {
+    const t = trace.turns[0];
+    if (!t) {
+      errors.push("R01: missing turn 0");
+      return errors;
+    }
+    if (t.status !== 200) errors.push(`R01: expected HTTP 200, got ${t.status}`);
+    if (normalizeMediaType(t.contentType) !== "text/event-stream") {
+      errors.push(`R01: expected text/event-stream, got ${t.contentType}`);
+    }
+    if (t.firstDeltaBeforeRelease !== true) {
+      errors.push(`R01: firstDeltaBeforeRelease must be true (buffered-only engine rejected)`);
+    }
+    if (!t.sse) {
+      errors.push("R01: missing parsed SSE");
+    } else {
+      if (t.sse.terminalCount !== 1) errors.push(`R01: expected terminalCount===1, got ${t.sse.terminalCount}`);
+      assertExactTuple(errors, "R01", t.sse.terminalTuple, {
+        type: "response.completed",
+        responseStatus: "completed",
+        errorCode: null,
+        incompleteReason: null,
+      });
+      if (t.sse.textConcat !== "first second") {
+        errors.push(`R01: expected textConcat="first second", got ${JSON.stringify(t.sse.textConcat)}`);
+      }
+      if (
+        !t.sse.usage ||
+        t.sse.usage.input_tokens !== 10 ||
+        t.sse.usage.output_tokens !== 5 ||
+        t.sse.usage.total_tokens !== 15
+      ) {
+        errors.push(`R01: unexpected usage ${JSON.stringify(t.sse.usage)}`);
+      }
+    }
+    if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
+      errors.push(`R01: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+  } else if (sc === "R02") {
+    const t = trace.turns[0];
+    if (!t) {
+      errors.push("R02: missing turn 0");
+      return errors;
+    }
+    if (t.status !== 200) errors.push(`R02: expected HTTP 200, got ${t.status}`);
+    if (!t.sse) {
+      errors.push("R02: missing parsed SSE");
+    } else {
+      if (t.sse.terminalCount !== 1) errors.push(`R02: expected terminalCount===1, got ${t.sse.terminalCount}`);
+      assertExactTuple(errors, "R02", t.sse.terminalTuple, {
+        type: "response.completed",
+        responseStatus: "completed",
+        errorCode: null,
+        incompleteReason: null,
+      });
+      if (t.sse.hadReplacementChar) {
+        errors.push("R02: UTF-8 replacement character U+FFFD detected in decoded SSE");
+      }
+      if (t.sse.textConcat !== "한글테스트𐐀🚀") {
+        errors.push(`R02: expected textConcat="한글테스트𐐀🚀", got ${JSON.stringify(t.sse.textConcat)}`);
+      }
+      const fn = t.sse.functionCalls[0];
+      if (!fn || fn.arguments !== '{"text":"한글𐐀"}') {
+        errors.push(`R02: expected tool args '{"text":"한글𐐀"}', got ${JSON.stringify(fn)}`);
+      }
+      if (
+        !t.sse.usage ||
+        t.sse.usage.input_tokens !== 12 ||
+        t.sse.usage.output_tokens !== 8 ||
+        t.sse.usage.total_tokens !== 20
+      ) {
+        errors.push(`R02: unexpected usage ${JSON.stringify(t.sse.usage)}`);
+      }
+    }
+    if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
+      errors.push(`R02: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+  } else if (sc === "R03") {
+    const t1 = trace.turns[0];
+    const t2 = trace.turns[1];
+    if (!t1 || !t2) {
+      errors.push(`R03: expected 2 turns, got ${trace.turns.length}`);
+      return errors;
+    }
+    for (const [idx, t] of [t1, t2].entries()) {
+      if (t.status !== 200) errors.push(`R03 turn[${idx}]: expected HTTP 200, got ${t.status}`);
+      if (!t.sse || t.sse.terminalCount !== 1) {
+        errors.push(`R03 turn[${idx}]: expected terminalCount===1, got ${t.sse?.terminalCount}`);
+      } else {
+        assertExactTuple(errors, `R03 turn[${idx}]`, t.sse.terminalTuple, {
+          type: "response.completed",
+          responseStatus: "completed",
+          errorCode: null,
+          incompleteReason: null,
+        });
+      }
+    }
+    const fn = t1.sse?.functionCalls[0];
+    if (!fn || fn.callId !== "call_r03_1" || fn.name !== "probe" || fn.arguments !== '{"q":"ok"}') {
+      errors.push(`R03 turn[0]: unexpected tool call ${JSON.stringify(fn)}`);
+    }
+    if (t2.sse?.textConcat !== "tool-resumed-ok") {
+      errors.push(`R03 turn[1]: expected textConcat="tool-resumed-ok", got ${JSON.stringify(t2.sse?.textConcat)}`);
+    }
+    if (
+      !t2.sse?.usage ||
+      t2.sse.usage.input_tokens !== 25 ||
+      t2.sse.usage.output_tokens !== 6 ||
+      t2.sse.usage.total_tokens !== 31
+    ) {
+      errors.push(`R03 turn[1]: unexpected usage ${JSON.stringify(t2.sse?.usage)}`);
+    }
+    if (trace.upstream.dispatchesByTarget.p1 !== 2 || trace.upstream.dispatchesByTarget.p2 !== 0) {
+      errors.push(`R03: expected dispatches {p1:2,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+    const d2 = trace.upstream.dispatches[1];
+    const inputOrder = d2 ? summarizeDispatchInputOrder(d2.body) : null;
+    if (
+      !inputOrder ||
+      inputOrder.length !== 3 ||
+      inputOrder[0]!.role !== "user" ||
+      inputOrder[1]!.kind !== "function_call" ||
+      inputOrder[1]!.callId !== "call_r03_1" ||
+      inputOrder[2]!.kind !== "function_call_output" ||
+      inputOrder[2]!.callId !== "call_r03_1"
+    ) {
+      errors.push(`R03: turn 2 upstream input ordering / call_id mismatch: ${JSON.stringify(inputOrder)}`);
+    }
+  } else if (sc === "R04") {
+    const t = trace.turns[0];
+    if (!t) {
+      errors.push("R04: missing turn 0");
+      return errors;
+    }
+    if (!t.abortedByClient) {
+      errors.push("R04: client did not perform abort after first delta");
+    }
+    if (!t.sse || !t.sse.textConcat.includes("abort-me")) {
+      errors.push(`R04: expected first delta "abort-me" before cancel, got ${JSON.stringify(t.sse?.textConcat)}`);
+    }
+    if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
+      errors.push(`R04: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+    if (!trace.upstream.dispatches[0]?.aborted) {
+      errors.push("R04: upstream did not observe aborted===true");
+    }
+    const cancelLog = trace.management.logs.find(
+      (row) => row.status === 499 && row.closeReason === "client_cancel",
+    );
+    if (!cancelLog) {
+      errors.push(`R04: /api/logs missing {status:499, closeReason:"client_cancel"}, got ${JSON.stringify(trace.management.logs)}`);
+    }
+  } else if (sc === "R05") {
+    const t = trace.turns[0];
+    if (!t) {
+      errors.push("R05: missing turn 0");
+      return errors;
+    }
+    if (t.status !== 200) errors.push(`R05: expected HTTP 200, got ${t.status}`);
+    checkNoRejectedComboMetadata(errors, t, "R05");
+    if (!t.sse) {
+      errors.push("R05: missing parsed SSE");
+    } else {
+      if (t.sse.terminalCount !== 1) errors.push(`R05: expected terminalCount===1, got ${t.sse.terminalCount}`);
+      assertExactTuple(errors, "R05", t.sse.terminalTuple, {
+        type: "response.completed",
+        responseStatus: "completed",
+        errorCode: null,
+        incompleteReason: null,
+      });
+      if (t.sse.textConcat !== "from-p2") {
+        errors.push(`R05: expected textConcat="from-p2", got ${JSON.stringify(t.sse.textConcat)}`);
+      }
+      if (
+        !t.sse.usage ||
+        t.sse.usage.input_tokens !== 20 ||
+        t.sse.usage.output_tokens !== 10 ||
+        t.sse.usage.total_tokens !== 30
+      ) {
+        errors.push(`R05: unexpected usage ${JSON.stringify(t.sse.usage)}`);
+      }
+    }
+    if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 1) {
+      errors.push(`R05: expected dispatches {p1:1,p2:1}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+  } else if (sc === "R06") {
+    const t = trace.turns[0];
+    if (!t) {
+      errors.push("R06: missing turn 0");
+      return errors;
+    }
+    if (t.status !== 200) errors.push(`R06: expected HTTP 200 SSE after first output, got ${t.status}`);
+    if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
+      errors.push(`R06: post-output overload must NOT failover to p2; expected {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+    if (!t.sse) {
+      errors.push("R06: missing parsed SSE");
+    } else {
+      if (t.sse.textConcat !== "partial") {
+        errors.push(`R06: expected textConcat="partial", got ${JSON.stringify(t.sse.textConcat)}`);
+      }
+      if (t.sse.terminalCount !== 1) errors.push(`R06: expected terminalCount===1, got ${t.sse.terminalCount}`);
+      assertExactTuple(errors, "R06", t.sse.terminalTuple, {
+        type: "response.failed",
+        responseStatus: "failed",
+        errorCode: "server_is_overloaded",
+        incompleteReason: null,
+      });
+    }
+  } else if (sc === "R07A") {
+    const t = trace.turns[0];
+    if (!t) {
+      errors.push("R07A: missing turn 0");
+      return errors;
+    }
+    if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
+      errors.push(`R07A: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+    if (!t.sse) {
+      errors.push("R07A: missing parsed SSE");
+    } else {
+      if (t.sse.textConcat !== "before-reset") {
+        errors.push(`R07A: expected textConcat="before-reset", got ${JSON.stringify(t.sse.textConcat)}`);
+      }
+      if (t.sse.terminalCount !== 1) errors.push(`R07A: expected terminalCount===1, got ${t.sse.terminalCount}`);
+      assertExactTuple(errors, "R07A", t.sse.terminalTuple, {
+        type: "response.failed",
+        responseStatus: "failed",
+        errorCode: "upstream_reset",
+        incompleteReason: null,
+      });
+    }
+  } else if (sc === "R07B") {
+    const t = trace.turns[0];
+    if (!t) {
+      errors.push("R07B: missing turn 0");
+      return errors;
+    }
+    if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
+      errors.push(`R07B: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+    if (!t.sse) {
+      errors.push("R07B: missing parsed SSE");
+    } else {
+      if (t.sse.textConcat !== "before-eof") {
+        errors.push(`R07B: expected textConcat="before-eof", got ${JSON.stringify(t.sse.textConcat)}`);
+      }
+      if (t.sse.terminalCount !== 1) errors.push(`R07B: expected terminalCount===1, got ${t.sse.terminalCount}`);
+      assertExactTuple(errors, "R07B", t.sse.terminalTuple, {
+        type: "response.incomplete",
+        responseStatus: "incomplete",
+        errorCode: null,
+        incompleteReason: "adapter_eof",
+      });
+    }
+  } else if (sc === "R08") {
+    const [t1, t2, t3] = trace.turns;
+    if (!t1 || !t2 || !t3) {
+      errors.push(`R08: expected 3 turns, got ${trace.turns.length}`);
+      return errors;
+    }
+    if (t1.status !== 200 || t1.sse?.terminalCount !== 1) {
+      errors.push(`R08 turn[0]: expected HTTP 200 + 1 terminal, got status=${t1.status} terminals=${t1.sse?.terminalCount}`);
+    }
+    if (t2.status !== 400) {
+      errors.push(`R08 turn[1]: expected HTTP 400, got ${t2.status}`);
+    }
+    if (t3.status !== 200 || t3.sse?.terminalCount !== 1) {
+      errors.push(`R08 turn[2]: expected HTTP 200 + 1 terminal, got status=${t3.status} terminals=${t3.sse?.terminalCount}`);
+    }
+    checkNoRejectedComboMetadata(errors, t3, "R08 turn[2]");
+    if (trace.upstream.dispatchesByTarget.p1 !== 3 || trace.upstream.dispatchesByTarget.p2 !== 1) {
+      errors.push(`R08: expected dispatches {p1:3,p2:1}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
+    }
+    if (trace.management.logs.length !== 3) {
+      errors.push(`R08: expected 3 /api/logs entries, got ${trace.management.logs.length}`);
+    }
+    const u = trace.management.usageTotals;
+    if (
+      !u ||
+      u.requests !== 3 ||
+      u.sends !== 4 ||
+      u.settledSends !== 4 ||
+      u.unresolvedSends !== 0 ||
+      u.inputTokens !== 300 ||
+      u.outputTokens !== 90 ||
+      u.totalTokens !== 390
+    ) {
+      errors.push(
+        `R08: /api/usage settlement mismatch: actual=${JSON.stringify(u)} expected={requests:3,sends:4,settledSends:4,unresolvedSends:0,inputTokens:300,outputTokens:90,totalTokens:390}`,
+      );
+    }
+  }
+
+  return errors;
+}
+
+function deepDiff(path: string, a: unknown, b: unknown, out: string[]): void {
+  if (Object.is(a, b)) return;
+  if (typeof a !== typeof b || a === null || b === null) {
+    out.push(`${path}: A=${JSON.stringify(a)} !== B=${JSON.stringify(b)}`);
+    return;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b)) {
+      out.push(`${path}: array mismatch A=${JSON.stringify(a)} !== B=${JSON.stringify(b)}`);
+      return;
+    }
+    if (a.length !== b.length) {
+      out.push(`${path}.length: A=${a.length} !== B=${b.length} (A=${JSON.stringify(a)} B=${JSON.stringify(b)})`);
+      return;
+    }
+    for (let i = 0; i < a.length; i++) {
+      deepDiff(`${path}[${i}]`, a[i], b[i], out);
+    }
+    return;
+  }
+  if (isRecord(a) && isRecord(b)) {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    for (const key of [...keys].sort()) {
+      deepDiff(`${path}.${key}`, a[key], b[key], out);
+    }
+    return;
+  }
+  out.push(`${path}: A=${JSON.stringify(a)} !== B=${JSON.stringify(b)}`);
+}
+
+export function compareTraces(traceA: ScenarioTrace, traceB: ScenarioTrace): ComparisonResult {
+  const invariantErrorsA = validateScenarioInvariants(traceA);
+  const invariantErrorsB = validateScenarioInvariants(traceB);
+  const normalizedA = normalizeTraceForDiff(traceA);
+  const normalizedB = normalizeTraceForDiff(traceB);
+
+  const mismatches: string[] = [];
+  for (const err of invariantErrorsA) mismatches.push(`[invariant:A] ${err}`);
+  for (const err of invariantErrorsB) mismatches.push(`[invariant:B] ${err}`);
+
+  if (traceA.scenario !== traceB.scenario) {
+    mismatches.push(`scenario mismatch: A=${traceA.scenario} !== B=${traceB.scenario}`);
+  } else {
+    deepDiff(traceA.scenario, normalizedA, normalizedB, mismatches);
+  }
+
+  return {
+    ok: mismatches.length === 0,
+    mismatches,
+    invariantErrorsA,
+    invariantErrorsB,
+    normalizedA,
+    normalizedB,
+  };
+}
