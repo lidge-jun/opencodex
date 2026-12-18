@@ -26,6 +26,8 @@ export const FILE_INTEGRATION_CLIENTS = [
   "droid",
   "gentle-shell",
   "t3code",
+  "github-copilot-app",
+  "github-copilot",
 ] as const;
 
 export type FileIntegrationClientId = (typeof FILE_INTEGRATION_CLIENTS)[number];
@@ -45,6 +47,9 @@ export type IntegrationRefusalReason =
   | "not_installed"
   | "conflict"
   | "unsafe"
+  | "copilot_linked_sessions"
+  | "copilot_active_models"
+  | "copilot_unsafe_settings"
   | "non_loopback"
   | "superseded_store"
   | "drift_requires_confirm"
@@ -255,6 +260,9 @@ const REFUSAL_REASONS: ReadonlySet<string> = new Set<IntegrationRefusalReason>([
   "not_installed",
   "conflict",
   "unsafe",
+  "copilot_linked_sessions",
+  "copilot_active_models",
+  "copilot_unsafe_settings",
   "non_loopback",
   "superseded_store",
   "drift_requires_confirm",
@@ -292,6 +300,11 @@ const PLAN_SCHEMA_PATHS = new Set([
   "models.*",
   "modelConfigs.customModels.*",
   "providerInstances.opencodex",
+  "model_providers.opencodex",
+  "provider_models.opencodex",
+  // GitHub Copilot keeps its provider and model rows in two arrays; model rows
+  // share the `models.*` template above.
+  "providers.[name=opencodex]",
   "llm-pi-ai.providers.opencodex",
   "custom_provider.opencodex",
   "providers.[id=opencodex]",

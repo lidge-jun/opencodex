@@ -175,6 +175,22 @@
 .pwi-pacing-row code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pwi-pacing-row span { color: var(--muted); font-size: var(--text-caption); }
 
+/* ── ProviderAutoReviewPanel ───────────────────────────────── */
+.pwi-auto-review-table { width: 100%; border-collapse: separate; border-spacing: 0 6px; table-layout: fixed; }
+.pwi-auto-review-table th, .pwi-auto-review-table td { padding: 6px 8px; text-align: start; vertical-align: middle; font-weight: normal; }
+.pwi-auto-review-table thead th { color: var(--muted); font-size: var(--text-caption); }
+.pwi-auto-review-table tbody th, .pwi-auto-review-table tbody td { background: var(--bg); }
+.pwi-auto-review-table tbody th { border-radius: var(--radius-xs) 0 0 var(--radius-xs); }
+.pwi-auto-review-table tbody td:last-child { border-radius: 0 var(--radius-xs) var(--radius-xs) 0; }
+.pwi-auto-review-table code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pwi-auto-review-effective span { display: block; color: var(--muted); font-size: var(--text-caption); }
+@media (max-width: 720px) {
+  .pwi-auto-review-table, .pwi-auto-review-table tbody, .pwi-auto-review-table tr,
+  .pwi-auto-review-table th, .pwi-auto-review-table td { display: block; width: 100%; }
+  .pwi-auto-review-table thead { display: none; }
+  .pwi-auto-review-table tbody th, .pwi-auto-review-table tbody td:last-child { border-radius: 0; }
+}
+
 /* ── OpenRouterRoutingPanel ─────────────────────────────────
  * Selection and emphasis stay grayscale (raised surface, inverse-accent rank, heavier weight);
  * colour is kept for status (saved) and warning (no tool calls). Press feedback is instant.

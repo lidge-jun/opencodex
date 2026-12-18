@@ -106,7 +106,7 @@ Aside も選択したプロファイル 1 件ずつ同じプレビューと確�
 
 ## 実際に起こること
 
-**通常、書式は保持されません。** 適用時には設定を解析して書き戻すため、JSON と JSON5 は再整形され、JSON5 のコメントが失われることがあります。OMP、DSH、Hermes、Kimi Code は例外です。YAML の書き込み処理は管理対象の範囲だけを変更します。OMP と Hermes では `providers.opencodex`、DSH では Desktop パッチの `[id=llm-pi-ai].config.providers.opencodex` が対象です。Desktop プロファイルがない場合に限り、DSH は `settings.yaml` の `llm-pi-ai.providers.opencodex` を使います。無関係なプロバイダーのコメントと書式はバイト単位で保持します。 その正確な範囲を安全に識別できなければ、操作を拒否します。Kimi Code の書き込み処理は `config.toml` 内の自身の `[providers.opencodex]` と `[models."opencodex/…"]` テーブルだけを置き換え、コメントと `[[hooks]]` テーブルを保持します。これらのテーブルが別の形で書かれている場合は拒否します。他のクライアントで以前のファイル内容が必要な場合は Restore を使ってください。スナップショットはバイト単位のコピーです。
+**通常、書式は保持されません。** 適用時には設定を解析して書き戻すため、JSON と JSON5 は再整形され、JSON5 のコメントが失われることがあります。OMP、DSH、Hermes、Kimi Code は例外です。YAML の書き込み処理は管理対象の範囲だけを変更します。OMP と Hermes では `providers.opencodex`、DSH では Desktop パッチの `[id=llm-pi-ai].config.providers.opencodex` が対象です。Desktop プロファイルがない場合に限り、DSH は `settings.yaml` の `llm-pi-ai.providers.opencodex` を使います。無関係なプロバイダーのコメントと書式はバイト単位で保持します。 その正確な範囲を安全に識別できなければ、操作を拒否します。Kimi Code の書き込み処理は `config.toml` 内の自身の `[providers.opencodex]` と `[models."opencodex/…"]` テーブルだけを置き換え、コメントと `[[hooks]]` テーブルを保持します。これらのテーブルが別の形で書かれている場合は拒否します。他のクライアントで以前のファイル内容が必要な場合は Restore を使ってください。スナップショットはバイト単位のコピーです。ただし GitHub Copilot Desktop App は例外で、Undo が復元するのは管理対象のプロバイダーとモデルの行だけです。データベース全体を復旧できるようにするには、SQLite のバックアップを別に作成してください。
 
 **値を忠実に書き直せない場合も、スイッチは拒否します。** 通常使う値の種類は往復処理に対応していますが、たとえば利用可能なパーサーが正確に読み直せない `inf` や `nan` を使う TOML ファイルでは、変更された値を書いて成功とみなさず、適用を停止して理由を示します。ファイル名が表示され、ディスク上の内容は変わりません。手動編集は引き続き可能で、自動書き換えだけが拒否されます。
 
@@ -264,28 +264,7 @@ ocx export --client kilo --out ./kilo.jsonc
 
 ## GitHub Copilot アプリ
 
-GitHub Copilot デスクトップアプリでは、opencodex を OpenAI 互換のモデルプロバイダーとして利用できます。これは手動で設定するクライアントで、**接続** タブのスイッチはありません。また、opencodex がバックエンドとして Copilot サブスクリプションを使う上流の `github-copilot` プロバイダーとは別のものです。
-
-1. opencodex を起動し、応答することを確認します。
-
-   ```bash
-   curl http://127.0.0.1:10100/healthz
-   curl http://127.0.0.1:10100/v1/models
-   ```
-
-2. Copilot アプリで **Settings → Model providers → Add provider** を開き、次の値を入力します。
-
-   | 項目 | 値 |
-   |---|---|
-   | 名前 | 任意のラベル（例: `OpenCodex`） |
-   | Base URL | `http://127.0.0.1:10100/v1`（バインドに合わせてポートを変更） |
-   | API key | ループバック接続では空欄 |
-
-3. エンドポイントからモデルを同期するか、`provider/model` 形式の ID でモデルを追加し、選択します。
-
-アプリはモデルの検出に `GET /v1/models`、リクエストの処理に `POST /v1/chat/completions` を使います。リクエストは opencodex の通常のモデルルーティングを通るため、他のクライアントと同じように、プロバイダーの認証情報、OAuth アカウント、コンボが適用されます。受け付けるリクエストフィールドは[プロキシ形式のリファレンス](/reference/proxy-formats/)を参照してください。
-
-モデルが見つからないと表示される場合は、Base URL が `/v1/chat/completions` ではなく `/v1` で終わっていることと、`/v1/models` が空でない `data` 配列を返すことを確認してください。opencodex がループバック以外のアドレスで待ち受けている場合は、アプリの API key 欄にデータ受け入れキー（[リモートアクセス](/reference/configuration/server/#remote-access)に記載されたトークン、またはダッシュボードで生成した `ocx_…` キー）を入力します。アプリはこれを `Authorization: Bearer` として送信します。`/v1/chat/completions` はこれをプロキシの受け入れ認証にだけ使い、上流には転送しません。詳しくは[認証マトリクス](/reference/proxy-formats/#authentication-matrix)を参照してください。
+ダッシュボードのスイッチ、または `ocx integration client enable --client github-copilot-app` で、デスクトップアプリが OpenCodex のローカル Responses エンドポイントを使うように設定します。セットアップ、カタログの更新、セッションとの関連付けの保護については [GitHub Copilot Desktop App ガイド](/guides/github-copilot-app/) を参照してください。これは、Copilot サブスクリプションを OpenCodex のバックエンドとして使う上流の `github-copilot` プロバイダーとは別のものです。
 
 ## Factory Droid
 

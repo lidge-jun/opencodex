@@ -8,7 +8,8 @@ use serde::Deserialize;
 
 use crate::http_wire::{read_bounded_body, read_response_head, response_framing};
 use crate::platform::{
-    SecretBytes, constant_time_eq, now_epoch_ms, process_is_alive, random_hex, spawn_detached_serve,
+    SecretBytes, constant_time_eq, now_epoch_ms, process_is_alive, random_hex, reap_exited_child,
+    spawn_detached_serve,
 };
 use crate::relay_auth::compute_child_shutdown_proof;
 use crate::state::{ChildPaths, ChildStateV1, write_child_state};
@@ -231,34 +232,56 @@ pub fn send_attested_shutdown_mode(
 pub enum StopError {
     /// Idle-only stop refused: relayed requests were in flight; nothing was stopped.
     Busy(u64),
+    ActivityUnknown,
     Other(String),
 }
 
 pub fn stop_owned_daemon(state: &ChildStateV1) -> Result<(), String> {
     stop_owned_daemon_mode(state, false).map_err(|e| match e {
         StopError::Busy(n) => format!("child daemon is relaying {n} request(s)"),
+        StopError::ActivityUnknown => "child daemon activity could not be established".to_owned(),
         StopError::Other(m) => m,
     })
 }
 
 /// Stop the owned daemon; with `if_idle` the relay itself refuses while a request is in flight.
 pub fn stop_owned_daemon_mode(state: &ChildStateV1, if_idle: bool) -> Result<(), StopError> {
+    stop_daemon(state, if_idle, None)
+}
+
+/// Rollback may stop only the relay just started by this replant, even with explicit force.
+pub(crate) fn stop_replant_daemon(
+    state: &ChildStateV1,
+    if_idle: bool,
+    spawned_pid: u32,
+) -> Result<(), StopError> {
+    if state.daemon_pid != Some(spawned_pid) {
+        return Err(StopError::ActivityUnknown);
+    }
+    stop_daemon(state, if_idle, Some(spawned_pid))
+}
+
+fn stop_daemon(
+    state: &ChildStateV1,
+    if_idle: bool,
+    spawned_pid: Option<u32>,
+) -> Result<(), StopError> {
     let port = state.listen_port;
     let live_health = probe_local_healthz(port, Duration::from_millis(500));
-    let observed_pid = match &live_health {
-        Some(h)
-            if h.service == "opencodex"
-                && h.ephemeral_child == Some(true)
-                && h.port == port
-                && h.pid != 0 =>
-        {
-            h.pid
+    if let Some(pid) = spawned_pid {
+        reap_exited_child(pid, Duration::ZERO);
+    }
+    let observed_pid = match live_health {
+        Some(h) if spawned_pid.is_some_and(|pid| pid != h.pid) => {
+            return Err(StopError::ActivityUnknown);
         }
+        Some(h) => shutdown_target(&h, port, state.daemon_pid, if_idle)?,
         None if !is_port_bound(port)
             && state.daemon_pid.is_none_or(|pid| !process_is_alive(pid)) =>
         {
             return Ok(());
         }
+        None if if_idle => return Err(StopError::ActivityUnknown),
         _ => {
             return Err(StopError::Other(
                 "cannot establish that the child daemon has stopped".to_owned(),
@@ -278,6 +301,9 @@ pub fn stop_owned_daemon_mode(state: &ChildStateV1, if_idle: bool) -> Result<(),
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline {
         let port_down = !is_port_bound(port);
+        if let Some(pid) = spawned_pid {
+            reap_exited_child(pid, Duration::ZERO);
+        }
         let pid_down = !process_is_alive(observed_pid);
         if port_down && pid_down {
             return Ok(());
@@ -290,9 +316,32 @@ pub fn stop_owned_daemon_mode(state: &ChildStateV1, if_idle: bool) -> Result<(),
     )))
 }
 
+fn shutdown_target(
+    health: &LocalHealthz,
+    port: u16,
+    recorded_pid: Option<u32>,
+    if_idle: bool,
+) -> Result<u32, StopError> {
+    if health.service != "opencodex"
+        || health.ephemeral_child != Some(true)
+        || health.port != port
+        || health.pid == 0
+    {
+        return Err(StopError::Other(
+            "cannot establish that the child daemon has stopped".to_owned(),
+        ));
+    }
+    if if_idle
+        && (!health.has_feature("shutdown-if-idle")
+            || recorded_pid.is_some_and(|pid| pid != health.pid))
+    {
+        return Err(StopError::ActivityUnknown);
+    }
+    Ok(health.pid)
+}
+
 /// A daemon that is ready but not yet committed. It answers only `/healthz` until
-/// `commit` writes the commit line for its generation. Dropping it uncommitted kills the
-/// child; if this process dies instead, the child sees EOF on stdin and exits without serving.
+/// it receives the commit line for its generation. Dropping a pending handle kills the child.
 pub struct PendingDaemon {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
@@ -309,10 +358,18 @@ impl PendingDaemon {
 
     /// Commit the generation. Call only after the state naming this generation and PID is
     /// durable (and, for attach, after the rollback record is gone).
-    pub fn commit(mut self) -> Result<(u32, u64), String> {
+    pub fn commit(self) -> Result<(u32, u64), String> {
+        self.commit_mode(false)
+    }
+
+    pub(crate) fn commit_replant(self) -> Result<(u32, u64), String> {
+        self.commit_mode(true)
+    }
+
+    fn commit_mode(mut self, retain_unconfirmed: bool) -> Result<(u32, u64), String> {
         crate::test_hooks::barrier("daemon-before-commit");
         let mut stdin = self.stdin.take().ok_or("spawned child stdin unavailable")?;
-        stdin
+        let sent = stdin
             .write_all(
                 format!(
                     "commit {}
@@ -322,8 +379,23 @@ impl PendingDaemon {
                 .as_bytes(),
             )
             .and_then(|()| stdin.flush())
-            .map_err(|e| format!("failed to commit spawned child: {e}"))?;
+            .map_err(|e| format!("failed to commit spawned child: {e}"));
         drop(stdin);
+        if retain_unconfirmed && sent.is_err() {
+            // Confirmation will not poll this child. Give its closed commit pipe a bounded
+            // chance to produce an exit and reap it before rollback checks the recorded PID.
+            reap_exited_child(self.pid, Duration::from_millis(500));
+        }
+        let result = sent.and_then(|()| self.confirm_commit());
+        if result.is_ok() || retain_unconfirmed {
+            // Once stdin is closed, a child without the exact commit line sees EOF and exits.
+            // Replant preserves a possibly committed relay, which may already be serving requests.
+            self.child = None;
+        }
+        result
+    }
+
+    fn confirm_commit(&mut self) -> Result<(u32, u64), String> {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             if let Some(child) = self.child.as_mut()
@@ -337,8 +409,6 @@ impl PendingDaemon {
                 && h.pid == self.pid
                 && h.generation_committed == Some(true)
             {
-                // Leave the committed child running; dropping a std Child does not kill it.
-                self.child = None;
                 return Ok((self.pid, self.started_ms));
             }
             thread::sleep(Duration::from_millis(20));
@@ -376,18 +446,18 @@ pub fn start_or_rollover_daemon(
     state: &mut ChildStateV1,
     min_started_at_ms: Option<u64>,
 ) -> Result<PendingDaemon, String> {
-    start_or_rollover_daemon_from(paths, state, min_started_at_ms, None)
+    stop_owned_daemon(state)?;
+    start_daemon_from(paths, state, min_started_at_ms, None)
 }
 
-/// As `start_or_rollover_daemon`, spawning `exe` when given (replant starts the relay from the
-/// managed plant, never from the staged file it runs from) and the current executable otherwise.
-pub fn start_or_rollover_daemon_from(
+/// Start a relay on a vacant port. Replant passes the managed plant executable after applying
+/// its shutdown policy. Without an override, start the current executable.
+pub(crate) fn start_daemon_from(
     paths: &ChildPaths,
     state: &mut ChildStateV1,
     min_started_at_ms: Option<u64>,
     exe: Option<&std::path::Path>,
 ) -> Result<PendingDaemon, String> {
-    stop_owned_daemon(state)?;
     if let Some(floor_ms) = min_started_at_ms {
         let now = now_epoch_ms();
         if now < floor_ms {
@@ -459,4 +529,74 @@ pub fn start_or_rollover_daemon_from(
         "ocx-child serve failed to answer /healthz on 127.0.0.1:{}",
         state.listen_port
     ))
+}
+
+#[cfg(test)]
+mod shutdown_target_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_replant_commit_reaps_an_exit_and_preserves_a_live_child() {
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+
+        for (script, still_running) in [
+            ("exec 0<&-; printf ready", false),
+            ("exec 0<&-; printf ready; exec sleep 2", true),
+        ] {
+            let mut child = Command::new("sh")
+                .args(["-c", script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut ready = [0; 5];
+            child.stdout.take().unwrap().read_exact(&mut ready).unwrap();
+            assert_eq!(&ready, b"ready");
+            let pid = child.id();
+            let pending = PendingDaemon {
+                stdin: child.stdin.take(),
+                child: Some(child),
+                generation: "a".repeat(32),
+                pid,
+                started_ms: 0,
+                port: 0,
+            };
+            let error = pending.commit_replant().unwrap_err();
+            let live = process_is_alive(pid);
+            reap_exited_child(pid, Duration::from_secs(3));
+            assert!(
+                error.starts_with("failed to commit spawned child:"),
+                "{error}"
+            );
+            assert_eq!(live, still_running);
+            assert!(!process_is_alive(pid));
+        }
+    }
+
+    #[test]
+    fn idle_only_requires_a_capable_matching_relay() {
+        let mut health: LocalHealthz = serde_json::from_value(serde_json::json!({
+            "service": "opencodex", "ephemeralChild": true, "port": 1234, "pid": 42
+        }))
+        .unwrap();
+        assert_eq!(
+            shutdown_target(&health, 1234, Some(42), true),
+            Err(StopError::ActivityUnknown)
+        );
+        assert_eq!(shutdown_target(&health, 1234, Some(42), false), Ok(42));
+        health.features.push("shutdown-if-idle".to_owned());
+        assert_eq!(
+            shutdown_target(&health, 1234, Some(41), true),
+            Err(StopError::ActivityUnknown)
+        );
+        assert_eq!(shutdown_target(&health, 1234, Some(42), true), Ok(42));
+        assert_eq!(shutdown_target(&health, 1234, None, true), Ok(42));
+        health.ephemeral_child = Some(false);
+        assert!(matches!(
+            shutdown_target(&health, 1234, Some(42), false),
+            Err(StopError::Other(_))
+        ));
+    }
 }

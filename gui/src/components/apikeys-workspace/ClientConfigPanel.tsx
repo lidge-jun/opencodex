@@ -4,8 +4,8 @@
  *
  * One compact row per export client — mark, name, destination, model count, and the
  * two transport actions. The config bytes are NOT rendered at rest: they are cargo the
- * user moves to another file, not an answer the page owes them, so inspection lives
- * behind `Details`. Both transport actions stay on the surface at all times.
+ * user exports, so inspection lives behind `Details`. Both transport actions stay
+ * on the surface at all times.
  *
  * Still renders only what `GET /api/client-config` returns; it never builds a config
  * locally, so the bytes copied here are the bytes `ocx export` writes.
@@ -36,7 +36,7 @@ export default function ClientConfigPanel({
 }) {
   const t = useT();
   const [open, setOpen] = useState<OpenDetails | null>(null);
-  /** One live region for the whole panel: N rows must not mean N announcers. */
+  /** One live region in the active surface, including when the page is inert behind Details. */
   const [announcement, setAnnouncement] = useState("");
   /**
    * Where focus goes when the dialog closes. Held in a ref rather than restored
@@ -85,13 +85,19 @@ export default function ClientConfigPanel({
     anchor.click();
     URL.revokeObjectURL(url);
     // "Downloaded", never "applied": a file in ~/Downloads changed nothing yet.
-    setAnnouncement(t(client === "cline" ? "api.clientConfig.clineDownloaded" : "api.clientConfig.downloadedAnnounce", {
+    setAnnouncement(client === "github-copilot-app" ? t("api.clientConfig.copilotDownloaded", {
+      filename: envelope.filename,
+      warning: t("api.clientConfig.copilotReferenceWarning"),
+    }) : t(client === "cline" ? "api.clientConfig.clineDownloaded" : "api.clientConfig.downloadedAnnounce", {
       filename: envelope.filename,
       destination: envelope.destination,
     }));
   }, [t]);
 
-  const closeDialog = useCallback(() => setOpen(null), []);
+  const closeDialog = useCallback(() => {
+    setOpen(null);
+    setAnnouncement("");
+  }, []);
 
   const openDetails = useCallback((
     client: ExportClientId,
@@ -104,6 +110,7 @@ export default function ClientConfigPanel({
     // wiped it, dropping focus to <body>. Verified in Chrome; happy-dom has no
     // top layer and could not reproduce it.
     restoreFocusRef.current = trigger;
+    setAnnouncement("");
     setOpen({ client, envelope, json });
   }, []);
 
@@ -132,18 +139,19 @@ export default function ClientConfigPanel({
         <CopyableExample text={baseUrl} />
       </div>
 
-      <div className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</div>
-
-      {open && (
+      {open ? (
         <ClientConfigDialog
           client={open.client}
           envelope={open.envelope}
           json={open.json}
           hasKeys={hasKeys}
+          announcement={announcement}
           onClose={closeDialog}
           onCopy={() => { void copyJson(open.client, open.json, false); }}
           onDownload={() => downloadJson(open.client, open.envelope, open.json)}
         />
+      ) : (
+        <div className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</div>
       )}
     </section>
   );

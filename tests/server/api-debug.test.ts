@@ -144,6 +144,66 @@ describe("management API /api/debug", () => {
         body: JSON.stringify({}),
       });
       expect(empty.status).toBe(400);
+
+      const badTraceTarget = await fetch(new URL("/api/debug", server.url), {
+        method: "PUT",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ cursorClientToolTrace: { arm: true, targetTool: "bad space\nname" } }),
+      });
+      expect(badTraceTarget.status).toBe(400);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("cursorClientToolTrace arms, validates targetTool, and flushes on disarm/reset", async () => {
+    const server = startServer(0);
+    const origin = loopbackOrigin(server);
+    try {
+      const armed = await fetch(new URL("/api/debug", server.url), {
+        method: "PUT",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ cursorClientToolTrace: { arm: true, targetTool: "send_message_to_thread" } }),
+      });
+      expect(armed.status).toBe(200);
+      expect(await armed.json()).toMatchObject({
+        cursorClientToolTrace: { armed: true, hasTargetTool: true, entries: [] },
+      });
+
+      const fetched = await fetch(new URL("/api/debug", server.url));
+      expect(await fetched.json()).toMatchObject({
+        cursorClientToolTrace: { armed: true, hasTargetTool: true, entries: [] },
+      });
+
+      const disarmed = await fetch(new URL("/api/debug", server.url), {
+        method: "PUT",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ cursorClientToolTrace: false }),
+      });
+      expect(disarmed.status).toBe(200);
+      expect(await disarmed.json()).toMatchObject({
+        cursorClientToolTrace: { armed: false, hasTargetTool: false, entries: [] },
+      });
+
+      const rearmed = await fetch(new URL("/api/debug", server.url), {
+        method: "PUT",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ cursorClientToolTrace: true }),
+      });
+      expect(rearmed.status).toBe(200);
+      expect(await rearmed.json()).toMatchObject({
+        cursorClientToolTrace: { armed: true, hasTargetTool: false },
+      });
+
+      const reset = await fetch(new URL("/api/debug", server.url), {
+        method: "PUT",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ reset: "cursorClientToolTrace" }),
+      });
+      expect(reset.status).toBe(200);
+      expect(await reset.json()).toMatchObject({
+        cursorClientToolTrace: { armed: false, hasTargetTool: false, entries: [] },
+      });
     } finally {
       await server.stop(true);
     }

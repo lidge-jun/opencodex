@@ -61,6 +61,48 @@ afterEach(() => {
   removeTreeWithRetry(directory);
 });
 
+describe("Responses compatibility capability config", () => {
+  test("provider PATCH persists exact rows and removes one declaration with null", async () => {
+    const modelId = "global.amazon.ergo-1.0";
+    const siblingId = modelId.toUpperCase();
+    const dns = spyOn(destinationPolicy, "providerDestinationResolvedError").mockResolvedValue(null);
+    try {
+      const config = loadConfig();
+      config.providers.alpha!.adapter = "openai-responses";
+      config.providers.alpha!.modelCapabilities = { [siblingId]: { inputModalities: ["text"] } };
+      saveConfig(config);
+
+      const patch = await handleProviderRoutes(context(config, "/api/providers?name=alpha", "PATCH", {
+        modelCapabilities: {
+          [modelId]: { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: false },
+          [siblingId]: { responsesOutputEncryptedContent: true },
+        },
+      }));
+      expect(patch?.status).toBe(200);
+      expect(config.providers.alpha!.modelCapabilities).toEqual({
+        [modelId]: { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: false },
+        [siblingId]: { inputModalities: ["text"], responsesOutputEncryptedContent: true },
+      });
+
+      const invalid = await handleProviderRoutes(context(config, "/api/providers?name=alpha", "PATCH", {
+        modelCapabilities: { [modelId]: { responsesOutputEncryptedContent: "false" } },
+      }));
+      expect(invalid?.status).toBe(400);
+
+      const cleared = await handleProviderRoutes(context(config, "/api/providers?name=alpha", "PATCH", {
+        modelCapabilities: { [modelId]: { responsesOutputEncryptedContent: null } },
+      }));
+      expect(cleared?.status).toBe(200);
+      expect(loadConfig().providers.alpha!.modelCapabilities).toEqual({
+        [modelId]: { responsesWebSearchContentTypes: false },
+        [siblingId]: { inputModalities: ["text"], responsesOutputEncryptedContent: true },
+      });
+    } finally {
+      dns.mockRestore();
+    }
+  });
+});
+
 describe("reasoning pin config boundaries", () => {
   test("accepts declared efforts and rejects malformed maps, reserved keys and trim collisions", () => {
     for (const effort of ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]) {

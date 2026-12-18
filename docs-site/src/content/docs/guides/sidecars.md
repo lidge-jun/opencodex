@@ -92,9 +92,10 @@ terminal event in buffered mode, and that bypass is unchanged — with or withou
 `streamRoutedModelOutput`, only search-decision events (tool calls and everything after the first
 tool-call boundary) remain buffered for the atomic `web_search` decision.
 
-The injected result is wrapped in an untrusted-data boundary, length-capped, and de-duplicated by
-source URL. In structured-output turns (`json_schema` / `json_object`) it is handed over as compact
-JSON instead of prose. For text-only routed models, the search model is also told to describe
+opencodex marks search results as untrusted data and limits their length. When a batch contains
+several queries, the same URL can appear in the results for each query. The separate citation list
+for the batch includes each URL once. In structured-output turns (`json_schema` / `json_object`),
+opencodex sends the results as compact JSON. For text-only routed models, the search model is also told to describe
 relevant images in words and include their source URLs.
 
 A turn that searches and then ends on a client tool call leaves Codex holding only the hosted

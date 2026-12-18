@@ -413,12 +413,12 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
     if (path === "/v1/responses") {
       return req.method === "POST" || req.headers.get("upgrade")?.toLowerCase() === "websocket";
     }
-    if (path === "/v1/responses/compact") return req.method === "POST";
+    if (path === "/v1/responses/compact" || path === "/v1/embeddings") return req.method === "POST";
     if (path === "/v1/messages" || path === "/v1/chat/completions") return req.method === "POST";
     if (path === "/v1/messages/count_tokens") return req.method === "POST";
     if (path === "/v1/audio/transcriptions") return req.method === "POST";
     if (path === "/v1/audio/transcriptions/stream") return req.headers.get("upgrade")?.toLowerCase() === "websocket";
-    if (path === "/v1/alpha/search") return req.method === "POST";
+    if (path === "/v1/alpha/search" || path === "/v1/memories/trace_summarize") return req.method === "POST";
     if (contextEndpoint(path)) return req.method === "POST";
     if (path === "/v1/images/generations" || path === "/v1/images/edits") {
       return req.method === "POST";
@@ -626,7 +626,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
     if (requestServer === managementIngressServer) return "hub-management";
     return "public";
   }
-  const linkPolicy = (): RequestPolicyView => requestPolicyView(config, LINK_INGRESS_HOSTNAME, { allowedKeyIds: optionalListeners.linkAdmissionKeyIds() });
+  const linkPolicy = (): RequestPolicyView => requestPolicyView(config, LINK_INGRESS_HOSTNAME, { allowedKeyIds: optionalListeners.linkAdmissionKeyIds(), leaseKeys: optionalListeners.linkLeaseKeys() });
   let backgroundLifecycle: ReturnType<typeof acquireServerBackgroundLifecycle> | null = null;
   let unregisterQuotaAutoRefresh: (() => void) | null = null;
   let unregisterAnthropicCooldownRecovery: (() => void) | null = null;

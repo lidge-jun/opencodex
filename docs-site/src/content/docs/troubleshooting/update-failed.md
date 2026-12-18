@@ -46,6 +46,10 @@ down and Codex can still be routed to it. It does not start the proxy again by i
 service manager can still start it on its own. Run `ocx service restart` (or `ocx start` without a
 background service) to serve again, or `ocx stop` to return Codex to its native setup, then check
 `ocx status` and retry the update.
+If the dashboard says the update did not finish within its time limit, it ended the update before
+the update could finish or recover, so a proxy it had already stopped stays down. The limit allows
+for the update's stop, package install, one service repair and status check; a pnpm update that has
+to roll back can take longer. Check `ocx status` and recover the same way.
 For other failures, run `ocx update` in a terminal for details. The dashboard withholds raw
 installer output because it can contain local paths.
 
