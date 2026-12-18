@@ -5,7 +5,6 @@
 //! `session/update` projection.
 
 use serde_json::Value;
-use tokio::process::ChildStdin;
 
 use crate::options::{
     AcpConfigOption, ModelPhase, current_selection, find_selector, match_value,
@@ -21,7 +20,9 @@ use crate::protocol::{
     method_not_found_frame, permission_cancelled_frame, session_cancel_frame, session_new_frame,
     session_prompt_frame, session_resume_frame, set_config_option_frame,
 };
-use crate::turn_io::{TurnRunInput, TurnRunOutput, format_prompt, map_model_proof_error, write_frame};
+use crate::turn_io::{
+    TurnRunInput, TurnRunOutput, TurnWriter, format_prompt, map_model_proof_error,
+};
 use crate::types::{AcpError, TurnStopReason};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +113,11 @@ impl<'a> TurnState<'a> {
             .or_else(|| self.resume_session_id.clone())
     }
 
-    pub(crate) fn into_output(self, leftover_tail: Vec<u8>) -> TurnRunOutput {
+    pub(crate) fn into_output(
+        self,
+        leftover_tail: Vec<u8>,
+        post_terminal_frames: Vec<Value>,
+    ) -> TurnRunOutput {
         let (stop_reason, usage) = self
             .stop_outcome
             .unwrap_or((TurnStopReason::EndTurn, self.provisional_usage));
@@ -132,6 +137,7 @@ impl<'a> TurnState<'a> {
             next_id: self.next_id,
             last_config_options: self.last_config_options,
             leftover_tail,
+            post_terminal_frames,
         }
     }
 
@@ -152,7 +158,7 @@ impl<'a> TurnState<'a> {
         format_prompt(msgs, self.input.request.system_prompt.as_deref(), include_system, prefix)
     }
 
-    pub(crate) async fn kickoff(&mut self, stdin: &mut ChildStdin) -> Result<(), AcpError> {
+    pub(crate) async fn kickoff(&mut self, writer: &mut TurnWriter<'_>) -> Result<(), AcpError> {
         if self.input.reused_live {
             let parsed = parse_config_options(self.last_config_options.as_ref())
                 .ok_or_else(|| AcpError::failure(AcpFailureCode::UnsupportedSelection, None))?;
@@ -160,10 +166,12 @@ impl<'a> TurnState<'a> {
             let sid = self.session_id.clone().ok_or_else(|| {
                 AcpError::failure(AcpFailureCode::Protocol, Some("missing live session id"))
             })?;
-            self.select_model_or_continue(stdin, &sid, true).await
+            self.select_model_or_continue(writer, &sid, true).await
         } else {
             let id = self.alloc_id();
-            write_frame(stdin, &initialize_frame(&id, self.input.client_version)).await?;
+            writer
+                .write_frame(&initialize_frame(&id, self.input.client_version))
+                .await?;
             self.pending = Some((id, PendingKind::Initialize));
             Ok(())
         }
@@ -171,7 +179,7 @@ impl<'a> TurnState<'a> {
 
     async fn select_model_or_continue(
         &mut self,
-        stdin: &mut ChildStdin,
+        writer: &mut TurnWriter<'_>,
         sid: &str,
         is_resumed: bool,
     ) -> Result<(), AcpError> {
@@ -190,17 +198,19 @@ impl<'a> TurnState<'a> {
         {
             let id = self.alloc_id();
             self.model_setter_pending = true;
-            write_frame(stdin, &set_config_option_frame(&id, sid, &sel_id, &target_val)).await?;
+            writer
+                .write_frame(&set_config_option_frame(&id, sid, &sel_id, &target_val))
+                .await?;
             self.pending = Some((id, PendingKind::SetModel));
             Ok(())
         } else {
-            self.send_thought_or_prompt(stdin, sid, is_resumed).await
+            self.send_thought_or_prompt(writer, sid, is_resumed).await
         }
     }
 
     async fn send_thought_or_prompt(
         &mut self,
-        stdin: &mut ChildStdin,
+        writer: &mut TurnWriter<'_>,
         sid: &str,
         is_resumed: bool,
     ) -> Result<(), AcpError> {
@@ -238,7 +248,8 @@ impl<'a> TurnState<'a> {
                         let sel_id = selector.id.clone();
                         let val = matched.value.clone();
                         let id = self.alloc_id();
-                        write_frame(stdin, &set_config_option_frame(&id, sid, &sel_id, &val))
+                        writer
+                            .write_frame(&set_config_option_frame(&id, sid, &sel_id, &val))
                             .await?;
                         self.pending = Some((id, PendingKind::SetThought));
                         return Ok(());
@@ -247,17 +258,19 @@ impl<'a> TurnState<'a> {
             }
         }
         let prompt_text = self.build_prompt_text(is_resumed);
-        self.send_prompt(stdin, sid, &prompt_text).await
+        self.send_prompt(writer, sid, &prompt_text).await
     }
 
     async fn send_prompt(
         &mut self,
-        stdin: &mut ChildStdin,
+        writer: &mut TurnWriter<'_>,
         sid: &str,
         prompt_text: &str,
     ) -> Result<(), AcpError> {
         let id = self.alloc_id();
-        write_frame(stdin, &session_prompt_frame(&id, sid, prompt_text)).await?;
+        writer
+            .write_frame(&session_prompt_frame(&id, sid, prompt_text))
+            .await?;
         self.prompting = true;
         self.prompt_id = Some(id.clone());
         self.pending = Some((id, PendingKind::Prompt));
@@ -267,7 +280,7 @@ impl<'a> TurnState<'a> {
     pub(crate) async fn handle_frame<F: FnMut(&TurnEvent)>(
         &mut self,
         raw: &Value,
-        stdin: &mut ChildStdin,
+        writer: &mut TurnWriter<'_>,
         on_event: &mut F,
     ) -> Result<(), AcpError> {
         match classify_frame(raw) {
@@ -278,23 +291,23 @@ impl<'a> TurnState<'a> {
             ClassifiedFrame::Request { id, method, .. } => {
                 if method == "session/request_permission" {
                     // UNCONDITIONAL REFUSAL/CANCELLATION: zero approvals ever.
-                    write_frame(stdin, &permission_cancelled_frame(&id)).await?;
+                    writer.write_frame(&permission_cancelled_frame(&id)).await?;
                     self.permission_refusals += 1;
                     if self.prompting {
                         self.refused_builtin_permission = true;
                     }
                 } else {
-                    write_frame(stdin, &method_not_found_frame(&id)).await?;
+                    writer.write_frame(&method_not_found_frame(&id)).await?;
                     self.rejected_requests += 1;
                 }
                 Ok(())
             }
             ClassifiedFrame::Notification { method, params } => {
-                self.handle_notification(&method, &params, stdin, on_event)
+                self.handle_notification(&method, &params, writer, on_event)
                     .await
             }
             ClassifiedFrame::Response { id, result, error } => {
-                self.handle_response(id, result, error, stdin).await
+                self.handle_response(id, result, error, writer).await
             }
         }
     }
@@ -303,16 +316,20 @@ impl<'a> TurnState<'a> {
         &mut self,
         method: &str,
         params: &Value,
-        stdin: &mut ChildStdin,
+        writer: &mut TurnWriter<'_>,
         on_event: &mut F,
     ) -> Result<(), AcpError> {
         if method != "session/update" {
             return Ok(());
         }
+        // Require an active session ID before handling any `session/update`.
+        let Some(active_sid) = self.session_id.as_deref() else {
+            return Ok(());
+        };
         let Some(p_obj) = params.as_object() else {
             return Ok(());
         };
-        if self.session_id.as_deref() != p_obj.get("sessionId").and_then(Value::as_str) {
+        if p_obj.get("sessionId").and_then(Value::as_str) != Some(active_sid) {
             return Ok(());
         }
         let Some(update) = p_obj.get("update").and_then(Value::as_object) else {
@@ -326,7 +343,7 @@ impl<'a> TurnState<'a> {
                 if self.prompting
                     && let Some(sid) = self.session_id.as_deref()
                 {
-                    let _ = write_frame(stdin, &session_cancel_frame(sid)).await;
+                    let _ = writer.write_frame(&session_cancel_frame(sid)).await;
                     return Err(AcpError::failure(AcpFailureCode::ModelSwitched, None));
                 }
                 return Err(AcpError::failure(AcpFailureCode::ModelUnproven, None));
@@ -369,7 +386,7 @@ impl<'a> TurnState<'a> {
         id: JsonRpcId,
         result: Option<Value>,
         error: Option<FrameErrorInfo>,
-        stdin: &mut ChildStdin,
+        writer: &mut TurnWriter<'_>,
     ) -> Result<(), AcpError> {
         let Some((expected_id, kind)) = self.pending.take() else {
             return Err(AcpError::failure(AcpFailureCode::Protocol, Some("unexpected reply")));
@@ -383,19 +400,19 @@ impl<'a> TurnState<'a> {
             }
             if kind == PendingKind::SessionResume {
                 self.clear_resume_state();
-                return self.start_new_session(stdin).await;
+                return self.start_new_session(writer).await;
             }
             return Err(AcpError::failure(AcpFailureCode::Protocol, Some("rpc error")));
         }
 
         let res_obj = result.as_ref().and_then(Value::as_object);
         match kind {
-            PendingKind::Initialize => self.on_initialize(res_obj, stdin).await,
+            PendingKind::Initialize => self.on_initialize(res_obj, writer).await,
             PendingKind::SessionNew | PendingKind::SessionResume => {
-                self.on_session_opened(kind == PendingKind::SessionResume, res_obj, stdin).await
+                self.on_session_opened(kind == PendingKind::SessionResume, res_obj, writer).await
             }
-            PendingKind::SetModel => self.on_model_set(res_obj, stdin).await,
-            PendingKind::SetThought => self.on_thought_set(res_obj, stdin).await,
+            PendingKind::SetModel => self.on_model_set(res_obj, writer).await,
+            PendingKind::SetThought => self.on_thought_set(res_obj, writer).await,
             PendingKind::Prompt => self.on_prompt_reply(res_obj),
         }
     }
@@ -411,7 +428,7 @@ impl<'a> TurnState<'a> {
     async fn on_initialize(
         &mut self,
         res_obj: Option<&serde_json::Map<String, Value>>,
-        stdin: &mut ChildStdin,
+        writer: &mut TurnWriter<'_>,
     ) -> Result<(), AcpError> {
         let proto = res_obj.and_then(|o| o.get("protocolVersion")).and_then(Value::as_i64);
         if proto != Some(1) {
@@ -434,12 +451,12 @@ impl<'a> TurnState<'a> {
             let req_id = self.alloc_id();
             let cwd = self.input.workspace_dir.to_string_lossy();
             let frame = session_resume_frame(&req_id, &sid, &cwd, self.input.delegation_opt_in);
-            write_frame(stdin, &frame).await?;
+            writer.write_frame(&frame).await?;
             self.pending = Some((req_id, PendingKind::SessionResume));
             Ok(())
         } else {
             self.clear_resume_state();
-            self.start_new_session(stdin).await
+            self.start_new_session(writer).await
         }
     }
 
@@ -458,7 +475,7 @@ impl<'a> TurnState<'a> {
         &mut self,
         is_resumed: bool,
         res_obj: Option<&serde_json::Map<String, Value>>,
-        stdin: &mut ChildStdin,
+        writer: &mut TurnWriter<'_>,
     ) -> Result<(), AcpError> {
         let resolved_sid = res_obj
             .and_then(|o| o.get("sessionId"))
@@ -472,14 +489,14 @@ impl<'a> TurnState<'a> {
             AcpFailureCode::UnsupportedSelection,
         )?;
         self.session_id = Some(resolved_sid.clone());
-        self.select_model_or_continue(stdin, &resolved_sid, is_resumed)
+        self.select_model_or_continue(writer, &resolved_sid, is_resumed)
             .await
     }
 
     async fn on_model_set(
         &mut self,
         res_obj: Option<&serde_json::Map<String, Value>>,
-        stdin: &mut ChildStdin,
+        writer: &mut TurnWriter<'_>,
     ) -> Result<(), AcpError> {
         self.model_setter_pending = false;
         self.adopt_config_options(
@@ -491,13 +508,13 @@ impl<'a> TurnState<'a> {
             .clone()
             .ok_or_else(|| AcpError::failure(AcpFailureCode::Protocol, None))?;
         let is_resumed = self.delta_messages.is_some();
-        self.send_thought_or_prompt(stdin, &sid, is_resumed).await
+        self.send_thought_or_prompt(writer, &sid, is_resumed).await
     }
 
     async fn on_thought_set(
         &mut self,
         res_obj: Option<&serde_json::Map<String, Value>>,
-        stdin: &mut ChildStdin,
+        writer: &mut TurnWriter<'_>,
     ) -> Result<(), AcpError> {
         self.adopt_config_options(
             res_obj.and_then(|o| o.get("configOptions")),
@@ -528,7 +545,7 @@ impl<'a> TurnState<'a> {
             .ok_or_else(|| AcpError::failure(AcpFailureCode::Protocol, None))?;
         let is_resumed = self.delta_messages.is_some();
         let prompt_text = self.build_prompt_text(is_resumed);
-        self.send_prompt(stdin, &sid, &prompt_text).await
+        self.send_prompt(writer, &sid, &prompt_text).await
     }
 
     fn on_prompt_reply(
@@ -543,11 +560,7 @@ impl<'a> TurnState<'a> {
         match acp_terminal(stop, false) {
             AcpTerminal::Done { max_tokens } => {
                 self.stop_outcome = Some((
-                    if max_tokens {
-                        TurnStopReason::MaxTokens
-                    } else {
-                        TurnStopReason::EndTurn
-                    },
+                    if max_tokens { TurnStopReason::MaxTokens } else { TurnStopReason::EndTurn },
                     reply_usage,
                 ));
                 Ok(())
@@ -563,21 +576,16 @@ impl<'a> TurnState<'a> {
         }
     }
 
-    async fn start_new_session(&mut self, stdin: &mut ChildStdin) -> Result<(), AcpError> {
+    async fn start_new_session(&mut self, writer: &mut TurnWriter<'_>) -> Result<(), AcpError> {
         let id = self.alloc_id();
         let sys = if self.system_on_session {
             self.input.request.system_prompt.as_deref()
         } else {
             None
         };
-        let frame = session_new_frame(
-            &id,
-            &self.input.workspace_dir.to_string_lossy(),
-            sys,
-            self.system_mode,
-            self.input.delegation_opt_in,
-        );
-        write_frame(stdin, &frame).await?;
+        let cwd = self.input.workspace_dir.to_string_lossy();
+        let frame = session_new_frame(&id, &cwd, sys, self.system_mode, self.input.delegation_opt_in);
+        writer.write_frame(&frame).await?;
         self.pending = Some((id, PendingKind::SessionNew));
         Ok(())
     }

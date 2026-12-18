@@ -19,6 +19,10 @@ fn cargo_and_source_invariants_hold() {
 
     assert!(manifest.contains("debug = false"), "dev profile must disable debug");
     assert!(manifest.contains("incremental = false"), "dev profile must disable incremental");
+    assert!(
+        manifest.contains("[lints.rust]") && manifest.contains("unsafe_code = \"forbid\""),
+        "Cargo.toml must enforce [lints.rust] unsafe_code = \"forbid\""
+    );
     assert!(!manifest.contains("preserve_order"), "serde_json/preserve_order is forbidden");
     assert!(!manifest.contains("agent-client-protocol"), "agent-client-protocol crate is forbidden");
     assert!(!lockfile.contains("name = \"agent-client-protocol\""));

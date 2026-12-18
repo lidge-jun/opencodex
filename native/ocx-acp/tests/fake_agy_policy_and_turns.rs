@@ -408,7 +408,7 @@ process.stdin.on("data", (c: string) => {
         &[("ENV_DUMP_FILE", env_dump.to_string_lossy().into_owned())],
     );
 
-    let mut host_env: BTreeMap<String, String> = std::env::vars().collect();
+    let mut host_env: BTreeMap<String, String> = ocx_acp::current_host_env();
     // Inject ALL 16 denied keys + unrelated host secrets.
     for key in DENIED_ENV_KEYS {
         host_env.insert(key.to_string(), format!("FORBIDDEN_VALUE_{key}"));

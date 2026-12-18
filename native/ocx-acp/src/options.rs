@@ -335,6 +335,38 @@ pub struct ModelProof<'a> {
     pub target: Option<&'a AcpSelectValue>,
 }
 
+fn match_value_refs<'a>(
+    values: &[&'a AcpSelectValue],
+    wanted: &[&str],
+) -> Result<&'a AcpSelectValue, ValueMatchError> {
+    let exact: Vec<&'a AcpSelectValue> = values
+        .iter()
+        .copied()
+        .filter(|v| wanted.contains(&v.value.as_str()))
+        .collect();
+    if exact.len() == 1 {
+        return Ok(exact[0]);
+    }
+    if exact.len() > 1 {
+        return Err(ValueMatchError::Ambiguous);
+    }
+    let normalized: Vec<String> = wanted.iter().map(|w| normalize_label(w)).collect();
+    let loose: Vec<&'a AcpSelectValue> = values
+        .iter()
+        .copied()
+        .filter(|v| {
+            let nv = normalize_label(&v.value);
+            let nn = normalize_label(&v.name);
+            normalized.iter().any(|w| w == &nv || w == &nn)
+        })
+        .collect();
+    match loose.len() {
+        0 => Err(ValueMatchError::None),
+        1 => Ok(loose[0]),
+        _ => Err(ValueMatchError::Ambiguous),
+    }
+}
+
 /// Phase-aware Gemini/Claude model proof matching `proveModel` in `options.ts`.
 pub fn prove_model<'a>(
     state: &'a [AcpConfigOption],
@@ -352,11 +384,10 @@ pub fn prove_model<'a>(
             target: None,
         });
     }
-    let allowed_values: Vec<AcpSelectValue> = selector
+    let allowed_values: Vec<&'a AcpSelectValue> = selector
         .values
         .iter()
         .filter(|v| is_allowed_model_value(v))
-        .cloned()
         .collect();
     if phase == ModelPhase::Initial {
         let Some(req) = requested else {
@@ -369,15 +400,14 @@ pub fn prove_model<'a>(
                 Err(ModelProofError::NotAllowedFamily)
             };
         };
-        let matched = match_value(&allowed_values, &[req]).map_err(|e| match e {
+        let target = match_value_refs(&allowed_values, &[req]).map_err(|e| match e {
             ValueMatchError::None => ModelProofError::RequestedNotOffered,
             ValueMatchError::Ambiguous => ModelProofError::RequestedAmbiguous,
         })?;
-        let target = selector
-            .values
-            .iter()
-            .find(|v| v.value == matched.value)
-            .ok_or(ModelProofError::RequestedNotOffered)?;
+        // Reject if another option shares the same wire value (ambiguous selection).
+        if selector.values.iter().filter(|v| v.value == target.value).count() != 1 {
+            return Err(ModelProofError::RequestedAmbiguous);
+        }
         return Ok(ModelProof {
             selector,
             target: Some(target),
@@ -387,7 +417,7 @@ pub fn prove_model<'a>(
         return Err(ModelProofError::NotAllowedFamily);
     }
     if let Some(req) = requested {
-        let matched = match_value(&allowed_values, &[req])
+        let matched = match_value_refs(&allowed_values, &[req])
             .map_err(|_| ModelProofError::NotRequested)?;
         if current.value != matched.value {
             return Err(ModelProofError::NotRequested);

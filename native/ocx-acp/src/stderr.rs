@@ -24,11 +24,21 @@ pub struct StderrStats {
 /// Streaming line scanner enforcing the 32 KiB line buffer cap.
 /// Lines exceeding 32 KiB (or newline-free floods) drop buffered bytes immediately and
 /// ignore remaining bytes until the next `\n`.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct StderrScanner {
     buf: Vec<u8>,
     dropping: bool,
     stats: StderrStats,
+}
+
+impl std::fmt::Debug for StderrScanner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StderrScanner")
+            .field("buffered_bytes", &self.buf.len())
+            .field("dropping", &self.dropping)
+            .field("stats", &self.stats)
+            .finish()
+    }
 }
 
 impl StderrScanner {

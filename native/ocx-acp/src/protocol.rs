@@ -42,6 +42,35 @@ pub enum JsonRpcId {
     String(String),
 }
 
+const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
+const MAX_SAFE_UINT: u64 = 9_007_199_254_740_991;
+
+fn json_safe_i64(n: &serde_json::Number) -> Option<i64> {
+    if let Some(v) = n.as_i64() {
+        return (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&v).then_some(v);
+    }
+    let f = n.as_f64()?;
+    if f.is_finite() && f.fract() == 0.0 && (-MAX_SAFE_INT as f64..=MAX_SAFE_INT as f64).contains(&f)
+    {
+        Some(f as i64)
+    } else {
+        None
+    }
+}
+
+fn json_non_negative_safe_u64(value: &Value) -> Option<u64> {
+    let n = value.as_number()?;
+    if let Some(v) = n.as_u64() {
+        return (v <= MAX_SAFE_UINT).then_some(v);
+    }
+    let f = n.as_f64()?;
+    if f.is_finite() && f.fract() == 0.0 && (0.0..=MAX_SAFE_UINT as f64).contains(&f) {
+        Some(f as u64)
+    } else {
+        None
+    }
+}
+
 impl JsonRpcId {
     pub fn to_value(&self) -> Value {
         match self {
@@ -52,10 +81,7 @@ impl JsonRpcId {
 
     pub fn from_value(value: &Value) -> Option<Self> {
         match value {
-            Value::Number(n) => n
-                .as_i64()
-                .filter(|&v| (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(&v))
-                .map(Self::Number),
+            Value::Number(n) => json_safe_i64(n).map(Self::Number),
             Value::String(s) if !s.is_empty() && s.len() <= 128 => Some(Self::String(s.clone())),
             _ => None,
         }
@@ -326,11 +352,17 @@ pub struct AcpUsage {
 
 pub fn map_acp_usage(raw: Option<&Value>) -> Option<AcpUsage> {
     let obj = raw?.as_object()?;
-    let input = obj.get("inputTokens").and_then(Value::as_u64);
-    let output = obj.get("outputTokens").and_then(Value::as_u64);
-    let cached_read = obj.get("cachedReadTokens").and_then(Value::as_u64);
-    let cached_write = obj.get("cachedWriteTokens").and_then(Value::as_u64);
-    let thought = obj.get("thoughtTokens").and_then(Value::as_u64);
+    let input = obj.get("inputTokens").and_then(json_non_negative_safe_u64);
+    let output = obj.get("outputTokens").and_then(json_non_negative_safe_u64);
+    let cached_read = obj
+        .get("cachedReadTokens")
+        .and_then(json_non_negative_safe_u64);
+    let cached_write = obj
+        .get("cachedWriteTokens")
+        .and_then(json_non_negative_safe_u64);
+    let thought = obj
+        .get("thoughtTokens")
+        .and_then(json_non_negative_safe_u64);
     let input_tokens = input
         .unwrap_or(0)
         .checked_add(cached_read.unwrap_or(0))?
@@ -339,7 +371,10 @@ pub fn map_acp_usage(raw: Option<&Value>) -> Option<AcpUsage> {
     if input_tokens == 0 && output_tokens == 0 && thought.unwrap_or(0) == 0 {
         return None;
     }
-    input_tokens.checked_add(output_tokens)?;
+    let total = input_tokens.checked_add(output_tokens)?;
+    if input_tokens > MAX_SAFE_UINT || total > MAX_SAFE_UINT {
+        return None;
+    }
     Some(AcpUsage {
         input_tokens,
         output_tokens,
@@ -357,7 +392,10 @@ pub fn map_acp_usage_update(
     if update.get("sessionUpdate").and_then(Value::as_str) != Some("usage_update") {
         return None;
     }
-    let used = update.get("used").and_then(Value::as_u64).filter(|&u| u > 0);
+    let used = update
+        .get("used")
+        .and_then(json_non_negative_safe_u64)
+        .filter(|&u| u > 0);
     if let Some(mut mapped) = map_acp_usage(update.get("usage")) {
         mapped.context_total_tokens = used;
         return Some(mapped);
@@ -482,102 +520,4 @@ pub fn acp_terminal(stop_reason: Option<&str>, caller_aborted: bool) -> AcpTermi
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DecodeError {
-    LineLimitExceeded,
-    TotalLimitExceeded,
-    MalformedFrame,
-}
-
-/// Incremental NDJSON-RPC line decoder with UTF-8 BOM defense and hard memory ceilings.
-#[derive(Debug, Default)]
-pub struct NdjsonLineDecoder {
-    buf: Vec<u8>,
-    total_bytes: usize,
-    saw_frame: bool,
-}
-
-impl NdjsonLineDecoder {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn with_initial_tail(tail: Vec<u8>, saw_frame: bool) -> Self {
-        Self {
-            buf: tail,
-            total_bytes: 0,
-            saw_frame,
-        }
-    }
-
-    pub fn into_tail(self) -> Vec<u8> {
-        self.buf
-    }
-
-    pub fn push_bytes(&mut self, chunk: &[u8]) -> Result<Vec<Value>, DecodeError> {
-        self.total_bytes = self.total_bytes.saturating_add(chunk.len());
-        if self.total_bytes > MAX_ACP_TOTAL_BYTES {
-            return Err(DecodeError::TotalLimitExceeded);
-        }
-        let mut frames = Vec::new();
-        let mut start = 0;
-        while start < chunk.len() {
-            if let Some(rel) = chunk[start..].iter().position(|&b| b == b'\n') {
-                let end = start + rel;
-                let seg = &chunk[start..end];
-                if self.buf.len().saturating_add(seg.len()) > MAX_ACP_LINE_BYTES {
-                    return Err(DecodeError::LineLimitExceeded);
-                }
-                self.buf.extend_from_slice(seg);
-                let line_bytes = std::mem::take(&mut self.buf);
-                if let Some(frame) = self.decode_line(&line_bytes)? {
-                    frames.push(frame);
-                }
-                start = end + 1;
-            } else {
-                let seg = &chunk[start..];
-                if self.buf.len().saturating_add(seg.len()) > MAX_ACP_LINE_BYTES {
-                    return Err(DecodeError::LineLimitExceeded);
-                }
-                self.buf.extend_from_slice(seg);
-                break;
-            }
-        }
-        Ok(frames)
-    }
-
-    pub fn finish(&mut self) -> Result<Option<Value>, DecodeError> {
-        if self.buf.is_empty() {
-            return Ok(None);
-        }
-        let line_bytes = std::mem::take(&mut self.buf);
-        self.decode_line(&line_bytes)
-    }
-
-    fn decode_line(&mut self, raw: &[u8]) -> Result<Option<Value>, DecodeError> {
-        if raw.len() > MAX_ACP_LINE_BYTES {
-            return Err(DecodeError::LineLimitExceeded);
-        }
-        // Defensively strip UTF-8 BOM (0xEF 0xBB 0xBF) from line starts.
-        let stripped = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
-        let text = std::str::from_utf8(stripped).map_err(|_| DecodeError::MalformedFrame)?;
-        let trimmed = text.trim_start_matches('\u{FEFF}').trim();
-        if trimmed.is_empty() {
-            return Ok(None);
-        }
-        match serde_json::from_str::<Value>(trimmed) {
-            Ok(val) => {
-                self.saw_frame = true;
-                Ok(Some(val))
-            }
-            Err(_) => {
-                if self.saw_frame || trimmed.starts_with('{') {
-                    Err(DecodeError::MalformedFrame)
-                } else {
-                    // Banner line before the first JSON-RPC frame is tolerated.
-                    Ok(None)
-                }
-            }
-        }
-    }
-}
+pub use crate::codec::{DecodeError, NdjsonLineDecoder};

@@ -74,12 +74,22 @@ pub fn parse_agy_version(output: &str) -> Option<(u32, u32, u32)> {
         .or_else(|| trimmed.strip_prefix('v'))
         .unwrap_or(trimmed);
 
-    let (core, suffix) = match rest.find(['-', '+']) {
-        Some(idx) => (&rest[..idx], Some(&rest[idx..])),
+    // Split optional `+build` first (at most one `+`), then optional `-prerelease`.
+    let (before_build, build) = match rest.split_once('+') {
+        Some((head, tail)) => (head, Some(tail)),
         None => (rest, None),
     };
-    if let Some(suf) = suffix
-        && !is_valid_semver_suffix(suf)
+    if let Some(b) = build
+        && !is_valid_semver_section(b)
+    {
+        return None;
+    }
+    let (core, prerelease) = match before_build.split_once('-') {
+        Some((head, tail)) => (head, Some(tail)),
+        None => (before_build, None),
+    };
+    if let Some(pre) = prerelease
+        && !is_valid_semver_section(pre)
     {
         return None;
     }
@@ -101,12 +111,14 @@ fn parse_component(s: &str) -> Option<u32> {
     s.parse().ok()
 }
 
-fn is_valid_semver_suffix(suf: &str) -> bool {
-    let body = &suf[1..];
-    !body.is_empty()
-        && body
-            .split(['.', '+'])
-            .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+fn is_valid_semver_section(section: &str) -> bool {
+    !section.is_empty()
+        && section.split('.').all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 pub const fn version_at_least(found: (u32, u32, u32), min: (u32, u32, u32)) -> bool {
@@ -128,6 +140,9 @@ pub async fn run_version_probe(
     timeout: Duration,
     reap_opts: ReapOptions,
 ) -> VersionProbeResult {
+    if reap_opts.timeout.is_zero() {
+        return VersionProbeResult::Unreadable;
+    }
     let Some(initial) = read_executable_identity(binary) else {
         return VersionProbeResult::Unreadable;
     };

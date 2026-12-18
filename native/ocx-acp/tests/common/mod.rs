@@ -34,21 +34,33 @@ pub fn fake_agy_fixture_path() -> PathBuf {
 }
 
 pub fn resolve_bun_binary() -> PathBuf {
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join("bun");
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
+    if let Ok(resolved) =
+        ocx_acp::resolve_program(Path::new("bun"), std::env::var_os("PATH").as_deref(), None)
+        && resolved.is_absolute()
+    {
+        return resolved;
     }
-    if let Ok(home) = std::env::var("HOME") {
+    if let Some(home) = std::env::var_os("HOME") {
         let candidate = PathBuf::from(home).join(".bun").join("bin").join("bun");
-        if candidate.is_file() {
-            return candidate;
+        if candidate.is_absolute()
+            && let Ok(resolved) = ocx_acp::resolve_program(&candidate, None, None)
+            && candidate.is_file()
+        {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if fs::metadata(&candidate)
+                    .map(|m| m.permissions().mode() & 0o111 != 0)
+                    .unwrap_or(false)
+                {
+                    return resolved;
+                }
+            }
+            #[cfg(not(unix))]
+            return resolved;
         }
     }
-    panic!("bun executable not found on PATH or ~/.bun/bin/bun");
+    panic!("runnable absolute bun executable not found on PATH or $HOME/.bun/bin/bun");
 }
 
 pub fn shell_literal(value: &str) -> String {

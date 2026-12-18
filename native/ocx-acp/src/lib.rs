@@ -7,13 +7,17 @@
 //! ACP protocol crates or `serde_json/preserve_order`.
 
 pub mod binary;
+mod codec;
 pub mod env;
+mod idle;
+pub mod launch;
 pub mod options;
 pub mod policy;
 pub mod pool;
 pub mod process;
 pub mod protocol;
 pub mod session;
+mod session_prep;
 pub mod stderr;
 mod turn;
 mod turn_io;
@@ -23,7 +27,10 @@ pub use binary::{
     AGY_ACP_MIN_VERSION, ExecutableIdentity, MAX_AGY_VERSION_OUTPUT_LENGTH, VersionProbeResult,
     parse_agy_version, read_executable_identity, version_at_least,
 };
-pub use env::{DENIED_ENV_KEYS, EgressError, ProxyConfig, agy_acp_network_env, agy_acp_probe_env};
+pub use env::{
+    DENIED_ENV_KEYS, EgressError, ProxyConfig, agy_acp_network_env, agy_acp_probe_env,
+    current_host_env,
+};
 pub use options::{
     AcpConfigOption, AcpSelectValue, ModelPhase, ModelProof, ModelProofError, current_selection,
     effort_labels, find_selector, match_value, parse_config_options, prove_model,
@@ -38,8 +45,8 @@ pub use pool::{
     SessionOwnerKey, SessionPool, is_false_server_restart_notice,
 };
 pub use process::{
-    LaunchSpec, ManagedChild, ReapOptions, TurnWorkspace, is_pid_alive, is_process_group_alive,
-    resolve_program, spawn_locked,
+    LaunchSpec, ManagedChild, ReapOptions, StderrFailureReceiver, TurnWorkspace, is_pid_alive,
+    is_process_group_alive, resolve_program, spawn_locked,
 };
 pub use protocol::{
     ACP_AUTH_REQUIRED, ACP_METHOD_NOT_FOUND, AcpFailureCode, AcpTerminal, AcpUsage,
@@ -52,5 +59,5 @@ pub use session::AcpRuntime;
 pub use stderr::{STDERR_LINE_LIMIT, StderrFailureAction, StderrScanner, StderrStats};
 pub use types::{
     AGY_ACP_ARGS, AGY_ACP_CANCEL_GRACE, AGY_ACP_IDENTITY_URL, AcpClientConfig, AcpError,
-    TurnOutcome, TurnRequest, TurnStopReason,
+    CleanupStatus, TurnOutcome, TurnRequest, TurnStopReason,
 };

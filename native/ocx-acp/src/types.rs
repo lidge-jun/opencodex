@@ -41,7 +41,7 @@ impl AcpClientConfig {
             opencodex_home: opencodex_home.into(),
             temp_root: None,
             client_version: "0.0.0".to_string(),
-            proxy: ProxyConfig::Inherit,
+            proxy: ProxyConfig::default(),
             host_env_override: None,
             delegation_opt_in: false,
             turn_timeout: Duration::from_secs(600),
@@ -79,6 +79,18 @@ pub enum TurnStopReason {
     Refusal,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CleanupStatus {
+    /// Non-retained child and workspace were confirmed cleaned up.
+    Clean,
+    /// Live child and/or workspace were retained in the keyed session pool.
+    RetainedInPool,
+    /// Process-tree reap timed out; workspace was retained to avoid racing a live descendant.
+    UnconfirmedReap,
+    /// Process tree was confirmed gone, but workspace removal failed.
+    WorkspaceRemovalFailed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnOutcome {
     pub session_id: String,
@@ -95,6 +107,7 @@ pub struct TurnOutcome {
     pub child_pid: u32,
     pub workspace_dir: PathBuf,
     pub stderr_stats: StderrStats,
+    pub cleanup_status: CleanupStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

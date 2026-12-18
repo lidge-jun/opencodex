@@ -1,16 +1,19 @@
-//! Async stdio event loop and I/O types for one ACP turn: streaming stdout decoding,
-//! cancellation (`session/cancel` + grace window), timeout, and stderr failure signals.
+//! Async stdio event loop and bounded I/O helpers for one ACP turn:
+//! - Stdin writes race caller cancellation and the absolute turn deadline.
+//! - Complete frames arriving after a terminal reply in the same read are preserved.
+//! - Bounded stderr failure monitoring wakes the loop immediately.
 
 use std::path::Path;
 
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, ChildStdout};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::options::ModelProofError;
 use crate::pool::ChatMessage;
+use crate::process::StderrFailureReceiver;
 use crate::protocol::{
     AcpFailureCode, AcpUsage, ClassifiedFrame, DecodeError, NdjsonLineDecoder, TurnEvent,
     classify_frame, session_cancel_frame,
@@ -54,6 +57,7 @@ pub(crate) struct TurnRunOutput {
     pub next_id: i64,
     pub last_config_options: Option<Value>,
     pub leftover_tail: Vec<u8>,
+    pub post_terminal_frames: Vec<Value>,
 }
 
 pub(crate) enum TurnRunError {
@@ -63,25 +67,74 @@ pub(crate) enum TurnRunError {
     },
 }
 
+/// Stdin writer that keeps cancellation and the turn deadline active during every write.
+pub(crate) struct TurnWriter<'a> {
+    stdin: &'a mut ChildStdin,
+    cancel_rx: &'a mut Option<watch::Receiver<bool>>,
+    turn_deadline: Instant,
+    child_pid: u32,
+}
+
+impl<'a> TurnWriter<'a> {
+    pub(crate) async fn write_frame(&mut self, frame: &Value) -> Result<(), AcpError> {
+        let mut line = serde_json::to_string(frame)
+            .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("encode failed")))?;
+        line.push('\n');
+        let bytes = line.as_bytes();
+        let write_fut = async {
+            self.stdin
+                .write_all(bytes)
+                .await
+                .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("stdin write failed")))?;
+            self.stdin
+                .flush()
+                .await
+                .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("stdin flush failed")))?;
+            Ok(())
+        };
+        tokio::select! {
+            biased;
+            () = wait_cancelled(self.cancel_rx) => {
+                Err(AcpError::Cancelled { child_pid: Some(self.child_pid) })
+            }
+            () = tokio::time::sleep_until(self.turn_deadline) => {
+                Err(AcpError::failure(AcpFailureCode::Protocol, Some("timed out")))
+            }
+            res = write_fut => res,
+        }
+    }
+}
+
 pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
     input: TurnRunInput<'_>,
     stdin: &mut ChildStdin,
     stdout: &mut ChildStdout,
-    stderr_rx: &mut mpsc::UnboundedReceiver<StderrFailureAction>,
+    stderr_rx: &mut StderrFailureReceiver,
     mut cancel_rx: Option<watch::Receiver<bool>>,
     mut on_event: F,
 ) -> Result<TurnRunOutput, TurnRunError> {
+    let turn_deadline = input.turn_deadline;
+    let child_pid = input.child_pid;
     let mut decoder =
         NdjsonLineDecoder::with_initial_tail(input.initial_tail.clone(), input.reused_live);
     let mut state = TurnState::new(input);
-    if let Err(error) = state.kickoff(stdin).await {
-        return Err(TurnRunError::Acp {
-            error,
-            retire_session_id: None,
-        });
+    {
+        let mut writer = TurnWriter {
+            stdin,
+            cancel_rx: &mut cancel_rx,
+            turn_deadline,
+            child_pid,
+        };
+        if let Err(error) = state.kickoff(&mut writer).await {
+            return Err(TurnRunError::Acp {
+                error,
+                retire_session_id: None,
+            });
+        }
     }
 
     let mut read_buf = [0u8; 16384];
+    let mut post_terminal_frames = Vec::new();
     while state.stop_outcome.is_none() {
         let cancel_fut = wait_cancelled(&mut cancel_rx);
 
@@ -92,7 +145,7 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                     let grace_deadline = Instant::now() + state.input.cancel_grace;
                     let _ = tokio::time::timeout(
                         state.input.cancel_grace,
-                        write_frame(stdin, &session_cancel_frame(sid)),
+                        write_frame_raw(stdin, &session_cancel_frame(sid)),
                     )
                     .await;
                     while Instant::now() < grace_deadline {
@@ -117,17 +170,17 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                     }
                 }
                 return Err(TurnRunError::Acp {
-                    error: AcpError::Cancelled { child_pid: Some(state.input.child_pid) },
+                    error: AcpError::Cancelled { child_pid: Some(child_pid) },
                     retire_session_id: None,
                 });
             }
-            () = tokio::time::sleep_until(state.input.turn_deadline) => {
+            () = tokio::time::sleep_until(turn_deadline) => {
                 return Err(TurnRunError::Acp {
                     error: AcpError::failure(AcpFailureCode::Protocol, Some("timed out")),
                     retire_session_id: None,
                 });
             }
-            Some(action) = stderr_rx.recv() => {
+            Some(action) = stderr_rx.wait_failure() => {
                 let retire = if action == StderrFailureAction::FailAndRetire {
                     state.active_session_id()
                 } else {
@@ -149,8 +202,14 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                         retire_session_id: None,
                     })?;
                     if let Some(frame) = tail {
+                        let mut writer = TurnWriter {
+                            stdin,
+                            cancel_rx: &mut cancel_rx,
+                            turn_deadline,
+                            child_pid,
+                        };
                         state
-                            .handle_frame(&frame, stdin, &mut on_event)
+                            .handle_frame(&frame, &mut writer, &mut on_event)
                             .await
                             .map_err(|error| TurnRunError::Acp {
                                 error,
@@ -172,12 +231,20 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                     error: map_decode_error(e),
                     retire_session_id: None,
                 })?;
-                for frame in &frames {
+                for frame in frames {
                     if state.stop_outcome.is_some() {
-                        break;
+                        // Preserve complete post-terminal frames for the idle monitor.
+                        post_terminal_frames.push(frame);
+                        continue;
                     }
+                    let mut writer = TurnWriter {
+                        stdin,
+                        cancel_rx: &mut cancel_rx,
+                        turn_deadline,
+                        child_pid,
+                    };
                     state
-                        .handle_frame(frame, stdin, &mut on_event)
+                        .handle_frame(&frame, &mut writer, &mut on_event)
                         .await
                         .map_err(|error| TurnRunError::Acp {
                             error,
@@ -188,10 +255,10 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
         }
     }
 
-    Ok(state.into_output(decoder.into_tail()))
+    Ok(state.into_output(decoder.into_tail(), post_terminal_frames))
 }
 
-pub(crate) async fn write_frame(stdin: &mut ChildStdin, frame: &Value) -> Result<(), AcpError> {
+async fn write_frame_raw(stdin: &mut ChildStdin, frame: &Value) -> Result<(), AcpError> {
     let mut line = serde_json::to_string(frame)
         .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("encode failed")))?;
     line.push('\n');

@@ -1,4 +1,5 @@
-//! Session isolation pool, keyed resume, keyless isolation, and planned idle-reclaim tracking.
+//! Session isolation pool, keyed resume, keyless isolation, reclaim coordination,
+//! and planned idle-reclaim tracking.
 //!
 //! Mirrors `keptSessions` in `src/adapters/agy-acp/adapter.ts`, `src/adapters/agy-acp/idle-resume.ts`,
 //! and `RetiredSessions` in `src/adapters/agy-acp/recovery.ts`.
@@ -8,8 +9,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 
+use crate::idle::{IdleStdoutMonitor, ReclaimOutcome, wait_reclaim};
 use crate::process::{ManagedChild, ReapOptions, TurnWorkspace};
+use crate::stderr::StderrFailureAction;
 
 const MAX_IDLE_RECLAIMED_SESSIONS: usize = 512;
 const MAX_RETIRED_SESSIONS: usize = 256;
@@ -45,24 +49,15 @@ pub struct ChatMessage {
 
 impl ChatMessage {
     pub fn user(text: impl Into<String>) -> Self {
-        Self {
-            role: "user".to_string(),
-            text: text.into(),
-        }
+        Self { role: "user".to_string(), text: text.into() }
     }
 
     pub fn assistant(text: impl Into<String>) -> Self {
-        Self {
-            role: "assistant".to_string(),
-            text: text.into(),
-        }
+        Self { role: "assistant".to_string(), text: text.into() }
     }
 
     pub fn system(text: impl Into<String>) -> Self {
-        Self {
-            role: "system".to_string(),
-            text: text.into(),
-        }
+        Self { role: "system".to_string(), text: text.into() }
     }
 }
 
@@ -186,10 +181,7 @@ pub fn is_false_server_restart_notice(update: &serde_json::Map<String, Value>) -
         return false;
     }
     let title = update.get("title").and_then(Value::as_str).unwrap_or("");
-    let desc = update
-        .get("description")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let desc = update.get("description").and_then(Value::as_str).unwrap_or("");
     let combined = format!("{title}\n{desc}").to_ascii_lowercase();
     combined.contains("have been stopped due to server restart")
         && (combined.contains("all your subagents and background tasks")
@@ -198,12 +190,18 @@ pub fn is_false_server_restart_notice(update: &serde_json::Map<String, Value>) -
 
 pub struct LiveProcess {
     pub child: ManagedChild,
+    pub stdout_monitor: Option<IdleStdoutMonitor>,
     pub next_id: i64,
-    pub config_options: Value,
     pub executable_identity: String,
     pub profile_key: String,
+    pub delegation_opt_in: bool,
     pub last_used: Instant,
-    pub leftover_tail: Vec<u8>,
+}
+
+pub enum SessionLiveState {
+    Live(LiveProcess),
+    Reclaiming(watch::Receiver<Option<ReclaimOutcome>>),
+    Cold,
 }
 
 pub struct KeptSession {
@@ -212,8 +210,17 @@ pub struct KeptSession {
     pub model: String,
     pub system_key: String,
     pub profile_key: String,
+    pub delegation_opt_in: bool,
     pub kept_at: Instant,
-    pub live: Option<LiveProcess>,
+    pub state: SessionLiveState,
+}
+
+pub struct ReclaimTicket {
+    pub pool_key: String,
+    pub profile_key: String,
+    pub session_id: String,
+    pub live: LiveProcess,
+    pub tx: watch::Sender<Option<ReclaimOutcome>>,
 }
 
 pub struct TakenSession {
@@ -222,7 +229,16 @@ pub struct TakenSession {
     pub profile_key: String,
     pub delta_messages: Vec<ChatMessage>,
     pub live: Option<LiveProcess>,
+    /// Stale/expired live child that MUST be confirmed reaped before reusing `workspace`.
+    pub stale_live_to_reap: Option<LiveProcess>,
     pub was_idle_reclaimed: bool,
+}
+
+pub enum TakeOutcome {
+    Found(TakenSession),
+    /// A reclaim is currently in progress for this session; await before retrying checkout.
+    WaitReclaim(watch::Receiver<Option<ReclaimOutcome>>),
+    Miss,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -244,7 +260,7 @@ impl Default for PoolLimits {
     }
 }
 
-/// In-memory keyed session pool enforcing strict owner isolation.
+/// In-memory keyed session pool enforcing strict owner and delegation-mode isolation.
 pub struct SessionPool {
     limits: PoolLimits,
     entries: BTreeMap<String, KeptSession>,
@@ -269,37 +285,48 @@ impl SessionPool {
     }
 
     pub fn live_count(&self) -> usize {
-        self.entries.values().filter(|e| e.live.is_some()).count()
+        self.entries
+            .values()
+            .filter(|e| matches!(e.state, SessionLiveState::Live(_)))
+            .count()
     }
 
-    fn composite_key(owner: &SessionOwnerKey, continuation: &str) -> String {
-        serde_json::to_string(&json!([owner.as_str(), continuation]))
-            .unwrap_or_else(|_| format!("{}:{continuation}", owner.as_str()))
+    fn composite_key(owner: &SessionOwnerKey, delegation_opt_in: bool, continuation: &str) -> String {
+        serde_json::to_string(&json!([owner.as_str(), delegation_opt_in, continuation]))
+            .unwrap_or_else(|_| format!("{}:{delegation_opt_in}:{continuation}", owner.as_str()))
     }
 
-    /// Take a matching kept session for a **keyed** caller. Keyless callers never call this.
+    /// Take a matching kept session for a **keyed** caller matching `delegation_opt_in`.
     pub fn take_for_turn(
         &mut self,
         owner: &SessionOwnerKey,
+        delegation_opt_in: bool,
         model: &str,
         system_prompt: Option<&str>,
         messages: &[ChatMessage],
         now: Instant,
-    ) -> (Option<TakenSession>, Vec<KeptSession>, Vec<LiveProcess>) {
+    ) -> (TakeOutcome, Vec<KeptSession>) {
         let mut evicted = Vec::new();
-        let mut stale_live = Vec::new();
         let Some(last_assistant_idx) = messages.iter().rposition(|m| m.role == "assistant") else {
-            return (None, evicted, stale_live);
+            return (TakeOutcome::Miss, evicted);
         };
         if last_assistant_idx + 1 >= messages.len() {
-            return (None, evicted, stale_live);
+            return (TakeOutcome::Miss, evicted);
         }
         let Some(end_key) = end_turn_session_key(model, &messages[..=last_assistant_idx]) else {
-            return (None, evicted, stale_live);
+            return (TakeOutcome::Miss, evicted);
         };
-        let key = Self::composite_key(owner, &end_key);
-        let Some(kept) = self.entries.remove(&key) else {
-            return (None, evicted, stale_live);
+        let key = Self::composite_key(owner, delegation_opt_in, &end_key);
+
+        // If a reclaim is in progress, leave the entry in the pool and let caller wait.
+        if let Some(existing) = self.entries.get(&key)
+            && let SessionLiveState::Reclaiming(rx) = &existing.state
+        {
+            return (TakeOutcome::WaitReclaim(rx.clone()), evicted);
+        }
+
+        let Some(mut kept) = self.entries.remove(&key) else {
+            return (TakeOutcome::Miss, evicted);
         };
         self.order.retain(|k| k != &key);
 
@@ -308,69 +335,77 @@ impl SessionPool {
         if expired
             || kept.model != model
             || kept.system_key != sys_key
+            || kept.delegation_opt_in != delegation_opt_in
             || self.retired.is_retired(&kept.session_id)
         {
-            self.idle_reclaimed
-                .remove(&kept.profile_key, &kept.session_id);
+            self.idle_reclaimed.remove(&kept.profile_key, &kept.session_id);
             evicted.push(kept);
-            return (None, evicted, stale_live);
+            return (TakeOutcome::Miss, evicted);
         }
 
-        let mut retire_session = false;
-        let live = match kept.live {
-            Some(mut lv) => {
+        let state = std::mem::replace(&mut kept.state, SessionLiveState::Cold);
+        let (live, stale_live_to_reap) = match state {
+            SessionLiveState::Live(mut lv) => {
                 let live_expired =
                     now.saturating_duration_since(lv.last_used) > self.limits.live_idle_ttl;
-                let stderr_fail = lv.child.drain_stderr_failure();
-                if stderr_fail == Some(crate::stderr::StderrFailureAction::FailAndRetire) {
-                    retire_session = true;
+                let stderr_fail = lv.child.stderr_failure();
+                if stderr_fail == Some(StderrFailureAction::FailAndRetire) {
+                    // Keep child attached to workspace so retirement reaps BEFORE deleting workspace.
+                    self.retired.retire(&kept.session_id);
+                    self.idle_reclaimed.remove(&kept.profile_key, &kept.session_id);
+                    kept.state = SessionLiveState::Live(lv);
+                    evicted.push(kept);
+                    return (TakeOutcome::Miss, evicted);
                 }
                 if live_expired || stderr_fail.is_some() || lv.child.has_leader_exited() {
-                    stale_live.push(lv);
-                    None
+                    (None, Some(lv))
                 } else {
-                    Some(lv)
+                    (Some(lv), None)
                 }
             }
-            None => None,
+            SessionLiveState::Cold => (None, None),
+            SessionLiveState::Reclaiming(rx) => {
+                // Defensive: already handled above, put back.
+                kept.state = SessionLiveState::Reclaiming(rx.clone());
+                self.entries.insert(key.clone(), kept);
+                self.order.push_back(key);
+                return (TakeOutcome::WaitReclaim(rx), evicted);
+            }
         };
-        if retire_session {
-            self.retired.retire(&kept.session_id);
-            self.idle_reclaimed
-                .remove(&kept.profile_key, &kept.session_id);
-            evicted.push(KeptSession { live: None, ..kept });
-            return (None, evicted, stale_live);
-        }
+
         let was_idle_reclaimed = live.is_none()
-            && self
-                .idle_reclaimed
-                .take(&kept.profile_key, &kept.session_id);
+            && stale_live_to_reap.is_none()
+            && self.idle_reclaimed.take(&kept.profile_key, &kept.session_id);
 
         (
-            Some(TakenSession {
+            TakeOutcome::Found(TakenSession {
                 session_id: kept.session_id,
                 workspace: kept.workspace,
                 profile_key: kept.profile_key,
                 delta_messages: messages[last_assistant_idx + 1..].to_vec(),
                 live,
+                stale_live_to_reap,
                 was_idle_reclaimed,
             }),
             evicted,
-            stale_live,
         )
     }
 
-    /// Store a completed keyed session; returns any evicted sessions or live processes to reap.
+    /// Store a completed keyed session; honors zero limits and marks evicted live entries `Reclaiming`.
     pub fn keep(
         &mut self,
         owner: &SessionOwnerKey,
         continuation: &str,
-        entry: KeptSession,
-    ) -> (Vec<KeptSession>, Vec<(String, String, LiveProcess)>) {
+        mut entry: KeptSession,
+    ) -> (Vec<KeptSession>, Vec<ReclaimTicket>) {
         let mut retired_entries = Vec::new();
-        let mut reclaimed_live = Vec::new();
-        let key = Self::composite_key(owner, continuation);
+        let mut tickets = Vec::new();
+        if self.limits.max_kept_sessions == 0 {
+            retired_entries.push(entry);
+            return (retired_entries, tickets);
+        }
 
+        let key = Self::composite_key(owner, entry.delegation_opt_in, continuation);
         if let Some(existing) = self.entries.remove(&key) {
             self.order.retain(|k| k != &key);
             retired_entries.push(existing);
@@ -380,69 +415,157 @@ impl SessionPool {
                 break;
             };
             if let Some(oldest) = self.entries.remove(&oldest_key) {
-                self.idle_reclaimed
-                    .remove(&oldest.profile_key, &oldest.session_id);
+                self.idle_reclaimed.remove(&oldest.profile_key, &oldest.session_id);
                 retired_entries.push(oldest);
             }
         }
-        if entry.live.is_some() {
-            let live_keys: Vec<String> = self
-                .order
-                .iter()
-                .filter(|k| self.entries.get(*k).is_some_and(|e| e.live.is_some()))
-                .cloned()
-                .collect();
-            let excess = (live_keys.len() + 1).saturating_sub(self.limits.max_live);
-            for k in live_keys.into_iter().take(excess) {
-                if let Some(target) = self.entries.get_mut(&k)
-                    && let Some(lv) = target.live.take()
-                {
-                    reclaimed_live.push((target.profile_key.clone(), target.session_id.clone(), lv));
+
+        if matches!(entry.state, SessionLiveState::Live(_)) {
+            if self.limits.max_live == 0 {
+                // Incoming child must be reaped before publishing a cold entry.
+                let (tx, rx) = watch::channel(None);
+                let prev = std::mem::replace(&mut entry.state, SessionLiveState::Reclaiming(rx));
+                if let SessionLiveState::Live(lv) = prev {
+                    tickets.push(ReclaimTicket {
+                        pool_key: key.clone(),
+                        profile_key: entry.profile_key.clone(),
+                        session_id: entry.session_id.clone(),
+                        live: lv,
+                        tx,
+                    });
+                }
+            } else {
+                let live_keys: Vec<String> = self
+                    .order
+                    .iter()
+                    .filter(|k| {
+                        self.entries
+                            .get(*k)
+                            .is_some_and(|e| matches!(e.state, SessionLiveState::Live(_)))
+                    })
+                    .cloned()
+                    .collect();
+                let excess = (live_keys.len() + 1).saturating_sub(self.limits.max_live);
+                for k in live_keys.into_iter().take(excess) {
+                    if let Some(target) = self.entries.get_mut(&k)
+                        && matches!(target.state, SessionLiveState::Live(_))
+                    {
+                        let (tx, rx) = watch::channel(None);
+                        let prev = std::mem::replace(&mut target.state, SessionLiveState::Reclaiming(rx));
+                        if let SessionLiveState::Live(lv) = prev {
+                            tickets.push(ReclaimTicket {
+                                pool_key: k,
+                                profile_key: target.profile_key.clone(),
+                                session_id: target.session_id.clone(),
+                                live: lv,
+                                tx,
+                            });
+                        }
+                    }
                 }
             }
         }
+
         self.order.push_back(key.clone());
         self.entries.insert(key, entry);
-        (retired_entries, reclaimed_live)
+        (retired_entries, tickets)
     }
 
-    /// Planned idle reclaim: extract all live processes older than `live_idle_ttl` (or all if `force_all`).
-    pub fn drain_idle_live(
-        &mut self,
-        now: Instant,
-        force_all: bool,
-    ) -> Vec<(String, String, LiveProcess)> {
-        let mut reclaimed = Vec::new();
-        for entry in self.entries.values_mut() {
-            let should_reclaim = entry.live.as_ref().is_some_and(|lv| {
-                force_all || now.saturating_duration_since(lv.last_used) >= self.limits.live_idle_ttl
-            });
-            if should_reclaim && let Some(lv) = entry.live.take() {
-                reclaimed.push((entry.profile_key.clone(), entry.session_id.clone(), lv));
+    /// Transition eligible live entries to `Reclaiming` and return tickets for async reaping.
+    pub fn begin_idle_reclaim(&mut self, now: Instant, force_all: bool) -> Vec<ReclaimTicket> {
+        let mut tickets = Vec::new();
+        for (pool_key, entry) in self.entries.iter_mut() {
+            let should_reclaim = match &entry.state {
+                SessionLiveState::Live(lv) => {
+                    force_all || now.saturating_duration_since(lv.last_used) >= self.limits.live_idle_ttl
+                }
+                _ => false,
+            };
+            if should_reclaim {
+                let (tx, rx) = watch::channel(None);
+                let prev = std::mem::replace(&mut entry.state, SessionLiveState::Reclaiming(rx));
+                if let SessionLiveState::Live(lv) = prev {
+                    tickets.push(ReclaimTicket {
+                        pool_key: pool_key.clone(),
+                        profile_key: entry.profile_key.clone(),
+                        session_id: entry.session_id.clone(),
+                        live: lv,
+                        tx,
+                    });
+                }
             }
         }
-        reclaimed
+        tickets
+    }
+
+    /// Finalize an in-progress reclaim after `reap_process_tree` & stderr drain settle.
+    /// Returns a workspace to remove if the session was retired on confirmed reap.
+    pub fn finish_reclaim(
+        &mut self,
+        pool_key: &str,
+        profile_key: &str,
+        session_id: &str,
+        reap_ok: bool,
+        was_alive_before_reap: bool,
+        post_reap_stderr: Option<StderrFailureAction>,
+        tx: watch::Sender<Option<ReclaimOutcome>>,
+    ) -> Option<TurnWorkspace> {
+        if post_reap_stderr == Some(StderrFailureAction::FailAndRetire) {
+            self.retired.retire(session_id);
+            self.idle_reclaimed.remove(profile_key, session_id);
+            let removed = self.entries.remove(pool_key);
+            self.order.retain(|k| k != pool_key);
+            let _ = tx.send(Some(if reap_ok {
+                ReclaimOutcome::Retired
+            } else {
+                ReclaimOutcome::ReapFailed
+            }));
+            return if reap_ok { removed.map(|e| e.workspace) } else { None };
+        }
+        if !reap_ok {
+            self.idle_reclaimed.remove(profile_key, session_id);
+            // Drop entry without deleting workspace (retained until cleanup can be confirmed).
+            self.entries.remove(pool_key);
+            self.order.retain(|k| k != pool_key);
+            let _ = tx.send(Some(ReclaimOutcome::ReapFailed));
+            return None;
+        }
+        if let Some(entry) = self.entries.get_mut(pool_key) {
+            entry.state = SessionLiveState::Cold;
+            if was_alive_before_reap && post_reap_stderr.is_none() {
+                self.idle_reclaimed.record(profile_key, session_id);
+            } else {
+                self.idle_reclaimed.remove(profile_key, session_id);
+            }
+        }
+        let _ = tx.send(Some(ReclaimOutcome::ColdReady));
+        None
     }
 
     pub fn drain_all(&mut self) -> Vec<KeptSession> {
         self.order.clear();
-        let drained: Vec<KeptSession> = self.entries.values_mut().map(|_| ()).collect::<Vec<_>>()
-            .into_iter()
-            .filter_map(|_| self.entries.pop_first().map(|(_, v)| v))
-            .collect();
+        let mut drained = Vec::with_capacity(self.entries.len());
+        while let Some((_, entry)) = self.entries.pop_first() {
+            drained.push(entry);
+        }
         drained
     }
 }
 
-/// Reap a list of retired kept sessions and clean up their workspaces.
+/// Reap retired kept sessions (respecting in-progress reclaims) before removing workspaces.
 pub async fn retire_kept_sessions(sessions: Vec<KeptSession>, reap_opts: ReapOptions) {
     for mut session in sessions {
-        let reap_ok = if let Some(mut live) = session.live.take() {
-            live.child.reap_process_tree(reap_opts).await.is_ok()
-        } else {
-            true
+        let can_remove_ws = match std::mem::replace(&mut session.state, SessionLiveState::Cold) {
+            SessionLiveState::Live(mut live) => {
+                drop(live.stdout_monitor.take());
+                live.child.reap_process_tree(reap_opts).await.is_ok()
+            }
+            SessionLiveState::Reclaiming(mut rx) => {
+                wait_reclaim(&mut rx).await != ReclaimOutcome::ReapFailed
+            }
+            SessionLiveState::Cold => true,
         };
-        if reap_ok {
+        if can_remove_ws {
             let _ = session.workspace.remove();
         }
     }

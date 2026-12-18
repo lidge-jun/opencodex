@@ -77,15 +77,30 @@ const CA_CERT_KEYS: &[&str] = &[
 
 const LOOPBACK_NO_PROXY: &[&str] = &["127.0.0.1", "localhost", "::1"];
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProxyConfig {
-    #[default]
-    Inherit,
+    Inherit {
+        no_proxy: Vec<String>,
+    },
     Direct,
     Explicit {
         proxy_url: String,
         no_proxy: Vec<String>,
     },
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self::Inherit {
+            no_proxy: Vec::new(),
+        }
+    }
+}
+
+impl ProxyConfig {
+    pub fn inherit() -> Self {
+        Self::default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,9 +141,11 @@ fn host_lookup<'a>(host_env: &'a BTreeMap<String, String>, key: &str) -> Option<
     }
 }
 
-/// Snapshot current process environment into a BTreeMap (UTF-8 entries only).
+/// Snapshot current process environment into a BTreeMap, safely skipping non-Unicode entries.
 pub fn current_host_env() -> BTreeMap<String, String> {
-    std::env::vars().collect()
+    std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
 }
 
 /// Base allowlist environment matching `baseScopedEnv()` in `src/adapters/coding-agent/turn.ts`.
@@ -160,33 +177,82 @@ pub fn agy_acp_probe_env(
     env
 }
 
+fn invalid_proxy_err() -> EgressError {
+    EgressError {
+        message: "The Antigravity CLI (ACP) provider proxy configuration is invalid.",
+    }
+}
+
+fn validate_no_proxy(entries: &[String]) -> Result<(), EgressError> {
+    if entries
+        .iter()
+        .any(|s| s.chars().any(|c| c.is_control()))
+    {
+        return Err(invalid_proxy_err());
+    }
+    Ok(())
+}
+
 fn validate_proxy_url(raw: &str) -> Result<(String, bool), EgressError> {
     let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return Err(EgressError {
-            message: "The Antigravity CLI (ACP) provider proxy configuration is invalid.",
-        });
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(invalid_proxy_err());
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let is_socks5 = lower.starts_with("socks5://") || lower.starts_with("socks5h://");
-    let valid_scheme = lower.starts_with("http://") || lower.starts_with("https://") || is_socks5;
-    if !valid_scheme {
-        return Err(EgressError {
-            message: "The Antigravity CLI (ACP) provider proxy configuration is invalid.",
-        });
+    let (scheme, after_scheme) = trimmed.split_once("://").ok_or_else(invalid_proxy_err)?;
+    let lower_scheme = scheme.to_ascii_lowercase();
+    let is_socks5 = lower_scheme == "socks5" || lower_scheme == "socks5h";
+    if !matches!(lower_scheme.as_str(), "http" | "https" | "socks5" | "socks5h") {
+        return Err(invalid_proxy_err());
     }
-    let after_scheme = trimmed
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or("");
-    if after_scheme.is_empty() || after_scheme.starts_with('/') {
-        return Err(EgressError {
-            message: "The Antigravity CLI (ACP) provider proxy configuration is invalid.",
-        });
+    let authority_end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..authority_end];
+    if authority.is_empty() {
+        return Err(invalid_proxy_err());
+    }
+    let host_port = match authority.rsplit_once('@') {
+        Some((_, hp)) => hp,
+        None => authority,
+    };
+    if host_port.is_empty() {
+        return Err(invalid_proxy_err());
+    }
+    if let Some(rest) = host_port.strip_prefix('[') {
+        let (addr_str, tail) = rest.split_once(']').ok_or_else(invalid_proxy_err)?;
+        addr_str
+            .parse::<std::net::Ipv6Addr>()
+            .map_err(|_| invalid_proxy_err())?;
+        if !tail.is_empty() {
+            let port_str = tail.strip_prefix(':').ok_or_else(invalid_proxy_err)?;
+            validate_port(port_str)?;
+        }
+    } else {
+        let (host, port_opt) = match host_port.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (host_port, None),
+        };
+        if host.is_empty()
+            || host.contains(':')
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+        {
+            return Err(invalid_proxy_err());
+        }
+        if let Some(port_str) = port_opt {
+            validate_port(port_str)?;
+        }
     }
     Ok((trimmed.to_string(), is_socks5))
+}
+
+fn validate_port(port_str: &str) -> Result<(), EgressError> {
+    if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid_proxy_err());
+    }
+    port_str.parse::<u16>().map_err(|_| invalid_proxy_err())?;
+    Ok(())
 }
 
 fn merge_no_proxy(
@@ -278,6 +344,7 @@ where
             proxy_url,
             no_proxy,
         } => {
+            validate_no_proxy(no_proxy)?;
             let (url, is_socks5) = validate_proxy_url(proxy_url)?;
             env.insert("HTTP_PROXY".to_string(), url.clone());
             env.insert("http_proxy".to_string(), url.clone());
@@ -292,7 +359,8 @@ where
                 env.insert("no_proxy".to_string(), bypass);
             }
         }
-        ProxyConfig::Inherit => {
+        ProxyConfig::Inherit { no_proxy } => {
+            validate_no_proxy(no_proxy)?;
             let mut has_proxy = false;
             for &key in PROXY_VALUE_KEYS {
                 if let Some(val) = host_lookup(host_env, key).map(str::trim)
@@ -308,7 +376,7 @@ where
             let lower = host_lookup(host_env, "no_proxy")
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            if let Some(merged) = merge_no_proxy(upper.or(lower), &[], has_proxy) {
+            if let Some(merged) = merge_no_proxy(upper.or(lower), no_proxy, has_proxy) {
                 env.insert("NO_PROXY".to_string(), merged.clone());
                 if lower.is_some() {
                     env.insert("no_proxy".to_string(), merged);

@@ -1,5 +1,5 @@
 //! ACP runtime orchestration: zero-trust policy gate, cached version probe,
-//! keyed/keyless session isolation, and clean process-group teardown.
+//! keyed/keyless session isolation, idle stdout refresh, and clean process-group teardown.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -12,18 +12,21 @@ use crate::binary::{
     AGY_ACP_MIN_VERSION, ExecutableIdentity, VersionProbeResult, read_executable_identity,
     run_version_probe,
 };
-use crate::env::{agy_acp_network_env, current_host_env};
+use crate::env::current_host_env;
+use crate::idle::{IdleStdoutMonitor, ReclaimOutcome, wait_reclaim};
 use crate::options::{effort_labels, is_requested_model_supported_family};
 use crate::policy::agy_acp_policy_refusal;
 use crate::pool::{
-    ChatMessage, KeptSession, LiveProcess, SessionPool, end_turn_session_key, retire_kept_sessions,
-    system_key_of,
+    ChatMessage, KeptSession, LiveProcess, ReclaimTicket, SessionLiveState, SessionPool,
+    TakeOutcome, TakenSession, end_turn_session_key, retire_kept_sessions, system_key_of,
 };
-use crate::process::{LaunchSpec, ManagedChild, TurnWorkspace};
+use crate::process::{ManagedChild, TurnWorkspace};
 use crate::protocol::{AcpFailureCode, TurnEvent};
+use crate::session_prep::{PreparedProcess, prepare_turn_process};
+use crate::stderr::{StderrFailureAction, StderrStats};
 use crate::turn_io::{TurnRunError, TurnRunInput, drive_rpc_turn};
 use crate::types::{
-    AGY_ACP_ARGS, AcpClientConfig, AcpError, TurnOutcome, TurnRequest, TurnStopReason,
+    AcpClientConfig, AcpError, CleanupStatus, TurnOutcome, TurnRequest, TurnStopReason,
 };
 
 /// Runtime managing version cache, keyed session pool, and clean process-group shutdown.
@@ -52,40 +55,53 @@ impl AcpRuntime {
     }
 
     /// Reclaim idle live child processes cleanly while keeping workspaces for `session/resume`.
+    /// Returns ONLY PIDs whose process-tree cleanup was confirmed.
     pub async fn reclaim_idle_live(&self, force_all: bool) -> Vec<u32> {
-        let items = self
+        let tickets = self
             .pool
             .lock()
             .await
-            .drain_idle_live(Instant::now(), force_all);
-        let mut reaped_pids = Vec::with_capacity(items.len());
-        for (profile_key, session_id, mut live) in items {
-            let pid = live.child.pid();
-            let stderr_fail = live.child.drain_stderr_failure();
-            let was_healthy = !live.child.has_leader_exited() && stderr_fail.is_none();
-            let ok = live
-                .child
-                .reap_process_tree(self.config.reap_options())
-                .await
-                .is_ok();
-            let mut pool = self.pool.lock().await;
-            if stderr_fail == Some(crate::stderr::StderrFailureAction::FailAndRetire) {
-                pool.retired.retire(&session_id);
+            .begin_idle_reclaim(Instant::now(), force_all);
+        let mut confirmed_pids = Vec::with_capacity(tickets.len());
+        for ticket in tickets {
+            if let Some(pid) = self.execute_reclaim_ticket(ticket).await {
+                confirmed_pids.push(pid);
             }
-            if ok && was_healthy {
-                pool.idle_reclaimed.record(&profile_key, &session_id);
-            } else {
-                pool.idle_reclaimed.remove(&profile_key, &session_id);
-            }
-            reaped_pids.push(pid);
         }
-        reaped_pids
+        confirmed_pids
     }
 
-    /// Reap every live process and remove every kept workspace.
+    /// Reap every live process (awaiting any in-progress reclaims) and remove kept workspaces.
     pub async fn shutdown(&self) {
         let sessions = self.pool.lock().await.drain_all();
         retire_kept_sessions(sessions, self.config.reap_options()).await;
+    }
+
+    async fn execute_reclaim_ticket(&self, mut ticket: ReclaimTicket) -> Option<u32> {
+        let pid = ticket.live.child.pid();
+        drop(ticket.live.stdout_monitor.take());
+        let was_alive = !ticket.live.child.has_leader_exited();
+        let reap_ok = ticket
+            .live
+            .child
+            .reap_process_tree(self.config.reap_options())
+            .await
+            .is_ok();
+        // Sample stderr AFTER reap_process_tree finishes draining stderr_task (#15).
+        let post_reap_stderr = ticket.live.child.stderr_failure();
+        let ws_to_remove = self.pool.lock().await.finish_reclaim(
+            &ticket.pool_key,
+            &ticket.profile_key,
+            &ticket.session_id,
+            reap_ok,
+            was_alive,
+            post_reap_stderr,
+            ticket.tx,
+        );
+        if let Some(ws) = ws_to_remove {
+            let _ = ws.remove();
+        }
+        reap_ok.then_some(pid)
     }
 
     /// Execute one ACP turn, streaming events to `on_event`.
@@ -99,7 +115,6 @@ impl AcpRuntime {
         F: FnMut(&TurnEvent),
     {
         // 1. ZERO-TRUST POLICY GATE FIRST — before binary check, version probe, or spawn.
-        // Single authoritative delegation flag coupled to both policy admission and builtin restriction.
         let delegation_opt_in = self.config.delegation_opt_in || request.policy.delegation_opt_in;
         let mut effective_policy = request.policy.clone();
         effective_policy.delegation_opt_in = delegation_opt_in;
@@ -134,8 +149,9 @@ impl AcpRuntime {
         };
 
         // 3. Binary identity + cached `--version` probe.
-        let identity = read_executable_identity(&self.config.binary)
-            .ok_or_else(|| AcpError::failure(AcpFailureCode::Unavailable, Some("binary not found")))?;
+        let identity = read_executable_identity(&self.config.binary).ok_or_else(|| {
+            AcpError::failure(AcpFailureCode::Unavailable, Some("binary not found"))
+        })?;
         let host_env = self
             .config
             .host_env_override
@@ -146,117 +162,40 @@ impl AcpRuntime {
             return Err(AcpError::Cancelled { child_pid: None });
         }
 
-        // 4. Keyed session lookup ONLY when `session_owner` is `Some`.
-        let mut taken = if let Some(owner) = &request.session_owner {
-            let (found, evicted, stale_live) = self.pool.lock().await.take_for_turn(
-                owner,
-                &requested_model,
-                request.system_prompt.as_deref(),
-                &request.messages,
-                Instant::now(),
-            );
-            retire_kept_sessions(evicted, self.config.reap_options()).await;
-            for mut lv in stale_live {
-                let _ = lv.child.reap_process_tree(self.config.reap_options()).await;
-            }
-            found
-        } else {
-            None
-        };
-
-        if let Some(ref mut t) = taken
-            && let Some(ref lv) = t.live
-            && lv.executable_identity != identity.fingerprint
-            && let Some(mut old) = t.live.take()
-            && old
-                .child
-                .reap_process_tree(self.config.reap_options())
-                .await
-                .is_err()
-        {
-            taken = None;
-        }
-
-        let mut workspace = self.prepare_workspace(taken.as_ref().map(|t| &t.workspace))?;
-        let mut child_env = match agy_acp_network_env(&workspace.tmp, &self.config.proxy, &host_env)
-        {
-            Ok(env) => env,
-            Err(_) => {
-                let reap_ok = if let Some(mut t) = taken
-                    && let Some(mut lv) = t.live.take()
-                {
-                    lv.child.reap_process_tree(self.config.reap_options()).await.is_ok()
-                } else {
-                    true
-                };
-                if reap_ok {
-                    let _ = workspace.remove();
-                }
-                return Err(AcpError::InvalidRequest {
-                    status: 400,
-                    code: "agy_acp_invalid_proxy",
-                    message: "The Antigravity CLI (ACP) provider proxy configuration is invalid.",
-                });
-            }
-        };
-        let profile_key = profile_key_of(&child_env);
-
-        if let Some(ref mut t) = taken
-            && (t.profile_key != profile_key
-                || t.live.as_ref().is_some_and(|lv| lv.profile_key != profile_key))
-        {
-            let reap_ok = if let Some(mut lv) = t.live.take() {
-                lv.child.reap_process_tree(self.config.reap_options()).await.is_ok()
-            } else {
-                true
-            };
-            if reap_ok {
-                let _ = t.workspace.remove();
-            }
-            taken = None;
-            workspace = self.prepare_workspace(None)?;
-            child_env = agy_acp_network_env(&workspace.tmp, &self.config.proxy, &host_env)
-                .map_err(|_| AcpError::InvalidRequest {
-                    status: 400,
-                    code: "agy_acp_invalid_proxy",
-                    message: "The Antigravity CLI (ACP) provider proxy configuration is invalid.",
-                })?;
-        }
-
-        // 5. Reuse live child or spawn a fresh isolated child process group.
-        let reused_live = taken.as_ref().is_some_and(|t| t.live.is_some());
-        let (mut child, initial_next_id, initial_config_options, initial_tail) =
-            if let Some(mut live) = taken.as_mut().and_then(|t| t.live.take()) {
-                let tail = std::mem::take(&mut live.leftover_tail);
-                (live.child, live.next_id, Some(live.config_options), tail)
-            } else {
-                let spec = LaunchSpec {
-                    program: identity.path.clone(),
-                    args: AGY_ACP_ARGS.iter().map(|s| (*s).to_string()).collect(),
-                    cwd: workspace.dir.clone(),
-                    env: child_env.clone(),
-                };
-                match ManagedChild::spawn(&spec) {
-                    Ok(child) => (child, 1i64, None, Vec::new()),
-                    Err(_) => {
-                        let _ = workspace.remove();
-                        return Err(AcpError::failure(AcpFailureCode::Unavailable, None));
-                    }
-                }
-            };
+        // 4. Keyed session checkout & process preparation.
+        let taken = self
+            .checkout_keyed_session(&request, delegation_opt_in, &requested_model)
+            .await;
+        let PreparedProcess {
+            mut child,
+            mut stdout,
+            workspace,
+            profile_key,
+            taken,
+            reused_live,
+            initial_next_id,
+            initial_config_options,
+            initial_tail,
+        } = prepare_turn_process(
+            &self.config,
+            &self.pool,
+            &identity,
+            &host_env,
+            delegation_opt_in,
+            taken,
+        )
+        .await?;
 
         let child_pid = child.pid();
-        let (Some(mut stdin), Some(mut stdout), Some(mut stderr_rx)) = (
-            child.take_stdin(),
-            child.take_stdout(),
-            child.take_stderr_rx(),
-        ) else {
-            self.teardown_child(child, &workspace, true, true).await;
+        let Some(mut stdin) = child.take_stdin() else {
+            drop(stdout);
+            let _ = self.teardown_child(child, &workspace, true, true).await;
             return Err(AcpError::failure(
                 AcpFailureCode::Protocol,
-                Some("missing stdio pipes"),
+                Some("missing stdin pipe"),
             ));
         };
+        let mut stderr_rx = child.stderr_receiver();
 
         let run_input = TurnRunInput {
             request: &request,
@@ -319,11 +258,9 @@ impl AcpRuntime {
             ));
         }
 
-        // Check any last-moment fatal stderr event before keeping a live process.
-        if let Ok(action) = stderr_rx.try_recv() {
-            if action == crate::stderr::StderrFailureAction::FailAndRetire
-                && !output.session_id.is_empty()
-            {
+        // Check strongest pending stderr failure before keeping a live process.
+        if let Some(action) = stderr_rx.current() {
+            if action == StderrFailureAction::FailAndRetire && !output.session_id.is_empty() {
                 let mut pool = self.pool.lock().await;
                 pool.retired.retire(&output.session_id);
                 pool.idle_reclaimed.remove(&profile_key, &output.session_id);
@@ -342,7 +279,7 @@ impl AcpRuntime {
             && !child.has_leader_exited()
             && output.last_config_options.is_some();
 
-        let stderr_stats = if can_keep
+        let (stderr_stats, cleanup_status) = if can_keep
             && let Some(owner) = &request.session_owner
             && let Some(end_key) = {
                 let mut history = request.messages.clone();
@@ -351,17 +288,23 @@ impl AcpRuntime {
             }
         {
             let stats = child.stderr_stats();
+            let config_opts = output.last_config_options.unwrap_or(Value::Null);
+            let monitor = IdleStdoutMonitor::start(
+                stdout,
+                output.leftover_tail,
+                output.post_terminal_frames,
+                output.session_id.clone(),
+                config_opts,
+            );
             child.put_stdin(stdin);
-            child.put_stdout(stdout);
-            child.put_stderr_rx(stderr_rx);
             let live = LiveProcess {
                 child,
+                stdout_monitor: Some(monitor),
                 next_id: output.next_id,
-                config_options: output.last_config_options.unwrap_or(Value::Null),
                 executable_identity: identity.fingerprint,
                 profile_key: profile_key.clone(),
+                delegation_opt_in,
                 last_used: Instant::now(),
-                leftover_tail: output.leftover_tail,
             };
             let entry = KeptSession {
                 session_id: output.session_id.clone(),
@@ -369,46 +312,37 @@ impl AcpRuntime {
                 model: requested_model,
                 system_key: system_key_of(request.system_prompt.as_deref()),
                 profile_key,
+                delegation_opt_in,
                 kept_at: Instant::now(),
-                live: Some(live),
+                state: SessionLiveState::Live(live),
             };
-            let (retired_entries, reclaimed_live) =
-                self.pool.lock().await.keep(owner, &end_key, entry);
+            let (retired_entries, tickets) = self.pool.lock().await.keep(owner, &end_key, entry);
+            let retained = self.config.pool_limits.max_kept_sessions > 0;
             retire_kept_sessions(retired_entries, self.config.reap_options()).await;
-            for (pk, sid, mut lv) in reclaimed_live {
-                let stderr_fail = lv.child.drain_stderr_failure();
-                let healthy = !lv.child.has_leader_exited() && stderr_fail.is_none();
-                let ok = lv
-                    .child
-                    .reap_process_tree(self.config.reap_options())
-                    .await
-                    .is_ok();
-                let mut pool = self.pool.lock().await;
-                if stderr_fail == Some(crate::stderr::StderrFailureAction::FailAndRetire) {
-                    pool.retired.retire(&sid);
-                }
-                if ok && healthy {
-                    pool.idle_reclaimed.record(&pk, &sid);
-                } else {
-                    pool.idle_reclaimed.remove(&pk, &sid);
-                }
+            for ticket in tickets {
+                let _ = self.execute_reclaim_ticket(ticket).await;
             }
-            stats
+            (
+                stats,
+                if retained {
+                    CleanupStatus::RetainedInPool
+                } else {
+                    CleanupStatus::Clean
+                },
+            )
         } else {
             drop(stdin);
             drop(stdout);
-            let stats = self.teardown_child(child, &workspace, false, true).await;
-            if let Ok(action) = stderr_rx.try_recv() {
-                if action == crate::stderr::StderrFailureAction::FailAndRetire
-                    && !output.session_id.is_empty()
-                {
+            let (stats, status) = self.teardown_child(child, &workspace, false, true).await;
+            if let Some(action) = stderr_rx.current() {
+                if action == StderrFailureAction::FailAndRetire && !output.session_id.is_empty() {
                     let mut pool = self.pool.lock().await;
                     pool.retired.retire(&output.session_id);
                     pool.idle_reclaimed.remove(&profile_key, &output.session_id);
                 }
                 return Err(AcpError::failure(AcpFailureCode::HarnessFailed, None));
             }
-            stats
+            (stats, status)
         };
 
         Ok(TurnOutcome {
@@ -426,23 +360,38 @@ impl AcpRuntime {
             child_pid,
             workspace_dir,
             stderr_stats,
+            cleanup_status,
         })
     }
 
-    fn prepare_workspace(&self, existing: Option<&TurnWorkspace>) -> Result<TurnWorkspace, AcpError> {
-        if let Some(ws) = existing {
-            return Ok(ws.clone());
+    async fn checkout_keyed_session(
+        &self,
+        request: &TurnRequest,
+        delegation_opt_in: bool,
+        requested_model: &str,
+    ) -> Option<TakenSession> {
+        let owner = request.session_owner.as_ref()?;
+        for _ in 0..2 {
+            let (outcome, evicted) = self.pool.lock().await.take_for_turn(
+                owner,
+                delegation_opt_in,
+                requested_model,
+                request.system_prompt.as_deref(),
+                &request.messages,
+                Instant::now(),
+            );
+            retire_kept_sessions(evicted, self.config.reap_options()).await;
+            match outcome {
+                TakeOutcome::Found(found) => return Some(found),
+                TakeOutcome::Miss => return None,
+                TakeOutcome::WaitReclaim(mut rx) => {
+                    if wait_reclaim(&mut rx).await != ReclaimOutcome::ColdReady {
+                        return None;
+                    }
+                }
+            }
         }
-        TurnWorkspace::create(
-            &self.config.opencodex_home,
-            self.config.temp_root.as_deref(),
-        )
-        .map_err(|_| {
-            AcpError::failure(
-                AcpFailureCode::Unavailable,
-                Some("no private workspace could be created outside the OpenCodex home"),
-            )
-        })
+        None
     }
 
     async fn teardown_child(
@@ -451,15 +400,20 @@ impl AcpRuntime {
         workspace: &TurnWorkspace,
         immediate: bool,
         remove_workspace: bool,
-    ) -> crate::stderr::StderrStats {
+    ) -> (StderrStats, CleanupStatus) {
         let mut opts = self.config.reap_options();
         if immediate {
             opts.grace = Duration::ZERO;
         }
-        if child.reap_process_tree(opts).await.is_ok() && remove_workspace {
-            let _ = workspace.remove();
-        }
-        child.stderr_stats()
+        let reap_ok = child.reap_process_tree(opts).await.is_ok();
+        let status = if !reap_ok {
+            CleanupStatus::UnconfirmedReap
+        } else if remove_workspace && workspace.remove().is_err() {
+            CleanupStatus::WorkspaceRemovalFailed
+        } else {
+            CleanupStatus::Clean
+        };
+        (child.stderr_stats(), status)
     }
 
     async fn ensure_version_ok(
@@ -511,20 +465,8 @@ fn map_version_verdict(verdict: &VersionProbeResult) -> Result<(), AcpError> {
     }
 }
 
-fn profile_key_of(env: &BTreeMap<String, String>) -> String {
-    let stable: BTreeMap<&str, &str> = env
-        .iter()
-        .filter(|(k, _)| !matches!(k.as_str(), "TMPDIR" | "TEMP" | "TMP"))
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
-    serde_json::to_string(&stable).unwrap_or_default()
-}
-
 fn wire_model_id(model: &str) -> &str {
-    model
-        .rsplit_once('/')
-        .map(|(_, bare)| bare)
-        .unwrap_or(model)
+    model.rsplit_once('/').map(|(_, bare)| bare).unwrap_or(model)
 }
 
 fn is_cancelled(rx: &Option<watch::Receiver<bool>>) -> bool {
