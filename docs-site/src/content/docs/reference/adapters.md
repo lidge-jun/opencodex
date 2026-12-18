@@ -1234,7 +1234,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   compaction remains available. OpenCodex determines locality from the observed connection and refuses requests carrying
   recognized forwarding headers. A loopback relay or SSH port forward that adds none can still appear local.
   On the public listener, declare the reverse proxy in `dashboardTrustedProxy` or keep this port out of the relay.
-  Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
+  With the npm or pnpm Node launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
   single user's own clients and disables the built-in `agy` local tools on every session. Config validation still
   refuses this provider as a direct combo target or other automatic selector, though an existing redirect can resolve
   to it.
