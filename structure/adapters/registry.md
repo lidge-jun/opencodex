@@ -468,6 +468,8 @@ checks the normalized request's `video` parts (`src/responses/video-input.ts`) a
 scan, which refuses an `input_video` block outside user or developer content because no
 converter there builds a part.
 
+OpenAI video understanding (#9564) has no translated carrier on any wire: the typed scan classifies an `input_video_reference` part and the `video_metadata_call`, `video_read_call` and matching `*_output` items as video, including inside `agent_message` content and shell outputs whose unknown parts the parser would drop, so every translated adapter refuses them with `unsupported_input_modality`, while native Responses passthrough forwards them and the hosted `video_read` declaration verbatim from the raw body (deniable per provider through `unsupportedHostedTools`; the two call types keep their ids under `store: false`). A `video_read` declaration is a nameless hosted tool for the undeclared-tool guard, and either video call satisfies a combo `tool_choice: "required"` contract.
+
 Every inline video goes through one decoder, `parseMediaDataUrl` in `src/lib/media-data-url.ts`,
 called as `parseInlineVideo` with the `MAX_INLINE_VIDEO_BYTES` (50 MiB decoded) cap. It accepts
 exactly `data:<type>/<subtype>[;<attribute>=<value>]...;base64,<payload>` with canonical standard

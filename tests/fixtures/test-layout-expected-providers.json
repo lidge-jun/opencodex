@@ -1,6 +1,7 @@
 {
   "abliteratedllm-provider.test.ts": "providers",
   "modapi-provider.test.ts": "providers",
+  "nodecode-provider.test.ts": "providers",
   "aimlapi-provider.test.ts": "providers",
   "aistupidlevel-provider.test.ts": "providers",
   "alibaba-region-backup.test.ts": "providers",
@@ -393,6 +394,7 @@
   "provider-outbound.test.ts": "providers",
   "provider-passive-wire-model.test.ts": "providers",
   "provider-quota-abliteration.test.ts": "providers",
+  "provider-quota-bf16.test.ts": "providers",
   "provider-quota-claude-cli.test.ts": "providers",
   "provider-quota-label-sanitize.test.ts": "providers",
   "provider-quota-observed-marker.test.ts": "providers",

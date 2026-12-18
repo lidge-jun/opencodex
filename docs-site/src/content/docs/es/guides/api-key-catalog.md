@@ -9,7 +9,7 @@ de cuentas y los proveedores locales siguen en esa página.
 
 Para rotar cuentas de suscripción, consulta [`reset-near-weighted`](/es/reference/configuration/providers/#reset-near-weighted) en los grupos OAuth de Codex y Anthropic. Los grupos de claves API usan sus propios [ajustes de selección de claves](/es/reference/configuration/providers/).
 
-opencodex incluye 119 preajustes integrados: 95 con clave, 18 OAuth, cinco locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
+opencodex incluye 121 preajustes integrados: 97 con clave, 18 OAuth, cinco locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
 
 **[OpenDesign Go](https://go.open-design.ai/)** ofrece acceso a modelos por suscripción mediante una
 clave API del espacio de trabajo. Para utilizarlo:
@@ -96,6 +96,7 @@ No inicia sesión en una cuenta de OpenDesign ni muestra las ventanas de cuota d
 | cheapaimodel | `https://api.cheapaimodel.ai/v1` |
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
 | ModAPI | `https://modapi.ai/v1` |
+| Nodecode | `https://api.nodecode.ai/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -482,6 +483,40 @@ Los argumentos de cada llamada a una herramienta pueden ocupar hasta 2 MiB una v
 - **Errores de cuota e historial de conversaciones de la CLI:** cuando Antigravity CLI devuelve una cuota agotada como un aviso aislado `⚠` al finalizar con `end_turn`, OpenCodex devuelve HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`) con texto fijo en lugar de emitir el aviso como una respuesta normal del asistente, y nunca cambia de cuenta automáticamente. Un turno de seguimiento puede reutilizar la sesión de la CLI mientras siga abierta la misma conexión WebSocket y se conserve la misma conversación, o, por HTTP, cuando la solicitud lleva una clave API de OpenCodex vigente y la misma cabecera `thread-id` que el turno anterior. Las solicitudes HTTP sin clave, las reconexiones y las bifurcaciones explícitas inician una sesión nueva con el historial incluido en la solicitud, sujeto al límite de texto. `agy` guarda las bases de datos de las sesiones en su propio directorio (`~/.gemini/antigravity-cli/conversations/` para la cuenta predeterminada o `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` para un perfil nombrado). OpenCodex no depura automáticamente las bases de datos de conversación de la CLI; previsualiza qué entradas coinciden con `agy conversations clean --older-than 7d --dry-run`, revisa la lista y vuelve a ejecutar `agy conversations clean --older-than 7d` sin `--dry-run` confirmando el borrado (antepón `GEMINI_HOME=~/.gemini/opencodex-acp-profiles/<name>` para una cuenta nombrada).
 - **Delegación explícita de tareas:** Para delegar tareas locales completas desde Codex hacia Antigravity en un espacio de trabajo autorizado (separado del enrutamiento de modelos `antigravity-acp`), consulta [Delegación de tareas de Antigravity](/es/guides/antigravity-task-delegation/).
 
+## Mistral Vibe (ACP, local)
+
+El preajuste `mistral-vibe-acp` ejecuta tu agente local de Mistral Vibe (`vibe-acp`) para turnos interactivos. Es
+independiente del preajuste de API `mistral`: Vibe gestiona su propio inicio de sesión y OpenCodex nunca le da al agente
+una clave API de Mistral.
+
+```json
+{
+  "providers": {
+    "mistral-vibe-acp": {
+      "adapter": "vibe-acp",
+      "baseUrl": "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides"
+    }
+  }
+}
+```
+
+- **Requisitos:** instala Mistral Vibe (`uv tool install mistral-vibe`) e inicia sesión una vez ejecutando `vibe` en
+  el host del proxy. OpenCodex busca `vibe-acp` en `PATH` y después, en macOS y Linux, en `~/.local/bin`, `/usr/local/bin` y
+  `/opt/homebrew/bin`. Define `OPENCODEX_VIBE_ACP_BIN` con una ruta absoluta para usar otra ubicación.
+- **Sin clave:** la fila rechaza una clave API, un grupo de claves o un ajuste de cuenta. `ocx init` no pregunta por una
+  clave y `ocx login mistral-vibe-acp` muestra la instrucción de inicio de sesión. `MISTRAL_API_KEY` del entorno del proxy
+  nunca se pasa al agente, así que un turno de Vibe no puede pasar a la facturación de la API.
+- **Modelo:** el único modelo es `vibe`; cada turno usa el modelo configurado en Vibe.
+- **Sin alternativa:** si falta `vibe-acp` (`vibe_acp_unavailable`), Vibe no tiene sesión iniciada (`vibe_acp_auth_required`) o
+  la cuota está agotada (`vibe_acp_allowance_exhausted`), el turno termina con ese motivo. Nunca se reintenta en la API
+  de Mistral. Para facturar por API, selecciona el preajuste `mistral` en otra conversación.
+- **Solo interactivo:** las solicitudes de subagentes, memoria, compactación automática, combos, perfiles de enrutamiento
+  y alternativas se rechazan con `vibe_acp_interactive_only`, y los clientes remotos con `vibe_acp_local_only`.
+- **Herramientas:** cada turno se ejecuta en un espacio de trabajo privado vacío y OpenCodex rechaza toda solicitud de
+  permiso que envía Vibe. Eso no es un entorno aislado: Vibe se ejecuta como tu usuario, así que las herramientas que tu
+  política de aprobación de Vibe ejecuta sin preguntar (ediciones de archivos por defecto, todo con auto-approve) y los
+  servidores MCP configurados en Vibe siguen actuando.
+
 <a id="a6api-credit-quota"></a>
 
 ## Cuota de crédito A6API
@@ -629,6 +664,8 @@ Esa cabecera se elimina si el preajuste se configura con otro origen.
 **AbliteratedLLM** es una API de pago por token para modelos abiertos abliterados (sin rechazos) y de serie, con saldo prepago en USD por tarjeta o criptomoneda. Crea una [clave API](https://abliteratedllm.dev/dashboard/keys) y elige **AbliteratedLLM** en `ocx init` o **Añadir proveedor**, o ejecuta `ocx provider add abliteratedllm`, con la clave o la referencia `${ABLITERATEDLLM_API_KEY}`. El preajuste usa [Chat Completions](https://abliteratedllm.dev/docs/chat-completions) en `https://api.abliteratedllm.dev/v1` para todos los clientes, no sus rutas Responses (sin estado) ni Anthropic Messages, y usa una lista de modelos predefinida: el [`GET /v1/models`](https://abliteratedllm.dev/docs/models) público responde sin clave y no puede validarla, así que el descubrimiento en vivo está desactivado. `glm-5.3-flash-abliterated` es el predeterminado. El 2026-11-15, `GET /v1/models` listaba 15 modelos: `glm-5.3-flash-abliterated`, el único abliterado (marcado `variant: "abliterated"`), y 14 con `provider_label: "Stock model"`, los pesos originales de cada fabricante. Ninguno llevaba la etiqueta "Official DeepSeek API", la que la política de privacidad usa para las solicitudes reenviadas a la API propia de DeepSeek; los modelos listados, incluidos los de DeepSeek, se ejecutan en Fireworks AI con retención cero de datos. `glm-5.3` y `glm-5.3-fast` son solo texto, así que sus imágenes van al sidecar de visión. `reasoning_effort` se envía como `low`, `medium` o `high`; los niveles superiores se envían como `high`. Se aplican las [condiciones](https://abliteratedllm.dev/terms) y la [política de privacidad](https://abliteratedllm.dev/privacy) de AbliteratedLLM.
 
 **ModAPI** es una pasarela API de pago por uso con una sola clave para modelos de chat de OpenAI, Anthropic, Google, DeepSeek, GLM, Kimi, Grok y otros, facturados con descuento sobre la tarifa oficial de cada modelo. Crea una [clave API](https://modapi.ai/keys), elige **ModAPI** en `ocx init` o en el selector **Añadir proveedor** del panel, o ejecuta `ocx provider add modapi`, y pasa la clave directamente o como la referencia `${MODAPI_API_KEY}`. El preajuste envía todos los clientes por Chat Completions en `https://modapi.ai/v1`. El descubrimiento en vivo lee `GET /v1/models`, que responde 401 sin una clave válida, así que también valida la clave. Conserva las filas cuyo `supported_endpoint_types` incluye `openai` y deja fuera los modelos de imagen, vídeo, voz, embeddings y rerank. `claude-sonnet-5-5` es el predeterminado. El preajuste no declara ventanas de contexto, modalidades de entrada ni niveles de razonamiento; configúralos en el editor del proveedor si los necesitas. Consulta la [documentación de ModAPI](https://modapi.ai/docs/) y los [precios](https://modapi.ai/pricing).
+
+**[Nodecode](https://nodecode.ai/abliterated)** es una API de pago por token para Cyber v1 (`nodecode-cyber-v1`), un modelo abierto abliterado de programación y seguridad operado por Foresight Labs (con sede en la UE, KvK neerlandés 97182214) con retención cero de datos en memoria. Crea una [clave API](https://nodecode.ai/account/keys) (prefijo `sk-nc-`) y elige **Nodecode** en `ocx init` o **Añadir proveedor**, o ejecuta `ocx provider add nodecode` con la clave o `${NODECODE_API_KEY}`. El preajuste envía todos los clientes por Chat Completions en `https://api.nodecode.ai/v1` ([documentación de Cyber v1](https://nodecode.ai/docs/cyber) y [OpenAPI](https://nodecode.ai/openapi.json)), en lugar de sus rutas Responses o Anthropic Messages. `GET /v1/models` devuelve `401` ante una clave Bearer inválida para validar la credencial; el descubrimiento en vivo está desactivado (`liveModels: false`) porque `/v1/models` también lista un clasificador (`nodecode-decide-v1`) y un modelo de imagen (`nodecode-image-v1`). `nodecode-cyber-v1` declara 1.048.576 tokens de contexto, 131.072 de salida, entrada de texto e imagen, llamadas a herramientas y `reasoning_effort` en `none`, `minimal`, `low`, `medium`, `high`, `xhigh` y `max`. Se aplican los [términos](https://nodecode.ai/terms) y la [política de privacidad](https://nodecode.ai/privacy) de Nodecode.
 
 El rechazo HTTP 403 de Meta a una clave Muse Code fuera de su cliente es una restricción del plan sobre una credencial válida, no caducidad ni rechazo de clave. Volver a iniciar sesión no lo soluciona; usa `meta-model` con clave de pago por uso. La protección frente a una respuesta vacía de otros gateways conserva un snapshot con `output_text` agregado; ausente, null o vacío aún permite el reintento acotado. No cambia los demás proveedores ni sus políticas.
 

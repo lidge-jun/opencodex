@@ -27,6 +27,14 @@ export function chatAudioToResponsesPart(part: RecordValue): RecordValue | undef
  */
 type CarrierPosition = "user-content" | "developer-content" | "tool-output" | "flattened";
 
+const VIDEO_UNDERSTANDING_TYPES: ReadonlySet<string> = new Set([
+  "input_video_reference",
+  "video_metadata_call",
+  "video_metadata_call_output",
+  "video_read_call",
+  "video_read_call_output",
+]);
+
 function mediaKind(value: unknown, position: CarrierPosition, allowAudio: boolean): UntranslatedInputMedia | undefined {
   if (!isRecord(value)) return undefined;
   if (value.type === "input_audio" || value.type === "audio") {
@@ -59,6 +67,9 @@ function mediaKind(value: unknown, position: CarrierPosition, allowAudio: boolea
   if (value.type === "input_video" || value.type === "video_url") {
     return position === "user-content" || position === "developer-content" ? undefined : "video";
   }
+  // OpenAI video understanding (#9564): a video reference and the video_read tool's metadata and
+  // read history are interpreted by that tool only; no translated wire can carry or dereference them.
+  if (typeof value.type === "string" && VIDEO_UNDERSTANDING_TYPES.has(value.type)) return "video";
   return undefined;
 }
 
@@ -84,6 +95,21 @@ function contentMedia(content: unknown, position: CarrierPosition, allowAudio: b
 }
 
 /**
+ * The parser drops a part it has no branch for from every container it flattens (`agent_message`
+ * content, shell outputs), so a video understanding part there would vanish while sibling text
+ * is still answered. Only these types are checked here; other media keep their positional rules.
+ */
+function carriesVideoUnderstanding(item: RecordValue): boolean {
+  for (const container of [item.content, item.output]) {
+    if (!Array.isArray(container)) continue;
+    for (const part of container) {
+      if (isRecord(part) && typeof part.type === "string" && VIDEO_UNDERSTANDING_TYPES.has(part.type)) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Inspect only typed input items and their content arrays, never strings, tool
  * arguments, schema properties, or arbitrary nested objects. No payload is copied,
  * decoded, fetched or included in the returned value.
@@ -97,6 +123,7 @@ export function untranslatedResponsesInputMedia(
     if (!isRecord(item)) continue;
     const direct = mediaKind(item, "flattened", options.allowAudio === true);
     if (direct) return direct;
+    if (carriesVideoUnderstanding(item)) return "video";
     if (item.type === "function_call_output" || item.type === "custom_tool_call_output") {
       const kind = contentMedia(item.output, "tool-output", options.allowAudio === true);
       if (kind) return kind;

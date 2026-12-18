@@ -3,6 +3,7 @@ import { isCodexDaybreakAlias } from "./codex-daybreak-wire";
 import { beginDaybreakObservation } from "../../usage/daybreak-program";
 import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { clientFacingModelText } from "../../lib/error-destination";
+import { recordSessionInspectorAdapterRequest } from "../../session-inspector/request-log-hook";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
 import { markProxyError } from "../../lib/client-error-body";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
@@ -402,6 +403,7 @@ export async function preparePassthroughExchange(
         providerName: route.providerName,
         translatorBudget,
       });
+      recordSessionInspectorAdapterRequest(logCtx, parsed, request, route.providerName, transportState.adapter.name);
     } catch (error) {
       releaseCodexAuthContextProbeLease(admissionState.authCtx);
       const refusal = passthroughBuildErrorResponse(error, route.codexAccountNamespace);

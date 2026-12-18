@@ -76,6 +76,8 @@ export const PROVIDER_COMPAT_CARRY_FIELDS = [
   "forwardAdvisorTool",
   // The video job wire (#9110) is a fact about the upstream the form cannot send.
   "videoApi",
+  // Exact embedding ids belong to this upstream. A move to another destination must not keep them.
+  "embeddingModels",
   ...RETRY_POLICY_FIELDS,
 ] as const satisfies readonly (keyof OcxProviderConfig)[];
 

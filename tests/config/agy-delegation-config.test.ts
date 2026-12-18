@@ -132,7 +132,7 @@ describe("agyDelegation config schema, Windows path support, and agy-acp policy 
       expect(reloaded.codexAutoStart).toBe(true);
       expect(reloaded.agyDelegation?.enabled).toBe(true);
       expect(reloaded.agyDelegation?.executionMode).toBe("auto");
-      expect(reloaded.agyDelegation?.allowedWorkspaces).toEqual([realpathSync(ws)]);
+      expect(reloaded.agyDelegation?.allowedWorkspaces).toEqual([realpathSync.native(ws)]);
     } finally {
       if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = prevHome;

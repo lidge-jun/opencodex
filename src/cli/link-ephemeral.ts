@@ -6,12 +6,12 @@ import { isInstanceId, LEASE_TTL_MAX_SECONDS, LEASE_TTL_MIN_SECONDS, type LinkLe
 import { isLinkPort } from "../link/ports";
 import { assertSshAlias } from "../link/ssh-argv";
 import type { LinkCliDeps } from "./link";
-import { CliUsageError, rejectArgs, takeIntegerOption, takeJsonFlag, takeOption } from "./runtime-api";
+import { CliUsageError, rejectArgs, takeFlag, takeIntegerOption, takeJsonFlag, takeOption } from "./runtime-api";
 
 type LinkRequest = <T>(path: string, init: RequestInit, deps: LinkCliDeps) => Promise<T>;
 
 export const LINK_EPHEMERAL_USAGE = [
-  "  ocx link issue --ephemeral --instance-id <id> --generation <n> --lease-ttl <seconds> --tunnel-port <port> [--json]",
+  "  ocx link issue --ephemeral --instance-id <id> --generation <n> --lease-ttl <seconds> --tunnel-port <port> [--authless] [--json]",
   "  ocx link renew --instance-id <id> --generation <n> --lease-ttl <seconds> [--json]",
 ];
 
@@ -82,13 +82,15 @@ export async function runEphemeralIssue(args: string[], deps: LinkCliDeps, linkR
   // Values first: an instance id spelled like a JSON flag ("json") must stay the id.
   const lease = leaseOptions(args, usage);
   const tunnelPort = takeIntegerOption(args, "--tunnel-port", { min: 1024 });
+  // The new generation's own per-link Codex routing; a replacement never inherits the previous generation's.
+  const authless = takeFlag(args, "--authless");
   takeJsonFlag(args);
   if (tunnelPort === undefined || !isLinkPort(tunnelPort)) throw new CliUsageError("--tunnel-port <port> is required", usage);
   rejectArgs(args, usage);
   const result = validateEphemeralIssue(await linkRequest<unknown>("/api/link/ephemeral", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...lease, tunnelPort }),
+    body: JSON.stringify({ ...lease, tunnelPort, ...(authless ? { overrides: { codexDesktopAuthless: true } } : {}) }),
   }, deps), lease.instanceId, lease.generation);
   console.log(JSON.stringify(result));
 }

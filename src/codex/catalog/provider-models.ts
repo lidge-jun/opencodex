@@ -11,6 +11,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 
 import { delimiter, dirname, join, resolve } from "node:path";
 import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
 import { isProviderApiKeyPaused } from "../../providers/api-key-pause";
+import { isDeclaredEmbeddingModel } from "../../providers/embedding-models";
 import { resolveProviderApiKey } from "../../providers/key-store";
 import { captureOAuthAccountSelection, credentialGeneration, getAccountCredentialWithStatus, getAccountSet } from "../../oauth/store";
 import { readKiroAccountModels, kiroObservedContextWindow } from "../../providers/kiro-model-catalog";
@@ -273,7 +274,7 @@ async function fetchProviderModelsUncached(
     ...((seedVertexDefault || seedStaticDefault) && prov.defaultModel ? [prov.defaultModel] : []),
     ...(prov.models ?? []),
     ...(prov.retainModels ?? []),
-  ])];
+  ])].filter(id => !isDeclaredEmbeddingModel(prov, id));
   const configured: CatalogModel[] = configuredIds.map(id => applyProviderConfigHints(
     name, prov, { id, provider: name }, contextCap, metadataModelIdCaseFold,
     captured.effectiveAlias, metadataConfigDir, false,
@@ -307,7 +308,8 @@ async function fetchProviderModelsUncached(
   };
   // Static catalogs never need an OAuth refresh or an upstream model request. Clear any
   // discovery failure left by an older live configuration even when the account is logged out.
-  if (prov.liveModels === false) {
+  // The local Mistral Vibe ACP adapter has no model listing at all: its URL is identity only.
+  if (prov.liveModels === false || prov.adapter === "vibe-acp") {
     clearProviderDiscoveryStatus(name);
     if (name === "kiro") {
       const ids = [...configuredIds];
@@ -319,7 +321,7 @@ async function fetchProviderModelsUncached(
         if (account.needsReauth === true || account.paused === true) continue;
         for (const row of readKiroAccountModels(account) ?? []) {
           if (observedAdded >= KIRO_OBSERVED_CATALOG_MAX) break;
-          if (!KIRO_PUBLISHABLE_MODEL_ID.test(row.modelId) || ids.includes(row.modelId)) continue;
+          if (!KIRO_PUBLISHABLE_MODEL_ID.test(row.modelId) || ids.includes(row.modelId) || isDeclaredEmbeddingModel(prov, row.modelId)) continue;
           ids.push(row.modelId);
           observedAdded += 1;
         }
@@ -1071,7 +1073,7 @@ async function fetchProviderModelsUncached(
         ...discoveredHints,
       };
     })
-      .filter(m => shouldExposeProviderModel(name, m.id));
+      .filter(m => shouldExposeProviderModel(name, m.id) && !isDeclaredEmbeddingModel(prov, m.id));
     const live = applyConfigHintsToCachedModels(name, prov, upstream, contextCap, metadataModelIdCaseFold, captured.effectiveAlias, metadataConfigDir, false);
     // Capture the count BEFORE the alias/configured augmentation below pushes extra rows into
     // `live`; otherwise configured entries would be reported as discovered ones.

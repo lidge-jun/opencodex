@@ -55,6 +55,7 @@ const PAGE_TKEY: Record<Page, TKey> = {
   subagents: "nav.subagents",
   advisor: "nav.advisor",
   logs: "nav.logs",
+  sessions: "nav.sessions",
   usage: "nav.usage",
   storage: "nav.storage",
   remote: "nav.remote",
@@ -78,6 +79,7 @@ const Models = retryableLazy(() => import("./pages/Models"));
 const Advisor = retryableLazy(() => import("./pages/Advisor"));
 const Subagents = retryableLazy(() => import("./pages/Subagents"));
 const Logs = retryableLazy(() => import("./pages/Logs"));
+const Sessions = retryableLazy(() => import("./pages/Sessions"));
 const Usage = retryableLazy(() => import("./pages/Usage"));
 const Storage = retryableLazy(() => import("./pages/Storage"));
 const CodexSet = retryableLazy(() => import("./pages/CodexSet"));
@@ -758,6 +760,7 @@ export default function App() {
                   {page === "subagents" && <Subagents key={sharedBase} apiBase={sharedBase} />}
                   {page === "advisor" && <Advisor key={sharedBase} apiBase={sharedBase} />}
                   {page === "logs" && <Logs apiBase={sharedBase} />}
+                  {page === "sessions" && <Sessions key={sharedBase} apiBase={sharedBase} />}
                   {page === "usage" && <Usage apiBase={sharedBase} connected={targets.connected || isConnectedRuntime()} apiKeyId={targets.apiKeyId} topology={targetError || (isConnectedRuntime() && !targets.connected) ? "unknown" : targets.usageTopology} />}
                   {page === "storage" && <Storage apiBase={sharedBase} />}
                   {page === "remote" && !remotePairingFormOpen && <RemoteLink key={`${sharedBase}:${sharedSessionEpoch}`} apiBase={sharedBase} diagnosticsApiBase={targets.link ? machineBase : sharedBase} sessionReady={sharedSessionReady}

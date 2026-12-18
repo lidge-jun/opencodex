@@ -81,6 +81,13 @@
       "documents": ["src/adapters/cursor-acp/", "src/providers/registry/cursor-acp-models.ts"]
     },
     {
+      "path": "providers/mistral-vibe-acp.md",
+      "tier": 4,
+      "title": "Mistral Vibe (ACP, local)",
+      "scope": "Local vibe-acp transport, credential-free child environment, no API fallback, and the interactive-only use policy.",
+      "documents": ["src/adapters/vibe-acp/", "src/config/schema/vibe-acp-references.ts", "src/server/responses/vibe-acp-preflight.ts"]
+    },
+    {
       "path": "overview.md",
       "tier": 1,
       "title": "Overview",
@@ -331,6 +338,13 @@
       "title": "Images Data Plane",
       "scope": "Standalone image generation/edit relay and local hosted Responses image display.",
       "documents": ["src/server/"]
+    },
+    {
+      "path": "data-planes/embeddings.md",
+      "tier": 3,
+      "title": "Embeddings Data Plane",
+      "scope": "OpenAI-compatible POST /v1/embeddings, embeddingModels, and chat exclusion.",
+      "documents": ["src/server/", "src/adapters/registry.ts", "src/codex/catalog/provider-models.ts", "src/codex/catalog/model-visibility.ts", "src/config/schema/leaf-validators.ts", "src/lib/destination-policy.ts"]
     },
     {
       "path": "data-planes/search.md",
@@ -738,6 +752,9 @@
       "scope": "Explicit single-model completion test: consent, applicability gate, send-time authority fingerprint, bounded streaming and metadata comparison.",
       "documents": ["gui/", "src/cli/", "src/server/"]
     },
+    { "path": "session-inspector.md", "tier": 5, "title": "Session Inspector",
+      "scope": "Opt-in local session prompt/context capture, wire-order parsing, cache breakpoint and prefix divergence analysis, and the Sessions dashboard tab.",
+      "documents": ["src/session-inspector/", "src/server/management/session-inspector-routes.ts", "gui/src/pages/Sessions.tsx", "gui/src/components/session-inspector/"] },
     {
       "path": "dashboard-and-usage.md",
       "tier": 5,

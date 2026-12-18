@@ -17,7 +17,7 @@ import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
 import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { resetCodexAccountEgressConfigForTests } from "../../src/codex/account-egress-runtime";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { resolveCodexModelEntitlements, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { normalizeJevQuotaPacingReport } from "../../src/lib/jev-quota-pacing-report";
 import { captureMainQuotaDispatch, clearMainAccountCredentialPresence, isMainQuotaDispatchLive, observeMainQuotaCredential, observeMainQuotaIdentity, peekMainDecisionRow } from "../../src/codex/main-account-cache";
@@ -83,7 +83,7 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     releaseSpendHome = undefined;
     clearComboSelectionState(); clearComboTargetCooldowns();
     globalThis.fetch = originalFetch;
-    removeTreeWithRetry(home);
+    await removeTreeAfterBackgroundWork(home);
     for (const [key, value] of [["OPENCODEX_HOME", previousHomes.ocx], ["CODEX_HOME", previousHomes.codex]] as const) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;

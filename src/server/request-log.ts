@@ -17,6 +17,7 @@ export {
   usageFromResponsesPayload,
 };
 import { randomBytes } from "node:crypto";
+import { finalizeSessionInspectorLog } from "../session-inspector/request-log-hook";
 import { clientNameField, normalizeRecordedClient, type UsageClient } from "../usage/client";
 import { daybreakProgramFields, observeDaybreakProgram, type DaybreakProgramFields } from "../usage/daybreak-program";
 import { anthropicAccountTagField, stampApiKeyAccountLabel, usesApiKeyAccount } from "../providers/label";
@@ -336,6 +337,7 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   jevDecision?: PersistedJevDecisionV1;
   /** Opt-in shadow evidence, normalized again at the logging boundary. */
   claudeCompatibility?: PersistedClaudeCompatibilityLog;
+  sessionInspectorTurnId?: string;
 }
 
 export function observeCacheDiagnosticInbound(
@@ -1492,6 +1494,7 @@ function writeFinalRequestLog(
     cacheProvenance,
     ...(logCtx.cacheDiagnosticDraft ? { draft: logCtx.cacheDiagnosticDraft } : {}),
   });
+  finalizeSessionInspectorLog(logCtx, { isCombo, status: effectiveStatus, durationMs, usage: loggedUsage });
   // Provider cache affinity: this is the one seam every request passes exactly
   // once with its terminal status, the credential that ultimately served (the
   // entry id captured beside the account label at each stamp, rotations
