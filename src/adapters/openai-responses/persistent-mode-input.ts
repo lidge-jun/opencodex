@@ -4,8 +4,9 @@ import { PERSISTENT_WIRE_EFFORT } from "../../reasoning-effort";
 type Rec = Record<string, unknown>;
 
 /**
- * Add Codex's Persistent developer messages to a final canonical wire body that a Claude ingress
- * turn is sending as Persistent. The check runs on the body this attempt will actually send, so a
+ * Add Codex's Persistent developer messages to a final canonical wire body that a Claude Messages
+ * turn is sending as Persistent. Codex clients add these texts themselves, so only the Anthropic
+ * ingress, whose effort can become Persistent only when Claude asked for it, takes this path. The check runs on the body this attempt will actually send, so a
  * combo child or fallback hop whose effort was lowered gets no texts and one that keeps Persistent
  * gets them. They follow any leading developer messages, which carry the caller's system prompt.
  */

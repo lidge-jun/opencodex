@@ -56,8 +56,8 @@ whole id included) and the router's destination for the base (`previewRouteModel
 Persistent by the same rule as `supportsPersistent`, `noReasoningModels` included. Discovery lists
 the sibling only for readable native ids that the catalog pins with Persistent.
 
-The Persistent texts are added per physical attempt, not at ingress. A Claude turn that asks for
-Persistent carries `_claudePersistentInstructions`; on the canonical ChatGPT destination,
+The Persistent texts are added per physical attempt, not at ingress. On an Anthropic Messages turn
+(`_anthropicInbound`) bound for the canonical ChatGPT destination,
 `src/adapters/openai-responses/persistent-mode-input.ts` adds the pinned `persistent_instructions`
 and turn-budget developer messages after the leading developer messages only when the final wire
 effort is `disabled`. A combo child or policy-fallback hop therefore receives the texts exactly when

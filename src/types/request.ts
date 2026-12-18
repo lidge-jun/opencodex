@@ -102,8 +102,6 @@ export interface OcxParsedRequest {
   _nativeReasoningReplay?: ReadonlyMap<string, string>;
   _nativeReasoningBoundOwner?: NativeReasoningOwner;
   _nativeReasoningMint?: { owner?: NativeReasoningOwner };
-  /** A Claude ingress turn that asked for Persistent; the canonical wire adds Codex's texts when it sends Persistent. */
-  _claudePersistentInstructions?: true;
   /**
    * The Claude client's typed Anthropic web tools, as declared. Only the anthropic adapter reads
    * them, and only for api.anthropic.com; every other destination never sees them.

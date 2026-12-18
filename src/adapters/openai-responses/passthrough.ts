@@ -227,7 +227,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         forward ? stripRoutedIdentity : (text: string) => nameRoutedIdentity(text, parsed.modelId),
       );
       outBody = mapRoutedResponsesReasoningEffort(outBody, provider, parsed.modelId);
-      if (parsed._claudePersistentInstructions === true && isCanonicalOpenAiForwardProvider(provider)) {
+      if (parsed._anthropicInbound === true && isCanonicalOpenAiForwardProvider(provider)) {
         outBody = withPersistentModeInput(outBody, parsed.modelId, Date.now());
       }
       // stripPreviousResponseId() intentionally returns its input on a no-op. Detach before the

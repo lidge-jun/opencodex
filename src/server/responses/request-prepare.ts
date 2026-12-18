@@ -568,7 +568,6 @@ export async function prepareResponsesRequest(
     if (options.inboundWire === "anthropic") {
       parsed._nativeReasoningReplay = options.nativeReasoningReplay;
       parsed._nativeReasoningMint = options.nativeReasoningMint;
-      if (options.claudePersistentInstructions === true) parsed._claudePersistentInstructions = true;
       parsed._anthropicServerTools = options.anthropicServerTools;
       // The lowered named choice serves the wire builder but grants no client or synthetic tool permission.
       if (options.anthropicHostedAdvisorSelection) {

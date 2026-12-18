@@ -50,7 +50,7 @@ import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationK
 import { recordDesktopRequest } from "../claude/desktop-health";
 import { stripOneMillionMarker } from "../claude/context-windows";
 import { applyPersistentModeToSystem, decodeClaudePersistentSelector } from "../claude/persistent-mode";
-import { isPersistentReasoningEffort, PERSISTENT_REASONING_EFFORT } from "../reasoning-effort";
+import { PERSISTENT_REASONING_EFFORT } from "../reasoning-effort";
 import { captureAdmissionPolicy } from "./capture-admission-policy";
 import type { CapturedAdmissionPolicy } from "../types/admission-policy";
 import { captureClaudeInbound } from "../claude/inbound-debug";
@@ -1482,7 +1482,6 @@ async function handleClaudeMessagesWithBudget(
       && anthropicBody.tools.length === 0,
     nativeReasoningReplay,
     nativeReasoningMint,
-    ...(isRec(internalBody.reasoning) && isPersistentReasoningEffort(internalBody.reasoning.effort) ? { claudePersistentInstructions: true } : {}),
     // Out of body like the replay above: the core hands these to an Anthropic destination only.
     anthropicServerTools: declaredAnthropicServerTools(anthropicBody),
     anthropicHostedAdvisorSelection,
