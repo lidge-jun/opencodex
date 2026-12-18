@@ -5,13 +5,45 @@ import { effortLabel, persistentEffortReading, reasoningEffortDisplay } from "..
 /**
  * #9733: Codex sends Persistent as reasoning effort `disabled`. A mid-thread switch logged as
  * `xhigh → disabled (configuration_update=disabled)` read as if reasoning were turned off.
- * Only Codex's own `configuration_update` item proves the mapping; every other `disabled` keeps its
- * raw value, and the raw protocol detail is always kept.
+ * A Codex client can also request Persistent directly. Provider mapping alone is ambiguous.
  */
 const t = ((key: string) => `<${key}>`) as TFn;
 const update = { requestedEffort: "xhigh", effectiveEffort: "disabled", reasoningWireField: "configuration_update", reasoningWireValue: "disabled" };
 
 describe("Persistent effort display", () => {
+  for (const client of ["codex_desktop", "codex_cli", "codex_ide"]) {
+    test(`names a ${client} Persistent request without inventing wire evidence`, () => {
+      const log = { client, requestedEffort: "disabled" };
+      expect(reasoningEffortDisplay(log, t)).toEqual({
+        label: "<logs.effort.persistent>",
+        title: "requestedEffort=disabled\n<logs.effort.persistentHint>",
+      });
+      const changed = { ...log, effectiveEffort: "high", reasoningWireField: "configuration_update", reasoningWireValue: "high" };
+      expect(reasoningEffortDisplay(changed, t)).toEqual({
+        label: "<logs.effort.persistent> → high",
+        wire: "configuration_update=high",
+        title: "configuration_update=high\nrequestedEffort=disabled\n<logs.effort.persistentHint>",
+      });
+      expect(reasoningEffortDisplay({ ...log, requestedEffort: "persistent->max", effectiveEffort: "disabled" }, t).label)
+        .toBe("<logs.effort.persistent> → max → disabled");
+    });
+  }
+
+  test("only the client's requested stage identifies Persistent outside a configuration update", () => {
+    const log = { client: "codex_desktop", requestedEffort: "disabled" };
+    for (const client of [null, "other", "claude_code", "codex_desktop_extra", 3]) {
+      expect(reasoningEffortDisplay({ ...log, client }, t)).toEqual({ label: "disabled" });
+    }
+    const mapped = { ...log, requestedEffort: "high", effectiveEffort: "disabled",
+      reasoningWireField: "reasoning.effort", reasoningWireValue: "disabled" };
+    expect(reasoningEffortDisplay(mapped, t).label).toBe("high → disabled");
+    expect(reasoningEffortDisplay({ ...log, requestedEffort: "high->disabled" }, t).label).toBe("high → disabled");
+    expect(reasoningEffortDisplay({ ...log, reasoningWireField: "thinking.type", reasoningWireValue: "disabled" }, t).label)
+      .toBe("disabled");
+    expect(reasoningEffortDisplay({ requestedEffort: "disabled" }, t, mapped).label).toBe("disabled");
+    expect(reasoningEffortDisplay({ effectiveEffort: "disabled" }, t, log).label).toBe("disabled");
+  });
+
   test("a configuration_update of disabled is named Persistent and keeps the protocol detail", () => {
     expect(persistentEffortReading(update)).toBe("codex");
     expect(reasoningEffortDisplay(update, t)).toEqual({
