@@ -20,7 +20,7 @@ An explicit override, a pin, or a deferred probe cannot trigger this handover. R
 same pinned command preserves its origin. See `tests/codex-integration/codex-runtime-macos-desktop.test.ts`.
 
 Client catalog writes that prove the selected CLI incompatible may select a strictly newer
-installed CLI only after observing a compatible ladder. A valid `CODEX_CLI_PATH` stays authoritative;
+installed CLI only after observing a compatible ladder. A nonblank `CODEX_CLI_PATH` precludes automatic recovery;
 otherwise the selected runtime's incompatibility is re-proven after the selection bytes and override
 are captured, and they must still match under the (process-local) selection gate before the
 replacement is persisted. Discovery includes native npm vendors and the app-server-daemon/standalone
@@ -28,7 +28,10 @@ replacement is persisted. Discovery includes native npm vendors and the app-serv
 newest per root even if those executables fail to probe. Under full discovery, a configured runtime
 that no longer runs, pinned or not, hands over to the newest working candidate; a priority-only
 resolve may first select an earlier valid candidate (an older PATH CLI), and catalog recovery then
-records the newer one. Recovery reports success only when the runtime the priority-only resolver
+records the newer one. For recovery, `src/codex/runtime-recovery.ts` limits both discovery and
+confirmation to absolute paths. Explicit pins are retained as operator choices. Other candidates
+require a verified ownership chain before probing. Shim records, PATH launchers, PATH-derived
+npm roots and the bare fallback are excluded. Recovery reports success only when the runtime the priority-only resolver
 then selects also accepts the catalog; otherwise the existing catalog is kept (`unstable_selection`).
 The recovery and race cases are covered by `tests/codex-integration/codex-runtime-recovery.test.ts`.
 

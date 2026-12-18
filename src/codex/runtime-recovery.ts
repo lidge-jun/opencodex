@@ -1,10 +1,11 @@
 import { codexSupportedReasoningEfforts } from "./catalog/effort";
 import { CodexCliSelectionMutationBusyError } from "./cli-update-selection-gate";
 import { compareCodexVersions, discoverCodexRuntimeCandidates, displayCodexRuntimePath, loadPersistedCodexRuntime,
-  observeCodexRuntimeSelection, persistCodexRuntimeIfUnchanged, resolveCodexRuntime, type ResolveCodexRuntimeDeps,
+  observeCodexRuntimeSelection, persistCodexRuntimeIfUnchanged, type ResolveCodexRuntimeDeps,
   type ResolvedCodexRuntime } from "./runtime";
 
 export interface RuntimeRecoveryDeps extends ResolveCodexRuntimeDeps {
+  trustedInstall?: (command: string) => boolean;
   supportedEfforts?: (runtime: ResolvedCodexRuntime) => ReadonlySet<string> | null;
 }
 export type RuntimeRecoveryResult =
@@ -22,8 +23,9 @@ export function runtimeRecoveryResolved(result: RuntimeRecoveryResult): boolean 
 export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<string>) => boolean,
   deps: RuntimeRecoveryDeps = {}): RuntimeRecoveryResult {
   const stamp = observeCodexRuntimeSelection(deps);
-  const { result, valid } = discoverCodexRuntimeCandidates(deps);
-  if (result.runtime.source === "environment") return { kind: "environment-override" };
+  if (stamp.envPath?.trim()) return { kind: "environment-override" };
+  const { result, valid } = discoverCodexRuntimeCandidates(deps, deps.trustedInstall);
+  if (!valid.length) return { kind: "none", reason: "selection_unverified" };
   const ladder = (runtime: ResolvedCodexRuntime) => deps.supportedEfforts
     ? deps.supportedEfforts(runtime)
     : codexSupportedReasoningEfforts({ commandCandidates: () => [runtime.command], selectedRuntime: runtime });
@@ -37,8 +39,9 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   // actually use accepting the catalog: an unpinned "discovered" record can still be superseded there by a
   // strictly newer installed CLI, which may be the incompatible one.
   const effectiveAccepts = (chosen: ResolvedCodexRuntime): boolean => {
-    const { supportedEfforts: _ladder, ...resolveDeps } = deps;
-    const effective = resolveCodexRuntime({ ...resolveDeps, discoverAlternatives: false }).runtime;
+    const observation = discoverCodexRuntimeCandidates(deps, deps.trustedInstall, false);
+    if (!observation.valid.some(item => item.source === "configured" && item.command === chosen.command)) return false;
+    const effective = observation.result.runtime;
     if (effective.command === chosen.command) return true;
     const supported = ladder(effective);
     return Boolean(supported && accepts(supported));

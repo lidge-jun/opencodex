@@ -1,7 +1,8 @@
 import { execFile, execFileSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
+import { codexLaunchProjectAliasIsOwned } from "../cli/codex-launch-ownership";
 import { atomicWriteFile, getConfigDir } from "../config";
 import { isSpawnableCodexCandidate } from "./exec-invocation";
 import type { SpawnInvocation } from "../lib/win-exec";
@@ -1284,9 +1285,14 @@ type ResolveStep =
  * lazy Windows Store lookup to the caller, which sends back its outcome. The sync driver keeps
  * CLI behavior; the async one lets a server path resolve without blocking the event loop.
  */
+interface CatalogDiscovery {
+  valid: ResolvedCodexRuntime[];
+  trusted: (path: string) => boolean;
+}
+
 function* resolveCodexRuntimeSteps(
   deps: ResolveCodexRuntimeDeps,
-  collector?: ResolvedCodexRuntime[],
+  recovery?: CatalogDiscovery,
 ): Generator<ResolveStep, ResolveCodexRuntimeResult, VersionProbeResult | string | null> {
   const env = deps.env ?? process.env;
   const failures: RuntimeProbeFailure[] = [];
@@ -1300,13 +1306,16 @@ function* resolveCodexRuntimeSteps(
     beforeFallback.push({ command: persisted.command, source: "configured" });
   }
 
-  for (const command of shimCandidates(deps)) {
-    beforeFallback.push({ command, source: "shim" });
+  if (!recovery) {
+    for (const command of shimCandidates(deps)) {
+      beforeFallback.push({ command, source: "shim" });
+    }
+    for (const command of pathCandidates(deps)) {
+      beforeFallback.push({ command, source: "path" });
+    }
   }
-  for (const command of pathCandidates(deps)) {
-    beforeFallback.push({ command, source: "path" });
-  }
-  const installed = installedCodexCandidates(deps);
+  // Native npm discovery can also derive roots from PATH. Keep the actual probe environment intact.
+  const installed = installedCodexCandidates(recovery ? { ...deps, env: { ...env, PATH: "" } } : deps);
   // Order by the generated app commands only: an established install path that links into the
   // app keeps its precedence, while identity and handover use the canonical classification.
   const appCommands = new Set(macCodexAppCommands(deps));
@@ -1314,13 +1323,12 @@ function* resolveCodexRuntimeSteps(
   for (const command of installed.filter(command => !appCommands.has(command))) {
     beforeFallback.push({ command, source: "installed" });
   }
-  const afterStore: RankedCandidate[] = [
-    { command: "codex", source: "fallback" },
-    ...appCandidates.map(command => ({ command, source: "installed" as const })),
-  ];
+  const afterStore: RankedCandidate[] = [];
+  if (!recovery) afterStore.push({ command: "codex", source: "fallback" });
+  for (const command of appCandidates) afterStore.push({ command, source: "installed" });
 
   const seen = new Set<string>();
-  const valid: ResolvedCodexRuntime[] = collector ?? [];
+  const valid: ResolvedCodexRuntime[] = recovery?.valid ?? [];
   const probedAppCommands = new Set<string>();
   // A caller that declined PATH-wide discovery normally gets the first valid
   // candidate and nothing else, which is right for a hot path and wrong for
@@ -1357,6 +1365,10 @@ function* resolveCodexRuntimeSteps(
       return;
     }
     seen.add(key);
+    if (recovery) {
+      const explicitPin = candidate.source === "configured" && persisted?.origin === "pinned";
+      if (!isAbsolute(candidate.command) || (!explicitPin && !recovery.trusted(candidate.command))) return;
+    }
     const probed = (yield { kind: "probe", candidate }) as VersionProbeResult;
     if (!probed.ok) {
       failures.push({ command: candidate.command, source: candidate.source, reason: probed.reason });
@@ -1508,8 +1520,8 @@ function* resolveCodexRuntimeSteps(
   };
 }
 
-function resolveCodexRuntimeUncached(deps: ResolveCodexRuntimeDeps = {}, collector?: ResolvedCodexRuntime[]): ResolveCodexRuntimeResult {
-  const steps = resolveCodexRuntimeSteps(deps, collector);
+function resolveCodexRuntimeUncached(deps: ResolveCodexRuntimeDeps = {}, recovery?: CatalogDiscovery): ResolveCodexRuntimeResult {
+  const steps = resolveCodexRuntimeSteps(deps, recovery);
   let step = steps.next();
   while (!step.done) {
     const answer = step.value.kind === "discover-windows-store"
@@ -1520,10 +1532,11 @@ function resolveCodexRuntimeUncached(deps: ResolveCodexRuntimeDeps = {}, collect
   return step.value;
 }
 
-/** Full, uncached discovery for catalog recovery. */
-export function discoverCodexRuntimeCandidates(deps: ResolveCodexRuntimeDeps = {}): { result: ResolveCodexRuntimeResult; valid: ResolvedCodexRuntime[] } {
+/** Catalog recovery and its final priority check share the same pre-probe boundary. */
+export function discoverCodexRuntimeCandidates(deps: ResolveCodexRuntimeDeps = {},
+  trusted = codexLaunchProjectAliasIsOwned, discoverAlternatives = true): { result: ResolveCodexRuntimeResult; valid: ResolvedCodexRuntime[] } {
   const valid: ResolvedCodexRuntime[] = [];
-  const result = resolveCodexRuntimeUncached({ ...deps, discoverAlternatives: true, probeVersion: true }, valid);
+  const result = resolveCodexRuntimeUncached({ ...deps, discoverAlternatives, probeVersion: true }, { valid, trusted });
   return { result, valid };
 }
 

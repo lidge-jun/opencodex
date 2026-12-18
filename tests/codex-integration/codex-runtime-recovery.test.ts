@@ -38,6 +38,7 @@ function fixture(origin: "pinned" | "discovered" = "pinned") {
   for (const path of [old, newer]) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "binary"); chmodSync(path, 0o755); }
   persistCodexRuntime({ command: old, version: "0.177.3", source: "configured" }, { configDir }, origin);
   const deps = { configDir, env: { HOME: home, PATH: "" }, platform: "linux" as const, arch: "x64",
+    trustedInstall: (command: string) => command.startsWith(root),
     execFileSync: (file: string) => {
       if (file === old) return "codex-cli 0.177.3";
       if (file === newer) return "codex-cli 0.178.0";
@@ -57,8 +58,58 @@ test("a pinned incompatible runtime is replaced only by a compatible newer candi
 
 test("a valid environment override leaves the pin untouched", () => {
   const f = fixture(); const before = readFileSync(join(f.configDir, "codex-runtime.json"), "utf8");
-  expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), { ...f.deps, env: { ...f.deps.env, CODEX_CLI_PATH: f.old } }).kind).toBe("environment-override");
+  const probed: string[] = [];
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
+    ...f.deps, env: { ...f.deps.env, CODEX_CLI_PATH: f.old },
+    execFileSync(file) { probed.push(file); return f.deps.execFileSync(file); },
+  });
+  expect(result.kind).toBe("environment-override");
+  expect(probed).toEqual([]);
   expect(readFileSync(join(f.configDir, "codex-runtime.json"), "utf8")).toBe(before);
+});
+
+test("recovery restricts both discovery and confirmation to the pin and trusted installs", () => {
+  const f = fixture();
+  const pathDir = join(f.root, "other", "bin");
+  const vendor = join(pathDir, "../lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex");
+  const local = join(f.home, ".local/bin/codex");
+  const shim = join(f.root, "shim/codex");
+  for (const path of [join(pathDir, "codex"), vendor, local, shim]) {
+    mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "fixture"); chmodSync(path, 0o755);
+  }
+  writeFileSync(join(f.configDir, "codex-shim.json"), JSON.stringify({ originalPath: shim }));
+  const checked = new Set<string>(), probed = new Set<string>();
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
+    ...f.deps, env: { ...f.deps.env, PATH: pathDir },
+    trustedInstall(file) { checked.add(file); return file === f.newer; },
+    execFileSync(file) { probed.add(file); return f.deps.execFileSync(file); },
+  });
+  expect(result.kind).toBe("repinned");
+  expect(checked.has(local)).toBe(true);
+  for (const path of [vendor, shim, join(pathDir, "codex"), "codex"]) expect(checked.has(path)).toBe(false);
+  expect(probed).toEqual(new Set([f.old, f.newer]));
+});
+
+test("no verified selection leaves the catalog and saved discovery alone", () => {
+  const f = fixture("discovered");
+  const calls: string[] = [];
+  const result = recoverCodexRuntimeForCatalog(() => true, {
+    ...f.deps, trustedInstall: () => false,
+    execFileSync(file) { calls.push(file); return f.deps.execFileSync(file); },
+    supportedEfforts(runtime) { calls.push(runtime.command); return new Set(["high"]); },
+  });
+  expect(result).toEqual({ kind: "none", reason: "selection_unverified" });
+  expect(calls).toEqual([]);
+  expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.old);
+});
+
+test("confirmation rechecks the selected installation before accepting the catalog", () => {
+  const f = fixture();
+  let checks = 0;
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
+    ...f.deps, trustedInstall: file => file === f.newer && ++checks === 1,
+  });
+  expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
 });
 
 test("no compatible candidate leaves the pin untouched", () => {
