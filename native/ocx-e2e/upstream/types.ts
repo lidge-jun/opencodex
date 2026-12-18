@@ -34,6 +34,7 @@ export interface UpstreamDispatchRecord {
   abortedAtMs: number | null;
   completed: boolean;
   statusSent: number | null;
+  rstInjected?: boolean;
 }
 
 export interface GateSnapshot {

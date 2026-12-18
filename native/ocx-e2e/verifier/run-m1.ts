@@ -286,6 +286,8 @@ export function computeFixtureHash(source: ResolvedUpstreamSource): string | nul
   return hash.digest("hex").slice(0, 16);
 }
 
+const GIT_SHA_40_RE = /^[0-9a-f]{40}$/i;
+
 export function evaluateRustProvenance(opts: {
   buildSha: string | null;
   buildDirty: boolean | null;
@@ -293,13 +295,17 @@ export function evaluateRustProvenance(opts: {
   allowStale: boolean;
 }): { stale: boolean; reason: string | null } {
   const reasons: string[] = [];
+  const validCandidateSha = typeof opts.candidateSha === "string" && GIT_SHA_40_RE.test(opts.candidateSha);
+  if (!validCandidateSha) {
+    reasons.push(`invalid or missing candidate_sha=${JSON.stringify(opts.candidateSha)} (expected 40-hex git SHA)`);
+  }
   if (!opts.buildSha) {
     reasons.push("missing buildSha in /healthz");
-  } else if (opts.candidateSha !== null && opts.buildSha !== opts.candidateSha) {
+  } else if (validCandidateSha && opts.buildSha !== opts.candidateSha) {
     reasons.push(`buildSha=${opts.buildSha} !== candidate_sha=${opts.candidateSha}`);
   }
-  if (opts.buildDirty === true) {
-    reasons.push("buildDirty=true in /healthz");
+  if (opts.buildDirty !== false) {
+    reasons.push(`buildDirty=${String(opts.buildDirty)} in /healthz (must be boolean false)`);
   }
   if (reasons.length === 0) {
     return { stale: false, reason: null };
@@ -480,6 +486,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         rustBinSha256,
         buildSha: null,
         buildDirty: null,
+        allowStaleRustBin: args.allowStaleRustBin,
         partialRun,
         fixture_hash: fixtureHash,
         harness_hash: harnessHash,
@@ -549,6 +556,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           rustBinSha256,
           buildSha: rustBuildSha,
           buildDirty: rustBuildDirty,
+          allowStaleRustBin: args.allowStaleRustBin,
           partialRun,
           fixture_hash: fixtureHash,
           harness_hash: harnessHash,
@@ -584,6 +592,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         rustBinSha256,
         buildSha: suiteA.buildSha,
         buildDirty: suiteA.buildDirty,
+        allowStaleRustBin: args.allowStaleRustBin,
         partialRun,
         fixture_hash: fixtureHash,
         harness_hash: harnessHash,
@@ -617,6 +626,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         rustBinSha256,
         buildSha: suiteB.buildSha,
         buildDirty: suiteB.buildDirty,
+        allowStaleRustBin: args.allowStaleRustBin,
         partialRun,
         fixture_hash: fixtureHash,
         harness_hash: harnessHash,
@@ -676,6 +686,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         rustBinSha256,
         buildSha: rustBuildSha,
         buildDirty: rustBuildDirty,
+        allowStaleRustBin: args.allowStaleRustBin,
         partialRun,
         fixture_hash: fixtureHash,
         harness_hash: harnessHash,

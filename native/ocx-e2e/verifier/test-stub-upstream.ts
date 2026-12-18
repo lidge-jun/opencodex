@@ -409,6 +409,7 @@ async function handleUpstreamPost(
       abortedAtMs: null,
       completed: false,
       statusSent: null,
+      rstInjected: false,
     };
     ep.dispatches.push(record);
 
@@ -925,11 +926,11 @@ async function handleUpstreamPost(
     );
     const stillAlive = await sleepAbortable(25, abortController.signal);
     if (!stillAlive || ep.resetting || res.destroyed) return;
-    if (typeof req.socket.resetAndDestroy === "function") {
-      req.socket.resetAndDestroy();
-    } else {
-      req.socket.destroy();
+    if (!req.socket || req.socket.destroyed || typeof req.socket.resetAndDestroy !== "function") {
+      throw new Error("R07C requires an active socket with resetAndDestroy() to inject true TCP RST");
     }
+    record.rstInjected = true;
+    req.socket.resetAndDestroy();
     return;
   }
 

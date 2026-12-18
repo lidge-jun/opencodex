@@ -275,6 +275,7 @@ export async function startUpstreamServer(options?: {
         abortedAtMs: null,
         completed: false,
         statusSent: null,
+        rstInjected: false,
       };
       currentEpoch.dispatches.push(record);
 
@@ -324,9 +325,13 @@ export async function startUpstreamServer(options?: {
           serverDestroyed = true;
         },
       });
-    } catch {
+    } catch (err) {
       if (!record?.completed && !serverDestroyed && !currentEpoch.isResetting() && !res.destroyed) {
         res.destroy();
+      }
+      if (!currentEpoch.isResetting()) {
+        process.stderr.write(`[upstream] dispatchScenario(${currentEpoch.scenario}) error: ${err instanceof Error ? err.message : String(err)}\n`);
+        throw err;
       }
     } finally {
       if (onReqAborted) req.off("aborted", onReqAborted);

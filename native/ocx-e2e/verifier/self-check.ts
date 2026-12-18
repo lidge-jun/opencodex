@@ -676,7 +676,7 @@ function assertSseSpecParser(): void {
     'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"before-rst"}\n\n' +
     'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"upstream_reset"}}}\n\n' +
     "data: [DONE]\n\n";
-  const makeR07CTrace = (rawSse: string): ScenarioTrace => ({
+  const makeR07CTrace = (rawSse: string, rstInjected = true): ScenarioTrace => ({
     engine: "ts",
     scenario: "R07C",
     turns: [
@@ -697,7 +697,15 @@ function assertSseSpecParser(): void {
         elapsedMs: 1,
       },
     ],
-    upstream: { scenario: "R07C", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    upstream: {
+      scenario: "R07C",
+      activeResponses: 0,
+      dispatches: [
+        { seq: 1, target: "p1", scenario: "R07C", method: "POST", path: "/p1/v1/responses", headers: {}, body: { model: "m1" }, startedAtMs: 1, aborted: false, abortedAtMs: null, completed: false, statusSent: 200, rstInjected },
+      ],
+      dispatchesByTarget: { p1: 1, p2: 0 },
+      gates: { r01_completion: { waiting: false, released: false } },
+    },
     management: {
       activeTurnCount: 0,
       isDraining: false,
@@ -707,6 +715,10 @@ function assertSseSpecParser(): void {
     },
   });
   assert.equal(validateScenarioInvariants(makeR07CTrace(r07cGoodSse)).length, 0);
+  assert.ok(
+    validateScenarioInvariants(makeR07CTrace(r07cGoodSse, false)).some((e) => e.includes("rstInjected")),
+    "P1-E3: R07C with rstInjected!==true must fail",
+  );
   assert.ok(
     validateScenarioInvariants(makeR07CTrace(r07cGoodSse.replace("data: [DONE]\n\n", ""))).some((e) => e.includes("[DONE]")),
     "R07C missing [DONE] must fail",
@@ -823,7 +835,98 @@ function assertSseSpecParser(): void {
     "non-upstream_reset error code must NOT normalize message detail",
   );
 
-  console.log("[PASS] WHATWG SSE spec parser & strict D002/Audit-1 invariant checks (E1/E2/E4 + P0-E2E-1..8 + 26 CodeRabbit guards)");
+  // P1-E1 negative controls: secrets, panic/TODO, HTTP 401/403 (no I/O token), control chars, >256 chars, error!=last_error.
+  const forbiddenResetMsgs = [
+    "Upstream stream terminated unexpectedly: socket closed Bearer secret-tok",
+    "Upstream stream terminated unexpectedly: connection reset sk-live1234",
+    "Upstream stream terminated unexpectedly: stream panic at src/main.rs:10",
+    "Upstream stream terminated unexpectedly: TODO socket reset",
+    "Upstream stream terminated unexpectedly: connection closed token=abc",
+    "Upstream stream terminated unexpectedly: HTTP 401 Unauthorized",
+    "Upstream stream terminated unexpectedly: 403 Forbidden",
+    "Upstream stream terminated unexpectedly: socket closed\ninjected",
+    `Upstream stream terminated unexpectedly: socket ${"x".repeat(260)}`,
+  ];
+  for (const badMsg of forbiddenResetMsgs) {
+    assert.equal(
+      compareTraces(
+        makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg),
+        makeR07CWithErrorMsg("rust", "upstream_reset", badMsg),
+      ).ok,
+      false,
+      `P1-E1: forbidden/non-IO detail must NOT normalize: ${JSON.stringify(badMsg.slice(0, 80))}`,
+    );
+  }
+  // error.message !== last_error.message must NOT normalize and must fail invariant.
+  const mismatchedErrorLastErrorSse =
+    'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r07c","status":"in_progress"}}\n\n' +
+    'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"before-rst"}\n\n' +
+    `event: response.failed\ndata: ${JSON.stringify({
+      type: "response.failed",
+      response: {
+        status: "failed",
+        error: { type: "upstream_error", code: "upstream_reset", message: bunResetMsg },
+        last_error: { type: "upstream_error", code: "upstream_reset", message: rustResetMsg },
+      },
+    })}\n\n` +
+    "data: [DONE]\n\n";
+  assert.ok(
+    validateScenarioInvariants(makeR07CTrace(mismatchedErrorLastErrorSse)).some((e) => e.includes("last_error.message")),
+    "P1-E1: error.message !== last_error.message must fail invariant",
+  );
+
+  // P1-E5 negative controls: R08 standalone textConcat, per-turn usage, and turn 1 invalid_request error code.
+  const makeGoodR08 = (opts?: {
+    t0Text?: string;
+    t0OutTokens?: number;
+    t1ErrCode?: string;
+    t2Text?: string;
+    t2InTokens?: number;
+  }): ScenarioTrace => {
+    const t0Text = opts?.t0Text ?? "r08-p1-ok";
+    const t0Out = opts?.t0OutTokens ?? 40;
+    const t2Text = opts?.t2Text ?? "r08-p2-ok";
+    const t2In = opts?.t2InTokens ?? 200;
+    const t0Sse = parseSseText(
+      `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":${JSON.stringify(t0Text)}}\n\n` +
+        `event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_r08_p1_1","status":"completed","output":[],"usage":{"input_tokens":100,"output_tokens":${t0Out},"total_tokens":${100 + t0Out}}}}\n\n` +
+        "data: [DONE]\n\n",
+    );
+    const t2Sse = parseSseText(
+      `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":${JSON.stringify(t2Text)}}\n\n` +
+        `event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_r08_p2_4","status":"completed","output":[],"usage":{"input_tokens":${t2In},"output_tokens":50,"total_tokens":${t2In + 50}}}}\n\n` +
+        "data: [DONE]\n\n",
+    );
+    return {
+      engine: "ts",
+      scenario: "R08",
+      turns: [
+        { turnIndex: 0, model: "p1/m1", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r08-1" }, sse: t0Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, clientAbortedAtMs: null, abortPropagationMs: null, networkError: null, elapsedMs: 1 },
+        { turnIndex: 1, model: "p1/m-fail", status: 400, contentType: "application/json", headers: { "x-opencodex-request-id": "ocx-r08-2" }, sse: null, jsonBody: { error: { type: "invalid_request_error", code: opts?.t1ErrCode ?? "invalid_request", message: "synthetic 400" } }, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, clientAbortedAtMs: null, abortPropagationMs: null, networkError: null, elapsedMs: 1 },
+        { turnIndex: 2, model: "combo/ov", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r08-3" }, sse: t2Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, clientAbortedAtMs: null, abortPropagationMs: null, networkError: null, elapsedMs: 1 },
+      ],
+      upstream: { scenario: "R08", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 3, p2: 1 }, gates: { r01_completion: { waiting: false, released: false } } },
+      management: {
+        activeTurnCount: 0,
+        isDraining: false,
+        logsTotal: 3,
+        logs: [
+          { requestId: "ocx-r08-1", status: 200, closeReason: "terminal", terminalSource: "upstream", provider: "p1", model: "m1", requestedModel: "p1/m1", inputTokens: 100, outputTokens: t0Out, totalTokens: 100 + t0Out, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 },
+          { requestId: "ocx-r08-2", status: 400, closeReason: "non_stream", terminalSource: null, provider: "p1", model: "m-fail", requestedModel: "p1/m-fail", inputTokens: null, outputTokens: null, totalTokens: null, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 },
+          { requestId: "ocx-r08-3", status: 200, closeReason: "terminal", terminalSource: "upstream", provider: "combo", model: "m2", requestedModel: "combo/ov", inputTokens: t2In, outputTokens: 50, totalTokens: t2In + 50, attemptCount: 2, spendSends: 2, spendSettled: 2, spendUnresolved: 0 },
+        ],
+        usageTotals: { requests: 3, sends: 4, settledSends: 4, unresolvedSends: 0, inputTokens: 300, outputTokens: 90, totalTokens: 390 },
+      },
+    };
+  };
+  assert.equal(validateScenarioInvariants(makeGoodR08()).length, 0);
+  assert.ok(validateScenarioInvariants(makeGoodR08({ t0Text: "wrong" })).some((e) => e.includes("r08-p1-ok")));
+  assert.ok(validateScenarioInvariants(makeGoodR08({ t0OutTokens: 1 })).some((e) => e.includes("R08 turn[0]: unexpected SSE usage")));
+  assert.ok(validateScenarioInvariants(makeGoodR08({ t1ErrCode: "bad_code" })).some((e) => e.includes("invalid_request")));
+  assert.ok(validateScenarioInvariants(makeGoodR08({ t2Text: "wrong" })).some((e) => e.includes("r08-p2-ok")));
+  assert.ok(validateScenarioInvariants(makeGoodR08({ t2InTokens: 1 })).some((e) => e.includes("R08 turn[2]: unexpected SSE usage")));
+
+  console.log("[PASS] WHATWG SSE spec parser & strict Audit-2/D002/Audit-1 invariant checks (P1-E1..E5 + E1/E2/E4 + 26 CodeRabbit guards)");
 }
 
 async function assertCliAndRunnerGuards(): Promise<void> {
@@ -862,12 +965,17 @@ async function assertCliAndRunnerGuards(): Promise<void> {
   assert.equal(defaultHash, explicitDefaultHash);
   assert.equal(computeHarnessHash().length, 16);
 
-  // E1 provenance unit checks (missing buildSha, mismatched SHA, dirty=true, matching clean, allowStale override).
-  assert.equal(evaluateRustProvenance({ buildSha: null, buildDirty: false, candidateSha: "abc", allowStale: false }).stale, true);
-  assert.equal(evaluateRustProvenance({ buildSha: "def", buildDirty: false, candidateSha: "abc", allowStale: false }).stale, true);
-  assert.equal(evaluateRustProvenance({ buildSha: "abc", buildDirty: true, candidateSha: "abc", allowStale: false }).stale, true);
-  assert.equal(evaluateRustProvenance({ buildSha: "abc", buildDirty: false, candidateSha: "abc", allowStale: false }).stale, false);
-  assert.equal(evaluateRustProvenance({ buildSha: "def", buildDirty: true, candidateSha: "abc", allowStale: true }).stale, false);
+  // E1 / P1-E4 fail-closed provenance unit checks (40-hex candidateSha required, buildDirty !== false is STALE).
+  const sha40A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const sha40B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  assert.equal(evaluateRustProvenance({ buildSha: null, buildDirty: false, candidateSha: sha40A, allowStale: false }).stale, true);
+  assert.equal(evaluateRustProvenance({ buildSha: sha40B, buildDirty: false, candidateSha: sha40A, allowStale: false }).stale, true);
+  assert.equal(evaluateRustProvenance({ buildSha: sha40A, buildDirty: true, candidateSha: sha40A, allowStale: false }).stale, true);
+  assert.equal(evaluateRustProvenance({ buildSha: sha40A, buildDirty: null, candidateSha: sha40A, allowStale: false }).stale, true);
+  assert.equal(evaluateRustProvenance({ buildSha: sha40A, buildDirty: false, candidateSha: null, allowStale: false }).stale, true);
+  assert.equal(evaluateRustProvenance({ buildSha: sha40A, buildDirty: false, candidateSha: "not-a-40-hex-sha", allowStale: false }).stale, true);
+  assert.equal(evaluateRustProvenance({ buildSha: sha40A, buildDirty: false, candidateSha: sha40A, allowStale: false }).stale, false);
+  assert.equal(evaluateRustProvenance({ buildSha: sha40B, buildDirty: null, candidateSha: null, allowStale: true }).stale, false);
   assert.equal(parseCliArgs(["--allow-stale-rust-bin"]).allowStaleRustBin, true);
   assert.equal(parseCliArgs([]).allowStaleRustBin, false);
 
@@ -956,7 +1064,68 @@ async function assertCliAndRunnerGuards(): Promise<void> {
     await new Promise<void>((resolveClose) => srv.close(() => resolveClose()));
   }
 
-  console.log("[PASS] CLI validation, quoting, fixture hash, loopback, exact SSE media type, wall-clock deadline & mgmt 500 rejection");
+  // P1-E2 live check: /api/usage alias `totals` (without canonical `summary`) must be rejected, and snake_case log usage must NOT fall back.
+  let usageMode: "totals-alias" | "canonical" = "totals-alias";
+  const aliasSrv = http.createServer((req, res) => {
+    if (req.url === "/api/system/memory") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ activeTurnCount: 0, isDraining: false }));
+      return;
+    }
+    if (req.url === "/api/logs") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          logs: [
+            {
+              requestId: "ocx-snake-1",
+              status: 200,
+              closeReason: "terminal",
+              provider: "p1",
+              model: "m1",
+              requestedModel: "p1/m1",
+              usage: { input_tokens: 100, output_tokens: 40, total_tokens: 140 },
+              attempts: [{}],
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    if (req.url?.startsWith("/api/usage")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      const payload = { requests: 1, sends: 1, settledSends: 1, unresolvedSends: 0, inputTokens: 100, outputTokens: 40, totalTokens: 140 };
+      res.end(JSON.stringify(usageMode === "totals-alias" ? { totals: payload } : { summary: payload }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolveListen) => aliasSrv.listen(0, "127.0.0.1", () => resolveListen()));
+  const aliasPort = (aliasSrv.address() as AddressInfo).port;
+  const aliasBase = `http://127.0.0.1:${aliasPort}`;
+  try {
+    await assert.rejects(
+      () =>
+        fetchManagementSnapshot(
+          { kind: "ts", port: aliasPort, baseUrl: aliasBase, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined },
+          { pollTimeoutMs: 120 },
+        ),
+      /\/api\/usage/,
+    );
+    usageMode = "canonical";
+    const snap = await fetchManagementSnapshot(
+      { kind: "ts", port: aliasPort, baseUrl: aliasBase, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined },
+      { pollTimeoutMs: 200 },
+    );
+    assert.equal(snap.logs[0]!.inputTokens, null, "P1-E2: snake_case input_tokens must NOT be accepted silently");
+    assert.equal(snap.logs[0]!.outputTokens, null, "P1-E2: snake_case output_tokens must NOT be accepted silently");
+    assert.equal(snap.logs[0]!.totalTokens, null, "P1-E2: snake_case total_tokens must NOT be accepted silently");
+  } finally {
+    await new Promise<void>((resolveClose) => aliasSrv.close(() => resolveClose()));
+  }
+
+  console.log("[PASS] CLI validation, quoting, fixture hash, loopback, exact SSE media type, wall-clock deadline, P1-E2 strict keys & mgmt 500 rejection");
 }
 
 function assertNegativeControls(): void {
@@ -1070,6 +1239,7 @@ async function assertRustStaleBinaryRejected(tmpDir: string): Promise<void> {
   assert.equal(row.rust, "STALE");
   assert.equal(row.diff, "STALE");
   assert.equal(row.partialRun, true);
+  assert.equal(row.allowStaleRustBin, false, "P1-E4: allowStaleRustBin must be recorded on JSONL rows");
   assert.equal(row.buildSha, "0000000000000000000000000000000000000000");
   assert.equal(row.buildDirty, false);
   assert.ok(typeof row.rustBinSha256 === "string" && row.rustBinSha256.length === 64, "rustBinSha256 must be recorded");
@@ -1110,6 +1280,7 @@ async function assertTsVsTsDeterminism(tmpDir: string): Promise<void> {
     assert.ok(row, `missing JSONL row for ${expectedId}`);
     assert.equal(row.scope, "M1-v1");
     assert.equal(row.partialRun, false, "full M1 run must mark partialRun=false");
+    assert.equal(row.allowStaleRustBin, false, "allowStaleRustBin must be recorded as false by default");
     assert.equal(row.ts, "PASS", `${expectedId} ts=${row.ts} evidence=${row.evidence}`);
     assert.equal(row.diff, "PASS", `${expectedId} diff=${row.diff} evidence=${row.evidence}`);
     assert.equal(row.verdict, "PASS", `${expectedId} verdict=${row.verdict} evidence=${row.evidence}`);

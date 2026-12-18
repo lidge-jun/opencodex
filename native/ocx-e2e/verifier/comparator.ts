@@ -146,6 +146,7 @@ function normalizeDispatch(d: UpstreamDispatchRecord, reqIdSlots?: Map<string, s
     aborted: d.aborted,
     completed: d.completed,
     statusSent: d.statusSent,
+    rstInjected: d.rstInjected === true,
     inputOrder: summarizeDispatchInputOrder(d.body),
   };
 }
@@ -204,13 +205,26 @@ function assertTerminalFollowedByDone(
 }
 
 const UPSTREAM_RESET_MESSAGE_PREFIX = "Upstream stream terminated unexpectedly: ";
+const MAX_UPSTREAM_RESET_DETAIL_LEN = 256;
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+const FORBIDDEN_RESET_DETAIL_RE = /(?:\bbearer\s|sk-|\bpanic\b|\btodo\b|\bfixme\b|token=)/i;
+const RUNTIME_IO_DETAIL_TOKEN_RE =
+  /(?:econnreset|socket|connection|closed|reset|eof|unexpected|stream|hyper|broken pipe|abort|timeout|body|incomplete|\bio\b)/i;
+
+function isAllowedUpstreamResetDetail(detail: string): boolean {
+  if (detail.trim().length === 0) return false;
+  if (detail.length > MAX_UPSTREAM_RESET_DETAIL_LEN) return false;
+  if (CONTROL_CHAR_RE.test(detail)) return false;
+  if (FORBIDDEN_RESET_DETAIL_RE.test(detail)) return false;
+  return RUNTIME_IO_DETAIL_TOKEN_RE.test(detail);
+}
 
 function normalizeUpstreamResetErrorObject(value: unknown): unknown {
   if (!isRecord(value)) return value;
   if (value.code !== "upstream_reset" || typeof value.message !== "string") return value;
   if (!value.message.startsWith(UPSTREAM_RESET_MESSAGE_PREFIX)) return value;
   const detail = value.message.slice(UPSTREAM_RESET_MESSAGE_PREFIX.length);
-  if (detail.trim().length === 0) return value;
+  if (!isAllowedUpstreamResetDetail(detail)) return value;
   return {
     ...value,
     message: `${UPSTREAM_RESET_MESSAGE_PREFIX}<runtime-io-error>`,
@@ -224,6 +238,12 @@ function normalizeSseEventJson(ev: SseEvent, reqIdSlots?: Map<string, string>): 
     return normalized;
   }
   const resp = normalized.response;
+  const rawResp = isRecord(ev.json.response) ? ev.json.response : null;
+  const rawErr = rawResp && isRecord(rawResp.error) ? rawResp.error : null;
+  const rawLastErr = rawResp && isRecord(rawResp.last_error) ? rawResp.last_error : null;
+  if (rawErr && rawLastErr && rawErr.message !== rawLastErr.message) {
+    return normalized;
+  }
   const nextError = "error" in resp ? normalizeUpstreamResetErrorObject(resp.error) : undefined;
   const nextLastError = "last_error" in resp ? normalizeUpstreamResetErrorObject(resp.last_error) : undefined;
   if (nextError === resp.error && nextLastError === resp.last_error) {
@@ -237,6 +257,18 @@ function normalizeSseEventJson(ev: SseEvent, reqIdSlots?: Map<string, string>): 
       ...("last_error" in resp ? { last_error: nextLastError } : {}),
     },
   };
+}
+
+function checkUpstreamResetErrorConsistency(errors: string[], label: string, sse: NonNullable<TurnTrace["sse"]>): void {
+  const term = sse.terminalEvents[0]?.event;
+  const resp = term?.json && isRecord(term.json.response) ? term.json.response : null;
+  const errObj = resp && isRecord(resp.error) ? resp.error : null;
+  const lastErrObj = resp && isRecord(resp.last_error) ? resp.last_error : null;
+  if (errObj && lastErrObj && errObj.message !== lastErrObj.message) {
+    errors.push(
+      `${label}: response.error.message !== response.last_error.message (${JSON.stringify(errObj.message)} vs ${JSON.stringify(lastErrObj.message)})`,
+    );
+  }
 }
 
 function normalizeTurn(turn: TurnTrace, reqIdSlots?: Map<string, string>) {
@@ -757,6 +789,7 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
         errorCode: "upstream_reset",
         incompleteReason: null,
       });
+      checkUpstreamResetErrorConsistency(errors, "R07A", t.sse);
       assertTerminalFollowedByDone(errors, "R07A", t.sse);
     }
     const r07aLog = trace.management.logs[0];
@@ -818,6 +851,11 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
       errors.push(`R07C: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
     }
+    if (trace.upstream.dispatches[0]?.rstInjected !== true) {
+      errors.push(
+        `R07C: expected upstream dispatches[0].rstInjected===true (true TCP RST via resetAndDestroy), got ${JSON.stringify(trace.upstream.dispatches[0]?.rstInjected)}`,
+      );
+    }
     if (!t.sse) {
       errors.push("R07C: missing parsed SSE");
     } else {
@@ -834,6 +872,7 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
         errorCode: "upstream_reset",
         incompleteReason: null,
       });
+      checkUpstreamResetErrorConsistency(errors, "R07C", t.sse);
       assertTerminalFollowedByDone(errors, "R07C", t.sse);
     }
     const r07cLog = trace.management.logs[0];
@@ -860,9 +899,24 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       if (!collectResponseIds(t1.sse).some((id) => id.startsWith("resp_r08_p1"))) {
         errors.push(`R08 turn[0]: expected upstream response id "resp_r08_p1*", got ${JSON.stringify(collectResponseIds(t1.sse))}`);
       }
+      if (t1.sse.textConcat !== "r08-p1-ok") {
+        errors.push(`R08 turn[0]: expected textConcat="r08-p1-ok", got ${JSON.stringify(t1.sse.textConcat)}`);
+      }
+      if (
+        !t1.sse.usage ||
+        t1.sse.usage.input_tokens !== 100 ||
+        t1.sse.usage.output_tokens !== 40 ||
+        t1.sse.usage.total_tokens !== 140
+      ) {
+        errors.push(`R08 turn[0]: unexpected SSE usage ${JSON.stringify(t1.sse.usage)}`);
+      }
     }
     if (t2.status !== 400) {
       errors.push(`R08 turn[1]: expected HTTP 400, got ${t2.status}`);
+    }
+    const t2Err = isRecord(t2.jsonBody?.error) ? t2.jsonBody.error : null;
+    if (!t2Err || t2Err.code !== "invalid_request") {
+      errors.push(`R08 turn[1]: expected error.code="invalid_request", got ${JSON.stringify(t2.jsonBody)}`);
     }
     if (t3.status !== 200 || !t3.sse || t3.sse.terminalCount !== 1) {
       errors.push(`R08 turn[2]: expected HTTP 200 + 1 terminal, got status=${t3.status} terminals=${t3.sse?.terminalCount}`);
@@ -875,6 +929,17 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       });
       if (!collectResponseIds(t3.sse).some((id) => id.startsWith("resp_r08_p2"))) {
         errors.push(`R08 turn[2]: expected upstream response id "resp_r08_p2*", got ${JSON.stringify(collectResponseIds(t3.sse))}`);
+      }
+      if (t3.sse.textConcat !== "r08-p2-ok") {
+        errors.push(`R08 turn[2]: expected textConcat="r08-p2-ok", got ${JSON.stringify(t3.sse.textConcat)}`);
+      }
+      if (
+        !t3.sse.usage ||
+        t3.sse.usage.input_tokens !== 200 ||
+        t3.sse.usage.output_tokens !== 50 ||
+        t3.sse.usage.total_tokens !== 250
+      ) {
+        errors.push(`R08 turn[2]: unexpected SSE usage ${JSON.stringify(t3.sse.usage)}`);
       }
     }
     checkNoRejectedComboMetadata(errors, t3, "R08 turn[2]");
@@ -891,6 +956,12 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
         errors.push(
           `R08: /api/logs spend/combo mismatch: ${JSON.stringify(trace.management.logs.map((l) => ({ provider: l.provider, attemptCount: l.attemptCount, spendSends: l.spendSends })))}`,
         );
+      }
+      if (l0!.inputTokens !== 100 || l0!.outputTokens !== 40 || l0!.totalTokens !== 140) {
+        errors.push(`R08 logs[0]: expected usage 100/40/140, got ${JSON.stringify(l0)}`);
+      }
+      if (l2!.inputTokens !== 200 || l2!.outputTokens !== 50 || l2!.totalTokens !== 250) {
+        errors.push(`R08 logs[2]: expected usage 200/50/250, got ${JSON.stringify(l2)}`);
       }
     }
     const u = trace.management.usageTotals;

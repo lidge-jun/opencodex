@@ -834,13 +834,11 @@ export async function fetchManagementSnapshot(
     } else if (
       usageOutcome.value.status !== 200 ||
       !isRec(usageOutcome.value.json) ||
-      (!isRec(usageOutcome.value.json.summary) && !isRec(usageOutcome.value.json.totals))
+      !isRec(usageOutcome.value.json.summary)
     ) {
-      failures.push(`/api/usage (HTTP ${usageOutcome.value.status}, invalid payload)`);
+      failures.push(`/api/usage (HTTP ${usageOutcome.value.status}, missing canonical summary payload)`);
     } else {
-      const candidate = isRec(usageOutcome.value.json.summary)
-        ? usageOutcome.value.json.summary
-        : (usageOutcome.value.json.totals as Record<string, unknown>);
+      const candidate = usageOutcome.value.json.summary;
       const requiredUsageKeys = [
         "requests",
         "sends",
@@ -874,9 +872,9 @@ export async function fetchManagementSnapshot(
           provider: asStringOrNull(rec.provider),
           model: asStringOrNull(rec.model),
           requestedModel: asStringOrNull(rec.requestedModel),
-          inputTokens: usage ? asNumberOrNull(usage.inputTokens ?? usage.input_tokens) : null,
-          outputTokens: usage ? asNumberOrNull(usage.outputTokens ?? usage.output_tokens) : null,
-          totalTokens: usage ? asNumberOrNull(usage.totalTokens ?? usage.total_tokens) : null,
+          inputTokens: usage ? asNumberOrNull(usage.inputTokens) : null,
+          outputTokens: usage ? asNumberOrNull(usage.outputTokens) : null,
+          totalTokens: usage ? asNumberOrNull(usage.totalTokens) : null,
           attemptCount: attempts.length,
           spendSends: spend ? asNumberOrNull(spend.sends) : null,
           spendSettled: spend ? asNumberOrNull(spend.settled) : null,

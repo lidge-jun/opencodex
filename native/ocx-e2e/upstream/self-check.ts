@@ -555,6 +555,7 @@ async function verifyR07C(baseUrl: string): Promise<void> {
   assert.equal(inspect.dispatches[0]!.completed, false);
   assert.equal(inspect.dispatches[0]!.aborted, false);
   assert.equal(inspect.dispatches[0]!.statusSent, 200);
+  assert.equal(inspect.dispatches[0]!.rstInjected, true, "R07C must record rstInjected===true");
   assert.equal(inspect.dispatches[0]!.headers["authorization"], "Bearer synth-key");
   assert.equal("host" in inspect.dispatches[0]!.headers, false, "volatile host header must be stripped");
 }

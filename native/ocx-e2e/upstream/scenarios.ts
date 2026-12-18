@@ -870,17 +870,13 @@ async function runR07C(ctx: ScenarioContext): Promise<void> {
   const stillAlive = await delayAbortable(20, abortSignal);
   if (!stillAlive) return;
 
-  ctx.markServerDestroy();
   const socket = req.socket ?? res.socket;
-  if (socket && !socket.destroyed) {
-    if (typeof socket.resetAndDestroy === "function") {
-      socket.resetAndDestroy();
-    } else {
-      socket.destroy();
-    }
-  } else {
-    res.destroy();
+  if (!socket || socket.destroyed || typeof socket.resetAndDestroy !== "function") {
+    throw new Error("R07C requires an active socket with resetAndDestroy() to inject true TCP RST");
   }
+  ctx.record.rstInjected = true;
+  ctx.markServerDestroy();
+  socket.resetAndDestroy();
 }
 
 async function runR08(ctx: ScenarioContext): Promise<void> {

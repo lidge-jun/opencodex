@@ -109,6 +109,7 @@ export interface UpstreamDispatchRecord {
   abortedAtMs: number | null;
   completed: boolean;
   statusSent: number | null;
+  rstInjected?: boolean;
 }
 
 export interface UpstreamInspectResponse {
@@ -218,6 +219,7 @@ export interface RunsJsonlRow {
   rustBinSha256: string | null;
   buildSha: string | null;
   buildDirty: boolean | null;
+  allowStaleRustBin: boolean;
   partialRun: boolean;
   fixture_hash: string | null;
   harness_hash: string | null;
