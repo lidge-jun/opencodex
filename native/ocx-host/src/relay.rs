@@ -1,0 +1,448 @@
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Instant;
+
+use bytes::Bytes;
+use http_body::{Body, Frame};
+use http_body_util::BodyExt;
+use ocx_protocol::{BoundaryClose, SseDecoder, SseRecord, TerminalBoundary, TurnCoordinatorState};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::config::ResolvedTarget;
+use crate::management::RespBody;
+use crate::sse_helpers::{
+    BareErrorEvidence, extract_bare_error_evidence, extract_error_code_from_json,
+    extract_error_status_from_json, extract_usage_from_json, frame_to_bytes,
+    synthetic_adapter_eof_sse, synthetic_bare_error_failed_sse, synthetic_upstream_reset_sse,
+    terminal_kind_str,
+};
+use crate::state::{
+    ActiveTurnGuard, AttemptLog, HostState, RequestLogEntry, UsageTotals, compute_spend,
+    now_iso8601_utc,
+};
+use crate::upstream_http::UpstreamResponse;
+
+/// Streaming response body whose Drop immediately cancels the linked upstream
+/// relay task so client disconnects never leave orphaned upstream requests.
+pub struct CancelOnDropBody {
+    rx: mpsc::Receiver<Result<Frame<Bytes>, std::io::Error>>,
+    cancel: CancellationToken,
+}
+
+impl CancelOnDropBody {
+    pub fn into_resp_body(
+        rx: mpsc::Receiver<Result<Frame<Bytes>, std::io::Error>>,
+        cancel: CancellationToken,
+    ) -> RespBody {
+        BodyExt::boxed(Self { rx, cancel })
+    }
+}
+
+impl Body for CancelOnDropBody {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        self.rx.poll_recv(cx)
+    }
+}
+
+impl Drop for CancelOnDropBody {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+pub struct LiveRelayContext {
+    pub state: Arc<HostState>,
+    pub turn_guard: ActiveTurnGuard,
+    pub request_id: String,
+    pub log_provider: String,
+    pub log_model: String,
+    pub prior_attempts: Vec<AttemptLog>,
+    pub target: ResolvedTarget,
+    pub attempt_ordinal: usize,
+    pub attempt_start: Instant,
+    pub coord: TurnCoordinatorState,
+    pub boundary: TerminalBoundary,
+    pub decoder: SseDecoder,
+    pub held_frames: Vec<Bytes>,
+    pub observed_usage: Option<UsageTotals>,
+    pub bare_error: Option<BareErrorEvidence>,
+    pub terminal_error_code: Option<String>,
+    pub terminal_error_status: Option<u16>,
+    pub upstream: UpstreamResponse,
+    pub cancel: CancellationToken,
+    pub tx: mpsc::Sender<Result<Frame<Bytes>, std::io::Error>>,
+}
+
+pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
+    let _turn_guard = ctx.turn_guard;
+    let mut cancelled = false;
+    let mut read_error = false;
+
+    for chunk in std::mem::take(&mut ctx.held_frames) {
+        if !send_chunk(&ctx.tx, &ctx.cancel, chunk).await {
+            cancelled = true;
+            break;
+        }
+    }
+
+    if !cancelled {
+        loop {
+            let next_frame = tokio::select! {
+                biased;
+                _ = ctx.cancel.cancelled() => {
+                    cancelled = true;
+                    break;
+                }
+                frame = ctx.upstream.body.frame() => frame,
+            };
+
+            match next_frame {
+                None => break,
+                Some(Err(_)) => {
+                    read_error = true;
+                    break;
+                }
+                Some(Ok(frame)) => {
+                    let Some(data) = frame.data_ref() else {
+                        continue;
+                    };
+                    if data.is_empty() {
+                        continue;
+                    }
+                    let framed = match ctx.boundary.feed(data) {
+                        Ok(frames) => frames,
+                        Err(_) => {
+                            read_error = true;
+                            break;
+                        }
+                    };
+                    for sse_frame in framed {
+                        let raw = frame_to_bytes(&sse_frame);
+                        if !sse_frame.continuation {
+                            observe_relayed_frame(
+                                &mut ctx.decoder,
+                                &mut ctx.coord,
+                                &mut ctx.observed_usage,
+                                &mut ctx.bare_error,
+                                &mut ctx.terminal_error_code,
+                                &mut ctx.terminal_error_status,
+                                &raw,
+                            );
+                        }
+                        if !send_chunk(&ctx.tx, &ctx.cancel, raw).await {
+                            cancelled = true;
+                            break;
+                        }
+                    }
+                    if cancelled {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if cancelled {
+        // Explicitly abort and drop upstream connection right away.
+        ctx.upstream._conn_guard.abort_now();
+        drop(ctx.upstream);
+        record_cancelled_relay(
+            &ctx.state,
+            ctx.request_id,
+            ctx.log_provider,
+            ctx.log_model,
+            ctx.prior_attempts,
+            ctx.target,
+            ctx.attempt_ordinal,
+            ctx.attempt_start,
+        );
+        return;
+    }
+
+    let (status, terminal_status, terminal_source, error_code, stream_aborted) = if read_error {
+        let (tail_frames, close) = ctx.boundary.on_mid_stream_reset();
+        for f in tail_frames {
+            let _ = send_chunk(&ctx.tx, &ctx.cancel, frame_to_bytes(&f)).await;
+        }
+        match close {
+            BoundaryClose::Complete { terminal, .. } => {
+                let st = status_for_terminal(
+                    terminal,
+                    ctx.terminal_error_status,
+                    ctx.terminal_error_code.as_deref(),
+                );
+                (
+                    st,
+                    Some(terminal_kind_str(terminal).to_owned()),
+                    Some("upstream".to_owned()),
+                    ctx.terminal_error_code.clone(),
+                    false,
+                )
+            }
+            BoundaryClose::MidStreamReset { .. } | BoundaryClose::IncompleteEof { .. } => {
+                let include_done = !ctx.boundary.done_emitted();
+                let synth = synthetic_upstream_reset_sse(include_done);
+                let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                (
+                    502,
+                    Some("failed".to_owned()),
+                    Some("synthetic".to_owned()),
+                    Some("upstream_reset".to_owned()),
+                    true,
+                )
+            }
+        }
+    } else {
+        let eof_result = ctx.boundary.finish_eof();
+        match eof_result {
+            Ok((tail_frames, close)) => {
+                for f in tail_frames {
+                    let raw = frame_to_bytes(&f);
+                    if !f.continuation {
+                        observe_relayed_frame(
+                            &mut ctx.decoder,
+                            &mut ctx.coord,
+                            &mut ctx.observed_usage,
+                            &mut ctx.bare_error,
+                            &mut ctx.terminal_error_code,
+                            &mut ctx.terminal_error_status,
+                            &raw,
+                        );
+                    }
+                    let _ = send_chunk(&ctx.tx, &ctx.cancel, raw).await;
+                }
+                match close {
+                    BoundaryClose::Complete { terminal, .. } => {
+                        let st = status_for_terminal(
+                    terminal,
+                    ctx.terminal_error_status,
+                    ctx.terminal_error_code.as_deref(),
+                );
+                        (
+                            st,
+                            Some(terminal_kind_str(terminal).to_owned()),
+                            Some("upstream".to_owned()),
+                            ctx.terminal_error_code.clone(),
+                            false,
+                        )
+                    }
+                    BoundaryClose::IncompleteEof { .. } => {
+                        let include_done = !ctx.boundary.done_emitted();
+                        if let Some(bare) = ctx.bare_error.as_ref() {
+                            let synth = synthetic_bare_error_failed_sse(bare, include_done);
+                            let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                            (
+                                bare.status,
+                                Some("failed".to_owned()),
+                                Some("synthetic".to_owned()),
+                                Some(bare.code.clone()),
+                                false,
+                            )
+                        } else {
+                            let synth = synthetic_adapter_eof_sse(include_done);
+                            let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                            (
+                                502,
+                                Some("incomplete".to_owned()),
+                                Some("synthetic".to_owned()),
+                                Some("adapter_eof".to_owned()),
+                                false,
+                            )
+                        }
+                    }
+                    BoundaryClose::MidStreamReset { .. } => {
+                        let include_done = !ctx.boundary.done_emitted();
+                        let synth = synthetic_upstream_reset_sse(include_done);
+                        let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                        (
+                            502,
+                            Some("failed".to_owned()),
+                            Some("synthetic".to_owned()),
+                            Some("upstream_reset".to_owned()),
+                            true,
+                        )
+                    }
+                }
+            }
+            Err(_) => {
+                let include_done = !ctx.boundary.done_emitted();
+                let synth = synthetic_upstream_reset_sse(include_done);
+                let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                (
+                    502,
+                    Some("failed".to_owned()),
+                    Some("synthetic".to_owned()),
+                    Some("upstream_reset".to_owned()),
+                    true,
+                )
+            }
+        }
+    };
+
+    let (usage_status, usage) = match ctx.observed_usage {
+        Some(u) => ("reported".to_owned(), u),
+        None => ("unreported".to_owned(), UsageTotals::default()),
+    };
+    let total_tokens = usage.total_tokens;
+
+    let mut attempts = ctx.prior_attempts;
+    attempts.push(AttemptLog {
+        ordinal: ctx.attempt_ordinal,
+        provider: ctx.target.provider_id,
+        model: ctx.target.model,
+        adapter: ctx.target.provider.adapter,
+        status,
+        duration_ms: ctx.attempt_start.elapsed().as_millis() as u64,
+        send_count: 1,
+        usage_status: usage_status.clone(),
+        usage: usage.clone(),
+        total_tokens,
+        stream_aborted,
+        error_code: error_code.clone(),
+        settled: true,
+    });
+    let spend = compute_spend(&attempts);
+    ctx.state.record_request(RequestLogEntry {
+        request_id: ctx.request_id.clone(),
+        logical_request_id: ctx.request_id,
+        timestamp: now_iso8601_utc(),
+        provider: ctx.log_provider,
+        model: ctx.log_model,
+        status,
+        terminal_status,
+        close_reason: "terminal".to_owned(),
+        error_code,
+        terminal_source,
+        usage_status,
+        usage,
+        total_tokens,
+        attempts,
+        spend,
+    });
+}
+
+pub fn observe_relayed_frame(
+    decoder: &mut SseDecoder,
+    coord: &mut TurnCoordinatorState,
+    observed_usage: &mut Option<UsageTotals>,
+    bare_error: &mut Option<BareErrorEvidence>,
+    terminal_error_code: &mut Option<String>,
+    terminal_error_status: &mut Option<u16>,
+    raw_frame: &[u8],
+) {
+    let Ok(records) = decoder.feed(raw_frame) else {
+        return;
+    };
+    for rec in records {
+        let SseRecord::Event(ev) = rec else {
+            continue;
+        };
+        if ev.data.trim() == "[DONE]" {
+            continue;
+        }
+        let _ = coord.observe_sse_event(ev.event.as_deref(), &ev.data, raw_frame.len());
+        if let Some(bare) = extract_bare_error_evidence(ev.event.as_deref(), &ev.data) {
+            *bare_error = Some(bare);
+        }
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&ev.data) {
+            if let Some(u) = extract_usage_from_json(&parsed) {
+                *observed_usage = Some(u);
+            }
+            if parsed.get("type").and_then(|v| v.as_str()) == Some("response.failed") {
+                if let Some(code) = extract_error_code_from_json(&parsed) {
+                    *terminal_error_code = Some(code);
+                }
+                if let Some(st) = extract_error_status_from_json(&parsed) {
+                    *terminal_error_status = Some(st);
+                }
+            }
+        }
+    }
+}
+
+fn status_for_terminal(
+    kind: ocx_protocol::TerminalKind,
+    error_status: Option<u16>,
+    error_code: Option<&str>,
+) -> u16 {
+    match kind {
+        ocx_protocol::TerminalKind::Completed => 200,
+        ocx_protocol::TerminalKind::Incomplete => 200,
+        ocx_protocol::TerminalKind::Failed => error_status.unwrap_or_else(|| {
+            if error_code.is_some_and(|c| c.eq_ignore_ascii_case("server_is_overloaded")) {
+                503
+            } else {
+                502
+            }
+        }),
+    }
+}
+
+async fn send_chunk(
+    tx: &mpsc::Sender<Result<Frame<Bytes>, std::io::Error>>,
+    cancel: &CancellationToken,
+    bytes: Bytes,
+) -> bool {
+    if bytes.is_empty() {
+        return true;
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => false,
+        res = tx.send(Ok(Frame::data(bytes))) => res.is_ok(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_cancelled_relay(
+    state: &HostState,
+    request_id: String,
+    log_provider: String,
+    log_model: String,
+    mut attempts: Vec<AttemptLog>,
+    target: ResolvedTarget,
+    attempt_ordinal: usize,
+    attempt_start: Instant,
+) {
+    attempts.push(AttemptLog {
+        ordinal: attempt_ordinal,
+        provider: target.provider_id,
+        model: target.model,
+        adapter: target.provider.adapter,
+        status: 499,
+        duration_ms: attempt_start.elapsed().as_millis() as u64,
+        send_count: 1,
+        usage_status: "unreported".to_owned(),
+        usage: UsageTotals::default(),
+        total_tokens: 0,
+        stream_aborted: true,
+        error_code: Some("client_cancel".to_owned()),
+        settled: false,
+    });
+    let spend = compute_spend(&attempts);
+    state.record_request(RequestLogEntry {
+        request_id: request_id.clone(),
+        logical_request_id: request_id,
+        timestamp: now_iso8601_utc(),
+        provider: log_provider,
+        model: log_model,
+        status: 499,
+        terminal_status: None,
+        close_reason: "client_cancel".to_owned(),
+        error_code: Some("client_cancel".to_owned()),
+        terminal_source: None,
+        usage_status: "unreported".to_owned(),
+        usage: UsageTotals::default(),
+        total_tokens: 0,
+        attempts,
+        spend,
+    });
+}
