@@ -147,3 +147,16 @@ describe("restartNote", () => {
     expect(restartNote(done)).toBe(expected);
   });
 });
+
+describe("optional client warnings", () => {
+  test("a synced row with optional client warnings is partial and carries a hint", async () => {
+    const a = link(A, "alpha");
+    const h = harness([a], [status([row(a, childBlock(0))])], async () => ({ state: "synced", reason: "optional-client-warnings", exit: 0 }));
+    const document = await runHomeFanout(h.deps);
+    expect(document.children[0]).toMatchObject({ state: "synced", reason: "optional-client-warnings" });
+    expect(document.children[0]!.hint).toContain("ocx route to status");
+    expect(document.children[0]!.hint).not.toContain("alpha");
+    expect(fanoutExitCode(document)).toBe(6);
+  });
+});
+

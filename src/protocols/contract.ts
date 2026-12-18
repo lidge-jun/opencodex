@@ -86,6 +86,8 @@ export const PROTOCOL_REASON_CODES = [
   "advisor-tool-outside-model-scope",
   /** The request enforces token spend ceilings, so the separately unaccounted hosted Advisor was withheld. */
   "advisor-tool-withheld-by-spend-policy",
+  /** Auto mode server review was requested, but this route does not forward `safeguards`; no verdict can arrive. */
+  "auto-mode-review-unavailable",
 ] as const;
 export type ProtocolReasonCode = (typeof PROTOCOL_REASON_CODES)[number];
 

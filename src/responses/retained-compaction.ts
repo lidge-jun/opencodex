@@ -37,7 +37,7 @@ export function decodeRetainedCompaction(value: string): RetainedCompaction | nu
 }
 
 /** True when `item` carries a proxy-owned retained envelope marker, valid payload or not. */
-function isRetainedCompactionEnvelopeItem(item: unknown): item is { type: string; encrypted_content: string } {
+export function isRetainedCompactionEnvelopeItem(item: unknown): item is { type: string; encrypted_content: string } {
   if (!item || typeof item !== "object") return false;
   const candidate = item as { type?: unknown; encrypted_content?: unknown };
   return typeof candidate.type === "string"

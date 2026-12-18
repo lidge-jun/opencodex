@@ -36,16 +36,18 @@ describe("passthrough token override", () => {
   });
 
   test("selectForwardHeaders works without override (backward compat)", () => {
-    const headers = new Headers({ authorization: "Bearer test", "chatgpt-account-id": "acc" });
+    const headers = new Headers({ authorization: "Bearer test", "chatgpt-account-id": "acc", "x-openai-account-routing-override": "workspace" });
     const selected = selectForwardHeaders(headers);
     expect(selected.get("authorization")).toBe("Bearer test");
     expect(selected.get("chatgpt-account-id")).toBe("acc");
+    expect(selected.get("x-openai-account-routing-override")).toBe("workspace");
   });
 
   test("selectForwardHeaders applies override after forwarding", () => {
-    const headers = new Headers({ authorization: "Bearer original", "chatgpt-account-id": "main" });
+    const headers = new Headers({ authorization: "Bearer original", "chatgpt-account-id": "main", "x-openai-account-routing-override": "workspace" });
     const selected = selectForwardHeaders(headers, { accessToken: "override_tk", chatgptAccountId: "override_acc" });
     expect(selected.get("authorization")).toBe("Bearer override_tk");
     expect(selected.get("chatgpt-account-id")).toBe("override_acc");
+    expect(selected.has("x-openai-account-routing-override")).toBe(false);
   });
 });

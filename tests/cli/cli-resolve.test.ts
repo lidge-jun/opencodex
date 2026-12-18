@@ -15,6 +15,7 @@ import {
 } from "../../src/server/proxy-liveness";
 import type { ConfigDiagnostics } from "../../src/config";
 import { repoPath } from "../helpers/repo-root";
+import { pinnedServiceHomeShellAssignments } from "../../src/service/definition";
 
 const OWNERSHIP_NONE = { kind: "none", revision: 0 } as const;
 const OWNERSHIP_OWNED = {
@@ -779,5 +780,74 @@ test("resolve projects the registered service and whether it runs this CLI's exe
   expect(await serviceWith(() => record("C:\\npm\\bun.exe", "C:\\npm\\src\\cli\\index.ts", "native"))).toMatchObject({ state: "registered", runtime: "other" });
   expect(await serviceWith(() => ({ kind: "none", revision: 0, needsRepair: false }))).toEqual({ state: "none" });
   expect(await serviceWith(() => { throw new Error("EACCES"); })).toEqual({ state: "unknown" });
+});
+
+
+const RESTART_BUNDLE = {
+  ocx: "/Applications/OpenCodex.app/Contents/MacOS/ocx",
+  desktop: "/Applications/OpenCodex.app/Contents/MacOS/opencodex-desktop",
+  platform: "darwin" as const,
+};
+const RESTART_STATE = {
+  version: 2, codexHome: "/c", opencodexHome: "/h", bunPath: RESTART_BUNDLE.ocx, cliPath: null,
+} as const;
+const RESTART_REGISTERED = { kind: "state", revision: 2, needsRepair: false, state: RESTART_STATE } as const;
+type ResolveTestIo = NonNullable<Parameters<typeof runResolve>[1]>;
+
+/** Run resolve against this bundle's registered LaunchAgent; report the flag, probe count and expected job command. */
+async function resolveBundledRestart(overrides: ResolveTestIo) {
+  const lines: string[] = [];
+  const commands: string[] = [];
+  const inspectManager: NonNullable<ResolveTestIo["inspectManager"]> = (pid, port, deps) => {
+    expect([pid, port, deps?.platform]).toEqual([4242, 10110, "darwin"]);
+    commands.push(deps!.expectedCommand!(port));
+    return overrides.inspectManager?.(pid, port, deps)
+      ?? { kind: "bound", backend: "launchd", managerPid: 4242, pid: 4242, childNeedsSeparateStop: false };
+  };
+  expect(await runResolve({ json: true }, {
+    ...ioOwnership(), configDir: () => "/h", cliVersion: () => "2.100.21",
+    readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+    findLive: async () => fakeLive({ version: "2.100.17" }),
+    inspectSupervision: () => ({ kind: "none" }),
+    resolveOwnership: () => OWNERSHIP_NONE,
+    resolveState: () => RESTART_REGISTERED,
+    desktopBundle: () => RESTART_BUNDLE,
+    execPath: () => RESTART_BUNDLE.ocx,
+    ...overrides,
+    inspectManager,
+    stdout: { log: line => lines.push(line) },
+  })).toBe(0);
+  return { flag: JSON.parse(lines[0]!).restartBundledService as true | undefined, commands };
+}
+
+/** The job must run this bundle's executable on the live port with the registration's homes. */
+function expectBundledJobCommand(command: string | undefined): void {
+  expect(command?.startsWith(pinnedServiceHomeShellAssignments("/c", "/h"))).toBe(true);
+  expect(command).toContain(RESTART_BUNDLE.ocx);
+  expect(command).toContain("--port 10110");
+}
+
+test("resolve authorizes automatic restart only for an older proxy bound to this macOS bundle's service", async () => {
+  const authorized = await resolveBundledRestart({});
+  expect(authorized.flag).toBe(true);
+  expect(authorized.commands).toHaveLength(1);
+  expectBundledJobCommand(authorized.commands[0]);
+
+  const unbound = await resolveBundledRestart({ inspectManager: () => ({ kind: "unknown", reason: "job does not own proxy PID" }) });
+  expect([unbound.flag, unbound.commands.length]).toEqual([undefined, 1]);
+
+  for (const overrides of [
+    { findLive: async () => fakeLive({ version: "2.100.22" }) },
+    { findLive: async () => fakeLive({ version: "2.100.21" }) },
+    { findLive: async () => fakeLive({ version: "2.100.17", source: "config" }) },
+    { findLive: async () => fakeLive({ version: "2.100.17", role: "client" }) },
+    { resolveOwnership: () => OWNERSHIP_OWNED },
+    { resolveState: () => ({ ...RESTART_REGISTERED, state: { ...RESTART_STATE, opencodexHome: "/other" } }) },
+    { resolveState: () => ({ ...RESTART_REGISTERED, state: { ...RESTART_STATE, bunPath: "/usr/local/bin/ocx" } }) },
+    { resolveState: () => ({ ...RESTART_REGISTERED, state: { ...RESTART_STATE, launcherPath: "/opt/opencodex/bin/ocx-launcher" } }) },
+    { desktopBundle: () => ({ ...RESTART_BUNDLE, platform: "linux" as const }) },
+  ] satisfies ResolveTestIo[]) {
+    expect(await resolveBundledRestart(overrides)).toEqual({ flag: undefined, commands: [] });
+  }
 });
 

@@ -98,7 +98,7 @@ async function probe(firstStatus: 401 | 429 | 400) {
   };
   type Transport = Parameters<typeof prepareAdapterExchange>[3];
   const transport: Partial<Transport> = {
-    adapter, activeAdapter: adapter, transportToken: 0,
+    adapter, activeAdapter: adapter, transportToken: 0, triedKeyPoolKeys: new Set(),
     invalidateSameTargetRequest: () => {
       transport.transportToken = (transport.transportToken ?? 0) + 1;
       transport.sameTargetRequest = undefined;

@@ -8,7 +8,7 @@ import {
   validateHubRelayRequestHeaders,
 } from "./hub-relay";
 import type { LinkDiagnosticRecord, LinkDiagnosticSink } from "../link/diagnostics";
-import { linkRouteAllowed } from "../link/routes";
+import { linkRouteAllowed, UPSTREAM_ACCOUNT_PATH } from "../link/routes";
 import { LINK_RELAY_AUTH_FAILED_CODE } from "../link/relay-auth";
 import { isLinkPort } from "../link/ports";
 import { resolveInboundBodyLimitBytes } from "../server/request-decompress";
@@ -261,7 +261,7 @@ function linkRequestHeaders(
 ): Headers {
   const omitted = new Set<string>([...REQUEST_OMITTED_HEADERS, ...CALLER_CREDENTIAL_HEADERS, ...connectionNamed]);
   const headers = filterRelayHeaders(source, undefined, omitted);
-  if (pathname === "/v1/usage") headers.set("x-opencodex-api-key", admissionKey);
+  if (pathname === "/v1/usage" || pathname === UPSTREAM_ACCOUNT_PATH) headers.set("x-opencodex-api-key", admissionKey);
   else headers.set("authorization", `Bearer ${admissionKey}`);
   return headers;
 }

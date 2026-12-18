@@ -1,0 +1,18 @@
+---
+title: Modo enrutado de Codex Desktop
+description: Mantenga disponible Enviar en Codex Desktop con una cuenta de ChatGPT agotada mientras otro proveedor de OpenCodex esté disponible, configurado con una sola confirmación.
+---
+
+Esta página continúa [Compatibilidad experimental de escritorio en Windows](/es/guides/codex-integration/#experimental-windows-desktop-compatibility) de la guía de integración de Codex. El certificado, la autorización de Desktop, las comprobaciones de enrutamiento y la preferencia de inicio descritos allí se aplican aquí sin cambios.
+
+## Configurar todo
+
+Para mantener Enviar abierto mientras la cuenta de ChatGPT está agotada y otro proveedor está disponible, use **Configurar todo** después de autorizar las acciones de Desktop. Una sola confirmación prepara el certificado y registra su confianza, inicia el servicio, activa **Reanudar la observación al iniciar OpenCodex** y **Mantener el envío abierto mientras otro proveedor esté disponible**, e inicia esa política enrutada de inmediato. Un proveedor de API habilitado con una clave activa puede contar aunque no tenga un endpoint de cuota. Su propia facturación y sus límites de tasa siguen aplicándose. Un proveedor cuya cuota se informa como agotada no cuenta. Un certificado ya preparado solo se registra como de confianza si conserva la huella digital mostrada cuando confirmó. Si la configuración se detiene a medias, elija **Actualizar estado**, resuelva cualquier requisito previo indicado y luego elija **Configurar todo** y confirme de nuevo. Los pasos ya completados se omiten. Cuando la configuración termine correctamente, guarde los borradores, cierre Codex y elija **Abrir Codex** en el panel.
+
+Si la configuración se detiene después de guardar las preferencias de inicio, por ejemplo porque la activación enrutada fue rechazada o se perdió su respuesta, el panel muestra dos resultados separados. Las preferencias guardadas siguen activadas y se aplican en el próximo inicio de OpenCodex. El estado actual del servicio se muestra junto a ellas y puede seguir siendo observación. No se reintenta nada automáticamente.
+
+Si el panel indica que el enrutamiento nativo ya no coincide, revise la integración, guarde los borradores y cierre Codex. Elija **Detener servicio** y luego **Configurar todo** para verificar el enrutamiento actual antes de volver a usar **Abrir Codex**. Puede reutilizar el certificado de confianza.
+
+## En cada inicio de OpenCodex
+
+Con ambas preferencias de inicio activadas, cada inicio de OpenCodex reanuda la observación y la política enrutada sin ninguna acción ni código. Si la observación de inicio no puede arrancar (falta un requisito previo o falla la sincronización de inicio descrita en la guía de integración de Codex), el servicio permanece apagado y el proxy registra una advertencia. Si la observación arranca pero se rechaza la activación enrutada, el servicio sigue observando y el proxy advierte que solo la política enrutada no se inició. Las acciones interactivas del panel, incluida **Abrir Codex** después de un inicio normal o una actualización de Codex y el cambio de estos ajustes, siguen requiriendo una autorización de Desktop válida. Cuando caduque, obtenga un nuevo código de un solo uso y vuelva a autorizar. El interruptor enrutado guarda `"desktopCompatibility": { "startOnProxyStart": true, "routedProviderUnlock": true }` y además mueve un servicio en ejecución dentro o fuera de la política enrutada de inmediato, y finaliza primero una prueba de 3 minutos en curso. La corrección sigue aplicándose a toda la cuenta. Los turnos de GPT siguen llegando a la cuenta agotada y fallan en el proveedor.

@@ -10,6 +10,7 @@ import type {
 import { MODEL_ADAPTER_OVERRIDE_ALLOWED } from "../types";
 import { sanitizeLogMetadataString } from "../lib/redact";
 import type { InboundWire, ModelWireDefault, ProviderAuthKind } from "./registry";
+import { createInferenceProviderObserver, type InferenceProviderObserver } from "../usage/inference-provider";
 
 const SERVICE_TIER_ADAPTERS = new Set(["openai-chat", "openai-responses"]);
 const FAST_WIRE_ADAPTERS: Readonly<Record<FastWire["kind"], ReadonlySet<string>>> = {
@@ -73,7 +74,7 @@ export interface ResolvedFastPolicy {
 }
 
 /** Adapter-owned response observer paired with the exact body that adapter serialized. */
-export interface AdapterTierMetadata {
+export interface AdapterTierMetadata extends Partial<InferenceProviderObserver> {
   readonly outcome: AttemptTierOutcome;
   observeResponseServiceTier(value: unknown): void;
   markResponseUnparseable(): void;
@@ -330,6 +331,7 @@ export function createAdapterTierMetadata(
   wireValue: string | null,
 ): AdapterTierMetadata | undefined {
   if (!context || !decision) return undefined;
+  const inferenceProvider = createInferenceProviderObserver();
 
   const callerMarker = canonicalFastTierMarker(context.callerTier);
   // Two different questions, and conflating them mislabels the record.
@@ -370,6 +372,7 @@ export function createAdapterTierMetadata(
     delete outcome.callerFastSuppressedByConfig;
     return {
       outcome,
+      ...inferenceProvider,
       observeResponseServiceTier(value: unknown) {
         const sanitized = boundedServiceTier(value);
         if (sanitized) outcome.responseServiceTier = sanitized;
@@ -413,6 +416,7 @@ export function createAdapterTierMetadata(
     && context.responseTierAuthoritative !== false;
   return {
     outcome,
+    ...inferenceProvider,
     observeResponseServiceTier(value: unknown) {
       if (typeof value !== "string" || !value.trim()) {
         if (value !== undefined && responseCanConfirmFast) {
@@ -467,6 +471,13 @@ export function emittedFastWire(
   }
   const tier = typeof record?.service_tier === "string" ? record.service_tier : null;
   return [tier === null ? null : "service-tier", tier];
+}
+
+/** Bind a scalar to the serialized text. A later rebuild replaces both, an unproven edit returns null. */
+export function captureServiceTier(text: string, body: unknown): (sent: BodyInit | null | undefined) => string | undefined | null {
+  const value = isPlainRecord(body) ? body.service_tier : null;
+  const tier = value === undefined || typeof value === "string" ? value : null;
+  return sent => sent === text ? tier : null;
 }
 
 /** Pure tier state machine. B1 normalizes canonical Fast on classified inherit routes. */

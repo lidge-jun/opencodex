@@ -26,6 +26,7 @@ import { createUpdatePlanToken } from "./orchestrated-token.mjs";
 import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { proxyIdentityAt } from "../server/proxy-liveness";
 import { probeSpawn, probeSpawnSync } from "./mutation-guard.mjs";
+import { windowsDesktopInstall } from "../desktop-update/install";
 import { orchestratedUpdateStderrLine } from "./orchestrated-stderr.mjs";
 
 type Request = Extract<OrchestratedUpdateArgs, { ok: true }>;
@@ -51,11 +52,19 @@ export function classifyPlanRuntimeOwner(identity: ServingIdentity, owner: Servi
   return { runtimeOwner, permits: !uncertain && !identityUnknown && policy.mayReplacePackage };
 }
 
+export function classifyOrchestratedInstall(input: { installer: DetectedInstaller; path: string },
+  probes: { windowsDesktop?: () => boolean } = {}): ReturnType<OrchestratedPlanDeps["install"]> {
+  const desktopPath = /(?:[\\/]\.opencodex-desktop[\\/]|\.app[\\/]Contents[\\/])/i.test(input.path)
+    || (input.installer === "standalone" && (probes.windowsDesktop?.() ?? false));
+  return { installer: input.installer, cliRoot: input.path, desktopPath };
+}
+
 const defaultDeps: OrchestratedPlanDeps = {
   install() {
     const installer = detectInstallOwnership().installer;
     const path = installer === "standalone" ? process.execPath : resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-    return { installer, cliRoot: realpathSync.native(path), desktopPath: /(?:[\\/]\.opencodex-desktop[\\/]|\.app[\\/]Contents[\\/])/i.test(path) };
+    const classified = classifyOrchestratedInstall({ installer, path }, { windowsDesktop: () => !!windowsDesktopInstall() });
+    return { ...classified, cliRoot: realpathSync.native(path) };
   },
   currentVersion: packageVersion,
   async identity() {

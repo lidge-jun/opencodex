@@ -186,6 +186,16 @@ function runStatusProbe(options: {
     }
 
     const script = `
+      // Native npm installs under machine-wide prefixes are independent of HOME and PATH.
+      // Keep this subprocess hermetic without hiding any of its fixture executables.
+      const fs = require("node:fs");
+      const realExistsSync = fs.existsSync;
+      fs.existsSync = path => {
+        const text = String(path);
+        if (["/usr/lib/node_modules/", "/usr/local/lib/node_modules/", "/opt/homebrew/lib/node_modules/"]
+          .some(root => text.startsWith(root)) && text.includes("/vendor/") && text.endsWith("/bin/codex")) return false;
+        return realExistsSync(path);
+      };
       const { collectClientConnectionStatus, handleConnectCommand } = require("./src/cli/connect");
       const { readFileSync } = require("node:fs");
       const { join } = require("node:path");

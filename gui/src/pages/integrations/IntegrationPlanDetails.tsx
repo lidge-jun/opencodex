@@ -1,5 +1,6 @@
 import { useT, type TKey } from "../../i18n/shared";
 import type { FileIntegrationClientId, IntegrationMutationPlan, IntegrationPlanChangeKind, IntegrationPlanForeignEdit, IntegrationPlanOperation } from "./integration-api";
+import { copilotRefusalKey } from "./refusal-copy";
 
 export interface LabeledIntegrationPlan {
   clientId: FileIntegrationClientId;
@@ -43,7 +44,7 @@ const REFUSAL_KEYS: Partial<Record<string, TKey>> = {
 
 function Plan({ plan, missingStorePath }: { plan: IntegrationMutationPlan; missingStorePath?: string }) {
   const t = useT();
-  const refusalKey = plan.refusalReason ? REFUSAL_KEYS[plan.refusalReason] : undefined;
+  const refusalKey = plan.refusalReason ? copilotRefusalKey(plan.refusalReason) ?? REFUSAL_KEYS[plan.refusalReason] : undefined;
   // A missing store is the one superseded refusal the operator fixes by hand, so it names the fix.
   // The plan names no file; a caller holding the status row passes its path, because the open
   // dialog covers the status notice that would otherwise say where to create it.
