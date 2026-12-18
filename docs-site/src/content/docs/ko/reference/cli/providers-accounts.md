@@ -7,11 +7,21 @@ description: 제공자 설정, 자격 증명, 할당량, 모델 카탈로그 명
 
 ## 급하지 않은 텍스트 작업을 Batch로 맡기기
 
-`ocx batch submit`은 공식 `openai-apikey` 제공자의 활성 키로 독립적인 텍스트 요청을 OpenAI 비동기 Batch API에 보냅니다. ChatGPT 구독과 별도로 API 프로젝트 크레딧을 사용합니다. Batch는 기본적으로 꺼져 있습니다. 켜려면 `config.json`에 다음을 추가하세요.
+Batch는 기본적으로 꺼져 있습니다. 기존 작업을 조회하는 기기에는 `config.json`에 다음 설정을 사용하세요.
+
+```json
+{ "openaiBatch": { "access": "read-only" } }
+```
+
+로컬 Batch CLI에서 `list`, `status`, `results`로 조회할 수 있습니다. 검토와 미리보기는 오프라인으로 동작합니다. 두 유료 명령은 키 조회와 업로드 전에 중단됩니다. 이 설정은 같은 키를 가진 다른 프로그램에 적용되지 않으므로 [필요한 읽기 권한만 부여한 프로젝트 키](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)를 사용하세요.
+
+유료 제출을 담당하는 운영자의 별도 환경에는 아래 설정을 사용합니다. 두 형식 중 하나만 선택하세요. `enabled`가 `false`여도 `access`와 함께 지정하면 오류가 납니다.
 
 ```json
 { "openaiBatch": { "enabled": true } }
 ```
+
+운영자가 `ocx batch submit`을 실행하면 공식 `openai-apikey` 제공자의 활성 키로 독립적인 텍스트 요청을 OpenAI 비동기 Batch API에 보냅니다. ChatGPT 구독과 별도로 API 프로젝트 크레딧을 사용합니다.
 
 [Batch 지원 모델](https://platform.openai.com/docs/guides/batch)을 선택하고 먼저 미리보기를 실행하세요. 미리보기는 설정, 키, 네트워크가 필요 없습니다.
 

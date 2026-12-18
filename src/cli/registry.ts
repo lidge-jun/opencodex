@@ -13,7 +13,11 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   {
     name: "batch", usage: "ocx batch <submit|review|approve|list|status|results> [options]",
     summary: "Review, submit and retrieve independent text tasks with OpenAI Batch.",
-    details: ["Review and dry runs work offline. Live commands use the active key of the local official OpenAI provider and require openaiBatch.enabled and a direct route. Paid submit and approve refuse agent-driven runs. Approve also requires an interactive confirmation that defaults to No. No running proxy or open chat required."],
+    details: [
+      "Review and dry runs work offline. Live commands use the active key of the local official OpenAI provider over a direct route.",
+      'Set openaiBatch.access to "read-only" for list, status and results. Omit enabled in this mode.',
+      "Paid submit and approve require openaiBatch.enabled=true and refuse agent-driven runs. Approve also requires interactive confirmation with a default of No. No running proxy or open chat required.",
+    ],
   },
   {
     name: "codex-provider",

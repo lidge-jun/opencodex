@@ -350,8 +350,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   skills?: OcxSkillsConfig;
   /** Opt-in process-local aggregate request metrics on the authenticated management plane. */
   metricsExport?: { enabled?: boolean };
-  /** Opt-in operator CLI for OpenAI Batch jobs (`ocx batch`); off unless `enabled` is true. */
-  openaiBatch?: { enabled?: boolean };
+  /** Batch is off by default. Read-only access permits job and result queries without submission. */
+  openaiBatch?: { enabled?: boolean; access?: never } | { access: "read-only"; enabled?: never };
   /** Opt-in explicit Antigravity CLI task delegation (`ocx agy-task`); off unless `enabled` is true. */
   agyDelegation?: OcxAgyDelegationConfig;
   telemetry?: OcxTelemetryConfig;

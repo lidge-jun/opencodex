@@ -779,7 +779,11 @@ export function openaiBatchConfigError(value: unknown): string | null {
   if (!raw || !Object.hasOwn(raw, "openaiBatch") || raw.openaiBatch === undefined) return null;
   const openaiBatch = rawConfigRecord(raw.openaiBatch);
   if (!openaiBatch) return "schema_invalid: openaiBatch: must be an object or omitted";
-  if (Object.keys(openaiBatch).some(key => key !== "enabled")) return "schema_invalid: openaiBatch: contains an unsupported field";
+  if (Object.keys(openaiBatch).some(key => key !== "enabled" && key !== "access")) return "schema_invalid: openaiBatch: contains an unsupported field";
+  if (Object.hasOwn(openaiBatch, "access")) {
+    if (Object.hasOwn(openaiBatch, "enabled")) return "schema_invalid: openaiBatch: choose either enabled or access";
+    if (openaiBatch.access !== "read-only") return "schema_invalid: openaiBatch.access: expected read-only";
+  }
   if (openaiBatch.enabled !== undefined && typeof openaiBatch.enabled !== "boolean") return "schema_invalid: openaiBatch.enabled: must be a boolean";
   return null;
 }
