@@ -319,6 +319,20 @@ describe("agy-delegation runner and workspace security", () => {
     expect(result.diagnostics.code).toBe("delegation_disabled");
   });
 
+  test("keeps configured and requested workspaces separate from the application home", async () => {
+    const fs = { realpath: async (path: string) => path, isDirectory: async () => true };
+    const options = { fs, platform: "win32" as const, configDir: "C:/Parent/State" };
+    const repo = "C:/parent/work";
+    for (const dir of ["C:/PARENT", "C:/parent/state", "C:/parent/State/sub"]) {
+      expect(await validateAuthorizedWorkspace(dir, [dir], options)).toMatchObject({ ok: false, code: "workspace_not_authorized" });
+    }
+    expect((await validateAuthorizedWorkspace(repo, ["C:/parent"], options)).ok).toBe(false);
+    expect((await validateAuthorizedWorkspace(repo, ["C:/parent", repo], options)).ok).toBe(true);
+    for (const dir of ["C:/parent/state-tools", "D:/parent"]) {
+      expect((await validateAuthorizedWorkspace(dir, [dir], options)).ok).toBe(true);
+    }
+  });
+
   test("enforces workspace allowlist, rejects symlinks escaping root, OPENCODEX_HOME, and Windows cross-drive/case rules", async () => {
     const root = makeTempDir("ocx-agy-ws-");
     const configDir = join(root, "ocx-home");
