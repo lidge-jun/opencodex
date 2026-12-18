@@ -2,7 +2,7 @@ import { ConfigMutationLockError } from "../config";
 import { deriveOAuthDefaultModel, deriveOAuthProviderConfig } from "../providers/derive";
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
 import { ANTHROPIC_CODE_REDIRECT_URI, loginAnthropic, refreshAnthropicToken } from "./anthropic";
-import type { OAuthProviderDef } from "./index";
+import type { OAuthProviderDef } from "./provider-table";
 import {
   clearOAuthRefreshIntent, clearOAuthRefreshIntentIfMatch, markOAuthRefreshIntentCleanupPending,
   OAuthRefreshIntentIOError, type OAuthRefreshIntent, type OAuthRefreshIntentCleanupPending,
