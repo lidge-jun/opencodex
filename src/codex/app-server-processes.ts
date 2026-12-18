@@ -106,6 +106,7 @@ function powerShellSingleQuotedIgnoreCaseMatch(patternSource: string): string {
 }
 
 export interface CodexAppServerProcess {
+  executable?: string;
   pid: number;
   commandLine: string;
 }
@@ -641,7 +642,11 @@ export function listCodexAppServerProcesses(io: CodexAppServerProcessIo = {}): C
     if (seen.has(snapshot.pid)) continue;
     if (!isCodexAppServerCommandLine(snapshot.commandLine, snapshot.executable)) continue;
     seen.add(snapshot.pid);
-    matched.push({ pid: snapshot.pid, commandLine: snapshot.commandLine });
+    matched.push({
+      pid: snapshot.pid,
+      commandLine: snapshot.commandLine,
+      ...(snapshot.executable ? { executable: snapshot.executable } : {}),
+    });
   }
   return matched;
 }
@@ -1437,6 +1442,8 @@ export interface AfterCatalogWriteAppServerOptions {
    * wrong one leaves a stale app-server serving a roster that no longer exists.
    */
   excludePids?: readonly number[];
+  /** Restrict a stop to another lifecycle owner after handling the SSH server. */
+  includeProcess?: (process: CodexAppServerProcess) => boolean;
 }
 
 export interface AfterCatalogWriteAppServerResult {
@@ -1471,7 +1478,7 @@ export function afterCatalogWriteHandleAppServers(
     return { processes: staleProcesses, warned: true, hint };
   }
   const processes = listCodexAppServerProcesses(options.io)
-    .filter(process => !excluded.has(process.pid));
+    .filter(process => !excluded.has(process.pid) && (options.includeProcess?.(process) ?? true));
   if (processes.length === 0) {
     return { processes, warned: false, hint };
   }

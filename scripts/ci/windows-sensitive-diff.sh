@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Decide whether a pull request needs the nine Windows suite shards.
+# Flag Windows-sensitive pull requests for the next verification batch on dev.
 #
-# The Windows leg costs nine runners for up to thirty minutes, so ordinary pull
-# requests skip it. Before this selector it ran only on a manual lane=all
-# dispatch, and #6639, #6556, #6605 and #6606 each landed green while breaking
-# Windows; the breakage surfaced days later on a dispatch. A pull request is now
-# Windows-sensitive when either:
+# Windows jobs run separately from pull requests. Changes in #6639, #6556, #6605
+# and #6606 broke Windows despite green PR checks. Flag a pull request when either:
 #   - the changes job's 'windows' path filter matched (PATH_SELECTED=true), or
 #   - an ADDED line under src/ or tests/ names a Windows marker (see markers below).
 #
@@ -26,12 +23,12 @@ selected="${PATH_SELECTED:-}"
 emit() {
   printf 'windows=%s\n' "$1" >> "$GITHUB_OUTPUT"
   printf 'windows-sensitive: %s (%s)\n' "$1" "$2"
-  # Pull requests never run the Windows shards (AGENTS.md CI policy), so a sensitive one only
-  # gets a non-blocking notice: a maintainer dispatches lane=all on its branch before merging.
+  # Keep the notice and job summary aligned with the batched merge policy in MAINTAINERS.md.
   if [ "$event" = "pull_request" ] && [ "$1" = "true" ]; then
-    printf '::notice title=Windows-sensitive::Windows-sensitive (%s): dispatch Cross-platform CI lane=all on this branch before merge\n' "$2"
+    local guidance="PR checks skip the Windows shards. After a batch of merges, a maintainer runs Cross-platform CI (lane=all) on dev."
+    printf '::notice title=Windows-sensitive::Windows-sensitive (%s). %s\n' "$2" "$guidance"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-      printf '**Windows-sensitive** (%s): pull requests do not run the Windows shards; dispatch Cross-platform CI `lane=all` on this branch before merge.\n' "$2" >> "$GITHUB_STEP_SUMMARY"
+      printf '**Windows-sensitive** (%s). %s\n' "$2" "$guidance" >> "$GITHUB_STEP_SUMMARY"
     fi
   fi
 }

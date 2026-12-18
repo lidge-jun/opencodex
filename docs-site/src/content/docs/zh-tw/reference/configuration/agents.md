@@ -28,7 +28,7 @@ Agent 設定控制要廣告哪個 Codex 協作介面，以及 opencodex 如何�
 
 `plaintextV2AgentMessages` 在新設定中未設定；明確設為 `true` 或選擇 `multiAgentMode: "v2-plaintext"` 均會啟用此實驗路徑。模式不會覆寫獨立布林值，因此離開模式後仍遵循其原值。透過儀表板確認，或執行 `ocx v2 mode v2-plaintext --live --acknowledge-plaintext-agent-messages` 進入。管理 API 的 `PUT /api/v2` 首次進入時須提供 `plaintextAgentMessagesAcknowledged: true`。
 
-呼叫方必須使用 Responses，最終目的地必須是標準 ChatGPT Codex forward 傳輸：`adapter: "openai-responses"`、`authMode: "forward"`，以及確切網址 `https://chatgpt.com/backend-api/codex`。API 金鑰 provider、自訂相容閘道、其他最終 provider 及非 Responses 呼叫不會被改寫。啟用編譯也影響既有 V2 工作階段後續的合格請求；既有密文不會被解密，已儲存歷史不會改寫，停用也不會刪除歷史、provider 請求或本機回應／除錯狀態中已保留的副本。HTTPS 與驗證仍啟用。
+呼叫方必須使用 Responses，最終目的地必須是標準 ChatGPT Codex forward 傳輸：`adapter: "openai-responses"`、`authMode: "forward"`，以及確切網址 `https://chatgpt.com/backend-api/codex`。這是預設條件。若要測試在官方 OpenAI API 上執行的子代理產生的**新** V2 訊息，還需在代理程序中設定 `OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1`，並為傳送方模型啟用既有的明文設定。此開關只額外放行向 `https://api.openai.com/v1/responses` 傳送、使用金鑰驗證的 `openai-responses` 配接器。子代理的回覆因此可被接收方 provider 讀取，並可能保留在歷史中。自訂閘道、其他最終 provider 及非 Responses 呼叫仍不會被改寫；兩個開關都不會解碼較早的訊息。啟用編譯也影響既有 V2 工作階段後續的合格請求；既有密文不會被解密，已儲存歷史不會改寫，停用也不會刪除歷史、provider 請求或本機回應／除錯狀態中已保留的副本。HTTPS 與驗證仍啟用。
 
 啟用任一設定時，持久保存的本機重放狀態只供相同獲准的 opencodex 呼叫方身分及請求自身非空白的 `thread-id` 使用。沒有 opencodex 呼叫方身分的 loopback Responses WebSocket 可在記憶體中保留該連線及自身 `thread-id` 的歷史。新回應若超出重放預算，代理會略過該回應的保留，並保留現有的重放項目。無法重放時，請省略 `previous_response_id` 並重送完整對話。啟用期間保留的狀態停用後仍維持綁定。預設 `v1` 對未綁定狀態保留原有父執行緒範圍續接行為。
 

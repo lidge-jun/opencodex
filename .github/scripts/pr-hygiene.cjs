@@ -74,6 +74,13 @@ function isBehaviorPath(path) {
   return BEHAVIOR_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
+// Other Markdown under src/ can be a runtime input. Only this contributor guide
+// has a known documentation role, and only an in-place text edit qualifies.
+function isSourceGuideEdit(file) {
+  return file.filename === "src/AGENTS.md" && file.status === "modified" &&
+    !file.previous_filename && typeof file.patch === "string" && file.patch.startsWith("@@");
+}
+
 function isTestPath(path) {
   return TEST_PREFIXES.some((prefix) => path.startsWith(prefix)) || TEST_FILE_PATTERN.test(path);
 }
@@ -167,9 +174,9 @@ function assessHygiene({ files = [], labels = [] }) {
   // A file whose patch is entirely comments changed no behavior. Renamed-from
   // paths carry no patch of their own, so they are judged by the file that
   // carries them.
-  const commentOnlyPaths = new Set(
+  const nonBehaviorEdits = new Set(
     files
-      .filter((file) => isCommentOnlyChange(file.patch))
+      .filter((file) => isSourceGuideEdit(file) || isCommentOnlyChange(file.patch))
       .flatMap((file) =>
         file.previous_filename
           ? [file.filename, file.previous_filename]
@@ -177,7 +184,7 @@ function assessHygiene({ files = [], labels = [] }) {
       ),
   );
   const behaviorChanged = allPaths.some(
-    (path) => isBehaviorPath(path) && !commentOnlyPaths.has(path),
+    (path) => isBehaviorPath(path) && !nonBehaviorEdits.has(path),
   );
   // Deleted tests add no coverage and must not satisfy the regression gate.
   const testsChanged = allPaths.some(

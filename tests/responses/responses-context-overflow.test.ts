@@ -122,6 +122,39 @@ function request(serverUrl: string, model: string, stream: boolean, input?: unkn
   });
 }
 
+/** Anthropic's own wording for an input larger than the model window (HTTP 400, not 413). */
+const ANTHROPIC_PROMPT_TOO_LONG = "prompt is too long: 1103502 tokens > 1000000 maximum";
+
+function upstreamError(status: number, body: Record<string, unknown>, onHit?: () => void): ReturnType<typeof Bun.serve> {
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      onHit?.();
+      return Response.json(body, { status });
+    },
+  });
+  upstreams.push(upstream);
+  return upstream;
+}
+
+function anthropicError(error: Record<string, unknown>, onHit?: () => void): ReturnType<typeof Bun.serve> {
+  return upstreamError(400, { type: "error", error, request_id: "req_fixture" }, onHit);
+}
+
+function anthropicPromptTooLong(onHit?: () => void, message = ANTHROPIC_PROMPT_TOO_LONG): ReturnType<typeof Bun.serve> {
+  return anthropicError({ type: "invalid_request_error", message }, onHit);
+}
+
+/** A plain HTTP error body whose classification must not become context_length_exceeded. */
+async function ordinaryFailure(response: Response): Promise<{ message: string; type: string; code?: string }> {
+  expect(response.status).toBe(400);
+  expect(response.headers.get("content-type")).toContain("application/json");
+  const body = await response.json() as { error: { message: string; type: string; code?: string } };
+  expect(body.error.code).not.toBe("context_length_exceeded");
+  return body.error;
+}
+
 async function responseFailed(response: Response): Promise<Record<string, unknown>> {
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toContain("text/event-stream");
@@ -264,6 +297,147 @@ describe("Responses provider input overflow", () => {
       } finally {
         await server.stop(true);
       }
+    }
+  });
+
+  // A direct Anthropic route answers an oversized history with HTTP 400 and its own wording.
+  // Codex only marks the context full (and compacts next turn) on context_length_exceeded.
+  test("a streaming Anthropic 400 prompt-too-long ends as a terminal context failure with the provider wording", async () => {
+    let hits = 0;
+    const upstream = anthropicPromptTooLong(() => { hits += 1; });
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const failed = await responseFailed(await request(String(server.url), "target/kimi-k3", true));
+      expect(failed.status).toBe("failed");
+      expect(failed.retryable).toBe(false);
+      expect(failed.error).toEqual({
+        message: ANTHROPIC_PROMPT_TOO_LONG,
+        type: "invalid_request_error",
+        code: "context_length_exceeded",
+      });
+      expect(hits).toBe(1);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("a non-streaming Anthropic 400 prompt-too-long keeps HTTP 400 with the context code", async () => {
+    const upstream = anthropicPromptTooLong();
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "target/kimi-k3", false);
+      expect(response.status).toBe(400);
+      const body = await response.json() as { error: { message: string; type: string; code: string } };
+      expect(body.error.code).toBe("context_length_exceeded");
+      expect(body.error.type).toBe("invalid_request_error");
+      expect(body.error.message).toContain(ANTHROPIC_PROMPT_TOO_LONG);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("an Anthropic 400 that only quotes the overflow wording keeps its ordinary classification", async () => {
+    const upstream = anthropicPromptTooLong(undefined, "Invalid 'tools[0].function.name': 'prompt is too long: 1 tokens > 0 maximum'");
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "target/kimi-k3", true);
+      expect(response.status).toBe(400);
+      const body = await response.json() as { error: { code: string } };
+      expect(body.error.code).not.toBe("context_length_exceeded");
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  // The leaf message is itself a definite verdict, so only the parameter validation record
+  // (param + invalid_value) keeps it from reading as an overflow.
+  test("a 400 parameter validation record whose message is an overflow verdict stays ordinary", async () => {
+    const upstream = anthropicError({
+      type: "invalid_request_error",
+      message: "prompt is too long: 1 tokens > 0 maximum",
+      param: "tools[0].function.name",
+      code: "invalid_value",
+    });
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      await ordinaryFailure(await request(String(server.url), "target/kimi-k3", true));
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  // "too many tokens" is a definite overflow phrase; the per-minute window makes it a throughput
+  // limit, which compacting cannot fix, so a streaming client keeps the ordinary JSON relay instead
+  // of the terminal context failure.
+  test("a 400 per-minute token limit keeps the ordinary relay", async () => {
+    const wording = "too many tokens per minute: limit 40000, requested 52000";
+    const upstream = anthropicPromptTooLong(undefined, wording);
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "target/kimi-k3", true);
+      expect(response.status).toBe(400);
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect((await response.json() as { error: { message: string } }).error.message).toContain(wording);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test.each([true, false])("an unrelated Anthropic 400 keeps its status and wording (stream=%s)", async stream => {
+    const wording = "max_tokens: 999999 > 64000, which is the maximum allowed number of output tokens for kimi-k3";
+    const upstream = anthropicPromptTooLong(undefined, wording);
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const error = await ordinaryFailure(await request(String(server.url), "target/kimi-k3", stream));
+      expect(error.type).toBe("invalid_request_error");
+      expect(error.message).toContain(wording);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("a translated route's 422 worded overflow is reported as a context failure on HTTP 400", async () => {
+    const wording = "This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens. Please reduce the length of the messages.";
+    const upstream = upstreamError(422, { error: { message: wording, type: "invalid_request_error", code: null } });
+    saveConfig(config({ target: provider("openai-chat", upstream) }));
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "target/kimi-k3", false);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: { message: wording, type: "invalid_request_error", code: "context_length_exceeded" },
+      });
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("compaction recovery observes the worded overflow with the upstream status", async () => {
+    const upstream = anthropicPromptTooLong();
+    const next = config({ target: provider("anthropic", upstream) });
+    saveConfig(next);
+    const events: Array<Record<string, unknown>> = [];
+    const release = acquireOwnedSpendHome();
+    try {
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "target/kimi-k3", stream: false, input: "oversized turn" }),
+      }), next, { model: "", provider: "" } as RequestLogContext, {
+        onCompactionRecoveryAdapterEvent: event => { events.push({ ...event }); },
+      });
+      expect(response.status).toBe(400);
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "error", status: 400, code: "context_length_exceeded", message: ANTHROPIC_PROMPT_TOO_LONG,
+      }));
+    } finally {
+      release();
     }
   });
 

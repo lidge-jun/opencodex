@@ -521,7 +521,13 @@ describe("Windows and nightly CI contracts", () => {
         // else does; the PR still never runs the Windows shards (AGENTS.md CI policy).
         const notice = (scenario.event ?? "pull_request") === "pull_request" && scenario.expected === "true";
         expect(result.stdout.includes("::notice title=Windows-sensitive::")).toBe(notice);
-        expect(existsSync(summary) && readFileSync(summary, "utf8").includes("lane=all")).toBe(notice);
+        expect(existsSync(summary)).toBe(notice);
+        if (notice) {
+          for (const text of [result.stdout, readFileSync(summary, "utf8")]) {
+            expect(text).toMatch(/after a batch of merges.*lane=all.*on dev\b/i);
+            expect(text).not.toMatch(/on this branch|before merg/i);
+          }
+        }
       } finally { rmSync(directory, { recursive: true, force: true }); }
     }
   }, 30_000);

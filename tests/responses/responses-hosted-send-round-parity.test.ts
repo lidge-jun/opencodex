@@ -8,10 +8,12 @@
  * before it existed, the Combo path and the direct path already agreed at two sends, and a regression
  * to one send on either path would cut the hosted turn short.
  */
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ADAPTER_REGISTRY } from "../../src/adapters/registry";
+import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { handleResponses } from "../../src/server/responses/core";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
@@ -73,7 +75,7 @@ function terminalEvent(body: string): string | undefined {
   return types.filter(type => type === "response.completed" || type === "response.failed" || type === "response.incomplete" || type === "error").at(-1);
 }
 
-async function hostedSearchTurn(model: "a/m" | "combo/auto") {
+async function hostedSearchTurn(model: "a/m" | "combo/auto", retry = false, log: RequestLogContext = { model: "", provider: "" }) {
   let modelSends = 0;
   let searches = 0;
   globalThis.fetch = (async (input: string | URL | Request) => {
@@ -89,7 +91,10 @@ async function hostedSearchTurn(model: "a/m" | "combo/auto") {
       a: {
         adapter: "openai-chat", authMode: "key", apiKey: "synthetic-key", baseUrl: "https://synthetic.invalid/v1",
         liveModels: false, models: ["m"], transientRetryOn5xx: { attempts: 1 },
-        fetch: (async () => chatRound(++modelSends)) as unknown as typeof fetch,
+        fetch: (async () => {
+          const send = ++modelSends;
+          return retry && send === 2 ? new Response("fixture refusal", { status: 500 }) : chatRound(send);
+        }) as unknown as typeof fetch,
       },
     },
     combos: { auto: { strategy: "failover", targets: [{ provider: "a", model: "m" }] } },
@@ -100,7 +105,7 @@ async function hostedSearchTurn(model: "a/m" | "combo/auto") {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model, stream: true, input: "Search for x", tools: [{ type: "web_search" }] }),
   });
-  const response = await handleResponses(request, config, { model: "", provider: "" });
+  const response = await handleResponses(request, config, log);
   const terminal = terminalEvent(await response.text());
   return { status: response.status, terminal, modelSends, searches };
 }
@@ -111,4 +116,47 @@ test("a hosted search turn sends both model rounds for a direct request and a Co
   const combo = await hostedSearchTurn("combo/auto");
   expect(direct).toEqual({ status: 200, terminal: "response.completed", modelSends: 2, searches: 1 });
   expect(combo).toEqual({ status: 200, terminal: "response.completed", modelSends: 2, searches: 1 });
+});
+
+
+test("a hosted search header retry omits the partial request charge and retains both token readings", async () => {
+  const originalCreate = ADAPTER_REGISTRY["openai-chat"].create;
+  const adapterSpy = spyOn(ADAPTER_REGISTRY["openai-chat"], "create").mockImplementation((...args) => {
+    const adapter = originalCreate(...args);
+    return {
+      ...adapter,
+      async fetchResponse(request, ctx) {
+        if (!ctx?.executor) throw new Error("expected a routed executor");
+        const send = () => ctx.executor!(request.url, {
+          method: request.method, headers: request.headers, body: request.body, signal: ctx.abortSignal,
+        });
+        ctx.onPhysicalSend?.({ ordinal: 1 });
+        const first = await send();
+        if (first.ok) return first;
+        await first.body?.cancel();
+        ctx.onPhysicalSend?.({ ordinal: 2, recovery: "connection-reset" });
+        return send();
+      },
+      async *parseStream(...params) {
+        for await (const event of adapter.parseStream(...params)) {
+          if (event.type === "done" && event.usage) {
+            yield { ...event, usage: { ...event.usage, providerCost: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 } } };
+          } else {
+            yield event;
+          }
+        }
+      },
+    };
+  });
+  try {
+    const log: RequestLogContext = { model: "", provider: "" };
+    expect(await hostedSearchTurn("a/m", true, log)).toEqual({
+      status: 200, terminal: "response.completed", modelSends: 3, searches: 1,
+    });
+    expect(log.usage).toMatchObject({ inputTokens: 4, outputTokens: 2 });
+    expect(log.usage?.providerCost).toBeUndefined();
+    expect(log.activeAttempt?.usage?.providerCost).toBeUndefined();
+  } finally {
+    adapterSpy.mockRestore();
+  }
 });

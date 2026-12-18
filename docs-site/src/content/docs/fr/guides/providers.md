@@ -310,7 +310,7 @@ existante n'est pas concernée.
 
 ## 3. Catalogue des clés API
 
-opencodex fournit 115 préréglages intégrés : 93 à clé, 18 OAuth, trois locaux et un préréglage par défaut de
+opencodex fournit 121 préréglages intégrés : 97 à clé, 18 OAuth, cinq locaux et un préréglage par défaut de
 transfert ChatGPT. Dans le tableau de bord, le sélecteur **Ajouter un fournisseur** ouvre le tableau de bord du
 fournisseur à clé, valide la clé et l'enregistre ; la validation dépend du fournisseur. Parmi les entrées notables :
 
@@ -475,14 +475,14 @@ identifiants de modèle utilisent Chat Completions avec un en-tête Bearer, tand
 utilisent Anthropic Messages avec `x-api-key`, car Command Code ne les sert que sur `/provider/v1/messages`.
 Un fournisseur qui reprend le nom `commandcode` pour un autre point de terminaison conserve son propre
 protocole. Le préréglage OAuth (`command-code`) utilise le jeton Bearer du compte enregistré pour la découverte
-authentifiée et diffuse la génération depuis `/alpha/generate` au format NDJSON. Le balisage d'appel d'outil
+authentifiée et diffuse la génération depuis `/v1/generate` au format NDJSON. Le balisage d'appel d'outil
 MiMo renvoyé comme texte par la passerelle est supprimé lorsqu'il fait double emploi avec un appel réel. Sur
 les modèles MiMo, un appel complet à un outil déclaré, sans équivalent natif, n'est rétabli qu'après une fin
 sans erreur ; si le tour est interrompu ou filtré, le balisage reste du texte. Créez des clés Provider-API dans
 [Command Code Studio](https://commandcode.ai/studio/).
 
 **Quota Command Code.** Le tableau de bord et `ocx account refresh` sondent les fenêtres
-`/alpha/billing/credits` de Command Code (5 heures et hebdomadaire) sur l'hôte canonique
+`/v1/billing/credits` de Command Code (5 heures et hebdomadaire) sur l'hôte canonique
 `https://api.commandcode.ai`. Le préréglage OAuth (`command-code`) utilise le jeton porteur du compte
 enregistré ; le préréglage à clé d'API fournisseur (`commandcode`) utilise la clé active configurée. Une
 URL de base modifiée ressemblant à l'original n'est jamais sondée. Les crédits mensuels, achetés et
@@ -710,6 +710,8 @@ Faites pointer opencodex vers un serveur local compatible OpenAI, généralement
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (API Responses, le préréglage active l'inférence de phase des messages) |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## Tout point de terminaison compatible OpenAI
 

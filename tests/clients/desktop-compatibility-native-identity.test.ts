@@ -3,6 +3,7 @@ import { mkdtempSync, rmdirSync, unlinkSync, utimesSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNativeIdentityReader } from "../../src/codex/desktop-compatibility/native-identity";
+import { workspaceToken } from "../helpers/native-workspace-token";
 import { UsageRelayController } from "../../src/codex/desktop-compatibility/usage-controller";
 
 const roots: string[] = [];
@@ -10,8 +11,8 @@ afterEach(() => { for (const root of roots.splice(0)) { unlinkSync(join(root, "a
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "desktop-identity-")); roots.push(root);
   const path = join(root, "auth.json"); let revision = 0;
-  const write = (id = "fixture-A", access = "synthetic-access-A") => {
-    const claims = { "https://api.openai.com/auth": { chatgpt_account_id: id, chatgpt_user_id: "fixture-user", chatgpt_plan_type: "pro" } };
+  const write = (id = "fixture-A", access = "synthetic-access-A", plan = "pro") => {
+    const claims = { "https://api.openai.com/auth": { chatgpt_account_id: id, chatgpt_user_id: "fixture-user", chatgpt_plan_type: plan } };
     writeFileSync(path, JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: id, access_token: access,
       id_token: `fixture.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.fixture` } }));
     const timestamp = new Date(Date.now() + ++revision * 2000); utimesSync(path, timestamp, timestamp);
@@ -191,3 +192,31 @@ for (const failure of ['mismatch', 'null', 'throw'] as const) {
     expect(await ctl.rewriteJson(JSON.stringify(usage), exchange)).not.toBeNull();
   });
 }
+
+for (const plan of ["prolite", "promax", "team", "business", "enterprise", "edu", "free", "go", "unknown"]) {
+  test(`native identity checks personal plan ${plan}`, async () => {
+    const io = fixture(); io.write("fixture-A", "synthetic-access-A", plan);
+    const identity = await createNativeIdentityReader(io.path).readCurrentIdentity();
+    if (["prolite", "promax"].includes(plan)) expect(identity).toMatchObject({ plan, structure: "personal" });
+    else expect(identity).toBeNull();
+  });
+}
+
+test("rollover uses current personal-plan evidence and still requires matching upstream usage", async () => {
+  const io = fixture(), upstream = upstreamFixture(), reader = createNativeIdentityReader(io.path, upstream.fetch);
+  const retained = workspaceToken("older", "team", "fixture-user");
+  function install(plan: string, user = "fixture-user") {
+    const access = workspaceToken("fixture-A", plan, user);
+    writeFileSync(io.path, JSON.stringify({ auth_mode: "chatgpt", tokens: {
+      account_id: "fixture-A", id_token: retained, access_token: access,
+    } }));
+    return access;
+  }
+  const allowed = install("pro");
+  expect(await reader.verifyFreshIdentity()).toMatchObject({ id: "fixture-A", plan: "pro" });
+  install("team");
+  expect(await reader.verifyFreshIdentity()).toBeNull();
+  install("pro", "different-user");
+  expect(await reader.verifyFreshIdentity()).toBeNull();
+  upstream.verify([allowed]);
+});

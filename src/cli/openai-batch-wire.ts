@@ -1,5 +1,5 @@
 import { readBoundedResponseBytes } from "../lib/bounded-body";
-import { batchId, MAX_BATCH_ITEMS } from "./openai-batch-input";
+import { batchId, batchItemId, isBatchProject, MAX_BATCH_ITEMS } from "./openai-batch-input";
 
 const api = "https://api.openai.com/v1";
 const endpoint = "/v1/responses";
@@ -31,7 +31,7 @@ type Item = { custom_id: string; outcome: string; text?: string; code?: string; 
 function item(x: unknown): Item {
   const row = obj(x), resp = obj(row.response), body = obj(resp.body);
   const id = row.custom_id;
-  if (typeof id !== "string" || !/^item-\d{4}(?:-[\p{L}\p{N}._-]{1,20})?$/u.test(id)) fail("Unexpected or missing result custom_id.");
+  if (!batchItemId(id)) fail("Unexpected or missing result custom_id.");
   const http = nat(resp.status_code);
   if (row.error || body.error || http !== 200) return { custom_id: id, outcome: "error", code: code(obj(row.error ?? body.error).code), http };
   const content = array(body.output).flatMap(o => obj(o).type === "message" ? array(obj(o).content).map(obj) : []);
@@ -43,10 +43,12 @@ function item(x: unknown): Item {
   return text ? { custom_id: id, outcome: "ok", text } : { custom_id: id, outcome: "no_text" };
 }
 
-export function createBatchClient(key: string, send: typeof fetch = fetch) {
+export function createBatchClient(key: string, send: typeof fetch = fetch, project?: string) {
+  if (project !== undefined && !isBatchProject(project)) throw new Error("Invalid OpenAI project ID.");
   async function read(path: string, init: RequestInit = {}, limit = 1024 * 1024) {
     const signal = AbortSignal.timeout(60000);
     const headers = new Headers(init.headers); headers.set("authorization", "Bearer " + key);
+    if (project !== undefined) headers.set("OpenAI-Project", project);
     let res: Response;
     // proxy: false comes last on every call, so the bearer key never takes an environment proxy route.
     try { res = await send(api + path, { ...init, headers, redirect: "error", signal, proxy: false } as RequestInit); }
@@ -79,7 +81,8 @@ export function createBatchClient(key: string, send: typeof fetch = fetch) {
       } catch (e) {
         // A 4xx answer is a refusal, so no job exists. Anything else may have created one.
         const status = e instanceof BatchHttpError ? e.status : undefined;
-        throw new BatchCreationUnconfirmedError((e instanceof Error ? e.message : "No creation receipt.") + " Creation unconfirmed. Use ocx batch list and match input_file_id " + id + " before considering another submission.",
+        const list = project === undefined ? "ocx batch list" : "ocx batch list --project " + project;
+        throw new BatchCreationUnconfirmedError((e instanceof Error ? e.message : "No creation receipt.") + " Creation unconfirmed. Use " + list + " and match input_file_id " + id + " before considering another submission.",
           id, !(status !== undefined && status >= 400 && status < 500), status);
       }
     },

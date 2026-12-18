@@ -198,11 +198,15 @@ async function drive(passes: AdapterEvent[][], refuseFrom = Infinity, mode?: "re
 
 describe("web-search loop iteration usage", () => {
   test.each([[2, 3, 5], [undefined, 3, -1], [2, undefined, -1]])(
-    "search continuation credits account for both dispatched legs (%s, %s)", async (first, second, total) => {
-      const metered = (credits: number | undefined) => credits === undefined ? undefined : usage(10, 2, { providerCredits: credits });
+    "search continuation charges account for both dispatched legs (%s, %s)", async (first, second, total) => {
+      const metered = (credits: number | undefined) => credits === undefined ? undefined : usage(10, 2, {
+        providerCredits: credits, providerCost: { input: credits, output: 0, cacheRead: 0, cacheWrite: 0 },
+      });
       const { reported, text } = await drive([search("first", metered(first)), answer(metered(second))]);
       expect(text).toContain("response.completed");
       expect(reported).toEqual([expect.objectContaining({ providerCredits: total })]);
+      expect(reported[0]?.providerCost).toEqual(total === -1 ? undefined
+        : { input: total, output: 0, cacheRead: 0, cacheWrite: 0 });
     },
   );
 
@@ -268,21 +272,24 @@ describe("web-search loop iteration usage", () => {
   });
 });
 
-test("an adapter reset replay without a reading makes later credit evidence incomplete", async () => {
+test("an adapter reset replay without a reading makes later charges incomplete", async () => {
+  const charge = { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 };
   const { reported, text, physicalSends } = await drive([
-    search("first", usage(10, 2, { providerCredits: 2 })), answer(usage(12, 1, { providerCredits: 3 })),
+    search("first", usage(10, 2, { providerCredits: 2, providerCost: charge })),
+    answer(usage(12, 1, { providerCredits: 3, providerCost: charge })),
   ], Infinity, "replay");
   expect(text).toContain("response.completed");
   expect(physicalSends).toBe(3);
   expect(reported).toEqual([expect.objectContaining({ providerCredits: -1 })]);
+  expect(reported[0]?.providerCost).toBeUndefined();
 });
 
 test("a pacing refusal leaves the earlier metered search intact", async () => {
   const { reported, physicalSends } = await drive([
-    search("first", usage(10, 2, { providerCredits: 1.95 })), answer(),
+    search("first", usage(10, 2, { providerCredits: 1.95, providerCost: { input: 2, output: 0, cacheRead: 0, cacheWrite: 0 } })), answer(),
   ], Infinity, "paced");
   expect(physicalSends).toBe(1);
-  expect(reported).toEqual([expect.objectContaining({ providerCredits: 1.95 })]);
+  expect(reported).toEqual([expect.objectContaining({ providerCredits: 1.95, providerCost: { input: 2, output: 0, cacheRead: 0, cacheWrite: 0 } })]);
 });
 
 test("a terminal error keeps its checkpoint and raw usage with counters summed once", async () => {

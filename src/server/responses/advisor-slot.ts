@@ -41,6 +41,20 @@ import { clipAdvisorQuestion } from "./advisor-question";
 
 export const ADVISOR_TOOL_NAME = "advisor";
 
+/** Strip only complete system blocks registered as runtime Advisor policy; preserve caller text. */
+export function removeAdvisorWorkerSystemNotice(
+  parsed: OcxParsedRequest,
+  messages: readonly OcxMessage[] = parsed.context.messages,
+): void {
+  const { systemPrompt = [], proxySystemPrompt = [] } = parsed.context;
+  const removed = new Set(proxySystemPrompt.filter(part => part.advisorToolName !== undefined
+    && systemPrompt[part.blockIndex] === part.suffix).map(part => part.blockIndex));
+  if (removed.size === 0 || messagesCarryThinkingReplay(messages)) return;
+  parsed.context.systemPrompt = systemPrompt.filter((_, index) => !removed.has(index));
+  parsed.context.proxySystemPrompt = proxySystemPrompt.filter(part => !removed.has(part.blockIndex))
+    .map(part => ({ ...part, blockIndex: part.blockIndex - [...removed].filter(index => index < part.blockIndex).length }));
+}
+
 export function advisorToolAllowed(
   parsed: OcxParsedRequest,
   advisorTool: Pick<OcxTool, "name" | "namespace"> = { name: ADVISOR_TOOL_NAME },
@@ -383,6 +397,8 @@ export interface AdvisorGuardOptions {
   heartbeatIntervalMs?: number;
   /** One bounded worker continuation re-dispatch (same machinery as the terminal guard). */
   continuation: (parsed: OcxParsedRequest) => AsyncIterable<AdapterEvent> | Promise<AsyncIterable<AdapterEvent>>;
+  /** Physical sends made by this request's continuations so far; see `GuardedEventStreamOptions`. */
+  continuationSends?: () => number;
 }
 
 /**
@@ -406,6 +422,9 @@ export function createAdvisorGuard(
     let accumulatedUsage: OcxUsage | undefined;
     let source: AsyncIterable<AdapterEvent> = options.firstEvents;
     const retention = new AdvisorRetention(options.translatorBudget);
+    let sendsBeforeLeg: number | undefined;
+    const legSent = (): boolean => sendsBeforeLeg === undefined || options.continuationSends === undefined
+      || options.continuationSends() > sendsBeforeLeg;
     try {
     while (true) {
       // A continuation or reused guard may have a narrower choice than the original turn.
@@ -432,7 +451,7 @@ export function createAdvisorGuard(
           // Non-streaming delivery has already parsed the response. Discard its suffix while
           // preserving the reported worker usage; never drain a live stream after a refusal.
           const terminal = event.type === "done" || event.type === "incomplete" || event.type === "error";
-          if (terminal) accumulatedUsage = retention.usage(accumulatedUsage, event.usage);
+          if (terminal) accumulatedUsage = retention.usage(accumulatedUsage, event.usage, legSent());
           if (options.translatorBudget) releaseTranslatedEvent(event, options.translatorBudget);
           if (terminal) {
             yield accumulatedUsage ? { ...bufferedRefusal, usage: accumulatedUsage } : bufferedRefusal;
@@ -500,7 +519,7 @@ export function createAdvisorGuard(
         } else if (event.type === "incomplete" || event.type === "error") {
           // A broken leg cannot safely anchor a continuation: surface the terminal as-is.
           if (pending) { pending = null; }
-          accumulatedUsage = retention.usage(accumulatedUsage, event.usage);
+          accumulatedUsage = retention.usage(accumulatedUsage, event.usage, legSent());
           yield accumulatedUsage ? { ...event, usage: accumulatedUsage } : event;
           return;
         } else {
@@ -533,14 +552,14 @@ export function createAdvisorGuard(
       if (!shouldIntercept) {
         // Plain leg: surface the terminal with merged usage from any earlier intercepted legs.
         if (terminalEvent) {
-          accumulatedUsage = retention.usage(accumulatedUsage, terminalEvent.usage);
+          accumulatedUsage = retention.usage(accumulatedUsage, terminalEvent.usage, legSent());
           yield accumulatedUsage ? { ...terminalEvent, usage: accumulatedUsage } : terminalEvent;
         }
         return;
       }
 
       // Consume this leg's done — the continuation replaces it.
-      accumulatedUsage = retention.usage(accumulatedUsage, terminalEvent?.usage);
+      accumulatedUsage = retention.usage(accumulatedUsage, terminalEvent?.usage, legSent());
       const continuationError = sidecar.beginLeg();
       if (continuationError) {
         yield accumulatedUsage ? { ...continuationError, usage: accumulatedUsage } : continuationError;
@@ -574,6 +593,7 @@ export function createAdvisorGuard(
         context: { ...parsed.context, messages, tools },
         options: exhausted ? { ...parsed.options, toolChoice: withoutAdvisorChoice(choice, tools ?? [], sidecar.coolingDown()) } : parsed.options,
       };
+      if (exhausted) removeAdvisorWorkerSystemNotice(nextParsed);
       parsed = nextParsed;
       // All replay owners were admitted while the raw leg was still live.
       held.length = legEvents.length = advisorCalls.length = 0;
@@ -581,6 +601,7 @@ export function createAdvisorGuard(
       terminalEvent = undefined;
       retention.releaseLeg();
       yield { type: "assistant_boundary" };
+      sendsBeforeLeg = options.continuationSends?.();
       try {
         source = await options.continuation(parsed);
       } catch (error) {

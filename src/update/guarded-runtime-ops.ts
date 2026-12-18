@@ -1,4 +1,4 @@
-import { isProcessAlive, waitForExit } from "../lib/process-control";
+import { confirmForcedStop, isProcessAlive, startIdentityOf, waitForExit } from "../lib/process-control";
 import type { killProxy } from "../lib/process-control";
 import { atomicWriteFile } from "../config/atomic-write";
 import { removePid, removeRuntimePort } from "../config/process-state";
@@ -17,8 +17,12 @@ export function guardedKillProxy<K extends "runtime" | "own-child">(authorize: (
   if (!isProcessAlive(target)) return;
   if (process.platform === "win32") {
     const taskkill = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\taskkill.exe`;
+    // Read before the guarded taskkill: a PID that answers afterwards with another identity was reused (#9704).
+    const startTime = startIdentityOf(target);
+    let failure: unknown;
     try { guardedExecFileSync(authorize, kind, taskkill, ["/PID", String(target), "/T", "/F"], { stdio: "pipe", windowsHide: true }); }
-    catch (error) { if (error instanceof UpdateMutationRefusedError || isProcessAlive(target)) throw error; }
+    catch (error) { if (error instanceof UpdateMutationRefusedError) throw error; failure = error; }
+    return confirmForcedStop(target, startTime, failure);
   } else {
     guardedKill(authorize, kind, target, "SIGTERM");
     if (!waitForExit(target, 5000)) guardedKill(authorize, kind, target, "SIGKILL");

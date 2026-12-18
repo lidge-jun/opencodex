@@ -308,6 +308,9 @@ model's endpoints through `GET /api/providers/openrouter-endpoints`, which fetch
 The dashboard must not import `src/types/provider.ts`: its inline adapter type imports pull the server
 tree into the GUI type check, which is why the preference type lives in the contract module.
 
+OpenRouter names the endpoint that answered in the `provider` field of every chat completion (a display name such as `ModelRun`), and `inferenceProvider` logs it. `observeChatResponseFacts` (`src/adapters/openai-chat/response-facts.ts`) reads the field from each streamed chunk and each buffered body and hands it to the response observer that already carries the service-tier echo. `src/usage/inference-provider.ts` bounds the value to 64 characters with control characters and credential patterns removed, and `bindInferenceProviderLog` (`src/server/request-log-inference-provider.ts`) binds the observer to the request context and the live attempt once per physical send. A retry whose response names no provider clears the value, an earlier attempt keeps its own, and a late chunk from a replaced send cannot overwrite the current one. The request row reads the serving attempt, so a provider that a combo child names after it commits still lands on the row and a stale parent value is never used. Rebinding the same observer for a resent cached request starts fresh, and a buffered completion wrapped in a `{ data }` envelope is read from the wrapped completion with the envelope as fallback. The value is an observation of the response and never part of a request. It reaches the in-memory row, `usage.jsonl`, each attempt, the Logs badge, tooltip and detail view, and the `via=` column of `ocx logs`.
+
+
 ## Serialized tool-call content
 
 Some Chat gateways expose one model-produced call twice: as a complete
@@ -529,7 +532,7 @@ types, missing/null continuations and UTF-8 byte-limit boundaries.
 
 Canonical Spark Lite metadata follows the final serialized model and surviving nonempty Lite tool catalog; see [Responses transport](../transports/responses.md).
 
-Translated Chat request construction uses the [inline-image budget](../transports/streaming-health.md#translated-chat-inline-image-budget); the shared normalizer counts retained bytes even when a wire-specific drop callback keeps the image attached, rejects inputs above the safe decoded-pixel ceiling, caps native decode work process-wide, and stops queued work when the request is cancelled.
+Translated Chat request construction uses the [inline-image budget](../transports/streaming-health.md#translated-chat-inline-image-budget); the shared normalizer counts retained bytes even when a wire-specific drop callback keeps the image attached, rejects inputs above the safe decoded-pixel ceiling, caps native decode work process-wide, and stops queued work when the request is cancelled. Over-budget Chat turns preserve the leading prefix of unnormalized image occurrences that already fit within the 3.5 MiB budget, replay already-normalized suffix occurrences at their recorded positions, normalize newly appended images in chronological order against the remaining headroom, and fall back newest-to-oldest across earlier images only if new images hit terminal floor while still over budget, so appending a screenshot does not rewrite earlier already-sent images and break upstream prompt prefix caches (#9670; `tests/adapters/openai/openai-chat-image-normalization.test.ts`).
 ## Anthropic parallel tool use
 
 `options.parallelToolCalls === false` maps onto Anthropic's nested `tool_choice.disable_parallel_tool_use`.

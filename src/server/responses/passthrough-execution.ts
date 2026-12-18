@@ -15,6 +15,8 @@ import { resolveStallTimeoutMs } from "../../stall-timeout";
 import { releaseUpstreamHostAdmission } from "../../codex/upstream-host-health";
 import { releaseCodexAuthContextProbeLease } from "../../codex/auth-context";
 import { attachResponseToolOwnership } from "./response-tool-ownership";
+import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-forward-destination";
+import { noteDeliveredCodexQuota } from "../hub-upstream-account";
 
 /** Owns the native host lease across dispatch, recovery, and response construction. */
 export async function executePassthroughResponse(
@@ -49,6 +51,8 @@ export async function executePassthroughResponse(
       nativeExchange,
       sendBudgetState.dispatchSidecarSend,
     );
+    // #9414: a candidate only; the external Responses turn settles the caller's pair from what it is given.
+    if (isCanonicalOpenAiForwardProvider(requestState.route.provider)) noteDeliveredCodexQuota(admissionState.authCtx, response);
     // Delivery has already classified SSE (including a missing upstream content type)
     // and consumed bounded JSON/errors. Guard only its remaining direct body, outside
     // the relay/lifetime wrappers so their prefetch cannot arm our inactivity clock.

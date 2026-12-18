@@ -1,5 +1,7 @@
 # Fallback Policy
 
+`src/combos/failover.ts` stops a structured `daybreak_red_strong_session_required` 403 instead of hopping to another target.
+
 OCX-11. One resolver decides whether a request may be served from a different **model** or a
 different **provider** than the one chosen or requested, and every site that would make such a hop
 asks it first. Absent configuration allows every hop, which is the behavior before this policy existed.
@@ -28,6 +30,14 @@ copy of the upstream error body before recovery so a recognized refusal code can
 even without `x-should-retry: false`. Native Messages and native Responses apply the same check
 before same-key 429 recovery, including when Messages uses the reset-only helper. These paths
 retain the original response for quota observation.
+
+A JEV decision from any supported decision service, including OpenAI Decisions, chooses among
+request-eligible candidates; it does not grant permission to bypass this fallback policy.
+
+[Auto speed](providers/jev-decision.md#loaded-advisory-quota) changes only the tier for the selected account.
+Missing evidence for the selected wire model in a still-running window keeps Auto at Standard on that account.
+An unavailable speed cannot enable a paid fallback. If a queued Auto upgrade loses its grant,
+the local refusal stops that send without cooling the Combo target or authorizing a hop.
 
 ## Configuration and precedence
 
