@@ -10,6 +10,7 @@ const t: TFn = ((key: string, vars?: Record<string, string | number>) => {
 let originalFetch: typeof globalThis.fetch;
 let consumeBody: { code: string; remaining?: number } | null = null;
 let loadCalls = 0;
+const accountReceipt = "uai1_" + "a".repeat(64);
 
 beforeEach(() => {
   originalFetch = globalThis.fetch;
@@ -31,7 +32,7 @@ test("balance changed after modal opened: toast uses authoritative remaining, no
   const result = await redeemResetCredit("", "acct-1", t, async () => {
     loadCalls += 1;
     return true;
-  });
+  }, undefined, fetch, accountReceipt);
 
   expect(loadCalls).toBe(1);
   expect(result.ok).toBe(true);
@@ -46,7 +47,7 @@ test("already_redeemed does not decrement and uses the returned remaining count"
   const result = await redeemResetCredit("", "acct-1", t, async () => {
     loadCalls += 1;
     return true;
-  });
+  }, undefined, fetch, accountReceipt);
 
   expect(loadCalls).toBe(1);
   expect(result.ok).toBe(true);
@@ -57,7 +58,7 @@ test("already_redeemed does not decrement and uses the returned remaining count"
 
 test("missing refreshed count uses the generic success toast", async () => {
   consumeBody = { code: "reset" };
-  const result = await redeemResetCredit("", "acct-1", t, async () => true);
+  const result = await redeemResetCredit("", "acct-1", t, async () => true, undefined, fetch, accountReceipt);
 
   expect(result.ok).toBe(true);
   expect(result.toast).toBe("codexAuth.resetSuccessGeneric");
@@ -65,7 +66,7 @@ test("missing refreshed count uses the generic success toast", async () => {
 
 test("already_redeemed without remaining also uses the generic success toast", async () => {
   consumeBody = { code: "already_redeemed" };
-  const result = await redeemResetCredit("", "acct-1", t, async () => true);
+  const result = await redeemResetCredit("", "acct-1", t, async () => true, undefined, fetch, accountReceipt);
 
   expect(result.ok).toBe(true);
   expect(result.toast).toBe("codexAuth.resetSuccessGeneric");
@@ -74,7 +75,7 @@ test("already_redeemed without remaining also uses the generic success toast", a
 
 test("failure paths return ok:false so callers can set toastError from result.ok", async () => {
   consumeBody = { code: "no_credit" };
-  const result = await redeemResetCredit("", "acct-1", t, async () => true);
+  const result = await redeemResetCredit("", "acct-1", t, async () => true, undefined, fetch, accountReceipt);
 
   expect(result.ok).toBe(false);
   expect(result.toast).toBe("codexAuth.resetNoCredit");

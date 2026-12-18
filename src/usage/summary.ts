@@ -4,7 +4,7 @@ import { usageDisplayTotalTokens } from "./totals";
 import { foldUsageAppRows, MAX_PARTITION_APP_KEYS, usageAppIdentity, usageAppKey, type UsageAppSummary } from "./app-breakdown";
 import { isLegacyCodexUsage, matchesUsageSource, snapshotConfiguredKeyIds, type UsageSourceFilter } from "./source-filter";
 import type { UsageTimeWindow } from "./time-range";
-import { isUnresolvedRequestedModel, usageModelPriceOptions } from "./model-identity";
+import { isUnresolvedRequestedModel } from "./model-identity";
 import { cacheObservationFromUsage, cacheTokensFromUsage } from "./cache-provenance";
 import {
   isCodexUsageAccountLogLabel,
@@ -12,7 +12,19 @@ import {
   type PersistedUsageEntry,
   type UsageStatus,
 } from "./log";
-import { type AttemptCostEstimate, type CostEstimate, estimateAttemptCost, estimateRequestCost, isMeasuredStatus, serviceTierContext, type ServiceTierContext, tokensPerSecond } from "./cost";
+import {
+  addEstimatedCost,
+  calculateCacheHitRate,
+  computeEntryCost,
+  spentNothing,
+  type EntryCostInfo,
+} from "./entry-cost";
+export {
+  calculateCacheHitRate,
+  computeEntryCost,
+  type EntryCostInfo,
+};
+import { type AttemptCostEstimate, type CostEstimate, isMeasuredStatus, tokensPerSecond } from "./cost";
 
 export { cacheObservationFromUsage, cacheTokensFromUsage } from "./cache-provenance";
 
@@ -247,59 +259,6 @@ export interface UsageFilterEcho {
    * distinct requests. Cost is unaffected.
    */
   comboOverlap: boolean;
-}
-
-export interface EntryCostInfo {
-  tier: ServiceTierContext;
-  estimate: CostEstimate | null;
-  attemptEstimates?: (AttemptCostEstimate | null)[];
-  costTotal: number;
-  isPriced: boolean;
-}
-
-export function calculateCacheHitRate(
-  cacheObserved: boolean,
-  /** Observed input tokens only. Passing the row's whole input total averages unknowns as zeros. */
-  observedInputTokens: number,
-  cacheReadTokens: number,
-): number | null {
-  if (!cacheObserved || observedInputTokens <= 0) return null;
-  return Math.max(0, Math.min(1, cacheReadTokens / observedInputTokens));
-}
-
-export function computeEntryCost(entry: PersistedUsageEntry): EntryCostInfo {
-  const tier = serviceTierContext(entry);
-  if (entry.attempts?.length) {
-    const attemptEstimates = entry.attempts.map(attempt =>
-      estimateAttemptCost({ ...attempt, ...usageModelPriceOptions(entry, attempt) }, undefined, tier)
-    );
-    let costTotal = 0;
-    let isPriced = false;
-    for (const est of attemptEstimates) {
-      if (est) {
-        costTotal += est.cost.total;
-        isPriced = true;
-      }
-    }
-    // An unmeasured leg that may have generated billed tokens leaves the total unknown, not short.
-    const unknownCost = entry.attempts.some((attempt, index) =>
-      !attemptEstimates[index] && (!attempt.usage || !isMeasuredStatus(attempt.usageStatus)) && !spentNothing(attempt));
-    return { tier, estimate: null, attemptEstimates, costTotal, isPriced: isPriced && !unknownCost };
-  }
-  const estimate = estimateRequestCost({
-    ...usageModelPriceOptions(entry, entry),
-    provider: entry.provider,
-    model: entry.model,
-    usage: entry.usage,
-    usageStatus: entry.usageStatus,
-    serviceTier: tier,
-  });
-  return {
-    tier,
-    estimate,
-    costTotal: estimate ? estimate.cost.total : 0,
-    isPriced: estimate !== null,
-  };
 }
 
 const DAY_MS = 86_400_000;
@@ -645,28 +604,6 @@ function finalizeThroughput(totals: UsageSummaryTotals): void {
   totals.throughputTokensPerSec = tokensPerSecond(totals.throughputOutputTokens ?? 0, totals.throughputDurationMs!) ?? undefined;
 }
 
-function addEstimatedCost(
-  totals: UsageSummaryTotals,
-  entry: Pick<PersistedUsageEntry, "usageStatus" | "usage" | "attempts">,
-  costInfo: EntryCostInfo,
-): void {
-  // A row of attempts reads `unreported` when any leg lacks usage. Once one leg is measured the row
-  // is metered and the attempt-level pricing decides, matching the model and provider breakdowns.
-  const measuredAttempt = entry.attempts?.some(attempt => attempt.usage && isMeasuredStatus(attempt.usageStatus));
-  if (!measuredAttempt
-    && (entry.usageStatus === "unreported" || entry.usageStatus === "unsupported"
-      || (!entry.usage && !entry.attempts?.length))) {
-    totals.unmeteredRequests += 1;
-    return;
-  }
-  if (!costInfo.isPriced) {
-    totals.unpricedRequests += 1;
-    return;
-  }
-  totals.pricedRequests += 1;
-  totals.estimatedCostUsd += costInfo.costTotal;
-}
-
 const REQUEST_REPORTED = 1 << 0;
 const REQUEST_ESTIMATED = 1 << 1;
 const REQUEST_UNREPORTED = 1 << 2;
@@ -819,21 +756,6 @@ function blankRequestCounts(): UsageRequestCounts {
     pricedRequests: 0,
     unpricedRequests: 0,
   };
-}
-
-/**
- * A usage-less attempt that provably cost nothing: it never reached upstream, or upstream refused it
- * with an HTTP error before any output (providers do not bill a pre-generation 429/401/5xx). One
- * whose stream began, aborted, or lost the connection before a confirmed status may have billed
- * tokens, so its cost stays unknown. A request made only of known zeros carries neither fact and counts unpriced.
- */
-function spentNothing(attempt: NonNullable<PersistedUsageEntry["attempts"]>[number] | undefined): boolean {
-  if (!attempt || attempt.usage) return false;
-  if (attempt.sendCount === 0 || attempt.locallyAnswered === true) return true;
-  // A client cancellation or ambiguous disconnect may leave generation running upstream.
-  return attempt.status >= 400 && attempt.status !== 499
-    && attempt.failureCause !== "transport-ambiguous" && attempt.streamAborted !== true
-    && attempt.firstOutputMs === undefined;
 }
 
 function bumpRequestCounts(counts: UsageRequestCounts, facts: number, amount = 1): void {

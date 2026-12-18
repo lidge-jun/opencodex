@@ -228,6 +228,7 @@ async function modelEntitledAccountIds(config: OcxConfig, model: string, ultraFa
     // Only pool accounts can stand in for the locked main; never read main's own credential here.
     const snapshot = await resolveCodexModelEntitlements(config, {
       excludeAccountIds: new Set([MAIN_CODEX_ACCOUNT_ID]),
+      ...(ultraFast ? { ultraFast: true as const } : {}),
     });
     const entitledAccountIds = ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(model) ? entitledCodexAccountIdsForModel(snapshot, model) : undefined;
     return ultraFast ? eligibleCodexPoolAccountIdsForModel(config, {

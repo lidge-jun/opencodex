@@ -3,8 +3,9 @@ import { isNativeOpenAIChatTarget } from "./wire";
 import { createOpenAIChatToolNameRegistry, type OpenAIChatToolNameRegistry } from "./tool-name-registry";
 import { isXaiSchemaTarget, lookupLocalJsonPointer, normalizeXaiToolParameters } from "../xai-tool-schema";
 import { stripResponsesOnlyEncryptedMarker, stripUnicodePropertyPatterns } from "../responses-tool-schema";
-import { isAllowedToolChoice, resolveToolChoiceWireName, toolChoiceToolPredicate } from "../../types";
+import { isAllowedToolChoice, requiresToolCall, resolveToolChoiceWireName, toolChoiceToolPredicate } from "../../types";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../types";
+import { chatOnlyToolChoiceRefusal, chatToolCallingDisabled } from "./tool-calling";
 
 const ZEN_SCHEMA_MAP_KEYS = new Set(["properties", "$defs", "definitions"]);
 const ZEN_DROPPED_SCHEMA_KEYS = new Set(["encrypted"]);
@@ -683,6 +684,12 @@ export function toolsToChatFormatForProvider(
   provider: OcxProviderConfig,
   registry: OpenAIChatToolNameRegistry = createOpenAIChatToolNameRegistry(parsed.context.tools),
 ): unknown[] | undefined {
+  // A chat-only model gets no tools, so the builder also omits tool_choice and parallel_tool_calls,
+  // and a choice that obliges a tool call is refused before the send (#9556).
+  if (chatToolCallingDisabled(provider, parsed.modelId)) {
+    if (requiresToolCall(parsed.options.toolChoice)) throw new Error(chatOnlyToolChoiceRefusal(parsed.modelId));
+    return undefined;
+  }
   const base = toolsToChatFormat(parsed, provider, registry);
   const azureChat = isAzureOpenAiChatTarget(provider);
   const zenChat = shouldSanitizeZenToolParameters(provider);

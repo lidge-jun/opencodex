@@ -1,4 +1,4 @@
-import { markAnthropicFamilyEnumeration } from "./quota/anthropic-family-headers";
+import { markAnthropicFamilyEnumeration, markAnthropicInactiveSessionPercent } from "./quota/anthropic-family-headers";
 import { rawAnthropicUsageWindows } from "./quota/anthropic-decision-windows";
 import { anthropicExtraUsageMonthlyPercent, anthropicUsageBuckets, parseAnthropicExtraUsage, type AnthropicUsageBucket } from "./quota/anthropic-usage-windows";
 import { bindRawDecisionWindows } from "./quota-decision-publication";
@@ -97,6 +97,7 @@ export async function probeAnthropicUsageQuota(
     return { quota: null, failure: "response_unusable", ...(retireMonthlyFallback ? { retireMonthlyFallback: true } : {}) };
   }
   if (decisionQuotaSinkActive()) bindRawDecisionWindows(quota, rawAnthropicUsageWindows(body, quota.updatedAt));
-  return { quota: markAnthropicFamilyEnumeration(quota, familyEnumeration) };
+  const inactiveSessionPercent = windows.inactiveSession ? normalizePercent(windows.inactiveSession.row.percent) : undefined;
+  return { quota: markAnthropicInactiveSessionPercent(markAnthropicFamilyEnumeration(quota, familyEnumeration), inactiveSessionPercent) };
 }
 

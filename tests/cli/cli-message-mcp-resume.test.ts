@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -31,6 +32,19 @@ test("standalone grants can follow values without reinterpreting literal profile
   }
 });
 
+test("handoff grant and absolute socket must be supplied together exactly once (#9503)",()=>{
+  expect(parseQueueMcpArgs([...base,"--allow-handoff","--handoff-socket","/fixture/server.sock"]))
+    .toEqual({codex:"/fixture/codex",codexHome:"/fixture/home",allowHandoff:true,handoffSocket:"/fixture/server.sock"});
+  expect(parseQueueMcpArgs([...base,"--allow-reply-read","--handoff-socket","/fixture/server.sock","--allow-handoff"]))
+    .toEqual({codex:"/fixture/codex",codexHome:"/fixture/home",allowReplyRead:true,allowHandoff:true,handoffSocket:"/fixture/server.sock"});
+  for(const extra of [["--allow-handoff"],["--handoff-socket","/fixture/sock"],["--allow-handoff","--handoff-socket","relative"],
+    ["--allow-handoff","--allow-handoff","--handoff-socket","/a"],["--allow-handoff","--handoff-socket","/a","--handoff-socket","/b"],
+    ["--allow-handoff","--handoff-socket","--allow-handoff"],["--allow-handoff","--handoff-socket","/a\nb"]]) expect(parseQueueMcpArgs([...base,...extra])).toBeNull();
+  // The resume and handoff grants stay independent: neither implies the other.
+  expect(parseQueueMcpArgs([...base,"--allow-handoff","--resume-socket","/a"])).toBeNull();
+  expect(parseQueueMcpArgs([...base,"--allow-resume","--resume-socket","/a","--resume-permissions",":read-only","--handoff-socket","/b"])).toBeNull();
+});
+
 const result=(r:any)=>JSON.parse(r.content[0].text);
 describe.skipIf(process.platform === "win32")("resume MCP CLI",()=>{
   test("explicit grant is inert on initialization, registers a separate tool and refuses unsafe resume on the selected server",async()=>{
@@ -46,6 +60,31 @@ describe.skipIf(process.platform === "win32")("resume MCP CLI",()=>{
       await client.callTool({name:"codex_resume_thread",arguments:{threadId:LOCAL_TARGET,permissions:":danger-full-access"}});
       expect(f.calls.some(c=>c.method === "thread/resume")).toBe(false);
     }finally{await client.close();await f.close();await q.close();}
+  },15_000);
+
+  test("the handoff grant registers codex_handoff_task, stays inert until called and queues once to a loaded thread (#9503)",async()=>{
+    const q=queueMcpFixture();let workspace="";
+    const f=localMessagingFixture(c=>c.method === "thread/read" ? {thread:{...localFixtureThread(),cwd:workspace}} : undefined);
+    workspace=join(f.root,"work");mkdirSync(workspace);
+    const socket=join(f.codexHome,"app-server-control/app-server-control.sock");
+    const plain=new Client({name:"fixture",version:"1"});
+    const plainTransport=new StdioClientTransport({command:process.execPath,args:[repoPath("src/cli/index.ts"),"message","mcp","--codex",q.options.codex,"--codex-home",f.codexHome],stderr:"pipe"});
+    const client=new Client({name:"fixture",version:"1"});
+    const transport=new StdioClientTransport({command:process.execPath,args:[repoPath("src/cli/index.ts"),"message","mcp","--codex",q.options.codex,"--codex-home",f.codexHome,"--allow-handoff","--handoff-socket",socket],stderr:"pipe"});
+    try {
+      await plain.connect(plainTransport);
+      expect((await plain.listTools()).tools.map(t=>t.name)).not.toContain("codex_handoff_task");
+      await plain.close();
+      await client.connect(transport);
+      expect((await client.listTools()).tools.map(t=>t.name).sort()).toEqual(["codex_handoff_task","codex_queue_message","codex_threads"]);
+      expect(f.calls).toEqual([]);expect(q.calls()).toEqual([]);
+      const r=result(await client.callTool({name:"codex_handoff_task",arguments:{threadId:LOCAL_TARGET,workspace,task:"Restate the acceptance criteria."}}));
+      expect(r).toMatchObject({status:"queued",threadId:LOCAL_TARGET,processed:false,executionVerified:false});
+      expect(r.next).toContain("--allow-reply-read");
+      expect(f.calls.filter(c=>c.method === "thread/queue/add")).toHaveLength(1);
+      expect(f.calls.some(c=>["thread/resume","turn/start","thread/start"].includes(c.method))).toBe(false);
+      expect(q.calls()).toEqual([]);
+    }finally{await plain.close();await client.close();await f.close();await q.close();}
   },15_000);
 
   test("same-thread overlap is refused; four distinct calls share admission and disconnect cleanup",async()=>{

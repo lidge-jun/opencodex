@@ -414,3 +414,10 @@ describe("FastWire characterization: known bugs", () => {
     expect(body.service_tier).toBe("priority");
   });
 });
+
+test("OpenAI default sentinel is dropped unless Fast is forced; other destinations retain it", async () => {
+  const official = { ...supportedResponsesProvider(), baseUrl: "https://api.openai.com/v1" };
+  expect((await driveResponses({ provider: official, callerTier: "default" })).outboundBody).not.toHaveProperty("service_tier");
+  expect((await driveResponses({ provider: official, callerTier: "default", fastMode: true })).outboundBody.service_tier).toBe("priority");
+  expect((await driveResponses({ provider: supportedResponsesProvider(), callerTier: "default" })).outboundBody.service_tier).toBe("default");
+});

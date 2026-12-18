@@ -155,6 +155,17 @@ export function credentialWatchEventAction(
   } catch { /* an ancestor that cannot be re-identified cannot prove the tick is noise */ }
   return "reconcile";
 }
+/**
+ * Codex adds a table per trusted folder, and Bun.TOML.parse grows superlinearly with tables (1,500
+ * take about 8 ms, or 300 ms when the folder paths are not ASCII). Every reconcile scans twice,
+ * usually with the file unchanged, so the last parse is reused for identical text; the scan reads
+ * it, never writes it.
+ */
+let lastCodexConfig: { text: string; value: Record<string, unknown> } | undefined;
+function parseCodexConfig(text: string): Record<string, unknown> {
+  if (lastCodexConfig?.text !== text) lastCodexConfig = { text, value: object(Bun.TOML.parse(text)) };
+  return lastCodexConfig.value;
+}
 export function scanLocalCredentials(accounts: readonly string[] = []): { count: number; vector: string; targets: string[] } {
   const home = getConfigDir();
   const codex = getCodexHome();
@@ -245,7 +256,7 @@ export function scanLocalCredentials(accounts: readonly string[] = []): { count:
   for (const path of pool.sourcePaths) if (json(path) === null) throw new Error("Missing source-backed credential");
 
   const tomlBytes = bytes(join(codex, "config.toml"), 1024 * 1024);
-  const toml = tomlBytes === null ? {} : object(Bun.TOML.parse(decoder.decode(tomlBytes)));
+  const toml = tomlBytes === null ? {} : parseCodexConfig(decoder.decode(tomlBytes));
   if (toml.cli_auth_credentials_store !== undefined && toml.cli_auth_credentials_store !== "file") {
     throw new Error("Native credential store is not file-backed");
   }

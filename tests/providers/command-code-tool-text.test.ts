@@ -555,7 +555,7 @@ describe("Command Code MiMo tool-call text", () => {
       });
       globalThis.fetch = (async (input: RequestInfo | URL) => {
         const url = input instanceof Request ? input.url : String(input);
-        if (url !== "https://api.commandcode.ai/alpha/generate") throw new Error(`Unexpected fixture request: ${url}`);
+        if (url !== "https://api.commandcode.ai/v1/generate") throw new Error(`Unexpected fixture request: ${url}`);
         return ndjson([
           { type: "text-start", id: "t" },
           { type: "text-delta", id: "t", text: "<tool_call><function=read_file><parameter=path>src/a.ts</parameter></function></tool_call>" },

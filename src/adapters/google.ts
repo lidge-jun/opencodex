@@ -568,11 +568,15 @@ function messagesToGeminiFormat(
           responseParts.push(...trailingImages);
           const orphanParts = orphanResults.flatMap(geminiOrphanToolResultParts);
           contents.push({ role: "user", parts: responseParts });
-          // Orphan images cannot share Argon's response batch or claim another call's ownership.
-          if (nestToolResultImages && orphanParts.some(part => typeof part === "object" && part !== null && "inline_data" in part)) {
-            contents.push({ role: "user", parts: orphanParts });
-          } else {
-            responseParts.push(...orphanParts);
+          // Vertex Gemini 3+ rejects any non-functionResponse sibling part (text or image)
+          // beside a functionResponse as "Requests ending with a model turn are not supported."
+          // Keep all adjacent orphan results in a following user turn without claiming another call's ownership.
+          if (orphanParts.length > 0) {
+            if (nestToolResultImages) {
+              contents.push({ role: "user", parts: orphanParts });
+            } else {
+              responseParts.push(...orphanParts);
+            }
           }
           i = j - 1;
         }

@@ -6,6 +6,7 @@ import {
   addFinalRequestLog, addRequestLog, clearRequestLogsForTests, getRequestLogEntries, requestLogEntryFromPersistedUsage,
   type RequestLogContext, type RequestLogEntry,
 } from "../../src/server/request-log";
+import { captureUpstreamError } from "../../src/server/request-log-payload";
 import { recordLocalFailureDetail, recordUpstreamValidationDetail } from "../../src/server/request-log-failure-detail";
 import {
   appendUsageEntry, readUsageEntries, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageEntry,
@@ -28,6 +29,17 @@ const UPSTREAM_TEXT = {
   upstreamErrorType: "invalid_request_error",
   upstreamRequestId: PROVIDER_KEY,
 };
+
+test("guards malformed upstream text and does not overwrite the first reason", () => {
+  const logCtx: RequestLogContext = { model: "test", provider: "mock" };
+  const fakeSecret = ["sk", "proj", "redaction-fixture"].join("-");
+  captureUpstreamError(logCtx, `plain upstream problem ${fakeSecret}`);
+  const first = logCtx.upstreamError;
+  expect(first).toContain("plain upstream problem");
+  expect(first).not.toContain("redaction-fixture");
+  captureUpstreamError(logCtx, "later upstream problem");
+  expect(logCtx.upstreamError).toBe(first);
+});
 
 function withHome<T>(run: () => T): T {
   const previous = process.env.OPENCODEX_HOME;
@@ -54,6 +66,14 @@ describe("normalizeLogErrorCode", () => {
   test("vocabulary codes and proxy-formatted status codes are kept", () => {
     for (const code of LOG_ERROR_CODES) expect(normalizeLogErrorCode(code, 500)).toBe(code);
     expect(normalizeLogErrorCode("http_418", 418)).toBe("http_418");
+  });
+
+  test("both replay-refusal codes keep their identity on a 429 row", () => {
+    // Every code isReplayRefusalCode accepts must survive the row vocabulary; otherwise the
+    // status fallback files a proxy no-replay verdict as a provider rate limit.
+    for (const code of ["upstream_reset_replay_refused", "upstream_response_refused"]) {
+      expect(normalizeLogErrorCode(code, 429)).toBe(code);
+    }
   });
 
   test("anything else collapses to the proxy's code for the status", () => {

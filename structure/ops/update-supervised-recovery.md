@@ -67,6 +67,10 @@ that consumes its materialized argument list; orchestration closures are not ope
 `guardedExecFile` alone permits its documented final completion callback, which the native API
 invokes on a later event. Synchronous updater/report callbacks run before their guarded leaves.
 `src/update/guarded-runtime-ops.ts` owns Bun runtime state, PID, TCP and service-stop adapters;
+its Windows PID kill, like `killProxy` in `src/lib/process-control.ts`, judges the target after
+`taskkill` rather than by its exit code (#9704): the stop succeeds once the PID is unused (ESRCH) or
+names a process whose creation identity differs from the one read before the kill, which is never
+signalled again; a refused probe (EPERM) or the same live process reports the `taskkill` failure.
 `src/update/guarded-tray-ops.ts` owns the dynamically loaded Windows tray adapters.
 The worker prepares its latest stored job snapshot, directory and serialized payload before
 the success-write adapter in `src/update/job.ts`; publishing `succeeded` without an authorizer
