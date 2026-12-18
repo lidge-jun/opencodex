@@ -9,3 +9,6 @@ publish = false
 [profile.dev]
 debug = false
 incremental = false
+
+[lints.rust]
+unsafe_code = "forbid"

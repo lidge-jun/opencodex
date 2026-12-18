@@ -10,15 +10,9 @@ pub use crate::execution_budget::{
     BudgetDenial, DispatchIntent, DispatchPermit, ExecutionBudget, ExecutionBudgetPolicy, SendClass,
 };
 use crate::json_lite::{JsonValue, parse_json};
+use crate::json_veto_scan::{REPLAY_REFUSAL_CODES, scan_body_replay_veto};
 
 const MAX_REPLAY_ENVELOPE_DEPTH: usize = 12;
-
-/// Matches `isReplayRefusalCode` in `src/lib/upstream-retry.ts:207-209`
-/// and `HINTS` in `src/lib/turn-replay-receipt.ts:22`.
-const REPLAY_REFUSAL_CODES: &[&str] = &[
-    "upstream_response_refused",
-    "upstream_reset_replay_refused",
-];
 
 /// Irreversible reason a logical turn may no longer be dispatched again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,9 +216,11 @@ impl TurnCoordinatorState {
         }
 
         let parsed = parse_json(data);
-        if let Some(ref value) = parsed
-            && is_body_replay_veto_value(value)
-        {
+        let body_vetoed = match parsed.as_ref() {
+            Some(value) => is_body_replay_veto_value(value),
+            None => scan_body_replay_veto(data),
+        };
+        if body_vetoed {
             self.seal.seal(SealReason::BodyVeto);
         }
         let decision = self
@@ -254,29 +250,18 @@ impl TurnCoordinatorState {
 /// Detect explicit upstream body replay vetoes (`retryable: false` or refusal codes)
 /// across protocol error carriers and bounded `cause`/`details`/`incomplete_details`
 /// branches, without matching model output text or echoed metadata.
+///
+/// Uses a non-allocating iterative scanner so deeply nested or large flat unrelated
+/// fields never fail-open.
 pub fn is_body_replay_veto(payload: &str) -> bool {
-    let Some(parsed) = parse_json(payload) else {
-        return false;
-    };
-    is_body_replay_veto_value(&parsed)
+    scan_body_replay_veto(payload)
 }
 
-fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
+/// Matches `replayRefusalProviderErrorVerdict` in `src/lib/upstream-retry.ts:214-255`
+/// without root `type` filtering: only protocol carrier branches are traversed, so
+/// model text (`delta`, `output`) and echoed metadata never match.
+pub(crate) fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
     if parsed.as_object().is_none() {
-        return false;
-    }
-    let event_type = parsed.get("type").and_then(JsonValue::as_str);
-    let is_terminal_or_error = match event_type {
-        Some("response.completed" | "response.failed" | "response.incomplete" | "error") => true,
-        Some(_) => false,
-        None => {
-            parsed.has_own("error")
-                || parsed.has_own("last_error")
-                || parsed.has_own("incomplete_details")
-                || parsed.has_own("retryable")
-        }
-    };
-    if !is_terminal_or_error {
         return false;
     }
 
@@ -285,7 +270,6 @@ fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
         .get("error")
         .filter(|v| v.as_object().is_some())
         .and_then(|e| e.get("last_error"));
-    // Matches `replayRefusalProviderErrorVerdict` in `src/lib/upstream-retry.ts:214-255`.
     let roots: [(Option<&JsonValue>, usize); 9] = [
         (Some(parsed), 0),
         (parsed.get("error"), 1),

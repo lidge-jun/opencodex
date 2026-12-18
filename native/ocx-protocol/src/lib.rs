@@ -1,8 +1,10 @@
 //! Pure protocol helpers under evaluation. No network, filesystem or user state.
 #![forbid(unsafe_code)]
 
+mod json_cursor;
 mod json_lite;
 mod json_terminal_scan;
+mod json_veto_scan;
 mod snapshot_validate;
 mod utf8_stream;
 

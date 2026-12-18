@@ -1,16 +1,18 @@
 //! Frame-aware Responses SSE terminal boundary matching `src/server/relay.ts`.
 //!
 //! Drops every frame/byte after the first Responses terminal (including
-//! cyber-policy `error` terminals normalized to `response.failed`), strips a
-//! block-leading UTF-8 BOM for classification without mutating forwarded raw
-//! bytes, normalizes `data: [DONE]` to emit at most once, and distinguishes
-//! clean completion, incomplete EOF, and mid-stream transport resets.
+//! `response.completed` embedded errors, `response.incomplete` / `error` /
+//! untyped-bare `cyber_policy` terminals normalized to `response.failed`),
+//! strips a block-leading UTF-8 BOM for classification without mutating
+//! forwarded raw bytes, normalizes `data: [DONE]` to emit at most once, and
+//! distinguishes clean completion, incomplete EOF, and mid-stream resets.
 
 use std::borrow::Cow;
 
 use crate::frame_buffer::{SseFrame, SseFrameBuffer, SseFrameError};
 use crate::json_lite::sse_data_payload;
 use crate::json_terminal_scan::{CYBER_POLICY_ERROR_CODE, CyberPolicyMatch, scan_terminal_json};
+use crate::json_veto_scan::scan_replay_refusal_code;
 
 const UTF8_BOM: &[u8; 3] = &[0xEF, 0xBB, 0xBF];
 
@@ -45,6 +47,7 @@ pub enum BoundaryClose {
 pub struct TerminalBoundary {
     framer: SseFrameBuffer,
     terminal_seen: Option<TerminalKind>,
+    typed_bare_seen: bool,
     done_seen: bool,
     done_emitted: bool,
     pending_done: Option<SseFrame>,
@@ -81,6 +84,7 @@ impl TerminalBoundary {
         Self {
             framer,
             terminal_seen: None,
+            typed_bare_seen: false,
             done_seen: false,
             done_emitted: false,
             pending_done: None,
@@ -178,7 +182,7 @@ impl TerminalBoundary {
             && self.terminal_seen.is_none()
             && let Ok(tail) = self.framer.finish()
             && !tail.is_empty()
-            && is_responses_terminal_block(&tail)
+            && self.tail_is_terminal(&tail)
         {
             let delimiter: &'static [u8] = if tail.windows(2).any(|w| w == b"\r\n") {
                 b"\r\n\r\n"
@@ -210,6 +214,17 @@ impl TerminalBoundary {
                 had_frames: self.had_frames,
                 had_partial_bytes,
             },
+        )
+    }
+
+    fn tail_is_terminal(&self, block: &[u8]) -> bool {
+        let text = decode_block_for_classification(block);
+        let Some(payload) = sse_data_payload(&text) else {
+            return false;
+        };
+        matches!(
+            classify_boundary_payload(&payload, self.typed_bare_seen),
+            PayloadOutcome::Terminal(_)
         )
     }
 
@@ -270,22 +285,34 @@ impl TerminalBoundary {
                 continue;
             }
 
-            let terminal_match = payload
+            let outcome = payload
                 .as_deref()
-                .and_then(classify_responses_terminal_payload);
-            if let Some(TerminalMatch::PolicyError(ref policy)) = terminal_match {
-                frame.block = format_policy_failed_block(policy);
-            }
-            self.had_frames = true;
-            out.push(frame);
-            if let Some(matched) = terminal_match {
-                terminal_in_batch = true;
-                self.terminal_seen = Some(matched.kind());
-                if let Some(done_frame) = self.pending_done.take()
-                    && !self.done_emitted
-                {
-                    out.push(done_frame);
-                    self.done_emitted = true;
+                .map(|p| classify_boundary_payload(p, self.typed_bare_seen))
+                .unwrap_or(PayloadOutcome::Forward { typed_bare: false });
+
+            match outcome {
+                PayloadOutcome::DropUntypedBare => continue,
+                PayloadOutcome::Forward { typed_bare } => {
+                    if typed_bare {
+                        self.typed_bare_seen = true;
+                    }
+                    self.had_frames = true;
+                    out.push(frame);
+                }
+                PayloadOutcome::Terminal(matched) => {
+                    if let TerminalMatch::PolicyError(ref policy) = matched {
+                        frame.block = format_policy_failed_block(policy);
+                    }
+                    self.had_frames = true;
+                    out.push(frame);
+                    terminal_in_batch = true;
+                    self.terminal_seen = Some(matched.kind());
+                    if let Some(done_frame) = self.pending_done.take()
+                        && !self.done_emitted
+                    {
+                        out.push(done_frame);
+                        self.done_emitted = true;
+                    }
                 }
             }
         }
@@ -327,17 +354,56 @@ impl TerminalMatch {
     }
 }
 
-fn classify_responses_terminal_payload(payload: &str) -> Option<TerminalMatch> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PayloadOutcome {
+    Forward { typed_bare: bool },
+    DropUntypedBare,
+    Terminal(TerminalMatch),
+}
+
+/// Matches `terminalStatusFromParsed` and `isPolicyRewriteType` in `src/server/relay.ts:403-418, 853-868`.
+fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOutcome {
     if payload == "[DONE]" {
-        return None;
+        return PayloadOutcome::Forward { typed_bare: false };
     }
-    let scanned = scan_terminal_json(payload)?;
-    match scanned.event_type.as_deref()? {
-        "response.completed" => Some(TerminalMatch::Standard(TerminalKind::Completed)),
-        "response.failed" => Some(TerminalMatch::Standard(TerminalKind::Failed)),
-        "response.incomplete" => Some(TerminalMatch::Standard(TerminalKind::Incomplete)),
-        "error" => scanned.policy_error.map(TerminalMatch::PolicyError),
-        _ => None,
+    let Some(scanned) = scan_terminal_json(payload) else {
+        return PayloadOutcome::Forward { typed_bare: false };
+    };
+    if scanned.is_untyped_bare_error {
+        if !typed_bare_seen
+            && scanned.untyped_bare_is_cyber_policy
+            && let Some(policy) = scanned.policy_error
+        {
+            return PayloadOutcome::Terminal(TerminalMatch::PolicyError(policy));
+        }
+        return PayloadOutcome::DropUntypedBare;
+    }
+    match scanned.event_type.as_deref() {
+        Some("response.completed") => {
+            if scanned.has_completion_error || scan_replay_refusal_code(payload) {
+                PayloadOutcome::Terminal(TerminalMatch::Standard(TerminalKind::Failed))
+            } else {
+                PayloadOutcome::Terminal(TerminalMatch::Standard(TerminalKind::Completed))
+            }
+        }
+        Some("response.failed") => {
+            PayloadOutcome::Terminal(TerminalMatch::Standard(TerminalKind::Failed))
+        }
+        Some("response.incomplete") => {
+            if let Some(policy) = scanned.policy_error {
+                PayloadOutcome::Terminal(TerminalMatch::PolicyError(policy))
+            } else {
+                PayloadOutcome::Terminal(TerminalMatch::Standard(TerminalKind::Incomplete))
+            }
+        }
+        Some("error") => {
+            if let Some(policy) = scanned.policy_error {
+                PayloadOutcome::Terminal(TerminalMatch::PolicyError(policy))
+            } else {
+                PayloadOutcome::Forward { typed_bare: true }
+            }
+        }
+        _ => PayloadOutcome::Forward { typed_bare: false },
     }
 }
 
@@ -346,7 +412,10 @@ pub(crate) fn is_responses_terminal_block(block: &[u8]) -> bool {
     let Some(payload) = sse_data_payload(&text) else {
         return false;
     };
-    classify_responses_terminal_payload(&payload).is_some()
+    matches!(
+        classify_boundary_payload(&payload, false),
+        PayloadOutcome::Terminal(_)
+    )
 }
 
 fn format_policy_failed_block(policy: &CyberPolicyMatch) -> Vec<u8> {

@@ -4,6 +4,7 @@
 use crate::frame_buffer::{DEFAULT_MAX_SSE_FRAME_BYTES, TerminalKind, max_sse_frames_per_feed};
 use crate::json_lite::{JsonValue, parse_json};
 use crate::snapshot_validate::{output_field_is_empty, pre_output_control_is_safe};
+use crate::turn_state::is_body_replay_veto_value;
 
 const PRE_OUTPUT_CONTROL_EVENTS: &[&str] = &[
     "response.created",
@@ -288,6 +289,7 @@ fn classify_event_payload(event_type: &str, payload: &JsonValue) -> CommitDecisi
         }
         return if incomplete_carriers_veto_replay(payload)
             || has_non_replayable_upstream_code(payload)
+            || is_body_replay_veto_value(payload)
         {
             CommitDecision::AcceptedTerminal(TerminalKind::Incomplete)
         } else {
@@ -300,6 +302,7 @@ fn classify_event_payload(event_type: &str, payload: &JsonValue) -> CommitDecisi
         }
         return if failed_code_is_non_replayable(payload)
             || has_non_replayable_upstream_code(payload)
+            || is_body_replay_veto_value(payload)
         {
             CommitDecision::AcceptedTerminal(TerminalKind::Failed)
         } else {
