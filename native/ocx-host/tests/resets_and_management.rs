@@ -143,10 +143,14 @@ fn assert_data_plane_headers(headers: &hyper::HeaderMap, port: u16, is_sse: bool
         "Content-Type, Authorization, X-OpenCodex-API-Key, X-Api-Key, Anthropic-Version, Anthropic-Beta, ChatGPT-Account-Id, OpenAI-Alpha, X-Session-Id, Session-Id, Thread-Id, Originator, X-OAI-Attestation"
     );
     assert_eq!(hdr("vary"), "Origin, Access-Control-Request-Headers");
+    assert_eq!(
+        hdr("access-control-expose-headers"),
+        "x-opencodex-request-id"
+    );
     assert_eq!(hdr("x-frame-options"), "DENY");
     assert_eq!(hdr("content-security-policy"), "frame-ancestors 'none'");
-    assert_eq!(hdr("cache-control"), "no-store");
     if is_sse {
+        assert_eq!(hdr("cache-control"), "no-cache, no-transform");
         assert!(hdr("content-type").contains("text/event-stream"));
     }
 }
@@ -174,7 +178,7 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
             } else if n == 2 {
                 let err_body = r#"{"error":{"type":"invalid_request_error","code":"bad_param","message":"bad"}}"#;
                 let resp = format!(
-                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nRetry-After: 7\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     err_body.len(),
                     err_body
                 );
@@ -255,6 +259,11 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
     .await;
     assert_eq!(s2, StatusCode::BAD_REQUEST);
     assert_data_plane_headers(&h2, server.port(), false);
+    assert!(h2.get("cache-control").is_none());
+    assert_eq!(
+        h2.get("retry-after").and_then(|v| v.to_str().ok()),
+        Some("7")
+    );
 
     // 4) Turn 3: combo failover (p1 429 -> p2 200).
     let (s3, h3, _) = send_http(

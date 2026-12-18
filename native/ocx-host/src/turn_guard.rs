@@ -4,7 +4,8 @@ use std::time::Instant;
 use bytes::Bytes;
 use hyper::header::{
     ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
-    CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue, VARY,
+    ACCESS_CONTROL_EXPOSE_HEADERS, CACHE_CONTROL, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue,
+    VARY,
 };
 use hyper::{Response, StatusCode};
 use serde_json::json;
@@ -40,11 +41,36 @@ pub fn apply_data_plane_cors_headers(resp: &mut Response<RespBody>, port: u16) {
         HeaderValue::from_static(CORS_ALLOW_HEADERS),
     );
     headers.insert(VARY, HeaderValue::from_static(CORS_VARY));
+    headers.insert(
+        ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static(HEADER_REQUEST_ID),
+    );
     headers.insert(HEADER_X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         HEADER_CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("frame-ancestors 'none'"),
     );
+}
+
+/// Forward safe rate-limit and retry-after headers from a committed upstream
+/// response (`src/server/safe-response-headers.ts`). Rejected preflight
+/// attempts never call this, so failed upstream headers never leak.
+pub fn forward_safe_upstream_headers(dst: &mut HeaderMap, src: &HeaderMap) {
+    for (name, value) in src {
+        let lower = name.as_str();
+        if lower == "retry-after" || lower.starts_with("x-ratelimit-") {
+            dst.insert(name.clone(), value.clone());
+        }
+    }
+}
+
+pub fn sse_cache_control_header(upstream_headers: &HeaderMap) -> HeaderValue {
+    if let Some(val) = upstream_headers.get(CACHE_CONTROL)
+        && val.to_str().ok().is_some_and(|s| !s.trim().is_empty())
+    {
+        return val.clone();
+    }
+    HeaderValue::from_static("no-cache, no-transform")
 }
 
 pub struct InFlightAttempt {
@@ -152,14 +178,20 @@ pub fn build_passthrough_response(
     status: StatusCode,
     content_type: &str,
     request_id: &str,
+    upstream_headers: Option<&HeaderMap>,
     body: Bytes,
 ) -> Response<RespBody> {
     let mut resp = Response::builder()
         .status(status)
         .header(CONTENT_TYPE, content_type)
-        .header(CACHE_CONTROL, "no-store")
         .body(full_bytes_body(body))
         .expect("valid response");
+    if let Some(src) = upstream_headers {
+        if let Some(cc) = src.get(CACHE_CONTROL) {
+            resp.headers_mut().insert(CACHE_CONTROL, cc.clone());
+        }
+        forward_safe_upstream_headers(resp.headers_mut(), src);
+    }
     if let Ok(val) = HeaderValue::from_str(request_id) {
         resp.headers_mut().insert(HEADER_REQUEST_ID, val);
     }
@@ -175,7 +207,7 @@ pub fn error_with_request_id(
     let body = Bytes::from(
         json!({ "error": { "type": err_type, "message": message } }).to_string(),
     );
-    build_passthrough_response(status, "application/json", request_id, body)
+    build_passthrough_response(status, "application/json", request_id, None, body)
 }
 
 #[allow(clippy::too_many_arguments)]

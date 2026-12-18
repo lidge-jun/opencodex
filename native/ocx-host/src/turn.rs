@@ -23,7 +23,8 @@ use crate::sse_helpers::{
 use crate::state::{ActiveTurnGuard, AttemptLog, HostState, UsageTotals};
 use crate::turn_guard::{
     HEADER_REQUEST_ID, InFlightAttempt, PreResponseGuard, build_passthrough_response,
-    error_with_request_id, record_non_stream_final,
+    error_with_request_id, forward_safe_upstream_headers, record_non_stream_final,
+    sse_cache_control_header,
 };
 use crate::upstream_http::{UpstreamError, UpstreamResponse, post_responses};
 
@@ -176,6 +177,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
 
             if !upstream.status.is_success() {
                 let content_type = header_content_type(&upstream);
+                let upstream_headers = upstream.headers.clone();
                 let body_bytes = match upstream.collect_bytes(&cancel).await {
                     Ok(b) => b,
                     Err(UpstreamError::Cancelled) => {
@@ -259,12 +261,14 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     StatusCode::from_u16(http_status).unwrap_or(StatusCode::BAD_GATEWAY),
                     &content_type,
                     &request_id,
+                    Some(&upstream_headers),
                     body_bytes,
                 );
             }
 
             if !is_sse {
                 let content_type = header_content_type(&upstream);
+                let upstream_headers = upstream.headers.clone();
                 let body_bytes = match upstream.collect_bytes(&cancel).await {
                     Ok(b) => b,
                     Err(UpstreamError::Cancelled) => {
@@ -342,6 +346,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     StatusCode::from_u16(http_status).unwrap_or(StatusCode::OK),
                     &content_type,
                     &request_id,
+                    Some(&upstream_headers),
                     body_bytes,
                 );
             }
@@ -462,7 +467,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         None,
         attempts,
     );
-    build_passthrough_response(status, "application/json", &request_id, body)
+    build_passthrough_response(status, "application/json", &request_id, None, body)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -490,6 +495,7 @@ fn start_sse_response(
     let (tx, rx) = mpsc::channel(32);
     let body = CancelOnDropBody::into_resp_body(rx, cancel.clone());
     let req_id_header = request_id.clone();
+    let winner_headers = upstream.headers.clone();
 
     tokio::spawn(run_live_sse_relay(LiveRelayContext {
         state,
@@ -516,13 +522,15 @@ fn start_sse_response(
         tx,
     }));
 
-    Response::builder()
+    let mut resp = Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/event-stream; charset=utf-8")
-        .header(CACHE_CONTROL, "no-store")
+        .header(CACHE_CONTROL, sse_cache_control_header(&winner_headers))
         .header(HEADER_REQUEST_ID, req_id_header)
         .body(body)
-        .expect("valid sse response")
+        .expect("valid sse response");
+    forward_safe_upstream_headers(resp.headers_mut(), &winner_headers);
+    resp
 }
 
 fn failed_attempt(

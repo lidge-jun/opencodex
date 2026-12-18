@@ -264,7 +264,13 @@ async fn r05_combo_preflight_overload_failover_leaks_zero_bytes() {
         let hits = Arc::clone(&p2_hits_clone);
         async move {
             hits.fetch_add(1, Ordering::SeqCst);
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+            let head = concat!(
+                "HTTP/1.1 200 OK\r\n",
+                "Content-Type: text/event-stream\r\n",
+                "x-ratelimit-remaining-requests: 100\r\n",
+                "Transfer-Encoding: chunked\r\n",
+                "Connection: close\r\n\r\n"
+            );
             sock.write_all(head.as_bytes()).await.unwrap();
             write_chunk(
                 &mut sock,
@@ -291,7 +297,13 @@ async fn r05_combo_preflight_overload_failover_leaks_zero_bytes() {
         send_http(server.port(), Method::POST, "/v1/responses", None, Some(body)).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert!(headers.get("x-ratelimit-remaining-requests").is_none());
+    // Winner p2's safe x-ratelimit-* header is forwarded; rejected p1's `0` never leaks!
+    assert_eq!(
+        headers
+            .get("x-ratelimit-remaining-requests")
+            .and_then(|v| v.to_str().ok()),
+        Some("100")
+    );
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     assert!(!text.contains("codex.rate_limits"));
     assert!(!text.contains("codex.response.metadata"));
