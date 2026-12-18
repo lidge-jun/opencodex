@@ -516,6 +516,19 @@ La respuesta es una línea JSON con `linkId`, `apiKeyId`, la `key` del enlace y 
 
 Cada enlace tiene una concesión de 30 segundos a 30 días. `ocx link renew --instance-id <id> --generation <n> --lease-ttl <seconds>` la amplía para la generación actual. Cuando la concesión termina, Home rechaza la clave de inmediato y elimina el enlace en pocos segundos, así que una máquina destruida sin revocación no queda en la lista de enlaces. `ocx link revoke --link-id <id>` la elimina antes. La clave solo funciona a través del listener de enlaces; el puerto de la API de Home la rechaza. Antes de volver a una versión anterior de OpenCodex en Home, revoque estos enlaces: una versión anterior no puede leerlos y mantiene todos los enlaces caídos hasta que desaparezcan.
 
+### Codex sin iniciar sesión en ChatGPT en un Child
+
+Cuando `ocx capabilities --contracts` incluye `link.codex-routing/1`, un Child `ocx-child` puede usar Codex sin iniciar sesión en ChatGPT mientras el Home conserva su propio inicio de sesión y su configuración. Actívalo por enlace en el Home, para un enlace existente o, para una máquina desechable, al emitir su enlace:
+
+```bash
+ocx link override --link-id <linkId> --codex-desktop-authless on
+ocx link issue --ephemeral --instance-id cc-01 --generation 1 --lease-ttl 3600 --tunnel-port 19200 --authless --json
+```
+
+Esto cambia solo ese enlace en el Home. El Child lo aplica la próxima vez que sincroniza (`ocx-child sync` en esa máquina, o **Sync now** para un Child al que el Home llega por SSH), y un Codex que ya esté en ejecución allí lo toma cuando se reinicia. Su `~/.codex/config.toml` selecciona entonces `model_provider = "opencodex"` con una tabla `[model_providers.opencodex]` que apunta al relay del propio Child y fija `requires_openai_auth = false`; las solicitudes siguen llegando al Home con la clave del enlace y no se crea ningún `auth.json`. `--codex-desktop-authless off` vuelve a la configuración anterior en la siguiente sincronización. Las conversaciones iniciadas mientras el enlace estaba sin inicio de sesión aparecen bajo el proveedor OpenCodex, así que Codex las vuelve a mostrar solo mientras esa opción está activa. Solo los enlaces `ocx-child` ligeros aceptan esta opción; un Child `ocx` completo conserva su propia opción **Authless Codex Desktop**.
+
+El Child rechaza el cambio, sin modificar nada, cuando su `config.toml` ya elige un proveedor de modelos o define `[model_providers.opencodex]` por su cuenta, o un perfil seleccionado elige un proveedor. `ocx link status` muestra el `codexRouting` de cada fila ligera: el modo que sirve el Home y el digest que el Child informó haber aplicado por última vez (puede tardar hasta un minuto en aparecer). Antes de instalar un `ocx-child` más antiguo en esa máquina, desactiva la opción y sincroniza, o desconéctala con el actual; si uno más antiguo ya la desconectó, borra a mano la línea `model_provider` y la tabla `[model_providers.opencodex]` de `config.toml`. Antes de bajar de versión OpenCodex en el Home, desactiva todas esas opciones. Un Home admite como máximo 32 concesiones de máquinas desechables activas a la vez; emitir una generación más nueva de una máquina que ya tiene una siempre está permitido.
+
 ### Desconexión y recuperación del Child
 
 En el Home, `ocx link revoke --link-id <id>` desconecta sin borrar el binario ligero. `ocx link revoke --link-id <id> --purge` solicita además su eliminación, o usa `ocx-child detach --purge` desde el propio Child. Home ejecuta la copia plantada y verificada —`ocx-child.exe` en Windows—, no otra encontrada en PATH. Si falta o no confirma el borrado, informa error y conserva el enlace para reintentar o desconectar sin purga. Se rechaza la purga de una instalación completa; los enlaces antiguos primero verifican el tipo de Child. El agente ligero usa el `CODEX_HOME` elegido para restaurar el enrutamiento y cerrar el relay.

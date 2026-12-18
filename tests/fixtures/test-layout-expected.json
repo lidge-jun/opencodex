@@ -1,4 +1,8 @@
 {
+  "link-codex-routing.test.ts": "clients",
+  "link-override-routes.test.ts": "server",
+  "link-codex-routing-home.test.ts": "server",
+  "cli-link-override.test.ts": "cli",
   "abort-idle-deadline.test.ts": "lib",
   "acl-error-classification.test.ts": "lib",
   "adapter-event-oauth-failover.test.ts": "oauth",

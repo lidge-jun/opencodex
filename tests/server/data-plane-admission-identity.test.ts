@@ -179,6 +179,24 @@ test("revoking an API key retires its keyed HTTP ACP sessions without another re
   expect(kept.signal.aborted).toBe(false);
 });
 
+test("HTTP ACP retention requires a current key and a nonblank conversation thread", () => {
+  const admission = { kind: "loopback", source: "loopback" } as const;
+  const config = remoteConfig();
+  const principal = resolveContextPrincipal(request({ "x-api-key": config.apiKeys![0]!.key }), config, admission);
+  const first = httpAcpResumeOwner(principal, "thread-a", config)!;
+  expect(first).toBeDefined();
+  for (const missing of [undefined, "", " \t "]) {
+    expect(httpAcpResumeOwner(principal, missing, config)).toBeUndefined();
+  }
+  expect(httpAcpResumeOwner(undefined, "thread-a", config)).toBeUndefined();
+  expect(first.signal.aborted).toBe(false);
+  expect(httpAcpResumeOwner(principal, "thread-a", config)?.key).toBe(first.key);
+  expect(httpAcpResumeOwner(principal, "  thread-a  ", config)?.key).toBe(first.key);
+  const second = httpAcpResumeOwner(principal, "thread-b", config)!;
+  expect(second).toBeDefined();
+  expect(second.key).not.toBe(first.key);
+});
+
 test("explicit HTTP continuation selectors stay on the fresh ACP session path", () => {
   const admission = { kind: "loopback", source: "loopback" } as const;
   const config = remoteConfig();

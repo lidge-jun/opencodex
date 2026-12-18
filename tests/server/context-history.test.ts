@@ -446,6 +446,53 @@ test("history isolates existing Pool client metadata without changing encrypted 
   expect(body.client_metadata[key]).toBe("caller-id");
 });
 
+describe("memory relay admission scope", () => {
+  const request = () => new Request("http://localhost/v1/memories/trace_summarize", {
+    method: "POST", headers: { authorization: "Bearer incoming" }, body: JSON.stringify({ model: "memories" }),
+  });
+  const scopedConfig = (allowedProviders: string[], allowedModels: string[] = []): OcxConfig => ({
+    ...config,
+    apiKeys: [{ id: keyAdmission.keyId, name: "fixture", key: "fixture", createdAt: "2026-12-01T00:00:00Z", allowedProviders, allowedModels }],
+  });
+
+  test("checks provider and unnamed model restrictions before selecting an account", async () => {
+    let sends = 0;
+    setFetch(async () => { sends++; return Response.json({}); });
+    for (const cfg of [scopedConfig(["other"]), scopedConfig(["openai"], ["memories"]), scopedConfig([], ["openai/memories"])]) {
+      const result = await handleMemories(request(), cfg, logContext(), undefined, keyAdmission);
+      expect(result.status).toBe(403);
+      expect(await result.json()).toMatchObject({ error: { type: "model_not_allowed_for_key" } });
+    }
+    expect(selection).toBeUndefined();
+    expect(materialized).toBeUndefined();
+    expect(sends).toBe(0);
+  });
+
+  test("keeps the matching provider-only key usable and rechecks scope after selection", async () => {
+    const cfg = scopedConfig(["openai"]);
+    let sends = 0;
+    setFetch(async () => { sends++; return Response.json({ ok: true }); });
+    const send = () => handleMemories(request(), cfg, logContext(), undefined, keyAdmission, () => keyAdmission);
+    expect((await send()).status).toBe(200);
+    duringSelection = () => { cfg.apiKeys = scopedConfig(["other"]).apiKeys; };
+    expect((await send()).status).toBe(403);
+    expect(sends).toBe(1);
+  });
+
+  test("honors an inherited scope even when the stored key permits the provider", async () => {
+    const inherited: DataPlaneAdmission = { ...keyAdmission, callerPolicy: {
+      modelScope: { providers: [], models: ["memories"] },
+      allowMeteredComboTargets: false, meteredRequiresComboOptIn: false, fallbackPolicies: [],
+    } };
+    let sends = 0;
+    setFetch(async () => { sends++; return Response.json({}); });
+    const response = await handleMemories(request(), scopedConfig(["openai"]), logContext(), undefined, inherited);
+    expect(response.status).toBe(403);
+    expect(selection).toBeUndefined();
+    expect(sends).toBe(0);
+  });
+});
+
 test("memory relay isolates pool metadata and forwards protocol headers", async () => {
   const { codexInstallationIdForAccount } = await import("../../src/codex/installation-id");
   let sent: RequestInit | undefined;

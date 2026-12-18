@@ -99,7 +99,10 @@ pub fn link_management_route_allowed(
     if has_upgrade {
         return false;
     }
-    if path == "/v1/link-management/codex-settings" {
+    if matches!(
+        path,
+        "/v1/link-management/codex-settings" | "/v1/link-management/codex-routing"
+    ) {
         return method == "GET" && query.is_empty();
     }
     let Some(suffix) = path.strip_prefix("/v1/link-management") else {
@@ -234,4 +237,18 @@ pub fn classify_child_ingress(
         return RouteDecision::RelayManagement;
     }
     RouteDecision::Reject404
+}
+
+#[test]
+fn routing_requires_plain_get() {
+    let path = "/v1/link-management/codex-routing";
+    assert!(link_management_route_allowed("GET", path, "", false));
+    assert!(!link_management_route_allowed("HEAD", path, "", false));
+    assert!(!link_management_route_allowed(
+        "GET",
+        path,
+        "?linkId=a",
+        false
+    ));
+    assert!(!link_management_route_allowed("GET", path, "", true));
 }
