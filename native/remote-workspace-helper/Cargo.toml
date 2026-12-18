@@ -22,3 +22,8 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Pipes",
   "Win32_System_Threading",
 ] }
+
+[profile.dev]
+# Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
+debug = false
+incremental = false

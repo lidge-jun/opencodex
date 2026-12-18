@@ -14,6 +14,8 @@ pub struct LinkChildParityReport {
     pub runtime_started_at: u64,
     pub applied_codex_settings_digest: Option<String>,
     pub sequence: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applied_codex_routing_digest: Option<String>,
 }
 
 impl LinkChildParityReport {
@@ -31,6 +33,13 @@ impl LinkChildParityReport {
         }
         if let Some(digest) = &self.applied_codex_settings_digest
             && !is_valid_hex64(digest)
+        {
+            return false;
+        }
+        if self
+            .applied_codex_routing_digest
+            .as_deref()
+            .is_some_and(|s| !is_valid_hex64(s))
         {
             return false;
         }
@@ -69,7 +78,7 @@ fn json_safe_nonneg_int(val: &serde_json::Value) -> Option<u64> {
     None
 }
 
-/// Strict exact-key parser for the five-key base report `ocx-child` sends, capped at
+/// Strict exact-key parser for the base report with optional routing digest `ocx-child` sends, capped at
 /// `LINK_CHILD_PARITY_MAX_BYTES` (1 KiB). It is narrower than the Home's TypeScript parser
 /// (`parseLinkChildParityReport` in `src/link/child-parity.ts`), which also accepts the extended
 /// report carrying `appliedRouteIntentDigest` and `routeClientOutcomes` and caps the body at 8 KiB.
@@ -80,9 +89,11 @@ pub fn parse_link_child_parity_report(raw_json: &str) -> Option<LinkChildParityR
     }
     let val: serde_json::Value = serde_json::from_str(raw_json).ok()?;
     let obj = val.as_object()?;
-    if obj.len() != 5 {
-        return None;
-    }
+    let applied_codex_routing_digest = match obj.len() {
+        5 => None,
+        6 => Some(obj.get("appliedCodexRoutingDigest")?.as_str()?.to_owned()),
+        _ => return None,
+    };
     let link_id = obj.get("linkId")?.as_str()?.to_owned();
     let last_apply_at = match obj.get("lastApplyAt")? {
         serde_json::Value::Null => None,
@@ -101,6 +112,33 @@ pub fn parse_link_child_parity_report(raw_json: &str) -> Option<LinkChildParityR
         runtime_started_at,
         applied_codex_settings_digest,
         sequence,
+        applied_codex_routing_digest,
     };
     parsed.validate().then_some(parsed)
+}
+
+#[test]
+fn routing_parity_is_optional_and_strict() {
+    let mut value = serde_json::json!({"linkId":"lnk_0123456789abcdef","lastApplyAt":null,"runtimeStartedAt":1700000000000_u64,"appliedCodexSettingsDigest":null,"sequence":1});
+    for len in [5, 6] {
+        if len == 6 {
+            value["appliedCodexRoutingDigest"] = "a".repeat(64).into();
+        }
+        let report = parse_link_child_parity_report(&value.to_string()).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&report.to_bounded_json().unwrap())
+                .unwrap(),
+            value
+        );
+    }
+    for invalid in [
+        serde_json::Value::Null,
+        "g".repeat(64).into(),
+        "a".repeat(63).into(),
+    ] {
+        value["appliedCodexRoutingDigest"] = invalid;
+        assert!(parse_link_child_parity_report(&value.to_string()).is_none());
+    }
+    value["extra"] = true.into();
+    assert!(parse_link_child_parity_report(&value.to_string()).is_none());
 }
