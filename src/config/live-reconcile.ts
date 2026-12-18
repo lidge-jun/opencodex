@@ -659,6 +659,9 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
             "compactionRecovery",
             // The CLI can opt in to Antigravity task delegation while the server still has no agyDelegation section.
             "agyDelegation",
+            // The Batch CLI reads the file. A policy switch can remove one key and add the
+            // other while the running proxy only knows about the original key.
+            "openaiBatch", "openaiBatchAccess",
           ]);
           for (const key of Object.keys(persistedDiagnostics.config as unknown as Record<string, unknown>)) {
             if (!rebaseableKeys.has(key)) skipped.add(key);

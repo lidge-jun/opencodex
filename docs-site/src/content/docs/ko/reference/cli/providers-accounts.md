@@ -15,7 +15,7 @@ Batch는 기본적으로 꺼져 있습니다. 기존 작업을 조회하는 기�
 
 로컬 Batch CLI에서 `list`, `status`, `results`로 조회할 수 있습니다. 검토와 미리보기는 오프라인으로 동작합니다. 두 유료 명령은 키 조회와 업로드 전에 중단됩니다. 이 설정은 같은 키를 가진 다른 프로그램에 적용되지 않으므로 [필요한 읽기 권한만 부여한 프로젝트 키](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)를 사용하세요.
 
-유료 제출을 담당하는 운영자의 별도 환경에는 아래 설정을 사용합니다. 두 형식 중 하나만 선택하세요. `enabled`가 `false`여도 `openaiBatch`와 `openaiBatchAccess`를 함께 지정하면 오류가 납니다. 구버전은 `openaiBatchAccess` 값을 보존하지만 조회 기능은 켜지지 않습니다.
+유료 제출을 담당하는 운영자의 별도 환경에는 아래 설정을 사용합니다. 두 형식 중 하나만 선택하세요. `enabled`가 `false`여도 `openaiBatch`와 `openaiBatchAccess`를 함께 지정하면 오류가 납니다. 구버전 CLI는 설정을 내보낼 때 `openaiBatchAccess` 값을 보존하지만 조회 기능을 켜지는 않습니다. 같은 파일을 쓰는 구버전 프록시가 다른 설정을 저장할 때 변경 사항을 덮어쓸 수 있으므로, 모드를 바꾸기 전에 해당 프록시를 업데이트하고 다시 시작하세요.
 
 ```json
 { "openaiBatch": { "enabled": true } }

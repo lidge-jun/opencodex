@@ -706,6 +706,41 @@ test("an unarmed config saves without reconciliation", () => {
   expect((diskConfig().claudeCode as Record<string, unknown>).authMode).toBe("subscription");
 });
 
+test("unrelated live saves preserve a disk switch between Batch policies without deletion metadata", () => {
+  writeDiskConfig({ openaiBatch: { enabled: true } });
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  expect(live.configRebaseProvenance).toBeUndefined();
+
+  writeDiskConfig({ openaiBatch: undefined, openaiBatchAccess: "read-only" });
+  expect(loadConfig().openaiBatchAccess).toBe("read-only");
+  live.logLevel = "debug";
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig()).toMatchObject({ openaiBatchAccess: "read-only", logLevel: "debug" });
+  expect(diskConfig().openaiBatch).toBeUndefined();
+  expect(live.openaiBatch).toBeUndefined();
+
+  writeDiskConfig({ openaiBatchAccess: undefined, openaiBatch: { enabled: true } });
+  live.logLevel = "warn";
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig()).toMatchObject({ openaiBatch: { enabled: true }, logLevel: "warn" });
+  expect(diskConfig().openaiBatchAccess).toBeUndefined();
+  expect(live.openaiBatchAccess).toBeUndefined();
+});
+
+test("a live save respects removal of a disk-only Batch opt-in", () => {
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  writeDiskConfig({ openaiBatchAccess: "read-only" });
+  saveConfigPreservingClaudeCode(live);
+  expect(live.openaiBatchAccess).toBe("read-only");
+  writeDiskConfig({ openaiBatchAccess: undefined });
+  saveConfigPreservingClaudeCode(live);
+  expect(diskConfig().openaiBatchAccess).toBeUndefined();
+  expect(live.openaiBatchAccess).toBeUndefined();
+  expect(diskConfig().openaiBatch).toBeUndefined();
+});
+
 test("a live deletion of a key that only ever existed on disk is not undone by the rebase", () => {
   // The live baseline is captured once, when the server arms it. A key written to
   // disk afterwards — by saveConfig(), a hand edit, or another process — is absent
