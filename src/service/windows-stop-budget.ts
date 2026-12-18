@@ -6,7 +6,8 @@
  * refuses (unverified-budget, nothing changed) when the time left cannot hold it. Every
  * step after admission that waits on the machine has a cap, and these constants are those
  * caps. Opening the bind-time watches and the caller's authorizer are not capped; the
- * authorizer runs inside the terminateAndWait window and is bounded by its caller.
+ * authorizer normally runs inside terminateAndWait. Scheduler restarts can apply unused
+ * deadline slack to registration rechecks without extending the termination work itself.
  *
  * Pure arithmetic; the callers own the clock.
  */

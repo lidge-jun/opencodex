@@ -77,9 +77,12 @@ async function restartPartA(partA: RestartWindowsPartA): Promise<{ record: Pendi
   try {
     result = await (partA.run ?? stop.runWindowsServiceStopPartA)({
       authorize: () => partA.recheck(),
-      admission: stop.windowsStopAdmission({
-        orphanDiscovery: false, partB: false, deadlineAt: performance.now() + resolveStopDeadlineMs(null),
-      }),
+      admission: {
+        ...stop.windowsStopAdmission({
+          orphanDiscovery: false, partB: false, deadlineAt: performance.now() + resolveStopDeadlineMs(null),
+        }),
+        schedulerRestart: true,
+      },
     });
   } catch (error) {
     if (!(error instanceof WindowsCheckedStopRefusedError)) throw error;

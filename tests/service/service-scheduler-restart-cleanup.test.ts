@@ -429,6 +429,7 @@ describe("a Task Scheduler restart records its own Part A on the receipt (#9270)
     try {
       await h.run();
       expect((h.admission()?.deadlineAt ?? 0) - performance.now()).toBeGreaterThan(50_000);
+      expect(h.admission()).toMatchObject({ schedulerRestart: true });
       expect(windowsStopDeadlineAt()).toBe(phase);
     } finally { h.cleanup(); setStopDeadlineMs(null); }
   });

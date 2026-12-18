@@ -128,7 +128,13 @@ all later stop steps. A read that finishes without a usable process list (neithe
 ordinary CLI stops and HTTP stops retain their normal budgets.
 Windows access refusal, a helper timeout, and an unreadable process table have separate messages.
 Opening bind-time watches and the other authorization calls have no individual cap. Authorization
-before terminating a wrapper spends time from the shared 3 s terminate-and-wait window. Part A has no
+before terminating a wrapper normally spends time from the shared 3 s terminate-and-wait window.
+For a Task Scheduler restart, the task proof and registration recheck can use up to 10 s after
+reserving every later step. If less than 2 s remains for the proof, the helper does not start.
+After any WinSW work, the restart reserves the final manager checks and later stop steps
+again against the original deadline. Only wrapper rechecks can use the remaining slack. Actual
+termination and waiting still share 3 s across all wrappers. If a recheck exhausts the
+window, the restart preserves earlier changes without reporting a new termination. Part A has no
 overall cap either, so a caller with a tighter bound than the sum of the caps (the `/api/stop`
 route's 4 s sweep and 6 s Part A in 030) needs an outer race or smaller caps.
 
