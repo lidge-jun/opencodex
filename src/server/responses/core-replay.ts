@@ -199,11 +199,16 @@ export function bindRouteReasoningReplayScope(args: {
 function stripNativeReasoningBlobs(parsed: OcxParsedRequest, rejected: (blob: string) => boolean): void {
   const input = (parsed._rawBody as { input?: unknown } | undefined)?.input;
   if (Array.isArray(input)) {
-    for (const item of input) {
+    for (let i = 0; i < input.length; i++) {
+      const item = input[i];
       if (item && typeof item === "object" && item.type === "reasoning" && typeof item.encrypted_content === "string"
         && rejected(item.encrypted_content)) {
-        delete item.encrypted_content;
-        delete item.id;
+        // Expansion owns the array but shares prefix items with resident response history.
+        // Filter this send without changing what a later continuation can replay.
+        const copy = { ...item };
+        delete copy.encrypted_content;
+        delete copy.id;
+        input[i] = copy;
       }
     }
   }
