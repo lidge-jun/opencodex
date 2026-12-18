@@ -20,6 +20,7 @@ import { checkClaudeUsageAdmission, containsClaudeResetClock, recordClaudeUsageR
 import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stableClaudeToolBridge } from "./stable-replay";
 import { parseValidAutoCompactWindow } from "./stream-control";
 import { runPersistentClaudeTurn, type ClaudePersistentDeps } from "./sdk-session";
+import { claudeTranscriptCapacity } from "./transcript-capacity";
 export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
@@ -35,6 +36,7 @@ const TOOL_BRIDGE_SYSTEM_PROMPT = [
 
 export type { SpawnFn } from "../coding-agent/turn";
 export type ClaudeCliAdapterDeps = ClaudePersistentDeps & {
+  transcriptCapacity?: () => Promise<boolean>;
   /** Subscription preflight; defaults to the cached local quota read. */
   usageAdmission?: (model: string) => Promise<ClaudeAdmission>;
   /** Records a limit the CLI itself reported; defaults to the shared admission cache. */
@@ -162,7 +164,7 @@ export function buildChildEnv(
  * any caller system/developer prompt and isolated tool catalog. A caller with no prompt still
  * receives the fixed replay instructions. This explicit replacement keeps the CLI preset out.
  *
- * `--no-session-persistence` keeps every turn stateless. The client replays its own conversation
+ * On a stateless turn, `--no-session-persistence` leaves replay to the client
  * and `buildStableClaudeConversationInput` projects it into the single stream-json user frame the CLI accepts.
  *
  * There is deliberately no `--max-turns` here: this adapter bounds tool captures in the shared
@@ -373,7 +375,8 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
       };
 
       const owner = parsed._acpResumeOwner;
-      if (owner && !owner.signal.aborted) {
+      const keepSession = owner && !owner.signal.aborted && await (deps.transcriptCapacity ?? claudeTranscriptCapacity)();
+      if (keepSession && !owner.signal.aborted) {
         const autoCompactWindow = parseValidAutoCompactWindow(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
         await runPersistentClaudeTurn({
           provider,

@@ -964,7 +964,7 @@ without an active conversation owner, and persistent/resumable sessions with `--
   machine and can neither read, write, exec nor browse. Turns without an active conversation resume
   owner run statelessly (`--no-session-persistence`) so no session is persisted between turns.
   Verified owned conversations — including authenticated or admitted keyless loopback WebSocket
-  threads carrying a `thread-id` — start without `--no-session-persistence` (`--session-id` /
+  threads carrying a `thread-id` — can start without `--no-session-persistence` (`--session-id` /
   `--resume`) so follow-up turns can reuse a live CLI child (up to 15 minutes idle, capped at 8 live
   processes) or cold-resume by `session_id` (up to 30 minutes, capped at 64 entries). On those owned
   turns, Claude Code persists session transcripts on the host under `<CLAUDE_CONFIG_DIR>/projects/`
@@ -973,6 +973,11 @@ without an active conversation owner, and persistent/resumable sessions with `--
   delete OpenCodex's temporary `0600` prompt/MCP staging directories, but do not delete Claude CLI's
   own transcript files. The official CLI is found on `PATH`, or at the native install location
   (`~/.local/bin/claude`) when a service starts OpenCodex with an older `PATH`.
+- **Transcript storage:** at 256 MiB of JSONL or 512 entries in the current project's transcript
+  directory, OpenCodex switches to stateless replay for subsequent turns. Replay can use more
+  input tokens. The same fallback applies if the directory cannot be checked safely, including
+  [long project names that Claude Code hashes](https://code.claude.com/docs/en/sessions).
+  Existing transcripts stay in place. Active turns can still write past the threshold.
 - **System prompt:** the caller's system and developer prompts replace the Claude Code preset
   (`--system-prompt-file`), so the turn answers the client's contract rather than the harness
   persona. The folded prompt is staged in a private per-turn file (mode `0600`) and passed by path,

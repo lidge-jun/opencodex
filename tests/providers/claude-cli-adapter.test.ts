@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { claudeTranscriptCapacity, projectHasTranscriptCapacity } from "../../src/adapters/claude-cli/transcript-capacity";
 import { Readable, Writable } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -424,6 +428,81 @@ describe("claude-cli runTurn fails closed before any spawn", () => {
     expect(args).toContain("--strict-mcp-config");
     expect(events.some(event => event.type === "error")).toBe(false);
     expect(events.some(event => event.type === "done")).toBe(true);
+  });
+});
+
+describe("claude-cli transcript storage", () => {
+  test("coalesces only overlapping checks and respects the child configuration root", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-cli-project-"));
+    const previous = process.env.CLAUDE_CONFIG_DIR;
+    try {
+      process.env.CLAUDE_CONFIG_DIR = root;
+      const first = claudeTranscriptCapacity();
+      const project = process.cwd().replace(/[^a-zA-Z0-9]/g, "-");
+      if (project.length <= 200) expect(claudeTranscriptCapacity()).toBe(first);
+      expect(await first).toBe(project.length <= 200);
+      if (project.length <= 200) {
+        const directory = join(root, "projects", project);
+        mkdirSync(directory, { recursive: true });
+        mkdirSync(join(directory, "invalid.jsonl"));
+        expect(await claudeTranscriptCapacity()).toBe(false);
+        process.env.CLAUDE_CONFIG_DIR = join(root, "other");
+        expect(await claudeTranscriptCapacity()).toBe(true);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = previous;
+      removeTreeWithRetry(root);
+    }
+  });
+
+  test("bounds the project check by bytes and directory entries without touching other history", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-cli-capacity-"));
+    try {
+      const project = join(root, "project");
+      const limits = { bytes: 17, entries: 20 };
+      expect(await projectHasTranscriptCapacity(project, limits)).toBe(true);
+      mkdirSync(project);
+      writeFileSync(join(root, "other.jsonl"), "other history outside this project");
+      for (let n = 0; n < 16; n++) writeFileSync(join(project, n + ".jsonl"), "x");
+      expect(await projectHasTranscriptCapacity(project, limits)).toBe(true);
+      writeFileSync(join(project, "last.jsonl"), "y");
+      expect(await projectHasTranscriptCapacity(project, limits)).toBe(false);
+      expect(await projectHasTranscriptCapacity(project, { bytes: 18, entries: 17 })).toBe(false);
+      expect(await projectHasTranscriptCapacity(project, { bytes: 18, entries: 18 })).toBe(true);
+      expect(await projectHasTranscriptCapacity(join(project, "last.jsonl"))).toBe(false);
+      mkdirSync(join(project, "not-a-file.jsonl"));
+      expect(await projectHasTranscriptCapacity(project)).toBe(false);
+      expect(readFileSync(join(project, "last.jsonl"), "utf8")).toBe("y");
+      expect(readFileSync(join(root, "other.jsonl"), "utf8")).toBe("other history outside this project");
+    } finally {
+      removeTreeWithRetry(root);
+    }
+  });
+
+  test("an owned turn replays once without persistence when storage is full", async () => {
+    const launches: string[][] = [];
+    const terminal = enc.encode('{"type":"result","subtype":"success","is_error":false,"result":"ok"}\n');
+    const adapter = createClaudeCliAdapter(provider(), {
+      which: () => "/usr/bin/claude",
+      usageAdmission: async () => ({ state: "ok" }),
+      transcriptCapacity: async () => false,
+      spawn: (_command, args) => {
+        launches.push([...args]);
+        return fakeChild([terminal]) as unknown as ChildProcess;
+      },
+    });
+    const controller = new AbortController();
+    try {
+      const events = await run(adapter, parsed({ _acpResumeOwner: { key: "storage-test", signal: controller.signal } }));
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).toContain("--no-session-persistence");
+      expect(launches[0]!.some(flag => /^--(session-id|resume)=/.test(flag))).toBe(false);
+      expect(events.filter(e => e.type === "done")).toHaveLength(1);
+      expect(events.some(e => e.type === "error")).toBe(false);
+    } finally {
+      controller.abort();
+    }
   });
 });
 
