@@ -14,9 +14,10 @@ use crate::config::ResolvedTarget;
 use crate::management::RespBody;
 use crate::sse_helpers::{
     BareErrorEvidence, extract_bare_error_evidence, extract_error_code_from_json,
-    extract_error_status_from_json, extract_usage_from_json, frame_to_bytes,
-    synthetic_adapter_eof_sse, synthetic_bare_error_failed_sse, synthetic_upstream_reset_sse,
-    terminal_kind_str,
+    extract_error_status_from_json, extract_error_type_from_json,
+    extract_incomplete_reason_from_json, extract_usage_from_json, frame_to_bytes,
+    status_for_terminal, synthetic_adapter_eof_sse, synthetic_bare_error_failed_sse,
+    synthetic_upstream_reset_sse, terminal_kind_str,
 };
 use crate::state::{
     ActiveTurnGuard, AttemptLog, HostState, RequestLogEntry, UsageTotals, compute_spend,
@@ -75,8 +76,10 @@ pub struct LiveRelayContext {
     pub held_frames: Vec<Bytes>,
     pub observed_usage: Option<UsageTotals>,
     pub bare_error: Option<BareErrorEvidence>,
+    pub terminal_error_type: Option<String>,
     pub terminal_error_code: Option<String>,
     pub terminal_error_status: Option<u16>,
+    pub incomplete_reason: Option<String>,
     pub preflight_eof_close: Option<BoundaryClose>,
     pub upstream: UpstreamResponse,
     pub cancel: CancellationToken,
@@ -84,7 +87,6 @@ pub struct LiveRelayContext {
 }
 
 pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
-    let _turn_guard = ctx.turn_guard;
     let mut cancelled = false;
     let mut read_error = false;
 
@@ -95,7 +97,13 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
         }
     }
 
-    if !cancelled && ctx.preflight_eof_close.is_none() {
+    // P1-HOST-1: If a Responses terminal was already seen during preflight,
+    // abort upstream immediately instead of waiting for upstream EOF.
+    if !cancelled && ctx.boundary.terminal_seen().is_some() {
+        ctx.upstream._conn_guard.abort_now();
+    }
+
+    if !cancelled && ctx.preflight_eof_close.is_none() && ctx.boundary.terminal_seen().is_none() {
         loop {
             let next_frame = tokio::select! {
                 biased;
@@ -134,8 +142,10 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                                 &mut ctx.coord,
                                 &mut ctx.observed_usage,
                                 &mut ctx.bare_error,
+                                &mut ctx.terminal_error_type,
                                 &mut ctx.terminal_error_code,
                                 &mut ctx.terminal_error_status,
+                                &mut ctx.incomplete_reason,
                                 &raw,
                             );
                         }
@@ -145,6 +155,13 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                         }
                     }
                     if cancelled {
+                        break;
+                    }
+                    // P1-HOST-1: As soon as a Responses terminal arrives, close
+                    // upstream immediately so a lingering socket never stalls
+                    // completion or gets misclassified as client_cancel.
+                    if ctx.boundary.terminal_seen().is_some() {
+                        ctx.upstream._conn_guard.abort_now();
                         break;
                     }
                 }
@@ -180,7 +197,9 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                 let st = status_for_terminal(
                     terminal,
                     ctx.terminal_error_status,
+                    ctx.terminal_error_type.as_deref(),
                     ctx.terminal_error_code.as_deref(),
+                    ctx.incomplete_reason.as_deref(),
                 );
                 (
                     st,
@@ -192,35 +211,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
             }
             BoundaryClose::MidStreamReset { .. } | BoundaryClose::IncompleteEof { .. } => {
                 let include_done = !ctx.boundary.done_emitted();
-                let synth = synthetic_upstream_reset_sse(include_done);
-                let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
-                (
-                    502,
-                    Some("failed".to_owned()),
-                    Some("synthetic".to_owned()),
-                    Some("upstream_reset".to_owned()),
-                    true,
-                )
-            }
-        }
-    } else if let Some(close) = ctx.preflight_eof_close {
-        match close {
-            BoundaryClose::Complete { terminal, .. } => {
-                let st = status_for_terminal(
-                    terminal,
-                    ctx.terminal_error_status,
-                    ctx.terminal_error_code.as_deref(),
-                );
-                (
-                    st,
-                    Some(terminal_kind_str(terminal).to_owned()),
-                    Some("upstream".to_owned()),
-                    ctx.terminal_error_code.clone(),
-                    false,
-                )
-            }
-            BoundaryClose::IncompleteEof { .. } => {
-                let include_done = !ctx.boundary.done_emitted();
+                // P1-HOST-2: Preserve prior bare `event: error` verdict if TCP reset follows it.
                 if let Some(bare) = ctx.bare_error.as_ref() {
                     let synth = synthetic_bare_error_failed_sse(bare, include_done);
                     let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
@@ -229,36 +220,25 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                         Some("failed".to_owned()),
                         Some("synthetic".to_owned()),
                         Some(bare.code.clone()),
-                        false,
+                        true,
                     )
                 } else {
-                    let synth = synthetic_adapter_eof_sse(include_done);
+                    let synth = synthetic_upstream_reset_sse(include_done);
                     let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
                     (
                         502,
-                        Some("incomplete".to_owned()),
+                        Some("failed".to_owned()),
                         Some("synthetic".to_owned()),
-                        Some("adapter_eof".to_owned()),
-                        false,
+                        Some("upstream_reset".to_owned()),
+                        true,
                     )
                 }
             }
-            BoundaryClose::MidStreamReset { .. } => {
-                let include_done = !ctx.boundary.done_emitted();
-                let synth = synthetic_upstream_reset_sse(include_done);
-                let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
-                (
-                    502,
-                    Some("failed".to_owned()),
-                    Some("synthetic".to_owned()),
-                    Some("upstream_reset".to_owned()),
-                    true,
-                )
-            }
         }
+    } else if let Some(close) = ctx.preflight_eof_close {
+        settle_eof_close(&mut ctx, close).await
     } else {
-        let eof_result = ctx.boundary.finish_eof();
-        match eof_result {
+        match ctx.boundary.finish_eof() {
             Ok((tail_frames, close)) => {
                 for f in tail_frames {
                     let raw = frame_to_bytes(&f);
@@ -268,77 +248,40 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                             &mut ctx.coord,
                             &mut ctx.observed_usage,
                             &mut ctx.bare_error,
+                            &mut ctx.terminal_error_type,
                             &mut ctx.terminal_error_code,
                             &mut ctx.terminal_error_status,
+                            &mut ctx.incomplete_reason,
                             &raw,
                         );
                     }
                     let _ = send_chunk(&ctx.tx, &ctx.cancel, raw).await;
                 }
-                match close {
-                    BoundaryClose::Complete { terminal, .. } => {
-                        let st = status_for_terminal(
-                    terminal,
-                    ctx.terminal_error_status,
-                    ctx.terminal_error_code.as_deref(),
-                );
-                        (
-                            st,
-                            Some(terminal_kind_str(terminal).to_owned()),
-                            Some("upstream".to_owned()),
-                            ctx.terminal_error_code.clone(),
-                            false,
-                        )
-                    }
-                    BoundaryClose::IncompleteEof { .. } => {
-                        let include_done = !ctx.boundary.done_emitted();
-                        if let Some(bare) = ctx.bare_error.as_ref() {
-                            let synth = synthetic_bare_error_failed_sse(bare, include_done);
-                            let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
-                            (
-                                bare.status,
-                                Some("failed".to_owned()),
-                                Some("synthetic".to_owned()),
-                                Some(bare.code.clone()),
-                                false,
-                            )
-                        } else {
-                            let synth = synthetic_adapter_eof_sse(include_done);
-                            let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
-                            (
-                                502,
-                                Some("incomplete".to_owned()),
-                                Some("synthetic".to_owned()),
-                                Some("adapter_eof".to_owned()),
-                                false,
-                            )
-                        }
-                    }
-                    BoundaryClose::MidStreamReset { .. } => {
-                        let include_done = !ctx.boundary.done_emitted();
-                        let synth = synthetic_upstream_reset_sse(include_done);
-                        let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
-                        (
-                            502,
-                            Some("failed".to_owned()),
-                            Some("synthetic".to_owned()),
-                            Some("upstream_reset".to_owned()),
-                            true,
-                        )
-                    }
-                }
+                settle_eof_close(&mut ctx, close).await
             }
             Err(_) => {
                 let include_done = !ctx.boundary.done_emitted();
-                let synth = synthetic_upstream_reset_sse(include_done);
-                let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
-                (
-                    502,
-                    Some("failed".to_owned()),
-                    Some("synthetic".to_owned()),
-                    Some("upstream_reset".to_owned()),
-                    true,
-                )
+                if let Some(bare) = ctx.bare_error.as_ref() {
+                    let synth = synthetic_bare_error_failed_sse(bare, include_done);
+                    let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                    (
+                        bare.status,
+                        Some("failed".to_owned()),
+                        Some("synthetic".to_owned()),
+                        Some(bare.code.clone()),
+                        true,
+                    )
+                } else {
+                    let synth = synthetic_upstream_reset_sse(include_done);
+                    let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                    (
+                        502,
+                        Some("failed".to_owned()),
+                        Some("synthetic".to_owned()),
+                        Some("upstream_reset".to_owned()),
+                        true,
+                    )
+                }
             }
         }
     };
@@ -388,13 +331,76 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
     });
 }
 
+async fn settle_eof_close(
+    ctx: &mut LiveRelayContext,
+    close: BoundaryClose,
+) -> (u16, Option<String>, Option<String>, Option<String>, bool) {
+    match close {
+        BoundaryClose::Complete { terminal, .. } => {
+            let st = status_for_terminal(
+                terminal,
+                ctx.terminal_error_status,
+                ctx.terminal_error_type.as_deref(),
+                ctx.terminal_error_code.as_deref(),
+                ctx.incomplete_reason.as_deref(),
+            );
+            (
+                st,
+                Some(terminal_kind_str(terminal).to_owned()),
+                Some("upstream".to_owned()),
+                ctx.terminal_error_code.clone(),
+                false,
+            )
+        }
+        BoundaryClose::IncompleteEof { .. } => {
+            let include_done = !ctx.boundary.done_emitted();
+            if let Some(bare) = ctx.bare_error.as_ref() {
+                let synth = synthetic_bare_error_failed_sse(bare, include_done);
+                let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                (
+                    bare.status,
+                    Some("failed".to_owned()),
+                    Some("synthetic".to_owned()),
+                    Some(bare.code.clone()),
+                    false,
+                )
+            } else {
+                let synth = synthetic_adapter_eof_sse(include_done);
+                let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+                (
+                    502,
+                    Some("incomplete".to_owned()),
+                    Some("synthetic".to_owned()),
+                    Some("adapter_eof".to_owned()),
+                    false,
+                )
+            }
+        }
+        BoundaryClose::MidStreamReset { .. } => {
+            let include_done = !ctx.boundary.done_emitted();
+            let synth = synthetic_upstream_reset_sse(include_done);
+            let _ = send_chunk(&ctx.tx, &ctx.cancel, synth).await;
+            (
+                502,
+                Some("failed".to_owned()),
+                Some("synthetic".to_owned()),
+                Some("upstream_reset".to_owned()),
+                true,
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn observe_relayed_frame(
     decoder: &mut SseDecoder,
     coord: &mut TurnCoordinatorState,
     observed_usage: &mut Option<UsageTotals>,
     bare_error: &mut Option<BareErrorEvidence>,
+    terminal_error_type: &mut Option<String>,
     terminal_error_code: &mut Option<String>,
     terminal_error_status: &mut Option<u16>,
+    incomplete_reason: &mut Option<String>,
     raw_frame: &[u8],
 ) {
     let Ok(records) = decoder.feed(raw_frame) else {
@@ -415,7 +421,17 @@ pub fn observe_relayed_frame(
             if let Some(u) = extract_usage_from_json(&parsed) {
                 *observed_usage = Some(u);
             }
-            if parsed.get("type").and_then(|v| v.as_str()) == Some("response.failed") {
+            let ev_type = parsed.get("type").and_then(|v| v.as_str());
+            if ev_type == Some("response.incomplete") {
+                *incomplete_reason = extract_incomplete_reason_from_json(&parsed);
+                if let Some(st) = extract_error_status_from_json(&parsed) {
+                    *terminal_error_status = Some(st);
+                }
+            }
+            if ev_type == Some("response.failed") {
+                if let Some(ty) = extract_error_type_from_json(&parsed) {
+                    *terminal_error_type = Some(ty);
+                }
                 if let Some(code) = extract_error_code_from_json(&parsed) {
                     *terminal_error_code = Some(code);
                 }
@@ -424,26 +440,6 @@ pub fn observe_relayed_frame(
                 }
             }
         }
-    }
-}
-
-fn status_for_terminal(
-    kind: ocx_protocol::TerminalKind,
-    error_status: Option<u16>,
-    error_code: Option<&str>,
-) -> u16 {
-    match kind {
-        ocx_protocol::TerminalKind::Completed => 200,
-        ocx_protocol::TerminalKind::Incomplete => 200,
-        ocx_protocol::TerminalKind::Failed => error_status.unwrap_or_else(|| {
-            if error_code.is_some_and(|c| c.eq_ignore_ascii_case("server_is_overloaded")) {
-                503
-            } else if error_code.is_some_and(|c| c.eq_ignore_ascii_case("rate_limit_exceeded")) {
-                429
-            } else {
-                502
-            }
-        }),
     }
 }
 

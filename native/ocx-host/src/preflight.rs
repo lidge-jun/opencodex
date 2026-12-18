@@ -10,8 +10,8 @@ use tokio_util::sync::CancellationToken;
 use crate::relay::observe_relayed_frame;
 use crate::sse_helpers::{
     BareErrorEvidence, classify_pre_output_sse_error, extract_bare_error_evidence,
-    extract_error_code_from_json, extract_error_status_from_json, extract_usage_from_json,
-    frame_to_bytes,
+    extract_error_code_from_json, extract_error_status_from_json, extract_error_type_from_json,
+    extract_incomplete_reason_from_json, extract_usage_from_json, frame_to_bytes,
 };
 use crate::state::UsageTotals;
 use crate::upstream_http::UpstreamResponse;
@@ -23,8 +23,10 @@ pub struct PreflightReady {
     pub held_frames: Vec<Bytes>,
     pub observed_usage: Option<UsageTotals>,
     pub bare_error: Option<BareErrorEvidence>,
+    pub terminal_error_type: Option<String>,
     pub terminal_error_code: Option<String>,
     pub terminal_error_status: Option<u16>,
+    pub incomplete_reason: Option<String>,
     pub eof_close: Option<BoundaryClose>,
 }
 
@@ -46,8 +48,10 @@ struct PreflightAcc {
     held_chunks: usize,
     observed_usage: Option<UsageTotals>,
     bare_error: Option<BareErrorEvidence>,
+    terminal_error_type: Option<String>,
     terminal_error_code: Option<String>,
     terminal_error_status: Option<u16>,
+    incomplete_reason: Option<String>,
 }
 
 impl PreflightAcc {
@@ -60,8 +64,10 @@ impl PreflightAcc {
             held_chunks: 0,
             observed_usage: None,
             bare_error: None,
+            terminal_error_type: None,
             terminal_error_code: None,
             terminal_error_status: None,
+            incomplete_reason: None,
         }
     }
 
@@ -73,8 +79,10 @@ impl PreflightAcc {
             held_frames: self.held_frames,
             observed_usage: self.observed_usage,
             bare_error: self.bare_error,
+            terminal_error_type: self.terminal_error_type,
             terminal_error_code: self.terminal_error_code,
             terminal_error_status: self.terminal_error_status,
+            incomplete_reason: self.incomplete_reason,
             eof_close,
         }
     }
@@ -97,8 +105,10 @@ impl PreflightAcc {
                         coord,
                         &mut self.observed_usage,
                         &mut self.bare_error,
+                        &mut self.terminal_error_type,
                         &mut self.terminal_error_code,
                         &mut self.terminal_error_status,
+                        &mut self.incomplete_reason,
                         &raw,
                     );
                 }
@@ -158,18 +168,21 @@ impl PreflightAcc {
                     }
                     let ev_type = parsed.get("type").and_then(Value::as_str);
                     if ev_type == Some("response.incomplete") {
+                        self.incomplete_reason = extract_incomplete_reason_from_json(&parsed);
+                        self.terminal_error_status = extract_error_status_from_json(&parsed);
                         // A clean response.incomplete terminal (e.g. max_output_tokens)
                         // is a settled terminal response, not a pre-output failover trigger.
                         committed_now = true;
                     }
                     if ev_type == Some("response.failed") {
+                        self.terminal_error_type = extract_error_type_from_json(&parsed);
                         self.terminal_error_code = extract_error_code_from_json(&parsed);
                         self.terminal_error_status = extract_error_status_from_json(&parsed);
                     }
                 }
 
                 let decision = coord.observe_sse_event(ev.event.as_deref(), &ev.data, raw.len());
-                if matches!(decision, CommitDecision::Committed(_)) {
+                if !matches!(decision, CommitDecision::Hold) {
                     committed_now = true;
                 }
             }

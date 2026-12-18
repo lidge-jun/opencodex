@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 bytes = "1"
+getrandom = "0.3"
 http-body = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }

@@ -7,24 +7,32 @@ use std::time::Duration;
 
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
+use hyper::header::{CONTENT_TYPE, HOST, ORIGIN};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::management::{
-    RespBody, handle_healthz, handle_logs, handle_readyz, handle_system_memory, handle_usage,
-    is_authorized, not_found_response, unauthorized_response,
+    RespBody, error_json_response, handle_healthz, handle_logs, handle_readyz,
+    handle_system_memory, handle_usage, is_authorized, not_found_response, unauthorized_response,
+};
+use crate::security::{
+    is_json_content_type, is_loopback_host_header, is_loopback_origin_header,
+    resolve_loopback_bind_ip,
 };
 use crate::state::HostState;
 use crate::turn::handle_post_responses;
 use crate::turn_guard::{apply_data_plane_cors_headers, error_with_request_id};
 
 const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_CONCURRENT_CONNECTIONS: usize = 256;
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
+const REQUEST_BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 const CONN_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -78,7 +86,11 @@ impl RunningServer {
     }
 
     pub fn base_url(&self) -> String {
-        format!("http://{}:{}", self.addr.ip(), self.addr.port())
+        if self.addr.ip().is_ipv6() {
+            format!("http://[{}]:{}", self.addr.ip(), self.addr.port())
+        } else {
+            format!("http://{}:{}", self.addr.ip(), self.addr.port())
+        }
     }
 
     pub fn begin_shutdown(&mut self) {
@@ -99,7 +111,8 @@ pub async fn start_server(
     bind_host: &str,
     port: u16,
 ) -> io::Result<RunningServer> {
-    let listener = TcpListener::bind((bind_host, port)).await?;
+    let bind_ip = resolve_loopback_bind_ip(bind_host)?;
+    let listener = TcpListener::bind((bind_ip, port)).await?;
     let addr = listener.local_addr()?;
     state.set_port(addr.port());
 
@@ -124,6 +137,7 @@ async fn serve_loop(
 ) {
     let conn_cancel = CancellationToken::new();
     let tracker = Arc::new(ConnectionTracker::default());
+    let conn_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     let mut drain_deadline: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
 
     loop {
@@ -135,12 +149,15 @@ async fn serve_loop(
                 _ = state.wait_until_drained() => break,
                 _ = deadline.as_mut() => break,
                 accepted = listener.accept() => {
-                    if let Ok((stream, _)) = accepted {
+                    if let Ok((stream, _)) = accepted
+                        && let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned()
+                    {
                         spawn_connection(
                             stream,
                             Arc::clone(&state),
                             conn_cancel.clone(),
                             Arc::clone(&tracker),
+                            permit,
                         );
                     }
                 }
@@ -154,12 +171,15 @@ async fn serve_loop(
                 drain_deadline = Some(Box::pin(tokio::time::sleep(DRAIN_TIMEOUT)));
             }
             accepted = listener.accept() => {
-                if let Ok((stream, _)) = accepted {
+                if let Ok((stream, _)) = accepted
+                    && let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned()
+                {
                     spawn_connection(
                         stream,
                         Arc::clone(&state),
                         conn_cancel.clone(),
                         Arc::clone(&tracker),
+                        permit,
                     );
                 }
             }
@@ -175,12 +195,14 @@ fn spawn_connection(
     state: Arc<HostState>,
     conn_cancel: CancellationToken,
     tracker: Arc<ConnectionTracker>,
+    permit: OwnedSemaphorePermit,
 ) {
     let _ = stream.set_nodelay(true);
     let io = TokioIo::new(stream);
     let conn_guard = tracker.enter();
     tokio::spawn(async move {
         let _conn_guard = conn_guard;
+        let _permit = permit;
         let svc = service_fn(move |req: Request<Incoming>| {
             let st = Arc::clone(&state);
             async move { Ok::<Response<RespBody>, Infallible>(route_request(st, req).await) }
@@ -188,6 +210,8 @@ fn spawn_connection(
         let conn = http1::Builder::new()
             .keep_alive(true)
             .half_close(false)
+            .timer(TokioTimer::new())
+            .header_read_timeout(HEADER_READ_TIMEOUT)
             .serve_connection(io, svc);
         tokio::pin!(conn);
         tokio::select! {
@@ -201,71 +225,121 @@ fn spawn_connection(
 }
 
 async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Response<RespBody> {
+    // P1-SEC-4: Reject missing/duplicate/non-loopback Host and duplicate/non-loopback Origin
+    // headers across all header occurrences (prevents multi-header bypass & HTTP/1.0 Host omission).
+    let host_values: Vec<_> = req.headers().get_all(HOST).iter().collect();
+    if host_values.len() != 1
+        || !host_values[0]
+            .to_str()
+            .ok()
+            .is_some_and(is_loopback_host_header)
+    {
+        return error_json_response(
+            StatusCode::FORBIDDEN,
+            "forbidden_host",
+            "Non-loopback or invalid Host header rejected",
+        );
+    }
+    let origin_values: Vec<_> = req.headers().get_all(ORIGIN).iter().collect();
+    if origin_values.len() > 1
+        || origin_values
+            .iter()
+            .any(|v| !v.to_str().ok().is_some_and(is_loopback_origin_header))
+    {
+        return error_json_response(
+            StatusCode::FORBIDDEN,
+            "forbidden_origin",
+            "Cross-origin request rejected",
+        );
+    }
+
     let method = req.method().clone();
     let uri = req.uri().clone();
     let path = uri.path();
 
+    // P1-SEC-1: Authenticate ALL /api and /api/* paths BEFORE route lookup (no 404 oracle).
+    if path == "/api" || path.starts_with("/api/") {
+        if !is_authorized(req.headers(), &state.admin_token) {
+            return unauthorized_response();
+        }
+        return match (method.clone(), path) {
+            (Method::GET, "/api/system/memory") => handle_system_memory(&state),
+            (Method::GET, "/api/logs") => handle_logs(&state),
+            (Method::GET, "/api/usage") => handle_usage(&state, &uri),
+            _ => not_found_response(method.as_str(), path),
+        };
+    }
+
     match (method.clone(), path) {
         (Method::GET, "/healthz") => handle_healthz(&state),
         (Method::GET, "/readyz") => handle_readyz(&state),
-        (Method::GET, "/api/system/memory") => {
-            if !is_authorized(req.headers(), &state.admin_token) {
-                return unauthorized_response();
-            }
-            handle_system_memory(&state)
-        }
-        (Method::GET, "/api/logs") => {
-            if !is_authorized(req.headers(), &state.admin_token) {
-                return unauthorized_response();
-            }
-            handle_logs(&state)
-        }
-        (Method::GET, "/api/usage") => {
-            if !is_authorized(req.headers(), &state.admin_token) {
-                return unauthorized_response();
-            }
-            handle_usage(&state, &uri)
-        }
-        (Method::POST, "/v1/responses") => {
-            let port = state.port();
-            let mut resp = if state.is_draining() {
-                let req_id = state.next_request_id();
-                error_with_request_id(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    &req_id,
-                    "server_draining",
-                    "Server is shutting down",
-                )
-            } else {
-                let limited = Limited::new(req.into_body(), MAX_REQUEST_BODY_BYTES);
-                match limited.collect().await {
-                    Ok(c) => handle_post_responses(state, c.to_bytes()).await,
-                    Err(err) => {
-                        let req_id = state.next_request_id();
-                        if err
-                            .downcast_ref::<http_body_util::LengthLimitError>()
-                            .is_some()
-                        {
-                            error_with_request_id(
-                                StatusCode::PAYLOAD_TOO_LARGE,
-                                &req_id,
-                                "payload_too_large",
-                                "Request body exceeds maximum size",
-                            )
-                        } else {
-                            error_with_request_id(
-                                StatusCode::BAD_REQUEST,
-                                &req_id,
-                                "invalid_request_error",
-                                "Failed to read request body",
-                            )
-                        }
-                    }
-                }
-            };
-            apply_data_plane_cors_headers(&mut resp, port);
-            resp
-        }
+        (Method::POST, "/v1/responses") => handle_data_plane_responses(state, req).await,
         _ => not_found_response(method.as_str(), path),
     }
+}
+
+async fn handle_data_plane_responses(
+    state: Arc<HostState>,
+    req: Request<Incoming>,
+) -> Response<RespBody> {
+    let port = state.port();
+    let mut resp = if state.is_draining() {
+        let req_id = state.next_request_id();
+        error_with_request_id(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &req_id,
+            "server_draining",
+            "Server is shutting down",
+        )
+    } else if !has_single_json_content_type(req.headers()) {
+        let req_id = state.next_request_id();
+        error_with_request_id(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            &req_id,
+            "unsupported_media_type",
+            "Content-Type must be application/json",
+        )
+    } else {
+        let limited = Limited::new(req.into_body(), MAX_REQUEST_BODY_BYTES);
+        match tokio::time::timeout(REQUEST_BODY_READ_TIMEOUT, limited.collect()).await {
+            Ok(Ok(c)) => handle_post_responses(state, c.to_bytes()).await,
+            Ok(Err(err)) => {
+                let req_id = state.next_request_id();
+                if err
+                    .downcast_ref::<http_body_util::LengthLimitError>()
+                    .is_some()
+                {
+                    error_with_request_id(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        &req_id,
+                        "payload_too_large",
+                        "Request body exceeds maximum size",
+                    )
+                } else {
+                    error_with_request_id(
+                        StatusCode::BAD_REQUEST,
+                        &req_id,
+                        "invalid_request_error",
+                        "Failed to read request body",
+                    )
+                }
+            }
+            Err(_) => {
+                let req_id = state.next_request_id();
+                error_with_request_id(
+                    StatusCode::REQUEST_TIMEOUT,
+                    &req_id,
+                    "request_timeout",
+                    "Timed out reading request body",
+                )
+            }
+        }
+    };
+    apply_data_plane_cors_headers(&mut resp, port);
+    resp
+}
+
+fn has_single_json_content_type(headers: &hyper::HeaderMap) -> bool {
+    let values: Vec<_> = headers.get_all(CONTENT_TYPE).iter().collect();
+    values.len() == 1 && is_json_content_type(values[0].to_str().ok())
 }

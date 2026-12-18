@@ -360,11 +360,11 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
     assert_eq!(rs, StatusCode::OK);
     assert_eq!(serde_json::from_slice::<Value>(&rb).unwrap()["status"], "ready");
 
-    // Aside #5: POST /readyz, GET /readyz/, unknown /api/* must return 404 JSON, never HTML 200.
+    // Aside #5 + P1-SEC-1: POST /readyz, GET /readyz/, unknown non-api paths -> 404 JSON;
+    // unauthenticated /api/* -> 401 JSON (no route oracle); authenticated unknown /api/* -> 404 JSON.
     for (method, path) in [
         (Method::POST, "/readyz"),
         (Method::GET, "/readyz/"),
-        (Method::GET, "/api/does-not-exist"),
         (Method::GET, "/unknown-path"),
     ] {
         let (st, hdrs, body) = send_http(server.port(), method, path, None, None).await;
@@ -376,6 +376,25 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
         let parsed: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(parsed["error"]["type"], "not_found");
     }
+    let (unauth_st, _, _) = send_http(server.port(), Method::GET, "/api/does-not-exist", None, None).await;
+    assert_eq!(unauth_st, StatusCode::UNAUTHORIZED);
+    let (auth_nf_st, auth_nf_hdrs, auth_nf_body) = send_http(
+        server.port(),
+        Method::GET,
+        "/api/does-not-exist",
+        Some((AUTHORIZATION.as_str(), "Bearer test-admin-token")),
+        None,
+    )
+    .await;
+    assert_eq!(auth_nf_st, StatusCode::NOT_FOUND);
+    assert_eq!(
+        auth_nf_hdrs.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+        Some("application/json")
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&auth_nf_body).unwrap()["error"]["type"],
+        "not_found"
+    );
 
     // Drain test: start an active turn, trigger shutdown -> /readyz must return 503 pending.
     let port = server.port();

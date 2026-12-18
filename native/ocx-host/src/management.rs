@@ -114,6 +114,7 @@ pub fn handle_system_memory(state: &HostState) -> Response<RespBody> {
         &json!({
             "activeTurnCount": state.active_turn_count(),
             "pid": std::process::id(),
+            "isDraining": state.is_draining(),
         }),
     )
 }

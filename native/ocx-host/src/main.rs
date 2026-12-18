@@ -59,7 +59,7 @@ async fn main() -> ExitCode {
     let actual_port = server.port();
     let ready_line = serde_json::json!({
         "port": actual_port,
-        "url": format!("http://127.0.0.1:{actual_port}"),
+        "url": server.base_url(),
         "pid": std::process::id(),
     });
     let mut stdout = io::stdout().lock();

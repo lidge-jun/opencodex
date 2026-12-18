@@ -107,6 +107,138 @@ pub fn extract_error_status_from_json(value: &Value) -> Option<u16> {
     None
 }
 
+pub fn extract_error_type_from_json(value: &Value) -> Option<String> {
+    let candidates = [
+        value
+            .get("response")
+            .and_then(|r| r.get("error"))
+            .and_then(|e| e.get("type")),
+        value
+            .get("response")
+            .and_then(|r| r.get("last_error"))
+            .and_then(|e| e.get("type")),
+        value.get("error").and_then(|e| e.get("type")),
+        value.get("type"),
+    ];
+    for candidate in candidates {
+        if let Some(ty) = candidate.and_then(Value::as_str) {
+            let trimmed = ty.trim();
+            // P1-HOST-3: Filter flat SSE envelope `type: "error"` (combo-stream-preflight.ts:381).
+            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("error") {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
+}
+
+pub fn extract_incomplete_reason_from_json(value: &Value) -> Option<String> {
+    let candidates = [
+        value
+            .get("response")
+            .and_then(|r| r.get("incomplete_details"))
+            .and_then(|d| d.get("reason")),
+        value
+            .get("incomplete_details")
+            .and_then(|d| d.get("reason")),
+    ];
+    for candidate in candidates {
+        if let Some(reason) = candidate.and_then(Value::as_str)
+            && !reason.trim().is_empty()
+        {
+            return Some(reason.trim().to_owned());
+        }
+    }
+    None
+}
+
+/// P1-HOST-4: Exact terminal HTTP status mapping matching `src/server/request-log.ts:1138-1159`
+/// and `src/lib/errors.ts:786-825`.
+pub fn status_for_terminal(
+    kind: TerminalKind,
+    explicit_status: Option<u16>,
+    error_type: Option<&str>,
+    error_code: Option<&str>,
+    incomplete_reason: Option<&str>,
+) -> u16 {
+    match kind {
+        TerminalKind::Completed => 200,
+        TerminalKind::Incomplete => {
+            if matches!(explicit_status, Some(429 | 402)) {
+                return explicit_status.unwrap_or(502);
+            }
+            if incomplete_reason.is_some_and(|r| r == "max_output_tokens") {
+                200
+            } else {
+                502
+            }
+        }
+        TerminalKind::Failed => {
+            if let Some(st) = explicit_status {
+                return st;
+            }
+            classify_terminal_error_status(error_type, error_code)
+        }
+    }
+}
+
+fn classify_terminal_error_status(error_type: Option<&str>, error_code: Option<&str>) -> u16 {
+    let ty = error_type.unwrap_or("").trim().to_ascii_lowercase();
+    let code = error_code.unwrap_or("").trim().to_ascii_lowercase();
+    if matches!(code.as_str(), "client_closed_request" | "client_cancelled") {
+        return 499;
+    }
+    if matches!(
+        code.as_str(),
+        "upstream_response_refused"
+            | "upstream_reset_replay_refused"
+            | "rate_limit_exceeded"
+            | "insufficient_quota"
+    ) || matches!(ty.as_str(), "rate_limit_error" | "insufficient_quota")
+    {
+        return 429;
+    }
+    if ty == "authentication_error"
+        || matches!(code.as_str(), "invalid_api_key" | "authentication_error" | "unauthorized")
+    {
+        return 401;
+    }
+    if ty == "permission_error"
+        || matches!(
+            code.as_str(),
+            "permission_denied" | "subscription_required" | "forbidden"
+        )
+    {
+        return 403;
+    }
+    if matches!(
+        code.as_str(),
+        "server_is_overloaded" | "overloaded" | "service_unavailable"
+    ) {
+        return 503;
+    }
+    if code == "upstream_stall_timeout" {
+        return 504;
+    }
+    if ty == "invalid_request_error"
+        || matches!(
+            code.as_str(),
+            "invalid_request_error"
+                | "context_length_exceeded"
+                | "content_policy_violation"
+                | "model_not_found"
+                | "invalid_value"
+                | "missing_required_parameter"
+        )
+    {
+        return 400;
+    }
+    if ty == "proxy_error" {
+        return 500;
+    }
+    502
+}
+
 pub fn extract_bare_error_evidence(
     event_name: Option<&str>,
     data: &str,
@@ -121,7 +253,8 @@ pub fn extract_bare_error_evidence(
     let error_type = err_obj
         .get("type")
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("error"))
         .unwrap_or("server_error")
         .to_owned();
     let message = err_obj
@@ -130,15 +263,8 @@ pub fn extract_bare_error_evidence(
         .filter(|s| !s.is_empty())
         .unwrap_or("Upstream stream error")
         .to_owned();
-    let status = extract_error_status_from_json(&parsed).unwrap_or_else(|| {
-        if code.eq_ignore_ascii_case("server_is_overloaded") {
-            503
-        } else if code.eq_ignore_ascii_case("rate_limit_exceeded") {
-            429
-        } else {
-            502
-        }
-    });
+    let status = extract_error_status_from_json(&parsed)
+        .unwrap_or_else(|| classify_terminal_error_status(Some(&error_type), Some(&code)));
     Some(BareErrorEvidence {
         status,
         error_type,

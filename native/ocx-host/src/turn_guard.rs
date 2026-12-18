@@ -8,7 +8,7 @@ use hyper::header::{
     VARY,
 };
 use hyper::{Response, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{ResolvedTarget, RoutePlan};
@@ -17,6 +17,8 @@ use crate::state::{
     ActiveTurnGuard, AttemptLog, HostState, RequestLogEntry, UsageTotals, compute_spend,
     now_iso8601_utc,
 };
+use crate::upstream_http::UpstreamResponse;
+use ocx_protocol::{ExecutionBudgetPolicy, OutputCommitGateOptions, TurnCoordinatorState};
 
 pub const HEADER_REQUEST_ID: &str = "x-opencodex-request-id";
 const CORS_ALLOW_METHODS: &str = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
@@ -248,4 +250,64 @@ pub fn record_non_stream_final(
         attempts,
         spend,
     });
+}
+
+pub fn failed_attempt(
+    ordinal: usize,
+    target: &ResolvedTarget,
+    status: u16,
+    started_at: Instant,
+    stream_aborted: bool,
+    error_code: Option<String>,
+) -> AttemptLog {
+    AttemptLog {
+        ordinal,
+        provider: target.provider_id.clone(),
+        model: target.model.clone(),
+        adapter: target.provider.adapter.clone(),
+        status,
+        duration_ms: started_at.elapsed().as_millis() as u64,
+        send_count: 1,
+        usage_status: "unreported".to_owned(),
+        usage: None,
+        total_tokens: None,
+        stream_aborted,
+        error_code,
+        settled: true,
+    }
+}
+
+pub fn header_content_type(upstream: &UpstreamResponse) -> String {
+    upstream
+        .headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/json")
+        .to_owned()
+}
+
+pub fn build_coordinator(plan: &RoutePlan) -> TurnCoordinatorState {
+    let mut policy = ExecutionBudgetPolicy::codex_text_guarded();
+    if plan.is_combo && plan.targets.len() > 2 {
+        let extra = (plan.targets.len() - 1) as u32;
+        policy.max_alternate_target_sends = policy.max_alternate_target_sends.max(extra);
+        policy.max_target_transitions = policy.max_target_transitions.max(extra);
+        policy.max_total_model_sends = policy.max_total_model_sends.max(plan.targets.len() as u32);
+    }
+    TurnCoordinatorState::with_config(policy, OutputCommitGateOptions::default())
+}
+
+pub fn max_attempts_for_target(target: &ResolvedTarget) -> u32 {
+    match &target.provider.transient_retry_on_5xx {
+        Some(cfg) if cfg.enabled && cfg.attempts > 1 => cfg.attempts,
+        _ => 1,
+    }
+}
+
+pub fn rewrite_model_field(payload: &Value, target_model: &str) -> Bytes {
+    let mut cloned = payload.clone();
+    if let Some(obj) = cloned.as_object_mut() {
+        obj.insert("model".to_owned(), Value::String(target_model.to_owned()));
+    }
+    Bytes::from(serde_json::to_vec(&cloned).unwrap_or_default())
 }

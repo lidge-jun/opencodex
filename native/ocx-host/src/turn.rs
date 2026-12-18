@@ -5,8 +5,8 @@ use bytes::Bytes;
 use hyper::header::{CACHE_CONTROL, CONTENT_TYPE};
 use hyper::{Response, StatusCode};
 use ocx_protocol::{
-    DispatchIntent, ExecutionBudgetPolicy, OutputCommitGateOptions, SendClass, SseDecoder,
-    TerminalBoundary, TurnCoordinatorState, is_body_replay_veto,
+    DispatchIntent, SendClass, SseDecoder, TerminalBoundary, TurnCoordinatorState,
+    is_body_replay_veto,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -22,9 +22,10 @@ use crate::sse_helpers::{
 };
 use crate::state::{ActiveTurnGuard, AttemptLog, HostState, UsageTotals};
 use crate::turn_guard::{
-    HEADER_REQUEST_ID, InFlightAttempt, PreResponseGuard, build_passthrough_response,
-    error_with_request_id, forward_safe_upstream_headers, record_non_stream_final,
-    sse_cache_control_header,
+    HEADER_REQUEST_ID, InFlightAttempt, PreResponseGuard, build_coordinator,
+    build_passthrough_response, error_with_request_id, failed_attempt,
+    forward_safe_upstream_headers, header_content_type, max_attempts_for_target,
+    record_non_stream_final, rewrite_model_field, sse_cache_control_header,
 };
 use crate::upstream_http::{UpstreamError, UpstreamResponse, post_responses};
 
@@ -188,28 +189,10 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                             "Client cancelled request",
                         );
                     }
-                    Err(err) => {
-                        guard.in_flight = None;
-                        guard.attempts.push(failed_attempt(
-                            ordinal,
-                            target,
-                            502,
-                            attempt_start,
-                            true,
-                            Some("upstream_reset".to_owned()),
-                        ));
-                        last_error_response = Some((
-                            StatusCode::BAD_GATEWAY,
-                            Bytes::from(
-                                json!({ "error": { "type": "upstream_error", "code": "upstream_reset", "message": err.to_string() } })
-                                    .to_string(),
-                            ),
-                            Some("upstream_reset".to_owned()),
-                        ));
-                        if coord.can_replay() && has_more_local_retries {
-                            continue;
-                        }
-                        break;
+                    Err(_) => {
+                        // Upstream rejected with a non-2xx status and dropped its error
+                        // body; preserve retry/failover eligibility for retryable statuses.
+                        Bytes::new()
                     }
                 };
                 if let Ok(text) = std::str::from_utf8(&body_bytes)
@@ -280,6 +263,10 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                         );
                     }
                     Err(err) => {
+                        // P1-HOST-6: Non-SSE HTTP 200 body reset means upstream already
+                        // accepted and began delivering the turn — seal & return 502
+                        // immediately without retrying or failing over to p2.
+                        coord.seal_non_replayable();
                         guard.in_flight = None;
                         guard.attempts.push(failed_attempt(
                             ordinal,
@@ -289,18 +276,24 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                             true,
                             Some("upstream_reset".to_owned()),
                         ));
-                        last_error_response = Some((
-                            StatusCode::BAD_GATEWAY,
-                            Bytes::from(
-                                json!({ "error": { "type": "upstream_error", "code": "upstream_reset", "message": err.to_string() } })
-                                    .to_string(),
-                            ),
+                        let (_turn_guard, attempts) = guard.disarm();
+                        record_non_stream_final(
+                            &state,
+                            &request_id,
+                            &plan,
+                            502,
+                            Some("failed".to_owned()),
+                            Some("synthetic".to_owned()),
                             Some("upstream_reset".to_owned()),
-                        ));
-                        if coord.can_replay() && has_more_local_retries {
-                            continue;
-                        }
-                        break;
+                            None,
+                            attempts,
+                        );
+                        return error_with_request_id(
+                            StatusCode::BAD_GATEWAY,
+                            &request_id,
+                            "upstream_error",
+                            &err.to_string(),
+                        );
                     }
                 };
                 let usage = serde_json::from_slice::<Value>(&body_bytes)
@@ -377,6 +370,8 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                             ),
                             code,
                         ));
+                        // P1-HOST-5: Reset uncommitted OutputCommitGate state before next attempt.
+                        let _ = coord.reset_attempt_commit_gate();
                         if coord.can_replay() && has_more_local_retries {
                             continue;
                         }
@@ -408,8 +403,10 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                             ready.held_frames,
                             ready.observed_usage,
                             ready.bare_error,
+                            ready.terminal_error_type,
                             ready.terminal_error_code,
                             ready.terminal_error_status,
+                            ready.incomplete_reason,
                             ready.eof_close,
                             ready.upstream,
                             cancel,
@@ -433,6 +430,8 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     TerminalBoundary::new(),
                     SseDecoder::new(),
                     Vec::new(),
+                    None,
+                    None,
                     None,
                     None,
                     None,
@@ -486,8 +485,10 @@ fn start_sse_response(
     held_frames: Vec<Bytes>,
     observed_usage: Option<UsageTotals>,
     bare_error: Option<BareErrorEvidence>,
+    terminal_error_type: Option<String>,
     terminal_error_code: Option<String>,
     terminal_error_status: Option<u16>,
+    incomplete_reason: Option<String>,
     preflight_eof_close: Option<ocx_protocol::BoundaryClose>,
     upstream: UpstreamResponse,
     cancel: CancellationToken,
@@ -514,8 +515,10 @@ fn start_sse_response(
         held_frames,
         observed_usage,
         bare_error,
+        terminal_error_type,
         terminal_error_code,
         terminal_error_status,
+        incomplete_reason,
         preflight_eof_close,
         upstream,
         cancel,
@@ -531,64 +534,4 @@ fn start_sse_response(
         .expect("valid sse response");
     forward_safe_upstream_headers(resp.headers_mut(), &winner_headers);
     resp
-}
-
-fn failed_attempt(
-    ordinal: usize,
-    target: &ResolvedTarget,
-    status: u16,
-    started_at: Instant,
-    stream_aborted: bool,
-    error_code: Option<String>,
-) -> AttemptLog {
-    AttemptLog {
-        ordinal,
-        provider: target.provider_id.clone(),
-        model: target.model.clone(),
-        adapter: target.provider.adapter.clone(),
-        status,
-        duration_ms: started_at.elapsed().as_millis() as u64,
-        send_count: 1,
-        usage_status: "unreported".to_owned(),
-        usage: None,
-        total_tokens: None,
-        stream_aborted,
-        error_code,
-        settled: true,
-    }
-}
-
-fn header_content_type(upstream: &UpstreamResponse) -> String {
-    upstream
-        .headers
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/json")
-        .to_owned()
-}
-
-fn build_coordinator(plan: &RoutePlan) -> TurnCoordinatorState {
-    let mut policy = ExecutionBudgetPolicy::codex_text_guarded();
-    if plan.is_combo && plan.targets.len() > 2 {
-        let extra = (plan.targets.len() - 1) as u32;
-        policy.max_alternate_target_sends = policy.max_alternate_target_sends.max(extra);
-        policy.max_target_transitions = policy.max_target_transitions.max(extra);
-        policy.max_total_model_sends = policy.max_total_model_sends.max(plan.targets.len() as u32);
-    }
-    TurnCoordinatorState::with_config(policy, OutputCommitGateOptions::default())
-}
-
-fn max_attempts_for_target(target: &ResolvedTarget) -> u32 {
-    match &target.provider.transient_retry_on_5xx {
-        Some(cfg) if cfg.enabled && cfg.attempts > 1 => cfg.attempts,
-        _ => 1,
-    }
-}
-
-fn rewrite_model_field(payload: &Value, target_model: &str) -> Bytes {
-    let mut cloned = payload.clone();
-    if let Some(obj) = cloned.as_object_mut() {
-        obj.insert("model".to_owned(), Value::String(target_model.to_owned()));
-    }
-    Bytes::from(serde_json::to_vec(&cloned).unwrap_or_default())
 }

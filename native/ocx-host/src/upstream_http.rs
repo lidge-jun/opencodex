@@ -1,14 +1,23 @@
 use std::fmt;
+use std::net::SocketAddr;
+use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::header::{ACCEPT, AUTHORIZATION, CONNECTION, CONTENT_TYPE, HOST};
 use hyper::{HeaderMap, Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, lookup_host};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+
+use crate::security::{is_restricted_hostname, is_restricted_ip};
+
+const MAX_UPSTREAM_BODY_BYTES: usize = 32 * 1024 * 1024;
+const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const UPSTREAM_HEADER_TIMEOUT: Duration = Duration::from_secs(60);
+const UPSTREAM_BODY_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug)]
 pub enum UpstreamError {
@@ -177,34 +186,91 @@ impl UpstreamResponse {
         self,
         cancel: &CancellationToken,
     ) -> Result<Bytes, UpstreamError> {
+        let limited = Limited::new(self.body, MAX_UPSTREAM_BODY_BYTES);
         let collected = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
-            res = self.body.collect() => res.map_err(|e| UpstreamError::Protocol(e.to_string()))?,
+            res = tokio::time::timeout(UPSTREAM_BODY_TIMEOUT, limited.collect()) => {
+                match res {
+                    Ok(Ok(c)) => c,
+                    Ok(Err(err)) => {
+                        if err.downcast_ref::<http_body_util::LengthLimitError>().is_some() {
+                            return Err(UpstreamError::Protocol(
+                                "upstream response body exceeded 32 MiB limit".to_owned(),
+                            ));
+                        }
+                        return Err(UpstreamError::Protocol(err.to_string()));
+                    }
+                    Err(_) => return Err(UpstreamError::Protocol("upstream body read timed out".to_owned())),
+                }
+            }
         };
         Ok(collected.to_bytes())
     }
 }
 
-pub fn is_private_or_loopback_host(host: &str) -> bool {
-    let lower = host.trim().to_ascii_lowercase();
-    if lower == "localhost" || lower.ends_with(".localhost") {
-        return true;
+/// Resolve and validate all candidate upstream addresses before connecting
+/// directly to the validated `SocketAddr` (DNS pinning against rebinding).
+async fn resolve_pinned_addrs(
+    host: &str,
+    port: u16,
+    allow_private: bool,
+    cancel: &CancellationToken,
+) -> Result<Vec<SocketAddr>, UpstreamError> {
+    if !allow_private && is_restricted_hostname(host) {
+        return Err(UpstreamError::InvalidUrl(format!(
+            "private network access disabled for host '{host}'"
+        )));
     }
-    if let Ok(ip) = lower.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+
+    let addrs: Vec<SocketAddr> = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
+        res = tokio::time::timeout(UPSTREAM_CONNECT_TIMEOUT, lookup_host((host, port))) => {
+            match res {
+                Ok(Ok(iter)) => iter.collect(),
+                Ok(Err(err)) => return Err(UpstreamError::Connect(err.to_string())),
+                Err(_) => return Err(UpstreamError::Connect("upstream DNS lookup timed out".to_owned())),
             }
-            std::net::IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_unique_local()
-                    || v6.is_unicast_link_local()
-            }
+        }
+    };
+
+    if addrs.is_empty() {
+        return Err(UpstreamError::Connect(format!(
+            "no addresses resolved for '{host}:{port}'"
+        )));
+    }
+    if !allow_private
+        && let Some(bad) = addrs.iter().find(|a| is_restricted_ip(a.ip()))
+    {
+        return Err(UpstreamError::InvalidUrl(format!(
+            "resolved upstream address '{}' is in a restricted/private network",
+            bad.ip()
+        )));
+    }
+    Ok(addrs)
+}
+
+async fn connect_pinned(
+    addrs: &[SocketAddr],
+    cancel: &CancellationToken,
+) -> Result<TcpStream, UpstreamError> {
+    let mut last_err = None;
+    for &addr in addrs {
+        let res = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
+            r = tokio::time::timeout(UPSTREAM_CONNECT_TIMEOUT, TcpStream::connect(addr)) => r,
         };
+        match res {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(err)) => last_err = Some(err.to_string()),
+            Err(_) => last_err = Some("upstream TCP connect timed out".to_owned()),
+        }
     }
-    false
+    Err(UpstreamError::Connect(
+        last_err.unwrap_or_else(|| "failed to connect to upstream".to_owned()),
+    ))
 }
 
 pub async fn post_responses(
@@ -219,27 +285,22 @@ pub async fn post_responses(
         return Err(UpstreamError::Cancelled);
     }
     let parsed = build_responses_url(base_url)?;
-    if allow_private_network == Some(false) && is_private_or_loopback_host(&parsed.host) {
-        return Err(UpstreamError::InvalidUrl(format!(
-            "private network access disabled for host '{}'",
-            parsed.host
-        )));
-    }
-    let stream = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
-        res = TcpStream::connect((parsed.host.as_str(), parsed.port)) => {
-            res.map_err(|e| UpstreamError::Connect(e.to_string()))?
-        }
-    };
+    // P1-SEC-3: Default-deny private/loopback/CGNAT/mapped-IPv6 unless explicitly enabled.
+    let allow_private = allow_private_network == Some(true);
+    let pinned_addrs = resolve_pinned_addrs(&parsed.host, parsed.port, allow_private, cancel).await?;
+    let stream = connect_pinned(&pinned_addrs, cancel).await?;
     let _ = stream.set_nodelay(true);
     let io = TokioIo::new(stream);
 
     let (mut sender, conn) = tokio::select! {
         biased;
         _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
-        res = hyper::client::conn::http1::handshake(io) => {
-            res.map_err(|e| UpstreamError::Protocol(e.to_string()))?
+        res = tokio::time::timeout(UPSTREAM_CONNECT_TIMEOUT, hyper::client::conn::http1::handshake(io)) => {
+            match res {
+                Ok(Ok(pair)) => pair,
+                Ok(Err(err)) => return Err(UpstreamError::Protocol(err.to_string())),
+                Err(_) => return Err(UpstreamError::Protocol("upstream HTTP handshake timed out".to_owned())),
+            }
         }
     };
 
@@ -276,8 +337,12 @@ pub async fn post_responses(
     let resp = tokio::select! {
         biased;
         _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
-        res = sender.send_request(req) => {
-            res.map_err(|e| UpstreamError::Protocol(e.to_string()))?
+        res = tokio::time::timeout(UPSTREAM_HEADER_TIMEOUT, sender.send_request(req)) => {
+            match res {
+                Ok(Ok(r)) => r,
+                Ok(Err(err)) => return Err(UpstreamError::Protocol(err.to_string())),
+                Err(_) => return Err(UpstreamError::Protocol("upstream response header timed out".to_owned())),
+            }
         }
     };
 
@@ -306,5 +371,9 @@ mod tests {
 
         let c = build_responses_url("http://127.0.0.1:8080/v1/responses").unwrap();
         assert_eq!(c.path_and_query, "/v1/responses");
+
+        let d = build_responses_url("http://[::1]/v1?x=1").unwrap();
+        assert_eq!(d.host_header, "[::1]");
+        assert_eq!(d.path_and_query, "/v1/responses?x=1");
     }
 }
