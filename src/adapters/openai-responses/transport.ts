@@ -104,5 +104,14 @@ export function buildResponsesTransport(provider: OcxProviderConfig, incoming: P
     const userAgent = incoming.headers.get("user-agent");
     if (userAgent) headers["User-Agent"] = userAgent;
   }
+  if (provider.authMode === "forward" && isCanonicalOpenAiForwardProvider(provider)) {
+    const name = "x-openai-account-routing-override";
+    for (const key of Object.keys(headers)) if (key.toLowerCase() === name) delete headers[key];
+    const override = (provider as { _codexAccountOverride?: unknown })._codexAccountOverride;
+    const callerAuthorization = incoming.headers.get("authorization");
+    const wireAuthorization = new Headers(headers).get("authorization");
+    const value = incoming.headers.get(name);
+    if (!override && value && callerAuthorization && wireAuthorization === callerAuthorization) headers[name] = value;
+  }
   return { url, headers };
 }

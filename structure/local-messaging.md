@@ -8,6 +8,10 @@ messaging. Explicit enrolled peers belong to [remote messaging](remote-messaging
 The separate opt-in stored-queue MCP host is described below; it does not replace
 the loaded-session transport or change its discovery/admission rules.
 
+Explicit macOS SSH app-server restarts lazily reuse socket validation and read-only
+RPC probes for idle and readiness checks. The restart path does not activate message
+submission, and proxy startup does not invoke these probes.
+
 > Decision record: [ADR-6478](decisions/ADR-6478-local-messaging-foundation.md)
 
 ## Local transport and trust
@@ -358,3 +362,26 @@ peer-load window, host/home/state/UUID and permission preflight checks, default
 refusal and cancellation before execution. The local fixture rejects thread/resume
 even in preflight mode. `tests/cli/cli-message-mcp-resume.test.ts` covers sequential
 option parsing, inert registration, explicit refusal, overlap/admission and cleanup.
+
+
+## Explicit loaded-thread handoff
+
+`src/cli/message-mcp-command.ts` accepts `--allow-handoff` only together with an absolute
+`--handoff-socket`, independent of the resume grant. `src/messaging/mcp-handoff-tools.ts`
+exposes `codex_handoff_task` only with that grant (#9503). `LocalMessageRpc.connectForHandoff`
+shares the resume path's same-home check on an existing trusted local Unix socket and grants
+only `handoffTask`; default, remote-peer and resume connections refuse it. No RPC method is
+added: `thread/read` (includeTurns false) and the existing `thread/queue/add`.
+
+The exact normalized UUID is read once. `systemError` refuses. The thread's private stored cwd
+and the caller's absolute workspace must resolve (`realpathSync.native`) to the same existing
+directory; otherwise `handoff_workspace_mismatch`. A `notLoaded` thread returns `not_resumed`
+with `not_loaded_no_turn_started` and nothing is queued, because the checked native resume API
+cannot enforce an unloaded-only resume (above). An `idle` or `active` thread is queued once
+through `queueMessage` with a generated clientUserMessageId and a fixed peer-handoff label,
+keeping its not_sent / queued / unknown contract; queued is storage, and the read-then-queue
+step is not atomic. No cwd, history or native error reaches MCP output. Per-UUID overlap
+refuses with `handoff_busy` before shared admission; the 20-second budget and four-operation
+limit apply. `tests/codex-integration/messaging-mcp-handoff.test.ts` and
+`tests/cli/cli-message-mcp-resume.test.ts` cover loaded, unloaded, workspace, link, missing,
+unhealthy, rejected and uncertain cases plus option parsing and the CLI handshake.

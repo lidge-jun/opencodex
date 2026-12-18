@@ -14,7 +14,8 @@ import { getCodexHome } from "../codex/paths";
 import { admitUpdateRestartChild } from "./update-restart-child";
 import { HEALTH_SENTINEL_STANDALONE_ARG, startServiceHealthSentinel } from "../service/health-sentinel-launch";
 import { UpdateRestartRequired } from "./update-restart-candidate";
-import { reportUpdateRestartFailure, restartFromCurrentInstallation } from "./update-restart";
+import { restartFromCurrentInstallation } from "./update-restart";
+import { releaseStaleServiceOwner, finishUpdateRestartFailure } from "./stale-proxy-takeover";
 import { findGuiDist } from "../server/gui-static";
 import { inspectGuiBundleFreshness, staleGuiBundleLines } from "../server/gui-freshness";
 // Best-effort recovery for runtime execution and spawned children if launched
@@ -448,6 +449,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   // A restart replacement waits out its draining parent instead of refusing it, and bounds its handoff log (restart-handoff.ts).
   const restartParent = { restartParentPid: takeRestartHandoffMarkers(process.env), requestedPort, ocxService: process.env.OCX_SERVICE };
   const owner = await probeOwnerPastRestartParent(() => findProxyOwnerBeforeJournalRecovery({ probeConfiguredPort: true, deferPidCleanup: true }), restartParent);
+  owner.live = await releaseStaleServiceOwner(owner.live, { ...restartParent, supervised: supervisedServiceChild }); // stale-proxy-takeover.ts
   if (!owner.live) siblingStart = await recoverStartStateUnderOwnershipLease({
     supervised: supervisedServiceChild,
     acquireLease: () => acquireOwnershipMutationLease(serviceStatePaths()),
@@ -940,17 +942,15 @@ async function handleTrayProxyStart(existingIsSuccess = true): Promise<boolean> 
       });
       child.unref();
     },
-    // serviceCommand("start") already spends up to 20s confirming the supervised
-    // child. Slow Windows hosts can still be publishing native-main state after that
-    // first window, so keep one shared follow-up budget instead of returning a false
-    // failure while Task Scheduler is still starting the approved child.
+    // serviceCommand("start") already spends up to 20s confirming the supervised child. Slow Windows hosts
+    // can still be publishing native-main state after that first window, so keep one shared follow-up
+    // budget instead of returning a false failure while Task Scheduler is still starting the approved child.
     waitForProxy: () => waitForProxy(40_000),
     info: message => console.log(message),
     error: message => console.error(message),
   });
-  // serviceCommand("start") can set exitCode=1 after its own 20s probe, while
-  // the coordinator's bounded follow-up observes the same service become live.
-  // The final observed state, not the earlier probe, owns this command result.
+  // serviceCommand("start") can set exitCode=1 after its own 20s probe, while the coordinator's bounded
+  // follow-up observes the same service become live. The final observed state owns this command result.
   process.exitCode = ok ? 0 : 1;
   return ok;
 }
@@ -984,7 +984,7 @@ async function handleProxyRestart(
     console.log(`🔄 Running proxy ${candidate.target.version} is older than this CLI (${candidate.cliVersion}); restarting it from the current installation...`);
     const update = await restartFromCurrentInstallation(candidate, deadlineAt, detachedStartEnvironment());
     if (update.ok) console.log(`✅ Proxy updated to ${update.live.version} (PID ${update.live.pid}).`);
-    else reportUpdateRestartFailure(update);
+    else return await finishUpdateRestartFailure(update, () => serviceCommand("restart"));
     process.exitCode = update.ok ? 0 : 1;
     return update.ok;
   }

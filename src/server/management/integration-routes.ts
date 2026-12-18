@@ -618,7 +618,8 @@ function writerFailureResponse(
     ...(result.residual ? { residual: true } : {}),
   };
 
-  if (result.reason === "unsafe") {
+  if (result.reason === "unsafe" || result.reason === "copilot_linked_sessions"
+    || result.reason === "copilot_active_models" || result.reason === "copilot_unsafe_settings") {
     return jsonResponse({
       error: "integration config is unsafe",
       code: "integration_unsafe",
@@ -1084,6 +1085,7 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
         }, 404, req, ctx.config);
       }
       restoreClientId = operation.clientId;
+      const recordsDecision = restoreDecides && isRouteClientId(operation.clientId);
       const snapshot = store.readSnapshot(operation);
       if (snapshot.kind === "expired") {
         return jsonResponse({
@@ -1113,7 +1115,7 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
         integrationMutationTestHooks?.io?.now ?? Date.now,
         async () => {
           const apply = async () => {
-            if (restoreDecides) {
+            if (recordsDecision) {
               const refused = prepareHomeIntegrationDecision(ctx, operation.clientId);
               if (refused) return refused;
             }
@@ -1142,9 +1144,9 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
             if (stale) return stale;
             if (!result.ok) return writerFailureResponse(operation.clientId, result, ctx);
             const restored = jsonResponse(result satisfies IntegrationRestoreEnvelope, 200, req, ctx.config);
-            return restoreDecides ? recordHomeIntegrationDecision(ctx, operation.clientId, restored, () => ownedIntent(store, operation.clientId)) : restored;
+            return recordsDecision ? recordHomeIntegrationDecision(ctx, operation.clientId, restored, () => ownedIntent(store, operation.clientId)) : restored;
           };
-          return restoreDecides ? withLinkApply(apply) : apply();
+          return recordsDecision ? withLinkApply(apply) : apply();
         },
       );
       return jsonResponse(await response.clone().json(), response.status, req, ctx.config);

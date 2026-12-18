@@ -21,9 +21,14 @@ const MAX_REFUSAL_CHARS = 8 * 1024;
 /** Meta's two sentences, whole. A suffix, prefix, or reworded copy is a different refusal. */
 const PLAN_REFUSAL = /^This API key is billed to a Muse Code subscription\. Muse Code subscriptions cover requests from the Muse Code client only\. Use it in Muse Code, or use a pay-as-you-go API key for other clients\.?$/i;
 
-/** Classes Meta has been observed to put on this refusal; anything else is a different verdict. */
+/**
+ * Classes Meta has been observed to put on this refusal; anything else is a different verdict.
+ * `client_attestation_denied` arrived with the same sentence in late October (#9443).
+ */
 const PERMISSION_TYPES = new Set(["permission_error", "permission_denied", "invalid_request_error"]);
-const PERMISSION_CODES = new Set(["permission_denied", "permission_error", "subscription_required", "forbidden"]);
+const PERMISSION_CODES = new Set([
+  "permission_denied", "permission_error", "subscription_required", "forbidden", "client_attestation_denied",
+]);
 
 /**
  * The one sentence a client sees instead of Meta's refusal.

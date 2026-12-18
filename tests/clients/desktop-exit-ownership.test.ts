@@ -121,7 +121,12 @@ describe("desktop exit ownership", () => {
     const prepare = exit.indexOf("pub async fn prepare_restart");
     expect(prepare).toBeGreaterThan(-1);
     const body = exit.slice(prepare, exit.indexOf("pub fn complete_restart", prepare));
-    expect(body).toContain("claim_drain(ExitReason::CoordinatedRestart)");
+    // The update claims the same drain a quit does, except that it is refused rather than
+    // deferred behind a runtime being started or stopped (#9674).
+    expect(body).toContain("coordinator.claim_restart_drain()");
+    const claim = exit.slice(exit.indexOf("pub fn claim_restart_drain("));
+    expect(claim.slice(0, claim.indexOf("\n    }"))).toContain("self.claim_drain_with(ExitReason::CoordinatedRestart, false)");
+    expect(exit).toContain("self.claim_drain_with(fallback, true)");
     expect(body).toContain("drain_current(app).await");
     expect(body).toContain("coordinator.finish_drain(verdict)");
     // D4: the stop is the bundled CLI's, which owns the receipt-backed teardown this process

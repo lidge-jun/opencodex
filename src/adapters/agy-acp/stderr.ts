@@ -1,8 +1,12 @@
-/** Bounded, content-free recognition of known agy harness failures. */
+/** Bounded, content-free recognition of known agy harness and recovery stderr failures. */
+import { classifyAgyStderrLine, isCorruptedThinkingSignatureText } from "./recovery";
+
 const LIMIT = 32 * 1024;
 const HARNESS_FAILURE = /^[IWEF]\d{4} \d{2}:\d{2}:\d{2}\.\d+ +\d+ (?:local_connection\.py:\d+\] harness stderr: Agent run failed:|server\.py:\d+\] (?:Failed to rebuild agent for session |Agent connection lost for session ))/;
 
-export function createHarnessFailureScanner(onFailure: () => void): (chunk: Buffer) => void {
+export type AgyStderrFailureAction = "fail" | "fail_and_retire";
+
+export function createHarnessFailureScanner(onFailure: (action: AgyStderrFailureAction) => void): (chunk: Buffer) => void {
   let parts: Buffer[] = [];
   let size = 0;
   let dropping = false;
@@ -21,7 +25,15 @@ export function createHarnessFailureScanner(onFailure: () => void): (chunk: Buff
         dropping = true;
       }
       if (newline < 0) break;
-      if (!dropping && HARNESS_FAILURE.test(Buffer.concat(parts, size).toString("utf8"))) onFailure();
+      if (!dropping) {
+        const line = Buffer.concat(parts, size).toString("utf8");
+        if (HARNESS_FAILURE.test(line)) {
+          onFailure(isCorruptedThinkingSignatureText(line) ? "fail_and_retire" : "fail");
+        } else {
+          const directive = classifyAgyStderrLine(line);
+          if (directive !== "ignore") onFailure(directive);
+        }
+      }
       parts = [];
       size = 0;
       dropping = false;

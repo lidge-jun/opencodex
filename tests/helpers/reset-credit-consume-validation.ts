@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";
 import { BOUNDED_BODY_MAX_BYTES } from "../../src/lib/bounded-body";
 import type { OcxConfig } from "../../src/types";
@@ -7,13 +7,32 @@ export function registerResetCreditConsumeValidationTests(
   makeConfig: () => OcxConfig,
   seedPoolAccount: (config: OcxConfig, options: { id: string; email: string }) => unknown,
 ): void {
+  for (const mode of ["consume", "consume-selected", "consume-confirmed"]) {
+    test.each([
+      [undefined, null], ["admin-token", null], ["gui-session", "remembered-admin"],
+    ] as const)(`${mode} refuses principal %s with issuance %s before processing the spend`, async (principal, issuance) => {
+      const config = makeConfig();
+      const req = new Request(`http://localhost/api/codex-auth/reset-credits/${mode}`, {
+        method: "POST", body: JSON.stringify({ accountId: "pool-consent" }),
+      });
+      const upstream = spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected upstream fetch"));
+      try {
+        const response = (await handleCodexAuthAPI(req, new URL(req.url), config, undefined, principal, issuance))!;
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({ error: { code: "session_required", message: "Spending a reset requires a dashboard session." } });
+        expect(req.bodyUsed).toBe(false);
+        expect(upstream).not.toHaveBeenCalled();
+      } finally { upstream.mockRestore(); }
+    });
+  }
+
   test("reset-credit consume rejects invalid account ids before credential lookup", async () => {
     const req = new Request("http://localhost/api/codex-auth/reset-credits/consume", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ accountId: "../bad" }),
     });
-    const resp = await handleCodexAuthAPI(req, new URL(req.url), makeConfig());
+    const resp = await handleCodexAuthAPI(req, new URL(req.url), makeConfig(), undefined, "gui-session");
     expect(resp!.status).toBe(400);
     expect(await resp!.json()).toMatchObject({ error: "Invalid account id format" });
   });
@@ -50,7 +69,7 @@ export function registerResetCreditConsumeValidationTests(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ accountId: "pool-oversized" }),
       });
-      const resp = await handleCodexAuthAPI(req, new URL(req.url), config);
+      const resp = await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "gui-session");
       expect(resp!.status).toBe(502);
       expect(await resp!.json()).toEqual({ error: "Invalid upstream reset-credit consume response" });
       // The outcome is unconfirmed, so nothing downstream may treat the redeem as observed.

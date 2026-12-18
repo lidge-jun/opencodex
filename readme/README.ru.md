@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">Один локальный шлюз для ваших инструментов программирования с ИИ и моделей.</h3>
-<p align="center"><b>Используйте выбранные модели с Codex, Claude Code, Claude Desktop и Grok Build,<br>а OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code и другие подключайте через управляемые конфигурации.</b><br>
+<p align="center"><b>Используйте выбранные модели с Codex, Claude Code, Claude Desktop и Grok Build,<br>а OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App и другие подключайте через управляемые конфигурации.</b><br>
 <a href="https://opencodex.me/ru/reference/client-support/">Все поддерживаемые инструменты →</a></p>
 <p align="center">Часть GOAT: запускайте агентов для кода на любой модели и на любой машине → <a href="https://trygoat.ai">trygoat.ai</a></p>
 

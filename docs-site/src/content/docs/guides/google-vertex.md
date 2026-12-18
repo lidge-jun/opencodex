@@ -41,7 +41,7 @@ On Vertex AI, Gemini 3 and later models (including `gemini-3.8-flash`, `gemini-4
 `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon` and future discovered Gemini 4+ models)
 receive images returned by tools, such as screenshots, inside the matching function response. This
 avoids the upstream 400 error "Requests ending with a model turn are not supported" reproduced on
-Argon, Neon and 3.8 Flash after an image-producing tool call. Images from duplicate results or results
-without a matching call are preserved in a separate message after the tool responses, with a
+Argon, Neon and 3.8 Flash after an image-producing tool call. Adjacent duplicate results or results
+without a matching call (text or images) are preserved in a separate message after the tool responses, with a
 marker explaining that they could not be paired. No configuration change is needed; this handling
 applies to Gemini 3+ models on Vertex.

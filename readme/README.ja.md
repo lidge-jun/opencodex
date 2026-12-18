@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">AI コーディングツールとモデルをつなぐ、一つのローカルゲートウェイ。</h3>
-<p align="center"><b>Codex、Claude Code、Claude Desktop、Grok Build で好きなモデルを使い、<br>管理対象の設定で OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code などを接続できます。</b><br>
+<p align="center"><b>Codex、Claude Code、Claude Desktop、Grok Build で好きなモデルを使い、<br>管理対象の設定で OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code、GitHub Copilot Desktop App などを接続できます。</b><br>
 <a href="https://opencodex.me/ja/reference/client-support/">対応ツールをすべて見る →</a></p>
 <p align="center">GOAT の一部：任意のモデル、任意のマシンでコーディングエージェントを動かす → <a href="https://trygoat.ai">trygoat.ai</a></p>
 

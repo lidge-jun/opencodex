@@ -203,7 +203,7 @@ ilgisiz sağlayıcı yorumlarını ve biçimlendirmesini bayt bayt korur. Bu tam
 kaynak aralığı güvenli bir şekilde tanımlanamazsa işlem bunun yerine reddeder.
 Kimi Code yazıcısı `config.toml` içinde yalnızca kendi `[providers.opencodex]` ve `[models."opencodex/…"]` tablolarını değiştirir, yorumları ve `[[hooks]]` tablolarını korur; bu tablolar başka bir biçimde yazılmışsa reddeder.
 Diğer istemciler için önceki dosya baytlarına ihtiyacınız olduğunda Geri
-Yükle'yi kullanın: anlık görüntü birebir bir kopyadır.
+Yükle'yi kullanın: anlık görüntü birebir bir kopyadır. GitHub Copilot Desktop App bunun istisnasıdır: Geri Al yalnızca yönetilen sağlayıcı ve model satırlarını geri yükler. Veritabanının tamamını kurtarabilmek için ayrı bir SQLite yedeği alın.
 
 **Bir değer aslına sadık kalınarak yeniden yazılamıyorsa anahtar bunun yerine
 reddeder.** Gidiş-dönüş, bu formatların pratikte kullandığı değer türlerini

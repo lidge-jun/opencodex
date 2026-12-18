@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { adapterFailureFromMessage, parseRetryAfterFromMessage } from "../../src/lib/errors";
+import { resolveClientRetryAfter } from "../../src/lib/retry-after";
 import { formatRetryAfterAdvice } from "../../src/lib/retry-delay";
 
 describe("stated reset duration boundaries", () => {
@@ -22,6 +23,8 @@ describe("stated reset duration boundaries", () => {
     ["Retry-After: ~3 minutes", 180],
     ["Retry-After: 30", 30],
     ["Retry-After: 0.1", 1],
+    ["Retry-After: 30.", 30],
+    ["Retry-After: 7.2. Please wait.", 8],
     ["Your limit RESETS IN 21 MINUTES", 1260],
     ["try again in 2s. Your limit will reset in 21 minutes.", 1260],
   ] as const)("%s -> %i seconds", (message, expected) => {
@@ -41,6 +44,8 @@ describe("stated reset duration boundaries", () => {
     "Retry-After: ~~180s",
     "try again in 1e3s",
     "Retry-After: 3:30",
+    "Retry-After: 30.1.2",
+    "Retry-After: 30.example",
     "Retry-After: 123abc",
     "reset in 0 seconds",
     "reset in 999999999999999999999999999999999999999999 hours",
@@ -51,6 +56,12 @@ describe("stated reset duration boundaries", () => {
 
 // These are wire-advice checks, not elapsed-time or Desktop-rendering tests.
 describe("Codex long-wait advice", () => {
+  test("keeps a sentence-terminated provider delay when no upstream header is present", () => {
+    const message = "Rate limit exceeded. Retry-After: 120.";
+    expect(resolveClientRetryAfter({ status: 429, message })).toBe("120");
+    expect(formatRetryAfterAdvice(message)).toBe(`Please try again in 120s. ${message}`);
+  });
+
   test.each([120, 900, 1800, 2460, 3600])("preserves a %i-second hint without shortening it", seconds => {
     const message = `Devin rate limit; retry after ~${seconds}s`;
     const formatted = formatRetryAfterAdvice(message);

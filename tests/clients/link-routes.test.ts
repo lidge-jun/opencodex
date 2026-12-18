@@ -17,6 +17,8 @@ describe("shared link route table", () => {
     { path: "/readyz", method: "HEAD", expected: false },
     { path: "/v1/catalog", method: "GET", expected: true },
     { path: "/v1/catalog", method: "HEAD", expected: true },
+    { path: "/v1/upstream-account", method: "GET", expected: true },
+    { path: "/v1/upstream-account", method: "HEAD", expected: false },
     { path: "/v1/responses", method: "POST", expected: true },
     { path: "/v1/responses", method: "GET", expected: false },
     { path: "/v1/opencodex/artifacts/a", method: "GET", expected: true },
