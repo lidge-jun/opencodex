@@ -282,6 +282,9 @@ changing contract inheritance or generic Responses Lite handling; see
 
 ## Antigravity ACP delegation opt-in
 
+The published Node launcher (`bin/ocx.mjs`) passes a literal 1 only for the parent's explicit opt-in
+and reserves the variable with 0 otherwise. Other project settings still load normally in Bun.
+
 Setting `OCX_AGY_ACP_DELEGATION=1` at process startup (`AGY_ACP_DELEGATION` in `src/adapters/agy-acp/acp.ts`, read
 once at module load and imported by `src/adapters/agy-acp/policy.ts`) makes `agyAcpPolicyRefusal` return no refusal,
 which lifts both the interactive-only and local-only refusals for every request that authentication and admission
