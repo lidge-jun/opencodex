@@ -2,32 +2,24 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bytes::Bytes;
-use hyper::header::{CACHE_CONTROL, CONTENT_TYPE};
-use hyper::{Response, StatusCode};
-use ocx_protocol::{
-    DispatchIntent, SendClass, SseDecoder, TerminalBoundary, TurnCoordinatorState,
-    is_body_replay_veto,
-};
+use hyper::{HeaderMap, Response, StatusCode};
+use ocx_protocol::{DispatchIntent, SendClass, SseDecoder, TerminalBoundary, is_body_replay_veto};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::config::{ResolvedTarget, RoutePlan};
 use crate::management::RespBody;
 use crate::preflight::{PreflightOutcome, preflight_sse_stream};
-use crate::relay::{CancelOnDropBody, LiveRelayContext, run_live_sse_relay};
+use crate::relay::start_sse_response;
 use crate::sse_helpers::{
-    BareErrorEvidence, extract_error_code_from_json, extract_usage_from_json,
-    is_retryable_http_status,
+    extract_error_code_from_json, extract_usage_from_json, is_retryable_http_status,
 };
-use crate::state::{ActiveTurnGuard, AttemptLog, HostState, UsageTotals};
+use crate::state::{AttemptLog, HostState};
 use crate::turn_guard::{
-    HEADER_REQUEST_ID, InFlightAttempt, PreResponseGuard, build_coordinator,
-    build_passthrough_response, error_with_request_id, failed_attempt,
-    forward_safe_upstream_headers, header_content_type, max_attempts_for_target,
-    record_non_stream_final, rewrite_model_field, sse_cache_control_header,
+    InFlightAttempt, PreResponseGuard, build_coordinator, build_passthrough_response,
+    error_with_request_id, failed_attempt, header_content_type, max_attempts_for_target,
+    policy_rejected_attempt, record_non_stream_final, rewrite_model_field,
 };
-use crate::upstream_http::{UpstreamError, UpstreamResponse, post_responses};
+use crate::upstream_http::{UpstreamError, post_responses};
 
 pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Response<RespBody> {
     let request_id = state.next_request_id();
@@ -95,9 +87,13 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
 
     let mut coord = build_coordinator(&plan);
     let mut ordinal = 0usize;
-    let mut last_error_response: Option<(StatusCode, Bytes, Option<String>)> = None;
+    // CR#18: Track upstream Content-Type and safe headers alongside status/body so budget exhaustion preserves them.
+    let mut last_error_response: Option<(StatusCode, String, Option<HeaderMap>, Bytes, Option<String>)> = None;
 
     for (target_idx, target) in plan.targets.iter().enumerate() {
+        if ordinal > 0 && !coord.can_replay() {
+            break;
+        }
         let has_more_targets = target_idx + 1 < plan.targets.len();
         let max_target_attempts = max_attempts_for_target(target);
 
@@ -154,13 +150,73 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                         "Client cancelled request",
                     );
                 }
+                Err(UpstreamError::InvalidUrl(msg)) => {
+                    // CR#16: Pre-connect policy/URL rejection never sent an upstream request.
+                    guard.in_flight = None;
+                    guard.attempts.push(policy_rejected_attempt(
+                        ordinal,
+                        target,
+                        502,
+                        attempt_start,
+                        Some("invalid_upstream_url".to_owned()),
+                    ));
+                    last_error_response = Some((
+                        StatusCode::BAD_GATEWAY,
+                        "application/json".to_owned(),
+                        None,
+                        Bytes::from(
+                            json!({ "error": { "type": "upstream_error", "code": "invalid_upstream_url", "message": msg } })
+                                .to_string(),
+                        ),
+                        Some("invalid_upstream_url".to_owned()),
+                    ));
+                    break;
+                }
+                Err(UpstreamError::AmbiguousSend(msg)) => {
+                    // CR#17: POST may already have reached upstream; seal non-replayable and
+                    // abort failover immediately instead of duplicating the turn on p2.
+                    coord.seal_non_replayable();
+                    guard.in_flight = None;
+                    guard.attempts.push(failed_attempt(
+                        ordinal,
+                        target,
+                        502,
+                        attempt_start,
+                        true,
+                        Some("upstream_ambiguous_send".to_owned()),
+                    ));
+                    let (_turn_guard, attempts) = guard.disarm();
+                    record_non_stream_final(
+                        &state,
+                        &request_id,
+                        &plan,
+                        502,
+                        Some("failed".to_owned()),
+                        Some("synthetic".to_owned()),
+                        Some("upstream_ambiguous_send".to_owned()),
+                        None,
+                        attempts,
+                    );
+                    let body = Bytes::from(
+                        json!({ "error": { "type": "upstream_error", "code": "upstream_ambiguous_send", "message": msg } })
+                            .to_string(),
+                    );
+                    return build_passthrough_response(
+                        StatusCode::BAD_GATEWAY,
+                        "application/json",
+                        &request_id,
+                        None,
+                        body,
+                    );
+                }
                 Err(err) => {
                     guard.in_flight = None;
                     let code = match err {
                         UpstreamError::Connect(_) => "upstream_connect_error",
-                        UpstreamError::InvalidUrl(_) => "invalid_upstream_url",
                         UpstreamError::Protocol(_) => "upstream_protocol_error",
-                        UpstreamError::Cancelled => "client_cancel",
+                        UpstreamError::InvalidUrl(_)
+                        | UpstreamError::AmbiguousSend(_)
+                        | UpstreamError::Cancelled => "upstream_error",
                     };
                     guard.attempts.push(failed_attempt(
                         ordinal,
@@ -172,6 +228,8 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     ));
                     last_error_response = Some((
                         StatusCode::BAD_GATEWAY,
+                        "application/json".to_owned(),
+                        None,
                         Bytes::from(
                             json!({ "error": { "type": "upstream_error", "code": code, "message": err.to_string() } })
                                 .to_string(),
@@ -232,6 +290,8 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                 {
                     last_error_response = Some((
                         StatusCode::from_u16(http_status).unwrap_or(StatusCode::BAD_GATEWAY),
+                        content_type,
+                        Some(upstream_headers),
                         body_bytes,
                         err_code,
                     ));
@@ -359,7 +419,9 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
 
             // HTTP 200 SSE stream: preflight ONLY when failover targets remain.
             if has_more_targets && coord.can_replay() {
-                match preflight_sse_stream(upstream, &mut coord, &cancel).await {
+                match preflight_sse_stream(upstream, &mut coord, &cancel, state.sse_idle_timeout())
+                    .await
+                {
                     PreflightOutcome::RetryableFail {
                         status,
                         code,
@@ -377,6 +439,8 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                         last_error_response = Some((
                             StatusCode::from_u16(status)
                                 .unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+                            "application/json".to_owned(),
+                            None,
                             Bytes::from(
                                 json!({ "error": { "type": "upstream_error", "code": code.as_deref().unwrap_or("server_is_overloaded"), "message": "Upstream overloaded" } })
                                     .to_string(),
@@ -422,6 +486,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                             ready.incomplete_reason,
                             ready.eof_close,
                             ready.reset_detail,
+                            ready.stall_timeout,
                             ready.upstream,
                             cancel,
                         );
@@ -452,6 +517,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     None,
                     None,
                     None,
+                    false,
                     upstream,
                     cancel,
                 );
@@ -459,9 +525,11 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         }
     }
 
-    let (status, body, err_code) = last_error_response.unwrap_or_else(|| {
+    let (status, content_type, headers, body, err_code) = last_error_response.unwrap_or_else(|| {
         (
             StatusCode::BAD_GATEWAY,
+            "application/json".to_owned(),
+            None,
             Bytes::from(
                 json!({ "error": { "type": "upstream_error", "message": "All targets failed" } })
                     .to_string(),
@@ -481,74 +549,5 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         None,
         attempts,
     );
-    build_passthrough_response(status, "application/json", &request_id, None, body)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn start_sse_response(
-    state: Arc<HostState>,
-    turn_guard: ActiveTurnGuard,
-    request_id: String,
-    plan: RoutePlan,
-    prior_attempts: Vec<AttemptLog>,
-    target: ResolvedTarget,
-    attempt_ordinal: usize,
-    attempt_start: Instant,
-    coord: TurnCoordinatorState,
-    boundary: TerminalBoundary,
-    decoder: SseDecoder,
-    held_frames: Vec<Bytes>,
-    observed_usage: Option<UsageTotals>,
-    bare_error: Option<BareErrorEvidence>,
-    terminal_error_type: Option<String>,
-    terminal_error_code: Option<String>,
-    terminal_error_status: Option<u16>,
-    incomplete_reason: Option<String>,
-    preflight_eof_close: Option<ocx_protocol::BoundaryClose>,
-    preflight_reset_detail: Option<String>,
-    upstream: UpstreamResponse,
-    cancel: CancellationToken,
-) -> Response<RespBody> {
-    let (tx, rx) = mpsc::channel(32);
-    let body = CancelOnDropBody::into_resp_body(rx, cancel.clone());
-    let req_id_header = request_id.clone();
-    let winner_headers = upstream.headers.clone();
-
-    tokio::spawn(run_live_sse_relay(LiveRelayContext {
-        state,
-        turn_guard,
-        request_id,
-        requested_model: plan.requested_model,
-        log_provider: plan.log_provider,
-        log_model: plan.log_model,
-        prior_attempts,
-        target,
-        attempt_ordinal,
-        attempt_start,
-        coord,
-        boundary,
-        decoder,
-        held_frames,
-        observed_usage,
-        bare_error,
-        terminal_error_type,
-        terminal_error_code,
-        terminal_error_status,
-        incomplete_reason,
-        preflight_eof_close,
-        preflight_reset_detail,
-        upstream,
-        cancel,
-        tx,
-    }));
-
-    let mut resp = Response::builder()
-        .status(StatusCode::OK)
-        .header(CONTENT_TYPE, "text/event-stream; charset=utf-8")
-        .header(CACHE_CONTROL, sse_cache_control_header(&winner_headers))
-        .header(HEADER_REQUEST_ID, req_id_header)
-        .body(body)
-        .expect("valid sse response");
-    forward_safe_upstream_headers(resp.headers_mut(), &winner_headers);
-    resp
+    build_passthrough_response(status, &content_type, &request_id, headers.as_ref(), body)
 }

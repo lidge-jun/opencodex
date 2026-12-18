@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tokio::sync::Notify;
@@ -15,6 +15,8 @@ use crate::config::HostConfig;
 
 /// P1-S2: Upper bound on retained in-memory request log rows (FIFO eviction).
 pub const MAX_IN_MEMORY_LOGS: usize = 2000;
+/// CR#7: Default per-chunk SSE idle read timeout across preflight and live relay.
+pub const DEFAULT_SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const USAGE_WRITER_QUEUE_CAP: usize = 4096;
 /// P1-H2: MSB bit in `turn_state` atomically marks draining alongside active turn count.
 const DRAINING_BIT: usize = 1usize << (usize::BITS - 1);
@@ -114,7 +116,7 @@ struct LogStore {
 }
 
 enum UsageWriteCmd {
-    Line(String),
+    Line { request_id: String, line: String },
     Flush(SyncSender<()>),
     Shutdown,
 }
@@ -122,27 +124,48 @@ enum UsageWriteCmd {
 struct UsageLogWriter {
     tx: SyncSender<UsageWriteCmd>,
     worker: Mutex<Option<JoinHandle<()>>>,
+    write_failures: Arc<AtomicU64>,
 }
 
 impl UsageLogWriter {
     fn spawn(home_dir: PathBuf) -> Self {
         let (tx, rx) = mpsc::sync_channel::<UsageWriteCmd>(USAGE_WRITER_QUEUE_CAP);
-        let handle = thread::Builder::new()
+        let write_failures = Arc::new(AtomicU64::new(0));
+        let worker_failures = Arc::clone(&write_failures);
+        let handle = match thread::Builder::new()
             .name("ocx-usage-log".to_owned())
             .spawn(move || {
                 let mut dir_created = false;
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
-                        UsageWriteCmd::Line(line) => {
+                        UsageWriteCmd::Line { request_id, line } => {
                             if !dir_created {
-                                dir_created = fs::create_dir_all(&home_dir).is_ok();
+                                match fs::create_dir_all(&home_dir) {
+                                    Ok(()) => dir_created = true,
+                                    Err(err) => {
+                                        worker_failures.fetch_add(1, Ordering::Relaxed);
+                                        eprintln!(
+                                            "ocx-host: failed to create usage.jsonl dir for request_id={request_id}: {err}"
+                                        );
+                                        continue;
+                                    }
+                                }
                             }
-                            if dir_created {
-                                let path = home_dir.join("usage.jsonl");
-                                if let Ok(mut file) =
-                                    OpenOptions::new().create(true).append(true).open(path)
-                                {
-                                    let _ = writeln!(file, "{line}");
+                            let path = home_dir.join("usage.jsonl");
+                            match OpenOptions::new().create(true).append(true).open(&path) {
+                                Ok(mut file) => {
+                                    if let Err(err) = writeln!(file, "{line}") {
+                                        worker_failures.fetch_add(1, Ordering::Relaxed);
+                                        eprintln!(
+                                            "ocx-host: failed to write usage.jsonl for request_id={request_id}: {err}"
+                                        );
+                                    }
+                                }
+                                Err(err) => {
+                                    worker_failures.fetch_add(1, Ordering::Relaxed);
+                                    eprintln!(
+                                        "ocx-host: failed to open usage.jsonl for request_id={request_id}: {err}"
+                                    );
                                 }
                             }
                         }
@@ -152,16 +175,42 @@ impl UsageLogWriter {
                         UsageWriteCmd::Shutdown => break,
                     }
                 }
-            })
-            .ok();
+            }) {
+            Ok(h) => Some(h),
+            Err(err) => {
+                write_failures.fetch_add(1, Ordering::Relaxed);
+                eprintln!("ocx-host: failed to spawn usage.jsonl writer thread: {err}");
+                None
+            }
+        };
         Self {
             tx,
             worker: Mutex::new(handle),
+            write_failures,
         }
     }
 
-    fn enqueue_line(&self, line: String) {
-        let _ = self.tx.try_send(UsageWriteCmd::Line(line));
+    fn enqueue_line(&self, request_id: String, line: String) {
+        if let Err(err) = self
+            .tx
+            .try_send(UsageWriteCmd::Line {
+                request_id: request_id.clone(),
+                line,
+            })
+        {
+            self.write_failures.fetch_add(1, Ordering::Relaxed);
+            eprintln!(
+                "ocx-host: usage.jsonl writer dropped entry for request_id={request_id}: {err}"
+            );
+        }
+    }
+
+    fn record_failure(&self) {
+        self.write_failures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn failures(&self) -> u64 {
+        self.write_failures.load(Ordering::Relaxed)
     }
 
     fn flush_sync(&self) {
@@ -186,11 +235,20 @@ pub struct HostState {
     pub home_dir: PathBuf,
     pub admin_token: String,
     pub bound_port: AtomicUsize,
+    sse_idle_timeout_ms: AtomicU64,
     turn_state: AtomicUsize,
     drain_notify: Notify,
     next_request_seq: AtomicU64,
     logs: Mutex<LogStore>,
     usage_writer: Arc<UsageLogWriter>,
+}
+
+fn resolve_sse_idle_timeout_ms() -> u64 {
+    std::env::var("OCX_SSE_IDLE_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .unwrap_or(DEFAULT_SSE_IDLE_TIMEOUT.as_millis() as u64)
 }
 
 impl HostState {
@@ -201,12 +259,26 @@ impl HostState {
             home_dir,
             admin_token,
             bound_port: AtomicUsize::new(port as usize),
+            sse_idle_timeout_ms: AtomicU64::new(resolve_sse_idle_timeout_ms()),
             turn_state: AtomicUsize::new(0),
             drain_notify: Notify::new(),
             next_request_seq: AtomicU64::new(1),
             logs: Mutex::new(LogStore::default()),
             usage_writer,
         })
+    }
+
+    pub fn sse_idle_timeout(&self) -> Duration {
+        Duration::from_millis(self.sse_idle_timeout_ms.load(Ordering::Acquire).max(1))
+    }
+
+    pub fn set_sse_idle_timeout(&self, timeout: Duration) {
+        let ms = (timeout.as_millis() as u64).max(1);
+        self.sse_idle_timeout_ms.store(ms, Ordering::Release);
+    }
+
+    pub fn usage_write_failures(&self) -> u64 {
+        self.usage_writer.failures()
     }
 
     pub fn port(&self) -> u16 {
@@ -278,7 +350,8 @@ impl HostState {
     /// Records one logical request into the bounded in-memory ring buffer and
     /// enqueues a non-blocking append to `usage.jsonl` on the dedicated writer thread.
     pub fn record_request(&self, entry: RequestLogEntry) {
-        let json_line = serde_json::to_string(&entry).ok();
+        let req_id = entry.request_id.clone();
+        let json_line = serde_json::to_string(&entry);
         {
             let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
             accumulate_usage(&mut store.summary, &entry);
@@ -288,8 +361,14 @@ impl HostState {
             }
             store.entries.push_back(entry);
         }
-        if let Some(line) = json_line {
-            self.usage_writer.enqueue_line(line);
+        match json_line {
+            Ok(line) => self.usage_writer.enqueue_line(req_id, line),
+            Err(err) => {
+                self.usage_writer.record_failure();
+                eprintln!(
+                    "ocx-host: failed to serialize usage.jsonl entry for request_id={req_id}: {err}"
+                );
+            }
         }
     }
 

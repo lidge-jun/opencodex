@@ -41,12 +41,32 @@ pub fn generate_csprng_hex_token() -> io::Result<String> {
     Ok(out)
 }
 
-/// P1-SEC-2: Load or atomically create `$OPENCODEX_HOME/admin-api-token` with
-/// symlink rejection, `(dev, ino)` TOCTOU verification, 512-byte cap, and `0600`.
+/// CR#10: Ensure an admin token can be carried unchanged in HTTP headers
+/// (`Authorization: Bearer <token>` and `x-opencodex-api-key: <token>`).
+pub fn validate_header_token(trimmed: &str) -> io::Result<()> {
+    if trimmed.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "admin token must not be empty",
+        ));
+    }
+    if !trimmed.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "admin token must contain only visible ASCII HTTP header characters",
+        ));
+    }
+    Ok(())
+}
+
+/// P1-SEC-2 & CR#10/#11: Load or atomically create `$OPENCODEX_HOME/admin-api-token`
+/// with symlink rejection, `(dev, ino)` TOCTOU verification, 512-byte cap, `0600`
+/// mode enforcement on existing files, and HTTP-header character validation.
 pub fn load_or_create_admin_token(home: &Path, env_override: Option<&str>) -> io::Result<String> {
     if let Some(raw) = env_override {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
+            validate_header_token(trimmed)?;
             return Ok(trimmed.to_owned());
         }
     }
@@ -88,6 +108,13 @@ pub fn load_or_create_admin_token(home: &Path, env_override: Option<&str>) -> io
                         "admin-api-token changed during open (possible symlink race)",
                     ));
                 }
+                // CR#11 (CWE-732): Reject existing token files accessible to group/others.
+                if (fd_meta.mode() & 0o077) != 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "admin-api-token has insecure permissions (must not be group/world accessible); replace token file",
+                    ));
+                }
             }
             if fd_meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
                 return Err(io::Error::new(
@@ -112,6 +139,7 @@ pub fn load_or_create_admin_token(home: &Path, env_override: Option<&str>) -> io
             })?;
             let trimmed = existing.trim();
             if !trimmed.is_empty() {
+                validate_header_token(trimmed)?;
                 return Ok(trimmed.to_owned());
             }
         }

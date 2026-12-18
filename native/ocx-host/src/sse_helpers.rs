@@ -434,6 +434,27 @@ pub fn synthetic_adapter_eof_sse(include_done: bool) -> Bytes {
     format_sse_event("response.incomplete", &payload.to_string(), include_done)
 }
 
+pub fn synthetic_stall_timeout_sse(include_done: bool) -> Bytes {
+    let message = "Upstream stream stalled before terminal event";
+    let payload = json!({
+        "type": "response.failed",
+        "response": {
+            "status": "failed",
+            "error": {
+                "type": "upstream_error",
+                "code": "upstream_stall_timeout",
+                "message": message
+            },
+            "last_error": {
+                "type": "upstream_error",
+                "code": "upstream_stall_timeout",
+                "message": message
+            }
+        }
+    });
+    format_sse_event("response.failed", &payload.to_string(), include_done)
+}
+
 fn format_sse_event(event_name: &str, json_payload: &str, include_done: bool) -> Bytes {
     let mut out = format!("event: {event_name}\ndata: {json_payload}\n\n");
     if include_done {

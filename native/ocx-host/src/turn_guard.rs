@@ -277,6 +277,32 @@ pub fn failed_attempt(
     }
 }
 
+/// CR#16: Pre-connect policy rejections (SSRF default-deny, invalid URL,
+/// cleartext credential block) never reach upstream, so `send_count` is 0.
+pub fn policy_rejected_attempt(
+    ordinal: usize,
+    target: &ResolvedTarget,
+    status: u16,
+    started_at: Instant,
+    error_code: Option<String>,
+) -> AttemptLog {
+    AttemptLog {
+        ordinal,
+        provider: target.provider_id.clone(),
+        model: target.model.clone(),
+        adapter: target.provider.adapter.clone(),
+        status,
+        duration_ms: started_at.elapsed().as_millis() as u64,
+        send_count: 0,
+        usage_status: "unreported".to_owned(),
+        usage: None,
+        total_tokens: None,
+        stream_aborted: false,
+        error_code,
+        settled: false,
+    }
+}
+
 pub fn header_content_type(upstream: &UpstreamResponse) -> String {
     upstream
         .headers

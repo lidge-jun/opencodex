@@ -290,8 +290,19 @@ async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Respons
         (Method::GET, "/healthz") => handle_healthz(&state),
         (Method::GET, "/readyz") => handle_readyz(&state),
         (Method::POST, "/v1/responses") => handle_data_plane_responses(state, req).await,
+        (Method::OPTIONS, "/v1/responses") => handle_data_plane_preflight(&state),
         _ => not_found_response(method.as_str(), path),
     }
+}
+
+/// CR#12: Answer loopback browser CORS preflight for `/v1/responses` with 204.
+fn handle_data_plane_preflight(state: &HostState) -> Response<RespBody> {
+    let mut resp = Response::builder()
+        .status(StatusCode::NO_CONTENT)
+        .body(crate::management::full_bytes_body(bytes::Bytes::new()))
+        .expect("valid preflight response");
+    apply_data_plane_cors_headers(&mut resp, state.port());
+    resp
 }
 
 async fn handle_data_plane_responses(

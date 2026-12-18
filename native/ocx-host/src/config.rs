@@ -276,6 +276,14 @@ impl HostConfig {
                 "unsupported in ocx-host M1: retryOnReset",
             ));
         }
+        if let Some(default_id) = self.default_provider.as_deref()
+            && !self.providers.contains_key(default_id)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("defaultProvider '{default_id}' does not exist in providers"),
+            ));
+        }
         for (id, p) in &self.providers {
             if p.adapter != "openai-responses" {
                 return Err(io::Error::new(
@@ -286,13 +294,24 @@ impl HostConfig {
                     ),
                 ));
             }
-            // P1-H7: Fail closed on unsupported baseUrl schemes (e.g. https://) at startup.
-            crate::upstream_http::build_responses_url(&p.base_url).map_err(|err| {
+            // P1-H7 & CR#23 (CWE-319): Fail closed on unsupported baseUrl schemes and
+            // refuse cleartext HTTP with bearer credentials to non-loopback hosts.
+            let parsed_url = crate::upstream_http::build_responses_url(&p.base_url).map_err(|err| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!("unsupported in ocx-host M1: provider '{id}' baseUrl: {err}"),
                 )
             })?;
+            let has_key = p.api_key.as_deref().is_some_and(|k| !k.trim().is_empty());
+            if has_key && crate::security::resolve_loopback_bind_ip(&parsed_url.host).is_err() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "refusing cleartext HTTP with bearer apiKey for non-loopback provider '{id}' host '{}'",
+                        parsed_url.host
+                    ),
+                ));
+            }
             if let Some(mode) = p.auth_mode.as_deref()
                 && mode != "key"
             {
@@ -382,20 +401,22 @@ impl HostConfig {
             return Err(format!("unknown provider '{provider_id}'"));
         }
 
-        if let Some(default_id) = &self.default_provider
-            && let Some(provider) = self.providers.get(default_id)
-        {
-            return Ok(RoutePlan {
-                requested_model: trimmed.to_owned(),
-                log_provider: default_id.clone(),
-                log_model: trimmed.to_owned(),
-                is_combo: false,
-                targets: vec![ResolvedTarget {
-                    provider_id: default_id.clone(),
-                    model: trimmed.to_owned(),
-                    provider: provider.clone(),
-                }],
-            });
+        if let Some(default_id) = &self.default_provider {
+            if let Some(provider) = self.providers.get(default_id) {
+                return Ok(RoutePlan {
+                    requested_model: trimmed.to_owned(),
+                    log_provider: default_id.clone(),
+                    log_model: trimmed.to_owned(),
+                    is_combo: false,
+                    targets: vec![ResolvedTarget {
+                        provider_id: default_id.clone(),
+                        model: trimmed.to_owned(),
+                        provider: provider.clone(),
+                    }],
+                });
+            }
+            // CR#4: Never fall back to another provider when an explicit defaultProvider is invalid.
+            return Err(format!("unknown defaultProvider '{default_id}'"));
         }
 
         if self.providers.len() == 1
@@ -450,19 +471,30 @@ impl HostConfig {
 }
 
 pub fn resolve_opencodex_home() -> PathBuf {
-    if let Ok(raw) = env::var("OPENCODEX_HOME") {
+    let env_ocx = env::var("OPENCODEX_HOME").ok();
+    let env_home = env::var("HOME").ok();
+    resolve_opencodex_home_from(env_ocx.as_deref(), env_home.as_deref())
+}
+
+pub fn resolve_opencodex_home_from(
+    env_opencodex_home: Option<&str>,
+    env_home: Option<&str>,
+) -> PathBuf {
+    if let Some(raw) = env_opencodex_home {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             return PathBuf::from(trimmed);
         }
     }
-    if let Ok(home) = env::var("HOME") {
+    // CR#15: Default to a Rust-specific state directory so evaluation runs without
+    // OPENCODEX_HOME never append rows into the authoritative TS `$HOME/.opencodex/usage.jsonl`.
+    if let Some(home) = env_home {
         let trimmed = home.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join(".opencodex");
+            return PathBuf::from(trimmed).join(".opencodex-rust-m1");
         }
     }
-    PathBuf::from(".opencodex")
+    PathBuf::from(".opencodex-rust-m1")
 }
 
 #[cfg(test)]

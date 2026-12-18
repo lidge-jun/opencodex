@@ -88,9 +88,23 @@ async fn r04_client_cancel_aborts_upstream_no_p2_and_clears_active_turns() {
         let mut resp = sender.send_request(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
 
-        let first = resp.body_mut().frame().await.unwrap().unwrap();
-        let text = String::from_utf8_lossy(first.data_ref().unwrap());
-        assert!(text.contains("partial-before-cancel"));
+        // CR#19: Accumulate body frames under a timeout instead of assuming one TCP frame.
+        let mut received = String::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !received.contains("partial-before-cancel") {
+                let frame = resp
+                    .body_mut()
+                    .frame()
+                    .await
+                    .expect("expected SSE frame before EOF")
+                    .expect("valid SSE frame");
+                if let Some(data) = frame.data_ref() {
+                    received.push_str(&String::from_utf8_lossy(data));
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for partial-before-cancel delta");
 
         let mem = get_admin_json(server.port(), "/api/system/memory").await;
         assert_eq!(mem["activeTurnCount"], 1);

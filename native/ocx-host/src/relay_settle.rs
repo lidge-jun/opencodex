@@ -1,0 +1,346 @@
+use bytes::Bytes;
+use http_body::Frame;
+use ocx_protocol::{
+    BoundaryClose, SseDecoder, SseFrame, SseRecord, TurnCoordinatorState,
+};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::relay::LiveRelayContext;
+use crate::sse_helpers::{
+    BareErrorEvidence, extract_bare_error_evidence, extract_error_code_from_json,
+    extract_error_status_from_json, extract_error_type_from_json,
+    extract_incomplete_reason_from_json, extract_usage_from_json, frame_to_bytes,
+    status_for_terminal, synthetic_adapter_eof_sse, synthetic_bare_error_failed_sse,
+    synthetic_stall_timeout_sse, synthetic_upstream_reset_sse, terminal_kind_str,
+};
+use crate::state::{AttemptLog, RequestLogEntry, UsageTotals, compute_spend, now_iso8601_utc};
+
+pub enum Settlement {
+    Cancelled,
+    Terminal {
+        status: u16,
+        terminal_status: Option<String>,
+        terminal_source: Option<String>,
+        error_code: Option<String>,
+        stream_aborted: bool,
+    },
+}
+
+pub async fn send_chunk(
+    tx: &mpsc::Sender<Result<Frame<Bytes>, std::io::Error>>,
+    cancel: &CancellationToken,
+    bytes: Bytes,
+) -> bool {
+    if bytes.is_empty() {
+        return true;
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => false,
+        res = tx.send(Ok(Frame::data(bytes))) => res.is_ok(),
+    }
+}
+
+pub fn is_responses_terminal_raw(raw: &[u8]) -> bool {
+    let mut dec = SseDecoder::new();
+    let Ok(records) = dec.feed(raw) else {
+        return false;
+    };
+    for rec in records {
+        if let SseRecord::Event(ev) = rec
+            && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&ev.data)
+            && matches!(
+                parsed.get("type").and_then(|v| v.as_str()),
+                Some("response.completed" | "response.failed" | "response.incomplete")
+            )
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn observe_relayed_frame(
+    decoder: &mut SseDecoder,
+    coord: &mut TurnCoordinatorState,
+    observed_usage: &mut Option<UsageTotals>,
+    bare_error: &mut Option<BareErrorEvidence>,
+    terminal_error_type: &mut Option<String>,
+    terminal_error_code: &mut Option<String>,
+    terminal_error_status: &mut Option<u16>,
+    incomplete_reason: &mut Option<String>,
+    raw_frame: &[u8],
+) {
+    let Ok(records) = decoder.feed(raw_frame) else {
+        return;
+    };
+    for rec in records {
+        let SseRecord::Event(ev) = rec else {
+            continue;
+        };
+        if ev.data.trim() == "[DONE]" {
+            continue;
+        }
+        let _ = coord.observe_sse_event(ev.event.as_deref(), &ev.data, raw_frame.len());
+        if let Some(bare) = extract_bare_error_evidence(ev.event.as_deref(), &ev.data) {
+            *bare_error = Some(bare);
+        }
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&ev.data) {
+            if let Some(u) = extract_usage_from_json(&parsed) {
+                *observed_usage = Some(u);
+            }
+            let ev_type = parsed.get("type").and_then(|v| v.as_str());
+            if ev_type == Some("response.incomplete") {
+                *incomplete_reason = extract_incomplete_reason_from_json(&parsed);
+                if let Some(st) = extract_error_status_from_json(&parsed) {
+                    *terminal_error_status = Some(st);
+                }
+            }
+            if ev_type == Some("response.failed") {
+                if let Some(ty) = extract_error_type_from_json(&parsed) {
+                    *terminal_error_type = Some(ty);
+                }
+                if let Some(code) = extract_error_code_from_json(&parsed) {
+                    *terminal_error_code = Some(code);
+                }
+                if let Some(st) = extract_error_status_from_json(&parsed) {
+                    *terminal_error_status = Some(st);
+                }
+            }
+        }
+    }
+}
+
+/// Observe and flush tail SSE frames to the client.
+/// Returns `false` if the client disconnected BEFORE any terminal frame was delivered (CR#9).
+pub async fn flush_tail_frames(
+    ctx: &mut LiveRelayContext,
+    tail_frames: Vec<SseFrame>,
+    terminal_sent_to_client: &mut bool,
+) -> bool {
+    for f in tail_frames {
+        let raw = frame_to_bytes(&f);
+        let is_term = !f.continuation && is_responses_terminal_raw(&raw);
+        if !f.continuation {
+            observe_relayed_frame(
+                &mut ctx.decoder,
+                &mut ctx.coord,
+                &mut ctx.observed_usage,
+                &mut ctx.bare_error,
+                &mut ctx.terminal_error_type,
+                &mut ctx.terminal_error_code,
+                &mut ctx.terminal_error_status,
+                &mut ctx.incomplete_reason,
+                &raw,
+            );
+        }
+        if send_chunk(&ctx.tx, &ctx.cancel, raw).await {
+            if is_term {
+                *terminal_sent_to_client = true;
+            }
+        } else if !*terminal_sent_to_client {
+            return false;
+        } else {
+            break;
+        }
+    }
+    true
+}
+
+pub async fn settle_synthetic_error(
+    ctx: &mut LiveRelayContext,
+    reset_detail: Option<&str>,
+    stall_timeout: bool,
+    terminal_sent_to_client: bool,
+) -> Settlement {
+    let include_done = !ctx.boundary.done_emitted();
+    if let Some(bare) = ctx.bare_error.as_ref() {
+        let synth = synthetic_bare_error_failed_sse(bare, include_done);
+        // CR#9: If client disconnected before synthetic terminal was delivered, classify 499.
+        if !send_chunk(&ctx.tx, &ctx.cancel, synth).await && !terminal_sent_to_client {
+            return Settlement::Cancelled;
+        }
+        return Settlement::Terminal {
+            status: bare.status,
+            terminal_status: Some("failed".to_owned()),
+            terminal_source: Some("synthetic".to_owned()),
+            error_code: Some(bare.code.clone()),
+            stream_aborted: true,
+        };
+    }
+    if stall_timeout {
+        let synth = synthetic_stall_timeout_sse(include_done);
+        if !send_chunk(&ctx.tx, &ctx.cancel, synth).await && !terminal_sent_to_client {
+            return Settlement::Cancelled;
+        }
+        return Settlement::Terminal {
+            status: 504,
+            terminal_status: Some("failed".to_owned()),
+            terminal_source: Some("synthetic".to_owned()),
+            error_code: Some("upstream_stall_timeout".to_owned()),
+            stream_aborted: true,
+        };
+    }
+    let synth = synthetic_upstream_reset_sse(reset_detail, include_done);
+    if !send_chunk(&ctx.tx, &ctx.cancel, synth).await && !terminal_sent_to_client {
+        return Settlement::Cancelled;
+    }
+    Settlement::Terminal {
+        status: 502,
+        terminal_status: Some("failed".to_owned()),
+        terminal_source: Some("synthetic".to_owned()),
+        error_code: Some("upstream_reset".to_owned()),
+        stream_aborted: true,
+    }
+}
+
+pub async fn settle_eof_close(
+    ctx: &mut LiveRelayContext,
+    close: BoundaryClose,
+    reset_detail: Option<&str>,
+    stall_timeout: bool,
+    terminal_sent_to_client: bool,
+) -> Settlement {
+    match close {
+        BoundaryClose::Complete { terminal, .. } => {
+            let status = status_for_terminal(
+                terminal,
+                ctx.terminal_error_status,
+                ctx.terminal_error_type.as_deref(),
+                ctx.terminal_error_code.as_deref(),
+                ctx.incomplete_reason.as_deref(),
+            );
+            Settlement::Terminal {
+                status,
+                terminal_status: Some(terminal_kind_str(terminal).to_owned()),
+                terminal_source: Some("upstream".to_owned()),
+                error_code: ctx.terminal_error_code.clone(),
+                stream_aborted: false,
+            }
+        }
+        BoundaryClose::IncompleteEof { .. } => {
+            let include_done = !ctx.boundary.done_emitted();
+            if let Some(bare) = ctx.bare_error.as_ref() {
+                let synth = synthetic_bare_error_failed_sse(bare, include_done);
+                if !send_chunk(&ctx.tx, &ctx.cancel, synth).await && !terminal_sent_to_client {
+                    return Settlement::Cancelled;
+                }
+                Settlement::Terminal {
+                    status: bare.status,
+                    terminal_status: Some("failed".to_owned()),
+                    terminal_source: Some("synthetic".to_owned()),
+                    error_code: Some(bare.code.clone()),
+                    stream_aborted: false,
+                }
+            } else {
+                let synth = synthetic_adapter_eof_sse(include_done);
+                if !send_chunk(&ctx.tx, &ctx.cancel, synth).await && !terminal_sent_to_client {
+                    return Settlement::Cancelled;
+                }
+                Settlement::Terminal {
+                    status: 502,
+                    terminal_status: Some("incomplete".to_owned()),
+                    terminal_source: Some("synthetic".to_owned()),
+                    error_code: Some("adapter_eof".to_owned()),
+                    stream_aborted: false,
+                }
+            }
+        }
+        BoundaryClose::MidStreamReset { .. } => {
+            settle_synthetic_error(ctx, reset_detail, stall_timeout, terminal_sent_to_client).await
+        }
+    }
+}
+
+pub fn record_cancelled_relay(ctx: LiveRelayContext) {
+    let mut attempts = ctx.prior_attempts;
+    attempts.push(AttemptLog {
+        ordinal: ctx.attempt_ordinal,
+        provider: ctx.target.provider_id,
+        model: ctx.target.model,
+        adapter: ctx.target.provider.adapter,
+        status: 499,
+        duration_ms: ctx.attempt_start.elapsed().as_millis() as u64,
+        send_count: 1,
+        usage_status: "unreported".to_owned(),
+        usage: None,
+        total_tokens: None,
+        stream_aborted: true,
+        error_code: Some("client_cancel".to_owned()),
+        settled: true,
+    });
+    let spend = compute_spend(&attempts);
+    ctx.state.record_request(RequestLogEntry {
+        request_id: ctx.request_id.clone(),
+        logical_request_id: ctx.request_id,
+        timestamp: now_iso8601_utc(),
+        provider: ctx.log_provider,
+        model: ctx.log_model,
+        requested_model: ctx.requested_model,
+        status: 499,
+        terminal_status: None,
+        close_reason: "client_cancel".to_owned(),
+        error_code: Some("client_cancel".to_owned()),
+        terminal_source: None,
+        usage_status: "unreported".to_owned(),
+        usage: None,
+        total_tokens: None,
+        attempts,
+        spend,
+    });
+}
+
+pub fn record_terminal_relay(
+    ctx: LiveRelayContext,
+    status: u16,
+    terminal_status: Option<String>,
+    terminal_source: Option<String>,
+    error_code: Option<String>,
+    stream_aborted: bool,
+) {
+    let (usage_status, usage, total_tokens) = match ctx.observed_usage {
+        Some(u) => {
+            let total = u.total_tokens;
+            ("reported".to_owned(), Some(u), Some(total))
+        }
+        None => ("unreported".to_owned(), None, None),
+    };
+
+    let mut attempts = ctx.prior_attempts;
+    attempts.push(AttemptLog {
+        ordinal: ctx.attempt_ordinal,
+        provider: ctx.target.provider_id,
+        model: ctx.target.model,
+        adapter: ctx.target.provider.adapter,
+        status,
+        duration_ms: ctx.attempt_start.elapsed().as_millis() as u64,
+        send_count: 1,
+        usage_status: usage_status.clone(),
+        usage: usage.clone(),
+        total_tokens,
+        stream_aborted,
+        error_code: error_code.clone(),
+        settled: true,
+    });
+    let spend = compute_spend(&attempts);
+    ctx.state.record_request(RequestLogEntry {
+        request_id: ctx.request_id.clone(),
+        logical_request_id: ctx.request_id,
+        timestamp: now_iso8601_utc(),
+        provider: ctx.log_provider,
+        model: ctx.log_model,
+        requested_model: ctx.requested_model,
+        status,
+        terminal_status,
+        close_reason: "terminal".to_owned(),
+        error_code,
+        terminal_source,
+        usage_status,
+        usage,
+        total_tokens,
+        attempts,
+        spend,
+    });
+}

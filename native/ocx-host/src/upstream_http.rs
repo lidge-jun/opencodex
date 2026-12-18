@@ -24,6 +24,9 @@ pub enum UpstreamError {
     InvalidUrl(String),
     Connect(String),
     Protocol(String),
+    /// CR#17: Failure after HTTP/1.1 request write may have reached upstream;
+    /// callers must seal non-replayable when `retryOnReset` is disabled.
+    AmbiguousSend(String),
     Cancelled,
 }
 
@@ -33,6 +36,7 @@ impl fmt::Display for UpstreamError {
             Self::InvalidUrl(msg) => write!(f, "invalid upstream url: {msg}"),
             Self::Connect(msg) => write!(f, "upstream connect error: {msg}"),
             Self::Protocol(msg) => write!(f, "upstream http error: {msg}"),
+            Self::AmbiguousSend(msg) => write!(f, "upstream post-send error: {msg}"),
             Self::Cancelled => write!(f, "upstream request cancelled"),
         }
     }
@@ -53,7 +57,8 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
     let rest = trimmed
         .strip_prefix("http://")
         .ok_or_else(|| UpstreamError::InvalidUrl(format!("unsupported scheme in '{trimmed}'")))?;
-    let (authority, raw_path) = match rest.find('/') {
+    // CR#21: Separate authority at first `/` OR `?` so `http://host?q=1` splits cleanly.
+    let (authority, raw_path) = match rest.find(['/', '?']) {
         Some(idx) => (&rest[..idx], &rest[idx..]),
         None => (rest, ""),
     };
@@ -170,10 +175,17 @@ pub struct UpstreamResponse {
 
 impl UpstreamResponse {
     pub fn is_event_stream(&self) -> bool {
+        // CR#22: Match only the media type before `;`, not parameters.
         self.headers
             .get(CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"))
+            .is_some_and(|ct| {
+                ct.split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .eq_ignore_ascii_case("text/event-stream")
+            })
     }
 
     pub fn should_retry_header(&self) -> Option<&str> {
@@ -215,6 +227,7 @@ async fn resolve_pinned_addrs(
     host: &str,
     port: u16,
     allow_private: bool,
+    has_credential: bool,
     cancel: &CancellationToken,
 ) -> Result<Vec<SocketAddr>, UpstreamError> {
     if !allow_private && is_restricted_hostname(host) {
@@ -238,6 +251,15 @@ async fn resolve_pinned_addrs(
     if addrs.is_empty() {
         return Err(UpstreamError::Connect(format!(
             "no addresses resolved for '{host}:{port}'"
+        )));
+    }
+    // CR#23 (CWE-319): Never transmit bearer credentials over cleartext HTTP to non-loopback IPs.
+    if has_credential
+        && let Some(remote) = addrs.iter().find(|a| !a.ip().is_loopback())
+    {
+        return Err(UpstreamError::InvalidUrl(format!(
+            "refusing to send bearer credential over non-loopback cleartext HTTP to '{}'",
+            remote.ip()
         )));
     }
     if !allow_private
@@ -285,9 +307,18 @@ pub async fn post_responses(
         return Err(UpstreamError::Cancelled);
     }
     let parsed = build_responses_url(base_url)?;
-    // P1-SEC-3: Default-deny private/loopback/CGNAT/mapped-IPv6 unless explicitly enabled.
+    // P1-SEC-3 & CR#23: Default-deny private/loopback unless explicitly enabled,
+    // and never send bearer credentials over non-loopback cleartext HTTP.
     let allow_private = allow_private_network == Some(true);
-    let pinned_addrs = resolve_pinned_addrs(&parsed.host, parsed.port, allow_private, cancel).await?;
+    let has_credential = api_key.is_some_and(|k| !k.trim().is_empty());
+    let pinned_addrs = resolve_pinned_addrs(
+        &parsed.host,
+        parsed.port,
+        allow_private,
+        has_credential,
+        cancel,
+    )
+    .await?;
     let stream = connect_pinned(&pinned_addrs, cancel).await?;
     let _ = stream.set_nodelay(true);
     let io = TokioIo::new(stream);
@@ -333,8 +364,8 @@ pub async fn post_responses(
         res = tokio::time::timeout(UPSTREAM_HEADER_TIMEOUT, sender.send_request(req)) => {
             match res {
                 Ok(Ok(r)) => r,
-                Ok(Err(err)) => return Err(UpstreamError::Protocol(err.to_string())),
-                Err(_) => return Err(UpstreamError::Protocol("upstream response header timed out".to_owned())),
+                Ok(Err(err)) => return Err(UpstreamError::AmbiguousSend(err.to_string())),
+                Err(_) => return Err(UpstreamError::AmbiguousSend("upstream response header timed out".to_owned())),
             }
         }
     };

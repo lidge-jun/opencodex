@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use ocx_protocol::{
@@ -7,7 +9,7 @@ use ocx_protocol::{
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::relay::observe_relayed_frame;
+use crate::relay_settle::observe_relayed_frame;
 use crate::sse_helpers::{
     BareErrorEvidence, classify_pre_output_sse_error, extract_bare_error_evidence,
     extract_error_code_from_json, extract_error_status_from_json, extract_error_type_from_json,
@@ -29,6 +31,7 @@ pub struct PreflightReady {
     pub incomplete_reason: Option<String>,
     pub eof_close: Option<BoundaryClose>,
     pub reset_detail: Option<String>,
+    pub stall_timeout: bool,
 }
 
 pub enum PreflightOutcome {
@@ -77,6 +80,7 @@ impl PreflightAcc {
         upstream: UpstreamResponse,
         eof_close: Option<BoundaryClose>,
         reset_detail: Option<String>,
+        stall_timeout: bool,
     ) -> PreflightReady {
         PreflightReady {
             upstream,
@@ -91,6 +95,27 @@ impl PreflightAcc {
             incomplete_reason: self.incomplete_reason,
             eof_close,
             reset_detail,
+            stall_timeout,
+        }
+    }
+
+    fn flush_reset_tails(&mut self, tail_frames: Vec<SseFrame>, coord: &mut TurnCoordinatorState) {
+        for f in tail_frames {
+            let raw = frame_to_bytes(&f);
+            if !f.continuation {
+                observe_relayed_frame(
+                    &mut self.decoder,
+                    coord,
+                    &mut self.observed_usage,
+                    &mut self.bare_error,
+                    &mut self.terminal_error_type,
+                    &mut self.terminal_error_code,
+                    &mut self.terminal_error_status,
+                    &mut self.incomplete_reason,
+                    &raw,
+                );
+            }
+            self.held_frames.push(raw);
         }
     }
 
@@ -240,8 +265,10 @@ pub async fn preflight_sse_stream(
     mut upstream: UpstreamResponse,
     coord: &mut TurnCoordinatorState,
     cancel: &CancellationToken,
+    idle_timeout: Duration,
 ) -> PreflightOutcome {
     let mut acc = PreflightAcc::new();
+    let mut deadline = tokio::time::Instant::now() + idle_timeout;
 
     loop {
         let next = tokio::select! {
@@ -249,6 +276,19 @@ pub async fn preflight_sse_stream(
             _ = cancel.cancelled() => {
                 upstream._conn_guard.abort_now();
                 return PreflightOutcome::Cancelled;
+            }
+            _ = tokio::time::sleep_until(deadline) => {
+                // CR#7: Bound stalled preflight SSE stream; seal non-replayable (M1 forbids retryOnReset).
+                coord.seal_non_replayable();
+                upstream._conn_guard.abort_now();
+                let (tail_frames, close) = acc.boundary.on_mid_stream_reset();
+                acc.flush_reset_tails(tail_frames, coord);
+                return PreflightOutcome::Committed(acc.into_ready(
+                    upstream,
+                    Some(close),
+                    None,
+                    true,
+                ));
             }
             frame = upstream.body.frame() => frame,
         };
@@ -272,6 +312,7 @@ pub async fn preflight_sse_stream(
                             upstream,
                             Some(close),
                             None,
+                            false,
                         ));
                     }
                 },
@@ -283,6 +324,7 @@ pub async fn preflight_sse_stream(
                         upstream,
                         Some(close),
                         Some(err.to_string()),
+                        false,
                     ));
                 }
             },
@@ -291,27 +333,12 @@ pub async fn preflight_sse_stream(
                 coord.seal_non_replayable();
                 upstream._conn_guard.abort_now();
                 let (tail_frames, close) = acc.boundary.on_mid_stream_reset();
-                for f in tail_frames {
-                    let raw = frame_to_bytes(&f);
-                    if !f.continuation {
-                        observe_relayed_frame(
-                            &mut acc.decoder,
-                            coord,
-                            &mut acc.observed_usage,
-                            &mut acc.bare_error,
-                            &mut acc.terminal_error_type,
-                            &mut acc.terminal_error_code,
-                            &mut acc.terminal_error_status,
-                            &mut acc.incomplete_reason,
-                            &raw,
-                        );
-                    }
-                    acc.held_frames.push(raw);
-                }
+                acc.flush_reset_tails(tail_frames, coord);
                 return PreflightOutcome::Committed(acc.into_ready(
                     upstream,
                     Some(close),
                     Some(err.to_string()),
+                    false,
                 ));
             }
             Some(Ok(frame)) => {
@@ -321,6 +348,7 @@ pub async fn preflight_sse_stream(
                 if data.is_empty() {
                     continue;
                 }
+                deadline = tokio::time::Instant::now() + idle_timeout;
                 let frames = match acc.boundary.feed(data) {
                     Ok(frames) => frames,
                     Err(err) => {
@@ -331,6 +359,7 @@ pub async fn preflight_sse_stream(
                             upstream,
                             Some(close),
                             Some(err.to_string()),
+                            false,
                         ));
                     }
                 };
@@ -345,7 +374,9 @@ pub async fn preflight_sse_stream(
                         };
                     }
                     Ok(true) => {
-                        return PreflightOutcome::Committed(acc.into_ready(upstream, None, None));
+                        return PreflightOutcome::Committed(acc.into_ready(
+                            upstream, None, None, false,
+                        ));
                     }
                     Ok(false) => {}
                 }

@@ -142,6 +142,14 @@ pub fn handle_logs(state: &HostState) -> Response<RespBody> {
 
 pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
     let (range, surface) = parse_usage_query(uri.query());
+    // CR#5: Do not return unfiltered usage labeled with an unsupported filter.
+    if range != "all" || surface != "all" {
+        return error_json_response(
+            StatusCode::BAD_REQUEST,
+            "unsupported_filter",
+            "ocx-host M1 /api/usage only supports range=all and surface=all",
+        );
+    }
     let summary = state.summarize_usage();
     json_response(
         StatusCode::OK,

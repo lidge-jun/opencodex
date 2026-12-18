@@ -75,9 +75,15 @@ fn resolve_build_dirty(cwd: &Path) -> &'static str {
 }
 
 fn emit_git_rerun_hints(start: &Path) {
-    // P1-H1: Re-run build script when crate sources/manifests change so
-    // `OCX_BUILD_DIRTY` never sticks at `false` after local edits.
-    for rel in ["src", "Cargo.toml", "Cargo.lock"] {
+    // P1-H1 & CR#1: Re-run build script when crate or path-dependency sources/manifests
+    // change so `OCX_BUILD_DIRTY` never sticks at `false` after local edits.
+    for rel in [
+        "src",
+        "Cargo.toml",
+        "Cargo.lock",
+        "../ocx-protocol/src",
+        "../ocx-protocol/Cargo.toml",
+    ] {
         let path = start.join(rel);
         if path.exists() {
             println!("cargo:rerun-if-changed={}", path.display());

@@ -4,6 +4,7 @@ pub mod config;
 pub mod management;
 pub mod preflight;
 pub mod relay;
+pub mod relay_settle;
 pub mod security;
 pub mod server;
 pub mod sse_helpers;
