@@ -65,8 +65,6 @@ pub struct PolicySignals {
     pub internal_decision_call: bool,
     /// Explicitly recorded locality snapshot. `None` fails closed (treated as remote).
     pub local: Option<bool>,
-    /// Explicit opt-in mirroring `OCX_AGY_ACP_DELEGATION=1`; always defaults to `false`.
-    pub delegation_opt_in: bool,
 }
 
 impl PolicySignals {
@@ -229,9 +227,7 @@ fn detect_memory_model_phase(
     if let Some(obj) = body.and_then(Value::as_object)
         && let Some(raw_client) = obj.get("client_metadata")
     {
-        let Some(client) = raw_client.as_object() else {
-            return None;
-        };
+        let client = raw_client.as_object()?;
         if let Some(meta_val) = client.get("x-codex-turn-metadata") {
             copies.push(meta_val.as_str());
         }
@@ -328,10 +324,23 @@ pub fn is_unattended_agy_acp_http_turn(headers: &BTreeMap<String, String>, body:
 
 /// Evaluate zero-trust policy before any probe or child spawn.
 /// Returns `Some(PolicyRefusal)` (HTTP 403) if the request must be rejected.
-pub fn agy_acp_policy_refusal(signals: &PolicySignals) -> Option<PolicyRefusal> {
-    if signals.delegation_opt_in {
+///
+/// `delegation_opt_in` is the process-level `OCX_AGY_ACP_DELEGATION=1` decision
+/// (`AcpClientConfig::delegation_opt_in`); no request can supply it (#9838, #9860).
+pub fn agy_acp_policy_refusal(
+    signals: &PolicySignals,
+    delegation_opt_in: bool,
+) -> Option<PolicyRefusal> {
+    if delegation_opt_in {
         return None;
     }
+    local_interactive_acp_refusal(signals)
+}
+
+/// Shared local-and-interactive turn classification, independent of the Antigravity
+/// delegation opt-in (#9837, `localInteractiveAcpRefusal`). Each provider owns any
+/// exception to these restrictions.
+pub fn local_interactive_acp_refusal(signals: &PolicySignals) -> Option<PolicyRefusal> {
     let delegated = signals.has_header("x-codex-parent-thread-id")
         || signals.combo_attempt
         || signals.internal_decision_call

@@ -205,6 +205,6 @@ pub fn interactive_request(prompt: &str, owner: Option<&str>) -> TurnRequest {
         system_prompt: None,
         messages: vec![ChatMessage::user(prompt)],
         policy: PolicySignals::local_interactive(),
-        session_owner: owner.and_then(SessionOwnerKey::new),
+        session_owner: owner.and_then(|o| SessionOwnerKey::http(o, Some("thread-1"))),
     }
 }

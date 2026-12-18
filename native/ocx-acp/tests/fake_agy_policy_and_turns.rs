@@ -514,10 +514,11 @@ process.stdin.on("data", (c: string) => {
         script,
         &[("CAP_FILE", captured_file.to_string_lossy().into_owned())],
     );
-    let runtime = AcpRuntime::new(env.config_with_binary(&bin));
+    let mut cfg = env.config_with_binary(&bin);
+    cfg.delegation_opt_in = true;
+    let runtime = AcpRuntime::new(cfg);
     let mut req = interactive_request("hello", None);
     req.policy = PolicySignals::default().with_header("x-codex-parent-thread-id", "p1");
-    req.policy.delegation_opt_in = true;
     let out = runtime.run_turn(req, None, |_| {}).await.expect("delegated turn runs");
     assert_eq!(out.text, "delegated-ok");
     let params: Value = serde_json::from_str(&fs::read_to_string(&captured_file).unwrap()).unwrap();
