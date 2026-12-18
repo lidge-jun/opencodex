@@ -74,14 +74,26 @@ function normalizeJsonValue(value: unknown): unknown {
   return value;
 }
 
-function summarizeDispatchInputOrder(body: unknown): Array<{ kind: string; role: string | null; callId: string | null }> | null {
+function summarizeDispatchInputOrder(body: unknown): Array<{
+  kind: string;
+  role: string | null;
+  callId: string | null;
+  name: string | null;
+  arguments: string | null;
+  output: unknown;
+}> | null {
   if (!isRecord(body) || !Array.isArray(body.input)) return null;
   return body.input.map((item) => {
-    if (!isRecord(item)) return { kind: typeof item, role: null, callId: null };
+    if (!isRecord(item)) {
+      return { kind: typeof item, role: null, callId: null, name: null, arguments: null, output: null };
+    }
     const type = typeof item.type === "string" ? item.type : typeof item.role === "string" ? "message" : "unknown";
     const role = typeof item.role === "string" ? item.role : null;
     const callId = typeof item.call_id === "string" ? item.call_id : null;
-    return { kind: type, role, callId };
+    const name = typeof item.name === "string" ? item.name : null;
+    const args = typeof item.arguments === "string" ? item.arguments : null;
+    const output = "output" in item && item.output !== undefined ? normalizeJsonValue(item.output) : null;
+    return { kind: type, role, callId, name, arguments: args, output };
   });
 }
 
@@ -113,6 +125,10 @@ function normalizeTurn(turn: TurnTrace) {
     sse: turn.sse
       ? {
           eventTypes: turn.sse.eventTypes,
+          eventFrames: turn.sse.events.map((ev) => ({
+            event: ev.event,
+            effectiveType: ev.effectiveType,
+          })),
           terminalCount: turn.sse.terminalCount,
           terminalTuple: turn.sse.terminalTuple,
           terminalTuplesAll: turn.sse.terminalEvents.map((t) => t.tuple),
@@ -174,14 +190,19 @@ function assertExactTuple(
   }
 }
 
+function headerContainsToken(value: string | undefined, sentinel: string): boolean {
+  if (typeof value !== "string") return false;
+  return value.split(",").some((part) => part.trim() === sentinel);
+}
+
 function checkNoRejectedComboMetadata(errors: string[], turn: TurnTrace, label: string): void {
   const rlRemaining = turn.headers["x-ratelimit-remaining-requests"];
-  if (rlRemaining === "0") {
-    errors.push(`${label}: leaked rejected p1 header x-ratelimit-remaining-requests: 0`);
+  if (headerContainsToken(rlRemaining, "0")) {
+    errors.push(`${label}: leaked rejected p1 header x-ratelimit-remaining-requests: ${JSON.stringify(rlRemaining)}`);
   }
   const primaryUsed = turn.headers["x-codex-primary-used-percent"];
-  if (primaryUsed === "99") {
-    errors.push(`${label}: leaked rejected p1 header x-codex-primary-used-percent: 99`);
+  if (headerContainsToken(primaryUsed, "99")) {
+    errors.push(`${label}: leaked rejected p1 header x-codex-primary-used-percent: ${JSON.stringify(primaryUsed)}`);
   }
   if (turn.sse) {
     for (const ev of turn.sse.events) {
@@ -216,6 +237,14 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
 
   if (trace.management.activeTurnCount !== 0) {
     errors.push(`${sc}: activeTurnCount must be 0 after completion, got ${trace.management.activeTurnCount}`);
+  }
+  if (sc !== "R04" && sc !== "R08") {
+    const expectedLogs = sc === "R03" ? 2 : 1;
+    if (trace.management.logs.length !== expectedLogs || trace.management.logsTotal !== expectedLogs) {
+      errors.push(
+        `${sc}: expected ${expectedLogs} new /api/logs row(s), got logs.length=${trace.management.logs.length} logsTotal=${trace.management.logsTotal}`,
+      );
+    }
   }
 
   if (sc === "R01") {
@@ -280,8 +309,10 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
         errors.push(`R02: expected textConcat="한글테스트𐐀🚀", got ${JSON.stringify(t.sse.textConcat)}`);
       }
       const fn = t.sse.functionCalls[0];
-      if (!fn || fn.arguments !== '{"text":"한글𐐀"}') {
-        errors.push(`R02: expected tool args '{"text":"한글𐐀"}', got ${JSON.stringify(fn)}`);
+      if (!fn || fn.arguments !== '{"text":"한글𐐀"}' || fn.deltaArguments !== '{"text":"한글𐐀"}') {
+        errors.push(
+          `R02: expected tool args & deltaArguments '{"text":"한글𐐀"}', got ${JSON.stringify(fn)}`,
+        );
       }
       if (
         !t.sse.usage ||
@@ -316,7 +347,13 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       }
     }
     const fn = t1.sse?.functionCalls[0];
-    if (!fn || fn.callId !== "call_r03_1" || fn.name !== "probe" || fn.arguments !== '{"q":"ok"}') {
+    if (
+      !fn ||
+      fn.callId !== "call_r03_1" ||
+      fn.name !== "probe" ||
+      fn.arguments !== '{"q":"ok"}' ||
+      fn.deltaArguments !== '{"q":"ok"}'
+    ) {
       errors.push(`R03 turn[0]: unexpected tool call ${JSON.stringify(fn)}`);
     }
     if (t2.sse?.textConcat !== "tool-resumed-ok") {
@@ -341,10 +378,15 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       inputOrder[0]!.role !== "user" ||
       inputOrder[1]!.kind !== "function_call" ||
       inputOrder[1]!.callId !== "call_r03_1" ||
+      inputOrder[1]!.name !== "probe" ||
+      inputOrder[1]!.arguments !== '{"q":"ok"}' ||
       inputOrder[2]!.kind !== "function_call_output" ||
-      inputOrder[2]!.callId !== "call_r03_1"
+      inputOrder[2]!.callId !== "call_r03_1" ||
+      inputOrder[2]!.output !== '{"status":"probe-ok"}'
     ) {
-      errors.push(`R03: turn 2 upstream input ordering / call_id mismatch: ${JSON.stringify(inputOrder)}`);
+      errors.push(
+        `R03: turn 2 upstream input ordering / call_id / arguments / output mismatch: ${JSON.stringify(inputOrder)}`,
+      );
     }
   } else if (sc === "R04") {
     const t = trace.turns[0];
@@ -479,21 +521,37 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       errors.push(`R08: expected 3 turns, got ${trace.turns.length}`);
       return errors;
     }
-    if (t1.status !== 200 || t1.sse?.terminalCount !== 1) {
+    if (t1.status !== 200 || !t1.sse || t1.sse.terminalCount !== 1) {
       errors.push(`R08 turn[0]: expected HTTP 200 + 1 terminal, got status=${t1.status} terminals=${t1.sse?.terminalCount}`);
+    } else {
+      assertExactTuple(errors, "R08 turn[0]", t1.sse.terminalTuple, {
+        type: "response.completed",
+        responseStatus: "completed",
+        errorCode: null,
+        incompleteReason: null,
+      });
     }
     if (t2.status !== 400) {
       errors.push(`R08 turn[1]: expected HTTP 400, got ${t2.status}`);
     }
-    if (t3.status !== 200 || t3.sse?.terminalCount !== 1) {
+    if (t3.status !== 200 || !t3.sse || t3.sse.terminalCount !== 1) {
       errors.push(`R08 turn[2]: expected HTTP 200 + 1 terminal, got status=${t3.status} terminals=${t3.sse?.terminalCount}`);
+    } else {
+      assertExactTuple(errors, "R08 turn[2]", t3.sse.terminalTuple, {
+        type: "response.completed",
+        responseStatus: "completed",
+        errorCode: null,
+        incompleteReason: null,
+      });
     }
     checkNoRejectedComboMetadata(errors, t3, "R08 turn[2]");
     if (trace.upstream.dispatchesByTarget.p1 !== 3 || trace.upstream.dispatchesByTarget.p2 !== 1) {
       errors.push(`R08: expected dispatches {p1:3,p2:1}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
     }
-    if (trace.management.logs.length !== 3) {
-      errors.push(`R08: expected 3 /api/logs entries, got ${trace.management.logs.length}`);
+    if (trace.management.logs.length !== 3 || trace.management.logsTotal !== 3) {
+      errors.push(
+        `R08: expected 3 /api/logs entries, got logs.length=${trace.management.logs.length} logsTotal=${trace.management.logsTotal}`,
+      );
     }
     const u = trace.management.usageTotals;
     if (

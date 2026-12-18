@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { normalizeMediaType } from "./comparator";
 import { createSseSpecParser } from "./sse-spec-parser";
 import type {
   EngineKind,
@@ -87,11 +89,45 @@ function cleanChildEnv(extra: Record<string, string>): Record<string, string> {
   return { ...env, ...extra };
 }
 
-function httpRequestJson(
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+export function validateLoopbackUpstreamUrl(rawUrl: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid upstream URL: ${JSON.stringify(rawUrl)}`);
+  }
+  if (parsed.protocol !== "http:") {
+    throw new Error(`Upstream fixture URL must use http:// on loopback, got ${JSON.stringify(rawUrl)}`);
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error(`Upstream fixture URL must not embed credentials: ${JSON.stringify(rawUrl)}`);
+  }
+  if (parsed.search !== "" || parsed.hash !== "") {
+    throw new Error(`Upstream fixture URL must not include query or fragment: ${JSON.stringify(rawUrl)}`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!LOOPBACK_HOSTS.has(host)) {
+    throw new Error(
+      `Upstream fixture URL must target loopback (127.0.0.1, localhost, or [::1]), got ${JSON.stringify(rawUrl)}`,
+    );
+  }
+  return rawUrl.replace(/\/+$/, "");
+}
+
+export function httpRequestJson(
   urlStr: string,
   opts: { method?: string; headers?: Record<string, string>; body?: unknown; timeoutMs?: number } = {},
 ): Promise<{ status: number; headers: Record<string, string>; text: string; json: unknown }> {
   const url = new URL(urlStr);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return Promise.reject(new Error(`Unsupported URL scheme ${JSON.stringify(url.protocol)} for ${urlStr}`));
+  }
+  const isHttps = url.protocol === "https:";
+  const transport = isHttps ? https : http;
+  const defaultPort = isHttps ? 443 : 80;
+  const timeoutMs = Math.max(1, opts.timeoutMs ?? 15_000);
   const bodyStr = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
   const reqHeaders: Record<string, string> = { ...(opts.headers ?? {}) };
   if (bodyStr !== undefined) {
@@ -100,21 +136,47 @@ function httpRequestJson(
   }
 
   return new Promise((resolveRes, reject) => {
-    const req = http.request(
+    let settled = false;
+    let resEnded = false;
+    let activeRes: http.IncomingMessage | null = null;
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+    };
+    const settleResolve = (val: { status: number; headers: Record<string, string>; text: string; json: unknown }) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolveRes(val);
+    };
+    const settleReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const req = transport.request(
       {
         hostname: url.hostname,
-        port: Number(url.port || 80),
+        port: Number(url.port || defaultPort),
         path: url.pathname + url.search,
         method: opts.method ?? "GET",
         headers: reqHeaders,
-        timeout: opts.timeoutMs ?? 15_000,
+        timeout: timeoutMs,
       },
       (res) => {
+        activeRes = res;
         const chunks: Buffer[] = [];
         res.on("data", (chunk: Buffer | string) => {
           chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
         });
         res.on("end", () => {
+          resEnded = true;
           const text = Buffer.concat(chunks).toString("utf8");
           let json: unknown = null;
           try {
@@ -127,15 +189,31 @@ function httpRequestJson(
             if (typeof v === "string") headers[k.toLowerCase()] = v;
             else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
           }
-          resolveRes({ status: res.statusCode ?? 0, headers, text, json });
+          settleResolve({ status: res.statusCode ?? 0, headers, text, json });
         });
-        res.on("error", reject);
+        res.on("close", () => {
+          if (!resEnded && !settled) {
+            settleReject(new Error(`HTTP response closed prematurely on ${opts.method ?? "GET"} ${urlStr}`));
+          }
+        });
+        res.on("error", (err) => settleReject(err));
       },
     );
+
+    deadlineTimer = setTimeout(() => {
+      const err = new Error(`HTTP deadline exceeded (${timeoutMs}ms) on ${opts.method ?? "GET"} ${urlStr}`);
+      activeRes?.destroy(err);
+      req.destroy(err);
+      settleReject(err);
+    }, timeoutMs);
+
     req.on("timeout", () => {
-      req.destroy(new Error(`HTTP timeout on ${opts.method ?? "GET"} ${urlStr}`));
+      const err = new Error(`HTTP timeout on ${opts.method ?? "GET"} ${urlStr}`);
+      activeRes?.destroy(err);
+      req.destroy(err);
+      settleReject(err);
     });
-    req.on("error", reject);
+    req.on("error", (err) => settleReject(err));
     if (bodyStr !== undefined) req.write(bodyStr);
     req.end();
   });
@@ -163,7 +241,7 @@ async function waitForProcessExit(proc: ReturnType<typeof Bun.spawn>, graceMs = 
 
 export async function startUpstream(options: UpstreamLaunchOptions): Promise<UpstreamHandle> {
   if (options.upstreamUrl) {
-    const baseUrl = options.upstreamUrl.replace(/\/+$/, "");
+    const baseUrl = validateLoopbackUpstreamUrl(options.upstreamUrl);
     const health = await httpRequestJson(`${baseUrl}/control/health`, { timeoutMs: 5_000 });
     if (health.status !== 200) {
       throw new Error(`Upstream health check failed at ${baseUrl}/control/health: HTTP ${health.status}`);
@@ -399,11 +477,15 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     }
     try {
       if (!healthOk) {
-        const h = await httpRequestJson(`${baseUrl}/healthz`, { timeoutMs: 1_000 });
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        const h = await httpRequestJson(`${baseUrl}/healthz`, { timeoutMs: Math.min(1_000, remaining) });
         if (h.status === 200) healthOk = true;
       }
       if (healthOk) {
-        const r = await httpRequestJson(`${baseUrl}/readyz`, { timeoutMs: 1_000 });
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        const r = await httpRequestJson(`${baseUrl}/readyz`, { timeoutMs: Math.min(1_000, remaining) });
         if (r.status === 200) {
           readyOk = true;
           break;
@@ -412,7 +494,10 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     } catch {
       /* retry until deadline */
     }
-    await new Promise((r) => setTimeout(r, 80));
+    const sleepMs = Math.min(80, Math.max(0, deadline - Date.now()));
+    if (sleepMs > 0) {
+      await new Promise((r) => setTimeout(r, sleepMs));
+    }
   }
 
   if (!healthOk || !readyOk) {
@@ -458,8 +543,11 @@ export async function releaseUpstreamGate(upstreamBaseUrl: string, gate = "r01_c
   }
 }
 
-export async function inspectUpstream(upstreamBaseUrl: string): Promise<UpstreamInspectResponse> {
-  const res = await httpRequestJson(`${upstreamBaseUrl}/control/inspect`, { timeoutMs: 5_000 });
+export async function inspectUpstream(
+  upstreamBaseUrl: string,
+  timeoutMs = 5_000,
+): Promise<UpstreamInspectResponse> {
+  const res = await httpRequestJson(`${upstreamBaseUrl}/control/inspect`, { timeoutMs });
   if (res.status !== 200 || !res.json || typeof res.json !== "object") {
     throw new Error(`GET /control/inspect failed: HTTP ${res.status} ${res.text}`);
   }
@@ -475,11 +563,18 @@ interface StreamingRequestOptions {
   /** Called synchronously as each SSE event is parsed during live streaming. */
   onEvent?: (ev: SseEvent, controls: { abortClient: () => void }) => void;
   /** Optional safety release timer for R01 if the engine buffers and never delivers first delta. */
-  fallbackReleaseAfterMs?: { ms: number; onTimeout: () => Promise<void> };
+  fallbackReleaseAfterMs?: { ms: number; onTimeout: (controls: { abortClient: () => void }) => Promise<void> };
 }
 
-function sendResponsesRequest(opts: StreamingRequestOptions): Promise<TurnTrace> {
+export function sendResponsesRequest(opts: StreamingRequestOptions): Promise<TurnTrace> {
   const url = new URL(`${opts.engineBaseUrl}/v1/responses`);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return Promise.reject(new Error(`Unsupported engine URL scheme ${JSON.stringify(url.protocol)}`));
+  }
+  const isHttps = url.protocol === "https:";
+  const transport = isHttps ? https : http;
+  const defaultPort = isHttps ? 443 : 80;
+  const timeoutMs = Math.max(1, opts.timeoutMs ?? 20_000);
   const payloadStr = JSON.stringify(opts.body);
   const startedAt = Date.now();
 
@@ -492,6 +587,8 @@ function sendResponsesRequest(opts: StreamingRequestOptions): Promise<TurnTrace>
     let networkError: string | null = null;
     let settled = false;
     let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+    let activeRes: http.IncomingMessage | null = null;
 
     const sseParser = createSseSpecParser();
     const rawChunks: Buffer[] = [];
@@ -499,7 +596,14 @@ function sendResponsesRequest(opts: StreamingRequestOptions): Promise<TurnTrace>
     const finishTrace = () => {
       if (settled) return;
       settled = true;
-      if (releaseTimer) clearTimeout(releaseTimer);
+      if (releaseTimer) {
+        clearTimeout(releaseTimer);
+        releaseTimer = null;
+      }
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
       const rawBodyText = Buffer.concat(rawChunks).toString("utf8");
       let jsonBody: Record<string, unknown> | null = null;
       if (!isSse && rawBodyText.trim().length > 0) {
@@ -528,10 +632,19 @@ function sendResponsesRequest(opts: StreamingRequestOptions): Promise<TurnTrace>
       });
     };
 
-    const req = http.request(
+    let req!: http.ClientRequest;
+    const abortClient = () => {
+      if (abortedByClient) return;
+      abortedByClient = true;
+      activeRes?.destroy();
+      req.destroy();
+      finishTrace();
+    };
+
+    req = transport.request(
       {
         hostname: url.hostname,
-        port: Number(url.port || 80),
+        port: Number(url.port || defaultPort),
         path: url.pathname,
         method: "POST",
         headers: {
@@ -539,9 +652,10 @@ function sendResponsesRequest(opts: StreamingRequestOptions): Promise<TurnTrace>
           accept: "text/event-stream",
           "content-length": String(Buffer.byteLength(payloadStr)),
         },
-        timeout: opts.timeoutMs ?? 20_000,
+        timeout: timeoutMs,
       },
       (res) => {
+        activeRes = res;
         status = res.statusCode ?? 0;
         headers = {};
         for (const [k, v] of Object.entries(res.headers)) {
@@ -549,24 +663,17 @@ function sendResponsesRequest(opts: StreamingRequestOptions): Promise<TurnTrace>
           else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
         }
         contentType = headers["content-type"] ?? null;
-        isSse = typeof contentType === "string" && contentType.toLowerCase().includes("text/event-stream");
-
-        const abortClient = () => {
-          if (abortedByClient) return;
-          abortedByClient = true;
-          res.destroy();
-          req.destroy();
-          finishTrace();
-        };
+        isSse = normalizeMediaType(contentType) === "text/event-stream";
 
         res.on("data", (chunk: Buffer | string) => {
+          if (settled) return;
           const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
           rawChunks.push(buf);
           if (isSse) {
             const parsed = sseParser.push(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
             for (const ev of parsed) {
               opts.onEvent?.(ev, { abortClient });
-              if (abortedByClient) break;
+              if (abortedByClient || settled) break;
             }
           }
         });
@@ -588,20 +695,30 @@ function sendResponsesRequest(opts: StreamingRequestOptions): Promise<TurnTrace>
       },
     );
 
+    deadlineTimer = setTimeout(() => {
+      if (settled) return;
+      networkError = `request deadline exceeded after ${timeoutMs}ms`;
+      activeRes?.destroy();
+      req.destroy();
+      finishTrace();
+    }, timeoutMs);
+
     if (opts.fallbackReleaseAfterMs) {
       releaseTimer = setTimeout(() => {
-        void opts.fallbackReleaseAfterMs?.onTimeout().catch(() => undefined);
+        void opts.fallbackReleaseAfterMs?.onTimeout({ abortClient }).catch(() => undefined);
       }, opts.fallbackReleaseAfterMs.ms);
     }
 
     req.on("timeout", () => {
-      networkError = `request timeout after ${opts.timeoutMs ?? 20_000}ms`;
+      if (settled) return;
+      networkError = `request timeout after ${timeoutMs}ms`;
+      activeRes?.destroy();
       req.destroy();
       finishTrace();
     });
 
     req.on("error", (err) => {
-      if (!abortedByClient) {
+      if (!abortedByClient && networkError === null) {
         networkError = err.message;
       }
       finishTrace();
@@ -636,102 +753,160 @@ export async function fetchManagementSnapshot(
   },
 ): Promise<ManagementSnapshot> {
   const authHeaders = { authorization: `Bearer ${engine.adminToken}` };
-  const deadline = Date.now() + (opts?.pollTimeoutMs ?? 4_000);
+  const pollTimeoutMs = Math.max(1, opts?.pollTimeoutMs ?? 4_000);
+  const deadline = Date.now() + pollTimeoutMs;
   const beforeLogCount = opts?.beforeLogCount ?? 0;
 
-  let lastSnapshot: ManagementSnapshot = {
-    activeTurnCount: -1,
-    isDraining: false,
-    logsTotal: 0,
-    logs: [],
-    usageTotals: null,
-  };
+  let lastValidSnapshot: ManagementSnapshot | null = null;
+  let lastFailure: string | null = null;
+  let attempt = 0;
 
   while (true) {
-    const [memRes, logsRes, usageRes] = await Promise.all([
-      httpRequestJson(`${engine.baseUrl}/api/system/memory`, { headers: authHeaders, timeoutMs: 5_000 }),
-      httpRequestJson(`${engine.baseUrl}/api/logs`, { headers: authHeaders, timeoutMs: 5_000 }),
-      httpRequestJson(`${engine.baseUrl}/api/usage?range=all&surface=all`, { headers: authHeaders, timeoutMs: 5_000 }),
+    const remaining = deadline - Date.now();
+    if (attempt > 0 && remaining <= 0) {
+      break;
+    }
+    attempt += 1;
+    const reqTimeoutMs = Math.max(1, Math.min(5_000, remaining > 0 ? remaining : pollTimeoutMs));
+
+    const [memOutcome, logsOutcome, usageOutcome] = await Promise.allSettled([
+      httpRequestJson(`${engine.baseUrl}/api/system/memory`, { headers: authHeaders, timeoutMs: reqTimeoutMs }),
+      httpRequestJson(`${engine.baseUrl}/api/logs`, { headers: authHeaders, timeoutMs: reqTimeoutMs }),
+      httpRequestJson(`${engine.baseUrl}/api/usage?range=all&surface=all`, {
+        headers: authHeaders,
+        timeoutMs: reqTimeoutMs,
+      }),
     ]);
 
-    const memJson = isRec(memRes.json) ? memRes.json : {};
-    const activeTurnCount = typeof memJson.activeTurnCount === "number" ? memJson.activeTurnCount : -1;
-    const isDraining = memJson.isDraining === true;
+    const failures: string[] = [];
 
-    const logsJson = isRec(logsRes.json) ? logsRes.json : {};
-    const rawLogs = Array.isArray(logsJson.logs) ? logsJson.logs : [];
-    const allLogs: NormalizedLogRow[] = rawLogs.map((entry) => {
-      const rec = isRec(entry) ? entry : {};
-      const usage = isRec(rec.usage) ? rec.usage : null;
-      const attempts = Array.isArray(rec.attempts) ? rec.attempts : [];
-      return {
-        status: asNumberOrNull(rec.status),
-        closeReason: asStringOrNull(rec.closeReason),
-        provider: asStringOrNull(rec.provider),
-        model: asStringOrNull(rec.model),
-        requestedModel: asStringOrNull(rec.requestedModel),
-        inputTokens: usage ? asNumberOrNull(usage.inputTokens ?? usage.input_tokens) : null,
-        outputTokens: usage ? asNumberOrNull(usage.outputTokens ?? usage.output_tokens) : null,
-        totalTokens: usage ? asNumberOrNull(usage.totalTokens ?? usage.total_tokens) : null,
-        attemptCount: attempts.length,
+    let activeTurnCount = -1;
+    let isDraining = false;
+    if (memOutcome.status === "rejected") {
+      failures.push(`/api/system/memory (${memOutcome.reason instanceof Error ? memOutcome.reason.message : String(memOutcome.reason)})`);
+    } else if (
+      memOutcome.value.status !== 200 ||
+      !isRec(memOutcome.value.json) ||
+      typeof memOutcome.value.json.activeTurnCount !== "number" ||
+      !Number.isFinite(memOutcome.value.json.activeTurnCount)
+    ) {
+      failures.push(`/api/system/memory (HTTP ${memOutcome.value.status}, invalid payload)`);
+    } else {
+      activeTurnCount = memOutcome.value.json.activeTurnCount;
+      isDraining = memOutcome.value.json.isDraining === true;
+    }
+
+    let rawLogs: unknown[] | null = null;
+    if (logsOutcome.status === "rejected") {
+      failures.push(`/api/logs (${logsOutcome.reason instanceof Error ? logsOutcome.reason.message : String(logsOutcome.reason)})`);
+    } else if (
+      logsOutcome.value.status !== 200 ||
+      !isRec(logsOutcome.value.json) ||
+      !Array.isArray(logsOutcome.value.json.logs)
+    ) {
+      failures.push(`/api/logs (HTTP ${logsOutcome.value.status}, invalid payload)`);
+    } else {
+      rawLogs = logsOutcome.value.json.logs;
+    }
+
+    let totals: Record<string, unknown> | null = null;
+    if (usageOutcome.status === "rejected") {
+      failures.push(`/api/usage (${usageOutcome.reason instanceof Error ? usageOutcome.reason.message : String(usageOutcome.reason)})`);
+    } else if (
+      usageOutcome.value.status !== 200 ||
+      !isRec(usageOutcome.value.json) ||
+      (!isRec(usageOutcome.value.json.summary) && !isRec(usageOutcome.value.json.totals))
+    ) {
+      failures.push(`/api/usage (HTTP ${usageOutcome.value.status}, invalid payload)`);
+    } else {
+      totals = isRec(usageOutcome.value.json.summary)
+        ? usageOutcome.value.json.summary
+        : (usageOutcome.value.json.totals as Record<string, unknown>);
+    }
+
+    if (failures.length === 0 && rawLogs !== null && totals !== null) {
+      const allLogs: NormalizedLogRow[] = rawLogs.map((entry) => {
+        const rec = isRec(entry) ? entry : {};
+        const usage = isRec(rec.usage) ? rec.usage : null;
+        const attempts = Array.isArray(rec.attempts) ? rec.attempts : [];
+        return {
+          status: asNumberOrNull(rec.status),
+          closeReason: asStringOrNull(rec.closeReason),
+          provider: asStringOrNull(rec.provider),
+          model: asStringOrNull(rec.model),
+          requestedModel: asStringOrNull(rec.requestedModel),
+          inputTokens: usage ? asNumberOrNull(usage.inputTokens ?? usage.input_tokens) : null,
+          outputTokens: usage ? asNumberOrNull(usage.outputTokens ?? usage.output_tokens) : null,
+          totalTokens: usage ? asNumberOrNull(usage.totalTokens ?? usage.total_tokens) : null,
+          attemptCount: attempts.length,
+        };
+      });
+      const logs = beforeLogCount > 0 ? allLogs.slice(beforeLogCount) : allLogs;
+
+      const usageTotals: UsageTotalsSnapshot = {
+        requests: Number(totals.requests ?? 0),
+        sends: Number(totals.sends ?? 0),
+        settledSends: Number(totals.settledSends ?? 0),
+        unresolvedSends: Number(totals.unresolvedSends ?? 0),
+        inputTokens: Number(totals.inputTokens ?? 0),
+        outputTokens: Number(totals.outputTokens ?? 0),
+        totalTokens: Number(totals.totalTokens ?? 0),
       };
-    });
-    const logs = beforeLogCount > 0 ? allLogs.slice(beforeLogCount) : allLogs;
 
-    const usageJson = isRec(usageRes.json) ? usageRes.json : {};
-    const totals = isRec(usageJson.summary)
-      ? usageJson.summary
-      : isRec(usageJson.totals)
-        ? usageJson.totals
-        : null;
-    const usageTotals: UsageTotalsSnapshot | null = totals
-      ? {
-          requests: Number(totals.requests ?? 0),
-          sends: Number(totals.sends ?? 0),
-          settledSends: Number(totals.settledSends ?? 0),
-          unresolvedSends: Number(totals.unresolvedSends ?? 0),
-          inputTokens: Number(totals.inputTokens ?? 0),
-          outputTokens: Number(totals.outputTokens ?? 0),
-          totalTokens: Number(totals.totalTokens ?? 0),
-        }
-      : null;
+      lastValidSnapshot = {
+        activeTurnCount,
+        isDraining,
+        logsTotal: logs.length,
+        logs,
+        usageTotals,
+      };
+      lastFailure = null;
 
-    lastSnapshot = {
-      activeTurnCount,
-      isDraining,
-      logsTotal: logs.length,
-      logs,
-      usageTotals,
-    };
+      const activeSatisfied = !opts?.expectActiveZero || activeTurnCount === 0;
+      const logCountSatisfied = opts?.expectLogCount === undefined || logs.length >= opts.expectLogCount;
+      const log499Satisfied =
+        !opts?.expectLog499 ||
+        logs.some((row) => row.status === 499 && row.closeReason === "client_cancel");
+      const usageSatisfied =
+        opts?.expectUsageRequests === undefined ||
+        usageTotals.requests >= opts.expectUsageRequests;
 
-    const activeSatisfied = !opts?.expectActiveZero || activeTurnCount === 0;
-    const logCountSatisfied = opts?.expectLogCount === undefined || logs.length >= opts.expectLogCount;
-    const log499Satisfied =
-      !opts?.expectLog499 ||
-      logs.some((row) => row.status === 499 && row.closeReason === "client_cancel");
-    const usageSatisfied =
-      opts?.expectUsageRequests === undefined ||
-      (usageTotals !== null && usageTotals.requests >= opts.expectUsageRequests);
-
-    if (activeSatisfied && logCountSatisfied && log499Satisfied && usageSatisfied) {
-      return lastSnapshot;
+      if (activeSatisfied && logCountSatisfied && log499Satisfied && usageSatisfied) {
+        return lastValidSnapshot;
+      }
+    } else {
+      lastFailure = failures.join("; ");
     }
+
     if (Date.now() >= deadline) {
-      return lastSnapshot;
+      break;
     }
-    await new Promise((r) => setTimeout(r, 80));
+    const sleepMs = Math.min(80, Math.max(0, deadline - Date.now()));
+    if (sleepMs > 0) {
+      await new Promise((r) => setTimeout(r, sleepMs));
+    }
   }
+
+  if (lastValidSnapshot !== null) {
+    return lastValidSnapshot;
+  }
+  throw new Error(`Management API read failed before poll deadline (${pollTimeoutMs}ms): ${lastFailure ?? "unknown error"}`);
 }
 
 async function pollUpstreamAborted(upstreamBaseUrl: string, timeoutMs = 3_000): Promise<UpstreamInspectResponse> {
-  const deadline = Date.now() + timeoutMs;
-  let latest = await inspectUpstream(upstreamBaseUrl);
+  const deadline = Date.now() + Math.max(1, timeoutMs);
+  let latest = await inspectUpstream(upstreamBaseUrl, Math.max(1, Math.min(timeoutMs, deadline - Date.now())));
   while (Date.now() < deadline) {
     if (latest.dispatches.some((d) => d.aborted)) {
       return latest;
     }
-    await new Promise((r) => setTimeout(r, 50));
-    latest = await inspectUpstream(upstreamBaseUrl);
+    const sleepMs = Math.min(50, Math.max(0, deadline - Date.now()));
+    if (sleepMs > 0) {
+      await new Promise((r) => setTimeout(r, sleepMs));
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    latest = await inspectUpstream(upstreamBaseUrl, Math.max(1, Math.min(3_000, remaining)));
   }
   return latest;
 }
@@ -741,14 +916,48 @@ export async function executeScenario(
   upstreamBaseUrl: string,
   scenario: ScenarioId,
 ): Promise<ScenarioTrace> {
-  const beforeLogs = await fetchManagementSnapshot(engine, { pollTimeoutMs: 500 });
+  const beforeLogs = await fetchManagementSnapshot(engine, { pollTimeoutMs: 1_500 });
   const beforeLogCount = beforeLogs.logs.length;
   await resetUpstream(upstreamBaseUrl, scenario);
   const turns: TurnTrace[] = [];
 
   if (scenario === "R01") {
-    let released = false;
+    let releaseAcked = false;
+    let releaseAttempted = false;
+    let releaseInFlight: Promise<void> | null = null;
+    let releaseError: string | null = null;
     let firstDeltaBeforeRelease = false;
+
+    const triggerRelease = (abortClient: () => void): Promise<void> => {
+      if (releaseAcked) return Promise.resolve();
+      if (releaseInFlight) return releaseInFlight;
+      releaseAttempted = true;
+      const task = (async () => {
+        let lastErr: unknown = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            await releaseUpstreamGate(upstreamBaseUrl, "r01_completion");
+            releaseAcked = true;
+            releaseError = null;
+            return;
+          } catch (err) {
+            lastErr = err;
+            if (attempt < 2) {
+              await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+            }
+          }
+        }
+        releaseError = lastErr instanceof Error ? lastErr.message : String(lastErr);
+        abortClient();
+      })().finally(() => {
+        if (releaseInFlight === task) {
+          releaseInFlight = null;
+        }
+      });
+      releaseInFlight = task;
+      return task;
+    };
+
     const trace = await sendResponsesRequest({
       engineBaseUrl: engine.baseUrl,
       turnIndex: 0,
@@ -758,24 +967,28 @@ export async function executeScenario(
         stream: true,
         input: [{ role: "user", content: "r01-gated-stream" }],
       },
-      onEvent: (ev) => {
-        if (!released && ev.effectiveType === "response.output_text.delta") {
+      onEvent: (ev, { abortClient }) => {
+        if (!releaseAttempted && ev.effectiveType === "response.output_text.delta") {
           firstDeltaBeforeRelease = true;
-          released = true;
-          void releaseUpstreamGate(upstreamBaseUrl, "r01_completion");
+          void triggerRelease(abortClient);
         }
       },
       fallbackReleaseAfterMs: {
         ms: 3_000,
-        onTimeout: async () => {
-          if (!released) {
-            released = true;
-            await releaseUpstreamGate(upstreamBaseUrl, "r01_completion");
+        onTimeout: async ({ abortClient }) => {
+          if (!releaseAcked && !releaseInFlight) {
+            await triggerRelease(abortClient);
           }
         },
       },
     });
+    if (releaseInFlight) {
+      await releaseInFlight;
+    }
     trace.firstDeltaBeforeRelease = firstDeltaBeforeRelease;
+    if (releaseError !== null) {
+      throw new Error(`R01 /control/release failed (firstDeltaBeforeRelease=${firstDeltaBeforeRelease}): ${releaseError}`);
+    }
     turns.push(trace);
   } else if (scenario === "R02") {
     const trace = await sendResponsesRequest({

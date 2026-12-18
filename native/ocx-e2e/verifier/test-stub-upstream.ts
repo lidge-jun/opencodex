@@ -23,58 +23,139 @@ const VALID_SCENARIOS = new Set<ScenarioId>([
 interface GateState {
   waiting: boolean;
   released: boolean;
-  waiters: Array<() => void>;
+  waiters: Set<(released: boolean) => void>;
 }
 
-let activeScenario: ScenarioId = "R01";
-let dispatches: UpstreamDispatchRecord[] = [];
-let r01Gate: GateState = { waiting: false, released: false, waiters: [] };
-let activeCancelTimers = new Set<ReturnType<typeof setTimeout>>();
+interface EpochState {
+  scenario: ScenarioId;
+  dispatches: UpstreamDispatchRecord[];
+  r01Gate: GateState;
+  activeAborts: Set<AbortController>;
+  activeResponses: Set<ServerResponse>;
+  resetting: boolean;
+}
+
+function createEpoch(scenario: ScenarioId): EpochState {
+  return {
+    scenario,
+    dispatches: [],
+    r01Gate: { waiting: false, released: false, waiters: new Set() },
+    activeAborts: new Set(),
+    activeResponses: new Set(),
+    resetting: false,
+  };
+}
+
+let activeEpoch: EpochState = createEpoch("R01");
+
+function destroyResponseHard(res: ServerResponse, req?: IncomingMessage): void {
+  const sock = req?.socket ?? res.socket;
+  if (sock && !sock.destroyed) {
+    sock.destroy();
+    return;
+  }
+  if (!res.destroyed && !res.writableEnded) {
+    res.destroy();
+  }
+}
+
+function teardownEpoch(ep: EpochState): void {
+  ep.resetting = true;
+  const waiters = Array.from(ep.r01Gate.waiters);
+  ep.r01Gate.waiters.clear();
+  ep.r01Gate.waiting = false;
+  for (const settle of waiters) settle(false);
+  for (const controller of ep.activeAborts) {
+    if (!controller.signal.aborted) controller.abort();
+  }
+  ep.activeAborts.clear();
+  for (const res of ep.activeResponses) {
+    if (!res.destroyed && !res.writableEnded) {
+      destroyResponseHard(res);
+    }
+  }
+  ep.activeResponses.clear();
+}
 
 function resetState(scenario: ScenarioId): void {
-  for (const timer of activeCancelTimers) clearTimeout(timer);
-  activeCancelTimers.clear();
-  for (const wake of r01Gate.waiters) wake();
-  activeScenario = scenario;
-  dispatches = [];
-  r01Gate = { waiting: false, released: false, waiters: [] };
+  teardownEpoch(activeEpoch);
+  activeEpoch = createEpoch(scenario);
 }
 
-function releaseR01Gate(): { released: boolean; wasWaiting: boolean } {
-  const wasWaiting = r01Gate.waiting;
-  r01Gate.released = true;
-  r01Gate.waiting = false;
-  const waiters = r01Gate.waiters.splice(0, r01Gate.waiters.length);
-  for (const wake of waiters) wake();
+function releaseR01Gate(ep: EpochState): { released: boolean; wasWaiting: boolean } {
+  const wasWaiting = ep.r01Gate.waiters.size > 0;
+  ep.r01Gate.released = true;
+  ep.r01Gate.waiting = false;
+  const waiters = Array.from(ep.r01Gate.waiters);
+  ep.r01Gate.waiters.clear();
+  for (const settle of waiters) settle(true);
   return { released: true, wasWaiting };
 }
 
-function waitForR01Gate(signal: AbortSignal): Promise<boolean> {
-  if (r01Gate.released) return Promise.resolve(true);
-  if (signal.aborted) return Promise.resolve(false);
-  r01Gate.waiting = true;
+function waitForR01Gate(ep: EpochState, signal: AbortSignal): Promise<boolean> {
+  if (ep.resetting || signal.aborted) return Promise.resolve(false);
+  if (ep.r01Gate.released) return Promise.resolve(true);
+  ep.r01Gate.waiting = true;
   return new Promise<boolean>((resolve) => {
-    const onRelease = () => {
+    let settled = false;
+    const finish = (released: boolean) => {
+      if (settled) return;
+      settled = true;
       signal.removeEventListener("abort", onAbort);
-      resolve(true);
+      ep.r01Gate.waiters.delete(onSettle);
+      ep.r01Gate.waiting = ep.r01Gate.waiters.size > 0;
+      resolve(released);
     };
-    const onAbort = () => {
-      const idx = r01Gate.waiters.indexOf(onRelease);
-      if (idx >= 0) r01Gate.waiters.splice(idx, 1);
-      r01Gate.waiting = r01Gate.waiters.length > 0;
-      resolve(false);
-    };
-    r01Gate.waiters.push(onRelease);
+    const onSettle = (released: boolean) => finish(released);
+    const onAbort = () => finish(false);
+    ep.r01Gate.waiters.add(onSettle);
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
-async function readBodyText(req: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+function readBodyText(req: IncomingMessage, signal?: AbortSignal): Promise<{ raw: string; aborted: boolean }> {
+  if (signal?.aborted || req.aborted || (!req.complete && req.destroyed)) {
+    return Promise.resolve({ raw: "", aborted: true });
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let settled = false;
+    const finish = (res: { raw: string; aborted: boolean }) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(res);
+    };
+    const onData = (chunk: Buffer | string) => {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    };
+    const onEnd = () => finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: false });
+    const onAborted = () => finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+    const onClose = () => {
+      if (!req.complete) finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+    };
+    const onSignalAbort = () => finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+    const onError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const cleanup = () => {
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("aborted", onAborted);
+      req.off("close", onClose);
+      req.off("error", onError);
+      signal?.removeEventListener("abort", onSignalAbort);
+    };
+    req.on("data", onData);
+    req.once("end", onEnd);
+    req.once("aborted", onAborted);
+    req.once("close", onClose);
+    req.once("error", onError);
+    signal?.addEventListener("abort", onSignalAbort, { once: true });
+  });
 }
 
 function sseFrame(eventType: string | null, payload: unknown, opts?: { spaceless?: boolean; eol?: string }): string {
@@ -113,13 +194,18 @@ function writeAndFlush(res: ServerResponse, chunk: string | Uint8Array): void {
   }
 }
 
-function sleep(ms: number): Promise<void> {
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(t);
+      resolve(false);
+    };
     const t = setTimeout(() => {
-      activeCancelTimers.delete(t);
-      resolve();
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
     }, ms);
-    activeCancelTimers.add(t);
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -266,52 +352,71 @@ async function handleUpstreamPost(
   target: TargetName,
   pathname: string,
 ): Promise<void> {
-  const rawBody = await readBodyText(req);
-  let parsedBody: unknown = rawBody;
-  try {
-    parsedBody = rawBody ? JSON.parse(rawBody) : null;
-  } catch {
-    parsedBody = rawBody;
-  }
-
-  const headers: Record<string, string> = {};
-  for (const [k, v] of Object.entries(req.headers)) {
-    if (typeof v === "string") headers[k.toLowerCase()] = v;
-    else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
-  }
-
-  const record: UpstreamDispatchRecord = {
-    seq: dispatches.length + 1,
-    target,
-    scenario: activeScenario,
-    method: req.method ?? "POST",
-    path: pathname,
-    headers,
-    body: parsedBody,
-    startedAtMs: Date.now(),
-    aborted: false,
-    abortedAtMs: null,
-    completed: false,
-    statusSent: null,
-  };
-  dispatches.push(record);
-
+  const ep = activeEpoch;
   const abortController = new AbortController();
-  const markAborted = () => {
-    if (!record.completed && !record.aborted) {
-      record.aborted = true;
-      record.abortedAtMs = Date.now();
-    }
-    abortController.abort();
-  };
-  req.on("aborted", markAborted);
-  res.on("close", () => {
-    if (!res.writableEnded) {
-      markAborted();
-    }
-  });
+  ep.activeAborts.add(abortController);
+  ep.activeResponses.add(res);
 
-  if (activeScenario === "R01") {
+  let onReqAborted: (() => void) | null = null;
+  let onResClose: (() => void) | null = null;
+
+  try {
+    const body = await readBodyText(req, abortController.signal);
+    if (body.aborted || ep.resetting || ep !== activeEpoch || abortController.signal.aborted || res.destroyed) {
+      destroyResponseHard(res, req);
+      return;
+    }
+
+    const rawBody = body.raw;
+    let parsedBody: unknown = rawBody;
+    try {
+      parsedBody = rawBody ? JSON.parse(rawBody) : null;
+    } catch {
+      parsedBody = rawBody;
+    }
+
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (typeof v === "string") headers[k.toLowerCase()] = v;
+      else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
+    }
+
+    const record: UpstreamDispatchRecord = {
+      seq: ep.dispatches.length + 1,
+      target,
+      scenario: ep.scenario,
+      method: req.method ?? "POST",
+      path: pathname,
+      headers,
+      body: parsedBody,
+      startedAtMs: Date.now(),
+      aborted: false,
+      abortedAtMs: null,
+      completed: false,
+      statusSent: null,
+    };
+    ep.dispatches.push(record);
+
+    const markAborted = () => {
+      if (ep.resetting) return;
+      if (!record.completed && !record.aborted) {
+        record.aborted = true;
+        record.abortedAtMs = Date.now();
+      }
+      if (!abortController.signal.aborted) {
+        abortController.abort();
+      }
+    };
+    onReqAborted = () => markAborted();
+    onResClose = () => {
+      if (!res.writableEnded) {
+        markAborted();
+      }
+    };
+    req.on("aborted", onReqAborted);
+    res.on("close", onResClose);
+
+    if (ep.scenario === "R01") {
     record.statusSent = 200;
     startSse(res);
     writeAndFlush(
@@ -350,8 +455,8 @@ async function handleUpstreamPost(
       }),
     );
 
-    const released = await waitForR01Gate(abortController.signal);
-    if (!released || abortController.signal.aborted) {
+    const released = await waitForR01Gate(ep, abortController.signal);
+    if (!released || ep.resetting || abortController.signal.aborted || res.destroyed) {
       return;
     }
 
@@ -405,7 +510,7 @@ async function handleUpstreamPost(
     return;
   }
 
-  if (activeScenario === "R02") {
+  if (ep.scenario === "R02") {
     record.statusSent = 200;
     startSse(res);
     const wire = [
@@ -505,8 +610,8 @@ async function handleUpstreamPost(
     return;
   }
 
-  if (activeScenario === "R03") {
-    const p1Count = dispatches.filter((d) => d.target === "p1").length;
+  if (ep.scenario === "R03") {
+    const p1Count = ep.dispatches.filter((d) => d.target === "p1").length;
     if (p1Count === 1) {
       record.statusSent = 200;
       startSse(res);
@@ -592,7 +697,7 @@ async function handleUpstreamPost(
     return;
   }
 
-  if (activeScenario === "R04") {
+  if (ep.scenario === "R04") {
     if (target === "p2") {
       sendSimpleCompleted(res, record, {
         responseId: "resp_r04_p2",
@@ -639,35 +744,16 @@ async function handleUpstreamPost(
         delta: "abort-me",
       }),
     );
-    // Keep stream open until client aborts (or safety timeout).
-    await new Promise<void>((resolve) => {
-      if (abortController.signal.aborted) {
-        resolve();
-        return;
-      }
-      const timer = setTimeout(() => {
-        activeCancelTimers.delete(timer);
-        resolve();
-      }, 15_000);
-      activeCancelTimers.add(timer);
-      abortController.signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
-          activeCancelTimers.delete(timer);
-          resolve();
-        },
-        { once: true },
-      );
-    });
-    if (!abortController.signal.aborted && !res.writableEnded) {
+    // Keep stream open until client aborts, reset runs, or safety timeout expires.
+    const timedOutWithoutAbort = await sleepAbortable(15_000, abortController.signal);
+    if (timedOutWithoutAbort && !ep.resetting && !abortController.signal.aborted && !res.destroyed && !res.writableEnded) {
       record.completed = true;
       res.end();
     }
     return;
   }
 
-  if (activeScenario === "R05") {
+  if (ep.scenario === "R05") {
     if (target === "p1") {
       sendPreOutputOverloadP1(res, record);
       return;
@@ -682,7 +768,7 @@ async function handleUpstreamPost(
     return;
   }
 
-  if (activeScenario === "R06") {
+  if (ep.scenario === "R06") {
     if (target === "p2") {
       sendSimpleCompleted(res, record, {
         responseId: "resp_r06_p2",
@@ -750,7 +836,7 @@ async function handleUpstreamPost(
     return;
   }
 
-  if (activeScenario === "R07A") {
+  if (ep.scenario === "R07A") {
     record.statusSent = 200;
     startSse(res);
     writeAndFlush(
@@ -770,12 +856,13 @@ async function handleUpstreamPost(
         delta: "before-reset",
       }),
     );
-    await sleep(25);
+    const stillAlive = await sleepAbortable(25, abortController.signal);
+    if (!stillAlive || ep.resetting || res.destroyed) return;
     req.socket.destroy();
     return;
   }
 
-  if (activeScenario === "R07B") {
+  if (ep.scenario === "R07B") {
     record.statusSent = 200;
     startSse(res);
     writeAndFlush(
@@ -801,7 +888,7 @@ async function handleUpstreamPost(
     return;
   }
 
-  if (activeScenario === "R08") {
+  if (ep.scenario === "R08") {
     const model =
       parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody) && typeof (parsedBody as { model?: unknown }).model === "string"
         ? (parsedBody as { model: string }).model
@@ -842,6 +929,12 @@ async function handleUpstreamPost(
   }
 
   sendJson(res, 404, { error: "unknown_scenario" });
+  } finally {
+    if (onReqAborted) req.off("aborted", onReqAborted);
+    if (onResClose) res.off("close", onResClose);
+    ep.activeAborts.delete(abortController);
+    ep.activeResponses.delete(res);
+  }
 }
 
 function parsePortArg(argv: string[]): number {
@@ -868,8 +961,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (method === "POST" && pathname === "/control/reset") {
-      const raw = await readBodyText(req);
-      const parsed = raw ? (JSON.parse(raw) as { scenario?: string }) : {};
+      const body = await readBodyText(req);
+      if (body.aborted || res.destroyed) {
+        destroyResponseHard(res, req);
+        return;
+      }
+      const parsed = body.raw ? (JSON.parse(body.raw) as { scenario?: string }) : {};
       const scenario = parsed.scenario as ScenarioId | undefined;
       if (!scenario || !VALID_SCENARIOS.has(scenario)) {
         sendJson(res, 400, { ok: false, error: "invalid_scenario" });
@@ -880,22 +977,31 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (method === "POST" && pathname === "/control/release") {
-      await readBodyText(req);
-      const result = releaseR01Gate();
+      const targetEpoch = activeEpoch;
+      const body = await readBodyText(req);
+      if (body.aborted || res.destroyed) {
+        destroyResponseHard(res, req);
+        return;
+      }
+      if (targetEpoch !== activeEpoch || targetEpoch.resetting) {
+        sendJson(res, 409, { ok: false, error: "release_crossed_reset" });
+        return;
+      }
+      const result = releaseR01Gate(targetEpoch);
       sendJson(res, 200, { ok: true, ...result });
       return;
     }
     if (method === "GET" && pathname === "/control/inspect") {
-      const p1 = dispatches.filter((d) => d.target === "p1").length;
-      const p2 = dispatches.filter((d) => d.target === "p2").length;
+      const p1 = activeEpoch.dispatches.filter((d) => d.target === "p1").length;
+      const p2 = activeEpoch.dispatches.filter((d) => d.target === "p2").length;
       sendJson(res, 200, {
-        scenario: activeScenario,
-        dispatches,
+        scenario: activeEpoch.scenario,
+        dispatches: activeEpoch.dispatches,
         dispatchesByTarget: { p1, p2 },
         gates: {
           r01_completion: {
-            waiting: r01Gate.waiting,
-            released: r01Gate.released,
+            waiting: activeEpoch.r01Gate.waiting,
+            released: activeEpoch.r01Gate.released,
           },
         },
       });
@@ -926,9 +1032,7 @@ server.listen(requestedPort, "127.0.0.1", () => {
 });
 
 function shutdown(): void {
-  for (const timer of activeCancelTimers) clearTimeout(timer);
-  activeCancelTimers.clear();
-  for (const wake of r01Gate.waiters) wake();
+  teardownEpoch(activeEpoch);
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 500).unref();
 }

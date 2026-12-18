@@ -49,6 +49,17 @@ function createEpoch(scenario: ScenarioId): EpochState {
   };
 }
 
+function destroyResponseHard(res: ServerResponse, req?: IncomingMessage): void {
+  const sock = req?.socket ?? res.socket;
+  if (sock && !sock.destroyed) {
+    sock.destroy();
+    return;
+  }
+  if (!res.destroyed && !res.writableEnded) {
+    res.destroy();
+  }
+}
+
 function teardownEpoch(epoch: EpochState): void {
   epoch.markResetting();
   for (const gate of Object.values(epoch.gates)) {
@@ -60,7 +71,7 @@ function teardownEpoch(epoch: EpochState): void {
   epoch.activeAborts.clear();
   for (const res of epoch.activeResponses) {
     if (!res.destroyed && !res.writableEnded) {
-      res.destroy();
+      destroyResponseHard(res);
     }
   }
   epoch.activeResponses.clear();
@@ -74,34 +85,61 @@ function normalizeHeaders(headers: http.IncomingHttpHeaders): Record<string, str
   return out;
 }
 
-function readRawBody(req: IncomingMessage): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
+interface RawBodyResult {
+  raw: string;
+  aborted: boolean;
+}
+
+function readRawBody(req: IncomingMessage, signal?: AbortSignal): Promise<RawBodyResult> {
+  if (signal?.aborted || req.aborted || (!req.complete && req.destroyed)) {
+    return Promise.resolve({ raw: "", aborted: true });
+  }
+  return new Promise<RawBodyResult>((resolve, reject) => {
     const chunks: Buffer[] = [];
+    let settled = false;
+    const finish = (result: RawBodyResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
     const onData = (chunk: Buffer | string) => {
       chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
     };
     const onEnd = () => {
-      cleanup();
-      resolve(Buffer.concat(chunks).toString("utf8"));
+      finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: false });
     };
     const onError = (err: Error) => {
+      if (settled) return;
+      settled = true;
       cleanup();
       reject(err);
     };
     const onAborted = () => {
-      cleanup();
-      resolve(Buffer.concat(chunks).toString("utf8"));
+      finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+    };
+    const onClose = () => {
+      if (!req.complete) {
+        finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+      }
+    };
+    const onSignalAbort = () => {
+      finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
     };
     const cleanup = () => {
       req.off("data", onData);
       req.off("end", onEnd);
       req.off("error", onError);
       req.off("aborted", onAborted);
+      req.off("close", onClose);
+      signal?.removeEventListener("abort", onSignalAbort);
     };
     req.on("data", onData);
     req.once("end", onEnd);
     req.once("error", onError);
     req.once("aborted", onAborted);
+    req.once("close", onClose);
+    signal?.addEventListener("abort", onSignalAbort, { once: true });
   });
 }
 
@@ -171,79 +209,97 @@ export async function startUpstreamServer(options?: {
   ): Promise<void> => {
     const currentEpoch = epoch;
     const startedAtMs = Date.now();
-    const rawBody = await readRawBody(req);
-    let parsedBody: unknown = null;
-    if (rawBody.trim().length > 0) {
-      try {
-        parsedBody = JSON.parse(rawBody);
-      } catch {
-        parsedBody = rawBody;
-      }
-    }
-
-    currentEpoch.nextSeq += 1;
-    currentEpoch.dispatchesByTarget[target] += 1;
-    const targetAttempt = currentEpoch.dispatchesByTarget[target];
-
-    const record: UpstreamDispatchRecord = {
-      seq: currentEpoch.nextSeq,
-      target,
-      scenario: currentEpoch.scenario,
-      method: req.method ?? "POST",
-      path: pathname,
-      headers: normalizeHeaders(req.headers),
-      body: parsedBody,
-      startedAtMs,
-      aborted: false,
-      abortedAtMs: null,
-      completed: false,
-      statusSent: null,
-    };
-    currentEpoch.dispatches.push(record);
-
     const abortController = new AbortController();
     currentEpoch.activeAborts.add(abortController);
     currentEpoch.activeResponses.add(res);
 
+    let onReqAborted: (() => void) | null = null;
+    let onResClose: (() => void) | null = null;
+    let onResError: (() => void) | null = null;
     let serverDestroyed = false;
-    const markClientAbort = () => {
-      if (serverDestroyed || currentEpoch.isResetting() || record.completed || res.writableFinished) {
-        return;
-      }
-      if (!record.aborted) {
-        record.aborted = true;
-        record.abortedAtMs = Date.now();
-      }
-      if (!abortController.signal.aborted) {
-        abortController.abort();
-      }
-    };
-
-    const onReqAborted = () => markClientAbort();
-    const onResClose = () => {
-      if (!record.completed && !res.writableFinished) {
-        markClientAbort();
-      }
-    };
-    const onResError = () => {
-      if (!record.completed) {
-        markClientAbort();
-      }
-    };
-
-    req.once("aborted", onReqAborted);
-    res.once("close", onResClose);
-    res.once("error", onResError);
-
-    if (req.aborted || res.destroyed || (!req.complete && req.destroyed)) {
-      markClientAbort();
-    }
+    let record: UpstreamDispatchRecord | null = null;
 
     try {
+      const body = await readRawBody(req, abortController.signal);
+      if (
+        body.aborted ||
+        currentEpoch.isResetting() ||
+        currentEpoch !== epoch ||
+        abortController.signal.aborted ||
+        res.destroyed
+      ) {
+        destroyResponseHard(res, req);
+        return;
+      }
+
+      const rawBody = body.raw;
+      let parsedBody: unknown = null;
+      if (rawBody.trim().length > 0) {
+        try {
+          parsedBody = JSON.parse(rawBody);
+        } catch {
+          parsedBody = rawBody;
+        }
+      }
+
+      currentEpoch.nextSeq += 1;
+      currentEpoch.dispatchesByTarget[target] += 1;
+      const targetAttempt = currentEpoch.dispatchesByTarget[target];
+
+      record = {
+        seq: currentEpoch.nextSeq,
+        target,
+        scenario: currentEpoch.scenario,
+        method: req.method ?? "POST",
+        path: pathname,
+        headers: normalizeHeaders(req.headers),
+        body: parsedBody,
+        startedAtMs,
+        aborted: false,
+        abortedAtMs: null,
+        completed: false,
+        statusSent: null,
+      };
+      currentEpoch.dispatches.push(record);
+
+      const activeRecord = record;
+      const markClientAbort = () => {
+        if (serverDestroyed || currentEpoch.isResetting() || activeRecord.completed || res.writableFinished) {
+          return;
+        }
+        if (!activeRecord.aborted) {
+          activeRecord.aborted = true;
+          activeRecord.abortedAtMs = Date.now();
+        }
+        if (!abortController.signal.aborted) {
+          abortController.abort();
+        }
+      };
+
+      onReqAborted = () => markClientAbort();
+      onResClose = () => {
+        if (!activeRecord.completed && !res.writableFinished) {
+          markClientAbort();
+        }
+      };
+      onResError = () => {
+        if (!activeRecord.completed) {
+          markClientAbort();
+        }
+      };
+
+      req.once("aborted", onReqAborted);
+      res.once("close", onResClose);
+      res.once("error", onResError);
+
+      if (req.aborted || res.destroyed || (!req.complete && req.destroyed)) {
+        markClientAbort();
+      }
+
       await dispatchScenario(currentEpoch.scenario, {
         req,
         res,
-        record,
+        record: activeRecord,
         target,
         targetAttempt,
         abortSignal: abortController.signal,
@@ -253,13 +309,13 @@ export async function startUpstreamServer(options?: {
         },
       });
     } catch {
-      if (!record.completed && !serverDestroyed && !currentEpoch.isResetting() && !res.destroyed) {
+      if (!record?.completed && !serverDestroyed && !currentEpoch.isResetting() && !res.destroyed) {
         res.destroy();
       }
     } finally {
-      req.off("aborted", onReqAborted);
-      res.off("close", onResClose);
-      res.off("error", onResError);
+      if (onReqAborted) req.off("aborted", onReqAborted);
+      if (onResClose) res.off("close", onResClose);
+      if (onResError) res.off("error", onResError);
       currentEpoch.activeAborts.delete(abortController);
       currentEpoch.activeResponses.delete(res);
     }
@@ -292,8 +348,12 @@ export async function startUpstreamServer(options?: {
     }
 
     if (method === "POST" && pathname === "/control/reset") {
-      const raw = await readRawBody(req);
-      const parsed = parseJsonBody(raw);
+      const body = await readRawBody(req);
+      if (body.aborted || res.destroyed) {
+        destroyResponseHard(res, req);
+        return;
+      }
+      const parsed = parseJsonBody(body.raw);
       if (!parsed.ok || !parsed.value || typeof parsed.value !== "object") {
         sendJson(res, 400, { ok: false, error: "invalid JSON body" });
         return;
@@ -311,8 +371,13 @@ export async function startUpstreamServer(options?: {
     }
 
     if (method === "POST" && pathname === "/control/release") {
-      const raw = await readRawBody(req);
-      const parsed = parseJsonBody(raw);
+      const targetEpoch = epoch;
+      const body = await readRawBody(req);
+      if (body.aborted || res.destroyed) {
+        destroyResponseHard(res, req);
+        return;
+      }
+      const parsed = parseJsonBody(body.raw);
       if (!parsed.ok || !parsed.value || typeof parsed.value !== "object") {
         sendJson(res, 400, { ok: false, error: "invalid JSON body" });
         return;
@@ -322,7 +387,11 @@ export async function startUpstreamServer(options?: {
         sendJson(res, 400, { ok: false, error: "unknown gate" });
         return;
       }
-      const gate = epoch.gates.r01_completion;
+      if (targetEpoch !== epoch || targetEpoch.isResetting()) {
+        sendJson(res, 409, { ok: false, error: "release crossed reset epoch" });
+        return;
+      }
+      const gate = targetEpoch.gates.r01_completion;
       const wasWaiting = gate.waiters.size > 0;
       gate.released = true;
       const waiters = Array.from(gate.waiters);

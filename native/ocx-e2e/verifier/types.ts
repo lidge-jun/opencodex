@@ -64,6 +64,10 @@ export interface ExtractedFunctionCall {
   callId: string | null;
   name: string | null;
   arguments: string;
+  /** Concatenated `response.function_call_arguments.delta` chunks, or null if none arrived. */
+  deltaArguments: string | null;
+  /** Final arguments from `function_call_arguments.done` / `output_item.done` / `response.completed`, or null if absent. */
+  finalArguments: string | null;
 }
 
 export interface UsageTokens {

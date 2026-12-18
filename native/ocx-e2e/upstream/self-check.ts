@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import http from "node:http";
+import net from "node:net";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type {
@@ -622,6 +623,105 @@ async function stopServer(child: ChildProcessByStdio<null, Readable, Readable>):
   assert.equal(outcome.code, 0, `expected clean exit code 0 on SIGTERM, got code=${String(outcome.code)} signal=${String(outcome.signal)}`);
 }
 
+async function verifyControlAndEpochIsolation(baseUrl: string): Promise<void> {
+  const { hostname, port } = new URL(baseUrl);
+  const portNum = Number(port);
+
+  const sendTruncatedPost = (path: string, partialBody: string, declaredLength: number) =>
+    new Promise<void>((resolve, reject) => {
+      const sock = net.connect(portNum, hostname, () => {
+        sock.write(
+          `POST ${path} HTTP/1.1\r\nHost: ${hostname}:${portNum}\r\nContent-Type: application/json\r\nContent-Length: ${declaredLength}\r\nConnection: close\r\n\r\n${partialBody}`,
+        );
+        setTimeout(() => {
+          sock.destroy();
+          resolve();
+        }, 25);
+      });
+      sock.on("error", reject);
+    });
+
+  // 1. Aborted /control/reset upload MUST NOT change scenario.
+  await controlReset(baseUrl, "R01");
+  await sendTruncatedPost("/control/reset", '{"scenario":"R02"}', 40);
+  await new Promise((r) => setTimeout(r, 30));
+  const afterAbortedReset = await controlInspect(baseUrl);
+  assert.equal(afterAbortedReset.scenario, "R01", "aborted /control/reset upload must not mutate scenario");
+
+  // 2. Aborted /control/release upload MUST NOT release the gate.
+  await sendTruncatedPost("/control/release", "{}", 40);
+  await new Promise((r) => setTimeout(r, 30));
+  const afterAbortedRelease = await controlInspect(baseUrl);
+  assert.equal(
+    afterAbortedRelease.gates.r01_completion.released,
+    false,
+    "aborted /control/release upload must not release gate",
+  );
+
+  // 3. Pending /p1/v1/responses upload when /control/reset runs MUST be cancelled and not recorded.
+  await controlReset(baseUrl, "R01");
+  const uploadResult = await new Promise<{ closed: boolean; data: string }>((resolve, reject) => {
+    const body = JSON.stringify({ model: "m-r01", input: "slow-upload" });
+    const sock = net.connect(portNum, hostname, async () => {
+      sock.write(
+        `POST /p1/v1/responses HTTP/1.1\r\nHost: ${hostname}:${portNum}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body.slice(0, 5)}`,
+      );
+      await new Promise((r) => setTimeout(r, 25));
+      await controlReset(baseUrl, "R08");
+      await new Promise((r) => setTimeout(r, 25));
+      if (!sock.destroyed) {
+        sock.write(body.slice(5));
+      }
+    });
+    let data = "";
+    sock.on("data", (chunk) => {
+      data += chunk.toString("utf8");
+    });
+    sock.on("close", () => resolve({ closed: true, data }));
+    sock.on("error", () => resolve({ closed: true, data }));
+    setTimeout(() => {
+      sock.destroy();
+      reject(new Error("timed out waiting for cancelled upload socket to close"));
+    }, 2000).unref();
+  });
+  assert.equal(uploadResult.closed, true);
+  assert.equal(uploadResult.data, "", "reset-cancelled upload must not stream scenario bytes");
+  const afterCancelledUpload = await controlInspect(baseUrl);
+  assert.equal(afterCancelledUpload.scenario, "R08");
+  assert.equal(afterCancelledUpload.dispatches.length, 0, "cancelled upload must not pollute new epoch dispatches");
+
+  // 4. /control/release crossing a reset MUST be rejected (409) and MUST NOT release the new epoch's gate.
+  await controlReset(baseUrl, "R01");
+  const staleReleaseResponse = await new Promise<string>((resolve, reject) => {
+    const body = JSON.stringify({ gate: "r01_completion" });
+    const sock = net.connect(portNum, hostname, async () => {
+      sock.write(
+        `POST /control/release HTTP/1.1\r\nHost: ${hostname}:${portNum}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body.slice(0, 4)}`,
+      );
+      await new Promise((r) => setTimeout(r, 25));
+      await controlReset(baseUrl, "R01");
+      sock.write(body.slice(4));
+    });
+    let resp = "";
+    sock.on("data", (c) => {
+      resp += c.toString("utf8");
+    });
+    sock.on("end", () => resolve(resp));
+    sock.on("close", () => resolve(resp));
+    sock.on("error", reject);
+  });
+  assert.ok(
+    staleReleaseResponse.startsWith("HTTP/1.1 409"),
+    `expected 409 for release crossing reset, got: ${JSON.stringify(staleReleaseResponse)}`,
+  );
+  const afterStaleRelease = await controlInspect(baseUrl);
+  assert.equal(
+    afterStaleRelease.gates.r01_completion.released,
+    false,
+    "stale release crossing reset must not release new epoch gate",
+  );
+}
+
 async function main(): Promise<void> {
   const serverPath = join(import.meta.dir, "server.ts");
   const child = spawn(process.execPath, [serverPath, "--port", "0"], {
@@ -645,9 +745,10 @@ async function main(): Promise<void> {
     await verifyR07A(ready.baseUrl);
     await verifyR07B(ready.baseUrl);
     await verifyR08(ready.baseUrl);
+    await verifyControlAndEpochIsolation(ready.baseUrl);
 
     await stopServer(child);
-    console.log("upstream self-check passed: health, R01, R02, R03, R04, R05, R06, R07A, R07B, R08, SIGTERM");
+    console.log("upstream self-check passed: health, R01, R02, R03, R04, R05, R06, R07A, R07B, R08, epoch-isolation, SIGTERM");
   } catch (err) {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGKILL");

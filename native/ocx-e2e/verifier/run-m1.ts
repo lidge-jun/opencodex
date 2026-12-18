@@ -7,6 +7,7 @@ import {
   REPO_ROOT,
   startEngine,
   startUpstream,
+  validateLoopbackUpstreamUrl,
   type EngineLaunchOptions,
   type UpstreamLaunchOptions,
 } from "./engine-runner";
@@ -20,6 +21,11 @@ import {
 } from "./types";
 
 const DEFAULT_UPSTREAM_SCRIPT = "native/ocx-e2e/upstream/server.ts";
+const DEFAULT_UPSTREAM_FIXTURE_FILES = [
+  "native/ocx-e2e/upstream/types.ts",
+  "native/ocx-e2e/upstream/scenarios.ts",
+  "native/ocx-e2e/upstream/server.ts",
+] as const;
 const HARNESS_FILES = [
   "native/ocx-e2e/verifier/types.ts",
   "native/ocx-e2e/verifier/sse-spec-parser.ts",
@@ -28,6 +34,19 @@ const HARNESS_FILES = [
   "native/ocx-e2e/verifier/engine-runner.ts",
   "native/ocx-e2e/verifier/run-m1.ts",
 ] as const;
+const KNOWN_CLI_FLAGS = new Set([
+  "--engine-a",
+  "--engine-b",
+  "--rust-bin",
+  "--upstream-script",
+  "--upstream-cmd",
+  "--upstream-url",
+  "--out-jsonl",
+  "--cases",
+  "--run-id",
+  "--help",
+  "-h",
+]);
 
 export interface CliArgs {
   engineA: EngineKind;
@@ -42,13 +61,31 @@ export interface CliArgs {
   rawCommand: string;
 }
 
+function quoteShellArg(arg: string): string {
+  if (arg.length > 0 && /^[A-Za-z0-9_./:=,@+-]+$/.test(arg)) return arg;
+  return `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
+function requireOperand(argv: string[], flagIdx: number, flag: string): string {
+  if (flagIdx + 1 >= argv.length) {
+    throw new Error(`${flag} requires a value`);
+  }
+  const value = argv[flagIdx + 1]!;
+  if (value.trim().length === 0) {
+    throw new Error(`${flag} requires a non-empty value`);
+  }
+  if (KNOWN_CLI_FLAGS.has(value)) {
+    throw new Error(`${flag} requires a value, got flag ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
 function parseEngineKind(value: string | undefined, flag: string): EngineKind {
   if (value === "ts" || value === "rust") return value;
   throw new Error(`Invalid ${flag}: expected "ts" or "rust", got ${JSON.stringify(value)}`);
 }
 
-function parseCases(raw: string | undefined): ScenarioId[] {
-  if (!raw) return [...M1_SCENARIOS];
+function parseCases(raw: string): ScenarioId[] {
   const valid = new Set<string>(M1_SCENARIOS);
   const out: ScenarioId[] = [];
   for (const part of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
@@ -76,34 +113,32 @@ export function parseCliArgs(argv: string[]): CliArgs {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    const next = argv[i + 1];
     if (arg === "--engine-a") {
-      engineA = parseEngineKind(next, "--engine-a");
+      engineA = parseEngineKind(requireOperand(argv, i, "--engine-a"), "--engine-a");
       i++;
     } else if (arg === "--engine-b") {
-      engineB = parseEngineKind(next, "--engine-b");
+      engineB = parseEngineKind(requireOperand(argv, i, "--engine-b"), "--engine-b");
       i++;
     } else if (arg === "--rust-bin") {
-      rustBin = next;
+      rustBin = requireOperand(argv, i, "--rust-bin");
       i++;
     } else if (arg === "--upstream-script") {
-      upstreamScript = next;
+      upstreamScript = requireOperand(argv, i, "--upstream-script");
       i++;
     } else if (arg === "--upstream-cmd") {
-      upstreamCmd = next;
+      upstreamCmd = requireOperand(argv, i, "--upstream-cmd");
       i++;
     } else if (arg === "--upstream-url") {
-      upstreamUrl = next;
+      upstreamUrl = validateLoopbackUpstreamUrl(requireOperand(argv, i, "--upstream-url"));
       i++;
     } else if (arg === "--out-jsonl") {
-      outJsonl = next;
+      outJsonl = requireOperand(argv, i, "--out-jsonl");
       i++;
     } else if (arg === "--cases") {
-      casesRaw = next;
+      casesRaw = requireOperand(argv, i, "--cases");
       i++;
     } else if (arg === "--run-id") {
-      if (!next) throw new Error("--run-id requires a value");
-      runId = next;
+      runId = requireOperand(argv, i, "--run-id");
       i++;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
@@ -115,6 +150,13 @@ export function parseCliArgs(argv: string[]): CliArgs {
     }
   }
 
+  const upstreamCount = Number(Boolean(upstreamScript)) + Number(Boolean(upstreamCmd)) + Number(Boolean(upstreamUrl));
+  if (upstreamCount > 1) {
+    throw new Error(
+      "Conflicting upstream options: specify at most one of --upstream-script, --upstream-cmd, or --upstream-url",
+    );
+  }
+
   return {
     engineA,
     engineB,
@@ -123,9 +165,9 @@ export function parseCliArgs(argv: string[]): CliArgs {
     upstreamCmd,
     upstreamUrl,
     outJsonl,
-    cases: parseCases(casesRaw),
+    cases: casesRaw !== undefined ? parseCases(casesRaw) : [...M1_SCENARIOS],
     runId,
-    rawCommand: `bun native/ocx-e2e/verifier/run-m1.ts ${argv.join(" ")}`.trim(),
+    rawCommand: ["bun", "native/ocx-e2e/verifier/run-m1.ts", ...argv.map(quoteShellArg)].join(" "),
   };
 }
 
@@ -155,31 +197,60 @@ function computeHarnessHash(): string {
   return hash.digest("hex").slice(0, 16);
 }
 
-function computeFixtureHash(args: CliArgs): string | null {
-  const hash = createHash("sha256");
-  if (args.upstreamScript) {
-    const abs = resolve(REPO_ROOT, args.upstreamScript);
-    if (existsSync(abs)) {
-      hash.update(readFileSync(abs));
-      return hash.digest("hex").slice(0, 16);
-    }
-    hash.update(`missing:${args.upstreamScript}`);
-    return hash.digest("hex").slice(0, 16);
-  }
-  if (args.upstreamCmd) {
-    hash.update(`cmd:${args.upstreamCmd}`);
-    return hash.digest("hex").slice(0, 16);
+type ResolvedUpstreamSource =
+  | { kind: "url"; url: string }
+  | { kind: "cmd"; cmd: string }
+  | { kind: "script"; script: string; isDefaultFixture: boolean };
+
+export function resolveUpstreamSource(args: Pick<CliArgs, "upstreamUrl" | "upstreamCmd" | "upstreamScript">): ResolvedUpstreamSource {
+  const specified = Number(Boolean(args.upstreamUrl)) + Number(Boolean(args.upstreamCmd)) + Number(Boolean(args.upstreamScript));
+  if (specified > 1) {
+    throw new Error(
+      "Conflicting upstream options: specify at most one of --upstream-script, --upstream-cmd, or --upstream-url",
+    );
   }
   if (args.upstreamUrl) {
-    hash.update(`url:${args.upstreamUrl}`);
+    return { kind: "url", url: validateLoopbackUpstreamUrl(args.upstreamUrl) };
+  }
+  if (args.upstreamCmd) {
+    return { kind: "cmd", cmd: args.upstreamCmd };
+  }
+  const script = args.upstreamScript ?? DEFAULT_UPSTREAM_SCRIPT;
+  const isDefaultFixture = resolve(REPO_ROOT, script) === resolve(REPO_ROOT, DEFAULT_UPSTREAM_SCRIPT);
+  return { kind: "script", script, isDefaultFixture };
+}
+
+export function computeFixtureHash(source: ResolvedUpstreamSource): string | null {
+  const hash = createHash("sha256");
+  if (source.kind === "url") {
+    hash.update(`url:${source.url}`);
     return hash.digest("hex").slice(0, 16);
   }
-  const defaultAbs = resolve(REPO_ROOT, DEFAULT_UPSTREAM_SCRIPT);
-  if (existsSync(defaultAbs)) {
-    hash.update(readFileSync(defaultAbs));
+  if (source.kind === "cmd") {
+    hash.update(`cmd:${source.cmd}`);
     return hash.digest("hex").slice(0, 16);
   }
-  return null;
+  if (source.isDefaultFixture) {
+    let foundAny = false;
+    for (const rel of DEFAULT_UPSTREAM_FIXTURE_FILES) {
+      const abs = resolve(REPO_ROOT, rel);
+      hash.update(rel);
+      hash.update("\0");
+      if (existsSync(abs)) {
+        foundAny = true;
+        hash.update(readFileSync(abs));
+      }
+      hash.update("\0");
+    }
+    return foundAny ? hash.digest("hex").slice(0, 16) : null;
+  }
+  const abs = resolve(REPO_ROOT, source.script);
+  if (existsSync(abs)) {
+    hash.update(readFileSync(abs));
+    return hash.digest("hex").slice(0, 16);
+  }
+  hash.update(`missing:${source.script}`);
+  return hash.digest("hex").slice(0, 16);
 }
 
 function osLabel(): string {
@@ -270,10 +341,42 @@ function printSummaryTable(args: CliArgs, rows: RunsJsonlRow[]): void {
   console.log(sep);
 }
 
+export function computeEngineColumns(
+  engineA: EngineKind,
+  engineB: EngineKind,
+  statusA: VerdictState,
+  statusB: VerdictState,
+): { tsState: VerdictState; rustState: VerdictState } {
+  const tsState: VerdictState =
+    engineA === "ts" && engineB === "ts"
+      ? statusA === "PASS" && statusB === "PASS"
+        ? "PASS"
+        : "FAIL"
+      : engineA === "ts"
+        ? statusA
+        : engineB === "ts"
+          ? statusB
+          : "NOT_RUN";
+
+  const rustState: VerdictState =
+    engineA === "rust" && engineB === "rust"
+      ? statusA === "PASS" && statusB === "PASS"
+        ? "PASS"
+        : "FAIL"
+      : engineA === "rust"
+        ? statusA
+        : engineB === "rust"
+          ? statusB
+          : "NOT_RUN";
+
+  return { tsState, rustState };
+}
+
 export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: RunsJsonlRow[] }> {
+  const upstreamSource = resolveUpstreamSource(args);
   const headSha = getGitHeadSha();
   const harnessHash = computeHarnessHash();
-  const fixtureHash = computeFixtureHash(args);
+  const fixtureHash = computeFixtureHash(upstreamSource);
   const os = osLabel();
   const toolchain = `bun ${Bun.version}`;
 
@@ -308,20 +411,18 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
   }
 
   const upstreamOpts: UpstreamLaunchOptions = {};
-  if (args.upstreamUrl) {
-    upstreamOpts.upstreamUrl = args.upstreamUrl;
-  } else if (args.upstreamCmd) {
-    upstreamOpts.upstreamCmd = args.upstreamCmd;
-  } else if (args.upstreamScript) {
-    upstreamOpts.upstreamScript = args.upstreamScript;
+  if (upstreamSource.kind === "url") {
+    upstreamOpts.upstreamUrl = upstreamSource.url;
+  } else if (upstreamSource.kind === "cmd") {
+    upstreamOpts.upstreamCmd = upstreamSource.cmd;
   } else {
-    const defaultAbs = resolve(REPO_ROOT, DEFAULT_UPSTREAM_SCRIPT);
-    if (!existsSync(defaultAbs)) {
+    const scriptAbs = resolve(REPO_ROOT, upstreamSource.script);
+    if (!existsSync(scriptAbs)) {
       throw new Error(
-        `Default upstream server not found at ${defaultAbs}; pass --upstream-script, --upstream-cmd, or --upstream-url`,
+        `Upstream server script not found at ${scriptAbs}; pass --upstream-script, --upstream-cmd, or --upstream-url`,
       );
     }
-    upstreamOpts.upstreamScript = DEFAULT_UPSTREAM_SCRIPT;
+    upstreamOpts.upstreamScript = upstreamSource.script;
   }
 
   const upstream = await startUpstream(upstreamOpts);
@@ -353,25 +454,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
       const verdict: VerdictState = cmp.ok ? "PASS" : "FAIL";
       if (verdict !== "PASS") anyFail = true;
 
-      const tsState: VerdictState =
-        args.engineA === "ts" && args.engineB === "ts"
-          ? statusA === "PASS" && statusB === "PASS"
-            ? "PASS"
-            : "FAIL"
-          : args.engineA === "ts"
-            ? statusA
-            : statusB;
-
-      const rustState: VerdictState =
-        args.engineA === "rust" && args.engineB === "rust"
-          ? statusA === "PASS" && statusB === "PASS"
-            ? "PASS"
-            : "FAIL"
-          : args.engineA === "rust"
-            ? statusA
-            : args.engineB === "rust"
-              ? statusB
-              : "NOT_RUN";
+      const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
 
       const evidence = cmp.ok
         ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}`

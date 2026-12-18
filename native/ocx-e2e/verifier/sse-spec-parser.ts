@@ -97,7 +97,8 @@ export interface SseSpecParser {
  * - Never stops at the first terminal event; reads through EOF and collects all terminal events.
  */
 export function createSseSpecParser(): SseSpecParser {
-  const decoder = new TextDecoder("utf-8", { fatal: false });
+  // Preserve BOM bytes in TextDecoder so consumeDecodedText strips AT MOST ONE leading U+FEFF.
+  const decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
   let seenFirstChar = false;
   let pendingCr = false;
   let lineBuffer = "";
@@ -358,10 +359,7 @@ export function createSseSpecParser(): SseSpecParser {
       // Per WHATWG SSE spec, an event is only dispatched on a blank line;
       // any remaining buffered field or non-empty line without a trailing blank line
       // is an unterminated/truncated frame (do NOT silently dispatch it as complete).
-      const trailingParts: string[] = [];
-      if (dataLines.length > 0) {
-        trailingParts.push(...dataLines.map((d) => `data: ${d}`));
-      }
+      const trailingParts = dataLines.map((d) => `data: ${d}`);
       if (lineBuffer.length > 0) {
         trailingParts.push(lineBuffer);
       }
@@ -371,12 +369,15 @@ export function createSseSpecParser(): SseSpecParser {
 
       const functionCalls: ExtractedFunctionCall[] = fnCallOrder.map((key) => {
         const entry = fnCallMap.get(key)!;
-        const args = entry.finalArgs ?? entry.argChunks.join("");
+        const deltaArgs = entry.argChunks.length > 0 ? entry.argChunks.join("") : null;
+        const args = entry.finalArgs ?? deltaArgs ?? "";
         return {
           id: entry.id,
           callId: entry.callId,
           name: entry.name,
           arguments: args,
+          deltaArguments: deltaArgs,
+          finalArguments: entry.finalArgs,
         };
       });
 
