@@ -99,6 +99,7 @@
   "xai-loaded-tool-provenance.test.ts": "providers/xai",
   "abliteratedllm-provider.test.ts": "providers",
   "modapi-provider.test.ts": "providers",
+  "niceai-provider.test.ts": "providers",
   "nodecode-provider.test.ts": "providers",
   "free-directory-llmtr.test.ts": "providers",
   "free-directory-runcrate.test.ts": "providers",

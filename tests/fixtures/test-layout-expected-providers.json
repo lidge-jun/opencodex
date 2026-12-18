@@ -1,6 +1,7 @@
 {
   "abliteratedllm-provider.test.ts": "providers",
   "modapi-provider.test.ts": "providers",
+  "niceai-provider.test.ts": "providers",
   "nodecode-provider.test.ts": "providers",
   "aimlapi-provider.test.ts": "providers",
   "aistupidlevel-provider.test.ts": "providers",

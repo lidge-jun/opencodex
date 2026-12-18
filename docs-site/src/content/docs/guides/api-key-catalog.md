@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 121 built-in presets: 97 key-based, 18 OAuth, five local, and one default
+opencodex ships 122 built-in presets: 98 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -125,6 +125,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | cheapaimodel | `https://api.cheapaimodel.ai/v1` |
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
 | ModAPI | `https://modapi.ai/v1` |
+| NiceAI | `https://api.niceai.dev/v1` |
 | Nodecode | `https://api.nodecode.ai/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
@@ -312,6 +313,16 @@ validates the key. Discovery keeps the rows whose `supported_endpoint_types` inc
 out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default. The preset
 declares no context windows, input modalities or reasoning levels; set them in the provider editor
 if you need them. See the [ModAPI docs](https://modapi.ai/docs/) and [pricing](https://modapi.ai/pricing).
+
+**[NiceAI](https://niceai.dev)** is an OpenAI- and Anthropic-compatible API gateway for Claude, GPT
+and Gemini models. Create an [API key](https://niceai.dev/keys) and choose a group that includes the
+model you want, then select **NiceAI** in `ocx init` or the dashboard's **Add provider** picker, or run
+`ocx provider add niceai`, and give it the key directly or as the reference `${NICEAI_API_KEY}`. The
+preset sends every client through Chat Completions at `https://api.niceai.dev/v1`. Live discovery reads
+the key-gated `GET /v1/models`, which answers 401 without a key and lists the models available to that
+key's group. `gpt-6.2-sol` is the default. The preset declares no context windows, input modalities or
+reasoning levels; set them in the provider editor if you need them. See the
+[NiceAI docs](https://wiki.niceai.dev).
 
 **[Nodecode](https://nodecode.ai/abliterated)** is a pay-per-token API for Cyber v1
 (`nodecode-cyber-v1`), an abliterated open-weight coding and security model operated by Foresight

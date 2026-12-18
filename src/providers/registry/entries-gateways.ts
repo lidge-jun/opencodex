@@ -680,6 +680,26 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     reasoningEffortMap: { none: "none", minimal: "minimal" },
     note: "Pay-per-token API for Cyber v1 (nodecode-cyber-v1), an abliterated open-weight coding and security model operated by Foresight Labs (EU, Dutch KvK 97182214) with memory-only zero data retention. Create an API key at nodecode.ai/account/keys. GET /v1/models validates Bearer keys (401 on invalid keys); live discovery is off because /v1/models also lists classifier and image models. Sends every client through Chat Completions.",
   },
+  {
+    // NiceAI. Checked 2026-12-18: GET https://api.niceai.dev/v1/models answers 401 without a key,
+    // so live discovery is key-gated. The list only shows models available to the key's group, and
+    // the seeded ids are the ones a GPT-group test key listed. POST /v1/chat/completions answered
+    // 200 with a standard chat.completion for gpt-6.2-sol and gpt-6-sol, including streamed
+    // responses. No context windows, modalities or reasoning ladders are declared; live discovery
+    // replaces the seed, and those values are left to the provider editor until checked per model.
+    // The env reference derived from the id is ${NICEAI_API_KEY}.
+    id: "niceai",
+    label: "NiceAI",
+    adapter: "openai-chat",
+    baseUrl: "https://api.niceai.dev/v1",
+    authKind: "key",
+    dashboardUrl: "https://niceai.dev/keys",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "gpt-6.2-sol",
+    models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"],
+    note: "OpenAI- and Anthropic-compatible API gateway for Claude, GPT and Gemini models. Create an API key at niceai.dev/keys and choose a group that includes the model you want. Live discovery reads the key-gated GET /v1/models, which lists the models available to that key's group. gpt-6.2-sol is the default. Chat Completions only. Setup guides: wiki.niceai.dev.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
