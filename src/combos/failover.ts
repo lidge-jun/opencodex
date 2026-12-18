@@ -1832,6 +1832,7 @@ function decideComboFailure(
   // one -- must stay subordinate to it.
   const rawCode = typeof options?.code === "number" ? String(options.code) : options?.code;
   if (normalizedFailureCode(rawCode) === "origin_rejected") return "stop";
+  if (status === 403 && normalizedFailureCode(rawCode) === "daybreak_red_strong_session_required") return "stop";
   // The origin may already be executing this turn (the Codex WebSocket relay sent the create
   // frame and never saw a response event). Hopping would send the same request to a second
   // target while the first may still be generating; the honest status goes to the client.

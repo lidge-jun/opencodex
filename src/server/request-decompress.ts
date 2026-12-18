@@ -3,7 +3,7 @@ import { gunzipSync, inflateRawSync, inflateSync, zstdDecompressSync } from "nod
 import type { TranslatorBudget } from "../lib/translator-budget";
 import { updateInboundBodyReservation } from "./inbound-body-budget";
 import { serializedJsonByteLength } from "./json-serialized-bytes";
-import { recordRequestBodyFacts } from "./request-body-facts";
+import { recordRequestBodyFacts, recordRequestBodyReceiveMs } from "./request-body-facts";
 
 /**
  * Request-body decompression for the /v1/responses data plane.
@@ -340,6 +340,7 @@ export async function readBoundedJsonRequestBody(
   budget?: TranslatorBudget,
   options?: { emptyBodyFallback?: unknown; signal?: AbortSignal },
 ): Promise<unknown> {
+  const readStartedAt = performance.now();
   const encoding = req.headers.get("content-encoding");
   const declaredLength = declaredBodyLength(req);
   // Reject an honest oversized declaration before reading. Missing, malformed,
@@ -387,6 +388,7 @@ export async function readBoundedJsonRequestBody(
     const parsedBytes = serializedJsonByteLength(parsed);
     budget?.observeAcceptedRequestCopy(parsedBytes);
     updateInboundBodyReservation(req, Math.max(rawBytes, decodedBytes, parsedBytes));
+    recordRequestBodyReceiveMs(req, readStartedAt, performance.now());
     return parsed;
   } finally {
     rawBox.bytes = undefined;

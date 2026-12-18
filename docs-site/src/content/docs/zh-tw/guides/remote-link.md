@@ -70,7 +70,7 @@ Host devbox
 ocx disconnect
 ```
 
-若要中斷由 Child 發起的連結，請在 Child 上執行 `ocx disconnect`。這個命令會中斷用戶端通道，並透過 SSH 在 Home 上撤銷連結。如果 Home 撤銷失敗，命令會輸出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+若要中斷由 Child 發起的連結，請在 Child 上執行 `ocx disconnect`。這個命令會中斷用戶端通道，並透過 SSH 在 Home 上撤銷連結。如果 Home 撤銷失敗，命令會輸出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` 此撤銷需要 Child 上的 `client-link.json`：若該檔案不存在或指向其他連結，就不會執行撤銷，也不會輸出相關訊息，因此請在重新連線前於 Home 上執行 `ocx link revoke --link-id <linkId>`。
 
 ## 安全性
 

@@ -735,6 +735,8 @@ describe("readBoundedJsonRequestBody wire copy release", () => {
         wireBytes: compressed.byteLength,
         encoding: "zstd",
         decodedBytes: decodedBytes.byteLength,
+        // #9434: read, decode and parse time, recorded once the body parsed.
+        receiveMs: expect.any(Number),
       });
       expect(budget.snapshot()).toMatchObject({
         currentBytes: decodedBytes.byteLength,

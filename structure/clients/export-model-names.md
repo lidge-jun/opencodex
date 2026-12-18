@@ -118,7 +118,7 @@ launcher's `opencodeCatalogFromProxyRows` / `opencodeLaunchNativeSlugs`) to
 drop bare native rows in Direct mode while keeping account-qualified ones,
 while the roster itself still exports bare rows for clients that select their
 own credential. When `providers.openai` is disabled or absent, every native row
-(bare and account-qualified alike) is omitted. Coverage:
+(bare and account-qualified alike) is omitted. The OpenCode-specific document builder and its Direct-mode filter live in `src/clients/config-export/opencode.ts`; that filter is separate from the shared `namedExportContext` check. Coverage:
 `tests/server/management-model-roster.test.ts` (the roster, both account modes
 and an absent provider), `tests/providers/opencode-cli.test.ts` (the launcher's
 slug selection and proxy-row catalog, including account-qualified and Fast rows)

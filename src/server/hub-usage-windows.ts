@@ -8,7 +8,7 @@ import { readCodexAccountRecord } from "../codex/account-store";
 import { getAccountQuota, getAccountQuotaHistory } from "../codex/quota";
 import { resetAtToMs } from "../codex/quota-types";
 import { resolveAdmissionModelScope } from "./admission-model-scope";
-import { isAllowedRequestOrigin, resolveDataPlaneAdmissionSecret, withCors, type RequestPolicyView } from "./auth-cors";
+import { isAllowedRequestOrigin, linkAdmissionOptions, resolveDataPlaneAdmissionSecret, withCors, type RequestPolicyView } from "./auth-cors";
 
 interface UsageWindow {
   label: string;
@@ -83,9 +83,7 @@ export function handleHubUsageWindows(req: Request, config: OcxConfig, policy: R
   const dedicated = req.headers.get("x-opencodex-api-key")?.trim();
   const authorization = parseAuthorizationScheme(req.headers.get("authorization"));
   const token = dedicated || (authorization.kind === "bearer" ? authorization.token : "");
-  const admission = resolveDataPlaneAdmissionSecret(token, config, dedicated ? "dedicated" : "bearer", {
-    linkIngress: policy.linkIngress?.allowedKeyIds,
-  });
+  const admission = resolveDataPlaneAdmissionSecret(token, config, dedicated ? "dedicated" : "bearer", linkAdmissionOptions(policy));
   const scope = admission?.kind === "configured" ? resolveAdmissionModelScope(config, admission) : undefined;
   const [provider] = scope?.providers ?? [];
   if (!provider || scope?.providers.length !== 1 || scope.models.length !== 0 || scope.allOf) {

@@ -92,6 +92,8 @@ process.env.OCX_TEST_HOME_GUARD = "1";
 // Lets a test assert one preload per process rather than assuming Bun's scheduling.
 process.env.OCX_TEST_PRELOAD_PID = String(process.pid);
 process.env.OCX_DISABLE_UPDATE_CHECK = "1";
+// A developer shell with the ACP delegation opt-in would otherwise change ACP policy and session frames.
+delete process.env.OCX_AGY_ACP_DELEGATION;
 process.env.OCX_TELEMETRY = "0";
 process.env.OPENCODEX_KIRO_MODEL_DISCOVERY = "0";
 

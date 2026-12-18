@@ -36,6 +36,11 @@ import type { LinkActivitySnapshot } from "../../link/child-activity";
 import type { CatalogRevisionMonitor } from "../../link/child-catalog-freshness";
 import type { ChildOpsHostBinding } from "../../link/child-ops-host";
 import { createRouteProofRegistry } from "../../link/route-proof";
+import { hasExpiredLease, hasLeaseRecords, LEASE_SWEEP_INTERVAL_MS, sweepExpiredEphemeralLinks, type LeaseAdmissionKey } from "../../link/ephemeral-lease";
+import { readLinkStore, writeLinkStore } from "../../link/store";
+import { linkStorePath } from "../../link/paths";
+import { readLinkRetirement } from "../../link/retirement";
+import { withConfigMutationLockSync } from "../../config/mutation-lock";
 export { LINK_INGRESS_HOSTNAME } from "./link-listener";
 import type { ServerIngress } from "./serve-options";
 import { linkHomeFeatures } from "../../remote/features";
@@ -58,6 +63,8 @@ export interface OptionalListenerSet<T> {
   ingressOf(server: Server<T>): ServerIngress | undefined;
   linkRouteAllowed(url: URL, req: Request): boolean;
   linkAdmissionKeyIds(): ReadonlySet<string>;
+  /** The admissible ephemeral lease keys, by fingerprint (link.ephemeral/1); link ingress admission only. */
+  linkLeaseKeys(): readonly LeaseAdmissionKey[];
   onAuthenticatedCatalog(listener: (apiKeyId: string, routeProofId?: string) => void): () => void;
   notifyAuthenticatedCatalog(apiKeyId: string, routeProofId?: string): void;
   peerObservation(linkId: string): import("../../link/peer-report").LinkPeerEntry;
@@ -114,6 +121,57 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
   // Readiness proofs of multi-route candidates: registered by the supervisor, admitted by the
   // hub-link catalog admission below, valid only under the link's current tunnel generation.
   const routeProofs = createRouteProofRegistry({ generationOf: linkId => supervisor.connectionGeneration?.(linkId) });
+  const leaseStorePath = linkDeps.storePath ?? linkStorePath();
+  const readLeaseStore = () => (linkDeps.readStore ?? readLinkStore)(leaseStorePath);
+  /**
+   * Remove expired ephemeral leases (link.ephemeral/1) under the lock every links.json writer takes, then close their
+   * sockets, let the supervisor re-read the store, and close the listener when no link is left. A record an unfinished
+   * removal holds (or whose receipt cannot be read) is left to that removal. Nothing here opens SSH.
+   */
+  const sweepLeases = (): string[] => {
+    const removed = withConfigMutationLockSync(() => sweepExpiredEphemeralLinks({
+      readStore: readLeaseStore,
+      writeStore: next => (linkDeps.writeStore ?? writeLinkStore)(leaseStorePath, next),
+      hasRetirement: id => { try { return readLinkRetirement(id) !== null; } catch { return true; } },
+      now: Date.now(),
+    }));
+    for (const id of removed) linkListener.closeLinkSockets(id);
+    if (removed.length > 0) console.warn(`[link] lease expired; removed ${removed.length} ephemeral link(s)`);
+    return removed;
+  };
+  const sweepExpiredLeases = async (): Promise<void> => {
+    const removed = sweepLeases();
+    await supervisor.reload();
+    if (removed.length > 0) {
+      if (readLeaseStore().links.length === 0) {
+        await linkListener.close();
+        // An issue that wrote its link while this closed restarts the listener rather than finding it gone.
+        if (readLeaseStore().links.length > 0) await linkListener.ensureStarted();
+        syncChildOpsHost();
+      }
+    }
+  };
+  /**
+   * Lease cleanup while the supervisor is not running (the link listener could not bind its saved port at start): a
+   * destroyed instance's link still leaves links.json. It runs only while a lease exists, yields to the supervisor's own
+   * timer once that runs, and never reloads the supervisor, which would start Home-initiated tunnels.
+   */
+  let leaseFallback: ReturnType<typeof setInterval> | undefined;
+  const stopLeaseFallback = (): void => { if (leaseFallback !== undefined) { clearInterval(leaseFallback); leaseFallback = undefined; } };
+  const leaseFallbackTick = (): void => {
+    let current: ReturnType<typeof readLeaseStore>;
+    try { current = readLeaseStore(); } catch { return; }
+    if (!hasLeaseRecords(current)) { stopLeaseFallback(); return; }
+    if (supervisor.running?.()) { stopLeaseFallback(); return; }
+    if (!hasExpiredLease(current, Date.now())) return;
+    try { sweepLeases(); } catch (error) { console.warn(`[link] lease sweep failed: ${error instanceof Error ? error.name : "unknown"}`); }
+  };
+  const startLeaseFallback = (): void => {
+    if (leaseFallback !== undefined) return;
+    try { if (!hasLeaseRecords(readLeaseStore())) return; } catch { return; }
+    leaseFallback = setInterval(leaseFallbackTick, LEASE_SWEEP_INTERVAL_MS);
+    leaseFallback.unref?.();
+  };
   const supervisor = createLinkSupervisor({
     // Tunnel state changes and their causes reach <configDir>/link/diagnostics.jsonl (bounded).
     diagnostic: recordLinkDiagnostic,
@@ -134,6 +192,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
       }
       return true;
     },
+    sweepExpiredLeases,
   });
   let unregisterSupervisorAdmission: (() => void) | undefined;
   let unregisterRouteProofs: (() => void) | undefined;
@@ -189,6 +248,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
     linkRouteAllowed: (url, req) => linkRouteAllowed(url, req) || linkManagementRouteAllowed(url, req)
       || linkChildParityRouteAllowed(url, req),
     linkAdmissionKeyIds: () => linkListener.linkAdmissionKeyIds(),
+    linkLeaseKeys: () => linkListener.linkLeaseKeys(),
     onAuthenticatedCatalog: listener => linkListener.onAuthenticatedCatalog(listener),
     notifyAuthenticatedCatalog: (apiKeyId, routeProofId) => linkListener.notifyAuthenticatedCatalog(apiKeyId, routeProofId),
     peerObservation: linkId => linkListener.peerObservation(linkId),
@@ -233,7 +293,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
       if (linkListenerOwnsTarget(linkListener.status())) {
         supervisor.start();
         syncChildOpsHost();
-      }
+      } else startLeaseFallback();
       supervisorStop = () => supervisor.stop();
       claudeIntercept.start({
         startProxy: ctx.startProxy,
@@ -264,6 +324,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
       stopJevQuotaActivation = startJevQuotaActivation(ctx.config);
     },
     abortStart() {
+      stopLeaseFallback();
       try { localControl.abort(); } catch { /* the startup error is the one worth reporting */ }
     },
     ensureStarted: () => linkListener.ensureStarted().then(() => syncChildOpsHost()),
@@ -276,6 +337,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
     },
     async stop() {
       let failure: unknown;
+      stopLeaseFallback();
       // First, before any other await. The local control socket's ownership record is released
       // synchronously inside this call, and the shutdown that follows can take a long time: a
       // supervisor stop over SSH, a link drain, the intercept pair. The public listener is already

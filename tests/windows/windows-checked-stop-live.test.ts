@@ -219,11 +219,18 @@ describe("capped command answers", () => {
   });
 
   test.each([
+    // #9728: es-ES status strings must fit the same one-second budget.
+    ["Listo", "not-running"],
+    ["Deshabilitado", "not-running"],
+    ["En ejecución", "running"],
+    ["EN EJECUCIO\u0301N", "running"],
+    ["En ejecucion", "running"],
+    ["En cola", "running"],
     ["準備完了", "not-running"],
     ["無効", "not-running"],
     ["実行中", "running"],
     ["キューに登録済み", "running"],
-  ])("ja-JP task state %s is read from the CSV without starting PowerShell", async (status, expected) => {
+  ])("es-ES or ja-JP task state %s is read from the CSV without starting PowerShell", async (status, expected) => {
     const deps = windowsCheckedStopLiveDeps({
       run: async (program, args) => {
         expect(program).toBe("schtasks");

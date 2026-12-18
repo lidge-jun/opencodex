@@ -118,6 +118,7 @@ import { ModelDeniedError } from "../../lib/denied-models";
 import { comboBilledMembers, comboDenialPolicy } from "./combo-model-denial";
 import { comboDecisionHop, comboPrimaryHop } from "./combo-hop-check";
 import {
+  adoptComboFailureLog,
   buildComboChildHeaders,
   comboAccountExhaustionCanAdvance,
   confirmedComboExhaustion,
@@ -169,7 +170,6 @@ import {
 } from "./context-overflow";
 import { mandatoryResponsesReasoningReplayUnavailable } from "./core-replay";
 import { carryReplayRefusalToClient, isReplayRefusalCode, isReplayRefusalResponse, settleOperatorReplacement, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
-import { attributeFinalRequest } from "../request-log-failure-attribution";
 import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo-native";
 import { createJevModelInvoker } from "./jev-model-invoke";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
@@ -442,33 +442,7 @@ export async function executeComboResponses(
     }
   };
   const adoptFailedChildLog = (childLog: RequestLogContext): void => {
-    // Attempts remain the complete physical history; the logical row mirrors the failed
-    // target whose response is returned, including an earlier quota refusal on exhaustion.
-    // The ingress finalizer cannot stamp this child once activeAttempt is cleared below.
-    if (childLog.activeAttempt) {
-      attributeFinalRequest({
-        status: childLog.activeAttempt.status,
-        terminalSource: childLog.terminalSource,
-        transportPhase: childLog.transportPhase,
-        causeHint: childLog.causeHint,
-        outputObserved: childLog.firstOutputMs !== undefined,
-        locallyAnswered: childLog.localTerminalReason !== undefined,
-        attempt: childLog.activeAttempt,
-      });
-    }
-    carryProxyErrorContext(childLog, logCtx);
-    Object.assign(logCtx, childLog, {
-      client: logCtx.client,
-      requestedModel: responseModel,
-      model: responseModel,
-      provider: "combo",
-      comboId,
-      routeDecision: logCtx.routeDecision,
-      attempts: logCtx.attempts,
-      activeAttempt: undefined,
-      activeAttemptStartedAt: undefined,
-    });
-    carryLocalFailureState(childLog, logCtx);
+    adoptComboFailureLog(logCtx, childLog, comboId, responseModel);
     if (requestedModel !== responseModel) {
       projectLocalModelRefusalLog(logCtx, clientModelLabel);
       logCtx.model = responseModel; logCtx.requestedModel = responseModel;
@@ -1724,6 +1698,8 @@ export async function executeComboResponses(
     lastFailedChildLog = childLog;
     // The failed child's resolved destination, so the next hop compares physical targets.
     const failedRoute = childRoute.route ?? targetRoute;
+    // The returned failure can belong to an earlier child. Keep its provider with its log.
+    childLog.comboFailureProvider = failedRoute.providerName;
     lastFailedTarget = { provider: failedRoute.providerName, model: failedRoute.modelId };
     lastFailedRetryAfter = failure.retryAfter;
     // A replacement that answers 200 is unmarked, and its zero-output failure only exists once

@@ -27,7 +27,8 @@ import { namespacedToolName, toolChoiceToolPredicate } from "../types";
 import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
 import { cloneProviderOpaqueToolCallMetadata } from "../responses/provider-opaque-metadata";
 import type { AttemptRecoveryKind } from "../usage/log";
-import { sumCreditReadings, withMissingCreditReading } from "../usage/credit-billing";
+import { sumCreditReadings } from "../usage/credit-billing";
+import { sumProviderCosts, withIncompleteCharges } from "../usage/provider-cost";
 import { bridgeToResponsesSSE } from "../bridge";
 import { isTruncatedStopReason } from "../responses/truncated-stop-reason";
 import { clearableDeadline, idleDeadline } from "../lib/abort";
@@ -355,7 +356,9 @@ export interface ImageBridgeDeps {
   /** Provider-specific fetch (e.g. xAI transport wrapper). Falls back to global fetch. */
   fetchImpl?: typeof globalThis.fetch;
   /** Bind physical dispatch to this iteration's built request; pacing remains owned by the loop. */
-  fetchForRequest?: (request: AdapterRequest, parsed: OcxParsedRequest, adapter: ProviderAdapter, recovery?: AttemptRecoveryKind) => typeof globalThis.fetch;
+  fetchForRequest?: (request: AdapterRequest, parsed: OcxParsedRequest, adapter: ProviderAdapter,
+    recovery: AttemptRecoveryKind | undefined, onPhysicalDispatch: () => void) =>
+    typeof globalThis.fetch & { reportsPhysicalDispatch?: true };
   /** Reserve the routed provider's next request-start slot before each adapter dispatch. */
   waitForRequestSlot?: (signal?: AbortSignal) => Promise<ProviderRequestSlot | void>;
   /** Raw adapter usage at the terminal event, pre wire-normalization (see bridgeToResponsesSSE onUsage). */
@@ -442,8 +445,9 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
   let activeProducers = 0;
 
   const addUsage = (a: OcxUsage | undefined, b: OcxUsage | undefined, bothDispatched: boolean): OcxUsage | undefined => {
-    if (!a || !b) return bothDispatched ? withMissingCreditReading(a ?? b) : a ?? b;
+    if (!a || !b) return bothDispatched ? withIncompleteCharges(a ?? b) : a ?? b;
     const providerCredits = sumCreditReadings([a.providerCredits, b.providerCredits]);
+    const providerCost = sumProviderCosts([a.providerCost, b.providerCost]);
     return {
       inputTokens: a.inputTokens + b.inputTokens,
       outputTokens: a.outputTokens + b.outputTokens,
@@ -466,6 +470,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
         ? { reasoningOutputTokens: (a.reasoningOutputTokens ?? 0) + (b.reasoningOutputTokens ?? 0) }
         : {}),
       ...(providerCredits !== undefined ? { providerCredits } : {}),
+      ...(providerCost ? { providerCost } : {}),
       ...(a.estimated || b.estimated ? { estimated: true } : {}),
     };
   };
@@ -473,7 +478,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
   // terminal reading also counts, even if the replacement supplies its own reading.
   const takeUsage = (usage: OcxUsage | undefined): void => {
     if (pendingLegs === 0) return;
-    const reading = pendingLegs > 1 ? withMissingCreditReading(usage) : usage;
+    const reading = pendingLegs > 1 ? withIncompleteCharges(usage) : usage;
     hiddenUsage = addUsage(hiddenUsage, reading, hiddenLegs > 0);
     hiddenLegs += pendingLegs;
     pendingLegs = 0;
@@ -700,9 +705,13 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
           cachedRequest = request;
           cachedAdapter = requestAdapter;
         }
-        const requestFetch = deps.fetchForRequest?.(request, iterParsed, requestAdapter, recovery) ?? fetchImpl;
-        let response: Response;
         let awaitingHeaders = true;
+        const onPhysicalDispatch = (): void => {
+          if (awaitingHeaders) pendingLegs++;
+        };
+        const routedExecutor = deps.fetchForRequest?.(request, iterParsed, requestAdapter, recovery, onPhysicalDispatch);
+        const requestFetch = routedExecutor ?? fetchImpl;
+        let response: Response;
         try {
           if (requestAdapter.fetchResponse) {
             const slot = await paceThenResetHeaderDeadline();
@@ -718,10 +727,8 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
                   postDispatched ||= request.method.toUpperCase() === "POST";
                   // Adapter-owned stream retries meter themselves. Only header-time sends
                   // can leave a missing reading for this iteration's terminal.
-                  if (awaitingHeaders) {
-                    if (send.ordinal === 1) deps.onAttemptSend?.(recovery);
-                    pendingLegs++;
-                  }
+                  if (awaitingHeaders && send.ordinal === 1) deps.onAttemptSend?.(recovery);
+                  if (!routedExecutor?.reportsPhysicalDispatch) onPhysicalDispatch();
                   deps.incomingMeta.onPhysicalSend?.(send);
                 },
                 onRecoveryWithheld: deps.incomingMeta.onRecoveryWithheld,
@@ -738,7 +745,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
                   // each connection-reset replay); preserve the caller's recovery kind
                   // (rate-limit-429 / key-429) when the retry layer supplies none.
                   deps.onAttemptSend?.(retryRecovery ?? recovery);
-                  pendingLegs++;
+                  if (!routedExecutor?.reportsPhysicalDispatch) onPhysicalDispatch();
                   const h = new Headers(request.headers);
                   if (!h.has("accept-encoding")) h.set("accept-encoding", "identity");
                   // Same reset-recovery parity as the web-search loop: the replay needs
