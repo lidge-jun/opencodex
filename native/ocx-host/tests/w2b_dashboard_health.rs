@@ -152,7 +152,10 @@ async fn dashboard_reads_are_authenticated_and_never_leak_secrets() {
     p1.api_key = Some("sk-live-SECRET-0123456789".to_owned());
     // Userinfo and fragments are refused at startup; dashboard.rs unit tests cover them.
     p1.base_url = "http://127.0.0.1:9/v1?token=qs-secret".to_owned();
-    cfg.providers.get_mut("p2").unwrap().api_key = None;
+    let p2 = cfg.providers.get_mut("p2").unwrap();
+    p2.api_key = None;
+    // Startup accepts a percent-encoded '@'; the credential before it must not be echoed.
+    p2.base_url = "http://user:sk-live-SECRET%40example.com:8080/v1".to_owned();
     let server = spawn_host(&home, cfg).await;
     let paths = [
         "/api/system/health",
@@ -173,8 +176,9 @@ async fn dashboard_reads_are_authenticated_and_never_leak_secrets() {
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{path}");
-        let text = String::from_utf8_lossy(&body);
-        for leak in ["SECRET", "qs-secret", "apiKey\"", "test-admin-token"] {
+        // Case-insensitive: URL host normalization lowercases what it echoes.
+        let text = String::from_utf8_lossy(&body).to_ascii_lowercase();
+        for leak in ["secret", "\"apikey\"", "test-admin-token"] {
             assert!(!text.contains(leak), "{path} leaked {leak}: {text}");
         }
     }
@@ -184,6 +188,7 @@ async fn dashboard_reads_are_authenticated_and_never_leak_secrets() {
     assert_eq!(rows[0]["baseUrl"], "http://127.0.0.1:9/v1");
     assert_eq!(rows[0]["hasApiKey"], true);
     assert_eq!(rows[1]["hasApiKey"], false);
+    assert_eq!(rows[1]["baseUrl"], "(invalid URL)");
     let config = get_admin_json(server.port(), "/api/config").await;
     assert_eq!(
         config["providers"]["p1"]["baseUrl"],

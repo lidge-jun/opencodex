@@ -33,12 +33,17 @@ pub fn public_provider_base_url(base_url: &str) -> String {
     };
     // Userinfo ends at the last '@' of the authority.
     let host_port = authority.rsplit('@').next().unwrap_or("");
-    if host_port.is_empty() {
+    // Anything that is not a plain host[:port] (a percent-encoded '@' left userinfo in
+    // place, a non-numeric port, ...) is reported as invalid: `new URL` throws there,
+    // and echoing it could publish a credential.
+    let Some((host, port)) = split_public_host_port(host_port) else {
         return INVALID.to_owned();
-    }
-    let host_port = host_port.to_ascii_lowercase();
-    let default_port = if scheme == "http" { ":80" } else { ":443" };
-    let host_port = host_port.strip_suffix(default_port).unwrap_or(&host_port);
+    };
+    let default_port = if scheme == "http" { 80 } else { 443 };
+    let host_port = match port {
+        Some(p) if p != default_port => format!("{host}:{p}"),
+        _ => host,
+    };
     // URL serialization always has a path; the trailing slash is dropped unless the input had one.
     let mut out = format!(
         "{scheme}://{host_port}{}",
@@ -48,6 +53,36 @@ pub fn public_provider_base_url(base_url: &str) -> String {
         out.pop();
     }
     out
+}
+
+/// A lowercased host (DNS-style name, IPv4, or bracketed IPv6) and optional numeric port.
+/// Fails closed on percent-encoding and any character outside a plain host name.
+fn split_public_host_port(authority: &str) -> Option<(String, Option<u16>)> {
+    let (host, port) = if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        authority[1..end].parse::<std::net::Ipv6Addr>().ok()?;
+        (&authority[..=end], &authority[end + 1..])
+    } else {
+        match authority.rfind(':') {
+            Some(i) => (&authority[..i], &authority[i..]),
+            None => (authority, ""),
+        }
+    };
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    if host.is_empty() || (!host.starts_with('[') && !host.chars().all(plain)) {
+        return None;
+    }
+    let port = match port {
+        "" | ":" => None,
+        p => {
+            let digits = p.strip_prefix(':')?;
+            if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some(digits.parse::<u16>().ok()?)
+        }
+    };
+    Some((host.to_ascii_lowercase(), port))
 }
 
 fn models_json(models: &[ProviderModelSpec]) -> Value {
@@ -258,6 +293,18 @@ mod tests {
             ("ftp://host/x", "(invalid URL)"),
             ("not a url", "(invalid URL)"),
             ("http://user:secret@/x", "(invalid URL)"),
+            // Percent-encoded '@' is not a userinfo delimiter: the authority is then not a
+            // valid host:port, and `new URL` throws, so nothing of it may be echoed.
+            (
+                "http://user:sk-live-SECRET%40example.com:8080/v1",
+                "(invalid URL)",
+            ),
+            ("http://sk-SECRET%40h:1/v1", "(invalid URL)"),
+            ("http://h:99999/v1", "(invalid URL)"),
+            ("http://[::1]:9/v1", "http://[::1]:9/v1"),
+            ("http://h:/v1", "http://h/v1"),
+            ("http://a_b.example/x", "http://a_b.example/x"),
+            ("http://127.0.0.1:0080/v1", "http://127.0.0.1/v1"),
         ];
         for (input, expected) in cases {
             assert_eq!(public_provider_base_url(input), expected, "{input}");
