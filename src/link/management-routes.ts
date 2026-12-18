@@ -44,14 +44,23 @@ export const LINK_MANAGEMENT_READ_PATHS: readonly string[] = [
   "/api/system/memory",
   "/api/provider-presets",
   "/api/provider-context-caps",
+  // The Providers and Models pages (#9865). `/api/config` is the secret-stripped dashboard DTO;
+  // a passive read also omits the Vertex credential proof and the web-search bridge URL's query.
+  "/api/config",
+  "/api/models",
+  "/api/selected-models",
 ];
 const READ_PATHS = new Set(LINK_MANAGEMENT_READ_PATHS);
 /**
  * Query keys that make a read trigger upstream work on the Home: forced refreshes and the
  * per-account quota probes `?quota=1` starts on the OAuth-account and key-pool reads.
- * `/api/models`, `/api/model-presets`, `/api/subagent-models` and `/api/subagent-model-fallback`
- * are absent for the same reason: they run live provider discovery and may persist initial model
- * selection. The preset preview exists only to decide a write a Child cannot make.
+ * `/api/model-presets`, `/api/subagent-models` and `/api/subagent-model-fallback` are absent for
+ * the same reason: they run live provider discovery and may persist initial model selection. The
+ * preset preview exists only to decide a write a Child cannot make. `/api/models` and
+ * `/api/selected-models` are listed because inside a passive read the management model rows and
+ * `fetchAllModels` skip discovery and the entitlement refresh (`src/server/management/model-rows.ts`,
+ * `src/server/management/shared.ts`) and the price-catalog refresh does not start, so they answer
+ * with the native, custom and selected rows the Home already holds (#9865).
  */
 const REFRESH_KEYS = ["refresh", "reload", "force", "quota"];
 
