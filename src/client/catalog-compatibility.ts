@@ -34,6 +34,8 @@ export type ClientCatalogCompatibility =
 export interface CatalogCompatibilityDeps {
   /** Injected in tests; defaults to observing the selected local Codex runtime. */
   supportedEfforts?: () => ReadonlySet<string> | null;
+  /** Hub and Link use a separate read-only probe for status. */
+  observeForWrite?: () => ReturnType<typeof loadBundledCatalogObservation>;
   recoverRuntime?: (accepts: (supported: ReadonlySet<string>) => boolean) => boolean;
 }
 
@@ -137,12 +139,13 @@ export function assertClientCatalogCompatible(body: string, deps: CatalogCompati
   let incumbentVersion: string | null = null;
   let confirmSelection: ConfirmCatalogSelection | undefined;
   const assessment = assessClientCatalogCompatibility(body, {
-    supportedEfforts: deps.supportedEfforts ?? (() => {
-      const observation = loadBundledCatalogObservation({ persistSelection: "defer" });
+    supportedEfforts: () => {
+      if (!deps.observeForWrite && deps.supportedEfforts) return deps.supportedEfforts();
+      const observation = deps.observeForWrite?.() ?? loadBundledCatalogObservation({ persistSelection: "defer" });
       incumbentVersion = observation.observedVersion;
       confirmSelection = observation.confirmSelection;
       return codexSupportedReasoningEfforts(observation);
-    }),
+    },
   });
   // Other consumers of the shared file may not inherit this invocation's CODEX_CLI_PATH.
   if (assessment.kind === "compatible" && confirmSelection) {

@@ -31,11 +31,13 @@ resolve may first select an earlier valid candidate such as a PATH CLI. Connecte
 readiness probe the runtime without saving the selection, so a temporary override cannot
 overwrite a pin before recovery takes its snapshot. On a compatible catalog, the default
 connected sync gate shares absolute discoveries with later launches, including on a fresh
-profile. It preserves a matching pin, rejects relative commands and confirms the effective
+profile. It preserves an unchanged configured command (including an existing bare command),
+requires absolute paths for new selections and overrides, and confirms the effective
 CLI without the temporary override. If an installed contender supersedes the saved discovery,
 its ladder must also accept the catalog. Readiness never commits a selection. The gate passes the version
-observed with the rejected ladder to recovery. Hub and Link connect use the same
-read-only observation in `src/cli/connect.ts`, even before a selection exists. After recovery,
+observed with the rejected ladder to recovery. Hub and Link connect use the same deferred
+write gate in `src/cli/connect.ts`, even before a selection exists. A preselected status
+runtime can be reused for readiness but cannot authorize a catalog write. After recovery,
 readiness resolves the current CLI again. Any replacement must be strictly newer
 than that version, even when limited discovery finds a compatible installation first. With no
 runnable configured selection and no observed version, recovery refuses the handover.

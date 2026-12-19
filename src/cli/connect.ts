@@ -2,6 +2,7 @@ import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { DEFAULT_CATALOG_PATH } from "../codex/paths";
 import { codexSupportedReasoningEfforts } from "../codex/catalog/effort";
+import { loadBundledCatalogObservation } from "../codex/catalog/bundled";
 import { resolveCodexRuntime, type ResolvedCodexRuntime } from "../codex/runtime";
 import {
   inspectClientCatalogReadiness,
@@ -198,16 +199,18 @@ function observeLocalCodexEffortLadder(selected?: ResolvedCodexRuntime) {
 }
 
 /**
- * One observer per command, for the write-time gate and the readiness check alike. Built even
- * when nothing was injected, so production does not silently fall back to the default inside
- * {@link assertClientCatalogCompatible} — that default persists runtime selection state and
- * would run its own probe, which is how the two checks could disagree about the ladder within
- * a single `ocx connect`.
+ * Both Hub and Link defer any selection write until the downloaded catalog passes the gate.
+ * Status only reads the selected ladder and can reuse a previously resolved runtime.
  */
 export function catalogObserver(deps: ClientCatalogProbeDeps | undefined, state = { repinned: false }): CatalogCompatibilityDeps {
   if (deps?.supportedEfforts) return { supportedEfforts: deps.supportedEfforts };
   let incumbentVersion: string | null = null;
   return {
+    observeForWrite() {
+      const observation = loadBundledCatalogObservation({ persistSelection: "defer" });
+      incumbentVersion = observation.observedVersion;
+      return observation;
+    },
     supportedEfforts() {
       const observation = observeLocalCodexEffortLadder(state.repinned ? undefined : deps?.selectedCodexRuntime);
       incumbentVersion = observation.version;

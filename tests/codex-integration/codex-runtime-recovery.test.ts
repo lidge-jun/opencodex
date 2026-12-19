@@ -140,6 +140,7 @@ test("connected sync makes a compatible override available to consumers without 
 });
 
 test("connected sync confirms the effective selection without the override before sharing the catalog", async () => {
+  const { catalogObserver } = await import("../../src/cli/connect");
   const f = fixture();
   const state = join(f.configDir, "codex-runtime.json");
   const bundled = await import("../../src/codex/catalog/bundled");
@@ -160,6 +161,10 @@ test("connected sync confirms the effective selection without the override befor
     const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
     const before = readFileSync(state, "utf8");
     expect(() => assertClientCatalogCompatible(catalog)).toThrow("shared catalog");
+    expect(readFileSync(state, "utf8")).toBe(before);
+    // Both Hub and Link supply this observer to the same write gate.
+    const observer = catalogObserver({ selectedCodexRuntime: { command: f.newer, version: "0.178.0", source: "environment" } });
+    expect(() => assertClientCatalogCompatible(catalog, observer)).toThrow("shared catalog");
     expect(readFileSync(state, "utf8")).toBe(before);
     rmSync(state);
     expect(() => assertClientCatalogCompatible(catalog)).toThrow("shared catalog");
@@ -189,6 +194,29 @@ test("connected sync shares a compatible absolute PATH discovery with other laun
     expect(loadPersistedCodexRuntime(f.deps)).toMatchObject({ command: f.old, origin: "discovered" });
     env.PATH = dirname(f.newer);
     expect(inspectClientCatalogReadiness("present", catalog).kind).toBe("ready");
+  } finally {
+    observation.mockRestore();
+  }
+});
+
+test("connected sync accepts an unchanged bare configured command without publishing a new one", async () => {
+  const f = fixture();
+  persistCodexRuntime({ command: "codex", source: "environment", version: "0.178.0" }, f.deps, "discovered");
+  const path = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(path, "utf8");
+  const bundled = await import("../../src/codex/catalog/bundled");
+  const observe = bundled.loadBundledCatalogObservation;
+  const observation = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
+    ...f.deps, ...opts,
+    execFileSync(file, args) {
+      if (file !== "codex") throw new Error("unexpected command");
+      return args[0] === "debug" ? JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
+        default_reasoning_level: "persistent" }] }) : "codex-cli 0.178.0";
+    },
+  }));
+  try {
+    assertClientCatalogCompatible(body);
+    expect(readFileSync(path, "utf8")).toBe(before);
   } finally {
     observation.mockRestore();
   }
@@ -520,7 +548,8 @@ test("the connect observer carries the PATH version from the rejected catalog in
   const { catalogObserver } = await import("../../src/cli/connect");
   const runtime = await import("../../src/codex/runtime");
   const recovery = await import("../../src/codex/runtime-recovery");
-  const effort = await import("../../src/codex/catalog/effort");
+  const bundled = await import("../../src/codex/catalog/bundled");
+  const observe = bundled.loadBundledCatalogObservation;
   const resolve = runtime.resolveCodexRuntime, recover = recovery.recoverCodexRuntimeForCatalog;
   const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [{ effort: "max" }] }] });
   for (const [version, override, preselected, upgrade] of [
@@ -540,14 +569,23 @@ test("the connect observer carries the PATH version from the rejected catalog in
       },
     };
     // Run both real drivers against one disposable home. The observer supplies the version.
-    const resolution = spyOn(runtime, "resolveCodexRuntime").mockImplementation(opts => resolve({ ...isolated, ...opts }));
+    const resolution = spyOn(runtime, "resolveCodexRuntime").mockImplementation(opts => resolve({ ...opts, ...isolated }));
     const handover = spyOn(recovery, "recoverCodexRuntimeForCatalog")
       .mockImplementation((accepts, opts) => recover(accepts, { ...isolated, ...opts }));
-    const ladder = spyOn(effort, "codexSupportedReasoningEfforts").mockImplementation(opts =>
-      isolated.supportedEfforts({ command: opts!.commandCandidates!()[0]! }));
+    const ladder = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
+      ...isolated, ...opts,
+      execFileSync(file, args) {
+        if (args[0] !== "debug") return isolated.execFileSync(file);
+        return JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
+          default_reasoning_level: file === f.newer ? "max" : "high" }] });
+      },
+    }));
     try {
       const state = { repinned: false };
-      const observer = catalogObserver(preselected ? { selectedCodexRuntime: resolve({ ...isolated, discoverAlternatives: false }).runtime } : undefined, state);
+      // A status selection can predate the sync. It must not authorize a write or a downgrade.
+      const observer = catalogObserver(preselected
+        ? { selectedCodexRuntime: { command: f.newer, version: "0.178.0", source: "installed" } }
+        : undefined, state);
       const check = () => assertClientCatalogCompatible(catalog, observer);
       if (upgrade) check();
       else expect(check).toThrow(ClientCatalogIncompatibleError);
@@ -556,7 +594,8 @@ test("the connect observer carries the PATH version from the rejected catalog in
       expect(state.repinned).toBe(upgrade);
       if (upgrade) {
         expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.newer);
-        expect(observer.supportedEfforts?.()).toEqual(new Set(["max"]));
+        // The real ladder also grants Persistent from CLI 0.177.0 onwards.
+        expect(observer.supportedEfforts?.()).toEqual(new Set(["max", "persistent"]));
       } else expect(existsSync(path)).toBe(false);
     } finally {
       ladder.mockRestore(); handover.mockRestore(); resolution.mockRestore();

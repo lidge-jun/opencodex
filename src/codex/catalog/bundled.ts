@@ -488,10 +488,10 @@ export function loadBundledCatalogObservation(
   const after = observeCodexRuntimeSelection(runtimeDeps);
   if (after.bytes !== stamp.bytes || after.envPath !== stamp.envPath) throw new Error(changed);
   return { ...observation, confirmSelection(accepts) {
-    // Bare commands and relative paths can select different binaries in another process.
-    if (!isAbsolute(runtime.command)) throw new Error("Use an absolute CODEX_CLI_PATH for catalog sync.");
     const same = stamp.bytes && parsePersistedCodexRuntime(stamp.bytes)?.command === runtime.command;
     if (same && runtime.source !== "environment") return;
+    // Only a new selection or an explicit override must name an absolute path.
+    if (!isAbsolute(runtime.command)) throw new Error("Use an absolute CODEX_CLI_PATH for catalog sync.");
     // A saved discovery can be superseded by an installed CLI. Check what a consumer
     // without this invocation's override would use, retaining the recovery trust boundary.
     const env: NodeJS.ProcessEnv = {};
