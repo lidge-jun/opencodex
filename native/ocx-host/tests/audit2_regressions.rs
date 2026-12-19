@@ -444,6 +444,56 @@ async fn p1_h7_config_validation_and_top_level_allow_private_inheritance() {
 }
 
 #[tokio::test]
+async fn model_log_budget_rejects_before_dispatch_and_usage() {
+    let home = TestHome::new("model_limit");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let observed = hits.clone();
+    let provider = start_raw_upstream(move |mut sock, _| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        async move {
+            let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await;
+        }
+    }).await;
+    let server = spawn_host(&home, make_host_config(provider, provider)).await;
+    for model in [
+        "a".repeat(1025),
+        "界".repeat(342),
+        format!("p1/{}", "b".repeat(1022)),
+    ] {
+        let (status, _, data) = send_http(
+            server.port(),
+            Method::POST,
+            "/v1/responses",
+            None,
+            Some(Bytes::from(
+                json!({"model": model, "input":"ok"}).to_string(),
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!String::from_utf8_lossy(&data).contains(&model));
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        get_admin_json(server.port(), "/api/logs").await["logs"],
+        json!([])
+    );
+    let (status, _, _) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(Bytes::from(
+            json!({"model": "a".repeat(1024), "input":"ok"}).to_string(),
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn p1_s2_bounded_logs_fifo_honest_total_and_async_jsonl_flush() {
     let home = TestHome::new("p1_s2");
     let state = HostState::new(HostConfig::default(), home.dir.clone(), "tok".to_owned(), 0);

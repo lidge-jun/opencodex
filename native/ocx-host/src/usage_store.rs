@@ -5,6 +5,13 @@
 //! Usage is also kept per UTC day for the last 30 days, which answers `range=today`,
 //! `7d` and `30d` exactly: like `rangeWindow` in `src/usage/summary.ts`, a window
 //! starts at the beginning of the day 0, 6 or 29 days back (this host reports UTC).
+//!
+//! Before an upgrade, stop older writers and confirm they have exited or flushed.
+//! Only cooperating writers honor the append lock. At the 128 MiB ceiling, stop
+//! the host, archive the complete ledger outside the active path and verify the
+//! archive before starting a fresh ledger. Existing rows are never truncated.
+//! The new ledger reports only its own history. Missing rows cannot be restored
+//! from a warning, and a permanently unavailable sink cannot store that warning.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -19,6 +26,52 @@ const DAY_MS: i64 = 86_400_000;
 const RETAINED_DAYS: i64 = 30;
 /// Longest `usage.jsonl` line read back; longer lines are skipped.
 const MAX_RELOAD_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// A best-effort warning in the ledger, never a request or a usage estimate.
+pub(crate) const PERSISTENCE_GAP: &str = r#"{"usagePersistenceWarning":true}"#;
+
+/// Owned by the sole writer. A failed marker holds no lock while idle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GapState {
+    Clean,
+    Pending,
+    Persisted,
+}
+
+impl GapState {
+    pub(crate) fn append(
+        &mut self,
+        sink: &mut impl FnMut(&str, &str) -> Result<(), String>,
+        request: Option<(&str, &str)>,
+    ) -> Result<(), String> {
+        if let Some((id, line)) = request {
+            if let Err(err) = sink(id, line) {
+                if *self == Self::Clean {
+                    *self = Self::Pending;
+                }
+                return Err(err);
+            }
+            if *self != Self::Pending {
+                return Ok(());
+            }
+        } else if *self == Self::Persisted {
+            // An ordinary append can recover a gap while a marker waits in the queue.
+            return Ok(());
+        }
+
+        // Each successful row can recover a missing marker once. Only an
+        // explicit gap gets a delayed retry. Requests are never sent twice.
+        *self = Self::Pending;
+        let mut result = sink("gap", PERSISTENCE_GAP);
+        if result.is_err() && request.is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            result = sink("gap", PERSISTENCE_GAP);
+        }
+        if result.is_ok() {
+            *self = Self::Persisted;
+        }
+        result
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsageRange {
@@ -61,14 +114,23 @@ impl UsageRange {
 
 #[derive(Default)]
 pub(crate) struct LogStore {
-    pub(crate) entries: VecDeque<RequestLogEntry>,
+    pub(crate) entries: VecDeque<(RequestLogEntry, usize)>,
+    pub(crate) retained_bytes: usize,
+    pub(crate) persistence_warning: bool,
+    pub(crate) has_local_records: bool,
     pub(crate) total_count: u64,
     pub(crate) summary: UsageSummary,
     days: BTreeMap<i64, UsageSummary>,
 }
 
 impl LogStore {
-    pub(crate) fn record(&mut self, entry: RequestLogEntry, now_ms: i64) {
+    pub(crate) fn record(
+        &mut self,
+        entry: RequestLogEntry,
+        now_ms: i64,
+        bytes: usize,
+        limit: usize,
+    ) {
         accumulate_usage(&mut self.summary, &entry);
         if let Some(day) = parse_iso8601_ms(&entry.timestamp).map(|ms| ms.div_euclid(DAY_MS)) {
             accumulate_usage(self.days.entry(day).or_default(), &entry);
@@ -76,10 +138,17 @@ impl LogStore {
         let oldest = now_ms.div_euclid(DAY_MS) - (RETAINED_DAYS - 1);
         self.days = self.days.split_off(&oldest);
         self.total_count = self.total_count.saturating_add(1);
-        if self.entries.len() >= MAX_IN_MEMORY_LOGS {
-            self.entries.pop_front();
+        if bytes > limit {
+            return;
         }
-        self.entries.push_back(entry);
+        while self.entries.len() >= MAX_IN_MEMORY_LOGS || self.retained_bytes > limit - bytes {
+            let Some((_, evicted)) = self.entries.pop_front() else {
+                break;
+            };
+            self.retained_bytes -= evicted;
+        }
+        self.retained_bytes += bytes;
+        self.entries.push_back((entry, bytes));
     }
 
     /// Summary for `range` and the window start in Unix ms (`None` for `all`).
@@ -102,64 +171,76 @@ impl LogStore {
         (total, Some(first_day * DAY_MS))
     }
 
-    /// Read `usage.jsonl` back: the store, the number of lines skipped as unreadable, and
-    /// an I/O error that stopped the read. A missing file is an empty history, not an
-    /// error; any other open or read failure is reported, so a caller holding a known
-    /// history can keep it instead of replacing it with what little was read.
-    pub(crate) fn load_jsonl(path: &Path, now_ms: i64) -> LoadedHistory {
+    /// A missing ledger is empty. Skip malformed rows, but propagate I/O
+    /// errors so the caller can never install a partially read history.
+    pub(crate) fn load_jsonl(path: &Path, now_ms: i64) -> io::Result<(Self, u64)> {
+        Self::load_jsonl_with_limit(path, now_ms, crate::state::MAX_RETAINED_LOG_BYTES)
+    }
+
+    pub(crate) fn load_jsonl_with_limit(
+        path: &Path,
+        now_ms: i64,
+        limit: usize,
+    ) -> io::Result<(Self, u64)> {
         let mut store = Self::default();
         let file = match File::open(path) {
             Ok(file) => file,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return LoadedHistory { store, skipped: 0, read_error: None };
-            }
-            Err(err) => return LoadedHistory { store, skipped: 0, read_error: Some(err) },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((store, 0)),
+            Err(e) => return Err(e),
         };
+        // Hosts now retain ownership through the drain. Check for a busy file
+        // as well, e.g. when upgrading from a writer without that guarantee.
+        file.try_lock_shared()?;
+        // A refused row leaves no record on disk. Warn conservatively when
+        // the remaining space cannot fit every admissible row plus its LF.
+        store.persistence_warning = crate::state::usage_near_limit(file.metadata()?.len());
+        store.read_history(BufReader::new(file), now_ms, limit)
+    }
+
+    fn read_history(
+        mut self,
+        mut reader: impl BufRead,
+        now_ms: i64,
+        limit: usize,
+    ) -> io::Result<(Self, u64)> {
         let mut skipped = 0u64;
-        let mut read_error = None;
-        let mut reader = BufReader::new(file);
         let mut line = Vec::new();
         loop {
             line.clear();
-            match reader
+            if reader
                 .by_ref()
                 .take(MAX_RELOAD_LINE_BYTES as u64 + 1)
-                .read_until(b'\n', &mut line)
+                .read_until(b'\n', &mut line)?
+                == 0
             {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(err) => {
-                    skipped += 1;
-                    read_error = Some(err);
-                    break;
-                }
+                break;
             }
             if line.len() > MAX_RELOAD_LINE_BYTES && line.last() != Some(&b'\n') {
                 // Over-long line: skip the rest of it one buffer at a time.
                 skipped += 1;
-                if discard_through_newline(&mut reader).is_err() {
-                    break;
-                }
+                discard_through_newline(&mut reader)?;
                 continue;
             }
             let text = line.trim_ascii();
+            if text == PERSISTENCE_GAP.as_bytes() {
+                self.persistence_warning = true;
+                continue;
+            }
             if text.is_empty() {
                 continue;
             }
             match serde_json::from_slice::<RequestLogEntry>(text) {
-                Ok(entry) => store.record(entry, now_ms),
+                Ok(entry) => {
+                    // Omitted fields and whitespace can change length on replay.
+                    // Charge the same representation as HostState::record_request.
+                    let bytes = serde_json::to_string(&entry)?.len();
+                    self.record(entry, now_ms, bytes, limit);
+                }
                 Err(_) => skipped += 1,
             }
         }
-        LoadedHistory { store, skipped, read_error }
+        Ok((self, skipped))
     }
-}
-
-/// What `LogStore::load_jsonl` read back.
-pub(crate) struct LoadedHistory {
-    pub store: LogStore,
-    pub skipped: u64,
-    pub read_error: Option<io::Error>,
 }
 
 /// Consume input through the next newline (or EOF) without collecting it, holding at
@@ -341,6 +422,198 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::{UsageRange, civil_from_days, now_iso8601_utc, parse_iso8601_ms};
+
+    #[test]
+    fn only_the_gap_retries_and_replay_still_reports_the_omission() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&calls);
+        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |_, line| {
+            let mut seen = observed.lock().unwrap();
+            seen.push(line.to_owned());
+            if seen.len() == 1 {
+                return Err("temporary marker failure".to_owned());
+            }
+            Ok(())
+        });
+        let case: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/usage-retention-case.json")).unwrap();
+        let row = serde_json::to_string(&case["ledger"][0]).unwrap();
+        writer.enqueue_line(
+            "dropped".into(),
+            String::with_capacity(16 * 1024 * 1024 + 1),
+        );
+        writer.enqueue_line("first".into(), row.clone());
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        let seen = calls.lock().unwrap();
+        assert_eq!(
+            seen.as_slice(),
+            [super::PERSISTENCE_GAP, super::PERSISTENCE_GAP, &row]
+        );
+        let persisted = seen[1..].join("\n");
+        let (replayed, skipped) = super::LogStore::default()
+            .read_history(persisted.as_bytes(), 0, 4096)
+            .unwrap();
+        assert_eq!((replayed.total_count, skipped), (1, 0));
+        assert!(replayed.persistence_warning);
+    }
+
+    #[test]
+    fn deferred_gap_recovers_on_a_later_success_without_another_overflow() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |_, line| {
+            let mut events = seen.lock().unwrap();
+            events.push(line.to_owned());
+            if events.len() <= 2 {
+                return Err("temporarily unavailable".to_owned());
+            }
+            Ok(())
+        });
+        let deadline = Duration::from_secs(2);
+        writer.enqueue_line(
+            "dropped".into(),
+            String::with_capacity(16 * 1024 * 1024 + 1),
+        );
+        assert!(writer.flush_bounded(deadline));
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        let case: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/usage-retention-case.json")).unwrap();
+        let row = serde_json::to_string(&case["ledger"][0]).unwrap();
+        writer.enqueue_line("first".into(), row.clone());
+        writer.enqueue_line(
+            "next".into(),
+            serde_json::to_string(&case["ledger"][2]).unwrap(),
+        );
+        assert!(writer.flush_bounded(deadline));
+        let events = calls.lock().unwrap();
+        assert_eq!(events.len(), 5);
+        assert_eq!(events[2], row);
+        assert_eq!(events[3], super::PERSISTENCE_GAP);
+        let ledger = events[2..].join("\n");
+        let (store, skipped) = super::LogStore::default()
+            .read_history(ledger.as_bytes(), 0, 4096)
+            .unwrap();
+        assert_eq!((store.total_count, skipped), (2, 0));
+        assert!(store.persistence_warning);
+    }
+
+    #[test]
+    fn lost_request_marks_recovery_without_resending_or_duplicate_markers() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (sent, seen) = mpsc::channel();
+        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |id, _| {
+            sent.send(id.to_owned()).unwrap();
+            if id == "lost" {
+                return Err("append failed".to_owned());
+            }
+            Ok(())
+        });
+        for id in ["lost", "recovered", "next"] {
+            writer.enqueue_line(id.into(), "{}".into());
+        }
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        assert_eq!(writer.failures(), 1);
+        let calls = seen.try_iter().collect::<Vec<_>>();
+        assert_eq!(calls, ["lost", "recovered", "gap", "next"]);
+    }
+
+    #[test]
+    fn later_refusal_rearms_a_failed_marker_without_any_ordinary_row() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (sent, seen) = mpsc::channel();
+        let mut attempts = 0;
+        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |_, line| {
+            sent.send(line.to_owned()).unwrap();
+            attempts += 1;
+            if attempts <= 2 {
+                return Err("marker unavailable".to_owned());
+            }
+            Ok(())
+        });
+        for _ in 0..3 {
+            writer.enqueue_line("lost".into(), String::with_capacity(16 * 1024 * 1024 + 1));
+            assert!(writer.flush_bounded(Duration::from_secs(2)));
+        }
+        assert_eq!(
+            seen.try_iter().collect::<Vec<_>>(),
+            [super::PERSISTENCE_GAP; 3]
+        );
+        assert_eq!(writer.failures(), 4);
+    }
+
+    #[test]
+    fn failed_marker_stops_after_two_attempts_and_does_not_retry_requests() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (sent, seen) = mpsc::channel();
+        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |id, _| {
+            sent.send(id.to_owned()).unwrap();
+            Err("unwritable ledger".to_owned())
+        });
+        writer.enqueue_line(
+            "dropped".into(),
+            String::with_capacity(16 * 1024 * 1024 + 1),
+        );
+        writer.enqueue_line("ordinary".into(), "{}".into());
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        assert_eq!(
+            seen.try_iter().collect::<Vec<_>>(),
+            ["gap", "gap", "ordinary"]
+        );
+    }
+
+    #[test]
+    fn io_errors_never_publish_a_prefix_of_history() {
+        use super::{LogStore, MAX_RELOAD_LINE_BYTES};
+        use std::io::{self, BufReader, Read};
+
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("test read error"))
+            }
+        }
+
+        let row = br#"{"requestId":"one","logicalRequestId":"one","timestamp":"2024-01-01T00:00:00Z","provider":"p","model":"m","requestedModel":"m","status":429,"closeReason":"cooldown","usageStatus":"unreported","attempts":[]}
+"#;
+        let read = |suffix_len: usize| {
+            let prefix = row
+                .as_slice()
+                .chain(io::repeat(b'x').take(suffix_len as u64));
+            LogStore::default().read_history(BufReader::new(prefix.chain(Broken)), 0, 4096)
+        };
+        assert!(read(0).is_err());
+        assert!(read(MAX_RELOAD_LINE_BYTES + 1).is_err());
+        let (recovered, skipped) = LogStore::default()
+            .read_history(row.as_slice(), 0, 4096)
+            .unwrap();
+        assert_eq!((recovered.total_count, skipped), (1, 0));
+        assert!(recovered.entries[0].0.spend.is_none());
+        assert_eq!(recovered.summary.sends, 0);
+
+        // The input omitted nullable fields. Replay must charge the same
+        // serialized size as a live request even if the wire row is smaller.
+        let entry = &recovered.entries[0].0;
+        let bytes = serde_json::to_string(entry).unwrap().len();
+        assert!(bytes > row.len());
+        assert_eq!(recovered.retained_bytes, bytes);
+        let (tight, _) = LogStore::default()
+            .read_history(row.as_slice(), 0, bytes - 1)
+            .unwrap();
+        assert!(tight.entries.is_empty());
+        assert_eq!(tight.summary.requests, 1);
+    }
 
     #[test]
     fn parses_written_timestamps_and_ranges() {
