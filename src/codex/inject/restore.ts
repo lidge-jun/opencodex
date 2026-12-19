@@ -50,7 +50,11 @@ import {
 import {
   CODEX_CONFIG_PATH,
   DEFAULT_CATALOG_PATH,
+  activeCodexConfigPath,
   getCodexHome,
+  defaultCodexCatalogPathForConfig,
+  hasUnboundCodexCatalog,
+  sameCodexCatalogPath,
   tomlString,
 } from "../paths";
 import {
@@ -372,6 +376,8 @@ export function resolveRestoreHistoryDisposition(
 }
 
 export interface RestoreConfigOptions {
+  /** A stop restores local routing while preserving the catalog served to remote hub clients. */
+  stopping?: boolean;
   /** Strip `[model_providers.opencodex]` too, accepting that tagged threads stop opening. */
   removeProviderTable?: boolean;
   /** Synchronous caller policy and exclusion, repeated at every async restore write boundary. */
@@ -546,22 +552,34 @@ function restoreCodexCatalogArtifact(
 ): CodexRestoreCatalogResult {
   const owningCodexHome = getCodexHome();
   try {
-    const restored = withCatalogWriteSerialization(owningCodexHome, permit => guardedRestoreWrite(options, () =>
-      revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())
-        ? null
-        : restoreCodexCatalogWithPermit(permit, owningCodexHome, journaledCatalogPath)),
-      { intent: "restore", writer: "codex-restore" });
-    return restored.kind === "completed" && restored.value !== null
-      ? { state: "ok", changed: restored.value.removed > 0, ...restored.value, message: "Codex catalog restored." }
-      : restored.kind === "completed"
-        ? {
-            state: "skipped", changed: false, removed: 0, kept: 0, path: null,
-            message: "Codex integration was re-enabled; native catalog restoration was skipped.",
-          }
-        : {
-            state: "failed", changed: false, removed: 0, kept: 0, path: DEFAULT_CATALOG_PATH,
-            message: `Codex catalog could not be restored: ${restored.reason}.`,
-          };
+    const restored = withCatalogWriteSerialization(owningCodexHome, permit => guardedRestoreWrite(options, () => {
+      // A retained model_catalog_json still feeds native Codex after routing is removed.
+      // Preserve only the unbound hub catalog that /v1/catalog needs across restarts.
+      if (options.stopping && loadConfig().runtimeRole === "hub" && journaledCatalogPath) {
+        const path = activeCodexConfigPath();
+        if (hasUnboundCodexCatalog(path) && sameCodexCatalogPath(path, journaledCatalogPath, defaultCodexCatalogPathForConfig(path))) {
+          return "hub" as const;
+        }
+      }
+      if (revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) return null;
+      return restoreCodexCatalogWithPermit(permit, owningCodexHome, journaledCatalogPath);
+    }), { intent: "restore", writer: "codex-restore" });
+    if (restored.kind === "unavailable") {
+      return {
+        state: "failed", changed: false, removed: 0, kept: 0, path: DEFAULT_CATALOG_PATH,
+        message: `Codex catalog could not be restored: ${restored.reason}.`,
+      };
+    }
+    if (restored.value === "hub" || restored.value === null) {
+      return {
+        state: "skipped", changed: false, removed: 0, kept: 0,
+        path: restored.value === "hub" ? journaledCatalogPath : null,
+        message: restored.value === "hub"
+          ? "Hub catalog preserved for remote clients."
+          : "Codex integration was re-enabled; native catalog restoration was skipped.",
+      };
+    }
+    return { state: "ok", changed: restored.value.removed > 0, ...restored.value, message: "Codex catalog restored." };
   } catch (error) {
     return {
       state: "failed", changed: false, removed: 0, kept: 0, path: DEFAULT_CATALOG_PATH,

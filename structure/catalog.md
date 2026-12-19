@@ -77,7 +77,7 @@ provider-wide fallback. Exact model output limits precede the provider default o
   (`catalog-backup-<id>.json`), and the legacy unsuffixed `catalog-backup.json` is retained in
   addition for the default catalog, so a restore resolves the backup for the catalog it is restoring
   rather than assuming a single file; restoration omits retired bare and trusted account-qualified
-  native rows from the output without rewriting the pristine backup or unrelated snapshots;
+  native rows from the output without rewriting the pristine backup or unrelated snapshots. Hub stops retain the unbound server catalog for `/v1/catalog` across restarts. Catalogs still bound to local Codex receive native cleanup. Explicit restore and uninstall still clean it;
 - invalidates `$CODEX_HOME/models_cache.json` when model visibility changes.
 
 Per-catalog hashed backups are recorded only after `src/codex/catalog/parsing.ts` writes or `src/codex/internal/catalog-writer.ts` publishes a new one;

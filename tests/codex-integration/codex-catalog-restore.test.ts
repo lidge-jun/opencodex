@@ -1,11 +1,12 @@
 // Holds INV-RESTORE-01 from structure/overview.md; keep the id here if this file is split or renamed.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as codexPaths from "../../src/codex/paths";
 import { restoreCodexCatalog } from "../../src/codex/catalog";
 import { resolveCodexCatalogSerializationDatabasePath, resolveEffectiveUserIdentity } from "../../src/codex/user-identity";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
@@ -54,8 +55,13 @@ describe("Codex catalog restore", () => {
     try {
       await flushWindowsSecretAclReapsBeforeRemoval(codexHome);
       await flushWindowsSecretAclReapsBeforeRemoval(opencodexHome);
+      const databases = [catalogDatabasePath];
+      const client = join(codexHome, "client");
+      if (existsSync(client)) {
+        databases.push(resolveCodexCatalogSerializationDatabasePath(resolveEffectiveUserIdentity(), realpathSync.native(client)));
+      }
       for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-        rmSync(`${catalogDatabasePath}${suffix}`, { force: true });
+        for (const database of databases) rmSync(`${database}${suffix}`, { force: true });
       }
       if (existsSync(codexHome)) removeTreeWithRetry(codexHome);
       if (existsSync(opencodexHome)) removeTreeWithRetry(opencodexHome);
@@ -64,6 +70,101 @@ describe("Codex catalog restore", () => {
       else process.env.CODEX_HOME = previousCodexHome;
       if (previousOpencodexHome === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = previousOpencodexHome;
+    }
+  });
+
+  for (const mode of ["sync", "async"]) {
+    test(`a hub keeps routed identities through ${mode} shutdown, restart and client cache sync`, () => {
+      const catalogPath = join(codexHome, "opencodex-catalog.json");
+      const models = [
+        { slug: "gpt-5", visibility: "list" },
+        { slug: "mock/first", visibility: "list" },
+        { slug: "mock/second", visibility: "hide" },
+      ];
+      writeFileSync(catalogPath, JSON.stringify({ models }));
+      const stopped = runScript(codexHome, opencodexHome, `
+        import { loadConfig, saveConfig } from "./src/config";
+        import { restoreNativeCodex, restoreNativeCodexAsync } from "./src/codex/inject";
+        saveConfig({ ...loadConfig(), runtimeRole: "hub" });
+        const options = { stopping: true };
+        const result = ${mode === "sync" ? "restoreNativeCodex(options)" : "await restoreNativeCodexAsync(options)"};
+        console.log(JSON.stringify(result.artifacts.catalog));
+      `);
+      expect(stopped.status).toBe(0);
+      const restarted = runScript(codexHome, opencodexHome, `
+        import { loadConfig } from "./src/config";
+        import { syncCodexOnStartIfEnabled } from "./src/codex/desired-state";
+        import { serializePersistedCatalog } from "./src/server/catalog-download";
+        const config = loadConfig();
+        if ((await syncCodexOnStartIfEnabled(config.port, config)).ran) throw Error("unexpected local injection");
+        console.log((await serializePersistedCatalog(config)).body);
+      `);
+      expect(restarted.status).toBe(0);
+      expect(JSON.parse(restarted.stdout).models).toEqual(models);
+      expect(JSON.parse(stopped.stdout).state).toBe("skipped");
+      const client = join(codexHome, "client");
+      mkdirSync(client);
+      writeFileSync(join(client, "opencodex-catalog.json"), restarted.stdout);
+      const synced = runScript(client, opencodexHome, `
+        import { invalidateCodexModelsCache } from "./src/codex/catalog/sync";
+        invalidateCodexModelsCache({ allowWhenDesiredDisabled: true });
+      `);
+      expect(synced.status).toBe(0);
+      const cache = JSON.parse(readFileSync(join(client, "models_cache.json"), "utf8"));
+      expect(cache.models).toEqual(models);
+    });
+  }
+
+  test("hub preservation requires positive evidence that native Codex has no binding", () => {
+    const path = join(codexHome, "config.toml");
+    expect(codexPaths.hasUnboundCodexCatalog(path)).toBe(true);
+    writeFileSync(path, 'model = "fixture"');
+    expect(codexPaths.hasUnboundCodexCatalog(path)).toBe(true);
+    writeFileSync(path, 'model_catalog_json = "opencodex-catalog.json"');
+    expect(codexPaths.hasUnboundCodexCatalog(path)).toBe(false);
+    writeFileSync(path, 'model_catalog_json = "unterminated');
+    expect(codexPaths.hasUnboundCodexCatalog(path)).toBe(false);
+    expect(codexPaths.hasUnboundCodexCatalog(codexHome)).toBe(false);
+  });
+
+  test("hub stop restores a custom catalog still bound to local Codex after journal restore", () => {
+    const path = join(codexHome, "custom.json");
+    const configPath = join(codexHome, "config.toml");
+    const binding = 'model_catalog_json = "custom.json"';
+    writeFileSync(configPath, binding + "\n");
+    writeFileSync(path, JSON.stringify({ models: [{ slug: "mock/first" }, { slug: "gpt-5" }] }));
+    const stopped = runScript(codexHome, opencodexHome, `
+      import { loadConfig, saveConfig } from "./src/config";
+      import { injectCodexConfig, restoreNativeCodex } from "./src/codex/inject";
+      import { readCodexCatalogPath } from "./src/codex/paths";
+      const config = {
+        ...loadConfig(), runtimeRole: "hub", hostname: "100.64.0.10",
+        unauthenticatedLoopbackListener: { enabled: true, port: 10102 },
+      };
+      saveConfig(config);
+      const injected = await injectCodexConfig(config.port, config, { catalogPath: readCodexCatalogPath() });
+      if (!injected.success) throw Error(injected.message);
+      const result = restoreNativeCodex({ stopping: true });
+      console.log(JSON.stringify(result.artifacts.catalog));
+    `);
+    expect(stopped.status).toBe(0);
+    expect(JSON.parse(stopped.stdout).removed).toBe(1);
+    expect(readFileSync(configPath, "utf8").trim()).toBe(binding);
+    expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual([{ slug: "gpt-5" }]);
+  });
+
+  test("explicit hub restore and standalone stops still remove routed entries", () => {
+    for (const stopping of [false, true]) {
+      const path = join(codexHome, "opencodex-catalog.json");
+      writeFileSync(path, JSON.stringify({ models: [{ slug: "mock/first" }] }));
+      const restored = runScript(codexHome, opencodexHome, `
+        import { loadConfig, saveConfig } from "./src/config";
+        import { restoreNativeCodex } from "./src/codex/inject";
+        saveConfig({ ...loadConfig(), runtimeRole: "${stopping ? "standalone" : "hub"}" });
+        restoreNativeCodex({ stopping: ${stopping} });
+      `);
+      expect(restored.status).toBe(0);
+      expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual([]);
     }
   });
 

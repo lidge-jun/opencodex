@@ -452,7 +452,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
           process.exitCode = 1;
           break;
         }
-        const restore = await restoreNativeCodexAsync();
+        const restore = await restoreNativeCodexAsync({ stopping: true });
         if (restore.success) {
           console.log("✅ service stopped + native Codex restored.");
           // Success is not the whole answer when routing came down but the provider table

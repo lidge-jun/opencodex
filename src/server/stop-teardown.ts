@@ -154,7 +154,7 @@ export async function performStopTeardown(url: URL, io: StopTeardownIo = {}): Pr
   let grok: GrokStripResult;
   try {
     guard.run(() => {}); // Refuse pending ownership before entering an asynchronous writer.
-    const options = { withWriteGuard: guard.run };
+    const options = { stopping: true, withWriteGuard: guard.run };
     restore = io.restoreNativeCodex
       ? await io.restoreNativeCodex(options)
       : await (await import("../codex/inject")).restoreNativeCodexAsync(options);

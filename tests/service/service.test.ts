@@ -2426,9 +2426,9 @@ describe("service lifecycle cleanup ordering", () => {
 
     expect(stopCase).toContain("ops.stop();");
     expect(stopCase).toContain("await stopTrackedProxyForServiceCommand();");
-    expect(stopCase).toContain("restoreNativeCodexAsync();");
+    expect(stopCase).toContain("restoreNativeCodexAsync({ stopping: true });");
     expect(stopCase.indexOf("ops.stop();")).toBeLessThan(stopCase.indexOf("stopTrackedProxyForServiceCommand();"));
-    expect(stopCase.indexOf("stopTrackedProxyForServiceCommand();")).toBeLessThan(stopCase.indexOf("restoreNativeCodexAsync();"));
+    expect(stopCase.indexOf("stopTrackedProxyForServiceCommand();")).toBeLessThan(stopCase.indexOf("restoreNativeCodexAsync({ stopping: true });"));
   });
 
   test("direct service uninstall kills the tracked proxy before deleting service assets", async () => {
