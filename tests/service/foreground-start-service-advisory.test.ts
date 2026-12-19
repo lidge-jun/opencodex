@@ -289,7 +289,15 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
 
     return {
       child,
-      disposed: disposal.promise,
+      async waitForDisposal() {
+        // Fail before the 10 s advisory timeout can mask a missed output overflow.
+        const timer = setTimeout(() => disposal.reject(new Error("Advisory cleanup did not finish within 2 s")), 2_000);
+        try {
+          await disposal.promise;
+        } finally {
+          clearTimeout(timer);
+        }
+      },
       setTerminal(nextExitCode: number) { terminal = true; processSignaled = true; exitCode = nextExitCode; },
       state: () => ({ terminatedJobs, closedHandles, pipeDisposed, nativeDisposed, reapedUnstarted }),
     };
@@ -308,7 +316,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       launchWindows: () => fake.child,
     });
     try {
-      await fake.disposed;
+      await fake.waitForDisposal();
       expect(warnings).toEqual(["windows advisory"]);
       // Later CLI shutdown (both async and synchronous exit paths) must not call
       // TerminateJobObject with an already-closed job handle that Windows could reuse.
@@ -338,7 +346,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
     });
     try {
       // Job termination and final disposal can run on separate polling ticks.
-      await fake.disposed;
+      await fake.waitForDisposal();
       expect(warnings).toEqual([]);
       expect(fake.state().terminatedJobs).toEqual([{ job: 0x100n, code: 1 }]);
       expect(fake.state().pipeDisposed).toBe(1);
@@ -402,7 +410,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
 
       // Once the slow job finally becomes terminal, backoff polling disposes all handles cleanly.
       externallyTerminal = true;
-      await fake.disposed;
+      await fake.waitForDisposal();
       expect(fake.state().pipeDisposed).toBe(1);
       expect(fake.state().closedHandles).toEqual([0x200n, 0x100n]);
       expect(fake.state().nativeDisposed).toBe(1);
@@ -424,7 +432,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       launchWindows: () => fake.child,
     });
     try {
-      await fake.disposed;
+      await fake.waitForDisposal();
       expect(warnings).toEqual([]);
       expect(fake.state().terminatedJobs).toEqual([{ job: 0x100n, code: 1 }]);
     } finally {
@@ -453,7 +461,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       platform: "win32",
       launchWindows: () => alreadyReaped.child,
     });
-    await alreadyReaped.disposed;
+    await alreadyReaped.waitForDisposal();
     expect(alreadyReaped.state().reapedUnstarted).toBe(0);
     expect(alreadyReaped.state().pipeDisposed).toBe(1);
     expect(alreadyReaped.state().closedHandles).toEqual([0x200n, 0x100n]);
@@ -489,7 +497,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       // Once TerminateProcess finally succeeds and process signals, handles are disposed cleanly
       // and later stop() calls never touch the closed handle.
       allowUnstartedReap = true;
-      await failedReapSetup.disposed;
+      await failedReapSetup.waitForDisposal();
       expect(failedReapSetup.state().reapedUnstarted).toBeGreaterThanOrEqual(reapRetries + 1);
       expect(failedReapSetup.state().pipeDisposed).toBe(1);
       expect(failedReapSetup.state().closedHandles).toEqual([0x200n, 0x100n]);
