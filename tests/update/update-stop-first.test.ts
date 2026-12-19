@@ -603,34 +603,6 @@ describe("update stops the running proxy before replacing files", () => {
     expect(launcherSource).toContain('existsSync(join(configDir(), "runtime-port.json"))');
   });
 
-  test("a refused post-stop decision exits before either lane can write package files", () => {
-    const nodeDecision = launcherSource.indexOf("const decision = decidePostStopUpdate({");
-    const nodeRefusal = launcherSource.indexOf("if (!decision.proceed)", nodeDecision);
-    const nodeExit = launcherSource.indexOf("process.exit(1);", nodeRefusal);
-    const nodeNpmWrite = launcherSource.indexOf("transactionalNpmUpdate({", nodeDecision);
-    const nodePnpmWrite = launcherSource.indexOf("runPnpmGlobalUpdate({", nodeDecision);
-    expect(nodeDecision).toBeGreaterThan(-1);
-    expect(nodeRefusal).toBeGreaterThan(nodeDecision);
-    expect(nodeExit).toBeGreaterThan(nodeRefusal);
-    expect(nodeNpmWrite).toBeGreaterThan(nodeExit);
-    expect(nodePnpmWrite).toBeGreaterThan(nodeExit);
-    expect(launcherSource.match(/transactionalNpmUpdate\(\{/g)).toHaveLength(1);
-    expect(launcherSource.match(/runPnpmGlobalUpdate\(\{/g)).toHaveLength(1);
-
-    const bunDecision = updateSource.indexOf("const decision = decidePostStopUpdate({");
-    const bunRefusal = updateSource.indexOf("if (!decision.proceed)", bunDecision);
-    const bunReturn = updateSource.indexOf("return 1;", bunRefusal);
-    const bunPnpmWrite = updateSource.indexOf("runPnpmGlobalUpdate({", bunDecision);
-    const bunPackageWrite = updateSource.indexOf('guardedSpawnSync(homePolicy.authorizeMutation, "package", target.bin, target.args', bunDecision);
-    expect(bunDecision).toBeGreaterThan(-1);
-    expect(bunRefusal).toBeGreaterThan(bunDecision);
-    expect(bunReturn).toBeGreaterThan(bunRefusal);
-    expect(bunPnpmWrite).toBeGreaterThan(bunReturn);
-    expect(bunPackageWrite).toBeGreaterThan(bunReturn);
-    expect(updateSource.match(/runPnpmGlobalUpdate\(\{/g)).toHaveLength(1);
-    expect(updateSource.match(/guardedSpawnSync\(homePolicy\.authorizeMutation, "package", target\.bin, target\.args/g)).toHaveLength(1);
-  });
-
   test("Windows package-manager paths resolve safely before stop and never use shell:true", () => {
     const updateResolveAt = updateSource.indexOf("const target = installer === \"pnpm\" && owner");
     const updateStopAt = updateSource.indexOf('selfLaunchArgv(["stop"])');

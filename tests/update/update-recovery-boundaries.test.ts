@@ -282,6 +282,40 @@ for (const [liveness, serviceInstalled, dashboard] of [["dead", true, false], ["
   });
 }
 
+for (const lane of ["Node", "Bun"] as const) {
+  test(`production ${lane} refused post-stop decision terminates before package replacement`, async () => {
+    const source = lane === "Node" ? node : bun;
+    const indent = lane === "Node" ? "      " : "    ";
+    const start = source.indexOf(`${indent}const historyOnlyStop = decision.reason === "history-only";`);
+    const end = source.indexOf(`${indent}if (historyOnlyStop || historyRestoreIncomplete()) {`, start);
+    expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
+    const events = { packageReplacements: 0, exits: [] as number[], errors: [] as string[] };
+    const terminal = new Error("fixture process exit");
+    const run = async (decision: { proceed: boolean; reason: string }) => {
+      const code = `${source.slice(start, end)}\npackageReplacement();\nreturn "continued";`;
+      return execute(code, {
+        decision, trayWasRunning: false, trayBeforeUpdate: { restoreOnFailure: false },
+        console: { log() {}, warn() {}, error: (line: string) => events.errors.push(line) },
+        stopFailedWithProxyDown: () => true, stoppedProxyGuidance: () => "fixture guidance",
+        capturedListen: { port: 19001, hostname: "127.0.0.1" }, bakePort: 19001, bakeHostname: "127.0.0.1", serviceWasInstalled: true,
+        postStopLiveness: "dead", historyRestoreIncomplete: () => false,
+        releaseUpdateLease() {}, dashboardStopToken: null, dashboardStopMarker: () => null, stopRes: { status: 1 },
+        process: { exit(code: number) { events.exits.push(code); throw terminal; } },
+        packageReplacement: () => { events.packageReplacements++; },
+      }).catch((error: unknown) => { if (error !== terminal) throw error; return "terminated"; });
+    };
+
+    expect(await run({ proceed: false, reason: "stop-failed" })).toBe(lane === "Node" ? "terminated" : 1);
+    expect(events.packageReplacements).toBe(0);
+    expect(events.exits).toEqual(lane === "Node" ? [1] : []);
+    expect(events.errors.join("\n").toLowerCase()).toContain("could not stop the running proxy");
+    expect(events.errors.join("\n")).toContain("fixture guidance");
+
+    expect(await run({ proceed: true, reason: "ok" })).toBe("continued");
+    expect(events.packageReplacements).toBe(1);
+  });
+}
+
 test("production Node full stop refuses lost service permission before Windows wrapper cleanup", async () => {
   const stop = section(node, "    const stopNeeded =", "    const replacementOwnership =");
   const childStop = section(readFileSync(repoPath("src/service/orchestration.ts"), "utf8"),
