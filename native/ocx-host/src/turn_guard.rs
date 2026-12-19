@@ -171,7 +171,7 @@ impl Drop for PreResponseGuard {
             usage: None,
             total_tokens: None,
             attempts: std::mem::take(&mut self.attempts),
-            spend,
+            spend: Some(spend),
         });
     }
 }
@@ -231,7 +231,7 @@ pub fn record_non_stream_final(
         }
         None => ("unreported".to_owned(), None, None),
     };
-    let spend = compute_spend(&attempts);
+    let spend = (!attempts.is_empty()).then(|| compute_spend(&attempts));
     state.record_request(RequestLogEntry {
         request_id: request_id.to_owned(),
         logical_request_id: request_id.to_owned(),
