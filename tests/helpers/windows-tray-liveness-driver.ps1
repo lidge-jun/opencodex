@@ -11,7 +11,7 @@ param(
   [Parameter(Mandatory = $true)][string]$CodexHome,
   [Parameter(Mandatory = $true)][string]$OpenCodexHome,
   [Parameter(Mandatory = $true)][string]$ResultPath,
-  [ValidateSet("Predicate", "ClientSequence", "RestartPid", "StartupProtected")][string]$Scenario = "Predicate"
+  [ValidateSet("Predicate", "ClientSequence", "RestartPid", "StartupProtected", "ReconnectSafety", "StopWatchdog")][string]$Scenario = "Predicate"
 )
 $ErrorActionPreference = "Stop"
 
@@ -22,9 +22,13 @@ if ($parseErrors.Count -gt 0) { throw "tray script parse failed: $($parseErrors[
 
 if ($Scenario -eq "Predicate") {
   $wanted = @("Test-TrayHealthOnline")
+} elseif ($Scenario -eq "StopWatchdog") {
+  $wanted = @("Get-StopWatchdogSeconds")
 } else {
   $wanted = @(
     "Get-TrayText",
+    "Maintain-UpdateBadgeProbe",
+    "Invoke-StartupHealthProbe",
     "Complete-PendingAction",
     "Read-ListenTarget",
     "Read-JsonUrl",
@@ -99,16 +103,33 @@ $actionLogPath = Join-Path $OpenCodexHome "tray-actions.log"
 $global:actionLog = New-Object System.Collections.ArrayList
 $global:trayNotifications = New-Object System.Collections.ArrayList
 $script:probeStarts = 0
+$script:startupProbeThrows = $false
 
 function Write-ActionLog([string]$Message) { [void]$global:actionLog.Add($Message) }
-function Start-StartupHealthProbe { $script:probeStarts++ }
 function Maintain-UpdateBadgeProbe([long]$Now) { }
 function Stop-StartupHealthProbe { }
 function Complete-StartupHealthProbe { }
 function Parse-StartupHealthText([string]$Text) { return $null }
+# Replace the loaded launcher with a deterministic stand-in; Update-TrayState's
+# Invoke-StartupHealthProbe wrapper remains the real one under test.
+function Start-StartupHealthProbe {
+  $script:probeStarts++
+  if ($script:startupProbeThrows) { throw "simulated probe failure" }
+  $script:startupHealth = [PSCustomObject]@{ status = "protected"; rebootSafe = $true }
+}
 function Start-OcxCommand([string[]]$CommandArgs, [switch]$TrackExit) {
   [void]$global:actionLog.Add("ocx:" + ($CommandArgs -join " "))
   return $false
+}
+
+function Start-StartupHealthProbe {
+  $script:probeStarts++
+  if ($script:startupProbeThrows) { throw "simulated probe failure" }
+  $script:startupHealth = [PSCustomObject]@{ status = "protected"; rebootSafe = $true }
+}
+
+function Invoke-TrayStateForTest {
+  Update-TrayState
 }
 
 # WinForms stand-ins: Update-TrayState only sets plain properties on these.
@@ -193,13 +214,29 @@ function Get-TickSnapshot {
 $ticks = New-Object System.Collections.ArrayList
 if ($Scenario -eq "ClientSequence") {
   for ($i = 0; $i -lt 3; $i++) {
-    Update-TrayState
+    Invoke-TrayStateForTest
     [void]$ticks.Add((Get-TickSnapshot))
   }
 } elseif ($Scenario -eq "StartupProtected") {
   $script:startupHealth = [PSCustomObject]@{ status = "protected"; rebootSafe = $true }
   Update-TrayState
   [void]$ticks.Add((Get-TickSnapshot))
+} elseif ($Scenario -eq "ReconnectSafety") {
+  $script:startupHealth = [PSCustomObject]@{ status = "protected"; rebootSafe = $true }
+  $script:startupHealthCheckedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $script:wasOnline = $true
+  $script:startupProbeThrows = $true
+  Invoke-TrayStateForTest
+  [void]$ticks.Add((Get-TickSnapshot))
+} elseif ($Scenario -eq "StopWatchdog") {
+  foreach ($value in @($null, "120000", "bad", "9007199254740992")) {
+    if ($null -eq $value) { [Environment]::SetEnvironmentVariable("OCX_STOP_DEADLINE_MS", $null, "Process") }
+    else { [Environment]::SetEnvironmentVariable("OCX_STOP_DEADLINE_MS", $value, "Process") }
+    [void]$ticks.Add([ordered]@{
+      value = $value
+      watchdog = [int](Get-StopWatchdogSeconds)
+    })
+  }
 } elseif ($Scenario -eq "RestartPid") {
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   $script:online = $true

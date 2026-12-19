@@ -198,6 +198,8 @@ function Start-StartupHealthProbe {
     $script:startupProbeStarted = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   } catch {
     Write-ActionLog "startup-health probe launch failed: $($_.Exception.GetType().Name)"
+    $script:startupHealth = $null
+    $script:startupHealthCheckedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     if ($null -ne $script:startupProbeProcess) {
       # Process.Start succeeded but the async pipe setup failed: Dispose alone
       # would leave the Bun child running, so terminate it before cleanup.
@@ -205,6 +207,15 @@ function Start-StartupHealthProbe {
     } else {
       Complete-StartupHealthProbe
     }
+  }
+}
+
+function Invoke-StartupHealthProbe {
+  try { Start-StartupHealthProbe }
+  catch {
+    Write-ActionLog "startup-health probe dispatch failed: $($_.Exception.GetType().Name)"
+    $script:startupHealth = $null
+    Complete-StartupHealthProbe
   }
 }
 
@@ -498,6 +509,23 @@ function Set-PendingAction([string]$Action, [int]$TimeoutSeconds) {
   return $true
 }
 
+function Get-StopWatchdogSeconds {
+  # The CLI inherits this same environment setting and rejects anything except a
+  # positive safe decimal integer. Invalid or absent values keep the 60s default.
+  # The tray adds the existing 15s polling margin on top of the CLI stop budget.
+  $budgetMs = 60000L
+  $raw = [Environment]::GetEnvironmentVariable("OCX_STOP_DEADLINE_MS")
+  if ($null -ne $raw) {
+    $trimmed = $raw.Trim()
+    $parsed = 0L
+    if ($trimmed -match '^[0-9]+$' -and $trimmed.Length -le 16 -and
+        [long]::TryParse($trimmed, [ref]$parsed) -and $parsed -gt 0 -and $parsed -le 9007199254740991L) {
+      $budgetMs = [Math]::Max($budgetMs, $parsed)
+    }
+  }
+  return [int][Math]::Ceiling($budgetMs / 1000.0) + 15
+}
+
 function Complete-PendingAction([bool]$Success) {
   if ($null -eq $script:pendingAction) { return }
   $action = $script:pendingAction
@@ -557,6 +585,12 @@ function Update-TrayState {
   $script:online = Test-TrayHealthOnline $health $script:port $target.pid
   $script:proxyPid = if ($script:online) { [int]$health.pid } else { $null }
   $cameOnline = $script:online -and -not $script:wasOnline
+  if ($cameOnline) {
+    # A restart-safety reading belongs to the listener that produced it. Route or
+    # service changes during an outage can invalidate it before a fresh probe returns.
+    $script:startupHealth = $null
+    $script:startupHealthCheckedAt = 0L
+  }
   $script:wasOnline = $script:online
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   Maintain-UpdateBadgeProbe $now
@@ -599,7 +633,7 @@ function Update-TrayState {
   if ($script:online -and ($cameOnline -or $refreshDue) -and $null -eq $script:startupProbeProcess) {
     # Record the attempt so launch failures and invalid results remain throttled.
     $script:startupHealthCheckedAt = $now
-    Start-StartupHealthProbe
+    Invoke-StartupHealthProbe
   }
   if ($script:online) {
     $statusItem.Text = (Get-TrayText "Proxy: Online (port $($script:port))" "代理: 在线 (端口 $($script:port))")
@@ -701,9 +735,9 @@ $startItem.add_Click({
   }
 })
 $stopItem.add_Click({
-  # Windows stop admits a 60s teardown/restoration budget. Keep the same 15s
-  # polling margin as Start for dispatch and the final process-result tick.
-  if (-not (Set-PendingAction "Stop Proxy" 75)) { return }
+  # Cover the CLI's teardown/restoration budget (60s by default, or an inherited
+  # OCX_STOP_DEADLINE_MS) plus the same 15s polling margin as Start.
+  if (-not (Set-PendingAction "Stop Proxy" (Get-StopWatchdogSeconds))) { return }
   $statusItem.Text = (Get-TrayText "Proxy: Stopping..." "代理: 停止中...")
   $stopProcess = Start-OcxCommand @("stop") -TrackExit
   if ($stopProcess -is [System.Diagnostics.Process]) {

@@ -373,9 +373,10 @@ describe("Windows tray packaging and command safety", () => {
     const startBudget = source.match(/Set-PendingAction "Start Proxy" (\d+)/);
     expect(startBudget).not.toBeNull();
     expect(Number(startBudget![1])).toBeGreaterThanOrEqual(75);
-    const stopBudget = source.match(/Set-PendingAction "Stop Proxy" (\d+)/);
-    expect(stopBudget).not.toBeNull();
-    expect(Number(stopBudget![1]) * 1000).toBe(DEFAULT_WINDOWS_STOP_DEADLINE_MS + 15_000);
+    expect(source).toContain('Set-PendingAction "Stop Proxy" (Get-StopWatchdogSeconds)');
+    expect(source).toContain("$budgetMs = 60000L");
+    expect(source).toContain("return [int][Math]::Ceiling($budgetMs / 1000.0) + 15");
+    expect(DEFAULT_WINDOWS_STOP_DEADLINE_MS).toBe(60_000);
     const restartBudget = source.match(/Set-PendingAction "Restart Proxy" (\d+)/);
     expect(restartBudget).not.toBeNull();
     expect(Number(restartBudget![1])).toBe(160);
@@ -1080,7 +1081,7 @@ describe("Windows tray packaging and command safety", () => {
   };
 
   async function runTrayLivenessDriver(
-    scenario: "Predicate" | "ClientSequence" | "RestartPid" | "StartupProtected",
+    scenario: "Predicate" | "ClientSequence" | "RestartPid" | "StartupProtected" | "ReconnectSafety" | "StopWatchdog",
     options: { initialPid?: number | null; responses?: ScriptedLivenessResponse[] } = {},
   ): Promise<LivenessVerdict> {
     const directory = mkdtempSync(join(tmpdir(), "ocx-tray-liveness-"));
@@ -1303,6 +1304,35 @@ describe("Windows tray packaging and command safety", () => {
     expect(tick.startEnabled).toBe(false);
     expect(tick.stopEnabled).toBe(true);
     expect(tick.restartEnabled).toBe(true);
+  }, { timeout: SPAWN_BUDGET_MS });
+
+  test("reconnecting client drops a cached restart-safety reading and stays unavailable after probe launch failure", async () => {
+    if (process.platform !== "win32") return;
+    const verdict = await runTrayLivenessDriver("ReconnectSafety", {
+      initialPid: 4343,
+      responses: [
+        { kind: "json", body: port => ({ service: "opencodex", role: "client", pid: 4343, port }) },
+      ],
+    });
+    expect(verdict.ticks).toHaveLength(1);
+    const tick = verdict.ticks![0];
+    expect(tick.online).toBe(true);
+    expect(tick.startupHealthNull).toBe(true);
+    expect(tick.startupHealthStatus).toBeNull();
+    expect(tick.safetyText).toBe("Restart safety: unavailable");
+    expect(tick.notifyIcon).toBe("warning-base");
+    expect(tick.probeStarts).toBe(1);
+  }, { timeout: SPAWN_BUDGET_MS });
+
+  test("stop watchdog covers default and configured deadlines with polling margin", async () => {
+    if (process.platform !== "win32") return;
+    const verdict = await runTrayLivenessDriver("StopWatchdog");
+    expect(verdict.ticks).toEqual([
+      { value: null, watchdog: 75 },
+      { value: "120000", watchdog: 135 },
+      { value: "bad", watchdog: 75 },
+      { value: "9007199254740992", watchdog: 75 },
+    ]);
   }, { timeout: SPAWN_BUDGET_MS });
 });
 import { ManagementRequest as Request } from "../helpers/management-auth";
