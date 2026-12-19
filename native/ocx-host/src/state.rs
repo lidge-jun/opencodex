@@ -131,11 +131,15 @@ pub struct UsageSummary {
 
 // Drop the last reference only after the sink returns, even when the host's
 // bounded shutdown flush timed out. No file handle is duplicated per row.
-type UsageLine = (String, String, Option<Arc<fs::File>>);
+enum UsageLine {
+    Request(String, String),
+    Gap,
+}
 
 #[derive(Default)]
 struct UsageWriterQueue {
-    lines: VecDeque<UsageLine>,
+    lines: VecDeque<(UsageLine, Option<Arc<fs::File>>)>,
+    gap_admitted: bool,
     home: Option<Arc<fs::File>>,
     retired: bool,
     // Includes the line held by the worker until its sink returns.
@@ -252,8 +256,14 @@ impl UsageLogWriter {
                             return;
                         }
                     };
-                    let bytes = item.0.capacity() + item.1.capacity();
-                    if let Err(msg) = sink(&item.0, &item.1) {
+                    let (bytes, result) = match &item.0 {
+                        UsageLine::Request(id, line) => {
+                            (id.capacity() + line.capacity(), sink(id, line))
+                        }
+                        UsageLine::Gap => (0, sink("gap", crate::usage_store::PERSISTENCE_GAP)),
+                    };
+                    let retry_gap = result.is_err() && matches!(item.0, UsageLine::Gap);
+                    if let Err(msg) = result {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
                         diagnostics::emit(msg);
                     }
@@ -263,6 +273,9 @@ impl UsageLogWriter {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     q.pending_bytes -= bytes;
+                    if retry_gap {
+                        q.gap_admitted = false;
+                    }
                     q.completed_seq = q.completed_seq.saturating_add(1);
                     worker_shared.done_cv.notify_all();
                 }
@@ -298,18 +311,24 @@ impl UsageLogWriter {
         let bytes = request_id.capacity().saturating_add(line.capacity());
         {
             let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-            if !q.shutdown
-                && !q.retired
-                && !q.worker_exited
-                && q.lines.len() < USAGE_WRITER_QUEUE_CAP
-                && bytes <= MAX_PENDING_LOG_BYTES.saturating_sub(q.pending_bytes)
-            {
+            let active = !q.shutdown && !q.retired && !q.worker_exited;
+            let room = bytes <= MAX_PENDING_LOG_BYTES.saturating_sub(q.pending_bytes);
+            if active && q.lines.len() < USAGE_WRITER_QUEUE_CAP && room {
                 q.pending_bytes += bytes;
                 let home = q.home.clone();
-                q.lines.push_back((request_id, line, home));
+                q.lines.push_back((UsageLine::Request(request_id, line), home));
                 q.enqueued_seq = q.enqueued_seq.saturating_add(1);
                 self.shared.work_cv.notify_one();
                 return;
+            }
+            // Reserve one metadata slot beyond the request limit. A gap owns
+            // no strings, but participates in the flush barrier and home lock.
+            if active && !q.gap_admitted {
+                let home = q.home.clone();
+                q.lines.push_back((UsageLine::Gap, home));
+                q.gap_admitted = true;
+                q.enqueued_seq = q.enqueued_seq.saturating_add(1);
+                self.shared.work_cv.notify_one();
             }
         }
         // The failure is counted first; the diagnostic is queued after the lock is released.

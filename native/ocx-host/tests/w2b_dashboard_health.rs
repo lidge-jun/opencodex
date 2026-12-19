@@ -319,6 +319,39 @@ fn usage_reload_waits_for_ownership_and_preserves_the_last_append() {
 }
 
 #[tokio::test]
+async fn usage_overflow_warning_survives_restart_without_a_phantom_request() {
+    let home = TestHome::new("usage_gap");
+    let state = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    state.acquire_home_lock().unwrap();
+    let now = SystemTime::now();
+    state.record_request(entry("kept", now, 7));
+    state.flush_usage_log_async().await;
+    for id in ["omitted-a", "omitted-b"] {
+        // Fill the byte budget deterministically without relying on a slow disk.
+        let mut oversized = entry(id, now, 11);
+        oversized.model = "x".repeat(16 * 1024 * 1024);
+        state.record_request(oversized);
+    }
+    state.record_request(entry("after", now, 13));
+    state.flush_usage_log_async().await;
+    assert_eq!(state.summarize_usage().total_tokens, 42);
+    assert_eq!(state.usage_write_failures(), 2);
+    state.release_home_lock();
+
+    let server = spawn_host(&home, HostConfig::default()).await;
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    let usage = get_admin_json(server.port(), "/api/usage").await;
+    assert_eq!(logs["usagePersistenceWarning"], true);
+    assert_eq!(usage["usagePersistenceWarning"], true);
+    assert_eq!(logs["total"], 2);
+    assert_eq!(usage["summary"]["totalTokens"], 20);
+    let ledger = fs::read_to_string(home.dir.join("usage.jsonl")).unwrap();
+    assert_eq!(ledger.lines().count(), 3);
+    assert!(!ledger.contains("omitted-"));
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn late_settlement_keeps_ownership_until_admitted_turns_and_writes_finish() {
     let home = TestHome::new("usage_late_settlement");
     let make_state =

@@ -19,6 +19,8 @@ const DAY_MS: i64 = 86_400_000;
 const RETAINED_DAYS: i64 = 30;
 /// Longest `usage.jsonl` line read back; longer lines are skipped.
 const MAX_RELOAD_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// A best-effort warning in the ledger, never a request or a usage estimate.
+pub(crate) const PERSISTENCE_GAP: &str = r#"{"usagePersistenceWarning":true}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsageRange {
@@ -169,6 +171,10 @@ impl LogStore {
                 continue;
             }
             let text = line.trim_ascii();
+            if text == PERSISTENCE_GAP.as_bytes() {
+                self.persistence_warning = true;
+                continue;
+            }
             if text.is_empty() {
                 continue;
             }
