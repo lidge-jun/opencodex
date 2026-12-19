@@ -29,6 +29,43 @@ describe("external task input in raw-body repairs (#6764)", () => {
     expect(repairUnidentifiedToolOutputItems({ input: [seed({ call_id: null })] })).toEqual({ input: [userTurn(DELEGATION)] });
   });
 
+  test("Codex namespace-less external notification is user context on parsed and raw paths", () => {
+    const item = {
+      type: "function_call_output", id: "fco_01234567-89ab-7cde-8f01-23456789abcd",
+      name: "ci_notification", output: "  synthetic notification\n",
+    };
+    const body = { input: [item] };
+    const user = userTurn(item.output);
+    expect(parseRequest({ model: "m", ...body }).context.messages).toMatchObject([
+      { role: "user", content: item.output },
+    ]);
+    expect(repairUnidentifiedToolOutputItems(body)).toEqual({ input: [user] });
+    for (const stateless of [true, false]) {
+      expect(repairOrphanedInputItems(body, false, false, stateless)).toEqual({ input: [user] });
+    }
+    expect(body.input).toEqual([item]);
+  });
+
+  test("namespace-less notification recognition does not promote malformed or paired output", () => {
+    const item = {
+      type: "function_call_output", id: "fco_01234567-89ab-7cde-8f01-23456789abcd",
+      name: "ci_notification", output: "synthetic",
+    };
+    for (const invalid of [
+      { ...item, id: "fco_not_uuid" },
+      { ...item, name: "" },
+      { ...item, namespace: "" },
+      { ...item, namespace: null },
+      { ...item, call_id: 42 },
+      { ...item, call_id: "call_real" },
+      { ...item, type: "custom_tool_call_output" },
+      { ...item, output: "   " },
+      { ...item, output: [{ type: "encrypted_content", encrypted_content: "opaque" }] },
+    ]) {
+      expect(externalTaskInputResponsesContent(invalid)).toBeUndefined();
+    }
+  });
+
   test("any nonempty string call_id stays a tool result on both paths", () => {
     // The request schema accepts a whitespace call_id as a function_call_output and strips the
     // envelope fields, so the parser reads a tool result; the raw-body repair must not disagree.

@@ -2445,6 +2445,21 @@ describe("established-history external task input (#3807)", () => {
     expectHistory(captured[0]!);
   });
 
+  test("Codex namespace-less external notification preserves established tool history", async () => {
+    const captured = captureChat(acknowledged);
+    const body = requestBody();
+    body.input[4] = {
+      type: "function_call_output", id: "fco_01234567-89ab-7cde-8f01-23456789abcd",
+      name: "ci_notification", output: deliveryText,
+    };
+    const res = await handleResponses(compactionRequest(body),
+      keyProviderConfig({ adapter: "openai-chat" }), { model: "", provider: "" });
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(captured).toHaveLength(1);
+    expectHistory(captured[0]!);
+  });
+
   test("stored-ID continuation replays the established tool pair and inter-task delivery in order", async () => {
     const captured = captureChat(acknowledged);
     const config = keyProviderConfig({ adapter: "openai-chat" });

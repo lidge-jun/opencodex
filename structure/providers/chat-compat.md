@@ -98,8 +98,10 @@ failure text, image order and sticky error status. Empty hints are applied once 
 text-empty group, not once per chunk; local grouping state never enters the wire payload.
 
 `src/responses/task-input.ts` recognizes complete external Codex task-input envelopes
-before translated Responses adapters: `function_call_output`, no `call_id` property,
+before translated Responses adapters: `function_call_output`, no usable pairing key,
 nonblank `id`/`name`/`namespace`, and fully representable nonempty text/image output.
+For Codex CLI standalone notifications with an `fco_<UUID>` item ID and nonblank name,
+the namespace may be omitted; explicit blank/invalid namespaces remain ineligible.
 `parser.ts` emits a user turn, clears pending reasoning and includes that turn in the
 existing continuation conversation-boundary calculation. The metadata is structural,
 not authentication. Unknown/opaque/malformed parts reject the entire conversion;

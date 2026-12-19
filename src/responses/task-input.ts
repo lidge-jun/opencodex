@@ -43,7 +43,14 @@ function hasPairingKey(item: Record<string, unknown>): boolean {
 /** Recognize Codex external task input and keep its original wire blocks. */
 export function externalTaskInputOutput(item: unknown): string | TaskInputBlock[] | undefined {
   if (!isObj(item) || item.type !== "function_call_output" || hasPairingKey(item)) return undefined;
-  if (!nonBlank(item.id) || !nonBlank(item.name) || !nonBlank(item.namespace)) return undefined;
+  if (!nonBlank(item.id) || !nonBlank(item.name)) return undefined;
+  // Codex CLI also delivers standalone external notifications from non-namespaced tools.
+  // Their persisted and outbound item identity is fco_<UUID>, not a function call ID.
+  // Keep the existing namespace requirement for other envelopes and reject invalid
+  // explicit namespace values; only recognize the observed omitted-namespace shape.
+  const standaloneNotification = item.namespace === undefined
+    && /^fco_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id);
+  if (!nonBlank(item.namespace) && !standaloneNotification) return undefined;
   const output = item.output;
   if (typeof output === "string") return nonBlank(output) ? output : undefined;
   // The general converter drops unknown blocks. Reject a partial delivery before converting it.
