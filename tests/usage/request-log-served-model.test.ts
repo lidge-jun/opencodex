@@ -394,6 +394,112 @@ test("a native Chat combo alias records the resolved wire model like its direct 
   });
 });
 
+test("native Chat combo and direct targets record the serialized bracket-stripped wire model", async () => {
+  const sent: string[] = [];
+  await withModelLogFixture((async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sent.push(body.model);
+    return Response.json({
+      id: "chatcmpl-bracket-native",
+      object: "chat.completion",
+      model: body.model,
+      choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    });
+  }) as typeof fetch, async () => {
+    const config: OcxConfig = {
+      ...getDefaultConfig(),
+      defaultProvider: "native",
+      providers: {
+        native: {
+          adapter: "openai-chat", authMode: "key", apiKey: "fixture-key",
+          baseUrl: "https://fixture.example/v1",
+          models: ["gpt-6.2-native[1m]"],
+          modelAliases: { "gpt-6.2-native[1m]": "gpt-6.2-astra" },
+          modelSuffixBracketStrip: true,
+        },
+      },
+      combos: {
+        daily: {
+          strategy: "failover",
+          targets: [{ provider: "native", model: "gpt-6.2-astra" }],
+        },
+      },
+      protocols: { rollout: { nativeChatCombos: true } },
+    };
+    const messages = [{ role: "user", content: "hello" }];
+    const combo = await captureLoggedChat(
+      config, { model: "combo/daily", messages, stream: false }, "chat-combo-bracket",
+    );
+    const direct = await captureLoggedChat(
+      config, { model: "native/gpt-6.2-astra", messages, stream: false }, "chat-direct-bracket",
+    );
+    expect(sent).toEqual(["gpt-6.2-native", "gpt-6.2-native"]);
+    expect(combo.entry).toMatchObject({
+      provider: "combo",
+      model: "combo/daily",
+      wireModel: "gpt-6.2-native",
+      attempts: [{ ordinal: 1, provider: "native", model: "gpt-6.2-native[1m]", status: 200 }],
+    });
+    expect(direct.entry).toMatchObject({
+      provider: "native",
+      model: "gpt-6.2-native[1m]",
+      requestedAlias: "native/gpt-6.2-astra",
+      wireModel: "gpt-6.2-native",
+    });
+    expect(combo.entry.wireModel).toBe(direct.entry.wireModel);
+  });
+});
+
+test("bridge combo and direct targets record the serialized bracket-stripped wire model", async () => {
+  const sent: string[] = [];
+  await withModelLogFixture((async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sent.push(body.model);
+    return modelFixtureResponse(body.model);
+  }) as typeof fetch, async () => {
+    const config: OcxConfig = {
+      ...getDefaultConfig(),
+      defaultProvider: "native",
+      providers: {
+        native: {
+          adapter: "openai-responses", authMode: "key", apiKey: "fixture-key",
+          baseUrl: "https://fixture.example/v1",
+          models: ["gpt-6.2-native[1m]"],
+          modelAliases: { "gpt-6.2-native[1m]": "gpt-6.2-astra" },
+          modelSuffixBracketStrip: true,
+        },
+      },
+      combos: {
+        daily: {
+          strategy: "failover",
+          targets: [{ provider: "native", model: "gpt-6.2-astra" }],
+        },
+      },
+    };
+    const combo = await captureLoggedResponse(
+      config, { model: "combo/daily", input: "hello", stream: false }, "responses-combo-bracket",
+    );
+    const direct = await captureLoggedResponse(
+      config, { model: "native/gpt-6.2-astra", input: "hello", stream: false }, "responses-direct-bracket",
+    );
+    expect(sent).toEqual(["gpt-6.2-native", "gpt-6.2-native"]);
+    expect(combo.entry).toMatchObject({
+      provider: "combo",
+      model: "combo/daily",
+      wireModel: "gpt-6.2-native",
+      attempts: [{ ordinal: 1, provider: "native", model: "gpt-6.2-native[1m]", status: 200 }],
+    });
+    expect(direct.entry).toMatchObject({
+      provider: "native",
+      model: "gpt-6.2-native[1m]",
+      requestedAlias: "native/gpt-6.2-astra",
+      wireModel: "gpt-6.2-native",
+    });
+    expect(combo.entry.wireModel).toBe(direct.entry.wireModel);
+  });
+});
+
 test("a client-switched model and a native Astra turn keep their own identities without rewrite markers", async () => {
   const sent: string[] = [];
   await withModelLogFixture((async (_input: unknown, init?: RequestInit) => {

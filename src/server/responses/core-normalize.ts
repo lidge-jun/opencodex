@@ -2,6 +2,7 @@ import { effectiveAzureOutputBudget } from "../../adapters/azure";
 import { normalizeThinkingOptions } from "../../clients/reasoning-controls";
 import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
 import { sanitizeLogMetadataString } from "../../lib/redact";
+import { stripBracketedModelSuffix } from "../../lib/model-suffix";
 import type { RouteResult } from "../../router";
 import { hardLockRosterGuidance } from "./hard-lock-roster-guidance";
 import type { InboundWire } from "../../providers/registry";
@@ -337,6 +338,11 @@ export async function applyFinalRouteRequestNormalization(args: {
   );
   // xAI OAuth Fast is a serving-lane switch: serialize the variant id, keep the logical id for policy.
   applyXaiOauthFastModel(parsed, route, logCtx);
+  if (!logCtx.wireModel && route.provider.modelSuffixBracketStrip
+    && (route.provider.adapter === "openai-chat" || route.provider.adapter === "openai-responses" || route.provider.adapter === "ollama-native")) {
+    const wireModel = stripBracketedModelSuffix(route.modelId);
+    if (wireModel !== route.modelId) logCtx.wireModel = wireModel;
+  }
   if (modelServiceTierSupport === false) {
     logCtx.requestedServiceTier = undefined;
     logCtx.requestedSpeedLabel = undefined;
