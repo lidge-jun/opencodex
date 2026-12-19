@@ -328,8 +328,7 @@ export async function codexWsUpstreamFetch(
           destination: url,
           egress: JSON.stringify([dial.url, dial.proxy ?? null]),
         });
-        const begin = () => codexWsCooldown.begin(key);
-        const decision = cooldown.turn ? cooldown.turn.decide(key, begin) : begin();
+        const decision = cooldown.turn?.decide(key, codexWsCooldown) ?? codexWsCooldown.begin(key);
         if (decision.transport === "https") return Promise.resolve().then(() => sseFallback(url, init));
         cooldownDecision = decision;
       }

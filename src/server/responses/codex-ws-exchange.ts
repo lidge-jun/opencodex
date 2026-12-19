@@ -849,11 +849,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       if (controlFrame) {
         if (replayUnsafe) commitResponse();
       } else {
-        if (firstResponseAt === null) {
-          firstResponseAt = Date.now();
-          // First application response proves the WS transport recovered without authorizing replay.
-          if (!nativeControl) settle({ kind: "success", closeCode: numericCloseCode() });
-        }
+        if (firstResponseAt === null) firstResponseAt = Date.now();
         try {
           if (nativeControl) steeringEnded = nativeControl.observe(normalized.payload);
           else correlation?.accept(normalized.payload);
@@ -863,6 +859,11 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         // not accepted. The retained full create belongs to this exchange's admitted caller.
         // Never replay caller-owned IDs, committed output, foreign identities or unknown sends.
         const cacheMissStatus = codexWsWrapperStatus(normalized.payload);
+        const explicitWrappedRefusal = type === "error" && cacheMissStatus !== undefined
+          && cacheMissStatus >= 400 && cacheMissStatus <= 499;
+        // A first application frame proves transport recovery only after correlation accepts it
+        // and no explicit refusal owns the exchange's outcome. Cache-miss recovery waits for the
+        // replacement frame's first application response instead of counting the refusal probe.
         const cacheMiss = incrementalPlan?.delta && sent && !responseCommitted && !deferredCommit && relayedEvents === 0
           && type === "error" && normalized.payload.stream_id === undefined
           && normalized.payload.response_id === undefined
@@ -891,6 +892,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           }
         }
         if (cacheMiss && incrementalPlan && normalized.payload.response === undefined) {
+          // The initial delta's cache-miss refusal is not transport recovery success.
           frameText = incrementalPlan.fullFrameText;
           incrementalPlan = { ...incrementalPlan, frameText, delta: false, sentBytes: incrementalPlan.fullBytes };
           if (signal?.aborted) { onAbort(); return; }
@@ -978,6 +980,11 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           const payload = normalized.payload;
           holdFrame = refusalStatus === undefined
             && (isEmptyCodexWsLifecycleEvent(payload) || isCodexWsMetadataNotice(payload)) && beginHold();
+        }
+        if (!settlementRecorded && !nativeControl && refusalStatus === undefined) {
+          settle(explicitWrappedRefusal
+            ? { kind: "neutral", closeCode: numericCloseCode(), stage: "protocol-refusal" }
+            : { kind: "success", closeCode: numericCloseCode() });
         }
         const p = normalized.payload;
         if (refusalTrace.length < 8) refusalTrace.push({

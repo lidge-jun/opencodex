@@ -21,6 +21,9 @@ import { handleResponses } from "../../src/server/responses";
 import { setCodexWsIncrementalUpload } from "../../src/server/responses/codex-ws-incremental";
 import { setCodexWsReuseAcrossTurns } from "../../src/config/codex-ws-reuse-setting";
 import { codexWsPool } from "../../src/server/responses/codex-ws-pool";
+import { codexWsExchange } from "../../src/server/responses/codex-ws-exchange";
+import { CodexWsSession } from "../../src/server/responses/codex-ws-session";
+import { prepareCodexWsRequest } from "../../src/server/responses/codex-ws-request";
 import { clearAccountNeedsReauth } from "../../src/codex/auth-api";
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
@@ -151,6 +154,28 @@ async function sendTurn(options: {
   return { response, status: response.status, text, textError };
 }
 
+async function directExchange(script: (ws: FakeWebSocket) => void, cooldown: {
+  onSettlement?: (outcome: unknown) => void;
+  onCooldownActivity?: () => void;
+} = {}): Promise<{ status: number; text: string }> {
+  installFakeWebSocket(script);
+  const init = streamingInit();
+  const prepared = prepareCodexWsRequest(CODEX_URL, init)!;
+  const session = new CodexWsSession("wss://chatgpt.com/backend-api/codex/responses", prepared.headers, true);
+  try {
+    if (!session.busy) session.reserve();
+    const response = await codexWsExchange({
+      session, url: CODEX_URL, init, prepared,
+      sseFallback: Object.assign(async () => { throw new Error("unexpected fallback"); }, { preconnect: globalThis.fetch.preconnect }),
+      ...cooldown,
+    });
+    const text = await response.text();
+    return { status: response.status, text };
+  } finally {
+    session.dispose();
+  }
+}
+
 async function sendOutcome(options: Parameters<typeof sendTurn>[0] = {}) {
   try {
     return await sendTurn(options);
@@ -241,6 +266,7 @@ describe("Codex WebSocket cooldown policy state", () => {
     now += 1;
     const probe = policy.begin(key, now);
     expect(probe).toMatchObject({ transport: "wss", reason: "probe", probeGeneration: 1 });
+    expect(policy.ownsProbeLease(probe)).toBe(true);
     expect(events.map(event => Object.keys(event).sort())).toEqual(
       events.map(() => ["closeCode", "reason", "stage", "transport"]),
     );
@@ -400,6 +426,19 @@ describe("Codex WebSocket cooldown policy state", () => {
     expect(policy.begin(key, now + 1002).transport).toBe("wss");
   });
 
+  test("a successful turn does not invalidate other same-epoch decisions", () => {
+    let now = 0;
+    const policy = new CodexWsCooldownPolicy({ clock: () => now, emit: () => {} });
+    const key = KEY();
+    const a = policy.begin(key, now);
+    const b = policy.begin(key, now);
+    const c = policy.begin(key, now);
+    policy.settle(a, { kind: "success", closeCode: null }, now);
+    policy.settle(b, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
+    policy.settle(c, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
+    expect(policy.begin(key, now)).toEqual({ transport: "https", reason: "preference" });
+  });
+
   test("late success from an ordinary turn cannot release an active probe lease", () => {
     let now = 0;
     const events: CodexWsCooldownEvent[] = [];
@@ -420,6 +459,31 @@ describe("Codex WebSocket cooldown policy state", () => {
     expect(policy.begin(key, now)).toMatchObject({ transport: "https", reason: "preference" });
   });
 
+  test("a probe decision owns its lease only while that exact unexpired generation is active", () => {
+    let now = 0;
+    const policy = new CodexWsCooldownPolicy({ clock: () => now, emit: () => {} });
+    const key = KEY();
+    openPreference(policy, key, now);
+    now += CODEX_WS_COOLDOWN_PREFERENCE_MS;
+    const probe = policy.begin(key, now);
+    expect(policy.ownsProbeLease(probe)).toBe(true);
+    now += CODEX_WS_COOLDOWN_PROBE_LEASE_MS;
+    expect(policy.ownsProbeLease(probe)).toBe(false);
+    const replacement = policy.begin(key, now);
+    expect(policy.ownsProbeLease(probe)).toBe(false);
+    expect(policy.ownsProbeLease(replacement)).toBe(true);
+  });
+
+  test("an abandoned probe stops occupying capacity at its lease deadline", () => {
+    const policy = new CodexWsCooldownPolicy({ maxEntries: 1, probeLeaseMs: 10, emit: () => {} });
+    const key = KEY("abandoned");
+    openPreference(policy, key, 0);
+    const start = CODEX_WS_COOLDOWN_PREFERENCE_MS;
+    expect(policy.begin(key, start).reason).toBe("probe");
+    expect(policy.begin(KEY("next"), start + 9).reason).toBe("capacity");
+    expect(policy.begin(KEY("next"), start + 10).reason).toBe("normal");
+  });
+
   test("bounded map evicts idle expired records first and bypasses new keys when saturated by active leases", () => {
     let now = 0;
     const events: CodexWsCooldownEvent[] = [];
@@ -437,13 +501,18 @@ describe("Codex WebSocket cooldown policy state", () => {
     now += CODEX_WS_COOLDOWN_PREFERENCE_MS;
     const probe2 = policy.begin(k2, now);
     expect(probe2.transport).toBe("wss");
-    now = CODEX_WS_COOLDOWN_WINDOW_MS + 1;
+    now += 1_000;
     const k3 = KEY("three");
-    expect(policy.begin(k3, now).transport).toBe("wss");
+    const k3Decision = policy.begin(k3, now);
+    expect(k3Decision.transport).toBe("wss");
+    policy.settle(k3Decision, { kind: "neutral", closeCode: null, stage: "cancelled" }, now);
     expect(policy.snapshot(now)).toMatchObject({ size: 2, activeLeases: 1 });
     // Fill the remaining slot with another active lease; a new key bypasses without evicting either lease.
     const k4 = KEY("four");
-    openPreference(policy, k4, now);
+    const k4First = policy.begin(k4, now);
+    policy.settle(k4First, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
+    const k4Second = policy.begin(k4, now);
+    policy.settle(k4Second, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
     now += CODEX_WS_COOLDOWN_PREFERENCE_MS;
     const probe4 = policy.begin(k4, now);
     expect(probe4.transport).toBe("wss");
@@ -1016,6 +1085,75 @@ describe("providerFetch cooldown integration", () => {
     await first;
     await retry;
     expect(http).toHaveLength(0);
+  });
+
+  test("a retry does not dial WebSocket after its cached probe lease is taken or expires", async () => {
+    const http = installHttpStub(completedSse);
+    installFakeWebSocket(openAndFail());
+    at(0);
+    await sendTurn({ account: "retry-lease", proxy: "http://proxy-1.test:8080" });
+    await sendTurn({ account: "retry-lease", proxy: "http://proxy-1.test:8080" });
+    at(CODEX_WS_COOLDOWN_PREFERENCE_MS);
+    const turn = new CodexWsCooldownTurn();
+    const first = await sendTurn({ account: "retry-lease", proxy: "http://proxy-1.test:8080", turn });
+    expect(first.status).toBe(502);
+    expect(codexWsCooldown.snapshot(Date.now()).activeLeases).toBe(0);
+    // Simulate an internal retry that still holds the same logical turn after the probe released.
+    const wsBefore = FakeWebSocket.instances.length;
+    const retry = await sendTurn({ account: "retry-lease", proxy: "http://proxy-1.test:8080", turn });
+    expect(retry.status).toBe(200);
+    expect(FakeWebSocket.instances).toHaveLength(wsBefore);
+    expect(http).toHaveLength(1);
+  });
+
+  test("first wrapped 429 on a probe is neutral, while a valid created response is success", async () => {
+    const outcomes: unknown[] = [];
+    const denied = await directExchange(ws => {
+      ws.emit("open", {});
+      ws.emit("message", { data: JSON.stringify({ type: "error", status_code: 429, error: { code: "rate_limit_exceeded", message: "slow" } }) });
+    }, { onSettlement: outcome => outcomes.push(outcome) });
+    expect(denied.status).toBe(429);
+    expect(outcomes).toEqual([{ kind: "neutral", closeCode: null, stage: "protocol-refusal" }]);
+
+    const accepted: unknown[] = [];
+    const created = await directExchange(ws => {
+      ws.emit("open", {});
+      ws.emit("message", { data: JSON.stringify({ type: "response.created", response: { id: "accepted" } }) });
+      ws.emit("message", { data: JSON.stringify({ type: "response.completed", response: { id: "accepted", status: "completed", output: [] } }) });
+    }, { onSettlement: outcome => accepted.push(outcome) });
+    expect(created.status).toBe(200);
+    expect(accepted).toEqual([{ kind: "success", closeCode: null }]);
+  });
+
+  test("a correlation-rejected first response never records cooldown success", async () => {
+    const outcomes: unknown[] = [];
+    installFakeWebSocket(ws => {
+      ws.emit("open", {});
+      ws.emit("message", { data: JSON.stringify({ type: "response.created", response: { id: "first" } }) });
+      ws.emit("message", { data: JSON.stringify({ type: "response.completed", response: { id: "first", status: "completed", output: [] } }) });
+    });
+    const init = streamingInit();
+    const prepared = prepareCodexWsRequest(CODEX_URL, init)!;
+    const session = new CodexWsSession("wss://chatgpt.com/backend-api/codex/responses", prepared.headers, true);
+    try {
+      expect(session.reserve()).toBe(true);
+      const warm = await codexWsExchange({ session, url: CODEX_URL, init, prepared,
+        sseFallback: async () => { throw new Error("unexpected fallback"); } });
+      await warm.text();
+      expect(session.reused).toBe(true);
+      expect(session.reserve()).toBe(true);
+      const ws = FakeWebSocket.instances[0]!;
+      ws.send = data => {
+        ws.sent.push(data);
+        ws.emit("message", { data: JSON.stringify({ type: "response.created", response: { id: "first" } }) });
+      };
+      const rejected = await codexWsExchange({ session, url: CODEX_URL, init, prepared,
+        sseFallback: async () => { throw new Error("unexpected fallback"); },
+        onSettlement: outcome => outcomes.push(outcome) });
+      expect(rejected.status).toBe(502);
+      expect(outcomes).toEqual([{ kind: "neutral", closeCode: null, stage: "no-response-event" }]);
+      await rejected.text();
+    } finally { session.dispose(); }
   });
 });
 

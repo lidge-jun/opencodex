@@ -159,7 +159,7 @@ partition. A qualifying failure is a transport close or error after
 the frame was sent and before any upstream application event (responses events; metadata
 or quota control frames do not count). Dial failures, caller aborts, local deadlines,
 protocol refusals (including refusal close codes 1002, 1003, 1007-1010 and wrapped 4xx),
-quota failures and disconnects after an application event are neutral. The first upstream
+quota failures and disconnects after an application event are neutral. The first correlated, non-refusal
 application response (a responses event or `error`, including an error event; metadata or
 quota control frames do not count) settles success and clears state without waiting for
 terminal completion, except that a success from a turn started before the preference cannot
@@ -171,15 +171,16 @@ keys when saturated by active leases. Each logical submission freezes its decisi
 route so internal retries keep their transport behavior.
 
 On preference expiry one generation-tagged probe is claimed synchronously while
-concurrent turns use HTTP. The probe's first upstream application response (including an
-error event) settles success and clears state; a qualifying failure before that reopens the
+concurrent turns use HTTP. Retries recheck probe ownership before dialing. The first accepted
+application response clears failure history while preserving concurrent turns.
+A qualifying failure before that reopens the
 120-second preference, and a neutral completion releases the lease for the next eligible
 turn. Live exchange activity before the first application response (pongs, the physical
 send and inbound frames) renews the probe lease to `CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS`
 from the latest activity. There is no timer: an expired lease is reclaimed lazily on the
 next decision or capacity eviction, a matching-generation outcome still settles after its
 deadline unless a replacement generation has been claimed, and stale completions from an
-older generation are ignored. Settlement is recorded once per exchange: the first
+older generation are ignored. Settlement is recorded once per exchange: the first accepted
 application response settles success, a qualifying post-send disconnect before it settles
 failure, and fallback, cancellation, local deadlines, protocol refusals and other neutral
 outcomes settle neutrally; setup exceptions before ownership release the lease neutrally.

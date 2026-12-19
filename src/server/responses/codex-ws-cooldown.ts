@@ -83,7 +83,8 @@ interface Entry {
   epoch: number;
   lastTouched: number;
   failureTimes: number[];
-  failureTurns: string[];
+  /** Ordinary turns started in this epoch that have not settled yet. */
+  activeTurns: Set<string>;
   httpUntil: number | null;
   probeGeneration: number;
   lease?: { generation: number; expiresAt: number };
@@ -168,7 +169,6 @@ export class CodexWsCooldownPolicy {
     const cutoff = now - this.windowMs;
     while (entry.failureTimes.length > 0 && entry.failureTimes[0]! <= cutoff) {
       entry.failureTimes.shift();
-      entry.failureTurns.shift();
     }
   }
 
@@ -177,7 +177,7 @@ export class CodexWsCooldownPolicy {
   }
 
   private isIdleExpired(entry: Entry, now: number): boolean {
-    if (entry.lease) return false;
+    if (entry.lease || entry.activeTurns.size > 0) return false;
     if (entry.httpUntil !== null) return false;
     this.pruneFailures(entry, now);
     return entry.failureTimes.length === 0;
@@ -186,7 +186,7 @@ export class CodexWsCooldownPolicy {
   /** Evict idle expired records first, then least-recently-used idle records; never active leases. */
   private evictForCapacity(now: number): void {
     for (const entry of this.entries.values()) this.reclaimExpiredLease(entry, now);
-    const idle = [...this.entries.values()].filter(entry => !entry.lease);
+    const idle = [...this.entries.values()].filter(entry => !entry.lease && entry.activeTurns.size === 0);
     const expired = idle.filter(entry => this.isIdleExpired(entry, now))
       .sort((left, right) => left.lastTouched - right.lastTouched);
     for (const entry of expired) {
@@ -212,7 +212,7 @@ export class CodexWsCooldownPolicy {
       epoch: this.nextEpoch(),
       lastTouched: now,
       failureTimes: [],
-      failureTurns: [],
+      activeTurns: new Set(),
       httpUntil: null,
       probeGeneration: 0,
     };
@@ -237,9 +237,11 @@ export class CodexWsCooldownPolicy {
     entry.lastTouched = now;
     if (entry.httpUntil === null) {
       this.pruneFailures(entry, now);
+      const token = this.nextToken();
+      entry.activeTurns.add(token);
       return {
         transport: "wss", reason: "normal", key, epoch: entry.epoch, probeGeneration: null,
-        token: this.nextToken(), bypass: false,
+        token, bypass: false,
       };
     }
     if (now < entry.httpUntil) {
@@ -249,12 +251,13 @@ export class CodexWsCooldownPolicy {
       return { transport: "https", reason: "probe-active" };
     }
     const generation = entry.probeGeneration + 1;
+    const token = this.nextToken();
     entry.probeGeneration = generation;
     entry.lease = { generation, expiresAt: now + this.probeLeaseMs };
     this.report("wss", "probe", "decision");
     return {
       transport: "wss", reason: "probe", key, epoch: entry.epoch, probeGeneration: generation,
-      token: this.nextToken(), bypass: false,
+      token, bypass: false,
     };
   }
 
@@ -273,11 +276,20 @@ export class CodexWsCooldownPolicy {
     return true;
   }
 
+  /** Whether this decision still owns the exact probe lease it claimed. */
+  ownsProbeLease(decision: CodexWsCooldownDecision, now = this.now()): boolean {
+    if (decision.transport !== "wss" || decision.bypass || decision.probeGeneration === null) return false;
+    const entry = this.entries.get(decision.key);
+    return entry?.epoch === decision.epoch && entry.lease?.generation === decision.probeGeneration
+      && entry.lease.expiresAt > now;
+  }
+
   /** Finalize the WS outcome once per exchange. Stale generations and duplicate turns are ignored. */
   settle(decision: CodexWsCooldownDecision, outcome: CodexWsCooldownOutcome, now = this.now()): void {
     if (decision.transport !== "wss" || decision.bypass) return;
     const entry = this.entries.get(decision.key);
-    if (!entry || entry.epoch !== decision.epoch) {
+    if (!entry || entry.epoch !== decision.epoch
+      || (decision.probeGeneration === null && !entry.activeTurns.delete(decision.token))) {
       this.report("wss", "stale", "setup", outcome.closeCode);
       return;
     }
@@ -292,7 +304,10 @@ export class CodexWsCooldownPolicy {
       }
       entry.lastTouched = now;
       if (outcome.kind === "success") {
-        this.entries.delete(decision.key);
+        entry.lease = undefined;
+        entry.httpUntil = null;
+        entry.failureTimes = [];
+        if (entry.activeTurns.size === 0) this.entries.delete(decision.key);
         this.report("wss", "ws-complete", "terminal", outcome.closeCode);
         return;
       }
@@ -300,7 +315,6 @@ export class CodexWsCooldownPolicy {
         entry.lease = undefined;
         entry.httpUntil = now + this.preferenceMs;
         entry.failureTimes = [];
-        entry.failureTurns = [];
         this.report("wss", "transport-disconnect", outcome.stage, outcome.closeCode);
         this.report("https", "preference", "decision");
         return;
@@ -317,7 +331,9 @@ export class CodexWsCooldownPolicy {
       // clear the preferred route.
       if (entry.lease) return;
       const cleared = entry.failureTimes.length > 0 || entry.httpUntil !== null;
-      this.entries.delete(decision.key);
+      entry.httpUntil = null;
+      entry.failureTimes = [];
+      if (entry.activeTurns.size === 0) this.entries.delete(decision.key);
       if (cleared) this.report("wss", "ws-complete", "terminal", outcome.closeCode);
       return;
     }
@@ -327,13 +343,10 @@ export class CodexWsCooldownPolicy {
     }
     if (outcome.kind === "failure") {
       this.pruneFailures(entry, now);
-      if (entry.failureTurns.includes(decision.token)) return;
       entry.failureTimes.push(now);
-      entry.failureTurns.push(decision.token);
       if (entry.failureTimes.length >= this.threshold) {
         entry.httpUntil = now + this.preferenceMs;
         entry.failureTimes = [];
-        entry.failureTurns = [];
         this.report("wss", "transport-disconnect", outcome.stage, outcome.closeCode);
         this.report("https", "preference", "decision");
       }
@@ -364,10 +377,11 @@ export class CodexWsCooldownPolicy {
 export class CodexWsCooldownTurn {
   private readonly decisions = new Map<string, CodexWsCooldownDecision>();
 
-  decide(key: string, begin: () => CodexWsCooldownDecision): CodexWsCooldownDecision {
+  decide(key: string, policy: CodexWsCooldownPolicy): CodexWsCooldownDecision {
     const cached = this.decisions.get(key);
-    if (cached) return cached;
-    const decision = begin();
+    // A retry can reuse a probe only while it still owns the lease.
+    if (cached && (cached.reason !== "probe" || policy.ownsProbeLease(cached))) return cached;
+    const decision = policy.begin(key);
     this.decisions.set(key, decision);
     return decision;
   }
