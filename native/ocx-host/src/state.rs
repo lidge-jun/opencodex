@@ -14,7 +14,7 @@ use crate::combo_cooldown::ComboCooldowns;
 use crate::config::HostConfig;
 use crate::diagnostics;
 use crate::peer_scope::ProxyDeclaration;
-use crate::usage_store::{LogStore, UsageRange};
+use crate::usage_store::{GapState, LogStore, UsageRange};
 pub use crate::usage_store::{now_iso8601_utc, unix_now_ms};
 
 /// P1-S2: Upper bound on retained in-memory request log rows (FIFO eviction).
@@ -236,8 +236,7 @@ impl UsageLogWriter {
         let handle = match thread::Builder::new()
             .name("ocx-usage-log".to_owned())
             .spawn(move || {
-                let marker = crate::usage_store::PERSISTENCE_GAP;
-                let mut gap_pending = false;
+                let mut gap = GapState::Clean;
                 loop {
                     let item = {
                         let mut q = worker_shared
@@ -258,28 +257,15 @@ impl UsageLogWriter {
                             return;
                         }
                     };
-                    let (bytes, result) = match &item.0 {
-                        UsageLine::Request(id, line) => {
-                            let mut result = sink(id, line);
-                            // Recovery is driven by progress, never by an idle timer.
-                            if gap_pending && result.is_ok() {
-                                result = sink("gap", marker);
-                                gap_pending = result.is_err();
-                            }
-                            (id.capacity() + line.capacity(), result)
-                        }
-                        UsageLine::Gap => {
-                            // Only this idempotent marker gets one delayed retry.
-                            // Keep its home handle and flush sequence until done.
-                            let result = sink("gap", marker).or_else(|_| {
-                                thread::sleep(Duration::from_millis(25));
-                                sink("gap", marker)
-                            });
-                            gap_pending = result.is_err();
-                            (0, result)
-                        }
+                    let (bytes, request) = match &item.0 {
+                        UsageLine::Request(id, line) => (
+                            id.capacity() + line.capacity(),
+                            Some((id.as_str(), line.as_str())),
+                        ),
+                        UsageLine::Gap => (0, None),
                     };
-                    if let Err(msg) = result {
+                    let explicit_gap = request.is_none();
+                    if let Err(msg) = gap.append(&mut sink, request) {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
                         diagnostics::emit(msg);
                     }
@@ -289,6 +275,11 @@ impl UsageLogWriter {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     q.pending_bytes -= bytes;
+                    // Rearm only after the queued marker finishes. An ordinary
+                    // failure must not release a different marker's slot.
+                    if explicit_gap || gap == GapState::Persisted {
+                        q.gap_admitted = gap == GapState::Persisted;
+                    }
                     q.completed_seq = q.completed_seq.saturating_add(1);
                     worker_shared.done_cv.notify_all();
                 }
@@ -329,7 +320,8 @@ impl UsageLogWriter {
             if active && q.lines.len() < USAGE_WRITER_QUEUE_CAP && room {
                 q.pending_bytes += bytes;
                 let home = q.home.clone();
-                q.lines.push_back((UsageLine::Request(request_id, line), home));
+                q.lines
+                    .push_back((UsageLine::Request(request_id, line), home));
                 q.enqueued_seq = q.enqueued_seq.saturating_add(1);
                 self.shared.work_cv.notify_one();
                 return;
@@ -448,6 +440,9 @@ fn resolve_sse_idle_timeout_ms() -> u64 {
 }
 
 impl HostState {
+    /// Construction alone does not read shared history. Standalone consumers
+    /// must acquire the home before reading prior totals or recording directly
+    /// against an existing ledger.
     pub fn new(config: HostConfig, home_dir: PathBuf, admin_token: String, port: u16) -> Arc<Self> {
         // Without a stored secret /healthz omits the proof, as TS does for an invalid secret.
         let attestation_pending = match crate::attestation::create_secret() {
@@ -521,7 +516,9 @@ impl HostState {
             Err(error) => {
                 return Err(std::io::Error::new(
                     error.kind(),
-                    format!("cannot restore usage.jsonl, check read access and file locks before restarting: {error}"),
+                    format!(
+                        "cannot restore usage.jsonl, check read access and file locks before restarting: {error}"
+                    ),
                 ));
             }
         };

@@ -5,6 +5,13 @@
 //! Usage is also kept per UTC day for the last 30 days, which answers `range=today`,
 //! `7d` and `30d` exactly: like `rangeWindow` in `src/usage/summary.ts`, a window
 //! starts at the beginning of the day 0, 6 or 29 days back (this host reports UTC).
+//!
+//! Before an upgrade, stop older writers and confirm they have exited or flushed.
+//! Only cooperating writers honor the append lock. At the 128 MiB ceiling, stop
+//! the host, archive the complete ledger outside the active path and verify the
+//! archive before starting a fresh ledger. Existing rows are never truncated.
+//! The new ledger reports only its own history. Missing rows cannot be restored
+//! from a warning, and a permanently unavailable sink cannot store that warning.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -21,6 +28,50 @@ const RETAINED_DAYS: i64 = 30;
 const MAX_RELOAD_LINE_BYTES: usize = 4 * 1024 * 1024;
 /// A best-effort warning in the ledger, never a request or a usage estimate.
 pub(crate) const PERSISTENCE_GAP: &str = r#"{"usagePersistenceWarning":true}"#;
+
+/// Owned by the sole writer. A failed marker holds no lock while idle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GapState {
+    Clean,
+    Pending,
+    Persisted,
+}
+
+impl GapState {
+    pub(crate) fn append(
+        &mut self,
+        sink: &mut impl FnMut(&str, &str) -> Result<(), String>,
+        request: Option<(&str, &str)>,
+    ) -> Result<(), String> {
+        if let Some((id, line)) = request {
+            if let Err(err) = sink(id, line) {
+                if *self == Self::Clean {
+                    *self = Self::Pending;
+                }
+                return Err(err);
+            }
+            if *self != Self::Pending {
+                return Ok(());
+            }
+        } else if *self == Self::Persisted {
+            // An ordinary append can recover a gap while a marker waits in the queue.
+            return Ok(());
+        }
+
+        // Each successful row can recover a missing marker once. Only an
+        // explicit gap gets a delayed retry. Requests are never sent twice.
+        *self = Self::Pending;
+        let mut result = sink("gap", PERSISTENCE_GAP);
+        if result.is_err() && request.is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            result = sink("gap", PERSISTENCE_GAP);
+        }
+        if result.is_ok() {
+            *self = Self::Persisted;
+        }
+        result
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsageRange {
@@ -390,7 +441,10 @@ mod tests {
         let case: serde_json::Value =
             serde_json::from_str(include_str!("../tests/usage-retention-case.json")).unwrap();
         let row = serde_json::to_string(&case["ledger"][0]).unwrap();
-        writer.enqueue_line("dropped".into(), String::with_capacity(16 * 1024 * 1024 + 1));
+        writer.enqueue_line(
+            "dropped".into(),
+            String::with_capacity(16 * 1024 * 1024 + 1),
+        );
         writer.enqueue_line("first".into(), row.clone());
         assert!(writer.flush_bounded(Duration::from_secs(2)));
         let seen = calls.lock().unwrap();
@@ -422,14 +476,20 @@ mod tests {
             Ok(())
         });
         let deadline = Duration::from_secs(2);
-        writer.enqueue_line("dropped".into(), String::with_capacity(16 * 1024 * 1024 + 1));
+        writer.enqueue_line(
+            "dropped".into(),
+            String::with_capacity(16 * 1024 * 1024 + 1),
+        );
         assert!(writer.flush_bounded(deadline));
         assert_eq!(calls.lock().unwrap().len(), 2);
         let case: serde_json::Value =
             serde_json::from_str(include_str!("../tests/usage-retention-case.json")).unwrap();
         let row = serde_json::to_string(&case["ledger"][0]).unwrap();
         writer.enqueue_line("first".into(), row.clone());
-        writer.enqueue_line("next".into(), serde_json::to_string(&case["ledger"][2]).unwrap());
+        writer.enqueue_line(
+            "next".into(),
+            serde_json::to_string(&case["ledger"][2]).unwrap(),
+        );
         assert!(writer.flush_bounded(deadline));
         let events = calls.lock().unwrap();
         assert_eq!(events.len(), 5);
@@ -444,6 +504,54 @@ mod tests {
     }
 
     #[test]
+    fn lost_request_marks_recovery_without_resending_or_duplicate_markers() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (sent, seen) = mpsc::channel();
+        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |id, _| {
+            sent.send(id.to_owned()).unwrap();
+            if id == "lost" {
+                return Err("append failed".to_owned());
+            }
+            Ok(())
+        });
+        for id in ["lost", "recovered", "next"] {
+            writer.enqueue_line(id.into(), "{}".into());
+        }
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        assert_eq!(writer.failures(), 1);
+        let calls = seen.try_iter().collect::<Vec<_>>();
+        assert_eq!(calls, ["lost", "recovered", "gap", "next"]);
+    }
+
+    #[test]
+    fn later_refusal_rearms_a_failed_marker_without_any_ordinary_row() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (sent, seen) = mpsc::channel();
+        let mut attempts = 0;
+        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |_, line| {
+            sent.send(line.to_owned()).unwrap();
+            attempts += 1;
+            if attempts <= 2 {
+                return Err("marker unavailable".to_owned());
+            }
+            Ok(())
+        });
+        for _ in 0..3 {
+            writer.enqueue_line("lost".into(), String::with_capacity(16 * 1024 * 1024 + 1));
+            assert!(writer.flush_bounded(Duration::from_secs(2)));
+        }
+        assert_eq!(
+            seen.try_iter().collect::<Vec<_>>(),
+            [super::PERSISTENCE_GAP; 3]
+        );
+        assert_eq!(writer.failures(), 4);
+    }
+
+    #[test]
     fn failed_marker_stops_after_two_attempts_and_does_not_retry_requests() {
         use std::sync::mpsc;
         use std::time::Duration;
@@ -453,10 +561,16 @@ mod tests {
             sent.send(id.to_owned()).unwrap();
             Err("unwritable ledger".to_owned())
         });
-        writer.enqueue_line("dropped".into(), String::with_capacity(16 * 1024 * 1024 + 1));
+        writer.enqueue_line(
+            "dropped".into(),
+            String::with_capacity(16 * 1024 * 1024 + 1),
+        );
         writer.enqueue_line("ordinary".into(), "{}".into());
         assert!(writer.flush_bounded(Duration::from_secs(2)));
-        assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["gap", "gap", "ordinary"]);
+        assert_eq!(
+            seen.try_iter().collect::<Vec<_>>(),
+            ["gap", "gap", "ordinary"]
+        );
     }
 
     #[test]
@@ -474,7 +588,9 @@ mod tests {
         let row = br#"{"requestId":"one","logicalRequestId":"one","timestamp":"2024-01-01T00:00:00Z","provider":"p","model":"m","requestedModel":"m","status":429,"closeReason":"cooldown","usageStatus":"unreported","attempts":[]}
 "#;
         let read = |suffix_len: usize| {
-            let prefix = row.as_slice().chain(io::repeat(b'x').take(suffix_len as u64));
+            let prefix = row
+                .as_slice()
+                .chain(io::repeat(b'x').take(suffix_len as u64));
             LogStore::default().read_history(BufReader::new(prefix.chain(Broken)), 0, 4096)
         };
         assert!(read(0).is_err());
