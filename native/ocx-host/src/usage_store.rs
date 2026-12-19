@@ -207,11 +207,10 @@ fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {
     summary.attempt_count = summary
         .attempt_count
         .saturating_add(entry.attempts.len() as u64);
-    summary.sends = summary.sends.saturating_add(entry.spend.sends);
-    summary.settled_sends = summary.settled_sends.saturating_add(entry.spend.settled);
-    summary.unresolved_sends = summary
-        .unresolved_sends
-        .saturating_add(entry.spend.unresolved);
+    let spend = entry.spend.clone().unwrap_or_default();
+    summary.sends = summary.sends.saturating_add(spend.sends);
+    summary.settled_sends = summary.settled_sends.saturating_add(spend.settled);
+    summary.unresolved_sends = summary.unresolved_sends.saturating_add(spend.unresolved);
     if entry.usage_status == "reported" {
         summary.reported_requests = summary.reported_requests.saturating_add(1);
         summary.measured_requests = summary.measured_requests.saturating_add(1);

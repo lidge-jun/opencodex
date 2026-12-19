@@ -717,6 +717,55 @@ async function verifyR08(baseUrl: string): Promise<void> {
   }
 }
 
+async function postResponses(baseUrl: string, target: "p1" | "p2", body: unknown): Promise<Response> {
+  return fetch(`${baseUrl}/${target}/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/** R09: p1 always fails before output with HTTP 503; p2 serves unless the turn is "r09-t3". */
+async function verifyR09(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R09");
+  const p1 = await postResponses(baseUrl, "p1", { model: "m-r09-a", input: [{ role: "user", content: "r09-t1" }] });
+  assert.equal(p1.status, 503);
+  assert.deepEqual(await p1.json(), {
+    error: { type: "server_error", code: "server_is_overloaded", message: "synthetic r09 overload" },
+  });
+
+  const ok = await postResponses(baseUrl, "p2", { model: "m-r09-b", input: [{ role: "user", content: "r09-t2" }] });
+  assert.equal(ok.status, 200);
+  const okEvents = parseSseText(await ok.text()).events;
+  assert.equal(okEvents.find((ev) => ev.json?.type === "response.completed") !== undefined, true);
+
+  // The third turn fails on p2 too, inside a 200 SSE stream and before any output.
+  const failed = await postResponses(baseUrl, "p2", { model: "m-r09-b", input: [{ role: "user", content: "r09-t3" }] });
+  assert.equal(failed.status, 200);
+  const failedEvents = parseSseText(await failed.text()).events;
+  assert.equal(failedEvents.some((ev) => ev.json?.type === "response.output_text.delta"), false);
+  const last = failedEvents.at(-1)?.json as { type?: string; status?: number; error?: { code?: string } } | undefined;
+  assert.equal(last?.type, "error");
+  assert.equal(last?.status, 503);
+  assert.equal(last?.error?.code, "server_is_overloaded");
+
+  const inspect = await controlInspect(baseUrl);
+  assert.deepEqual(inspect.dispatchesByTarget, { p1: 1, p2: 2 });
+  assert.deepEqual(inspect.dispatches.map((d) => d.statusSent), [503, 200, 200]);
+}
+
+/** R10: one ordinary p2 turn with fixed usage so every /api/usage range counts it. */
+async function verifyR10(baseUrl: string): Promise<void> {
+  await controlReset(baseUrl, "R10");
+  const res = await postResponses(baseUrl, "p2", { model: "m2", input: [{ role: "user", content: "r10-usage-row" }] });
+  assert.equal(res.status, 200);
+  const events = parseSseText(await res.text()).events;
+  const done = events.find((ev) => ev.json?.type === "response.completed")?.json?.response as { usage?: unknown };
+  assert.deepEqual(done.usage, { input_tokens: 4, output_tokens: 3, total_tokens: 7 });
+  const inspect = await controlInspect(baseUrl);
+  assert.deepEqual(inspect.dispatchesByTarget, { p1: 0, p2: 1 });
+}
+
 async function stopServer(child: ChildProcessByStdio<null, Readable, Readable>): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
@@ -890,6 +939,8 @@ async function main(): Promise<void> {
     await verifyR07B(ready.baseUrl);
     await verifyR07C(ready.baseUrl);
     await verifyR08(ready.baseUrl);
+    await verifyR09(ready.baseUrl);
+    await verifyR10(ready.baseUrl);
     await verifyControlAndEpochIsolation(ready.baseUrl);
 
     await stopServer(child);
@@ -900,7 +951,7 @@ async function main(): Promise<void> {
     assert.strictEqual(p1, p2, "concurrent close() calls must return the same shutdown promise");
     await Promise.all([p1, p2]);
 
-    console.log("upstream self-check passed: health, R01, R02, R03, R04, R05, R06, R07A, R07B, R07C, R08, epoch-isolation, concurrent-close, SIGTERM");
+    console.log("upstream self-check passed: health, R01, R02, R03, R04, R05, R06, R07A, R07B, R07C, R08, R09, R10, epoch-isolation, concurrent-close, SIGTERM");
   } catch (err) {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGKILL");

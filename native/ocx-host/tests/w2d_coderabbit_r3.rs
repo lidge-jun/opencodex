@@ -25,11 +25,11 @@ fn entry(id: &str) -> RequestLogEntry {
         usage: Some(UsageTotals::from_counts(1, 1, Some(2))),
         total_tokens: Some(2),
         attempts: vec![],
-        spend: SpendSummary {
+        spend: Some(SpendSummary {
             sends: 1,
             settled: 1,
             unresolved: 0,
-        },
+        }),
     }
 }
 

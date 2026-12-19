@@ -324,10 +324,10 @@ fn entry(id: &str, at: SystemTime) -> RequestLogEntry {
         usage: None,
         total_tokens: None,
         attempts: vec![],
-        spend: SpendSummary {
+        spend: Some(SpendSummary {
             sends: 1,
             settled: 1,
             unresolved: 0,
-        },
+        }),
     }
 }

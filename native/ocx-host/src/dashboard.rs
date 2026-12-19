@@ -125,7 +125,6 @@ fn provider_dto(p: &ProviderConfig) -> Map<String, Value> {
         "allowPrivateNetwork".into(),
         json!(p.allow_private_network == Some(true)),
     );
-    dto.insert("models".into(), models_json(&p.models));
     if let Some(mode) = &p.auth_mode {
         dto.insert("authMode".into(), json!(mode));
     }
@@ -183,15 +182,18 @@ pub fn handle_system_health(state: &HostState) -> Response<RespBody> {
 
 pub fn handle_config(state: &HostState) -> Response<RespBody> {
     let cfg = &state.config;
+    // `safeConfigDTO`: configured models are echoed only when set, and combos are read
+    // through `/api/combos`, never through this DTO.
     let providers: Map<String, Value> = cfg
         .providers
         .iter()
-        .map(|(name, p)| (name.clone(), Value::Object(provider_dto(p))))
-        .collect();
-    let combos: Map<String, Value> = cfg
-        .combos
-        .iter()
-        .map(|(id, c)| (id.clone(), Value::Object(combo_dto(id, c))))
+        .map(|(name, p)| {
+            let mut dto = provider_dto(p);
+            if !p.models.is_empty() {
+                dto.insert("models".into(), models_json(&p.models));
+            }
+            (name.clone(), Value::Object(dto))
+        })
         .collect();
     let mut body = Map::new();
     if let Some(port) = cfg.port {
@@ -202,7 +204,6 @@ pub fn handle_config(state: &HostState) -> Response<RespBody> {
         body.insert("defaultProvider".into(), json!(default_provider));
     }
     body.insert("providers".into(), Value::Object(providers));
-    body.insert("combos".into(), Value::Object(combos));
     json_response(StatusCode::OK, &Value::Object(body))
 }
 
@@ -215,6 +216,7 @@ pub fn handle_providers(state: &HostState) -> Response<RespBody> {
             let mut row = Map::new();
             row.insert("name".into(), json!(name));
             row.extend(provider_dto(p));
+            row.insert("models".into(), models_json(&p.models));
             row.insert("disabled".into(), json!(false));
             Value::Object(row)
         })
@@ -222,7 +224,9 @@ pub fn handle_providers(state: &HostState) -> Response<RespBody> {
     json_response(StatusCode::OK, &Value::Array(rows))
 }
 
-/// Bare array of routable `provider/model` rows.
+/// Bare array of configured model rows in the `/api/models` shape: `id` is the provider's
+/// model id, `namespaced` the routable `provider/model`, and `displayName` falls back to it
+/// (`effectiveManagementDisplayName` in `src/server/management/model-rows.ts`).
 pub fn handle_models(state: &HostState) -> Response<RespBody> {
     let mut rows = Vec::new();
     for (provider, p) in &state.config.providers {
@@ -232,12 +236,21 @@ pub fn handle_models(state: &HostState) -> Response<RespBody> {
                 ProviderModelSpec::Entry(e) => (e.id.as_str(), e.name.as_deref(), e.context_window),
             };
             let mut row = Map::new();
-            row.insert("id".into(), json!(format!("{provider}/{model}")));
+            let namespaced = format!("{provider}/{model}");
+            row.insert("id".into(), json!(model));
             row.insert("provider".into(), json!(provider));
-            row.insert("model".into(), json!(model));
-            if let Some(name) = name {
-                row.insert("name".into(), json!(name));
+            match name.map(str::trim).filter(|n| !n.is_empty()) {
+                Some(name) => {
+                    row.insert("displayName".into(), json!(name));
+                    row.insert("displayNameSource".into(), json!("provider"));
+                }
+                None => {
+                    row.insert("displayName".into(), json!(namespaced));
+                    row.insert("displayNameSource".into(), json!("fallback"));
+                }
             }
+            row.insert("namespaced".into(), json!(namespaced));
+            row.insert("disabled".into(), json!(false));
             if let Some(window) = window {
                 row.insert("contextWindow".into(), json!(window));
             }

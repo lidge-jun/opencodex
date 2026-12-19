@@ -466,11 +466,11 @@ async fn p1_s2_bounded_logs_fifo_honest_total_and_async_jsonl_flush() {
             usage: Some(UsageTotals::from_counts(1, 2, Some(3))),
             total_tokens: Some(3),
             attempts: vec![],
-            spend: SpendSummary {
+            spend: Some(SpendSummary {
                 sends: 1,
                 settled: 1,
                 unresolved: 0,
-            },
+            }),
         });
     }
 
