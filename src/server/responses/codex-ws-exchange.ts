@@ -21,7 +21,7 @@ import { UPGRADE_DEADLINE_MS, CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPO
   CODEX_WS_COMMITTED_SILENT_INTERVALS, MAX_CODEX_WS_FRAME_BYTES,
   MAX_CODEX_WS_QUEUE_BYTES, markCodexWsResponse, markCodexWsPreludeProjection, normalizeResponsesWsRelayEvent, closedBeforeTerminalMessage,
   codexWsCreateFrameExceedsLimit, codexWsFrameExceedsAdvertisedLimit, codexWsFailureDetail, codexWsPreResponseFailure,
-  markCodexWsStage, codexWsOcxVersion,
+  classifyCodexWsFailure, markCodexWsStage, codexWsOcxVersion,
   markCodexWsSocketDeath, codexWsWrapperStatus, isCodexWsTerminalEvent, type CodexWsFailureStage, type CodexWsStageRecord,
   type CodexWsTerminalEvent, codexWsPreOutputRefusalStatus, isEmptyCodexWsLifecycleEvent, isCodexWsMetadataNotice,
   codexWsFrameResponseIds,
@@ -29,6 +29,7 @@ import { UPGRADE_DEADLINE_MS, CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPO
   markCodexWsPreOutputRefusal, responsesFrameIsReplayUnsafe, type CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
 import { wireElapsedMs, type AttemptWsFallback, type AttemptWsFrame } from "../../usage/attempt-wire";
 import { markAttemptWire } from "./attempt-wire-marks";
+import type { CodexWsCooldownOutcome } from "./codex-ws-cooldown";
 
 interface ExchangeOptions {
   incrementalPlan?: IncrementalPlan;
@@ -61,6 +62,10 @@ interface ExchangeOptions {
   preOutputRefusalHold?: CodexWsPreOutputRefusalHold;
   /** Turn-state binding and known models for the metadata this exchange relays. */
   metadataContext?: ResponseMetadataContext;
+  /** One-shot settlement for the optional transport cooldown policy. */
+  onSettlement?: (outcome: CodexWsCooldownOutcome) => void;
+  /** Exchange liveness before the first application response; keeps any probe lease active. */
+  onCooldownActivity?: () => void;
 }
 
 const HTTP_HEADER_TOKEN = /^[!#$%&'*+.^_`|~0-9a-z-]+$/i;
@@ -166,13 +171,26 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
   // Socket callbacks run outside the request's async context, so its send admission is bound here,
   // for the frames and for the HTTP fallbacks those callbacks start.
   const admission = captureSendAdmission();
+  let settlementRecorded = false;
+  const settle = (outcome: CodexWsCooldownOutcome): void => {
+    if (settlementRecorded) return;
+    settlementRecorded = true;
+    try { options.onSettlement?.(outcome); } catch { /* optional observation */ }
+  };
+  const noteCooldownActivity = (): void => {
+    if (settlementRecorded) return;
+    try { options.onCooldownActivity?.(); } catch { /* optional observation */ }
+  };
   const sseFallback = ((input: Parameters<typeof globalThis.fetch>[0], fallbackInit?: RequestInit) =>
     admission.run(() => options.sseFallback(input, fallbackInit))) as typeof globalThis.fetch;
   // #9434: an HTTPS/SSE answer to a send that dialled this socket names why the socket did not serve it.
-  const fallBack = (reason: AttemptWsFallback): Promise<Response> => sseFallback(url, init).then(response => {
-    if (response instanceof Response) markAttemptWire(response, { transport: "https", wsFallback: reason });
-    return response;
-  });
+  const fallBack = (reason: AttemptWsFallback): Promise<Response> => {
+    settle({ kind: "neutral", closeCode: null, stage: "fallback" });
+    return sseFallback(url, init).then(response => {
+      if (response instanceof Response) markAttemptWire(response, { transport: "https", wsFallback: reason });
+      return response;
+    });
+  };
   // The last frame that actually left: its bytes and whether it was a full create or a delta.
   let sentFrame: { kind: AttemptWsFrame; bytes: number } | undefined;
   const noteFrameSent = (plan: typeof options.incrementalPlan, text: string): void => {
@@ -201,6 +219,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
     // Numeric close code for the durable stage record; the reason string stays
     // out of it on purpose (#4191 content-free contract).
     let closeCode: number | null = null;
+    const numericCloseCode = (): number | null =>
+      typeof closeCode === "number" && Number.isInteger(closeCode) ? closeCode : null;
     // #6740: which terminal frame the upstream itself sent, before any synthetic tail.
     let terminalEvent: CodexWsTerminalEvent | null = null;
     let terminalErrorStatus: number | null = null;
@@ -248,6 +268,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       cancel() {
         if (terminal) return;
         terminal = true;
+        settle({ kind: "neutral", closeCode: null, stage: "cancelled" });
         cleanup();
         session.dispose();
       },
@@ -396,6 +417,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
      * which is already complete on `stream`.
      */
     const resolveRefusal = (status: number, payload: Record<string, unknown>, headers: Headers, prelude: Headers) => {
+      settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "pre-output-refusal" });
       responseCommitted = true;
       deferredCommit = false;
       clearTimeout(holdTimer);
@@ -422,6 +444,23 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
 
     const failStream = (error: unknown, status: 502 | 504 = 502, { socketDied = false } = {}) => {
       if (terminal) return;
+      const settlementStage = failureStage();
+      const cause = classifyCodexWsFailure(settlementStage);
+      const close = numericCloseCode();
+      // Explicit WebSocket protocol/refusal closes are not transport disconnects.
+      const protocolRefusal = close === 1002 || close === 1003 || close === 1007
+        || close === 1008 || close === 1009 || close === 1010;
+      if (socketDied && sent && firstResponseAt === null && !protocolRefusal) {
+        settle({
+          kind: "failure", closeCode: close,
+          stage: cause === "no-response-event" ? "no-response-event" : "no-upstream-frame",
+        });
+      } else {
+        settle({
+          kind: "neutral", closeCode: close,
+          stage: cause === "before-send" ? "setup" : cause,
+        });
+      }
       terminal = true;
       // A held preamble or refusal was a commit deferred, not avoided: settle as the committed
       // body failure it would have been, never as a new pre-response gateway status.
@@ -511,6 +550,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
     };
     const onPong = () => {
       if (terminal) return;
+      noteCooldownActivity();
       pongs += 1;
       if (!responseCommitted) armSilence();
     };
@@ -526,6 +566,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
     const cancelExchange = (reason: unknown) => {
       if (terminal || settledPreOpen) return;
       if (!sent) {
+        settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "setup" });
         settledPreOpen = true;
         terminal = true;
         cleanup();
@@ -546,6 +587,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           failStream(`codex websocket response did not start before the connect deadline${codexWsFailureDetail(failureStage())}`, 504);
           return;
         }
+        settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "cancelled" });
         terminal = true;
         cleanup();
         session.dispose();
@@ -565,6 +607,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       // leaves. Nothing was sent, so the SSE resend cannot double-generate. Native control has no
       // SSE equivalent and is refused rather than quietly losing its channel.
       if (!signal?.aborted && codexWsFrameExceedsAdvertisedLimit(frameText, session.advertisedMessageLimit())) {
+        settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "protocol-refusal" });
         settledPreOpen = true;
         terminal = true;
         cleanup();
@@ -578,6 +621,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         beforeDispatch?.(new Headers(headers));
       } catch (error) {
         // Settle and detach before close: a synchronous close event must not resend over SSE.
+        settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "setup" });
         settledPreOpen = true;
         terminal = true;
         cleanup();
@@ -688,6 +732,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       } catch (error) {
         // Admission refused before the frame left. This is a pre-open rejection,
         // not a transport failure and not an authorization to replay over SSE.
+        settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "setup" });
         settledPreOpen = true;
         sent = false;
         terminal = true;
@@ -710,6 +755,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         // started and the SSE resend cannot double-generate. Falling back
         // (instead of erroring a synthetic 200 body) keeps the pre-stream
         // HTTP error/refresh/failover machinery in charge.
+        settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "fallback" });
         settledPreOpen = true;
         sent = false;
         cleanup();
@@ -720,6 +766,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       options.onFrameSent?.(prepared.serviceTier, prepared.model);
       if (incrementalPlan) recordIncrementalDispatch(incrementalPlan);
       sentAt = Date.now();
+      noteCooldownActivity();
       if (!metadata) commitResponse();
       else if (!responseCommitted && !terminal) {
         armSilence();
@@ -736,6 +783,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         failStream("codex websocket received data during cache-miss recovery admission");
         return;
       }
+      noteCooldownActivity();
       received = true;
       if (!responseCommitted) armSilence();
       upstreamFrames += 1;
@@ -801,7 +849,11 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       if (controlFrame) {
         if (replayUnsafe) commitResponse();
       } else {
-        firstResponseAt ??= Date.now();
+        if (firstResponseAt === null) {
+          firstResponseAt = Date.now();
+          // First application response proves the WS transport recovered without authorizing replay.
+          if (!nativeControl) settle({ kind: "success", closeCode: numericCloseCode() });
+        }
         try {
           if (nativeControl) steeringEnded = nativeControl.observe(normalized.payload);
           else correlation?.accept(normalized.payload);
@@ -820,6 +872,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         if (cacheMiss) {
           const refusal = cacheMissReplayRefusal(normalized.payload, preludeReplayVeto);
           if (refusal) {
+            settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "protocol-refusal" });
             terminal = true;
             cleanup();
             controller.close();
@@ -872,6 +925,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
             };
             const allowed = options.recoverPhysicalSend ? await options.recoverPhysicalSend(send) : (await send(), true);
             if (!allowed) {
+              settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "protocol-refusal" });
               terminal = true;
               cleanup();
               session.dispose();
@@ -897,6 +951,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           try { rejection = wrappedRejectionResponse(normalized.payload, metadata.snapshot(), metadataContext); }
           catch (error) { failStream(error); return; }
           if (rejection) {
+            settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "protocol-refusal" });
             terminal = true;
             cleanup();
             try { controller.close(); } catch { /* unused stream already closed */ }
@@ -979,6 +1034,9 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       if (!controlFrame) relayedEvents += 1;
       if (nativeControl ? steeringEnded : (type === "response.completed" || type === "response.failed" || type === "response.incomplete" || type === "error")) {
         const completedId = correlation?.completed(normalized.payload) ?? null;
+        settle(!nativeControl && type === "response.completed"
+          ? { kind: "success", closeCode: numericCloseCode() }
+          : { kind: "neutral", closeCode: numericCloseCode(), stage: "terminal" });
         terminal = true;
         cleanup();
         try { controller.close(); } catch { /* already closed */ }
@@ -1015,12 +1073,15 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       }
       if (sent && !terminal) {
         failStream(closedBeforeTerminalMessage(event, failureStage()), 502, { socketDied: true });
+        return;
       }
+      settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "cancelled" });
     };
 
     const onError = () => {
       if (terminal || settledPreOpen) return;
       if (!opened && !sent) {
+        settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "fallback" });
         settledPreOpen = true;
         terminal = true;
         cleanup();

@@ -498,6 +498,11 @@ function applyProviderPatchFields(
     next.upstreamWebsocket = rawBody.upstreamWebsocket;
     touched = true;
   }
+  if (Object.hasOwn(rawBody, "upstreamWebsocketCooldown")) {
+    if (typeof rawBody.upstreamWebsocketCooldown !== "boolean") return { error: "upstreamWebsocketCooldown must be a boolean" };
+    next.upstreamWebsocketCooldown = rawBody.upstreamWebsocketCooldown;
+    touched = true;
+  }
   // The Models page edits the catalog hints in place; keep them on the existing
   // provider mutation path so validation, cache invalidation, and convergence stay unified (#1073).
   if (Object.hasOwn(rawBody, "contextWindow")) {
@@ -906,6 +911,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       upstreamHttpVersion: p.upstreamHttpVersion,
       transientRetryOn5xx: p.transientRetryOn5xx,
       upstreamWebsocket: p.upstreamWebsocket, // Unset keeps upstream WebSocket enabled for canonical OpenAI.
+      upstreamWebsocketCooldown: p.upstreamWebsocketCooldown,
       authMode: p.authMode,
       apiKeyTransport: p.apiKeyTransport,
       disabled: p.disabled === true,
@@ -1143,6 +1149,9 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     if (rawProvider.upstreamWebsocket !== undefined && typeof rawProvider.upstreamWebsocket !== "boolean") {
       return jsonResponse({ error: "upstreamWebsocket must be a boolean" }, 400);
     }
+    if (rawProvider.upstreamWebsocketCooldown !== undefined && typeof rawProvider.upstreamWebsocketCooldown !== "boolean") {
+      return jsonResponse({ error: "upstreamWebsocketCooldown must be a boolean" }, 400);
+    }
     const catalogCapabilityError = providerCatalogCapabilityConfigError(name, transportCandidate);
     if (catalogCapabilityError) return jsonResponse({ error: catalogCapabilityError }, 400);
     const prov = stripCodexRuntimeProviderFields(transportCandidate as unknown as OcxProviderConfig);
@@ -1188,6 +1197,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     const submittedModelDisplayNames = Object.hasOwn(prov, "modelDisplayNames");
     const submittedRequestPacing = Object.hasOwn(prov, "requestPacing");
     const submittedUpstreamWebsocket = Object.hasOwn(prov, "upstreamWebsocket");
+    const submittedUpstreamWebsocketCooldown = Object.hasOwn(prov, "upstreamWebsocketCooldown");
     const submittedFastEnabled = Object.hasOwn(prov, "fastEnabled");
     // Same trap, one more field: DeepSeek carries a registry default of `true` for
     // annotateEmptyToolOutputs, so enrichment cannot distinguish "the client omitted it"
@@ -1267,6 +1277,9 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     // keeps an operator's explicit false from being treated as absent.
     if (!submittedUpstreamWebsocket && existing?.upstreamWebsocket !== undefined) {
       prov.upstreamWebsocket = existing.upstreamWebsocket;
+    }
+    if (!submittedUpstreamWebsocketCooldown && existing?.upstreamWebsocketCooldown !== undefined) {
+      prov.upstreamWebsocketCooldown = existing.upstreamWebsocketCooldown;
     }
     // The Models-page Fast switch is PATCH-owned and the provider form never sends it, so an
     // unrelated full save must not silently turn an opted-in Anthropic Fast lane back off.

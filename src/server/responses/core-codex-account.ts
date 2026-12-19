@@ -108,6 +108,7 @@ import { codexAuthContextLogLabel } from "../../codex/account-label";
 import { reserveWorkflowSend, workflowSendCeilingReached } from "../../lib/workflow-budget";
 import { currentWorkflowBudgetPolicy } from "../../lib/workflow-budget-config";
 import type { ResponsesTerminalStatus } from "../../bridge";
+import type { CodexWsCooldownTurn } from "./codex-ws-cooldown";
 
 export function sidecarOutcomeRecorder(
   config: OcxConfig,
@@ -138,6 +139,16 @@ export function codexLogAccountId(authCtx: CodexAuthContext): string | null {
 /** The route of the pool account this auth context sends with (`codexAccounts[].egress`), if it has one. */
 export function codexPoolAccountEgressRoute(config: OcxConfig, authCtx: CodexAuthContext) {
   return codexAccountEgressRoute(config, codexLogAccountId(authCtx));
+}
+
+/** The selected pool account partition plus its configured egress, when available. */
+export function codexPoolAccountRoute(config: OcxConfig, authCtx: CodexAuthContext) {
+  const accountId = codexLogAccountId(authCtx);
+  if (!accountId) return undefined;
+  return codexAccountEgressRoute(config, accountId) ?? {
+    id: accountId,
+    scope: `codexAccounts.${accountId}.egress`,
+  };
 }
 
 export function isFixedCodexAccount(authCtx: CodexAuthContext): boolean {
@@ -560,6 +571,8 @@ export interface CodexPoolAccountRetryArgs {
     workflowRootId?: string;
     /** Compact recovery keeps client metadata even on adapters that do not forward by default. */
     compactionRecoveryKind?: "compaction-v1" | "compaction-v2";
+    /** One logical submission's frozen transport decisions, shared by internal retries. */
+    codexWsCooldown?: CodexWsCooldownTurn;
   };
   firstAuthCtx: Extract<CodexAuthContext, { kind: "pool" | "main-pool" }>;
   firstResponse: Response;
@@ -1144,7 +1157,8 @@ export async function retryCodexPoolOnAlternateAccount(
             upstream.signal,
             connectMs,
             stream,
-            providerFetch(retryProvider, options.codexWsRuntimeIdentity, { account: () => codexPoolAccountEgressRoute(config, retryAuthCtx),
+            providerFetch(retryProvider, options.codexWsRuntimeIdentity, { account: () => codexPoolAccountRoute(config, retryAuthCtx),
+              codexWsCooldown: options.codexWsCooldown,
               httpOnly,
               providerName: route.providerName,
               modelId: route.modelId,

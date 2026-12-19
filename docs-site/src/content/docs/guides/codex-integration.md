@@ -185,6 +185,10 @@ to restore the default upstream WebSocket selection. This setting does not chang
 client-facing `websockets` switch or the ChatGPT account used for the request. Native
 mid-turn steering and injection need upstream WebSocket and are unavailable while it is off.
 
+For canonical pooled Codex runs, `providers.openai.upstreamWebsocketCooldown: true` is an
+opt-in, default-off, process-local safety valve preferring HTTP/SSE after repeated qualifying disconnects; native mid-turn steering and injection remain unavailable. Set it to `false` (or restart) to roll back; see the
+[provider configuration reference](/reference/configuration/providers/#provider-entries-ocxproviderconfig) for exact exclusions and state bounds.
+
 **Reasoning usage metadata (2.90.0 and later).** For HTTP/SSE clients on the canonical
 ChatGPT route, the upstream WebSocket relay preserves an actual `x-reasoning-included`
 connection-response header when the Bun runtime exposes it, including on a reused connection.
