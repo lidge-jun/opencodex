@@ -184,6 +184,26 @@ describe("anthropic messages wire", () => {
     expect(new Headers(f.calls[0]!.init!.headers).get("commandcode-session-id"))
       .toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-8[a-f0-9]{3}-[a-f0-9]{12}$/);
   });
+  test("configured Anthropic headers replace default names case-insensitively", async () => {
+    const f = fixture({ adapter: "anthropic", headers: {
+      "anthropic-version": "2024-01-01",
+      "user-agent": "relay-client",
+      "content-type": "application/json; charset=utf-8",
+    } }, () => new Response(anthropic("test-model")));
+    const result = await f.run();
+    expect(result).toMatchObject({ ok: true, wire: "anthropic" });
+    const headers = new Headers(f.calls[0]!.init!.headers);
+    expect(headers.get("anthropic-version")).toBe("2024-01-01");
+    expect(headers.get("user-agent")).toBe("relay-client");
+    expect(headers.get("content-type")).toBe("application/json; charset=utf-8");
+  });
+  test("narrow allowedWires refuses anthropic without a send", async () => {
+    const f = fixture({ adapter: "anthropic" });
+    expect(await runProviderCompletionTest({ config: f.config, name: "fixture", model: "test-model",
+      allowedWires: ["openai-chat", "openai-responses"] }))
+      .toEqual({ applicable: false, reason: "unsupported_adapter", adapter: "anthropic" });
+    expect(f.calls).toHaveLength(0);
+  });
 });
 
 describe("bounded wire and model observations", () => {

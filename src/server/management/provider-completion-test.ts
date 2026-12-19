@@ -71,6 +71,8 @@ export type ProviderCompletionTestResult = {
 export interface ProviderCompletionTestVariant { image?: true; reasoningEffort?: string }
 export interface ProviderCompletionTestInput {
   config: OcxConfig; name: string; model: string; signal?: AbortSignal; variant?: ProviderCompletionTestVariant;
+  /** Optional allowlist of completion-probe wires admitted for this run. */
+  allowedWires?: readonly ProviderCompletionTestWire[];
 }
 /** 1x1 transparent PNG; the smallest image every vision wire decodes. */
 export const COMPLETION_TEST_IMAGE_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -109,7 +111,11 @@ function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: 
     url = resolveAnthropicMessagesUrl(routed);
     rawHeaders = anthropicBaseRequestHeaders(true);
     applyAnthropicKeyAuth(rawHeaders, routed);
-    if (routed.headers) Object.assign(rawHeaders, routed.headers);
+    if (routed.headers) {
+      const configured = new Set(Object.keys(routed.headers).map(name => name.toLowerCase()));
+      for (const name of Object.keys(rawHeaders)) if (configured.has(name.toLowerCase())) delete rawHeaders[name];
+      Object.assign(rawHeaders, routed.headers);
+    }
     applyCommandCodeProviderSessionHeader(rawHeaders, url, { probeKey });
   }
   const headers = new Headers(rawHeaders);
@@ -179,6 +185,15 @@ export function providerCompletionTestNativeModel(config: OcxConfig, name: strin
   const gate = applicability(config, name, model);
   return gate.blocked ? model : gate.native;
 }
+/** Effective wire admitted by the completion applicability gate, or null when blocked or unknown. */
+export function providerCompletionTestEffectiveWire(
+  config: OcxConfig, name: string, model: string, wires: readonly ProviderCompletionTestWire[] = COMPLETION_TEST_WIRES,
+): ProviderCompletionTestWire | null {
+  try {
+    const gate = applicability(config, name, model, wires);
+    return gate.blocked ? null : gate.wire;
+  } catch { return null; }
+}
 type Gate = { blocked: Inapplicable } | { blocked?: undefined; row: OcxProviderConfig; snapshot: OcxProviderConfig;
   native: string; wire: Wire; destinationRefused: boolean };
 function applicability(config: OcxConfig, name: string, model: string, wires: readonly Wire[] = COMPLETION_TEST_WIRES): Gate {
@@ -205,10 +220,10 @@ function applicability(config: OcxConfig, name: string, model: string, wires: re
 
 /** Direct diagnostic; callers supply an existing provider name and an already validated model. */
 export async function runProviderCompletionTest(
-  { config, name, model, signal: requestSignal, variant }: ProviderCompletionTestInput,
+  { config, name, model, signal: requestSignal, variant, allowedWires }: ProviderCompletionTestInput,
   deps: ProviderCompletionTestDependencies = {},
 ): Promise<ProviderCompletionTestResult> {
-  const gate = applicability(config, name, model);
+  const gate = applicability(config, name, model, allowedWires);
   if (gate.blocked) return gate.blocked;
   const { row, snapshot, native, wire, destinationRefused } = gate;
   const now = deps.now ?? (() => performance.now());

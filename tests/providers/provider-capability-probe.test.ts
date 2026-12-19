@@ -154,6 +154,23 @@ describe("capability probe: wire variants and classification", () => {
     expect(result.body).toMatchObject({ baseline: { status: "accepted" }, reasoning: { accepted: ["low", "high"], rejected: [], inconclusive: [] } });
     expect(f.calls).toHaveLength(3);
   });
+  test("changing the effective wire to anthropic after baseline neither sends a variant nor applies results", async () => {
+    const done = frame({ type: "response.output_text.delta", delta: "OK" }) + frame({ type: "response.completed", response: {} });
+    let f!: ReturnType<typeof probeFixture>;
+    f = probeFixture(() => new Response(chat()), {
+      adapter: "anthropic", modelAdapters: { "test-model": "openai-responses" },
+    }, () => {
+      delete f.row.modelAdapters;
+      return new Response(done);
+    });
+    const result = await f.probe({ name: "fixture", model: "test-model", checks: ["image"], confirmMetered: true, apply: true });
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({ baseline: { status: "accepted" },
+      image: { status: "inconclusive", error: { code: "provider_changed" } } });
+    expect(result.body.applied).toBeUndefined();
+    expect(f.calls).toHaveLength(1);
+    expect(f.saves).toHaveLength(0);
+  });
   test("default efforts come from the model's configured ladder", async () => {
     const f = probeFixture(ok, { modelReasoningEfforts: { "test-model": ["high", "low"] } });
     const result = await f.probe({ name: "fixture", model: "test-model", checks: ["reasoning"], confirmMetered: true });

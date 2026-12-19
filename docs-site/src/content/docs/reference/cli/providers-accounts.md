@@ -208,9 +208,9 @@ sends no request and exits 1. The command uses the running proxy's management AP
 
 The completion test sends the fixed prompt `Reply exactly OK.`, requests a 32-token output cap, stops after 20 seconds or 64 KiB, and never retries or fails over.
 It supports key-auth or local OpenAI Chat, Responses and Anthropic providers, including
-per-model wire overrides. Anthropic probes post to `/v1/messages` with
-`anthropic-version: 2023-06-01` and send the key as `x-api-key` or as a `Bearer` token
-according to `apiKeyTransport`. Disabled, OAuth, forwarded-auth and unsupported adapter
+per-model wire overrides. Anthropic probes post to `/v1/messages` with the default
+`anthropic-version: 2023-06-01`; a configured `anthropic-version` header replaces it. They
+send the key as `x-api-key` or as a `Bearer` token according to `apiKeyTransport`. Disabled, OAuth, forwarded-auth and unsupported adapter
 or transport configurations return an applicability reason without sending a completion.
 TLS profiles, HTTP version pins, enabled request pacing and custom executors with
 a provider proxy override are currently unsupported.
