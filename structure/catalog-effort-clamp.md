@@ -31,10 +31,12 @@ resolve may first select an earlier valid candidate (an older PATH CLI), and cat
 records the newer one. For recovery, `src/codex/runtime-recovery.ts` limits both discovery and
 confirmation to absolute paths. Explicit pins are retained as operator choices. Other candidates
 require a verified ownership chain before probing. Shim records, PATH launchers, PATH-derived
-npm roots and the bare fallback are excluded. If priority-only resolution could supersede a
-discovered selection with an existing install that fails ownership verification, recovery
-refuses confirmation without probing that install. Recovery requires a compatible effective
-selection. Failed confirmation preserves the existing catalog (`unstable_selection`).
+npm roots and the bare fallback are excluded. On Windows, discovery reads `LOCALAPPDATA` and
+`APPDATA` regardless of key casing. Recovery runs priority-only resolution against a proposed
+discovery in memory. The proposed command and version must still verify, and the effective
+runtime must accept the catalog. If an existing install could supersede the proposed discovery
+but fails ownership verification, recovery refuses confirmation without probing that install.
+Failed confirmation (`unstable_selection`) leaves the catalog and saved selection untouched.
 The recovery and race cases are covered by `tests/codex-integration/codex-runtime-recovery.test.ts`.
 
 Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the
@@ -70,3 +72,4 @@ responses and disposable homes. It does not run the native CLI or verify live cl
 
 > Decision record: [ADR-7004](decisions/ADR-7004-effort-clamp-observation.md)
 > Decision record: [ADR-6973](decisions/ADR-6973-macos-persistent-runtime.md)
+> Decision record: [ADR-9832](decisions/ADR-9832-catalog-runtime-confirmation.md)

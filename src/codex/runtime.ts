@@ -23,7 +23,7 @@ import { decodeOverlayState } from "./shim-state-file";
 import { redactSecretString, redactUserPath } from "../lib/redact";
 import { SUBPROCESS_KILL_GRACE_MS, waitForSubprocessExit } from "../lib/bounded-subprocess";
 import { isPassiveRead } from "../lib/passive-read";
-import { nativeCodexInstallCandidates } from "./runtime-install-candidates";
+import { nativeCodexInstallCandidates, windowsInstallRoot } from "./runtime-install-candidates";
 
 export type CodexRuntimeSource =
   | "environment"
@@ -878,7 +878,7 @@ function readBoundedBundleIdentifier(path: string): string | null {
  * POSIX keeps those four paths so an install that resolved before this source
  * existed still resolves.
  */
-function installedCodexCandidates(deps: ResolveCodexRuntimeDeps): string[] {
+function installedCodexCandidates(deps: ResolveCodexRuntimeDeps, includePath = true): string[] {
   const platform = deps.platform ?? process.platform;
   const env = deps.env ?? process.env;
   const readDir = deps.readdirSync ?? ((path: string) => readdirSync(path));
@@ -904,9 +904,9 @@ function installedCodexCandidates(deps: ResolveCodexRuntimeDeps): string[] {
     }
   };
   if (platform === "win32") {
-    const localAppData = env.LOCALAPPDATA?.trim();
+    const localAppData = windowsInstallRoot(env, "LOCALAPPDATA")?.trim();
     return [...new Set([...(localAppData ? versionDirectories(join(localAppData, "OpenAI", "Codex", "bin"))
-      .map(directory => join(directory, "codex.exe")) : []), ...nativeCodexInstallCandidates(deps)])];
+      .map(directory => join(directory, "codex.exe")) : []), ...nativeCodexInstallCandidates(deps, includePath)])];
   }
   const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
   const posix = [
@@ -915,7 +915,7 @@ function installedCodexCandidates(deps: ResolveCodexRuntimeDeps): string[] {
     "/usr/local/bin/codex",
     "/opt/homebrew/bin/codex",
   ];
-  posix.push(...nativeCodexInstallCandidates(deps).filter(path => !posix.includes(path)));
+  posix.push(...nativeCodexInstallCandidates(deps, includePath).filter(path => !posix.includes(path)));
   if (platform === "darwin") {
     const exists = deps.existsSync ?? existsSync;
     return [...posix, ...macCodexAppCommands(deps).filter(command => exists(command) && macCodexAppIdentityMatches(command, deps))];
@@ -1133,14 +1133,16 @@ function resolveCacheKey(deps: ResolveCodexRuntimeDeps): string | null {
 /** Exec-free input identity, including pin changes made by another process. */
 export function codexRuntimeSelectionIdentity(deps: ResolveCodexRuntimeDeps = {}): string {
   const env = deps.env ?? process.env;
+  const platform = deps.platform ?? process.platform;
   return JSON.stringify({
     configDir: deps.configDir ?? getConfigDir(),
     cli: env.CODEX_CLI_PATH ?? "",
     path: env.PATH ?? "",
-    platform: deps.platform ?? process.platform,
+    platform,
     discover: deps.discoverAlternatives !== false,
     probeVersion: deps.probeVersion !== false,
-    localAppData: env.LOCALAPPDATA?.trim() ?? "",
+    localAppData: (platform === "win32" ? windowsInstallRoot(env, "LOCALAPPDATA") : env.LOCALAPPDATA)?.trim() ?? "",
+    appData: platform === "win32" ? windowsInstallRoot(env, "APPDATA") : undefined,
     homeDir: env.HOME?.trim() ?? "",
     userProfile: env.USERPROFILE?.trim() ?? "",
     // Linux discovery enumerates <CODEX_HOME>/bin/wsl, so the home is part of the key.
@@ -1289,6 +1291,7 @@ interface CatalogDiscovery {
   valid: ResolvedCodexRuntime[];
   unverifiedInstall: boolean;
   trusted: (path: string) => boolean;
+  proposed?: ResolvedCodexRuntime;
 }
 
 function* resolveCodexRuntimeSteps(
@@ -1302,7 +1305,13 @@ function* resolveCodexRuntimeSteps(
   const envPath = env.CODEX_CLI_PATH?.trim();
   if (envPath) beforeFallback.push({ command: envPath, source: "environment" });
 
-  const persisted = loadPersistedCodexRuntime(deps);
+  // Model a replacement as a discovery. It must never inherit the previous pin's trust or priority.
+  const proposed = recovery?.proposed;
+  const saved = proposed ? null : loadPersistedCodexRuntime(deps);
+  const pinned = persistedCodexRuntimeIsPinned(saved);
+  const persisted = proposed
+    ? { command: proposed.command, selectedVersion: proposed.version, origin: "discovered" as const }
+    : saved;
   if (persisted?.command) {
     beforeFallback.push({ command: persisted.command, source: "configured" });
   }
@@ -1315,8 +1324,8 @@ function* resolveCodexRuntimeSteps(
       beforeFallback.push({ command, source: "path" });
     }
   }
-  // Native npm discovery can also derive roots from PATH. Keep the actual probe environment intact.
-  const installed = installedCodexCandidates(recovery ? { ...deps, env: { ...env, PATH: "" } } : deps);
+  // Exclude PATH-derived npm roots at the source. Copying env loses Windows' case-insensitive lookups.
+  const installed = installedCodexCandidates(deps, !recovery);
   // Order by the generated app commands only: an established install path that links into the
   // app keeps its precedence, while identity and handover use the canonical classification.
   const appCommands = new Set(macCodexAppCommands(deps));
@@ -1347,7 +1356,7 @@ function* resolveCodexRuntimeSteps(
   // a bounded set with one entry per Codex App version directory. A pinned
   // record skips even that: the operator's choice is not up for revision, and
   // there is then nothing to compare it against.
-  const persistedIsUnpinned = Boolean(persisted?.command) && !persistedCodexRuntimeIsPinned(persisted);
+  const persistedIsUnpinned = Boolean(persisted?.command) && !pinned;
   // Lowercase keys, like `seen`: a case-only PATH spelling must match the conventional one.
   const persistentUpgrades = new Set<string>();
   function* probeCandidate(candidate: RankedCandidate, forceProbe = false): Generator<ResolveStep, void, VersionProbeResult | string | null> {
@@ -1367,7 +1376,7 @@ function* resolveCodexRuntimeSteps(
     }
     seen.add(key);
     if (recovery) {
-      const explicitPin = candidate.source === "configured" && persisted?.origin === "pinned";
+      const explicitPin = candidate.source === "configured" && pinned;
       if (!isAbsolute(candidate.command) || (!explicitPin && !recovery.trusted(candidate.command))) {
         // After the priority filter, an existing install could supersede a discovery.
         // Its version must stay unknown because we cannot probe excluded commands.
@@ -1488,7 +1497,7 @@ function* resolveCodexRuntimeSteps(
       // null as less-than, which would otherwise make any known alternative
       // look newer than a deferred probe. probeVersion === false yields null
       // everywhere, so the comparison cannot fire there; equal versions stick.
-      if (!persistedCodexRuntimeIsPinned(persisted)) {
+      if (!pinned) {
         const newerDiscovered = strictlyNewerCandidate(selected, valid);
         if (newerDiscovered) {
           supersededDiscovered = {
@@ -1541,10 +1550,10 @@ function resolveCodexRuntimeUncached(deps: ResolveCodexRuntimeDeps = {}, recover
 
 /** Catalog recovery and its final priority check share the same pre-probe boundary. */
 export function discoverCodexRuntimeCandidates(deps: ResolveCodexRuntimeDeps = {},
-  trusted = codexLaunchProjectAliasIsOwned, discoverAlternatives = true): {
+  trusted = codexLaunchProjectAliasIsOwned, discoverAlternatives = true, proposed?: ResolvedCodexRuntime): {
     result: ResolveCodexRuntimeResult; valid: ResolvedCodexRuntime[]; unverifiedInstall: boolean;
   } {
-  const recovery: CatalogDiscovery = { valid: [], trusted, unverifiedInstall: false };
+  const recovery: CatalogDiscovery = { valid: [], trusted, unverifiedInstall: false, proposed };
   const result = resolveCodexRuntimeUncached({ ...deps, discoverAlternatives, probeVersion: true }, recovery);
   return { result, valid: recovery.valid, unverifiedInstall: recovery.unverifiedInstall };
 }

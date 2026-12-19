@@ -102,13 +102,79 @@ test("no verified selection leaves the catalog and saved discovery alone", () =>
   expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.old);
 });
 
+test("mixed-case Windows install roots participate in recovery without searching PATH", () => {
+  const f = fixture();
+  const old = join(f.root, "old", "codex.exe");
+  const env = { LocalAppData: join(f.root, "local"), AppData: join(f.root, "roaming"), PATH: join(f.root, "other") };
+  const app = join(env.LocalAppData, "OpenAI", "Codex", "bin", "v1", "codex.exe");
+  const vendor = "@openai/codex/vendor/x86_64-pc-windows-msvc/bin/codex.exe";
+  const npm = join(env.AppData, "npm", "node_modules", vendor);
+  const pathVendor = join(env.PATH, vendor);
+  for (const file of [old, app, npm, pathVendor]) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "fixture");
+  }
+  persistCodexRuntime({ command: old, version: "0.177.3", source: "configured" }, f.deps);
+  const state = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(state, "utf8");
+  const checked = new Set<string>(), probed = new Set<string>();
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
+    ...f.deps, platform: "win32", env, discoverWindowsStoreCodex: () => null,
+    trustedInstall(file) { checked.add(file); return file === npm; },
+    execFileSync(file) { probed.add(file); return file === old ? "codex-cli 0.177.3" : "codex-cli 0.178.0"; },
+    supportedEfforts: runtime => new Set(runtime.command === npm ? ["persistent"] : ["high"]),
+  });
+  // The npm replacement passes full discovery. The Desktop installation could supersede it.
+  expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
+  expect(checked).toEqual(new Set([app, npm]));
+  expect(probed).toEqual(new Set([old, npm]));
+  expect(readFileSync(state, "utf8")).toBe(before);
+});
+
 test("confirmation rechecks the selected installation before accepting the catalog", () => {
   const f = fixture();
+  const state = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(state, "utf8");
   let checks = 0;
   const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
-    ...f.deps, trustedInstall: file => file === f.newer && ++checks === 1,
+    ...f.deps, trustedInstall(file) {
+      if (file !== f.newer) return false;
+      expect(readFileSync(state, "utf8")).toBe(before);
+      return ++checks === 1;
+    },
   });
   expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
+  expect(readFileSync(state, "utf8")).toBe(before);
+});
+
+test("confirmation rejects a different version at the proposed path before changing the pin", () => {
+  const f = fixture();
+  const state = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(state, "utf8");
+  let probes = 0;
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
+    ...f.deps,
+    execFileSync: file => file === f.newer && ++probes > 1 ? "codex-cli 0.170.0" : f.deps.execFileSync(file),
+  });
+  expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
+  expect(readFileSync(state, "utf8")).toBe(before);
+});
+
+test("failed confirmation of a compatible discovery neither creates a selection nor replaces a broken pin", () => {
+  for (const brokenPin of [false, true]) {
+    const f = fixture();
+    const state = join(f.configDir, "codex-runtime.json");
+    if (brokenPin) rmSync(f.old);
+    else rmSync(state);
+    const selection = () => existsSync(state) ? readFileSync(state, "utf8") : null;
+    const before = selection();
+    let checks = 0;
+    const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
+      ...f.deps, trustedInstall: file => file === f.newer && ++checks === 1,
+    });
+    expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
+    expect(selection()).toBe(before);
+  }
 });
 
 test("no compatible candidate leaves the pin untouched", () => {
@@ -203,6 +269,8 @@ test.skipIf(process.platform === "win32")("recovery reads the replacement's actu
 
 test("an unverified installed CLI blocks confirmation of a discovery without being probed", () => {
   const f = fixture();
+  const state = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(state, "utf8");
   const newest = join(f.home, ".local/bin/codex");
   mkdirSync(dirname(newest), { recursive: true }); writeFileSync(newest, "binary"); chmodSync(newest, 0o755);
   const probed = new Set<string>(), checked = new Set<string>();
@@ -222,8 +290,7 @@ test("an unverified installed CLI blocks confirmation of a discovery without bei
   const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps);
   expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
   expect(runtimeRecoveryResolved(result)).toBe(false);
-  // The replacement is now a discovery. Rechecking it must still refuse catalog admission.
-  expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
+  expect(readFileSync(state, "utf8")).toBe(before);
   expect(() => assertClientCatalogCompatible(body, { supportedEfforts: () => new Set(["high"]),
     recoverRuntime: accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, deps)) })).toThrow(ClientCatalogIncompatibleError);
   expect(checked.has(newest)).toBe(true);
@@ -232,6 +299,8 @@ test("an unverified installed CLI blocks confirmation of a discovery without bei
 
 test("recovery does not report success when a newer incompatible install would supersede its choice", () => {
   const f = fixture();
+  const state = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(state, "utf8");
   // ~/.local/bin is on the fixed installed list, so the priority-only resolver probes it for an unpinned record.
   const newest = join(f.home, ".local/bin/codex");
   mkdirSync(dirname(newest), { recursive: true }); writeFileSync(newest, "binary"); chmodSync(newest, 0o755);
@@ -241,6 +310,7 @@ test("recovery does not report success when a newer incompatible install would s
   const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps);
   expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
   expect(runtimeRecoveryResolved(result)).toBe(false);
+  expect(readFileSync(state, "utf8")).toBe(before);
   expect(() => assertClientCatalogCompatible(body, { supportedEfforts: () => new Set(["high"]),
     recoverRuntime: accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, deps)) })).toThrow(ClientCatalogIncompatibleError);
 });

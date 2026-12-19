@@ -49,6 +49,8 @@ shaped; the message says the turn is not retried on the API), `vibe_acp_protocol
 - `policy.ts` reuses the Antigravity ACP signals (subagent and spawned-thread turns, Codex memory and automatic
   compaction turns, combo members and decision calls, subagent fallback, remote callers) with Vibe's codes
   `vibe_acp_interactive_only` and `vibe_acp_local_only`, and also refuses a route a routing profile selected.
+  The shared `localInteractiveAcpRefusal` classifier keeps Vibe local and interactive regardless of
+  Antigravity's delegation setting.
 - `src/server/responses/vibe-acp-preflight.ts` answers those with a 403 before sidecars run (`core-pipeline.ts`, and
   direct unattended routed Compact in `compact.ts`). The refusal is marked non-replayable and is not a policy-candidate
   refusal, so neither a combo nor a routing profile hops from Vibe to another candidate. The adapter repeats the check.

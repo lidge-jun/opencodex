@@ -60,6 +60,7 @@
   "command-code-tool-text-prose-split.test.ts": "providers",
   "command-code-tool-text.test.ts": "providers",
   "command-code-workspace-cache.test.ts": "providers",
+  "commandcode-provider-session.test.ts": "providers",
   "commandcode-provider.test.ts": "providers",
   "context-cap-unknown-window.test.ts": "providers",
   "context-window-seed-repair.test.ts": "providers",

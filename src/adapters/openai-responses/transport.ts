@@ -9,6 +9,10 @@ import {
 import { CODEX_FORWARD_BASE_URL, isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-destination";
 import { normalizeForwardedClientHeaderName } from "../../lib/provider-client-headers";
 import { AGENT_ASSERTION_HEADER } from "../../lib/authorization-scheme";
+import {
+  applyCommandCodeProviderSessionHeader,
+  type CommandCodeProviderSessionInput,
+} from "../../providers/command-code-session";
 import { openaiResponsesUrl } from "../openai-responses-url";
 
 export { FORWARD_HEADERS } from "../../codex/forward-transport-headers";
@@ -36,7 +40,11 @@ function stripTrailingSlashes(value: string): string {
 }
 
 /** Shared Responses URL/auth/header construction; capabilities never grant auth authority. */
-export function buildResponsesTransport(provider: OcxProviderConfig, incoming: Pick<IncomingMeta, "headers">): {
+export function buildResponsesTransport(
+  provider: OcxProviderConfig,
+  incoming: Pick<IncomingMeta, "headers">,
+  commandCodeSession?: CommandCodeProviderSessionInput,
+): {
   url: string; headers: Record<string, string>;
 } {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -113,5 +121,9 @@ export function buildResponsesTransport(provider: OcxProviderConfig, incoming: P
     const value = incoming.headers.get(name);
     if (!override && value && callerAuthorization && wireAuthorization === callerAuthorization) headers[name] = value;
   }
+  applyCommandCodeProviderSessionHeader(headers, url, {
+    ...commandCodeSession,
+    incomingHeaders: commandCodeSession?.incomingHeaders ?? incoming.headers,
+  });
   return { url, headers };
 }

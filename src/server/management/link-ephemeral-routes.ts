@@ -16,6 +16,7 @@ import { isLinkPort } from "../../link/ports";
 import { readLinkRetirement } from "../../link/retirement";
 import { assertSshAlias } from "../../link/ssh-argv";
 import { newLinkId, type LinkRecord } from "../../link/store";
+import { parseLinkOverrides } from "../../link/codex-routing";
 import { reconcileHomeRouteDevices } from "../../routing/home-route-intent";
 import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
@@ -25,6 +26,7 @@ const REFUSALS: Record<EphemeralIssueRefusal, string> = {
   generation_exists: "This generation of the instance is already linked, and its key is shown only once; issue a newer generation.",
   generation_stale: "A newer generation of this instance is already linked.",
   link_exists: "A link that is not an ephemeral lease already uses this instance id as its alias.",
+  lease_limit: "This Home already holds the most live ephemeral leases it allows; revoke one or let it expire, then issue again.",
 };
 
 const removalInProgress = (): Response => fail("link_removal_in_progress", "A revoke of this instance's link is unfinished; finish it (ocx link revoke) and issue again.", 409);
@@ -41,17 +43,24 @@ async function reserveLink(state: LinkRouteState, linkId: string): Promise<(() =
   return childOpsEngineFor(state).reserve(linkId);
 }
 
-/** POST /api/link/ephemeral {instanceId, generation, leaseTtlSeconds, tunnelPort} */
+/**
+ * POST /api/link/ephemeral {instanceId, generation, leaseTtlSeconds, tunnelPort, overrides?}. overrides is the new
+ * generation's own per-link Codex routing ({codexDesktopAuthless}); a replacement never inherits the previous one.
+ */
 export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRouteState): Promise<Response> {
-  const body = exactBody(await readManagementJsonBodyOr(ctx.req, null), ["instanceId", "generation", "leaseTtlSeconds", "tunnelPort"]);
-  if (!body || !validInstanceId(body.instanceId) || !isLeaseGeneration(body.generation) || !isLeaseTtlSeconds(body.leaseTtlSeconds) || !isLinkPort(body.tunnelPort)) {
-    return fail("invalid_body", "instanceId, generation (an integer of at least 1), leaseTtlSeconds (30 to 2592000) and tunnelPort are required.", 400);
+  const raw = await readManagementJsonBodyOr(ctx.req, null);
+  const required = ["instanceId", "generation", "leaseTtlSeconds", "tunnelPort"];
+  const body = exactBody(raw, required) ?? exactBody(raw, [...required, "overrides"]);
+  const overrides = body ? parseLinkOverrides(body.overrides) : null;
+  if (!body || !validInstanceId(body.instanceId) || !isLeaseGeneration(body.generation) || !isLeaseTtlSeconds(body.leaseTtlSeconds) || !isLinkPort(body.tunnelPort)
+    || overrides === null) {
+    return fail("invalid_body", "instanceId, generation (an integer of at least 1), leaseTtlSeconds (30 to 2592000) and tunnelPort are required; overrides, when sent, is {codexDesktopAuthless: boolean}.", 400);
   }
   const instanceId = body.instanceId, generation = body.generation, ttl = body.leaseTtlSeconds, tunnelPort = body.tunnelPort;
   const now = ctx.deps.now ?? Date.now;
   // Refusals that need no lock come before anything is reserved or generated.
   let planned: ReturnType<typeof planEphemeralIssue>;
-  try { planned = planEphemeralIssue(readStoreFor(ctx), instanceId, generation); } catch { return fail("link_issue_failed", "The link store could not be read.", 503); }
+  try { planned = planEphemeralIssue(readStoreFor(ctx), instanceId, generation, now()); } catch { return fail("link_issue_failed", "The link store could not be read.", 503); }
   if (!planned.ok) return fail(planned.code, REFUSALS[planned.code], 409);
   const prior = planned.prior;
   const releasePrior = prior ? await reserveLink(state, prior.id) : null;
@@ -63,6 +72,7 @@ export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRout
       id: newLinkId(), alias: instanceId, direction: "client-initiated", hostKeyFingerprint: null, tunnelPort,
       apiKeyId: key.id, createdAt: new Date(issuedAt).toISOString(), childKind: "ephemeral",
       lease: { instanceId, generation, expiresAt: leaseExpiresAt(issuedAt, ttl), keyFingerprint: key.fingerprint },
+      ...(overrides ? { overrides } : {}),
     };
     // One locked write replaces the previous generation: from its rename on, the old record, and with it the old key,
     // is gone from every admission read, and the new one is admissible.
@@ -70,7 +80,7 @@ export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRout
     try {
       outcome = withConfigMutationLockSync(() => {
         const current = readStoreFor(ctx);
-        const plan = planEphemeralIssue(current, instanceId, generation);
+        const plan = planEphemeralIssue(current, instanceId, generation, now());
         if (!plan.ok) return plan.code;
         if (JSON.stringify(plan.prior) !== JSON.stringify(prior)) return "changed";
         if (prior && readLinkRetirement(prior.id)) return "removal";

@@ -1,6 +1,6 @@
 import { codexSupportedReasoningEfforts } from "./catalog/effort";
 import { CodexCliSelectionMutationBusyError } from "./cli-update-selection-gate";
-import { compareCodexVersions, discoverCodexRuntimeCandidates, displayCodexRuntimePath, loadPersistedCodexRuntime,
+import { compareCodexVersions, discoverCodexRuntimeCandidates, displayCodexRuntimePath,
   observeCodexRuntimeSelection, persistCodexRuntimeIfUnchanged, type ResolveCodexRuntimeDeps,
   type ResolvedCodexRuntime } from "./runtime";
 
@@ -38,30 +38,35 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   // Success must leave the runtime the priority-only resolver (catalog gate, readiness, Codex sync) will
   // actually use accepting the catalog: an unpinned "discovered" record can still be superseded there by a
   // strictly newer installed CLI, which may be the incompatible one.
-  const effectiveAccepts = (chosen: ResolvedCodexRuntime): boolean => {
-    const observation = discoverCodexRuntimeCandidates(deps, deps.trustedInstall, false);
-    if (observation.unverifiedInstall) return false;
-    if (!observation.valid.some(item => item.source === "configured" && item.command === chosen.command)) return false;
+  const confirmAndPersist = (chosen: ResolvedCodexRuntime): Extract<RuntimeRecoveryResult, { kind: "none" }> | null => {
+    // Only a still-valid configured record keeps its original origin. Check a proposed discovery
+    // in memory so a failed confirmation cannot change the saved selection, even transiently.
+    const proposed = chosen.source === "configured" ? undefined : chosen;
+    const observation = discoverCodexRuntimeCandidates(deps, deps.trustedInstall, false, proposed);
+    if (observation.unverifiedInstall || !observation.valid.some(item => item.source === "configured"
+      && item.command === chosen.command && item.version === chosen.version)) {
+      return { kind: "none", reason: "unstable_selection" };
+    }
     const effective = observation.result.runtime;
-    if (effective.command === chosen.command) return true;
-    const supported = ladder(effective);
-    return Boolean(supported && accepts(supported));
+    if (effective.command !== chosen.command) {
+      const supported = ladder(effective);
+      if (!supported || !accepts(supported)) return { kind: "none", reason: "unstable_selection" };
+    }
+    if (!proposed) return null;
+    try {
+      if (!persistCodexRuntimeIfUnchanged(proposed, stamp, deps, "discovered")) return { kind: "none", reason: "selection_changed" };
+    } catch (error) {
+      if (error instanceof CodexCliSelectionMutationBusyError) return { kind: "none", reason: "selection_busy" };
+      throw error;
+    }
+    return null;
   };
   if (!judgedLadder) return { kind: "none", reason: "selection_unverified" };
   if (accepts(judgedLadder)) {
     // Full discovery may have chosen a different runtime than the priority-only resolver the catalog
     // gate and readiness use (a broken pin with an older PATH CLI in front of a newer install). Record
     // it, under the same compare-and-swap, so the next priority-only resolve selects it too.
-    if (loadPersistedCodexRuntime(deps)?.command !== judged.command) {
-      try {
-        if (!persistCodexRuntimeIfUnchanged(judged, stamp, deps, "discovered")) return { kind: "none", reason: "selection_changed" };
-      } catch (error) {
-        if (error instanceof CodexCliSelectionMutationBusyError) return { kind: "none", reason: "selection_busy" };
-        throw error;
-      }
-    }
-    if (!effectiveAccepts(judged)) return { kind: "none", reason: "unstable_selection" };
-    return { kind: "already-compatible", runtime: judged };
+    return confirmAndPersist(judged) ?? { kind: "already-compatible", runtime: judged };
   }
   const candidates = valid.filter(candidate => candidate.command !== judged.command && candidate.version !== null
     && (judged.version === null || compareCodexVersions(candidate.version, judged.version) > 0))
@@ -69,13 +74,8 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   for (const candidate of candidates) {
     const supported = ladder(candidate);
     if (!supported || !accepts(supported)) continue;
-    try {
-      if (!persistCodexRuntimeIfUnchanged(candidate, stamp, deps, "discovered")) return { kind: "none", reason: "selection_changed" };
-    } catch (error) {
-      if (error instanceof CodexCliSelectionMutationBusyError) return { kind: "none", reason: "selection_busy" };
-      throw error;
-    }
-    if (!effectiveAccepts(candidate)) return { kind: "none", reason: "unstable_selection" };
+    const failure = confirmAndPersist(candidate);
+    if (failure) return failure;
     console.warn(`[opencodex] Changed incompatible Codex runtime ${displayCodexRuntimePath(from.command)} (${from.version ?? "unknown"}) to ${displayCodexRuntimePath(candidate.command)} (${candidate.version}).`);
     return { kind: "repinned", from, to: candidate };
   }

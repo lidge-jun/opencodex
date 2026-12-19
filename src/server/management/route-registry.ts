@@ -475,6 +475,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/link/{id}/reconnect", module: "server/management/link-routes", mutates: true, mechanism: "regex" },
   { method: "GET", path: "/api/link/{id}/routes", module: "server/management/link-routes", mutates: false, mechanism: "regex" },
   { method: "POST", path: "/api/link/{id}/routes", module: "server/management/link-routes", mutates: true, mechanism: "regex" },
+  { method: "PUT", path: "/api/link/{id}/overrides", module: "server/management/link-routes", mutates: true, mechanism: "regex" },
   // server/management/link-operation (reached through link-routes)
   { method: "GET", path: "/api/link/operations", module: "server/management/link-operation", mutates: false },
   { method: "GET", path: "/api/link/operations/{id}", module: "server/management/link-operation", mutates: false, mechanism: "regex" },
