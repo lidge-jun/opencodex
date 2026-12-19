@@ -47,8 +47,11 @@ export function buildCodexModelList({
   const catalogNativeSlugs = accountSelectors.length > 0
     ? [...new Set([...availableAccountNativeSlugs, ...accountNativeSlugs])]
     : nativeSlugs;
+  const template = loadCatalogTemplate();
+  // Withdraw generated tiers before a fallback row clones the template under a different slug.
+  if (template) applyNativeUltraFastTier(template, false);
   const entries = buildCatalogEntries(
-    loadCatalogTemplate(), catalogNativeSlugs, goOrdered, config.subagentModels,
+    template, catalogNativeSlugs, goOrdered, config.subagentModels,
     websocketsEnabled(config), maMode, exactComboSlugs, accountSelectors,
     suppressedBareNativeSlugs, new Set(), limits, accountNativeSlugs,
     accountNativeSlugsBySelector, config.keepNativeChatGptOnV1 === true, config.modelPickerOrder,

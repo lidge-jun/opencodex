@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
 import { mergeCatalogEntriesFromObservedState, resetCatalogRuntimeStateForTests, upstreamNativeEntry } from "../../src/codex/catalog";
+import { applyNativeUltraFastTier } from "../../src/codex/catalog/native-ultrafast";
 import type { RawEntry } from "../../src/codex/catalog/parsing";
 import * as entitlements from "../../src/codex/model-entitlements";
 import { CODEX_FORWARD_BASE_URL } from "../../src/providers/openai-tiers";
@@ -56,7 +57,12 @@ for (const enabled of [false, true]) {
       accountBoundEntries: [], ultraFastTier: enabled,
       policy: { nativeBackfillSlugs: [], unsupportedNativeEntries: "preserve", warningPolicy: "suppress" },
     });
-    const saved = JSON.stringify({ models: [upstreamNativeEntry(sol)] });
+    // A prior sync may have left a generated tier on the template used by older natives.
+    const stale = upstreamNativeEntry("gpt-6-astra")!;
+    applyNativeUltraFastTier(stale, true);
+    const saved = JSON.stringify({ models: [stale, upstreamNativeEntry(sol), {
+      slug: "gpt-5.5", visibility: "list", base_instructions: "Test native.",
+    }] });
     writeFileSync(file, saved);
     const merged = choices(models, sol);
     expect(merged).toEqual({
@@ -70,6 +76,8 @@ for (const enabled of [false, true]) {
         expect(response.status).toBe(200);
         const { models: live } = await response.json() as { models: RawEntry[] };
         expect(choices(live, sol)).toEqual(merged);
+        expect(choices(live, "gpt-6-astra")).toEqual(merged);
+        expect(choices(live, "gpt-5.5")).toEqual({ tiers: ["priority"], speeds: ["fast"], defaultTier: null });
         expect(choices(live, "gpt-6-luna").tiers).not.toContain("ultrafast");
       }
       expect(readFileSync(file, "utf8")).toBe(saved);
