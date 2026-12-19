@@ -1,10 +1,14 @@
-import { websocketsEnabled } from "../config";
+import { ultraFastTierEnabled, websocketsEnabled } from "../config";
 import { applyAutoSpeed } from "../codex/catalog/auto-speed";
 import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omission";
 import type { OcxConfig } from "../types";
 import { buildCatalogEntries } from "../codex/catalog/build-entries";
 import { loadCatalogTemplate } from "../codex/catalog/bundled";
-import { applyNativeVisibility, nativeContextLimits } from "../codex/catalog/metadata";
+import { applyNativeVisibility, isNativeAliasCatalogEntry, nativeContextLimits } from "../codex/catalog/metadata";
+import {
+  applyNativeUltraFastTier, nativeUltraFastSlug, nativeUltraFastTierEnabled, observedUltraFastModelsBySelector,
+} from "../codex/catalog/native-ultrafast";
+import { hasOcxRoutedAuthorship } from "../codex/catalog/ownership";
 import { applyNativeRosterCapabilities } from "../codex/catalog/access-programs";
 import type { CodexModelEntitlementSnapshot } from "../codex/model-entitlements";
 import { readCatalog, readCodexCatalogPath, type CatalogModel } from "../codex/catalog/parsing";
@@ -52,6 +56,15 @@ export function buildCodexModelList({
     config.modelPickerOrderMode,
   );
   if (roster) applyNativeRosterCapabilities(entries, roster.snapshot, roster.accountTargets, limits);
+  const ultraFast = ultraFastTierEnabled(config);
+  if (ultraFast) {
+    // Match sync's trusted-version cache, not the caller-selected client_version roster.
+    const observed = accountSelectors.length ? observedUltraFastModelsBySelector(config) : new Map<string, readonly string[]>();
+    for (const entry of entries) {
+      if (!nativeUltraFastSlug(entry) || isNativeAliasCatalogEntry(entry) || hasOcxRoutedAuthorship(entry)) continue;
+      applyNativeUltraFastTier(entry, nativeUltraFastTierEnabled(entry, ultraFast, observed));
+    }
+  }
   applyAutoSpeed(entries, config);
   return { models: omitDisabledNativeCatalogEntries(applyNativeVisibility(entries, disabledModels, accountSelectors.length > 0, new Set(accountNativeSlugs)), config) };
 }
