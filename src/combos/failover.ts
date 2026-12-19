@@ -803,7 +803,7 @@ const BILLING_EXHAUSTION_CODES = new Set([
  * a small balance: the same provider serves a smaller request, so the verdict may advance a
  * quota-only combo but must not cool the target or provider (the free-prompt-cap shape above).
  */
-function isOpenRouterWeightExceedsBudget(
+export function isOpenRouterWeightExceedsBudget(
   status: number,
   message: string,
   code?: string | null,
@@ -1567,6 +1567,8 @@ export function comboFailureCooldownScope(
     undeclaredToolCallRefusal?: boolean;
     /** Whole-body moderation verdict from a reader that saw the complete bounded body. */
     providerModerationRefusal?: boolean;
+    /** Whole-body OpenRouter request-budget verdict from a reader that saw the complete bounded body. */
+    openRouterWeightExceedsBudget?: boolean;
   },
 ): ComboFailureCooldownScope {
   const rawCode = typeof options?.code === "number" ? String(options.code) : options?.code;
@@ -1581,6 +1583,7 @@ export function comboFailureCooldownScope(
     || REQUEST_SHAPE_FAILURE_CODES.has(code)
     || isRequestLocalFreePromptCap(status, message, rawCode)
     || isOpenRouterWeightExceedsBudget(status, message, rawCode)
+    || options?.openRouterWeightExceedsBudget === true
     || isProviderTargetContextOverflow(status, message, rawCode)
     || isDefiniteContextOverflow(status, message)
     || isRequestLocalTargetIncompatibility(status, message, rawCode)

@@ -1815,6 +1815,7 @@ export async function executeComboResponses(
       unofferedToolCallRefusal: failure.unofferedToolCallRefusal,
       undeclaredToolCallRefusal: failure.undeclaredToolCallRefusal,
       providerModerationRefusal: failure.providerModerationRefusal,
+      openRouterWeightExceedsBudget: failure.openRouterWeightExceedsBudget,
     });
     const failedTargetKey = targetKey(pick.target);
     let failedTargetCooldownRecorded = false;
@@ -1835,7 +1836,7 @@ export async function executeComboResponses(
         confirmedComboExhaustion(failure))
       : undefined);
     if (combo.quotaOnlyFallback
-      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth)) {
+      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth, failure.openRouterWeightExceedsBudget === true)) {
       adoptFailedChildLog(childLog);
       return lastFailure;
     }
