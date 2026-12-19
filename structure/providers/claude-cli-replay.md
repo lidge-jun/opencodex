@@ -35,9 +35,13 @@ types and CLI-hashed project names select stateless replay. Concurrent checks fo
 directory share a 1.5-second deadline. Cancellation detaches only that request. After timeout,
 stateless replay applies while the outstanding calls drain. At most four directories can be
 under inspection. Before waiting, the adapter snapshots only the session fingerprint and
-canonical prefix hashes. Idle timers and eviction continue normally. If a matching session
-expires or is evicted during the check, even a successful check can require fresh replay.
-When fresh or stateless replay would omit matching history, the adapter refuses the turn
+canonical prefix hashes. Idle timers and eviction continue normally. Owner revocation during
+the wait stops the turn even when the HTTP request remains active. Each successful stateless
+continuation retains that matching prefix independently for another 30 minutes (up to 64
+owners). This record cannot resume a session. It expires on owner abort, replacement by a
+persistent session, eviction or shutdown. A failed reap or cold resume also preserves the
+claimed prefix for retries. If the session disappears during a check or cannot resume, fresh
+replay follows the same omission check as stateless replay. The adapter refuses lossy replay
 before dispatch without consuming any retained session. A fifth distinct check reports a
 retryable 503 in this case. Other refusals for omitted history report 413.
 These are adapter errors. A stream already opened with HTTP 200 carries the failure in SSE.

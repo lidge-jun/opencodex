@@ -19,9 +19,9 @@ import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import { checkClaudeUsageAdmission, containsClaudeResetClock, recordClaudeUsageRefusal, type ClaudeAdmission } from "./usage-admission";
 import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stableClaudeToolBridge } from "./stable-replay";
 import { parseValidAutoCompactWindow } from "./stream-control";
-import { runPersistentClaudeTurn, storageFallbackLosesHistory, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
+import { matchingFallbackHistory, refuseLossyClaudeReplay, runPersistentClaudeTurn, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
 import { claudeTranscriptCapacity, type TranscriptAdmission, waitForTranscriptCapacity } from "./transcript-capacity";
-import { getClaudeSessionHistory } from "./session-pool";
+import { getClaudeContinuityHistory, keepClaudeFallbackHistory, type ClaudeSessionHistory } from "./session-pool";
 export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
@@ -376,14 +376,15 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
       };
 
       const owner = parsed._acpResumeOwner;
-      const beforeCheck = owner && getClaudeSessionHistory(owner);
+      const beforeCheck = owner && getClaudeContinuityHistory(owner);
       const storage = owner && !owner.signal.aborted
         && await waitForTranscriptCapacity(deps.transcriptCapacity ?? claudeTranscriptCapacity, incoming.abortSignal);
-      if (incoming.abortSignal?.aborted) {
+      if (incoming.abortSignal?.aborted || owner?.signal.aborted) {
         emit({ type: "error", message: "Coding-agent turn was aborted before start.", retryable: false });
         return;
       }
-      if (owner && !owner.signal.aborted) {
+      let fallbackHistory: ClaudeSessionHistory | undefined;
+      if (owner) {
         const autoCompactWindow = parseValidAutoCompactWindow(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
         const turn: PersistentClaudeTurnInput = {
           provider,
@@ -403,25 +404,13 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           onCliOutputError,
           deps: { ...deps, which: deps.which ?? findClaudeCliBinary },
         };
-        let losesHistory: boolean;
         try {
-          losesHistory = storageFallbackLosesHistory(turn, beforeCheck, storage === true);
+          fallbackHistory = matchingFallbackHistory(turn, beforeCheck, storage === true);
         } catch {
           emit({ type: "error", status: 502, errorType: "upstream_error", message: "Claude replay could not be prepared.", retryable: false });
           return;
         }
-        if (losesHistory) {
-          if (storage === "busy") {
-            emit({ type: "error", status: 503, errorType: "server_error", code: "claude_transcript_check_busy",
-              message: "Claude session storage checks are busy. Retry shortly to keep the session history.",
-              retryable: true });
-            return;
-          }
-          emit({ type: "error", status: 413, errorType: "invalid_request_error", code: "context_length_exceeded",
-            message: "Claude session continuity is unavailable and replay would omit history. Restore storage or compact the conversation.",
-            retryable: false });
-          return;
-        }
+        if (fallbackHistory && refuseLossyClaudeReplay(turn, storage === "busy")) return;
         if (storage === true) {
           await runPersistentClaudeTurn(turn);
           return;
@@ -456,7 +445,12 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           provider,
           parsed,
           incoming,
-          emit: withClaudeLoginHint(emit),
+          emit: withClaudeLoginHint(event => {
+            if (event.type === "done" && owner && fallbackHistory && !incoming.abortSignal?.aborted) {
+              keepClaudeFallbackHistory(owner, fallbackHistory, deps);
+            }
+            emit(event);
+          }),
           classifyFailure: classifyClaudeFailure,
           onCliOutputError,
           ...(toolBridge ? { toolBridge } : {}),

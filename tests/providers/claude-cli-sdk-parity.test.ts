@@ -178,18 +178,22 @@ function standardDeps(spawn: ClaudeCliAdapterDeps["spawn"], extra: Partial<Claud
 }
 
 describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & --resume", () => {
-  async function startLargeSession() {
-    const { owner } = makeOwner("storage-continuity");
+  async function startSession(firstText = "x".repeat(200_001), fail?: "reap" | "resume") {
+    const { owner, controller } = makeOwner("storage-continuity");
+    const children: InteractiveChild[] = [];
     const state = {
       check: async (): Promise<boolean | "busy"> => true,
       sends: 0,
       spawns: 0,
     };
-    const adapter = createClaudeCliAdapter(makeProvider(), standardDeps(() => {
+    const adapter = createClaudeCliAdapter(makeProvider(), standardDeps((_file, args) => {
       state.spawns++;
-      if (state.spawns > 2) throw new Error("unexpected replay");
-      return createInteractiveChild((frame, child) => {
+      const child = createInteractiveChild((frame, child) => {
         if (frame.type === "control_request") {
+          if (fail === "resume" && args.some(arg => arg.startsWith("--resume="))) {
+            child.closeChild(1);
+            return;
+          }
           child.emitFrame({ type: "control_response",
             response: { subtype: "success", request_id: frame.request_id, response: { commands: [] } } });
         } else if (frame.type === "user") {
@@ -198,21 +202,25 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
             event: { type: "content_block_delta", delta: { type: "text_delta", text: "OK" } } });
           child.emitFrame({ type: "result", subtype: "success", is_error: false, session_id: "storage-session",
             usage: { input_tokens: 5, output_tokens: 2 } });
+          if (args.includes("--no-session-persistence")) child.closeChild();
         }
-      }) as unknown as ChildProcess;
-    }, { transcriptCapacity: () => state.check(), maxKeptSessions: 1 }));
-    const first: OcxMessage = { role: "user", content: "x".repeat(200_001), timestamp: 1 };
+      }, { autoCloseOnKill: fail !== "reap" || state.spawns > 1 });
+      children.push(child);
+      return child as unknown as ChildProcess;
+    }, { transcriptCapacity: () => state.check(), maxKeptSessions: 1,
+      ...(fail ? { maxLiveSessions: 0, reapTimeoutMs: 25 } : {}) }));
+    const first: OcxMessage = { role: "user", content: firstText, timestamp: 1 };
     const start = makeParsed({ _acpResumeOwner: owner, context: { messages: [first] } });
     expect((await runTurn(adapter, start)).at(-1)?.type).toBe("done");
     const follow = makeParsed({ _acpResumeOwner: owner, context: { messages: [
       first, { role: "assistant", content: [{ type: "text", text: "OK" }], timestamp: 2 },
       { role: "user", content: "next", timestamp: 3 },
     ] } });
-    return { adapter, follow, state };
+    return { adapter, follow, state, controller, children };
   }
 
   test("a lossy storage fallback fails before dispatch and preserves the matching session", async () => {
-    const { adapter, follow, state } = await startLargeSession();
+    const { adapter, follow, state } = await startSession();
     state.check = async () => "busy" as const;
     expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining({
       type: "error", status: 503, code: "claude_transcript_check_busy", retryable: true,
@@ -231,7 +239,7 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
 
   for (const capacity of [true, false, "busy"] as const) {
     test(`eviction during transcript check (${capacity}) refuses lossy replay before dispatch`, async () => {
-      const { adapter, follow, state } = await startLargeSession();
+      const { adapter, follow, state } = await startSession();
       const other = makeParsed({ _acpResumeOwner: makeOwner("other").owner });
       state.check = async () => {
         // Let another owner fill the one-entry pool while this check is pending.
@@ -245,6 +253,75 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
         : { type: "error", status: 413, code: "context_length_exceeded", retryable: false })]);
       expect(state.sends).toBe(2);
       expect(state.spawns).toBe(2);
+    });
+  }
+
+  test("owner revocation during the storage check cannot dispatch a stateless turn", async () => {
+    const { adapter, follow, state, controller } = await startSession();
+    state.check = async () => {
+      controller.abort();
+      return true;
+    };
+    expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining({ type: "error", retryable: false })]);
+    expect(state.spawns).toBe(1);
+    expect(state.sends).toBe(1);
+    expect(getClaudeCliSessionPoolSnapshotForTests().keptCount).toBe(0);
+  });
+
+  test("successful stateless turns protect continuity across session eviction and storage recovery", async () => {
+    const { adapter, follow, state, controller } = await startSession("small");
+    const append = (text: string) => follow.context.messages.push(
+      { role: "assistant", content: [{ type: "text", text: "OK" }], timestamp: 4 },
+      { role: "user", content: text, timestamp: 5 },
+    );
+    state.check = async () => false;
+    expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+    state.check = async () => true;
+    expect((await runTurn(adapter, makeParsed({ _acpResumeOwner: makeOwner("other").owner }))).at(-1)?.type).toBe("done");
+    expect(getClaudeCliSessionPoolSnapshotForTests().entries.map(e => e.ownerKey)).toEqual(["other"]);
+    state.check = async () => false;
+    append("x".repeat(200_001));
+    expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+    append("another");
+    for (const capacity of [false, true]) {
+      state.check = async () => capacity;
+      expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining({
+        type: "error", status: 413, code: "context_length_exceeded", retryable: false,
+      })]);
+    }
+    expect(state.spawns).toBe(4);
+    expect(state.sends).toBe(4);
+    controller.abort();
+    follow._acpResumeOwner = makeOwner("storage-continuity").owner;
+    expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+  });
+
+  test("a failed cold resume cannot switch to a lossy fresh replay", async () => {
+    const { adapter, follow, state } = await startSession(undefined, "resume");
+    expect((await runTurn(adapter, follow)).at(-1)).toMatchObject({ type: "error", status: 413 });
+    expect(state.spawns).toBe(2);
+    expect(state.sends).toBe(1);
+  });
+
+  for (const large of [true, false]) {
+    test(`failed reaping permits only lossless fresh replay (large=${large})`, async () => {
+      const { adapter, follow, state, children } = await startSession(large ? undefined : "short", "reap");
+      try {
+        const result = await runTurn(adapter, follow);
+        if (large) {
+          expect(result).toEqual([expect.objectContaining({
+            type: "error", status: 413, code: "context_length_exceeded", retryable: false,
+          })]);
+          expect((await runTurn(adapter, follow)).at(-1)).toMatchObject({ type: "error", status: 413 });
+        } else {
+          expect(result.at(-1)?.type).toBe("done");
+          expect(JSON.stringify(children[1]!.receivedFrames)).toContain("short");
+        }
+        expect(state.spawns).toBe(large ? 1 : 2);
+        expect(state.sends).toBe(large ? 1 : 2);
+      } finally {
+        children[0]!.closeChild();
+      }
     });
   }
 

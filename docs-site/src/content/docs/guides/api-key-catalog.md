@@ -979,7 +979,10 @@ without an active conversation owner, and persistent/resumable sessions with `--
   [long project names that Claude Code hashes](https://code.claude.com/docs/en/sessions).
   The check times out after 1.5 seconds. If replay would omit history from a matching session,
   OpenCodex refuses the turn and leaves any retained session intact. This also applies if
-  the session expires or is evicted during a successful check. For HTTP 413, restore storage access
+  the session expires or is evicted during the check or if resuming fails. Each successful
+  stateless continuation renews this history check for 30 minutes (up to 64 conversations),
+  even if the original session is evicted. Revoking resume access during the storage check
+  cancels the turn. For HTTP 413, restore storage access if the session is still available
   or compact the conversation. If all four checks are busy, retry after HTTP 503
   (`claude_transcript_check_busy`). Direct streaming requests can open with HTTP 200 and
   report the failure in the event stream. Check the error code before retrying.

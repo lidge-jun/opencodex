@@ -87,6 +87,9 @@ export interface KeepClaudeSessionInput<TLive extends LiveClaudeHandle = LiveCla
 }
 
 const keptSessions = new Map<string, KeptClaudeSession>();
+// A stateless success may outlive the original session. Retain only its immutable
+// prefix for loss checks, never a session ID, workspace, child or authority to resume.
+const fallbackHistories = new Map<string, Pick<KeptClaudeSession, "lifetime" | "history" | "timer" | "clearTimeoutFn">>();
 const pendingRetirements = new Set<Promise<void>>();
 const observedLifetimes = new WeakSet<AbortSignal>();
 
@@ -167,7 +170,41 @@ function retireKept(entry: KeptClaudeSession, removeWorkspace = true): Promise<v
 
 /** Safe to hold across a storage check without pinning a child, workspace or lifetime. */
 export function getClaudeSessionHistory(owner: ClaudeResumeOwner): ClaudeSessionHistory | undefined {
-  return owner.signal.aborted ? undefined : keptSessions.get(owner.key)?.history;
+  const session = keptSessions.get(owner.key);
+  return !owner.signal.aborted && session?.lifetime === owner.signal ? session.history : undefined;
+}
+
+export function getClaudeContinuityHistory(owner: ClaudeResumeOwner): ClaudeSessionHistory | undefined {
+  const fallback = fallbackHistories.get(owner.key);
+  return getClaudeSessionHistory(owner)
+    ?? (!owner.signal.aborted && fallback?.lifetime === owner.signal ? fallback.history : undefined);
+}
+
+function forgetFallback(key: string): void {
+  const entry = fallbackHistories.get(key);
+  if (!entry) return;
+  entry.clearTimeoutFn(entry.timer);
+  fallbackHistories.delete(key);
+}
+
+/** Refresh the guard independently of the original session's idle timers and eviction. */
+export function keepClaudeFallbackHistory(
+  owner: ClaudeResumeOwner,
+  history: ClaudeSessionHistory,
+  options: ClaudeSessionPoolOptions,
+): void {
+  const { key, signal } = owner;
+  if (signal.aborted || didRunOptionalShutdownHooks()) return;
+  const current = keptSessions.get(key);
+  if (current && (current.lifetime !== signal || current.history !== history)) return;
+  forgetFallback(key);
+  const limit = Math.max(1, options.maxKeptSessions ?? CLAUDE_MAX_KEPT_SESSIONS);
+  while (fallbackHistories.size >= limit) forgetFallback(fallbackHistories.keys().next().value!);
+  const timer = (options.setTimeout ?? setTimeout)(() => {
+    if (fallbackHistories.get(key)?.timer === timer) fallbackHistories.delete(key);
+  }, Math.max(1, options.resumeTtlMs ?? CLAUDE_RESUME_TTL_MS));
+  (timer as { unref?: () => void }).unref?.();
+  fallbackHistories.set(key, { lifetime: signal, history, timer, clearTimeoutFn: options.clearTimeout ?? clearTimeout });
 }
 
 /** Check without consuming a live child or its cold-resume entry. */
@@ -203,7 +240,7 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
 ): ClaimedClaudeSession<TLive> | undefined {
   if (owner.signal.aborted) return undefined;
   const entry = keptSessions.get(owner.key);
-  if (!entry) return undefined;
+  if (!entry || entry.lifetime !== owner.signal) return undefined;
 
   const prefixMatches = matchesClaudeSession(owner, fingerprint, nonDeveloperMessages, entry.history);
   keptSessions.delete(owner.key);
@@ -292,6 +329,9 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
     const lifetime = owner.signal;
     observedLifetimes.add(lifetime);
     lifetime.addEventListener("abort", () => {
+      for (const [key, entry] of fallbackHistories) {
+        if (entry.lifetime === lifetime) forgetFallback(key);
+      }
       for (const [key, entry] of [...keptSessions]) {
         if (entry.lifetime !== lifetime) continue;
         keptSessions.delete(key);
@@ -300,6 +340,7 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
     }, { once: true });
   }
 
+  forgetFallback(owner.key);
   const existing = keptSessions.get(owner.key);
   if (existing) {
     keptSessions.delete(owner.key);
@@ -384,6 +425,7 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
 
 /** Retire every kept persistent session and await all in-flight retirements. */
 export async function retireAllClaudeSessions(): Promise<void> {
+  for (const key of fallbackHistories.keys()) forgetFallback(key);
   while (keptSessions.size > 0 || pendingRetirements.size > 0) {
     const entries = [...keptSessions.values()];
     keptSessions.clear();

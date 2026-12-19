@@ -40,6 +40,7 @@ import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import {
   claimClaudeSession,
   getClaudeSessionHistory,
+  keepClaudeFallbackHistory,
   matchesClaudeSession,
   keepClaudeSession,
   scheduleWorkspaceRemovalOnClose,
@@ -776,29 +777,46 @@ function replayOptions({ provider, parsed, toolBridge }: PersistentClaudeTurnInp
   return { vendorNameByWire, historyCharLimit };
 }
 
-/** A fresh persistent session uses the same bounded replay as a stateless turn. */
-export function storageFallbackLosesHistory(
+/** Which prior prefix needs protecting if this turn has to replay from scratch? */
+export function matchingFallbackHistory(
   input: PersistentClaudeTurnInput,
   beforeCheck?: ClaudeSessionHistory,
   canPersist = false,
-): boolean {
+): ClaudeSessionHistory | undefined {
   const { provider, parsed, owner, deps } = input;
   const current = getClaudeSessionHistory(owner);
   // Leave the ordinary persistent path to claimClaudeSession's single prefix check.
-  if (canPersist && (!beforeCheck || beforeCheck === current)) return false;
-  if (!beforeCheck && !current) return false;
+  if (canPersist && (!beforeCheck || beforeCheck === current)) return;
+  if (!beforeCheck && !current) return;
   const profile = resolveProfileByBaseUrl(CLAUDE_CLI_PROFILES, provider.baseUrl);
   const binary = profile && resolveCodingAgentBinary(profile, deps.which);
-  if (!binary) return false;
+  if (!binary) return;
   const fingerprint = sessionFingerprint(input, binary);
   const messages = parsed.context.messages.filter(message => message.role !== "developer");
   if (current && matchesClaudeSession(owner, fingerprint, messages, current)) {
-    if (canPersist) return false;
-  } else if (!beforeCheck || beforeCheck === current || !matchesClaudeSession(owner, fingerprint, messages, beforeCheck)) {
-    return false;
+    return canPersist ? undefined : current;
   }
-  const { vendorNameByWire, historyCharLimit } = replayOptions(input);
-  return planClaudeReplay(parsed, { vendorNameByWire, maxHistoryChars: historyCharLimit }).omitted > 0;
+  if (beforeCheck && beforeCheck !== current && matchesClaudeSession(owner, fingerprint, messages, beforeCheck)) {
+    return beforeCheck;
+  }
+}
+
+/** A fresh persistent session uses the same bounded replay as a stateless turn. */
+export function refuseLossyClaudeReplay(input: PersistentClaudeTurnInput, busy = false): boolean {
+  try {
+    const { vendorNameByWire, historyCharLimit } = replayOptions(input);
+    if (!planClaudeReplay(input.parsed, { vendorNameByWire, maxHistoryChars: historyCharLimit }).omitted) return false;
+  } catch {
+    input.emit({ type: "error", status: 502, errorType: "upstream_error", message: "Claude replay could not be prepared.", retryable: false });
+    return true;
+  }
+  input.emit(busy
+    ? { type: "error", status: 503, errorType: "server_error", code: "claude_transcript_check_busy",
+        message: "Claude session storage checks are busy. Retry shortly to keep the session history.", retryable: true }
+    : { type: "error", status: 413, errorType: "invalid_request_error", code: "context_length_exceeded",
+        message: "Claude session continuity is unavailable and replay would omit history. Restore storage or compact the conversation.",
+        retryable: false });
+  return true;
 }
 
 /**
@@ -852,17 +870,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
 
   const fingerprint = sessionFingerprint(input, binary);
   const nonDeveloperMessages = parsed.context.messages.filter(m => m.role !== "developer");
-  let claimed = claimClaudeSession<LiveClaudeProcess>(owner, fingerprint, nonDeveloperMessages);
-  if (claimed?.reaping) {
-    try {
-      await claimed.reaping;
-    } catch {
-      if (claimed.reapingLive) {
-        scheduleWorkspaceRemovalOnClose(claimed.reapingLive, claimed.workspace);
-      }
-      claimed = undefined;
-    }
-  }
+  const claimed = claimClaudeSession<LiveClaudeProcess>(owner, fingerprint, nonDeveloperMessages);
 
   const wireToolNames = toolBridge?.acceptWireToolNames
     ? new Set(toolBridge.emittedNameMap.values())
@@ -882,6 +890,11 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
   ): Promise<{ retryResume?: true; retryFresh?: true }> => {
     let workspace: ClaudeSessionWorkspace;
     if (mode.kind === "fresh") {
+      // A failed reap or --resume consumed the claim. Protect retries as well as this replay.
+      if (claimed) {
+        keepClaudeFallbackHistory(owner, { fingerprint, expectedHashes: claimed.prefixHashes }, deps);
+        if (refuseLossyClaudeReplay(input)) return {};
+      }
       const staged = await createSessionWorkspace(stagedSystemPrompt, toolBridge, writeToolBridgeFile);
       if (!staged.ok) {
         emit(staged.error);
@@ -1088,6 +1101,16 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
       }
     }
   };
+
+  if (claimed?.reaping) {
+    try {
+      await claimed.reaping;
+    } catch {
+      if (claimed.reapingLive) scheduleWorkspaceRemovalOnClose(claimed.reapingLive, claimed.workspace);
+      await attemptTurn({ kind: "fresh" }, false, false);
+      return;
+    }
+  }
 
   if (claimed?.live && claimed.live.isAlive()) {
     const liveOutcome = await attemptTurn(
