@@ -218,6 +218,22 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
     try { process.kill(pid, "SIGKILL"); } catch { /* process already exited */ }
   }
 
+  async function waitForProgress(label: string, observed: () => boolean): Promise<void> {
+    const deadline = performance.now() + 2_000;
+    while (!observed()) {
+      if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${label}`);
+      await Bun.sleep(5);
+    }
+  }
+
+  async function waitForBackoffRetry(attempts: () => number, reapMs: number): Promise<void> {
+    await waitForProgress("first cleanup attempt", () => attempts() > 0);
+    // Cross the reap window, then require a new attempt even if the first poll ran late.
+    await Bun.sleep(reapMs);
+    const before = attempts();
+    await waitForProgress("cleanup retry after backoff", () => attempts() > before);
+  }
+
   function createFakeContainedWindowsChild(options: {
     outputChunks?: Buffer[];
     terminal?: boolean;
@@ -386,25 +402,26 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       observe: () => externallyTerminal ? originalObserve() : { terminal: false, exitCode: null, unknown: false },
     };
 
+    const reapMs = 25;
     const stop = startForegroundAdvisory(() => {}, {
       platform: "win32",
       timeoutMs: 15,
-      reapMs: 25,
+      reapMs,
       pollMs: 5,
       settlePollMs: 15,
       launchWindows: () => wrappedChild,
     });
     try {
-      // Wait past timeoutMs + reapMs while TerminateJobObject fails: handles stay owned and retry continues.
-      await Bun.sleep(70);
-      const attemptsAfterFail = fake.state().terminatedJobs.length;
+      const attempts = () => fake.state().terminatedJobs.length;
+      await waitForBackoffRetry(attempts, reapMs);
+      const attemptsAfterFail = attempts();
       expect(attemptsAfterFail).toBeGreaterThanOrEqual(2);
       expect(fake.state().closedHandles).toEqual([]);
       expect(fake.state().pipeDisposed).toBe(0);
 
       // TerminateJobObject succeeds, but job still takes time past reapMs to become terminal.
       allowTerminate = true;
-      await Bun.sleep(40);
+      await waitForProgress("successful termination retry", () => attempts() > attemptsAfterFail);
       expect(fake.state().terminatedJobs.length).toBeGreaterThanOrEqual(attemptsAfterFail + 1);
       expect(fake.state().closedHandles).toEqual([]);
 
@@ -480,15 +497,16 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       onReapUnstarted: () => allowUnstartedReap,
       onTerminateJob: () => allowUnstartedReap ? undefined : false,
     });
+    const reapMs = 20;
     const failedReapStop = startForegroundAdvisory(line => warnings.push(line), {
       platform: "win32",
       pollMs: 5,
-      reapMs: 20,
+      reapMs,
       settlePollMs: 10,
       launchWindows: () => failedReapSetup.child,
     });
     try {
-      await Bun.sleep(45);
+      await waitForBackoffRetry(() => failedReapSetup.state().reapedUnstarted, reapMs);
       const reapRetries = failedReapSetup.state().reapedUnstarted;
       expect(reapRetries).toBeGreaterThanOrEqual(2);
       expect(failedReapSetup.state().closedHandles).toEqual([]);
@@ -649,7 +667,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
     });
     abortedLimitStop(false);
     abortedLimitStop(true);
-    await Bun.sleep(20);
+    await waitForProgress("job limit failure disposal", () => failLimitMock.getDisposed() > 0);
     expect(failLimitMock.closed).toEqual([0x100n]);
     expect(failLimitMock.getDisposed()).toBe(1);
 
@@ -672,7 +690,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       launchWindows: () => jobAttrFailChild,
     });
     abortedAttrStop(true);
-    await Bun.sleep(20);
+    await waitForProgress("job attribute failure disposal", () => failJobAttrMock.getDisposed() > 0);
     expect(failJobAttrMock.getDisposed()).toBe(1);
 
     // (3) Atomic CreateProcessW containment + post-create ResumeThread failure + continuous
