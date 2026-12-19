@@ -1,6 +1,6 @@
 /** Antigravity ACP use policy, the request-peer scope and the pipeline preflight (plan 080). */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agyAcpPolicyRefusal } from "../../src/adapters/agy-acp/policy";
@@ -187,6 +187,37 @@ describe("use policy", () => {
 });
 
 describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
+  test("the CLI reserves the inherited choice before dispatching commands", () => {
+    const entry = readFileSync(repoPath("src/cli/index.ts"), "utf8");
+    expect(entry).toMatch(/^#![^\n]+\nimport "\.\/agy-delegation-env";/);
+  });
+
+  test.each([
+    [undefined, "1", false],
+    ["0", "1", false],
+    ["1", "0", true],
+    ["01", "1", false],
+  ] as const)("direct startup with parent %s and project %s keeps the same choice for children", (parent, project, expected) => {
+    const cwd = mkdtempSync(join(tmpdir(), "ocx-agy-start-"));
+    try {
+      const env = { ...process.env };
+      for (const key of Object.keys(env)) {
+        if (["OCX_AGY_ACP_DELEGATION", "OCX_FIXTURE_SETTING"].includes(key.toUpperCase())) delete env[key];
+      }
+      if (parent !== undefined) env.OCX_AGY_ACP_DELEGATION = parent;
+      writeFileSync(join(cwd, ".env"), `OCX_AGY_ACP_DELEGATION=${project}\nOCX_FIXTURE_SETTING=project\n`);
+      const script = `
+        await import(${JSON.stringify(repoPath("src/cli/agy-delegation-env.ts"))});
+        const { AGY_ACP_DELEGATION } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/acp.ts"))});
+        console.log(JSON.stringify([AGY_ACP_DELEGATION, process.env.OCX_AGY_ACP_DELEGATION, process.env.OCX_FIXTURE_SETTING]));`;
+      const result = Bun.spawnSync([process.execPath, "-e", script], { cwd, env, timeout: 10000 });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      expect(JSON.parse(result.stdout.toString())).toEqual([expected, expected ? "1" : "0", "project"]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   // The flag is read once at module load, so each case runs in a fresh process with its own config home,
   // which the parent creates and removes.
   const script = `
