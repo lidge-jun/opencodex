@@ -489,6 +489,8 @@ La admisión coincide con Chat Completions: se aceptan el bearer de `Authorizati
 
 Cada proceso del proxy reserva hasta 32 MiB por respuesta de embeddings de un total compartido de 128 MiB. Puede haber hasta cuatro reservas activas a la vez. Cada reserva se mantiene hasta que el proxy termina de transmitir la respuesta o hasta que el flujo se cancela o falla. El proxy puede terminar de escribir en los búferes de transporte antes de que el cliente termine de leer. Si se agota la capacidad, el proxy devuelve `503` con `Retry-After: 1` antes de contactar con el proveedor. El proveedor debe devolver JSON válido en UTF-8.
 
+Desde que reserva una plaza, el proxy dispone de diez minutos para esperar en la cola del proveedor y leer la respuesta completa, incluso con proveedores locales. Los tiempos de espera más cortos siguen vigentes. Si se agota el plazo, el proxy libera la plaza y devuelve `502`. Este límite deja de aplicarse antes de entregar la respuesta al cliente.
+
 ## `POST /v1/messages` y `count_tokens`
 
 Estos puntos finales hablan el dialecto Anthropic Messages utilizado por Claude Code y clientes compatibles. La mayoría de las solicitudes se traducen a Responses, se enrutan normalmente, luego se traducen a Anthropic JSON o Anthropic SSE.

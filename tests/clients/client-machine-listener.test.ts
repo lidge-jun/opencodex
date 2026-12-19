@@ -545,7 +545,7 @@ describe("client machine listener in link mode", () => {
       ["GET", "/api/machine/hub-relay/api/logs"],
       ["GET", "/api/machine/hub-relay/api/provider-quotas?refresh=1"],
       ["GET", "/api/machine/hub-relay/api/oauth/accounts?provider=anthropic&quota=1"],
-      ["GET", "/api/machine/hub-relay/api/models"],
+      ["GET", "/api/machine/hub-relay/api/model-presets"],
       ["GET", "/api/machine/hub-relay/api/diagnostics/project-config"],
     ];
     for (const [method, path] of cases) {
@@ -561,6 +561,20 @@ describe("client machine listener in link mode", () => {
       expect(body.error).not.toContain("relay transport");
     }
     expect(upstream).toHaveLength(0);
+  });
+
+  test("relays the Providers and Models page reads to the Home (#9865)", async () => {
+    writeKey();
+    const { server, upstream } = linkListener();
+    const paths = ["/api/config", "/api/selected-models", "/api/models"];
+    for (const path of paths) {
+      const response = await fetch(new URL(`/api/machine/hub-relay${path}`, server.url), { headers: await guiHeaders(server) });
+      expect({ path, status: response.status }).toEqual({ path, status: 200 });
+      expect(await response.json()).toEqual({ relayed: true });
+    }
+    expect(upstream.map(request => [request.method, request.url])).toEqual(
+      paths.map(path => ["GET", `http://127.0.0.1:${TUNNEL_PORT}/v1/link-management${path}`]),
+    );
   });
 
   test("bootstraps the shared plane with this listener's own session and never relays the data-plane prefix", async () => {

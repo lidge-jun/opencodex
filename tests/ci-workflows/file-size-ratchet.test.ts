@@ -74,6 +74,30 @@ describe("file-size ratchet: countLines", () => {
   });
 });
 
+describe("file-size ratchet: Rust", () => {
+  test("Rust rejects 1000 lines including tests, without changing the TS limit", () => {
+    const path = "native/ocx-protocol/tests/stream.rs";
+    expect(isScannedPath(path)).toBe(true);
+    const rows = [{ path, lines: 999 }, { path, lines: 1000 }, { path: "src/a.ts", lines: 1000 }];
+    expect(evaluate(rows, emptyBaseline()).map(row => row.verdict)).toEqual([
+      "NEW_OK", "NEW_OVERSIZED", "NEW_OK",
+    ]);
+    expect(updateBaseline(rows.slice(1), emptyBaseline(), false).files).toEqual({});
+    expect(updateBaseline(rows.slice(1), emptyBaseline(), true).files).toEqual({ [path]: 1000 });
+  });
+
+  test("a legacy Rust cap freezes growth and tightens on update", () => {
+    const path = "desktop/src-tauri/src/legacy.rs";
+    const baseline = { exempt: [], files: { [path]: 1200 } };
+    const current = (lines: number) => [{ path, lines }];
+    expect(evaluate(current(1200), baseline)[0]?.verdict).toBe("UNCHANGED");
+    expect(evaluate(current(1201), baseline)[0]?.verdict).toBe("GREW");
+    const lower = updateBaseline(current(850), baseline, false);
+    expect(lower.files[path]).toBe(850);
+    expect(evaluate(current(851), lower)[0]?.verdict).toBe("GREW");
+  });
+});
+
 describe("file-size ratchet: caps", () => {
   test("GREW: baseline 캡보다 길어지면 실패", () => {
     // Grandfathered files may stay oversized, but they may not grow. Equality is

@@ -832,7 +832,8 @@ function copyLauncherModuleFixture(root: string): void {
 // repair gets it from the fixture's synthetic install.js running as a real Node
 // child, and bundled and repair then execute their new copy. Unchanged limits:
 // the launcher's 5s PATH-Bun probe and the 30s spawnSync bound below.
-function launcherFallbackFixture(mode: "missing" | "bundled" | "repair" | "broken" | "override" | "none" | "inspection" | "rejected") {
+function launcherFallbackFixture(mode: "missing" | "bundled" | "repair" | "broken" | "override" | "none" | "inspection" | "rejected",
+  delegation?: "shell" | "project") {
   const root = realpathSync.native(pathFixtureRoot("ocx-path-launcher-"));
   try {
     const node = spawnSync("node", ["-p", "process.execPath"], { encoding: "utf8", windowsHide: true }).stdout.trim();
@@ -866,6 +867,15 @@ function launcherFallbackFixture(mode: "missing" | "bundled" | "repair" | "broke
       writeFileSync(join(bundleDir, "install.js"), `require("node:fs").writeFileSync(${JSON.stringify(join(root, "installer-ran"))},"yes");` + installer);
     }
     const env = isolatedLauncherEnv(root, mode === "override" ? pathBun : "");
+    if (delegation) {
+      for (const key of Object.keys(env)) {
+        if (["OCX_AGY_ACP_DELEGATION", "FIXTURE_SETTING"].includes(key.toUpperCase())) delete env[key];
+      }
+      if (delegation === "shell") env.OCX_AGY_ACP_DELEGATION = "1";
+      writeFileSync(join(root, ".env"), "FIXTURE_SETTING=project\nOCX_AGY_ACP_DELEGATION=" + (delegation === "shell" ? "0" : "1") + "\n");
+      writeFileSync(join(root, "src", "cli", "index.ts"),
+        'console.log(JSON.stringify({setting:process.env.FIXTURE_SETTING,enabled:process.env.OCX_AGY_ACP_DELEGATION==="1"}));');
+    }
     env.PATH = pathDir;
     for (const key of Object.keys(env)) if (key.toLowerCase() === "path" && key !== "PATH") delete env[key];
     const args = mode === "inspection" ? ["system", "codex-cli-update", "inspect", "--json"] : ["--version"];
@@ -880,6 +890,11 @@ function launcherFallbackFixture(mode: "missing" | "bundled" | "repair" | "broke
 describe.skipIf(!nodeAvailable)("Node launcher PATH fallback activation", () => {
   beforeAll(async () => { await createWarmPathBun(); }, COLD_SPAWN_WARMUP_HOOK_BUDGET_MS);
   afterAll(() => { if (sharedPathBun) removeTree(sharedPathBun.root); sharedPathBun = undefined; });
+  test.each(["project", "shell"] as const)("delegation follows the parent environment with a %s opt-in", source => {
+    const result = launcherFallbackFixture("override", source);
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ setting: "project", enabled: source === "shell" });
+  }, 30_000);
   test.each(["missing", "broken", "inspection"] as const)("%s bundle reaches validated PATH Bun", mode => {
     const result = launcherFallbackFixture(mode);
     expect(result.status).toBe(0);

@@ -53,7 +53,10 @@ provider/engine search variables; proxy settings and `NODE_EXTRA_CA_CERTS` remai
 Ambient NODE_COMPILE_CACHE is replaced with an owned path inside the isolation directory because
 npm's own enableCompileCache() otherwise recreates a default cache outside that directory.
 Distinct npm config files, npm/Node caches and logs stay under the owned temporary root with best-effort
-cleanup; a cleanup error does not replace the computed plan/refusal. Registry metadata
+cleanup; a cleanup error does not replace the computed plan/refusal. Both resolvers remove the root
+through `removeNpmConfigIsolation`, which retries only `EBUSY`, `EPERM` and `ENOTEMPTY` (a Windows
+scanner or indexer still holding a file npm just wrote) over `NPM_ISOLATION_REMOVE_BACKOFF_MS` (about
+3 s), because Bun ignores `rmSync`'s `maxRetries`; any other error leaves the root at once. Registry metadata
 and the request-path process-table scan wait off the server event loop: the bounded npm
 children and the darwin/Windows enumerations resolve asynchronously while keeping the
 per-query deadline, bounded output, termination and status-null refusal lanes of the

@@ -14,6 +14,7 @@ import type { InstallKind, UpdateRoute } from "./child-update-contract";
 import type { LinkHoldsSummary } from "./ws-activity-holds";
 import { compareStrictSemver, parseStrictSemver } from "../lib/strict-semver";
 import type { LinkTrafficCounters } from "./traffic";
+import { codexRoutingDigest, projectLinkCodexRouting, type CodexRoutingMode } from "./codex-routing";
 
 export type LinkWireState = "connecting" | "connected" | "reconnecting" | "failed" | "idle";
 
@@ -52,6 +53,8 @@ export interface LinkStatusDto {
     traffic?: LinkTrafficCounters;
     /** Ephemeral leases on request (`?lease=1`, link.ephemeral/1): instance, generation and expiry, never the key fingerprint. */
     lease?: LinkLeaseStatus;
+    /** ocx-child rows on request (`?routing=1`): the Codex routing this Home serves the link and what the Child applied. */
+    codexRouting?: LinkCodexRoutingStatus;
   }>;
   child: null | {
     alias: string;
@@ -406,4 +409,27 @@ export function projectLinkStatus(
     links,
     child,
   };
+}
+
+export interface LinkCodexRoutingStatus {
+  mode: CodexRoutingMode;
+  /** codexRoutingDigest of the document the Home serves this link now. */
+  digest: string;
+  /** The digest the Child's last report carried; null until a Child that applies routing reports. */
+  appliedCodexRoutingDigest: string | null;
+}
+
+/**
+ * The opt-in routing block of each ocx-child row (`?routing=1`): an older `ocx link status` validates rows key by key,
+ * so the field appears only when asked for. Full Children keep their own Codex routing and get no block.
+ */
+export function attachLinkCodexRouting(dto: LinkStatusDto, store: LinkStore, applied: (linkId: string) => string | null): LinkStatusDto {
+  const byId = new Map(store.links.map(link => [link.id, link]));
+  for (const link of dto.links) {
+    const record = byId.get(link.id);
+    if (!record || record.childKind !== "ephemeral") continue;
+    const document = projectLinkCodexRouting(record);
+    link.codexRouting = { mode: document.mode, digest: codexRoutingDigest(document), appliedCodexRoutingDigest: applied(link.id) };
+  }
+  return dto;
 }

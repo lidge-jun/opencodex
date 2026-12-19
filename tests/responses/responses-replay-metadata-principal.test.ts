@@ -6,10 +6,11 @@ import { ADAPTER_REGISTRY } from "../../src/adapters/registry";
 import {
   clearReasoningReplayCacheForTests, commitReasoningReplayServingIdentity,
   getReasoningReplayOpaqueBlobRejection, nativeReasoningTag,
-  peekReasoningForCall, reasoningReplayServingIdentityChanged,
+  peekReasoningForCall, reasoningCiphertextFingerprint, reasoningReplayServingIdentityChanged,
   rememberReasoningForCall, rememberReasoningReplayOpaqueBlobRejection,
 } from "../../src/responses/reasoning-replay-cache";
 import { parseRequest } from "../../src/responses/parser";
+import { expandStoredResponseInput } from "../../src/responses/state/replay-input";
 import { resetThoughtSignatureReplayForTests } from "../../src/responses/thought-signature-replay";
 import { bindRouteReasoningReplayScope, mandatoryResponsesReasoningReplayUnavailable,
   nativeReasoningOwnerForRoute } from "../../src/server/responses/core-replay";
@@ -104,6 +105,26 @@ test.each(["principal-a", undefined])("strict Combo eligibility checks its own s
   };
   expect(mandatoryResponsesReasoningReplayUnavailable(args)).toBe(true);
   expect(mandatoryResponsesReasoningReplayUnavailable({ ...args, clientPrincipalId: "foreign-principal" })).toBe(false);
+});
+
+test("selective replay edits leave resident history intact for the next expansion", () => {
+  const saved = { type: "reasoning", id: "rs_saved", encrypted_content: BLOB, summary: [] };
+  const keep = { type: "reasoning", id: "rs_keep", encrypted_content: "other", summary: [] };
+  const state = { kind: "resident" as const, createdAt: Date.now(), items: [saved, keep], sizeBytes: 256 };
+  const expand = () => expandStoredResponseInput({ model: "model-a", previous_response_id: "resp_previous" },
+    [{ role: "user", content: "continue" }], state).body;
+  const body = expand();
+  const parsed = parseRequest(body);
+  parsed._reasoningReplayScope = { clientThreadId: THREAD, clientPrincipalId: "principal-a" };
+  rememberReasoningReplayOpaqueBlobRejection(bound("principal-a")._reasoningReplayScope,
+    new Set([reasoningCiphertextFingerprint(BLOB)]));
+  bindRouteReasoningReplayScope({ parsed, providerName: "first", provider: provider("first"), adapterName: "openai-responses" });
+  const output = (parsed._rawBody as { input: unknown[] }).input;
+  expect(output[0]).toEqual({ type: "reasoning", summary: [] });
+  expect(output[1]).toBe(keep);
+  expect(saved.encrypted_content).toBe(BLOB);
+  expect(saved.id).toBe("rs_saved");
+  expect((expand().input as unknown[])[0]).toBe(saved);
 });
 
 test("a foreign owner tag still strips a blob regardless of principal metadata", () => {

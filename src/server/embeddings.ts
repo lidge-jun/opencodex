@@ -3,6 +3,7 @@ import { openAIChatTransport } from "../adapters/openai-chat/wire";
 import { resolveComboId } from "../combos/identifiers";
 import { providerDestinationResolvedError } from "../lib/destination-policy";
 import { isLocalUpstream } from "../lib/local-upstream";
+import { signalWithTimeout } from "../lib/abort";
 import { createAdmissionGate } from "../lib/admission";
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import { isDeclaredEmbeddingModel } from "../providers/embedding-models";
@@ -38,6 +39,8 @@ import { disableResponsesRequestTimeout, fetchWithHeaderTimeout, providerFetch }
 const EMBEDDING_RESPONSE_MAX_BYTES = 32 * 1024 * 1024;
 // Reserve a full response before dispatch, independent of the provider's Content-Length.
 const EMBEDDING_BUFFER_BUDGET = 128 * 1024 * 1024;
+// Bound the shared reservation even when local header and inactivity clocks are disabled.
+const EMBEDDING_PRE_HANDOFF_TIMEOUT_MS = 10 * 60_000;
 const embeddingBuffers = createAdmissionGate("embedding buffers", EMBEDDING_BUFFER_BUDGET / EMBEDDING_RESPONSE_MAX_BYTES);
 const MAX_INPUTS = 2048;
 const MAX_TOKENS = 8192;
@@ -180,14 +183,16 @@ async function serveEmbeddings(
   const upstream = new AbortController();
   let handedOff = false;
   const unlink = linkAbortSignal(upstream, req.signal);
+  const deadline = signalWithTimeout(EMBEDDING_PRE_HANDOFF_TIMEOUT_MS, upstream.signal);
   try {
     registerTurn(upstream, lease);
-    upstream.signal.throwIfAborted();
+    deadline.signal.throwIfAborted();
     const wire = embeddingsWireBody(parsed, target.modelId);
     let transport: ReturnType<typeof openAIChatTransport>;
     let url: string;
     try {
-      transport = openAIChatTransport(active);
+      // Embeddings targets `/embeddings`, outside Command Code's chat/messages/responses session contract.
+      transport = openAIChatTransport(active, false);
     } catch {
       return finish(formatErrorResponse(400, "invalid_request_error", MISSING_CREDENTIAL));
     }
@@ -201,7 +206,7 @@ async function serveEmbeddings(
       url,
       // Never follow a redirect with the provider credential; a 3xx falls through to the fixed error below.
       { method: "POST", headers: transport.headers, body: JSON.stringify(wire), redirect: "manual" },
-      upstream.signal,
+      deadline.signal,
       resolveConnectTimeoutMs(config.connectTimeoutMs, { localUpstream: local }),
       false,
       providerFetch(active, undefined, { providerName: target.providerName, modelId: target.modelId }),
@@ -212,7 +217,7 @@ async function serveEmbeddings(
     }
     const readMs = resolveJsonBodyReadTimeoutMs(config.stallTimeoutSec, { localUpstream: local }, config.connectTimeoutMs);
     const bounded = await readBoundedResponseBody(response, {
-      signal: upstream.signal,
+      signal: deadline.signal,
       maxBytes: EMBEDDING_RESPONSE_MAX_BYTES,
       fatalUtf8: true,
       totalTimeoutMs: local ? 0 : readMs,
@@ -229,7 +234,7 @@ async function serveEmbeddings(
     }
     const usage = usageFromEmbeddings(payload);
     if (usage) logCtx.usage = usage;
-    upstream.signal.throwIfAborted();
+    deadline.signal.throwIfAborted();
     // Only the active turn and buffer slot follow the server-side response stream.
     const stream = trackStreamLifetime(new Response(bounded.text).body!, upstream, reservation.release, lease);
     const result = finish(new Response(stream, {
@@ -245,6 +250,7 @@ async function serveEmbeddings(
     if (error instanceof EmbeddingRouteError) return finish(formatErrorResponse(error.status, "invalid_request_error", error.publicMessage));
     return finish(formatErrorResponse(502, "upstream_error", UPSTREAM_ERROR));
   } finally {
+    deadline.cleanup();
     unlink();
     if (!handedOff) {
       reservation.release();

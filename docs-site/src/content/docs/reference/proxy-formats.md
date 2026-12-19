@@ -835,6 +835,8 @@ Admission matches Chat Completions: `Authorization` bearer and `x-opencodex-api-
 
 Each proxy process reserves up to 32 MiB per embeddings response from a shared 128 MiB allowance. Up to four reservations can be active at once. Each lasts until the proxy finishes streaming the response or the stream is cancelled or fails. The proxy can finish writing to transport buffers before the client finishes reading. When capacity is full, the proxy returns `503` with `Retry-After: 1` before contacting the provider. The provider must return valid UTF-8 JSON.
 
+Once a slot is reserved, the proxy has ten minutes to wait in the provider queue and read the full response, even for local providers. Shorter timeouts still apply. On expiry the proxy releases the slot and returns `502`. This deadline ends before delivery to the client.
+
 ## `POST /v1/messages` and `count_tokens`
 
 These endpoints speak the Anthropic Messages dialect used by Claude Code and compatible clients.

@@ -1,0 +1,65 @@
+#![forbid(unsafe_code)]
+
+//! Isolated Antigravity CLI ACP (`agy acp`) zero-trust runtime for OpenCodex.
+//!
+//! Preserves OpenCodex's local-only, interactive-only, zero-approval security
+//! boundary over pure newline-delimited JSON-RPC 2.0 on stdio without external
+//! ACP protocol crates or `serde_json/preserve_order`.
+
+pub mod binary;
+mod codec;
+pub mod env;
+mod idle;
+pub mod launch;
+pub mod options;
+pub mod policy;
+pub mod pool;
+pub mod process;
+pub mod protocol;
+mod registry;
+pub mod session;
+mod session_prep;
+pub mod stderr;
+mod turn;
+mod turn_io;
+pub mod types;
+
+pub use binary::{
+    AGY_ACP_MIN_VERSION, ExecutableIdentity, MAX_AGY_VERSION_OUTPUT_LENGTH, VersionProbeResult,
+    parse_agy_version, read_executable_identity, version_at_least,
+};
+pub use env::{
+    DENIED_ENV_KEYS, EgressError, ProxyConfig, agy_acp_network_env, agy_acp_probe_env,
+    current_host_env,
+};
+pub use options::{
+    AcpConfigOption, AcpSelectValue, ModelPhase, ModelProof, ModelProofError, current_selection,
+    effort_labels, find_selector, match_value, parse_config_options, prove_model,
+};
+pub use policy::{
+    AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, InboundTransport, PolicyRefusal, PolicySignals,
+    RequestPeerSnapshot, agy_acp_policy_refusal, classify_request_peer,
+    is_unattended_agy_acp_http_turn, local_interactive_acp_refusal,
+};
+pub use pool::{
+    AGY_IDLE_RESUME_CLARIFICATION, ChatMessage, IdleReclaimedSessions, PoolLimits, RetiredSessions,
+    SessionOwnerKey, SessionPool, is_false_server_restart_notice,
+};
+pub use process::{
+    LaunchSpec, ManagedChild, ReapOptions, StderrFailureReceiver, TurnWorkspace, is_pid_alive,
+    is_process_group_alive, resolve_program, spawn_locked,
+};
+pub use protocol::{
+    ACP_AUTH_REQUIRED, ACP_METHOD_NOT_FOUND, AcpFailureCode, AcpTerminal, AcpUsage,
+    ClassifiedFrame, JsonRpcId, MAX_ACP_LINE_BYTES, MAX_ACP_TOTAL_BYTES, NdjsonLineDecoder,
+    TurnEvent, acp_terminal, acp_update_to_events, classify_frame, initialize_frame, map_acp_usage,
+    map_acp_usage_update, method_not_found_frame, permission_cancelled_frame, session_cancel_frame,
+    session_new_frame, session_prompt_frame, session_resume_frame, set_config_option_frame,
+};
+pub use session::AcpRuntime;
+pub use stderr::{STDERR_LINE_LIMIT, StderrFailureAction, StderrScanner, StderrStats};
+pub use types::{
+    AGY_ACP_ARGS, AGY_ACP_CANCEL_GRACE, AGY_ACP_DELEGATION_ENV, AGY_ACP_IDENTITY_URL,
+    AcpClientConfig, AcpError, CleanupStatus, TurnOutcome, TurnRequest, TurnStopReason,
+    delegation_opt_in_from_process_env, delegation_opt_in_from_value,
+};
