@@ -157,7 +157,7 @@ pub async fn run_version_probe(
         env,
     };
     let Ok(mut child) = ManagedChild::spawn(&spec) else {
-        let _ = workspace.remove();
+        let _ = workspace.remove_after_spawn_error().await;
         return VersionProbeResult::Unreadable;
     };
     // Close stdin immediately so `--version` never blocks on input.

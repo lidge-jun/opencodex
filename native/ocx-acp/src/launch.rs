@@ -10,8 +10,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tokio::process::{Child, Command};
-
 const TEXT_BUSY_PAUSES: [Duration; 2] = [Duration::ZERO, Duration::from_millis(5)];
 
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());
@@ -119,9 +117,11 @@ fn check_executable(path: &Path) -> Candidate {
     }
 }
 
-pub(crate) fn spawn_retrying_text_busy(cmd: &mut Command) -> io::Result<Child> {
+pub(crate) fn spawn_retrying_text_busy<T>(
+    mut spawn: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
     for pause in TEXT_BUSY_PAUSES {
-        match spawn_locked(|| cmd.spawn()) {
+        match spawn_locked(&mut spawn) {
             Err(err) if err.kind() == io::ErrorKind::ExecutableFileBusy => {
                 if pause.is_zero() {
                     std::thread::yield_now();
@@ -132,7 +132,7 @@ pub(crate) fn spawn_retrying_text_busy(cmd: &mut Command) -> io::Result<Child> {
             done => return done,
         }
     }
-    spawn_locked(|| cmd.spawn())
+    spawn_locked(spawn)
 }
 
 fn is_inside(child: &Path, parent: &Path) -> bool {
@@ -228,6 +228,58 @@ impl TurnWorkspace {
             }
         }
         Err(last_err.unwrap_or_else(|| io::Error::other("workspace cleanup failed")))
+    }
+
+    pub(crate) async fn remove_after_spawn_error(self) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            // Job assignment can fail after creation. The suspended child is terminated
+            // asynchronously and Windows may briefly keep its current directory in use.
+            tokio::task::spawn_blocking(move || {
+                let mut result = self.remove();
+                for delay_ms in [50, 100, 200] {
+                    if result.is_ok() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(delay_ms));
+                    result = self.remove();
+                }
+                result
+            })
+            .await
+            .map_err(io::Error::other)?
+        }
+        #[cfg(not(windows))]
+        self.remove()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[tokio::test]
+    async fn failed_launch_waits_for_a_delayed_windows_handle_release() {
+        let root = std::env::temp_dir();
+        let workspace = TurnWorkspace::create(&root.join("ocx-home"), Some(&root)).unwrap();
+        let handle = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(workspace.dir.join("held"))
+            .unwrap();
+        let cleanup = workspace.clone();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(handle);
+        });
+        let result = workspace.remove_after_spawn_error().await;
+        release.join().unwrap();
+        let removed = !cleanup.dir.try_exists().unwrap();
+        cleanup.remove().unwrap();
+        result.unwrap();
+        assert!(removed);
     }
 }
 

@@ -8,14 +8,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+#[cfg(not(windows))]
+use tokio::process::Child;
+use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::watch;
 
-pub use crate::launch::{LaunchSpec, ReapOptions, TurnWorkspace, resolve_program, spawn_locked};
 use crate::launch::spawn_retrying_text_busy;
+pub use crate::launch::{LaunchSpec, ReapOptions, TurnWorkspace, resolve_program, spawn_locked};
 use crate::stderr::{StderrFailureAction, StderrScanner, StderrStats};
 
+#[cfg(unix)]
 const GROUP_POLL_INTERVAL: Duration = Duration::from_millis(20);
+#[cfg(windows)]
+type Child = Box<dyn process_wrap::tokio::ChildWrapper>;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -69,7 +74,7 @@ struct GroupState {
     gone: bool,
 }
 
-/// Running ACP child owning a dedicated Unix process group and bounded 32 KiB stderr drain.
+/// ACP child owning a Unix process group or Windows job and a bounded 32 KiB stderr drain.
 pub struct ManagedChild {
     pid: u32,
     child: Child,
@@ -100,15 +105,31 @@ impl ManagedChild {
         cmd.process_group(0);
 
         #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        let mut cmd = {
+            use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
+            // Assign the suspended child before it can spawn helpers. Refuse launch if
+            // setup fails. Only JobObject wraps the child, and its handle lives with it.
+            let mut wrapped = CommandWrap::from(cmd);
+            wrapped
+                .wrap(CreationFlags(CREATE_NO_WINDOW))
+                .wrap(KillOnDrop)
+                .wrap(JobObject);
+            wrapped
+        };
 
-        let mut child = spawn_retrying_text_busy(&mut cmd)?;
+        let mut child = spawn_retrying_text_busy(|| cmd.spawn())?;
         let pid = child
             .id()
             .ok_or_else(|| io::Error::other("child exited before its pid was read"))?;
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        #[cfg(not(windows))]
+        let (stdin, stdout, stderr) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        #[cfg(windows)]
+        let (stdin, stdout, stderr) = (
+            child.stdin().take(),
+            child.stdout().take(),
+            child.stderr().take(),
+        );
 
         let (stderr_tx, rx) = watch::channel(None);
         let stderr_stats = Arc::new(Mutex::new(StderrStats::default()));
@@ -212,9 +233,15 @@ impl ManagedChild {
         }
         #[cfg(not(unix))]
         {
+            // The pool must notice a dead leader even when a helper still holds the job open.
+            // Keep the outer wrapper for the separate tree-wide wait during cleanup.
+            #[cfg(windows)]
+            let leader = self.child.inner_mut();
+            #[cfg(not(windows))]
+            let leader = &mut self.child;
             let mut state = self.group.lock().unwrap_or_else(PoisonError::into_inner);
             if state.reaped.is_none()
-                && let Ok(Some(status)) = self.child.try_wait()
+                && let Ok(Some(status)) = leader.try_wait()
             {
                 state.reaped = Some(status);
             }
@@ -222,7 +249,7 @@ impl ManagedChild {
         }
     }
 
-    /// Terminate and reap the leader and its entire Unix process group, confirming disappearance.
+    /// Confirm the leader and its Unix process group or Windows job have exited.
     /// On Unix, signals `-pgid` strictly BEFORE reaping the leader so a reused PID is never signalled.
     pub async fn reap_process_tree(
         &mut self,
@@ -280,21 +307,27 @@ impl ManagedChild {
         #[cfg(not(unix))]
         {
             let _ = grace_until;
-            let _ = self.child.start_kill();
-            let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if let Ok(Ok(status)) = tokio::time::timeout(rem, self.child.wait()).await {
-                {
-                    let mut state = self.group.lock().unwrap_or_else(PoisonError::into_inner);
-                    state.reaped = Some(status);
-                    state.gone = true;
-                }
-                self.finish_stderr_task().await;
-                return Ok(Some(status));
+            // The Windows wrapper targets the job handle even if the leader has already
+            // exited. Only its outer wait confirms both leader status and an empty job.
+            if self.child.try_wait()?.is_none() {
+                self.child.start_kill()?;
             }
-            Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Antigravity ACP could not confirm process cleanup.",
-            ))
+            let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let status = tokio::time::timeout(rem, self.child.wait())
+                .await
+                .map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Antigravity ACP could not confirm process cleanup.",
+                    )
+                })??;
+            {
+                let mut state = self.group.lock().unwrap_or_else(PoisonError::into_inner);
+                state.reaped = Some(status);
+                state.gone = true;
+            }
+            self.finish_stderr_task().await;
+            Ok(Some(status))
         }
     }
 
