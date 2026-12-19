@@ -454,6 +454,8 @@ impl HostState {
     /// Take exclusive ownership of the home directory for as long as this host serves.
     /// A second host on the same home, on any port, is refused before it binds or
     /// publishes anything, so it cannot replace a running host's attestation secret.
+    /// Use a fresh state for serving after recording requests directly. Some
+    /// of those rows may be in flight, evicted, or missing from the ledger.
     pub fn acquire_home_lock(&self) -> std::io::Result<()> {
         fs::create_dir_all(&self.home_dir)?;
         let file = OpenOptions::new()
@@ -487,7 +489,16 @@ impl HostState {
                 "usage.jsonl reload skipped {skipped} unreadable lines"
             ));
         }
-        *self.logs.lock().unwrap_or_else(|e| e.into_inner()) = logs;
+        // Check under the same mutex used by record_request, including writes
+        // that raced replay. Never overwrite or double count local history.
+        let mut current = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        if current.has_local_records {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "requests already recorded; use a fresh HostState to start serving",
+            ));
+        }
+        *current = logs;
         self.usage_writer.set_home(Some(file));
         Ok(())
     }
@@ -623,6 +634,7 @@ impl HostState {
         let json_line = serde_json::to_string(&entry);
         {
             let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+            store.has_local_records = true;
             let bytes = json_line.as_ref().map_or(usize::MAX, String::len);
             store.record(entry, unix_now_ms(), bytes, MAX_RETAINED_LOG_BYTES);
         }

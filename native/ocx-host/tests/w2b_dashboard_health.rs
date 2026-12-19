@@ -275,6 +275,24 @@ fn entry(id: &str, at: SystemTime, tokens: u64) -> RequestLogEntry {
 }
 
 #[test]
+fn standalone_records_cannot_be_replaced_by_an_older_snapshot() {
+    let home = TestHome::new("usage_standalone");
+    // An intentionally unavailable sink means the live row exists only in memory.
+    fs::create_dir(home.dir.join("usage.jsonl")).unwrap();
+    let state = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    state.record_request(entry("standalone", SystemTime::now(), 17));
+    let err = state.acquire_home_lock().unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(state.snapshot_logs().0, 1);
+    assert_eq!(state.summarize_usage().total_tokens, 17);
+    // Rejection must leave the directory available to a fresh server state.
+    let fresh = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    fresh.acquire_home_lock().unwrap();
+    assert!(fresh.usage_persistence_warning());
+    fresh.release_home_lock();
+}
+
+#[test]
 fn usage_reload_waits_for_ownership_and_preserves_the_last_append() {
     let home = TestHome::new("usage_handoff");
     let make_state =

@@ -64,6 +64,7 @@ pub(crate) struct LogStore {
     pub(crate) entries: VecDeque<(RequestLogEntry, usize)>,
     pub(crate) retained_bytes: usize,
     pub(crate) persistence_warning: bool,
+    pub(crate) has_local_records: bool,
     pub(crate) total_count: u64,
     pub(crate) summary: UsageSummary,
     days: BTreeMap<i64, UsageSummary>,
