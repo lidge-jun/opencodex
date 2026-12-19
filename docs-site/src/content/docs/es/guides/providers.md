@@ -79,11 +79,13 @@ Solo una finalización exitosa y no vacía recuerda el rechazo de esa conversaci
 En las solicitudes Responses de xAI, OpenCodex elimina de `include` la entrada no admitida `output.encrypted_content`, también en el [endpoint regional de EE. UU.](https://docs.x.ai/developers/advanced-api-usage/regions). Conserva las demás entradas; si no queda ninguna, omite el campo. Los demás proveedores no se ven afectados.
 
 Si xAI devuelve un error HTTP 400 porque no puede descifrar un razonamiento anterior y prohíbe
-el reintento, OpenCodex devuelve el error sin repetir la solicitud. En tu siguiente solicitud
-del mismo hilo, con el mismo destino, modelo y cuenta, registra la huella de todos los textos
-cifrados de razonamiento enviados en la solicitud rechazada y omite los elementos coincidentes y sus identificadores. xAI no identifica qué texto cifrado falló, por lo que también puede omitirse un texto cifrado válido que acompañara al rechazado.
-Conserva hasta 256 huellas distintas durante cinco minutos. Si el nuevo
-rechazo supera ese límite, mantiene la selección anterior y el error puede repetirse.
+el reintento, OpenCodex devuelve el error sin repetir la solicitud. Al recibir ese rechazo, registra
+la huella de todos los textos cifrados de razonamiento enviados en la solicitud rechazada. En una
+solicitud posterior del mismo hilo, destino, modelo y cuenta, omite los elementos coincidentes y
+sus identificadores mientras la memoria siga vigente. xAI no identifica qué texto cifrado falló,
+por lo que también puede omitirse un texto cifrado válido que acompañara al rechazado.
+Conserva hasta 256 huellas distintas durante cinco minutos desde que se registra el rechazo.
+Si el nuevo rechazo supera ese límite, mantiene la selección anterior y el error puede repetirse.
 La misma memoria se aplica a `/v1/responses/compact`: una siguiente compactación independiente en
 el mismo hilo y ruta de servicio omite los textos cifrados coincidentes y sus ID antes de compactar. Si
 solo queda razonamiento ilegible, el proxy devuelve `context_length_exceeded` y aconseja reanudar

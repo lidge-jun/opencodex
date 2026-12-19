@@ -8,6 +8,7 @@ import { handleResponsesCompact } from "../../src/server/responses";
 import { handleResponses } from "../../src/server/responses/core";
 import { clearCompactHandoffRoutesForTests } from "../../src/server/responses/compact";
 import { COMPACT_PROMPT, OPAQUE_COMPACTION_NOTE } from "../../src/responses/compaction";
+import { encodeReasoningEnvelope } from "../../src/responses/reasoning-envelope";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeCompactionFixture } from "../helpers/compaction-routing-fixtures";
@@ -137,6 +138,13 @@ const compactPromptItem = { type: "message", role: "user", content: [{ type: "in
 
 function compactOk(): () => Response {
   return () => Response.json({ status: "completed", output: [{ type: "compaction", encrypted_content: "xai-compacted-blob" }] });
+}
+
+function routedCompactReply(): () => Response {
+  return () => Response.json({
+    id: "resp-compact-ok", object: "response", status: "completed", model: "grok-4.7",
+    output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Compacted summary" }] }],
+  });
 }
 
 function responseOk(): () => Response {
@@ -597,5 +605,34 @@ describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
     expect(sent[1]!.url).toBe("https://api.x.ai/v1/responses");
     await expectContextUnavailable(await sendCompact(compactRequest(reasoningOnly), settings));
     expect(sent).toHaveLength(2);
+  });
+
+  test("routed guard does not count a bridge raw-summary display copy that the serializer blanks", async () => {
+    const settings = config({ native: false });
+    const rawText = "bridge raw reasoning only";
+    const bridgeItem = {
+      type: "reasoning", id: FOREIGN_ID, summary: [{ type: "summary_text", text: rawText }],
+      encrypted_content: encodeReasoningEnvelope({ txt: rawText, rawSummary: true }),
+    };
+    answers.push(seedBlanketMemo(), responseOk());
+    expect((await sendResponses(responsesRequest(history()), settings)).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    answers.push(routedCompactReply());
+    await expectContextUnavailable(await sendCompact(compactRequest([bridgeItem]), settings));
+    expect(sent).toHaveLength(2);
+  });
+
+  test("routed guard retains bridge text when the resolved destination preserves raw reasoning", async () => {
+    const settings = config({ native: false, preserveReasoningContent: true });
+    const rawText = "bridge raw reasoning preserved";
+    const bridgeItem = {
+      type: "reasoning", id: FOREIGN_ID, summary: [{ type: "summary_text", text: rawText }],
+      encrypted_content: encodeReasoningEnvelope({ txt: rawText, rawSummary: true }),
+    };
+    answers.push(seedBlanketMemo(), responseOk(), routedCompactReply());
+    expect((await sendResponses(responsesRequest(history()), settings)).status).toBe(200);
+    expect((await sendCompact(compactRequest([bridgeItem]), settings)).status).toBe(200);
+    expect(sent).toHaveLength(3);
+    expect(JSON.stringify(sent[2]!.body)).toContain(rawText);
   });
 });

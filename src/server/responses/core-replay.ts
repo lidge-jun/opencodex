@@ -1,4 +1,5 @@
 import { bindAnthropicRejectionPolicy } from "../../adapters/anthropic-rejection-memo";
+import { decodeReasoningEnvelope } from "../../responses/reasoning-envelope";
 import { getReasoningReplayOpaqueBlobRejection, reasoningCiphertextFingerprint } from "../../responses/reasoning-replay-cache";
 import type {
   OcxProviderContinuationOwner,
@@ -272,12 +273,20 @@ export function compactReplayBodyHasReadableContinuation(
     const type = typeof record.type === "string"
       ? record.type : typeof record.role === "string" ? "message" : undefined;
     if (!type || COMPACT_CONTROL_INPUT_TYPES.has(type)) return false;
+    if (type === "context_compaction") return nonBlankString(record.encrypted_content);
     if (type === "message") return messageHasUsableContent(record.content);
     if (type !== "reasoning") return true;
     if (options.ignoreReasoningItems) return false;
+    const envelope = typeof record.encrypted_content === "string"
+      ? decodeReasoningEnvelope(record.encrypted_content) : null;
+    // A bridge envelope marked rawSummary carries the raw reasoning text twice: in the
+    // display summary and in txt. The serializer restores it to the raw channel and blanks
+    // that channel when this destination does not preserve raw reasoning content.
+    const displayOnlySummary = envelope?.rawSummary === true && envelope.txt !== undefined;
+    const readableSummary = hasText(record.summary) && !(options.ignoreReasoningContent && displayOnlySummary);
     return (!options.stripReasoningCiphertext
         && typeof record.encrypted_content === "string" && record.encrypted_content.length > 0)
-      || hasText(record.summary)
+      || readableSummary
       || (!options.ignoreReasoningContent && hasText(record.content));
   });
 }
