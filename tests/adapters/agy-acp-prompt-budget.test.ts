@@ -231,6 +231,58 @@ describe("buildAcpPrompt anchor selection and ingress diagnostics", () => {
     expect(output).toContain("<cwd>/repo</cwd>");
     expect(output).toContain("OLDER_SUBSTANTIVE_REQUEST");
   });
+  test("reports delivery stats for an unclipped prompt with trailing metadata while keeping clipping callback quiet", () => {
+    const parsed = {
+      context: {
+        messages: [
+          { role: "user", content: "EARLIER_SUBSTANTIVE_REQUEST" },
+          { role: "assistant", content: [{ type: "text" as const, text: "PRIOR_REPLY" }] },
+          { role: "user", content: "CURRENT_SUBSTANTIVE_REQUEST" },
+          { role: "user", content: "<environment_context><cwd>/repo</cwd></environment_context>" },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+    const clipped: AcpPromptStats[] = [];
+    const delivered: AcpPromptStats[] = [];
+    const output = buildAcpPrompt(
+      parsed, false, undefined, MAX_ACP_PROMPT_BYTES,
+      stats => clipped.push(stats),
+      stats => delivered.push(stats),
+    );
+    expect(output).not.toContain("[truncated]");
+    expect(output).toContain("CURRENT_SUBSTANTIVE_REQUEST");
+    expect(output).toContain("<cwd>/repo</cwd>");
+    expect(clipped).toEqual([]);
+    expect(delivered).toEqual([{
+      ingressBytes: Buffer.byteLength(output, "utf8"),
+      promptBytes: Buffer.byteLength(output, "utf8"),
+      budgetBytes: MAX_ACP_PROMPT_BYTES,
+      blocksTotal: 4,
+      blocksKept: 4,
+      blocksDropped: 0,
+      blocksClipped: 0,
+      latestUserPreserved: true,
+      latestUserClipped: false,
+      images: 0,
+    }]);
+
+    const prefixedClipped: AcpPromptStats[] = [];
+    const prefixedDelivered: AcpPromptStats[] = [];
+    const prefix = "Fallback client tool instructions:";
+    const prefixedBlocks = acpPromptBlocks(
+      parsed, false, prefix,
+      stats => prefixedClipped.push(stats),
+      stats => prefixedDelivered.push(stats),
+    );
+    const prefixBytes = Buffer.byteLength(`${prefix}\n\n`, "utf8");
+    expect(prefixedClipped).toEqual([]);
+    expect(prefixedDelivered).toEqual([{
+      ...delivered[0]!,
+      ingressBytes: delivered[0]!.ingressBytes + prefixBytes,
+      promptBytes: delivered[0]!.promptBytes + prefixBytes,
+    }]);
+    expect(prefixedBlocks.map(block => block.type === "text" ? block.text : "").join("")).toContain("CURRENT_SUBSTANTIVE_REQUEST");
+  });
 });
 
 describe("tool result content parts and the truncation notice (#9344)", () => {
