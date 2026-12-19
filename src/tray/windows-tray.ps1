@@ -552,9 +552,8 @@ function Test-TrayHealthOnline($Health, [int]$Port, $TargetPid) {
 function Update-TrayState {
   $target = Read-ListenTarget
   $script:port = [int]$target.port
-  $health = $null
   $origin = "http://$($target.host):$($script:port)"
-  try { $health = Read-JsonUrl "$origin/healthz" } catch { }
+  try { $health = Read-JsonUrl "$origin/healthz" } catch { $health = $null }
   $script:online = Test-TrayHealthOnline $health $script:port $target.pid
   $script:proxyPid = if ($script:online) { [int]$health.pid } else { $null }
   $cameOnline = $script:online -and -not $script:wasOnline
