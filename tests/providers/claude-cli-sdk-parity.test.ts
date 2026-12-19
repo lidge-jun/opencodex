@@ -178,26 +178,29 @@ function standardDeps(spawn: ClaudeCliAdapterDeps["spawn"], extra: Partial<Claud
 }
 
 describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & --resume", () => {
-  test("a lossy storage fallback fails before dispatch and preserves the matching session", async () => {
+  async function startLargeSession() {
     const { owner } = makeOwner("storage-continuity");
-    let capacity: boolean | "busy" = true;
-    let sends = 0;
-    let spawns = 0;
+    const state = {
+      check: async (): Promise<boolean | "busy"> => true,
+      sends: 0,
+      spawns: 0,
+    };
     const adapter = createClaudeCliAdapter(makeProvider(), standardDeps(() => {
-      spawns++;
+      state.spawns++;
+      if (state.spawns > 2) throw new Error("unexpected replay");
       return createInteractiveChild((frame, child) => {
         if (frame.type === "control_request") {
           child.emitFrame({ type: "control_response",
             response: { subtype: "success", request_id: frame.request_id, response: { commands: [] } } });
         } else if (frame.type === "user") {
-          sends++;
+          state.sends++;
           child.emitFrame({ type: "stream_event",
             event: { type: "content_block_delta", delta: { type: "text_delta", text: "OK" } } });
           child.emitFrame({ type: "result", subtype: "success", is_error: false, session_id: "storage-session",
             usage: { input_tokens: 5, output_tokens: 2 } });
         }
       }) as unknown as ChildProcess;
-    }, { transcriptCapacity: async () => capacity }));
+    }, { transcriptCapacity: () => state.check(), maxKeptSessions: 1 }));
     const first: OcxMessage = { role: "user", content: "x".repeat(200_001), timestamp: 1 };
     const start = makeParsed({ _acpResumeOwner: owner, context: { messages: [first] } });
     expect((await runTurn(adapter, start)).at(-1)?.type).toBe("done");
@@ -205,21 +208,45 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
       first, { role: "assistant", content: [{ type: "text", text: "OK" }], timestamp: 2 },
       { role: "user", content: "next", timestamp: 3 },
     ] } });
-    capacity = "busy";
+    return { adapter, follow, state };
+  }
+
+  test("a lossy storage fallback fails before dispatch and preserves the matching session", async () => {
+    const { adapter, follow, state } = await startLargeSession();
+    state.check = async () => "busy" as const;
     expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining({
       type: "error", status: 503, code: "claude_transcript_check_busy", retryable: true,
     })]);
-    expect(sends).toBe(1);
-    capacity = false;
+    expect(state.sends).toBe(1);
+    state.check = async () => false;
     expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining({
       type: "error", status: 413, code: "context_length_exceeded", retryable: false,
     })]);
-    expect(sends).toBe(1);
-    capacity = true;
+    expect(state.sends).toBe(1);
+    state.check = async () => true;
     expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
-    expect(sends).toBe(2);
-    expect(spawns).toBe(1);
+    expect(state.sends).toBe(2);
+    expect(state.spawns).toBe(1);
   });
+
+  for (const capacity of [true, false, "busy"] as const) {
+    test(`eviction during transcript check (${capacity}) refuses lossy replay before dispatch`, async () => {
+      const { adapter, follow, state } = await startLargeSession();
+      const other = makeParsed({ _acpResumeOwner: makeOwner("other").owner });
+      state.check = async () => {
+        // Let another owner fill the one-entry pool while this check is pending.
+        state.check = async () => true;
+        expect((await runTurn(adapter, other)).at(-1)?.type).toBe("done");
+        expect(getClaudeCliSessionPoolSnapshotForTests().entries.map(e => e.ownerKey)).toEqual(["other"]);
+        return capacity;
+      };
+      expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining(capacity === "busy"
+        ? { type: "error", status: 503, code: "claude_transcript_check_busy", retryable: true }
+        : { type: "error", status: 413, code: "context_length_exceeded", retryable: false })]);
+      expect(state.sends).toBe(2);
+      expect(state.spawns).toBe(2);
+    });
+  }
 
   test("multi-turn owned conversation reuses live process and sends ONLY the delta turn", async () => {
     const { owner } = makeOwner("conv-live-1");

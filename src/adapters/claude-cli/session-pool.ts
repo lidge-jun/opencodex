@@ -40,12 +40,16 @@ export interface LiveClaudeHandle {
   whenClosed(): Promise<void>;
 }
 
+export interface ClaudeSessionHistory {
+  readonly fingerprint: Readonly<ClaudeSessionFingerprint>;
+  readonly expectedHashes: readonly string[];
+}
+
 interface KeptClaudeSession<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
   ownerKey: string;
   lifetime: AbortSignal;
   sessionId: string;
-  fingerprint: ClaudeSessionFingerprint;
-  expectedHashes: readonly string[];
+  history: ClaudeSessionHistory;
   workspace: ClaudeSessionWorkspace;
   timer: ReturnType<typeof setTimeout>;
   live?: TLive;
@@ -161,13 +165,18 @@ function retireKept(entry: KeptClaudeSession, removeWorkspace = true): Promise<v
   );
 }
 
+/** Safe to hold across a storage check without pinning a child, workspace or lifetime. */
+export function getClaudeSessionHistory(owner: ClaudeResumeOwner): ClaudeSessionHistory | undefined {
+  return owner.signal.aborted ? undefined : keptSessions.get(owner.key)?.history;
+}
+
 /** Check without consuming a live child or its cold-resume entry. */
 export function matchesClaudeSession(
   owner: ClaudeResumeOwner,
   fingerprint: ClaudeSessionFingerprint,
   messages: readonly OcxMessage[],
+  entry = getClaudeSessionHistory(owner),
 ): boolean {
-  const entry = keptSessions.get(owner.key);
   if (!entry || owner.signal.aborted || !fingerprintsEqual(entry.fingerprint, fingerprint)
     || messages.length <= entry.expectedHashes.length) return false;
   try {
@@ -196,7 +205,7 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
   const entry = keptSessions.get(owner.key);
   if (!entry) return undefined;
 
-  const prefixMatches = matchesClaudeSession(owner, fingerprint, nonDeveloperMessages);
+  const prefixMatches = matchesClaudeSession(owner, fingerprint, nonDeveloperMessages, entry.history);
   keptSessions.delete(owner.key);
   entry.clearTimeoutFn(entry.timer);
   if (entry.liveTimer !== undefined) {
@@ -209,7 +218,8 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
     return undefined;
   }
 
-  const deltaMessages = nonDeveloperMessages.slice(entry.expectedHashes.length);
+  const prefixHashes = entry.history.expectedHashes;
+  const deltaMessages = nonDeveloperMessages.slice(prefixHashes.length);
   const live = entry.live as TLive | undefined;
   entry.live = undefined;
   if (live) {
@@ -218,7 +228,7 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
         sessionId: entry.sessionId,
         workspace: entry.workspace,
         deltaMessages,
-        prefixHashes: entry.expectedHashes,
+        prefixHashes,
         live,
       };
     }
@@ -228,7 +238,7 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
       sessionId: entry.sessionId,
       workspace: entry.workspace,
       deltaMessages,
-      prefixHashes: entry.expectedHashes,
+      prefixHashes,
       reaping,
       reapingLive: live,
     };
@@ -238,7 +248,7 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
     sessionId: entry.sessionId,
     workspace: entry.workspace,
     deltaMessages,
-    prefixHashes: entry.expectedHashes,
+    prefixHashes,
     ...(entry.reaping ? { reaping: entry.reaping } : {}),
     ...(entry.reapingLive ? { reapingLive: entry.reapingLive as TLive } : {}),
   };
@@ -316,8 +326,10 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
     ownerKey: owner.key,
     lifetime: owner.signal,
     sessionId: session.sessionId,
-    fingerprint: session.fingerprint,
-    expectedHashes: session.expectedHashes,
+    history: Object.freeze({
+      fingerprint: Object.freeze({ ...session.fingerprint }),
+      expectedHashes: Object.freeze([...session.expectedHashes]),
+    }),
     workspace: session.workspace,
     timer,
     clearTimeoutFn,
@@ -404,7 +416,7 @@ export function getClaudeCliSessionPoolSnapshotForTests(): {
     ownerKey: entry.ownerKey,
     sessionId: entry.sessionId,
     hasLive: Boolean(entry.live?.isAlive()),
-    expectedHashCount: entry.expectedHashes.length,
+    expectedHashCount: entry.history.expectedHashes.length,
   }));
   return {
     keptCount: entries.length,

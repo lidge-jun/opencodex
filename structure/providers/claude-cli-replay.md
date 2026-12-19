@@ -34,9 +34,12 @@ of JSONL. Missing project directories start empty. Unreadable directories, unexp
 types and CLI-hashed project names select stateless replay. Concurrent checks for the same
 directory share a 1.5-second deadline. Cancellation detaches only that request. After timeout,
 stateless replay applies while the outstanding calls drain. At most four directories can be
-under inspection. If stateless replay would drop history for a matching retained session,
-the adapter refuses the turn before dispatch and preserves the session. A fifth distinct
-check reports a retryable 503. Storage limits or an unavailable inventory report 413.
+under inspection. Before waiting, the adapter snapshots only the session fingerprint and
+canonical prefix hashes. Idle timers and eviction continue normally. If a matching session
+expires or is evicted during the check, even a successful check can require fresh replay.
+When fresh or stateless replay would omit matching history, the adapter refuses the turn
+before dispatch without consuming any retained session. A fifth distinct check reports a
+retryable 503 in this case. Other refusals for omitted history report 413.
 These are adapter errors. A stream already opened with HTTP 200 carries the failure in SSE.
 No transcript contents are read or removed. These are admission
 thresholds, so writes already underway can still cross them.

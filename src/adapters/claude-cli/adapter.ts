@@ -21,6 +21,7 @@ import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stable
 import { parseValidAutoCompactWindow } from "./stream-control";
 import { runPersistentClaudeTurn, storageFallbackLosesHistory, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
 import { claudeTranscriptCapacity, type TranscriptAdmission, waitForTranscriptCapacity } from "./transcript-capacity";
+import { getClaudeSessionHistory } from "./session-pool";
 export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
@@ -375,6 +376,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
       };
 
       const owner = parsed._acpResumeOwner;
+      const beforeCheck = owner && getClaudeSessionHistory(owner);
       const storage = owner && !owner.signal.aborted
         && await waitForTranscriptCapacity(deps.transcriptCapacity ?? claudeTranscriptCapacity, incoming.abortSignal);
       if (incoming.abortSignal?.aborted) {
@@ -401,13 +403,9 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           onCliOutputError,
           deps: { ...deps, which: deps.which ?? findClaudeCliBinary },
         };
-        if (storage === true) {
-          await runPersistentClaudeTurn(turn);
-          return;
-        }
         let losesHistory: boolean;
         try {
-          losesHistory = storageFallbackLosesHistory(turn);
+          losesHistory = storageFallbackLosesHistory(turn, beforeCheck, storage === true);
         } catch {
           emit({ type: "error", status: 502, errorType: "upstream_error", message: "Claude replay could not be prepared.", retryable: false });
           return;
@@ -420,8 +418,12 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
             return;
           }
           emit({ type: "error", status: 413, errorType: "invalid_request_error", code: "context_length_exceeded",
-            message: "Claude session storage is unavailable and stateless replay would omit history. Restore storage or compact the conversation.",
+            message: "Claude session continuity is unavailable and replay would omit history. Restore storage or compact the conversation.",
             retryable: false });
+          return;
+        }
+        if (storage === true) {
+          await runPersistentClaudeTurn(turn);
           return;
         }
       }

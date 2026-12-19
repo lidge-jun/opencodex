@@ -39,12 +39,14 @@ import type { CodeBuddyToolBridge } from "../codebuddy/tool-bridge";
 import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import {
   claimClaudeSession,
+  getClaudeSessionHistory,
   matchesClaudeSession,
   keepClaudeSession,
   scheduleWorkspaceRemovalOnClose,
   sha256Hex,
   type ClaudeResumeOwner,
   type ClaudeSessionFingerprint,
+  type ClaudeSessionHistory,
   type ClaudeSessionPoolOptions,
   type ClaudeSessionWorkspace,
   type LiveClaudeHandle,
@@ -774,13 +776,27 @@ function replayOptions({ provider, parsed, toolBridge }: PersistentClaudeTurnInp
   return { vendorNameByWire, historyCharLimit };
 }
 
-/** Only block a lossy fallback when the retained session could have accepted the delta. */
-export function storageFallbackLosesHistory(input: PersistentClaudeTurnInput): boolean {
+/** A fresh persistent session uses the same bounded replay as a stateless turn. */
+export function storageFallbackLosesHistory(
+  input: PersistentClaudeTurnInput,
+  beforeCheck?: ClaudeSessionHistory,
+  canPersist = false,
+): boolean {
   const { provider, parsed, owner, deps } = input;
+  const current = getClaudeSessionHistory(owner);
+  // Leave the ordinary persistent path to claimClaudeSession's single prefix check.
+  if (canPersist && (!beforeCheck || beforeCheck === current)) return false;
+  if (!beforeCheck && !current) return false;
   const profile = resolveProfileByBaseUrl(CLAUDE_CLI_PROFILES, provider.baseUrl);
   const binary = profile && resolveCodingAgentBinary(profile, deps.which);
-  if (!binary || !matchesClaudeSession(owner, sessionFingerprint(input, binary),
-    parsed.context.messages.filter(message => message.role !== "developer"))) return false;
+  if (!binary) return false;
+  const fingerprint = sessionFingerprint(input, binary);
+  const messages = parsed.context.messages.filter(message => message.role !== "developer");
+  if (current && matchesClaudeSession(owner, fingerprint, messages, current)) {
+    if (canPersist) return false;
+  } else if (!beforeCheck || beforeCheck === current || !matchesClaudeSession(owner, fingerprint, messages, beforeCheck)) {
+    return false;
+  }
   const { vendorNameByWire, historyCharLimit } = replayOptions(input);
   return planClaudeReplay(parsed, { vendorNameByWire, maxHistoryChars: historyCharLimit }).omitted > 0;
 }

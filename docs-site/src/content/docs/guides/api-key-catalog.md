@@ -978,7 +978,8 @@ without an active conversation owner, and persistent/resumable sessions with `--
   input tokens. The same fallback applies if the directory cannot be checked safely, including
   [long project names that Claude Code hashes](https://code.claude.com/docs/en/sessions).
   The check times out after 1.5 seconds. If replay would omit history from a matching session,
-  OpenCodex preserves the session and refuses the turn. For HTTP 413, restore storage access
+  OpenCodex refuses the turn and leaves any retained session intact. This also applies if
+  the session expires or is evicted during a successful check. For HTTP 413, restore storage access
   or compact the conversation. If all four checks are busy, retry after HTTP 503
   (`claude_transcript_check_busy`). Direct streaming requests can open with HTTP 200 and
   report the failure in the event stream. Check the error code before retrying.
