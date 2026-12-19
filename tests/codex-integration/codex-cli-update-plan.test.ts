@@ -18,7 +18,10 @@ import {
   CODEX_CLI_REGISTRY,
   codexCliUpdatePlanId,
   createCodexCliUpdatePlan,
+  NPM_ISOLATION_REMOVE_BACKOFF_MS,
+  removeNpmConfigIsolation,
   resolveCodexCliUpdateArtifactTarget,
+  resolveCodexCliUpdateTarget,
   spawnCodexCliUpdateMetadata,
   type CodexCliUpdatePlan,
   type CodexCliUpdatePlanDeps,
@@ -626,6 +629,61 @@ describe("registry configuration isolation", () => {
     } finally {
       removal.mockRestore();
       if (ownedRoot) rmSync(ownedRoot, { recursive: true, force: true });
+    }
+  });
+
+  // Windows Defender or the indexer can hold a file npm just wrote for a moment after npm exits;
+  // a single failed removal left the owned root behind (dev lane=all windows 4/14, run 50415565698).
+  test.each([
+    ["artifact target", (spawn: CodexCliUpdateSpawn) => resolveArtifact("latest", spawn)],
+    ["version target", (spawn: CodexCliUpdateSpawn) => resolveCodexCliUpdateTarget("latest", spawn)],
+  ] as const)("the %s resolver waits out a transient Windows release race and removes its owned root", async (_name, resolve) => {
+    let ownedRoot = "";
+    let cleanupAttempts = 0;
+    const originalRemove = fs.rmSync;
+    const removal = spyOn(fs, "rmSync").mockImplementation((path, options) => {
+      if (ownedRoot && path === ownedRoot && (cleanupAttempts += 1) <= 2) {
+        throw Object.assign(new Error("synthetic sharing violation"), { code: cleanupAttempts === 1 ? "EBUSY" : "EPERM" });
+      }
+      return originalRemove(path, options);
+    });
+    try {
+      const capture = capturingSpawn(RESOLVE_OUTPUTS);
+      const spawn = ((bin: string, args: string[], options: Record<string, unknown>) => {
+        ownedRoot = options.cwd as string;
+        return (capture.spawn as typeof spawnSync)(bin, args, options);
+      }) as never;
+      expect((await resolve(spawn)).kind).toBe("resolved");
+      expect(cleanupAttempts).toBe(3);
+      expect(existsSync(ownedRoot)).toBe(false);
+    } finally {
+      removal.mockRestore();
+      if (ownedRoot) rmSync(ownedRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("owned-root removal retries only transient codes, within a bounded backoff", async () => {
+    const waits: number[] = [];
+    const sleep = async (milliseconds: number) => { waits.push(milliseconds); };
+    const failing = (code: string) => () => { throw Object.assign(new Error(code), { code }); };
+    for (const code of ["EBUSY", "EPERM", "ENOTEMPTY"]) {
+      let attempts = 0;
+      waits.length = 0;
+      const removed = await removeNpmConfigIsolation("owned", { sleep, remove: () => { if ((attempts += 1) < 3) failing(code)(); } });
+      expect({ code, removed, attempts, waits }).toEqual({ code, removed: true, attempts: 3, waits: [50, 100] });
+    }
+    let attempts = 0;
+    waits.length = 0;
+    expect(await removeNpmConfigIsolation("owned", { sleep, remove: () => { attempts += 1; failing("EBUSY")(); } })).toBe(false);
+    expect(attempts).toBe(NPM_ISOLATION_REMOVE_BACKOFF_MS.length + 1);
+    expect(waits).toEqual([...NPM_ISOLATION_REMOVE_BACKOFF_MS]);
+    expect(waits.reduce((sum, wait) => sum + wait, 0)).toBeLessThanOrEqual(3_500);
+    for (const code of ["EACCES", "ENOENT", undefined]) {
+      attempts = 0;
+      waits.length = 0;
+      const remove = () => { attempts += 1; throw Object.assign(new Error("not transient"), code ? { code } : {}); };
+      expect({ code, removed: await removeNpmConfigIsolation("owned", { sleep, remove }), attempts, waits })
+        .toEqual({ code, removed: false, attempts: 1, waits: [] });
     }
   });
 
