@@ -193,7 +193,9 @@ export function dayModelTokenCoverage(
 /**
  * The numeric figure to show beside a day model's coverage state. Partial rows use
  * measuredTotalTokens when the server supplies it, so a recorded total that includes
- * unreported attributions is never presented as a measured subtotal. Unavailable rows
+ * unreported attributions is never presented as a measured subtotal. A count-only
+ * server response has no measured-only subtotal, so partial rows stay unlabeled rather
+ * than presenting their combined recorded total as measured. Unavailable rows
  * may still show a recorded total with the visible unavailable marker, as before.
  */
 export function dayModelDisplayTokens(
@@ -207,7 +209,7 @@ export function dayModelDisplayTokens(
     return Number.isFinite(model.measuredTotalTokens) && model.measuredTotalTokens >= 0
       ? model.measuredTotalTokens : undefined;
   }
-  return coverage.kind === "complete" || coverage.kind === "partial" ? model.totalTokens : undefined;
+  return coverage.kind === "complete" ? model.totalTokens : undefined;
 }
 
 /**

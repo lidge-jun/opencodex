@@ -99,7 +99,7 @@ function payload(models: Array<Record<string, unknown>>) {
 const MODELS = [
   { provider: "openai", model: "unknown-image", requests: 1, totalTokens: 0, attemptCount: 1, measuredAttempts: 0 },
   { provider: "openai", model: "zero-image", requests: 1, totalTokens: 0, attemptCount: 1, measuredAttempts: 1 },
-  { provider: "openai", model: "mixed-image", requests: 3, totalTokens: 12, attemptCount: 3, measuredAttempts: 2 },
+  { provider: "openai", model: "mixed-image", requests: 3, totalTokens: 12, attemptCount: 3, measuredAttempts: 2, measuredTotalTokens: 9 },
   { provider: "openai", model: "legacy-image", requests: 1, totalTokens: 7 },
   { provider: "openai", model: "unreported-image", requests: 2, totalTokens: 17, attemptCount: 2, measuredAttempts: 0 },
 ];
@@ -128,6 +128,22 @@ test("report validation accepts optional coverage fields and localizes all new l
   expect(DICTS.de["usageV2.dayModelUnavailable"]).toBe("Nicht verfügbar");
 });
 
+test("a count-only partial row never labels the combined recorded total as a measured subtotal", async () => {
+  const countOnly = MODELS.map(row => row.model === "mixed-image"
+    ? { provider: "openai", model: "mixed-image", requests: 3, totalTokens: 12, attemptCount: 3, measuredAttempts: 2 }
+    : row);
+  globalThis.fetch = (async () => Response.json(payload(countOnly))) as typeof fetch;
+  const container = await mount(<Usage apiBase="http://usage-day-model-count-only" />);
+  await waitFor(() => container.querySelectorAll(".daybar").length === 30);
+  const bars = container.querySelectorAll<HTMLElement>(".daybar");
+  await act(async () => { bars[bars.length - 1]!.focus(); });
+  const mixed = Array.from(document.querySelectorAll<HTMLElement>(".daybar-tip-row"))
+    .find(row => row.querySelector(".daybar-tip-name")?.textContent === "mixed-image")!;
+  expect(mixed.querySelector(".daybar-tip-val")?.textContent).toContain("Unavailable");
+  expect(mixed.querySelector(".daybar-tip-val")?.textContent).not.toContain("12");
+  expect(mixed.querySelector(".sr-only")?.textContent).toBe("2 of 3 measured");
+});
+
 test("daily model rows show unavailable, zero, partial subtotal, and legacy totals", async () => {
   globalThis.fetch = (async () => Response.json(payload(MODELS))) as typeof fetch;
   const container = await mount(<Usage apiBase="http://usage-day-model-en" />);
@@ -154,7 +170,8 @@ test("daily model rows show unavailable, zero, partial subtotal, and legacy tota
   expect(rows[0]!.querySelector(".daybar-tip-val")?.getAttribute("title")).toBeNull();
   expect(rows[1]!.querySelector(".daybar-tip-val")?.textContent).toBe("0");
   const mixedVal = rows[2]!.querySelector<HTMLElement>(".daybar-tip-val")!;
-  expect(mixedVal.textContent).toContain("12");
+  expect(mixedVal.textContent).toContain("9");
+  expect(mixedVal.textContent).not.toContain("12");
   expect(mixedVal.textContent).toContain("(partial)");
   expect(mixedVal.querySelector(".sr-only")?.textContent).toBe("2 of 3 measured");
   expect(mixedVal.getAttribute("title")).toBe("2 of 3 measured");
