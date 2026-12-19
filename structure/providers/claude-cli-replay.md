@@ -34,14 +34,16 @@ of JSONL. Missing project directories start empty. Unreadable directories, unexp
 types and CLI-hashed project names select stateless replay. Concurrent checks for the same
 directory share a 1.5-second deadline. Cancellation detaches only that request. After timeout,
 stateless replay applies while the outstanding calls drain. At most four directories can be
-under inspection. Before waiting, the adapter snapshots only the session fingerprint and
-canonical prefix hashes. Idle timers and eviction continue normally. Owner revocation during
-the wait stops the turn even when the HTTP request remains active. Each successful owned
+under inspection. Before waiting, the adapter snapshots only fingerprints and canonical
+prefix hashes. The retained session and the stateless checkpoint can cover different
+branches, so replay compares the request with both the snapshots and the current prefixes.
+Only the current persistent session can resume. Idle timers and eviction continue normally.
+Owner revocation during the wait stops the turn even when the HTTP request remains active. Each successful owned
 stateless turn, including the first, records its fingerprint and canonical hashes through
 the assistant reply for 30 minutes (up to 64 owners). Concurrent stateless requests for
 the same owner share one record. The last successful completion replaces earlier branches
 unless a new persistent session took over during that turn. A refusal restores a prefix lost
-during the check without renewing an existing record. This record cannot resume a session.
+during the check only if no record remains. This record cannot resume a session.
 It expires on owner abort, replacement by a persistent session, eviction or shutdown.
 A failed reap or cold resume also preserves the
 claimed prefix for retries. If the session disappears during a check or cannot resume, fresh

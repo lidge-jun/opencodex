@@ -804,15 +804,17 @@ function replayOptions({ provider, parsed, toolBridge }: PersistentClaudeTurnInp
 /** Protect prior history on fresh replay and record even the first owned stateless success. */
 export function prepareClaudeReplay(
   input: PersistentClaudeTurnInput,
-  beforeCheck?: ClaudeSessionHistory,
+  beforeCheck: readonly (ClaudeSessionHistory | undefined)[] = [],
   canPersist = false,
 ): { matched?: ClaudeSessionHistory; observe?: (event: AdapterEvent) => void } {
   const { provider, parsed, owner, deps } = input;
-  const current = getClaudeContinuityHistory(owner);
   const observedSession = getClaudeSessionHistory(owner);
   const resumable = canPersist ? observedSession : undefined;
+  const candidates = new Set([getClaudeContinuityHistory(owner), observedSession, ...beforeCheck]);
+  candidates.delete(undefined);
+  candidates.delete(resumable);
   // Leave the ordinary persistent path to claimClaudeSession's single prefix check.
-  if (canPersist && current === resumable && (!beforeCheck || beforeCheck === current)) return {};
+  if (canPersist && !candidates.size) return {};
   const profile = resolveProfileByBaseUrl(CLAUDE_CLI_PROFILES, provider.baseUrl);
   const binary = profile && resolveCodingAgentBinary(profile, deps.which);
   if (!binary) return {};
@@ -820,10 +822,11 @@ export function prepareClaudeReplay(
   const messages = parsed.context.messages.filter(message => message.role !== "developer");
   let matched: ClaudeSessionHistory | undefined;
   if (resumable && matchesClaudeSession(owner, fingerprint, messages, resumable)) return {};
-  if (current && current !== resumable && matchesClaudeSession(owner, fingerprint, messages, current)) {
-    matched = current;
-  } else if (beforeCheck && beforeCheck !== current && matchesClaudeSession(owner, fingerprint, messages, beforeCheck)) {
-    matched = beforeCheck;
+  for (const candidate of candidates) {
+    if (matchesClaudeSession(owner, fingerprint, messages, candidate)) {
+      matched = candidate;
+      break;
+    }
   }
   if (canPersist) return { matched };
   const recorder = createHistoryRecorder(messages);

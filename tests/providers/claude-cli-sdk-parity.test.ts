@@ -340,6 +340,35 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
     expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
   });
 
+  for (const capacity of [false, "busy", true] as const) {
+    test(`a divergent stateless turn cannot hide a retained prefix (capacity: ${capacity})`, async () => {
+      const { adapter, follow, state } = await startSession();
+      const owner = follow._acpResumeOwner!;
+      state.check = async () => false;
+      expect((await runTurn(adapter, makeParsed({ _acpResumeOwner: owner }))).at(-1)?.type).toBe("done");
+      const fallback = getClaudeContinuityHistory(owner);
+      expect(fallback?.expectedHashes).toHaveLength(2);
+      state.check = async () => {
+        if (capacity === true) {
+          state.check = async () => true;
+          const other = makeParsed({ _acpResumeOwner: makeOwner("other").owner });
+          expect((await runTurn(adapter, other)).at(-1)?.type).toBe("done");
+        }
+        return capacity;
+      };
+      expect((await runTurn(adapter, follow)).at(-1)).toMatchObject({ type: "error", status: capacity === "busy" ? 503 : 413 });
+      expect(getClaudeContinuityHistory(owner)).toBe(fallback);
+      if (capacity === true) {
+        expect(getClaudeCliSessionPoolSnapshotForTests().entries.map(e => e.ownerKey)).toEqual(["other"]);
+      } else {
+        expect(state.sends).toBe(2);
+        state.check = async () => true;
+        expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+      }
+      expect([state.sends, state.spawns]).toEqual([3, capacity === true ? 3 : 2]);
+    });
+  }
+
   test("a newer stateless prefix never advances the actual persistent session", async () => {
     const { adapter, follow, state, children } = await startSession("small");
     state.check = async () => false;
