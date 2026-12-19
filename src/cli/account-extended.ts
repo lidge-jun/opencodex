@@ -765,8 +765,9 @@ export async function cmdPriority(args: string[], deps: AccountDeps): Promise<nu
   if (!name || !requestedId || args.length) return usage();
   const classified = configAndType(deps, name);
   if ("error" in classified) return usage(`Error: ${classified.error}`);
-  if (classified.type !== "codex") {
-    return usage("Error: selection order only applies to the openai Codex account pool");
+  const anthropicPool = classified.type === "oauth" && isAnthropicOAuthInstance(name);
+  if (classified.type !== "codex" && !anthropicPool) {
+    return usage("Error: selection order only applies to the openai Codex and Anthropic OAuth account pools");
   }
   // Validate before touching the network so a typo never reaches the proxy.
   let priority: number | null | undefined;
@@ -779,6 +780,7 @@ export async function cmdPriority(args: string[], deps: AccountDeps): Promise<nu
 
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
+  if (anthropicPool) return anthropicPriority(deps, baseUrl, name, requestedId, priority, wantsJson);
   const target = await resolveCodexAccountTarget(deps, baseUrl, requestedId);
   if ("networkDown" in target) return proxyUnreachable(target.transportError);
   if ("error" in target) {
@@ -828,6 +830,43 @@ export async function cmdPriority(args: string[], deps: AccountDeps): Promise<nu
   // which means a write storing the order an account already had still releases it. Without
   // this line that is a silent side effect of a command that looks purely declarative.
   console.error('Also releases any manual "use this account now" pin, on any account.');
+  return 0;
+}
+
+/**
+ * The Anthropic OAuth pools keep the order on the account row, so both the read and the write go
+ * through the generic OAuth account routes. Same output shape as the Codex branch above.
+ */
+async function anthropicPriority(
+  deps: AccountDeps, baseUrl: string, name: string, requested: string, priority: number | null | undefined, wantsJson: boolean,
+): Promise<number> {
+  const list = await apiJson(deps, baseUrl, "GET", `/api/oauth/accounts?provider=${name}`);
+  if (list.status === 0) return proxyUnreachable(list.transportError);
+  if (list.status !== 200) return apiError(list.json, `failed to read ${name} accounts`, list.status);
+  const rows: unknown[] = Array.isArray(list.json?.accounts) ? list.json.accounts : [];
+  const target = resolveGenericOAuthAccountTarget(rows, requested);
+  if ("error" in target) return usage(`Error: ${target.error}`);
+  const row = rows.find(candidate => (candidate as { id?: unknown } | null)?.id === target.id) as { priority?: unknown };
+  if (typeof row.priority !== "number") {
+    return apiError({}, "proxy does not support Anthropic account selection order; upgrade and restart it", 400);
+  }
+  const report = (value: number, verb: string) => {
+    if (wantsJson) console.log(JSON.stringify({ ok: true, provider: name, id: target.id, priority: value, preset: priorityPresetName(value) }, null, 2));
+    else console.log(`${name}: ${requested} selection order ${verb} ${formatPriority(value)}`);
+  };
+  if (priority === undefined) {
+    report(normalizeAccountPriority(row.priority), "is");
+    return 0;
+  }
+  const response = await apiJson(deps, baseUrl, "PUT", "/api/oauth/accounts/priority", { provider: name, accountId: target.id, priority });
+  if (response.status === 0) return proxyUnreachable(response.transportError);
+  if (response.status !== 200) return apiError(response.json, `failed to set selection order for ${requested}`, response.status);
+  const applied = parseAccountPriority(response.json.priority);
+  if (response.json.provider !== name || response.json.accountId !== target.id || applied === null) {
+    return apiError({}, "invalid account selection order response", 400);
+  }
+  report(applied, "is now");
+  console.error("Takes effect from the next new session or recovery; sessions already bound to an account keep it.");
   return 0;
 }
 

@@ -52,6 +52,7 @@ import { validateCopilotApiBaseUrl } from "./github-copilot";
 import { validateDevinApiBaseUrl } from "./devin/api-base";
 import { REFRESH_SKEW_MS } from "./refresh-policy";
 import { parseAnthropicAccountThreshold } from "./anthropic-account-threshold";
+import { DEFAULT_ACCOUNT_PRIORITY, parseAccountPriority } from "./pool-kernel";
 import type { OAuthAccountSelection, OAuthCredentialSource, OAuthCredentials, ProviderAccount, ProviderAccountSet } from "./types";
 
 export type AuthStore = Record<string, ProviderAccountSet>;
@@ -724,6 +725,8 @@ function normalizeAccount(value: unknown): ProviderAccount | null {
   if (typeof candidate.pauseRevision === "string") account.pauseRevision = candidate.pauseRevision;
   const threshold = parseAnthropicAccountThreshold(candidate.autoSwitchThresholdOverride);
   if (threshold !== null) account.autoSwitchThresholdOverride = threshold;
+  const priority = parseAccountPriority(candidate.priority);
+  if (priority !== null && priority !== DEFAULT_ACCOUNT_PRIORITY) account.priority = priority;
   if (candidate.needsReauth === true && candidate.needsReauthReason === "verify_account") {
     account.needsReauthReason = "verify_account";
     if (candidate.needsReauthCause === "tos_violation") account.needsReauthCause = "tos_violation";
@@ -1586,6 +1589,39 @@ export async function setAnthropicAccountThresholdForInstance(
   return result.status !== "not-found";
 }
 
+/**
+ * Persist one Anthropic account's selection order. The default is stored as absence. Like the
+ * threshold above this is routing policy on the account row, so it shares the auth-store lock
+ * and publishes the same policy transition; it never moves the active pointer by itself.
+ */
+export async function setAnthropicAccountPriorityForInstance(
+  instance: AnthropicInstanceId, accountId: string, priority: number | null,
+  options: { assertBeforePersist?: () => void } = {},
+): Promise<boolean> {
+  const parsed = priority === null ? DEFAULT_ACCOUNT_PRIORITY : parseAccountPriority(priority);
+  if (parsed === null) throw new Error("priority must be an integer -100..100 or null");
+  const stored = parsed === DEFAULT_ACCOUNT_PRIORITY ? undefined : parsed;
+  const result = await mutateStore(store => {
+    const set = store[instance];
+    const account = set?.accounts.find(row => row.id === accountId);
+    if (!set || !account) return { status: "not-found" as const };
+    if (account.priority === stored) return { status: "unchanged" as const };
+    const before = accountSelection(set);
+    if (stored === undefined) delete account.priority;
+    else account.priority = stored;
+    set.selectionRevision = randomUUID();
+    return { status: "updated" as const, before, after: accountSelection(set) };
+  }, [instance, accountId, stored ?? null], { assertBeforePersist: options.assertBeforePersist, afterPersist: result => {
+    if (result.status !== "updated") return;
+    publishOAuthAccountRoutingPolicyChange(Object.freeze({
+      provider: instance,
+      before: Object.freeze(result.before),
+      after: Object.freeze(result.after),
+    }));
+  } });
+  return result.status !== "not-found";
+}
+
 /** Persist an operator pause and move an active account to the next usable unpaused slot when available. */
 export async function setAccountPaused(
   provider: string,
@@ -1710,6 +1746,7 @@ export async function replaceProviderAccountSet(
         ...(account.pauseDetails && account.pauseEvidence ? { pauseEvidence: account.pauseEvidence } : {}),
         ...(account.pauseRevision ? { pauseRevision: account.pauseRevision } : {}),
         ...(account.autoSwitchThresholdOverride !== undefined ? { autoSwitchThresholdOverride: account.autoSwitchThresholdOverride } : {}),
+        ...(account.priority !== undefined ? { priority: account.priority } : {}),
         ...(account.needsReauthReason === "verify_account" ? { needsReauthReason: account.needsReauthReason, ...(account.needsReauthCause === "tos_violation" ? { needsReauthCause: account.needsReauthCause } : {}) } : {}),
         ...(account.addedAt !== undefined ? { addedAt: account.addedAt } : {}),
         ...(account.loginId ? { loginId: account.loginId } : {}),
