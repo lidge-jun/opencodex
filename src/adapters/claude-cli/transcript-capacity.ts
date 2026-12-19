@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 
 // Admission thresholds, not a disk quota. Already-running children can still append.
 const DEFAULT_LIMITS = { bytes: 256 * 1024 * 1024, entries: 512 };
+// A full inspection queue says nothing about a project's transcript size.
+export type TranscriptAdmission = boolean | "busy";
 // Timed-out filesystem calls are not cancellable. Retain their settled admission
 // until the underlying work drains, even if the configured directory changes.
 export function createTranscriptAdmission(
@@ -11,10 +13,10 @@ export function createTranscriptAdmission(
   timeoutMs = 1_500,
 ) {
   const pending = new Map<string, Promise<boolean>>();
-  return (directory: string): Promise<boolean> => {
+  return (directory: string): Promise<TranscriptAdmission> => {
     const current = pending.get(directory);
     if (current) return current;
-    if (pending.size >= 4) return Promise.resolve(false);
+    if (pending.size >= 4) return Promise.resolve("busy");
     const controller = new AbortController();
     const admission = new Promise<boolean>(resolve => {
       const timer = setTimeout(() => {
@@ -39,8 +41,8 @@ const admit = createTranscriptAdmission((directory, signal) =>
 
 /** Only detach this waiter. Other turns can still use the shared result. */
 export async function waitForTranscriptCapacity(
-  check: () => Promise<boolean>, signal?: AbortSignal,
-): Promise<boolean> {
+  check: () => Promise<TranscriptAdmission>, signal?: AbortSignal,
+): Promise<TranscriptAdmission> {
   if (signal?.aborted) return false;
   if (!signal) return check();
   let cancel!: () => void;
@@ -99,7 +101,7 @@ export async function projectHasTranscriptCapacity(directory: string, limits = D
 
 /** Claude Code names ordinary project directories from the absolute working directory.
  * Longer names use a CLI-specific hash. Do not guess at that location or scan sibling projects. */
-export function claudeTranscriptCapacity(): Promise<boolean> {
+export function claudeTranscriptCapacity(): Promise<TranscriptAdmission> {
   try {
     const project = process.cwd().replace(/[^a-zA-Z0-9]/g, "-");
     if (!project || project.length > 200) return Promise.resolve(false);

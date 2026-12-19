@@ -977,8 +977,11 @@ without an active conversation owner, and persistent/resumable sessions with `--
   directory, OpenCodex switches to stateless replay for subsequent turns. Replay can use more
   input tokens. The same fallback applies if the directory cannot be checked safely, including
   [long project names that Claude Code hashes](https://code.claude.com/docs/en/sessions).
-  The check times out after 1.5 seconds. If replay would omit history from a matching retained
-  session, the turn fails with HTTP 413. Restore storage access or compact the conversation.
+  The check times out after 1.5 seconds. If replay would omit history from a matching session,
+  OpenCodex preserves the session and refuses the turn. For HTTP 413, restore storage access
+  or compact the conversation. If all four checks are busy, retry after HTTP 503
+  (`claude_transcript_check_busy`). Direct streaming requests can open with HTTP 200 and
+  report the failure in the event stream. Check the error code before retrying.
   Existing transcripts stay in place. Active turns can still write past the threshold.
 - **System prompt:** the caller's system and developer prompts replace the Claude Code preset
   (`--system-prompt-file`), so the turn answers the client's contract rather than the harness
@@ -1047,6 +1050,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   signed in once on the proxy host with `agy acp --login` or an interactive `agy` session. When `PATH` has no `agy`,
   as with the Desktop app opened from the macOS Finder or Dock, OpenCodex on macOS and Linux also looks for an
   executable `~/.local/bin/agy` (where the official installer puts it), `/usr/local/bin/agy` and `/opt/homebrew/bin/agy`.
+  Automatic lookup outside `PATH` requires the proxy user or root to own the executable, every directory and any symlink along the way. Directories and the executable must deny group and other writes. For a trusted shared install, set `OPENCODEX_AGY_BIN` explicitly.
   A sign-in failure returns
   HTTP 401 with code `agy_login_required` before the response starts. If the response is already streaming,
   it carries `agy_login_required` in the event stream.
@@ -1087,7 +1091,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   An undeclared loopback relay or SSH port forward can appear local when it passes no recognized forwarding headers.
   Declare the reverse proxy for the public listener or keep this port out of the relay. Keep the other local listeners
   out of relays, since the declared-proxy setting applies only to the public listener.
-- Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
+- With the npm or pnpm Node launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
   and `agy_acp_local_only`), for a single user's own authorized clients. Every request that the proxy's
   authentication and admission accept and whose route resolves to this provider then runs, including Codex subagent
   and spawned-thread turns, memory and automatic compaction turns and requests from a hub link or another remote
@@ -1145,7 +1149,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   standalone `⚠` warning banner on `end_turn`, OpenCodex returns HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`)
   with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.
   A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active, or, over HTTP,
-  when the request carries a current OpenCodex API key and the same `thread-id` header as the earlier turn.
+  when the request carries the same current OpenCodex API key and nonblank `thread-id` header as the earlier turn.
   Keyless HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,
   subject to the text limit. `agy` stores session databases under its own CLI data
   directory (`~/.gemini/antigravity-cli/conversations/` for the default login or

@@ -35,7 +35,9 @@ types and CLI-hashed project names select stateless replay. Concurrent checks fo
 directory share a 1.5-second deadline. Cancellation detaches only that request. After timeout,
 stateless replay applies while the outstanding calls drain. At most four directories can be
 under inspection. If stateless replay would drop history for a matching retained session,
-the adapter returns 413 before dispatch and leaves the session available for retry.
+the adapter refuses the turn before dispatch and preserves the session. A fifth distinct
+check reports a retryable 503. Storage limits or an unavailable inventory report 413.
+These are adapter errors. A stream already opened with HTTP 200 carries the failure in SSE.
 No transcript contents are read or removed. These are admission
 thresholds, so writes already underway can still cross them.
 

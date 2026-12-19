@@ -432,6 +432,29 @@ describe("claude-cli runTurn fails closed before any spawn", () => {
 });
 
 describe("claude-cli transcript storage", () => {
+  test("a busy inventory keeps timed-out slots until drain and admits a later retry", async () => {
+    let release!: (value: boolean) => void;
+    const stalled = new Promise<boolean>(resolve => { release = resolve; });
+    const checked: string[] = [];
+    const admit = createTranscriptAdmission(async path => {
+      checked.push(path);
+      return path === "next" ? true : stalled;
+    }, 10);
+    const pending = ["one", "two", "three", "four"].map(path => admit(path));
+    try {
+      expect(await admit("next")).toBe("busy");
+      expect(await Promise.all(pending)).toEqual([false, false, false, false]);
+      expect(admit("one")).toBe(pending[0]!);
+      expect(await admit("next")).toBe("busy");
+      expect(checked).toHaveLength(4);
+    } finally {
+      release(true);
+    }
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(await admit("next")).toBe(true);
+    expect(checked).toHaveLength(5);
+  });
+
   test("a stalled inventory expires once and does not queue replacement work before draining", async () => {
     let release!: (value: boolean) => void;
     const stalled = new Promise<boolean>(resolve => { release = resolve; });

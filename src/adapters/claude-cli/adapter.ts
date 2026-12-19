@@ -20,7 +20,7 @@ import { checkClaudeUsageAdmission, containsClaudeResetClock, recordClaudeUsageR
 import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stableClaudeToolBridge } from "./stable-replay";
 import { parseValidAutoCompactWindow } from "./stream-control";
 import { runPersistentClaudeTurn, storageFallbackLosesHistory, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
-import { claudeTranscriptCapacity, waitForTranscriptCapacity } from "./transcript-capacity";
+import { claudeTranscriptCapacity, type TranscriptAdmission, waitForTranscriptCapacity } from "./transcript-capacity";
 export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
@@ -36,7 +36,7 @@ const TOOL_BRIDGE_SYSTEM_PROMPT = [
 
 export type { SpawnFn } from "../coding-agent/turn";
 export type ClaudeCliAdapterDeps = ClaudePersistentDeps & {
-  transcriptCapacity?: () => Promise<boolean>;
+  transcriptCapacity?: () => Promise<TranscriptAdmission>;
   /** Subscription preflight; defaults to the cached local quota read. */
   usageAdmission?: (model: string) => Promise<ClaudeAdmission>;
   /** Records a limit the CLI itself reported; defaults to the shared admission cache. */
@@ -375,7 +375,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
       };
 
       const owner = parsed._acpResumeOwner;
-      const keepSession = owner && !owner.signal.aborted
+      const storage = owner && !owner.signal.aborted
         && await waitForTranscriptCapacity(deps.transcriptCapacity ?? claudeTranscriptCapacity, incoming.abortSignal);
       if (incoming.abortSignal?.aborted) {
         emit({ type: "error", message: "Coding-agent turn was aborted before start.", retryable: false });
@@ -401,7 +401,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           onCliOutputError,
           deps: { ...deps, which: deps.which ?? findClaudeCliBinary },
         };
-        if (keepSession) {
+        if (storage === true) {
           await runPersistentClaudeTurn(turn);
           return;
         }
@@ -413,6 +413,12 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           return;
         }
         if (losesHistory) {
+          if (storage === "busy") {
+            emit({ type: "error", status: 503, errorType: "server_error", code: "claude_transcript_check_busy",
+              message: "Claude session storage checks are busy. Retry shortly to keep the session history.",
+              retryable: true });
+            return;
+          }
           emit({ type: "error", status: 413, errorType: "invalid_request_error", code: "context_length_exceeded",
             message: "Claude session storage is unavailable and stateless replay would omit history. Restore storage or compact the conversation.",
             retryable: false });

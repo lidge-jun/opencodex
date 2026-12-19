@@ -180,7 +180,7 @@ function standardDeps(spawn: ClaudeCliAdapterDeps["spawn"], extra: Partial<Claud
 describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & --resume", () => {
   test("a lossy storage fallback fails before dispatch and preserves the matching session", async () => {
     const { owner } = makeOwner("storage-continuity");
-    let capacity = true;
+    let capacity: boolean | "busy" = true;
     let sends = 0;
     let spawns = 0;
     const adapter = createClaudeCliAdapter(makeProvider(), standardDeps(() => {
@@ -205,6 +205,11 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
       first, { role: "assistant", content: [{ type: "text", text: "OK" }], timestamp: 2 },
       { role: "user", content: "next", timestamp: 3 },
     ] } });
+    capacity = "busy";
+    expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining({
+      type: "error", status: 503, code: "claude_transcript_check_busy", retryable: true,
+    })]);
+    expect(sends).toBe(1);
     capacity = false;
     expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining({
       type: "error", status: 413, code: "context_length_exceeded", retryable: false,

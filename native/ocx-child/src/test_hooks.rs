@@ -56,3 +56,21 @@ pub fn strip_barrier_env(cmd: &mut std::process::Command) {
 #[cfg(not(debug_assertions))]
 #[inline(always)]
 pub fn strip_barrier_env(_cmd: &mut std::process::Command) {}
+
+pub(crate) fn sync_fault() -> Option<crate::journal::JournalWriteFault> {
+    #[cfg(debug_assertions)]
+    {
+        use crate::journal::JournalWriteFault::*;
+        let name = std::env::var("OCX_CHILD_TEST_SYNC_FAULT").ok()?;
+        [
+            AfterJournalWrite,
+            AfterCatalogWrite,
+            AfterCacheWrite,
+            AfterConfigWrite,
+        ]
+        .into_iter()
+        .find(|point| name == format!("{point:?}"))
+    }
+    #[cfg(not(debug_assertions))]
+    None
+}

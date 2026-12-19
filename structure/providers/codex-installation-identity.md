@@ -82,6 +82,7 @@ apply the same identity to HTTP headers and a cloned client-metadata map. The se
 The inbound `buildResponsesWsData` contract in `src/server/ws-bridge.ts` keeps the observational usage client separate from the admitted replay principal. `src/server/index/serve-options.ts` passes both; client classification never grants replay authority.
 For an unidentified loopback WebSocket, the upgrade also mints a separate opaque replay scope bound to its own thread. `src/server/index/websocket-handler.ts` retains it only for that socket and releases it before cancelling on close. It grants no credential, history or notes authority; keyed callers retain the durable principal path. The [Responses replay contract](../transports/responses.md) defines its memory-only retention and refusal boundaries.
 An inbound `response.cancel` aborts the active turn locally and invalidates its frame ownership; an idle cancellation is a no-op. Later turns retain the socket and acquire their own cancellation state. `tests/responses/ws-capacity-reclamation.test.ts` exercises cancellation during an upstream stream.
+Cancellation before the first accepted response frame also prevents a later write on that socket from settling the cancelled turn's [quota attribution](../dashboard-and-usage.md#upstream-key-account-attribution).
 `src/server/responses/codex-ws-pool.ts` includes immutable outgoing headers and account in its reuse
 identity. `src/server/ws-bridge.ts` isolates explicit Pool header overrides as well.
 Its inbound handshake snapshot also retains caller-supplied `user-agent` and

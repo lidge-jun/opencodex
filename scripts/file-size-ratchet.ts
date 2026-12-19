@@ -3,9 +3,15 @@ import { extname, join, resolve } from "node:path";
 import { withoutGitRepositoryEnv } from "./git-repository-env";
 
 export const THRESHOLD = 2000;
+export const RUST_THRESHOLD = 1000;
+
+function thresholdFor(path: string): number {
+  return extname(path) === ".rs" ? RUST_THRESHOLD : THRESHOLD;
+}
 export const BASELINE_REL = "tests/fixtures/file-size-baseline.json";
 
 export const SCAN_EXTENSIONS = new Set([
+  ".rs",
   ".ts",
   ".tsx",
   ".js",
@@ -123,7 +129,7 @@ export function evaluate(files: FileSize[], baseline: Baseline): Evaluation[] {
     if (exempt.has(file.path)) return { ...file, verdict: "EXEMPT" };
     const cap = baseline.files[file.path];
     if (cap === undefined) {
-      return { ...file, verdict: file.lines >= THRESHOLD ? "NEW_OVERSIZED" : "NEW_OK" };
+      return { ...file, verdict: file.lines >= thresholdFor(file.path) ? "NEW_OVERSIZED" : "NEW_OK" };
     }
     if (file.lines > cap) return { ...file, verdict: "GREW" };
     if (file.lines < cap) return { ...file, verdict: "SHRANK" };
@@ -136,14 +142,13 @@ export function isOffender(row: Evaluation): boolean {
 }
 
 export function gitLsFiles(repoRoot: string): string[] {
-  const result = Bun.spawnSync(["git", "ls-files"], { cwd: repoRoot, env: withoutGitRepositoryEnv(process.env) });
+  const result = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: repoRoot, env: withoutGitRepositoryEnv(process.env) });
   if (result.exitCode !== 0) {
     throw new Error(`git ls-files failed: ${new TextDecoder().decode(result.stderr)}`);
   }
   return new TextDecoder()
     .decode(result.stdout)
-    .split("\n")
-    .map((line) => line.trim())
+    .split("\0")
     .filter(Boolean);
 }
 
@@ -195,7 +200,7 @@ export function updateBaseline(current: FileSize[], baseline: Baseline, seed: bo
   if (seed) {
     const exempt = new Set(baseline.exempt);
     for (const [path, lines] of now) {
-      if (exempt.has(path) || lines < THRESHOLD || files[path] !== undefined) continue;
+      if (exempt.has(path) || lines < thresholdFor(path) || files[path] !== undefined) continue;
       files[path] = lines;
     }
   }
