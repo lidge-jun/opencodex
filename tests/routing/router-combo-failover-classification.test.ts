@@ -17,7 +17,7 @@ import {
   isOpenRouterOpaque400Envelope,
   isProviderModerationRefusal,
 } from "../../src/combos/failover";
-import { comboAccountExhaustionCanAdvance, confirmedComboExhaustion, consumeComboFailure, rememberPinnedComboExhaustion } from "../../src/server/responses/core-combo-failure";
+import { comboAccountExhaustionCanAdvance, confirmedComboExhaustion, consumeComboFailure, readQuotaRefusal, rememberPinnedComboExhaustion } from "../../src/server/responses/core-combo-failure";
 import { routeConcreteModel } from "../../src/router";
 import { normalizeUpstreamErrorText } from "../../src/server/responses/core-errors";
 import { adapterFailureFromMessage, inferHttpStatusFromAdapterMessage } from "../../src/lib/errors";
@@ -744,6 +744,59 @@ describe("combo failure hop/stop verdicts", () => {
     } }), { status: 402 }));
     rememberPinnedComboExhaustion(pick, route, spentFailure);
     expect(isComboTargetInCooldown("free", first, now)).toBe(true);
+  });
+
+  test("a root hard stop keeps a nested budget refusal terminal", async () => {
+    const failure = await consumeComboFailure(new Response(JSON.stringify({
+      code: "context_length_exceeded",
+      error: {
+        message: "This request's maximum cost exceeds your available credits.",
+        code: 402, metadata: { reason: "weight_exceeds_budget" },
+      },
+    }), { status: 402 }));
+    expect(failure.upstreamRootCode).toBe("context_length_exceeded");
+    expect(failure.openRouterWeightExceedsBudget).toBeUndefined();
+    expect(confirmedComboExhaustion(failure)).toBe(false);
+    expect(comboFailureDecision(402, failure.classificationText, {
+      code: failure.upstreamCode, rootCode: failure.upstreamRootCode,
+      confirmedQuotaExhaustion: confirmedComboExhaustion(failure),
+    })).toBe("stop");
+  });
+
+  test("normalizeUpstreamErrorText does not promote a descriptive metadata reason to code", () => {
+    const body = JSON.stringify({ error: {
+      message: "upstream trouble", code: 502,
+      metadata: { reason: "upstream_reset_replay_refused" },
+    } });
+    expect(normalizeUpstreamErrorText(body, "Provider error 502").code).toBeUndefined();
+  });
+
+  test("a type-only budget identity uses one verdict for the pinned cooldown", async () => {
+    const config = comboConfig();
+    config.combos.free = { strategy: "failover", quotaOnlyFallback: true, allowMeteredTargets: true, targets: config.combos.free!.targets };
+    const now = 20_000;
+    const pick = pickComboTarget(config, "free", { now })!;
+    const route = routeConcreteModel(config, "a/m1");
+    const failure = await consumeComboFailure(new Response(JSON.stringify({ error: {
+      message: "refused", type: "weight_exceeds_budget",
+    } }), { status: 402 }));
+    expect(failure.openRouterWeightExceedsBudget).toBe(true);
+    expect(confirmedComboExhaustion(failure)).toBe(true);
+    rememberPinnedComboExhaustion(pick, route, { ...failure, openRouterWeightExceedsBudget: undefined });
+    expect(isComboTargetInCooldown("free", first, now)).toBe(false);
+  });
+
+  test("readQuotaRefusal keeps the former bounded spent evidence for a long 429", async () => {
+    const body = JSON.stringify({ error: {
+      message: "x".repeat(600) + " Your usage limit has been reached.",
+    } });
+    const peeked = await readQuotaRefusal(new Response(body, { status: 429 }));
+    expect(peeked.quotaExhausted).toBe(false);
+    const budget = await readQuotaRefusal(new Response(JSON.stringify({ error: {
+      message: "This request's maximum cost exceeds your available credits.",
+      code: 402, metadata: { reason: "weight_exceeds_budget" },
+    } }), { status: 402 }));
+    expect(budget.quotaExhausted).toBe(true);
   });
 
   test("a per-request free-tier cap still hops", () => {

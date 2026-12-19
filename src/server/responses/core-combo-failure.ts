@@ -16,6 +16,7 @@ import {
   isUnofferedToolCallRefusal,
   isProviderModerationRefusal,
   isProviderIntakeRefusalBody,
+  rootCodeStatesVerdict,
   upstreamEnvelopeRootCode,
   type CodexAccountModelRefusal,
 } from "../../combos/failover";
@@ -287,7 +288,7 @@ export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResul
   // A request-local budget refusal says nothing about the target's quota. Recording it would
   // cool the target for later smaller requests that this provider could still serve.
   if (failure.openRouterWeightExceedsBudget
-    || isOpenRouterWeightExceedsBudget(failure.response.status, failure.upstreamMessage ?? failure.classificationText, failure.upstreamCode)) return;
+    || isOpenRouterWeightExceedsBudget(failure.response.status, failure.upstreamMessage ?? failure.classificationText, failure.upstreamCode ?? failure.upstreamType)) return;
   coolComboTarget(pick.comboId, pick.target, {
     quotaBinding, writerGeneration: pick.writerGeneration, status: failure.response.status,
     code: failure.upstreamCode, message: failure.classificationText, retryAfter: failure.retryAfter, resetAt: failure.resetAt,
@@ -296,10 +297,14 @@ export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResul
 
 export function confirmedComboExhaustion(failure: ConsumedComboFailure): boolean {
   const { response, upstreamMessage, classificationText, upstreamCode, upstreamType } = failure;
+  // A root hard stop keeps a 402 envelope terminal. The budget verdict is request-local
+  // evidence from the nested record and must not override that root verdict.
+  const rootStopsBudget = response.status === 402 && failure.upstreamRootCode !== undefined
+    && rootCodeStatesVerdict(failure.upstreamRootCode);
   return !isReplayRefusalResponse(response) && (isProxyQuotaExhaustion(response) || (
     // The whole-body budget verdict counts under the same guards: neither truncated text
     // field can carry an OpenRouter refusal that sits past the display cut.
-    !isProxyError(response) && (failure.openRouterWeightExceedsBudget === true
+    !isProxyError(response) && !rootStopsBudget && (failure.openRouterWeightExceedsBudget === true
       || isConfirmedComboExhaustion(response.status, upstreamMessage ?? classificationText, upstreamCode, upstreamType))
   ));
 }
@@ -362,10 +367,15 @@ export async function readQuotaRefusal(response: Response, signal?: AbortSignal)
   carryReplayRefusal(response, peeked.response);
   carryProxyError(response, peeked.response);
   const refusal = normalizeUpstreamErrorText(peeked.text, "");
+  // The complete message belongs to the request-local budget classification. The pool spent
+  // marker keeps the former bounded evidence, so a longer 429 body cannot newly prove spent.
+  const budgetRefusal = isOpenRouterWeightExceedsBudget(
+    response.status, refusal.completeMessage ?? refusal.message ?? refusal.safeText, refusal.code ?? refusal.type,
+  );
   return {
     response: peeked.response,
     at: peeked.at,
-    quotaExhausted: isConfirmedComboExhaustion(response.status, refusal.completeMessage ?? refusal.message ?? refusal.safeText, refusal.code, refusal.type),
+    quotaExhausted: budgetRefusal || isConfirmedComboExhaustion(response.status, refusal.message ?? refusal.safeText, refusal.code, refusal.type),
     text: peeked.text,
   };
 }
@@ -522,9 +532,12 @@ export async function consumeComboFailure(
         upstreamType = normalized.type;
         // Judged on the parsed envelope, not the 500-char classification cut: the vendor
         // wording or metadata reason may sit past that cut in a padded body.
-        openRouterWeightExceedsBudget = isOpenRouterWeightExceedsBudget(
-          response.status, normalized.completeMessage ?? normalized.message ?? "", normalized.code,
-        ) || undefined;
+        // A root hard stop keeps the envelope terminal, and the type carries the same budget
+        // identity the confirmed-exhaustion fallback accepts, so both decisions read one verdict.
+        const rootStatesVerdict = upstreamRootCode !== undefined && rootCodeStatesVerdict(upstreamRootCode);
+        openRouterWeightExceedsBudget = (!rootStatesVerdict && isOpenRouterWeightExceedsBudget(
+          response.status, normalized.completeMessage ?? normalized.message ?? "", normalized.code ?? normalized.type,
+        )) || undefined;
       }
       if (response.status === 403 && proxyErrorPresentation(response) === "scope" && upstreamType === MODEL_NOT_ALLOWED_FOR_KEY) {
         scopeRefusalBody = body.text;
