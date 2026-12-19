@@ -792,15 +792,33 @@ function hasAccountExhaustionCode(code?: string | null): boolean {
 }
 
 const BILLING_EXHAUSTION_CODES = new Set([
-  "credit_balance_exhausted", "credit_balance_too_low", "insufficient_balance", "billing_hard_limit_reached",
+  "credit_balance_exhausted", "credit_balance_too_low", "insufficient_balance", "billing_hard_limit_reached", "weight_exceeds_budget",
   "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded",
 ]);
+
+/**
+ * OpenRouter prices a request before sending it. When the maximum cost of this prompt and its
+ * output budget exceeds the remaining credits, it refuses with 402, a numeric code, and
+ * `metadata.reason: "weight_exceeds_budget"`. That is a fact about this request's size against
+ * a small balance: the same provider serves a smaller request, so the verdict may advance a
+ * quota-only combo but must not cool the target or provider (the free-prompt-cap shape above).
+ */
+function isOpenRouterWeightExceedsBudget(
+  status: number,
+  message: string,
+  code?: string | null,
+): boolean {
+  if (status !== 402) return false;
+  if (normalizedFailureCode(code) === "weight_exceeds_budget") return true;
+  return /maximum cost exceeds your available credits|exceeds your available credits/i.test(message);
+}
 
 /** Use structured budget evidence or a recognized quota refusal, never a bare 429. */
 export function isConfirmedComboExhaustion(status: number, message: string, code?: string, type?: string): boolean {
   if (isAnthropicBillingFailure(status, message, code ?? type) || isAnthropicExtraUsageFailure(status, message, code ?? type)) return true;
   const identity = code ?? type;
   const normalized = normalizedFailureCode(identity);
+  if (isOpenRouterWeightExceedsBudget(status, message, identity)) return true;
   // A structured exhaustion code is authoritative on a request, quota or upstream failure status.
   const structuredStatus = status === 400 || status === 402 || status === 422 || status === 429 || (status >= 500 && status < 600);
   if (structuredStatus && (hasAccountExhaustionCode(identity) || BILLING_EXHAUSTION_CODES.has(normalized))) return true;
@@ -1562,6 +1580,7 @@ export function comboFailureCooldownScope(
     status === 413
     || REQUEST_SHAPE_FAILURE_CODES.has(code)
     || isRequestLocalFreePromptCap(status, message, rawCode)
+    || isOpenRouterWeightExceedsBudget(status, message, rawCode)
     || isProviderTargetContextOverflow(status, message, rawCode)
     || isDefiniteContextOverflow(status, message)
     || isRequestLocalTargetIncompatibility(status, message, rawCode)
