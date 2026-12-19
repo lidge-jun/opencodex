@@ -1610,13 +1610,13 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     liveModels: false,
     apiKeyValidation: "unknown",
     preserveCustomDestination: true,
-    defaultModel: "notholy-vector-1214",
+    defaultModel: "notholy-vector",
     models: NOTHOLY_MODELS,
     modelContextWindows: NOTHOLY_MODEL_CONTEXT_WINDOWS,
     modelMaxOutputTokens: NOTHOLY_MODEL_MAX_OUTPUT_TOKENS,
     modelInputModalities: NOTHOLY_MODEL_INPUT_MODALITIES,
     reasoningEfforts: ["low", "high", "max"],
-    note: "Pay-per-token API for abliterated open-weight models, for offensive security work, prepaid in USD. Create an API key at notholy.com/console/api-keys. notholy-vector-1214 is the default. The preset uses this seeded model list: the public model list answers without a key and cannot validate one, so live discovery is off. The preset sends every client through Chat Completions.",
+    note: "Pay-per-token API for abliterated open-weight models, for offensive security work, prepaid in USD. Create an API key at notholy.com/console/api-keys. notholy-vector is the default. The preset uses this seeded model list: the public model list answers without a key and cannot validate one, so live discovery is off. The preset sends every client through Chat Completions.",
   },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
