@@ -13,9 +13,11 @@ import {
 } from "../../src/server/request-log";
 import { responseWithDeferredRequestLog } from "../../src/server/relay";
 import { handleResponses } from "../../src/server/responses";
+import { handleChatCompletions } from "../../src/server/chat-completions";
 import { getDefaultConfig } from "../../src/config";
-import { clearComboSelectionState } from "../../src/combos";
+import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { clearComboRecallForTests } from "../../src/server/responses/combo-session-recall";
+import { clearKeyCooldowns } from "../../src/providers/key-failover";
 import {
   appendUsageEntry, normalizeUsageEntryForTest, resetUsageReadCacheForTests, usageLogPath,
   type PersistedUsageEntry,
@@ -176,6 +178,23 @@ async function captureLoggedResponse(
   return { entry: entries[0]!, status: logged.status };
 }
 
+async function captureLoggedChat(
+  config: OcxConfig,
+  body: Record<string, unknown>,
+  requestId: string,
+): Promise<{ entry: RequestLogEntry; status: number }> {
+  const response = await handleChatCompletions(new Request("http://localhost/v1/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", session_id: "chat-model-switch-fixture" },
+    body: JSON.stringify(body),
+  }), config, { model: "", provider: "" }, { requestId, start: Date.now() });
+  const status = response.status;
+  await response.text();
+  const entries = getRequestLogEntries().filter(entry => entry.requestId === requestId);
+  expect(entries).toHaveLength(1);
+  return { entry: entries[0]!, status };
+}
+
 async function withModelLogFixture(upstream: typeof fetch, run: () => Promise<void>): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), "ocx-model-identity-"));
   const previousHome = process.env.OPENCODEX_HOME;
@@ -185,20 +204,27 @@ async function withModelLogFixture(upstream: typeof fetch, run: () => Promise<vo
   clearRequestLogsForTests();
   resetUsageReadCacheForTests();
   clearComboSelectionState();
+  clearComboTargetCooldowns();
   clearComboRecallForTests();
+  clearKeyCooldowns();
   const releaseSpendHome = acquireOwnedSpendHome();
   try {
     await run();
   } finally {
-    releaseSpendHome();
-    globalThis.fetch = originalFetch;
-    clearComboSelectionState();
-    clearComboRecallForTests();
-    clearRequestLogsForTests();
-    resetUsageReadCacheForTests();
-    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
-    else process.env.OPENCODEX_HOME = previousHome;
-    removeTreeWithRetry(home);
+    try {
+      releaseSpendHome();
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearComboSelectionState();
+      clearComboTargetCooldowns();
+      clearComboRecallForTests();
+      clearKeyCooldowns();
+      clearRequestLogsForTests();
+      resetUsageReadCacheForTests();
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      removeTreeWithRetry(home);
+    }
   }
 }
 
@@ -303,6 +329,68 @@ test("a routing-profile fallback keeps the client selector instead of the fallba
     });
     expect(entry).not.toHaveProperty("wireModel");
     expect(entry.servedModel).toBe(entry.wireModel ?? entry.model);
+  });
+});
+
+test("a native Chat combo alias records the resolved wire model like its direct target", async () => {
+  const sent: string[] = [];
+  await withModelLogFixture((async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sent.push(body.model);
+    return Response.json({
+      id: "chatcmpl-model-identity",
+      object: "chat.completion",
+      model: body.model,
+      choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    });
+  }) as typeof fetch, async () => {
+    const config: OcxConfig = {
+      ...getDefaultConfig(),
+      defaultProvider: "native",
+      providers: {
+        native: {
+          adapter: "openai-chat", authMode: "key", apiKey: "fixture-key",
+          baseUrl: "https://fixture.example/v1", models: ["gpt-6.2-native"],
+          modelAliases: { "gpt-6.2-native": "gpt-6.2-astra" },
+        },
+      },
+      combos: {
+        daily: {
+          strategy: "failover",
+          targets: [{ provider: "native", model: "gpt-6.2-astra" }],
+        },
+      },
+      protocols: { rollout: { nativeChatCombos: true } },
+    };
+    const messages = [{ role: "user", content: "hello" }];
+    const combo = await captureLoggedChat(
+      config, { model: "combo/daily", messages, stream: false }, "chat-combo-alias",
+    );
+    const direct = await captureLoggedChat(
+      config, { model: "native/gpt-6.2-astra", messages, stream: false }, "chat-direct-alias",
+    );
+    expect(sent).toEqual(["gpt-6.2-native", "gpt-6.2-native"]);
+    expect(combo.status).toBe(200);
+    expect(direct.status).toBe(200);
+    expect(direct.entry).toMatchObject({
+      provider: "native",
+      model: "gpt-6.2-native",
+      requestedModel: "native/gpt-6.2-astra",
+      requestedAlias: "native/gpt-6.2-astra",
+    });
+    expect(direct.entry).not.toHaveProperty("wireModel");
+    const directWireModel = direct.entry.wireModel ?? direct.entry.model;
+    expect(combo.entry).toMatchObject({
+      provider: "combo",
+      model: "combo/daily",
+      requestedModel: "combo/daily",
+      requestedAlias: "combo/daily",
+      resolvedModel: directWireModel,
+      attempts: [{ ordinal: 1, provider: "native", model: directWireModel, status: 200 }],
+    });
+    expect(combo.entry.wireModel).toBe(directWireModel);
+    expect(combo.entry).not.toHaveProperty("comboFailureRoute");
   });
 });
 

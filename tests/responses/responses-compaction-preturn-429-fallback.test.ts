@@ -691,6 +691,51 @@ describe("Responses V2 pre-turn compaction HTTP 429 fallback (#9543)", () => {
     expect(decoratedLogRes.headers.get("retry-after")).toBe("13828");
   });
 
+  test("combo pre-turn compaction checks the failed child route after preserving the parent alias", async () => {
+    clearComboSelectionState();
+    clearComboTargetCooldowns();
+    clearKeyCooldowns();
+    const retryAfter = "13828";
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Rate limited" } }),
+      { status: 429, headers: { "content-type": "application/json", "retry-after": retryAfter } },
+    )) as typeof fetch;
+
+    const meta = turnMetadata();
+    const combo = {
+      strategy: "failover" as const,
+      targets: [{ provider: "anthropic-apikey", model: "claude-sonnet-5-5" }],
+    };
+    const deniedConfig = baseConfig({
+      combos: { "claude-combo": combo },
+      fallback: { routes: { "anthropic-apikey/claude-sonnet-5-5": { provider: false } } },
+    });
+    try {
+      const deniedRes = await handleResponses(
+        makeRequest(compactionBody("combo/claude-combo"), { "x-codex-turn-metadata": meta }),
+        deniedConfig,
+        { model: "", provider: "" },
+      );
+      expect(deniedRes.status).toBe(429);
+      expect(deniedRes.headers.get("retry-after")).toBe(retryAfter);
+
+      clearComboSelectionState();
+      clearComboTargetCooldowns();
+      clearKeyCooldowns();
+      const allowedRes = await handleResponses(
+        makeRequest(compactionBody("combo/claude-combo"), { "x-codex-turn-metadata": meta }),
+        baseConfig({ combos: { "claude-combo": combo } }),
+        { model: "", provider: "" },
+      );
+      expect(allowedRes.status).toBe(429);
+      expect(allowedRes.headers.get("retry-after")).toBeNull();
+    } finally {
+      clearComboSelectionState();
+      clearComboTargetCooldowns();
+      clearKeyCooldowns();
+    }
+  });
+
   test.each([
     ["live", 429, "72"],
     ["captured", 429, "72"],

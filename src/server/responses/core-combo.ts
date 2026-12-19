@@ -1701,8 +1701,10 @@ export async function executeComboResponses(
     lastFailedChildLog = childLog;
     // The failed child's resolved destination, so the next hop compares physical targets.
     const failedRoute = childRoute.route ?? targetRoute;
-    // The returned failure can belong to an earlier child. Keep its provider with its log.
+    // The returned failure can belong to an earlier child. Keep its provider and route with its log.
     childLog.comboFailureProvider = failedRoute.providerName;
+    childLog.comboFailureRoute = childLog.requestedAlias
+      ?? `${pick.target.provider}/${pick.target.model}`;
     lastFailedTarget = { provider: failedRoute.providerName, model: failedRoute.modelId };
     lastFailedRetryAfter = failure.retryAfter;
     // A replacement that answers 200 is unmarked, and its zero-output failure only exists once
