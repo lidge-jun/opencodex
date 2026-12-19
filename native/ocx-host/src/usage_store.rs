@@ -173,7 +173,12 @@ impl LogStore {
                 continue;
             }
             match serde_json::from_slice::<RequestLogEntry>(text) {
-                Ok(entry) => self.record(entry, now_ms, text.len(), limit),
+                Ok(entry) => {
+                    // Omitted fields and whitespace can change length on replay.
+                    // Charge the same representation as HostState::record_request.
+                    let bytes = serde_json::to_string(&entry)?.len();
+                    self.record(entry, now_ms, bytes, limit);
+                }
                 Err(_) => skipped += 1,
             }
         }
@@ -387,6 +392,18 @@ mod tests {
         assert_eq!((recovered.total_count, skipped), (1, 0));
         assert!(recovered.entries[0].0.spend.is_none());
         assert_eq!(recovered.summary.sends, 0);
+
+        // The input omitted nullable fields. Replay must charge the same
+        // serialized size as a live request even if the wire row is smaller.
+        let entry = &recovered.entries[0].0;
+        let bytes = serde_json::to_string(entry).unwrap().len();
+        assert!(bytes > row.len());
+        assert_eq!(recovered.retained_bytes, bytes);
+        let (tight, _) = LogStore::default()
+            .read_history(row.as_slice(), 0, bytes - 1)
+            .unwrap();
+        assert!(tight.entries.is_empty());
+        assert_eq!(tight.summary.requests, 1);
     }
 
     #[test]

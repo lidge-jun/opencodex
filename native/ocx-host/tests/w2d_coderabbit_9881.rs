@@ -61,11 +61,11 @@ async fn a_failed_write_keeps_the_in_memory_row_instead_of_reloading_without_it(
     }
     let state = HostState::new(HostConfig::default(), home.dir.clone(), "tok".to_owned(), 0);
     state.acquire_home_lock().unwrap();
-    state.release_home_lock();
     assert_eq!(ids(&state), ["old"]);
-    // Recorded outside ownership. The append fails because the file is read-only.
+    // Keep the writer active so the append reaches the read-only ledger.
     state.record_request(entry("new"));
     state.flush_usage_log_async().await;
+    state.release_home_lock();
     let error = state.acquire_home_lock().unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     assert!(state.usage_write_failures() >= 1);
@@ -90,6 +90,7 @@ fn an_unreadable_history_is_kept_instead_of_replaced_by_an_empty_store() {
     }
     let error = state.acquire_home_lock().unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(error.to_string().contains("usage.jsonl"));
     assert_eq!(state.usage_write_failures(), 0);
     assert_eq!(ids(&state), ["old"], "a read failure must not clear history");
     let (total, _) = state.snapshot_logs();

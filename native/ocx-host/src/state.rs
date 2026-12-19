@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -394,6 +394,7 @@ pub struct HostState {
     pub bound_port: AtomicUsize,
     sse_idle_timeout_ms: AtomicU64,
     turn_state: AtomicUsize,
+    release_pending: AtomicBool,
     drain_notify: Notify,
     next_request_seq: AtomicU64,
     logs: Mutex<LogStore>,
@@ -434,6 +435,7 @@ impl HostState {
             bound_port: AtomicUsize::new(port as usize),
             sse_idle_timeout_ms: AtomicU64::new(resolve_sse_idle_timeout_ms()),
             turn_state: AtomicUsize::new(0),
+            release_pending: AtomicBool::new(false),
             drain_notify: Notify::new(),
             next_request_seq: AtomicU64::new(1),
             logs: Mutex::new(LogStore::default()),
@@ -484,7 +486,12 @@ impl HostState {
             // A directory in place of the ledger has no rows to recover.
             // Keep the existing degraded-service behavior on this path.
             Err(_) if usage_path.is_dir() => (LogStore::default(), 1),
-            Err(error) => return Err(error),
+            Err(error) => {
+                return Err(std::io::Error::new(
+                    error.kind(),
+                    format!("cannot restore usage.jsonl, check read access and file locks before restarting: {error}"),
+                ));
+            }
         };
         if skipped > 0 {
             logs.persistence_warning = true;
@@ -506,10 +513,25 @@ impl HostState {
         Ok(())
     }
 
-    /// Close admission without waiting for I/O. Already admitted rows keep
-    /// ownership through their final write so replay cannot race the drain.
+    /// Do not wait past the shutdown deadline. The last admitted turn can
+    /// still enqueue its settlement, then queued rows keep the lock through I/O.
     pub fn release_home_lock(&self) {
-        self.usage_writer.set_home(None);
+        if self.is_draining() {
+            self.release_pending.store(true, Ordering::SeqCst);
+            self.release_if_drained();
+        } else {
+            self.usage_writer.set_home(None);
+        }
+    }
+
+    fn release_if_drained(&self) {
+        // Pair the release request with the last guard's decrement in one
+        // total order. Whichever arrives second retires the writer exactly once.
+        if self.turn_state.load(Ordering::SeqCst) == DRAINING_BIT
+            && self.release_pending.swap(false, Ordering::SeqCst)
+        {
+            self.usage_writer.set_home(None);
+        }
     }
 
     /// Write the attestation secret for local verifiers once this process owns its
@@ -695,8 +717,11 @@ pub struct ActiveTurnGuard {
 
 impl Drop for ActiveTurnGuard {
     fn drop(&mut self) {
-        let prev = self.state.turn_state.fetch_sub(1, Ordering::AcqRel);
+        let prev = self.state.turn_state.fetch_sub(1, Ordering::SeqCst);
         if (prev & !DRAINING_BIT) == 1 {
+            if prev & DRAINING_BIT != 0 {
+                self.state.release_if_drained();
+            }
             self.state.drain_notify.notify_waiters();
         }
     }

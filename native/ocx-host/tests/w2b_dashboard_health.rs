@@ -318,6 +318,32 @@ fn usage_reload_waits_for_ownership_and_preserves_the_last_append() {
     replacement.release_home_lock();
 }
 
+#[tokio::test]
+async fn late_settlement_keeps_ownership_until_admitted_turns_and_writes_finish() {
+    let home = TestHome::new("usage_late_settlement");
+    let make_state =
+        || ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    let first = make_state();
+    first.acquire_home_lock().unwrap();
+    let early = first.try_enter_turn().unwrap();
+    let late = first.try_enter_turn().unwrap();
+    first.start_draining();
+    assert!(first.try_enter_turn().is_none());
+    // Simulate the bounded shutdown deadline expiring before both settlements.
+    first.release_home_lock();
+    let next = make_state();
+    drop(early);
+    assert!(next.acquire_home_lock().is_err());
+    first.record_request(entry("late", SystemTime::now(), 17));
+    drop(late);
+    first.flush_usage_log_async().await;
+    assert_eq!(first.usage_write_failures(), 0);
+    next.acquire_home_lock().unwrap();
+    assert_eq!(next.snapshot_logs().0, 1);
+    assert_eq!(next.summarize_usage().total_tokens, 17);
+    next.release_home_lock();
+}
+
 #[cfg(windows)]
 #[test]
 fn inaccessible_usage_file_is_not_treated_as_empty() {
@@ -332,7 +358,8 @@ fn inaccessible_usage_file_is_not_treated_as_empty() {
         .open(&path)
         .unwrap();
     let state = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
-    assert!(state.acquire_home_lock().is_err());
+    let error = state.acquire_home_lock().unwrap_err();
+    assert!(error.to_string().contains("usage.jsonl"));
     drop(busy);
     state.acquire_home_lock().unwrap();
     assert_eq!(state.summarize_usage().total_tokens, 7);
