@@ -527,14 +527,34 @@ function Complete-PendingAction([bool]$Success) {
   }
 }
 
+# Liveness predicate for the tray's /healthz response. A standalone or Home proxy reports
+# status "ok"; the connected-client machine listener reports service, role, pid and port
+# without status (src/client/machine-listener.ts). Missing status and explicit null must
+# stay distinguishable, so property presence is checked through PSObject.Properties. The
+# service, port and optional runtime-record PID checks apply to both response shapes.
+function Test-TrayHealthOnline($Health, [int]$Port, $TargetPid) {
+  if ($null -eq $Health) { return $false }
+  if ($Health.service -isnot [string]) { return $false }
+  if ($Health.service -ne "opencodex") { return $false }
+  if ([int]$Health.port -ne $Port) { return $false }
+  if ($null -ne $TargetPid -and [int]$TargetPid -ne [int]$Health.pid) { return $false }
+  $statusProperty = $Health.PSObject.Properties["status"]
+  if ($null -ne $statusProperty) {
+    if ($statusProperty.Value -isnot [string]) { return $false }
+    return $statusProperty.Value -eq "ok"
+  }
+  $roleProperty = $Health.PSObject.Properties["role"]
+  if ($null -eq $roleProperty) { return $false }
+  if ($roleProperty.Value -isnot [string]) { return $false }
+  return $roleProperty.Value -eq "client"
+}
+
 function Update-TrayState {
   $target = Read-ListenTarget
   $script:port = [int]$target.port
-  $health = $null
   $origin = "http://$($target.host):$($script:port)"
-  try { $health = Read-JsonUrl "$origin/healthz" } catch { }
-  $pidMatches = $null -eq $target.pid -or [int]$target.pid -eq [int]$health.pid
-  $script:online = $null -ne $health -and $health.status -eq "ok" -and $health.service -eq "opencodex" -and [int]$health.port -eq $script:port -and $pidMatches
+  try { $health = Read-JsonUrl "$origin/healthz" } catch { $health = $null }
+  $script:online = Test-TrayHealthOnline $health $script:port $target.pid
   $script:proxyPid = if ($script:online) { [int]$health.pid } else { $null }
   $cameOnline = $script:online -and -not $script:wasOnline
   $script:wasOnline = $script:online
