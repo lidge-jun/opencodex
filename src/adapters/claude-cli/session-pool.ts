@@ -250,8 +250,9 @@ export function keepClaudeFallbackHistory(
   if (signal.aborted || didRunOptionalShutdownHooks()) return;
   const fallback = fallbackHistories.get(key);
   if (fallback && fallback.lifetime !== signal) return;
-  // Concurrent stateless starts may replace each other, but never shadow a newer real session.
-  const session = keptSessions.get(key);
+  // A claim moves the same immutable history to the detached pool. It does not
+  // make an older completion eligible to take another owner's checkpoint slot.
+  const session = keptSessions.get(key) ?? detachedHistories.get(key);
   if (session && (session.lifetime !== signal || session.history !== completion.observedSession)) return;
   observeSessionLifetime(signal);
   forgetCheckpoint(fallbackHistories, key);

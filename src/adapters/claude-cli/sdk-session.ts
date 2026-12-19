@@ -808,8 +808,9 @@ export function prepareClaudeReplay(
 ): { matched?: ClaudeSessionHistory; observe?: (event: AdapterEvent) => void } {
   const { provider, parsed, owner, deps } = input;
   const current = getClaudeReplayHistories(owner);
-  const [, observedSession] = current;
-  const resumable = canPersist ? observedSession : undefined;
+  const [, session, detached] = current;
+  const observedSession = session ?? detached;
+  const resumable = canPersist ? session : undefined;
   const candidates = new Set([...current, ...beforeCheck]);
   candidates.delete(undefined);
   candidates.delete(resumable);

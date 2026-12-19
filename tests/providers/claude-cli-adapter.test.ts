@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { claudeTranscriptCapacity, createTranscriptAdmission, projectHasTranscriptCapacity } from "../../src/adapters/claude-cli/transcript-capacity";
 import {
-  clearClaudeCliSessionsForTests, getClaudeContinuityHistory, getClaudeSessionHistory, keepClaudeSession,
+  claimClaudeSession, clearClaudeCliSessionsForTests, getClaudeContinuityHistory, getClaudeSessionHistory,
+  keepClaudeFallbackHistory, keepClaudeSession,
 } from "../../src/adapters/claude-cli/session-pool";
 import { Readable, Writable } from "node:stream";
 import type { ChildProcess } from "node:child_process";
@@ -435,6 +436,33 @@ describe("claude-cli runTurn fails closed before any spawn", () => {
 });
 
 describe("claude-cli transcript storage", () => {
+  test("a late stateless write cannot displace a peer after the new session is claimed", async () => {
+    const signal = new AbortController().signal;
+    const owner = { key: "thread", signal }, peer = { key: "peer", signal };
+    const options = { maxKeptSessions: 1 };
+    const fingerprint = { modelId: "test", effort: "", thinkingKey: "", systemKey: "", toolsKey: "", envKey: "" };
+    const old = { fingerprint, expectedHashes: ["old"] };
+    const checkpoint = { fingerprint, expectedHashes: ["peer"] };
+    try {
+      keepClaudeSession(owner, {
+        sessionId: "updated", fingerprint, expectedHashes: [],
+        workspace: { dir: "unused", promptFile: "unused", remove: async () => {} },
+      }, options);
+      const latest = getClaudeSessionHistory(owner);
+      expect(claimClaudeSession(owner, fingerprint, [{ role: "user", content: "go", timestamp: 1 }])).toBeDefined();
+      keepClaudeFallbackHistory(peer, checkpoint, options, { observedSession: undefined });
+      keepClaudeFallbackHistory(owner, old, options, { observedSession: old });
+      expect(getClaudeContinuityHistory(peer)).toBe(checkpoint);
+      expect(getClaudeContinuityHistory(owner)).toBe(latest);
+      // A new stateless turn that actually observed the detached prefix can still commit.
+      const next = { fingerprint, expectedHashes: ["next"] };
+      keepClaudeFallbackHistory(owner, next, options, { observedSession: latest });
+      expect(getClaudeContinuityHistory(owner)).toBe(next);
+    } finally {
+      await clearClaudeCliSessionsForTests();
+    }
+  });
+
   test("an evicted prefix keeps the original deadline and never acquires a second timer", async () => {
     const owner = { key: "original", signal: new AbortController().signal };
     const other = { key: "replacement", signal: new AbortController().signal };

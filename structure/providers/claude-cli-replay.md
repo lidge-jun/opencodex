@@ -44,7 +44,9 @@ the assistant reply for 30 minutes (up to 64 owners). Concurrent stateless reque
 the same owner share one record. The last successful completion replaces earlier branches
 unless a new persistent session took over during that turn. Claiming a session or evicting it
 for capacity detaches its prefix for retries until its original deadline. These hash-only
-records have their own 64-owner bound and cannot resume a session. Both pools clear records
+records have their own 64-owner bound and cannot resume a session. A stateless completion
+checks the same session identity before taking a slot, even after the session detaches.
+Both pools clear records
 on owner abort, persistent replacement, eviction or shutdown. Refusals never write to either
 pool. A prefix that expires during inspection protects the current request only.
 If the session disappears during a check or cannot resume, fresh
