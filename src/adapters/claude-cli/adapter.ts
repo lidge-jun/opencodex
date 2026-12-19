@@ -19,9 +19,9 @@ import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import { checkClaudeUsageAdmission, containsClaudeResetClock, recordClaudeUsageRefusal, type ClaudeAdmission } from "./usage-admission";
 import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stableClaudeToolBridge } from "./stable-replay";
 import { parseValidAutoCompactWindow } from "./stream-control";
-import { matchingFallbackHistory, refuseLossyClaudeReplay, runPersistentClaudeTurn, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
+import { prepareClaudeReplay, refuseLossyClaudeReplay, runPersistentClaudeTurn, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
 import { claudeTranscriptCapacity, type TranscriptAdmission, waitForTranscriptCapacity } from "./transcript-capacity";
-import { getClaudeContinuityHistory, keepClaudeFallbackHistory, type ClaudeSessionHistory } from "./session-pool";
+import { getClaudeContinuityHistory, keepClaudeFallbackHistory } from "./session-pool";
 export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
@@ -383,7 +383,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         emit({ type: "error", message: "Coding-agent turn was aborted before start.", retryable: false });
         return;
       }
-      let fallbackHistory: ClaudeSessionHistory | undefined;
+      let replay: ReturnType<typeof prepareClaudeReplay> | undefined;
       if (owner) {
         const autoCompactWindow = parseValidAutoCompactWindow(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
         const turn: PersistentClaudeTurnInput = {
@@ -405,12 +405,15 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           deps: { ...deps, which: deps.which ?? findClaudeCliBinary },
         };
         try {
-          fallbackHistory = matchingFallbackHistory(turn, beforeCheck, storage === true);
+          replay = prepareClaudeReplay(turn, beforeCheck, storage === true);
         } catch {
           emit({ type: "error", status: 502, errorType: "upstream_error", message: "Claude replay could not be prepared.", retryable: false });
           return;
         }
-        if (fallbackHistory && refuseLossyClaudeReplay(turn, storage === "busy")) return;
+        if (replay.matched && refuseLossyClaudeReplay(turn, storage === "busy")) {
+          keepClaudeFallbackHistory(owner, replay.matched, deps);
+          return;
+        }
         if (storage === true) {
           await runPersistentClaudeTurn(turn);
           return;
@@ -446,9 +449,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           parsed,
           incoming,
           emit: withClaudeLoginHint(event => {
-            if (event.type === "done" && owner && fallbackHistory && !incoming.abortSignal?.aborted) {
-              keepClaudeFallbackHistory(owner, fallbackHistory, deps);
-            }
+            replay?.observe?.(event);
             emit(event);
           }),
           classifyFailure: classifyClaudeFailure,

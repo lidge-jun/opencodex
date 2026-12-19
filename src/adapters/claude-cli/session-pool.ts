@@ -176,8 +176,8 @@ export function getClaudeSessionHistory(owner: ClaudeResumeOwner): ClaudeSession
 
 export function getClaudeContinuityHistory(owner: ClaudeResumeOwner): ClaudeSessionHistory | undefined {
   const fallback = fallbackHistories.get(owner.key);
-  return getClaudeSessionHistory(owner)
-    ?? (!owner.signal.aborted && fallback?.lifetime === owner.signal ? fallback.history : undefined);
+  // A successful stateless continuation can be newer than the resumable session.
+  return !owner.signal.aborted && fallback?.lifetime === owner.signal ? fallback.history : getClaudeSessionHistory(owner);
 }
 
 function forgetFallback(key: string): void {
@@ -187,16 +187,35 @@ function forgetFallback(key: string): void {
   fallbackHistories.delete(key);
 }
 
-/** Refresh the guard independently of the original session's idle timers and eviction. */
+function observeSessionLifetime(lifetime: AbortSignal): void {
+  registerAsyncOptionalShutdownHook("claude-cli-sessions", retireAllClaudeSessions, killTrackedClaudeProcesses);
+  if (observedLifetimes.has(lifetime)) return;
+  observedLifetimes.add(lifetime);
+  lifetime.addEventListener("abort", () => {
+    for (const [key, entry] of fallbackHistories) {
+      if (entry.lifetime === lifetime) forgetFallback(key);
+    }
+    for (const [key, entry] of keptSessions) {
+      if (entry.lifetime !== lifetime) continue;
+      keptSessions.delete(key);
+      void retireKept(entry);
+    }
+  }, { once: true });
+}
+
+/** A success advances the observed prefix. A refusal only restores a lost snapshot. */
 export function keepClaudeFallbackHistory(
   owner: ClaudeResumeOwner,
   history: ClaudeSessionHistory,
   options: ClaudeSessionPoolOptions,
+  observed?: ClaudeSessionHistory,
 ): void {
   const { key, signal } = owner;
   if (signal.aborted || didRunOptionalShutdownHooks()) return;
-  const current = keptSessions.get(key);
-  if (current && (current.lifetime !== signal || current.history !== history)) return;
+  const current = fallbackHistories.get(key) ?? keptSessions.get(key);
+  // Do not replace a concurrent success or extend the TTL on repeated refusals.
+  if (current && (current.lifetime !== signal || current.history !== observed)) return;
+  observeSessionLifetime(signal);
   forgetFallback(key);
   const limit = Math.max(1, options.maxKeptSessions ?? CLAUDE_MAX_KEPT_SESSIONS);
   while (fallbackHistories.size >= limit) forgetFallback(fallbackHistories.keys().next().value!);
@@ -325,21 +344,7 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
     return;
   }
 
-  if (!observedLifetimes.has(owner.signal)) {
-    const lifetime = owner.signal;
-    observedLifetimes.add(lifetime);
-    lifetime.addEventListener("abort", () => {
-      for (const [key, entry] of fallbackHistories) {
-        if (entry.lifetime === lifetime) forgetFallback(key);
-      }
-      for (const [key, entry] of [...keptSessions]) {
-        if (entry.lifetime !== lifetime) continue;
-        keptSessions.delete(key);
-        void retireKept(entry);
-      }
-    }, { once: true });
-  }
-
+  observeSessionLifetime(owner.signal);
   forgetFallback(owner.key);
   const existing = keptSessions.get(owner.key);
   if (existing) {
@@ -411,16 +416,7 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
   if (didRunOptionalShutdownHooks()) {
     keptSessions.delete(owner.key);
     void retireKept(entry);
-    return;
   }
-
-  registerAsyncOptionalShutdownHook(
-    "claude-cli-sessions",
-    async () => {
-      await retireAllClaudeSessions();
-    },
-    killTrackedClaudeProcesses,
-  );
 }
 
 /** Retire every kept persistent session and await all in-flight retirements. */

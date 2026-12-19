@@ -36,10 +36,12 @@ directory share a 1.5-second deadline. Cancellation detaches only that request. 
 stateless replay applies while the outstanding calls drain. At most four directories can be
 under inspection. Before waiting, the adapter snapshots only the session fingerprint and
 canonical prefix hashes. Idle timers and eviction continue normally. Owner revocation during
-the wait stops the turn even when the HTTP request remains active. Each successful stateless
-continuation retains that matching prefix independently for another 30 minutes (up to 64
-owners). This record cannot resume a session. It expires on owner abort, replacement by a
-persistent session, eviction or shutdown. A failed reap or cold resume also preserves the
+the wait stops the turn even when the HTTP request remains active. Each successful owned
+stateless turn, including the first, records its fingerprint and canonical hashes through
+the assistant reply for 30 minutes (up to 64 owners). A refusal restores a prefix lost
+during the check without renewing an existing record. This record cannot resume a session.
+It expires on owner abort, replacement by a persistent session, eviction or shutdown.
+A failed reap or cold resume also preserves the
 claimed prefix for retries. If the session disappears during a check or cannot resume, fresh
 replay follows the same omission check as stateless replay. The adapter refuses lossy replay
 before dispatch without consuming any retained session. A fifth distinct check reports a

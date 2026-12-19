@@ -39,6 +39,7 @@ import type { CodeBuddyToolBridge } from "../codebuddy/tool-bridge";
 import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import {
   claimClaudeSession,
+  getClaudeContinuityHistory,
   getClaudeSessionHistory,
   keepClaudeFallbackHistory,
   matchesClaudeSession,
@@ -721,6 +722,29 @@ function buildSynthesizedAssistantMessage(
   return { role: "assistant", content, timestamp: 0 };
 }
 
+/** Persistent and stateless turns must agree on the assistant message a client replays. */
+function createHistoryRecorder(messages: readonly OcxMessage[]) {
+  const entries: SynthesizedAssistantEntry[] = [];
+  let call: Extract<SynthesizedAssistantEntry, { type: "toolCall" }> | undefined;
+  return {
+    observe(event: AdapterEvent): void {
+      if (event.type === "text_delta") {
+        const last = entries.at(-1);
+        if (last?.type === "text") last.text += event.text;
+        else entries.push({ type: "text", text: event.text });
+      } else if (event.type === "tool_call_start") {
+        call = { type: "toolCall", id: event.id, name: event.name, argParts: [] };
+      } else if (event.type === "tool_call_delta" && call) {
+        call.argParts.push(event.arguments);
+      } else if (event.type === "tool_call_end" && call) {
+        entries.push(call);
+        call = undefined;
+      }
+    },
+    hashes: () => [...messages.map(hashCanonicalClaudeMessage), hashCanonicalClaudeMessage(buildSynthesizedAssistantMessage(entries))],
+  };
+}
+
 function enrichFreshUserFrame(line: string, sessionId: string, uuid: string): string {
   try {
     const parsed = JSON.parse(line) as Record<string, unknown>;
@@ -777,28 +801,45 @@ function replayOptions({ provider, parsed, toolBridge }: PersistentClaudeTurnInp
   return { vendorNameByWire, historyCharLimit };
 }
 
-/** Which prior prefix needs protecting if this turn has to replay from scratch? */
-export function matchingFallbackHistory(
+/** Protect prior history on fresh replay and record even the first owned stateless success. */
+export function prepareClaudeReplay(
   input: PersistentClaudeTurnInput,
   beforeCheck?: ClaudeSessionHistory,
   canPersist = false,
-): ClaudeSessionHistory | undefined {
+): { matched?: ClaudeSessionHistory; observe?: (event: AdapterEvent) => void } {
   const { provider, parsed, owner, deps } = input;
-  const current = getClaudeSessionHistory(owner);
+  const current = getClaudeContinuityHistory(owner);
+  const resumable = canPersist ? getClaudeSessionHistory(owner) : undefined;
   // Leave the ordinary persistent path to claimClaudeSession's single prefix check.
-  if (canPersist && (!beforeCheck || beforeCheck === current)) return;
-  if (!beforeCheck && !current) return;
+  if (canPersist && current === resumable && (!beforeCheck || beforeCheck === current)) return {};
   const profile = resolveProfileByBaseUrl(CLAUDE_CLI_PROFILES, provider.baseUrl);
   const binary = profile && resolveCodingAgentBinary(profile, deps.which);
-  if (!binary) return;
+  if (!binary) return {};
   const fingerprint = sessionFingerprint(input, binary);
   const messages = parsed.context.messages.filter(message => message.role !== "developer");
-  if (current && matchesClaudeSession(owner, fingerprint, messages, current)) {
-    return canPersist ? undefined : current;
+  let matched: ClaudeSessionHistory | undefined;
+  if (resumable && matchesClaudeSession(owner, fingerprint, messages, resumable)) return {};
+  if (current && current !== resumable && matchesClaudeSession(owner, fingerprint, messages, current)) {
+    matched = current;
+  } else if (beforeCheck && beforeCheck !== current && matchesClaudeSession(owner, fingerprint, messages, beforeCheck)) {
+    matched = beforeCheck;
   }
-  if (beforeCheck && beforeCheck !== current && matchesClaudeSession(owner, fingerprint, messages, beforeCheck)) {
-    return beforeCheck;
-  }
+  if (canPersist) return { matched };
+  const recorder = createHistoryRecorder(messages);
+  return {
+    matched,
+    observe(event) {
+      recorder.observe(event);
+      if (event.type !== "done" || input.incoming.abortSignal?.aborted || owner.signal.aborted) return;
+      try {
+        const history = Object.freeze({
+          fingerprint: Object.freeze(fingerprint),
+          expectedHashes: Object.freeze(recorder.hashes()),
+        });
+        keepClaudeFallbackHistory(owner, history, deps, current);
+      } catch { /* As with a persistent turn, never suppress a completed response if hashing fails. */ }
+    },
+  };
 }
 
 /** A fresh persistent session uses the same bounded replay as a stateless turn. */
@@ -1229,8 +1270,7 @@ async function executeTurnOnProcess(ctx: {
   let timedOut = false;
   let deferredResultDone: Extract<AdapterEvent, { type: "done" }> | undefined;
 
-  const emittedEntries: SynthesizedAssistantEntry[] = [];
-  let activeEmittedCall: Extract<SynthesizedAssistantEntry, { type: "toolCall" }> | undefined;
+  const recorder = createHistoryRecorder(ctx.nonDeveloperMessages);
 
   const diagnostics = createClaudeTurnDiagnosticsState();
   const state: StreamParseState = {
@@ -1260,18 +1300,7 @@ async function executeTurnOnProcess(ctx: {
     ) {
       emittedClientOutput = true;
     }
-    if (event.type === "text_delta") {
-      const last = emittedEntries.at(-1);
-      if (last && last.type === "text") last.text += event.text;
-      else emittedEntries.push({ type: "text", text: event.text });
-    } else if (event.type === "tool_call_start") {
-      activeEmittedCall = { type: "toolCall", id: event.id, name: event.name, argParts: [] };
-    } else if (event.type === "tool_call_delta" && activeEmittedCall) {
-      activeEmittedCall.argParts.push(event.arguments);
-    } else if (event.type === "tool_call_end" && activeEmittedCall) {
-      emittedEntries.push(activeEmittedCall);
-      activeEmittedCall = undefined;
-    }
+    recorder.observe(event);
     if (event.type === "error" && cliOutputError !== undefined) {
       try {
         ctx.onCliOutputError?.(cliOutputError, rateLimitResetAt);
@@ -1647,17 +1676,12 @@ async function executeTurnOnProcess(ctx: {
   // through `session-pool.ts` and awaited before the next `--resume`.
   if (turnOutcome === "done" && !incoming.abortSignal?.aborted) {
     try {
-      const assistantMessage = buildSynthesizedAssistantMessage(emittedEntries);
-      const expectedHashes = [
-        ...ctx.nonDeveloperMessages.map(hashCanonicalClaudeMessage),
-        hashCanonicalClaudeMessage(assistantMessage),
-      ];
       keepClaudeSession(
         ctx.owner,
         {
           sessionId,
           fingerprint: ctx.fingerprint,
-          expectedHashes,
+          expectedHashes: recorder.hashes(),
           workspace,
           live: liveProc,
         },
@@ -1681,17 +1705,12 @@ async function executeTurnOnProcess(ctx: {
       return { keepWorkspace: true, keepLive: false };
     }
     try {
-      const assistantMessage = buildSynthesizedAssistantMessage(emittedEntries);
-      const expectedHashes = [
-        ...ctx.nonDeveloperMessages.map(hashCanonicalClaudeMessage),
-        hashCanonicalClaudeMessage(assistantMessage),
-      ];
       keepClaudeSession(
         ctx.owner,
         {
           sessionId,
           fingerprint: ctx.fingerprint,
-          expectedHashes,
+          expectedHashes: recorder.hashes(),
           workspace,
         },
         ctx.poolOptions,

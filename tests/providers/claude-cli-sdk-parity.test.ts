@@ -14,6 +14,7 @@ import {
 import { CLAUDE_CLI_PROFILE, clearClaudeCliBinaryCache } from "../../src/adapters/claude-cli/profiles";
 import {
   getClaudeCliSessionPoolSnapshotForTests,
+  getClaudeContinuityHistory,
   waitForPendingClaudeRetirementsForTests,
 } from "../../src/adapters/claude-cli/session-pool";
 import { hashCanonicalClaudeMessage } from "../../src/adapters/claude-cli/stable-replay";
@@ -178,11 +179,11 @@ function standardDeps(spawn: ClaudeCliAdapterDeps["spawn"], extra: Partial<Claud
 }
 
 describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & --resume", () => {
-  async function startSession(firstText = "x".repeat(200_001), fail?: "reap" | "resume") {
+  async function startSession(firstText = "x".repeat(200_001), fail?: "reap" | "resume" | "storage") {
     const { owner, controller } = makeOwner("storage-continuity");
     const children: InteractiveChild[] = [];
     const state = {
-      check: async (): Promise<boolean | "busy"> => true,
+      check: async (): Promise<boolean | "busy"> => fail !== "storage",
       sends: 0,
       spawns: 0,
     };
@@ -208,7 +209,7 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
       children.push(child);
       return child as unknown as ChildProcess;
     }, { transcriptCapacity: () => state.check(), maxKeptSessions: 1,
-      ...(fail ? { maxLiveSessions: 0, reapTimeoutMs: 25 } : {}) }));
+      ...(fail && fail !== "storage" ? { maxLiveSessions: 0, reapTimeoutMs: 25 } : {}) }));
     const first: OcxMessage = { role: "user", content: firstText, timestamp: 1 };
     const start = makeParsed({ _acpResumeOwner: owner, context: { messages: [first] } });
     expect((await runTurn(adapter, start)).at(-1)?.type).toBe("done");
@@ -218,6 +219,45 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
     ] } });
     return { adapter, follow, state, controller, children };
   }
+
+  test("an owned stateless start guards follow-ups even after storage recovers", async () => {
+    const { adapter, follow, state } = await startSession(undefined, "storage");
+    expect(getClaudeCliSessionPoolSnapshotForTests().keptCount).toBe(0);
+    for (const capacity of [false, "busy", true] as const) {
+      state.check = async () => capacity;
+      expect((await runTurn(adapter, follow)).at(-1)).toMatchObject({
+        type: "error", status: capacity === "busy" ? 503 : 413,
+      });
+    }
+    expect(state.sends).toBe(1);
+    expect(state.spawns).toBe(1);
+    // The same key on a different lifetime has no claim on these hashes.
+    expect(getClaudeContinuityHistory(makeOwner("storage-continuity").owner)).toBeUndefined();
+    const owner = follow._acpResumeOwner!;
+    expect(getClaudeContinuityHistory(owner)?.expectedHashes).toHaveLength(2);
+    await runOptionalShutdownHooks();
+    expect(getClaudeContinuityHistory(owner)).toBeUndefined();
+  });
+
+  test("stateless turns advance the exact prefix and replace edited history under the same owner", async () => {
+    const { adapter, follow, state } = await startSession("small", "storage");
+    const owner = follow._acpResumeOwner!;
+    follow.context.messages[2] = { role: "user", content: "x".repeat(200_001), timestamp: 3 };
+    expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+    follow.context.messages.push(
+      { role: "assistant", content: [{ type: "text", text: "OK" }], timestamp: 4 },
+      { role: "user", content: "next", timestamp: 5 },
+    );
+    expect(getClaudeContinuityHistory(owner)?.expectedHashes).toEqual(follow.context.messages.slice(0, 4).map(hashCanonicalClaudeMessage));
+    expect((await runTurn(adapter, follow)).at(-1)).toMatchObject({ type: "error", status: 413 });
+    expect(state.sends).toBe(2);
+    follow.context.messages[3] = { role: "assistant", content: [{ type: "text", text: "edited" }], timestamp: 4 };
+    expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+    expect(getClaudeContinuityHistory(owner)?.expectedHashes).toHaveLength(6);
+    expect(state.sends).toBe(3);
+    expect((await runTurn(adapter, makeParsed({ _acpResumeOwner: makeOwner("other").owner }))).at(-1)?.type).toBe("done");
+    expect(getClaudeContinuityHistory(owner)).toBeUndefined();
+  });
 
   test("a lossy storage fallback fails before dispatch and preserves the matching session", async () => {
     const { adapter, follow, state } = await startSession();
@@ -251,6 +291,8 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
       expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining(capacity === "busy"
         ? { type: "error", status: 503, code: "claude_transcript_check_busy", retryable: true }
         : { type: "error", status: 413, code: "context_length_exceeded", retryable: false })]);
+      // The check consumed the last persistent snapshot. A retry must not truncate silently.
+      expect((await runTurn(adapter, follow)).at(-1)).toMatchObject({ type: "error", status: 413 });
       expect(state.sends).toBe(2);
       expect(state.spawns).toBe(2);
     });
@@ -276,6 +318,7 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
     );
     state.check = async () => false;
     expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+    expect(getClaudeContinuityHistory(follow._acpResumeOwner!)?.expectedHashes).toHaveLength(4);
     state.check = async () => true;
     expect((await runTurn(adapter, makeParsed({ _acpResumeOwner: makeOwner("other").owner }))).at(-1)?.type).toBe("done");
     expect(getClaudeCliSessionPoolSnapshotForTests().entries.map(e => e.ownerKey)).toEqual(["other"]);
@@ -294,6 +337,24 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
     controller.abort();
     follow._acpResumeOwner = makeOwner("storage-continuity").owner;
     expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+  });
+
+  test("a newer stateless prefix never advances the actual persistent session", async () => {
+    const { adapter, follow, state, children } = await startSession("small");
+    state.check = async () => false;
+    expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+    expect(getClaudeCliSessionPoolSnapshotForTests().entries[0]?.expectedHashCount).toBe(2);
+    follow.context.messages.push(
+      { role: "assistant", content: [{ type: "text", text: "OK" }], timestamp: 4 },
+      { role: "user", content: "after recovery", timestamp: 5 },
+    );
+    state.check = async () => true;
+    expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+    const delta = JSON.stringify(children[0]!.receivedFrames.at(-1));
+    expect(delta).toContain("next");
+    expect(delta).toContain("after recovery");
+    expect(state.spawns).toBe(2);
+    expect(getClaudeContinuityHistory(follow._acpResumeOwner!)?.expectedHashes).toHaveLength(6);
   });
 
   test("a failed cold resume cannot switch to a lossy fresh replay", async () => {
