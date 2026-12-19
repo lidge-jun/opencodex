@@ -394,6 +394,55 @@ test("a native Chat combo alias records the resolved wire model like its direct 
   });
 });
 
+test("a routing-profile fallback recomputes the bracket-stripped wire model for its serving candidate", async () => {
+  const sent: string[] = [];
+  await withModelLogFixture((async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sent.push(body.model);
+    return body.model === "gpt-6.2-astra"
+      ? Response.json({ error: { type: "rate_limit_error", code: "usage_limit_reached", message: "usage limit reached" } },
+        { status: 429, headers: { "retry-after": "1" } })
+      : modelFixtureResponse(body.model);
+  }) as typeof fetch, async () => {
+    const config: OcxConfig = {
+      ...getDefaultConfig(),
+      defaultProvider: "native",
+      providers: {
+        native: {
+          adapter: "openai-responses", authMode: "key", apiKey: "fixture-key",
+          baseUrl: "https://fixture.example/v1",
+          models: ["gpt-6.2-astra[1m]", "gpt-6.1-sol[1m]"],
+          modelSuffixBracketStrip: true,
+        },
+      },
+      routingProfiles: {
+        daily: {
+          candidates: [
+            { provider: "native", model: "gpt-6.2-astra[1m]" },
+            { provider: "native", model: "gpt-6.1-sol[1m]" },
+          ],
+        },
+      },
+    };
+    const { entry, status } = await captureLoggedResponse(
+      config, { model: "policy/daily", input: "hello", stream: false }, "policy-bracket-fallback",
+    );
+    expect(status).toBe(200);
+    expect(sent).toEqual(["gpt-6.2-astra", "gpt-6.1-sol"]);
+    expect(entry).toMatchObject({
+      provider: "native",
+      model: "gpt-6.1-sol[1m]",
+      requestedModel: "policy/daily",
+      requestedAlias: "policy/daily",
+      wireModel: "gpt-6.1-sol",
+      attempts: [
+        { ordinal: 1, provider: "native", model: "gpt-6.2-astra[1m]", status: 429 },
+        { ordinal: 2, provider: "native", model: "gpt-6.1-sol[1m]", status: 200 },
+      ],
+    });
+  });
+});
+
 test("native Chat combo and direct targets record the serialized bracket-stripped wire model", async () => {
   const sent: string[] = [];
   await withModelLogFixture((async (_input: unknown, init?: RequestInit) => {

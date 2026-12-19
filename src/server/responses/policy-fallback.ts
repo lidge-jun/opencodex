@@ -171,6 +171,10 @@ function finishFailedPolicyAttempt(logCtx: RequestLogContext, status: number): L
   }
   delete logCtx.activeAttempt;
   delete logCtx.activeAttemptStartedAt;
+  delete logCtx.wireModel;
+  delete logCtx.resolvedModel;
+  delete logCtx.responseModelEcho;
+  delete logCtx.preserveResolvedModelFromRoute;
   delete logCtx.usage;
   delete logCtx.usageFromBridge;
   delete logCtx.upstreamError;
