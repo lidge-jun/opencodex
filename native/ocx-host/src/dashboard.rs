@@ -182,15 +182,16 @@ pub fn handle_system_health(state: &HostState) -> Response<RespBody> {
 
 pub fn handle_config(state: &HostState) -> Response<RespBody> {
     let cfg = &state.config;
-    // `safeConfigDTO`: configured models are echoed only when set, and combos are read
+    // `safeConfigDTO` echoes the stored provider fields as written, so `models` appears
+    // exactly when the config sets it (an explicit `[]` included); combos are read
     // through `/api/combos`, never through this DTO.
     let providers: Map<String, Value> = cfg
         .providers
         .iter()
         .map(|(name, p)| {
             let mut dto = provider_dto(p);
-            if !p.models.is_empty() {
-                dto.insert("models".into(), models_json(&p.models));
+            if let Some(models) = &p.models {
+                dto.insert("models".into(), models_json(models));
             }
             (name.clone(), Value::Object(dto))
         })
@@ -216,7 +217,7 @@ pub fn handle_providers(state: &HostState) -> Response<RespBody> {
             let mut row = Map::new();
             row.insert("name".into(), json!(name));
             row.extend(provider_dto(p));
-            row.insert("models".into(), models_json(&p.models));
+            row.insert("models".into(), models_json(p.models.as_deref().unwrap_or_default()));
             row.insert("disabled".into(), json!(false));
             Value::Object(row)
         })
@@ -225,18 +226,19 @@ pub fn handle_providers(state: &HostState) -> Response<RespBody> {
 }
 
 /// Bare array of configured model rows in the `/api/models` shape: `id` is the provider's
-/// model id, `namespaced` the routable `provider/model`, and `displayName` falls back to it
-/// (`effectiveManagementDisplayName` in `src/server/management/model-rows.ts`).
+/// native model id, `namespaced` the Codex-facing `routedSlug` (an inner `/` encoded, as
+/// `resolve_model` decodes it back), and `displayName` falls back to that slug
+/// (`catalogModelSlug` / `effectiveManagementDisplayName` in `model-rows.ts`).
 pub fn handle_models(state: &HostState) -> Response<RespBody> {
     let mut rows = Vec::new();
     for (provider, p) in &state.config.providers {
-        for spec in &p.models {
+        for spec in p.models.iter().flatten() {
             let (model, name, window) = match spec {
                 ProviderModelSpec::Id(id) => (id.as_str(), None, None),
                 ProviderModelSpec::Entry(e) => (e.id.as_str(), e.name.as_deref(), e.context_window),
             };
             let mut row = Map::new();
-            let namespaced = format!("{provider}/{model}");
+            let namespaced = crate::slug_codec::routed_slug(provider, model);
             row.insert("id".into(), json!(model));
             row.insert("provider".into(), json!(provider));
             match name.map(str::trim).filter(|n| !n.is_empty()) {

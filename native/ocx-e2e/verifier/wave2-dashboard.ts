@@ -73,14 +73,16 @@ function rawRequest(
 }
 
 async function read(baseUrl: string, method: string, path: string, headers: Record<string, string>, auth: boolean): Promise<DashboardRead> {
+  const startedAtMs = Date.now();
   const res = await rawRequest(baseUrl, method, path, headers);
+  const finishedAtMs = Date.now();
   let json: unknown = null;
   try {
     json = JSON.parse(res.text);
   } catch {
     json = null;
   }
-  return { method, path, auth, status: res.status, headers: res.headers, json, rawText: res.text };
+  return { method, path, auth, status: res.status, headers: res.headers, json, rawText: res.text, startedAtMs, finishedAtMs };
 }
 
 /** The secret a local verifier reads: TS publishes it in runtime-port.json, Rust in its own file. */
@@ -105,6 +107,7 @@ export function expectedAttestationProof(secret: string, challenge: string, pid:
 
 export async function collectDashboardProbe(
   engine: { baseUrl: string; port: number; adminToken: string; homeDir: string },
+  turnWindow: { startedAtMs: number; finishedAtMs: number } | null = null,
 ): Promise<DashboardProbe> {
   const auth = { authorization: "Bearer " + engine.adminToken };
   const reads: DashboardRead[] = [];
@@ -128,6 +131,8 @@ export async function collectDashboardProbe(
     adminToken: engine.adminToken,
     pid,
     probedAtMs: Date.now(),
+    turnStartedAtMs: turnWindow?.startedAtMs ?? null,
+    turnFinishedAtMs: turnWindow?.finishedAtMs ?? null,
     reads,
     attestation: {
       proof: valid.headers["x-opencodex-attestation-proof"] ?? null,
@@ -159,6 +164,25 @@ export function expectedUsageSince(range: string, now: number): number | null {
   const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
   const back = range === "today" ? 0 : range === "7d" ? 6 : range === "30d" ? 29 : null;
   return back === null ? null : midnight - back * 86_400_000;
+}
+
+/** A window is right if it is the one for the moment the read was sent or answered. */
+export function sinceFitsRead(range: string, read: DashboardRead, since: unknown): boolean {
+  return since === expectedUsageSince(range, read.startedAtMs) || since === expectedUsageSince(range, read.finishedAtMs);
+}
+
+/**
+ * The request counts a window starting at `since` may report for the one R10 turn: the turn is
+ * in the window, out of it (it ran before a UTC midnight the read came after), or either when
+ * the turn itself spanned that midnight.
+ */
+export function allowedTurnCounts(since: unknown, probe: DashboardProbe): number[] {
+  const start = probe.turnStartedAtMs;
+  const end = probe.turnFinishedAtMs;
+  if (since === null || typeof since !== "number" || start === null || end === null) return [1];
+  if (start >= since) return [1];
+  if (end < since) return [0];
+  return [0, 1];
 }
 
 function projectBody(r: DashboardRead, probe: DashboardProbe): unknown {
@@ -226,12 +250,17 @@ function projectBody(r: DashboardRead, probe: DashboardProbe): unknown {
     case "/api/usage": {
       const b = body as Record<string, unknown>;
       const range = typeof b.range === "string" ? b.range : "";
+      const summary = pick(b.summary, SUMMARY_KEYS);
       return {
         range: b.range,
         surface: b.surface,
-        sinceMatchesUtcWindow: b.since === expectedUsageSince(range, probe.probedAtMs),
+        sinceMatchesUtcWindow: sinceFitsRead(range, r, b.since),
         generatedAtIsNumber: typeof b.generatedAt === "number",
-        summary: pick(b.summary, SUMMARY_KEYS),
+        // `today` alone can lose the turn to a UTC midnight, at a different moment for each
+        // engine, so its count is checked per engine; 7d, 30d and all always hold the turn.
+        summary: range === "today"
+          ? { requestsFitTurnWindow: allowedTurnCounts(b.since, probe).includes(summary?.requests as number) }
+          : summary,
       };
     }
     default:
@@ -296,11 +325,14 @@ export function validateR10Invariants(probe: DashboardProbe | null | undefined):
     const r = get("GET", "/api/usage?range=" + range, true);
     const body = isRecord(r?.json) ? r.json : null;
     const summary = body && isRecord(body.summary) ? body.summary : null;
-    if (summary?.requests !== 1) errors.push("R10 /api/usage?range=" + range + ": expected the R10 turn counted once, got " + JSON.stringify(summary?.requests));
     // Required per engine: the diff alone would accept two engines that are wrong the same way.
-    const since = expectedUsageSince(range, probe.probedAtMs);
-    if (body?.range !== range || body.since !== since) {
-      errors.push("R10 /api/usage?range=" + range + ": expected range=" + range + " since=" + since + ", got range=" + JSON.stringify(body?.range) + " since=" + JSON.stringify(body?.since));
+    if (!r || body?.range !== range || !sinceFitsRead(range, r, body.since)) {
+      const expected = r ? expectedUsageSince(range, r.startedAtMs) : null;
+      errors.push("R10 /api/usage?range=" + range + ": expected range=" + range + " since=" + expected + ", got range=" + JSON.stringify(body?.range) + " since=" + JSON.stringify(body?.since));
+    }
+    const allowed = allowedTurnCounts(body?.since, probe);
+    if (!allowed.includes(summary?.requests as number)) {
+      errors.push("R10 /api/usage?range=" + range + ": expected the R10 turn counted " + allowed.join(" or ") + " time(s), got " + JSON.stringify(summary?.requests));
     }
     if (typeof body?.generatedAt !== "number") errors.push("R10 /api/usage?range=" + range + ": generatedAt must be epoch ms, got " + JSON.stringify(body?.generatedAt));
   }

@@ -14,7 +14,7 @@ use crate::combo_cooldown::ComboCooldowns;
 use crate::config::HostConfig;
 use crate::diagnostics;
 use crate::peer_scope::ProxyDeclaration;
-use crate::usage_store::{LogStore, UsageRange};
+use crate::usage_store::{LoadedHistory, LogStore, UsageRange};
 pub use crate::usage_store::{now_iso8601_utc, unix_now_ms};
 
 /// P1-S2: Upper bound on retained in-memory request log rows (FIFO eviction).
@@ -341,6 +341,20 @@ pub struct HostState {
     proxy_declaration: ProxyDeclaration,
 }
 
+/// Report a `usage.jsonl` read's skipped lines and I/O error, and hand back its store.
+fn report_history_load(loaded: LoadedHistory) -> LogStore {
+    if loaded.skipped > 0 {
+        diagnostics::emit(format!(
+            "usage.jsonl reload skipped {} unreadable lines",
+            loaded.skipped
+        ));
+    }
+    if let Some(err) = &loaded.read_error {
+        diagnostics::emit(format!("usage.jsonl could not be read: {err}"));
+    }
+    loaded.store
+}
+
 fn resolve_sse_idle_timeout_ms() -> u64 {
     std::env::var("OCX_SSE_IDLE_TIMEOUT_MS")
         .ok()
@@ -353,12 +367,8 @@ impl HostState {
     pub fn new(config: HostConfig, home_dir: PathBuf, admin_token: String, port: u16) -> Arc<Self> {
         // Read history before the writer can append to the same file.
         let usage_path = home_dir.join("usage.jsonl");
-        let (logs, skipped) = LogStore::load_jsonl(&usage_path, unix_now_ms());
-        if skipped > 0 {
-            diagnostics::emit(format!(
-                "usage.jsonl reload skipped {skipped} unreadable lines"
-            ));
-        }
+        // Nothing is known yet, so whatever could be read is the starting history.
+        let logs = report_history_load(LogStore::load_jsonl(&usage_path, unix_now_ms()));
         // Without a stored secret /healthz omits the proof, as TS does for an invalid secret.
         let attestation_pending = match crate::attestation::create_secret() {
             Ok(secret) => Some(secret),
@@ -425,8 +435,10 @@ impl HostState {
     /// Re-read `usage.jsonl` now that this host owns the home. The load in `new` can
     /// predate a departing host's last appends (it may still hold the lock and flush its
     /// final requests), so the serving snapshot is taken only after ownership. This
-    /// host's own pending lines are flushed first so the reload includes them. If that
-    /// flush cannot be confirmed, the in-memory store is kept rather than lose them.
+    /// host's own pending lines are flushed first so the reload includes them. The
+    /// in-memory store is kept instead when any line this writer was given is not on
+    /// disk (unconfirmed flush, or a dropped or failed write at any point, which the
+    /// writer counts), or when the file cannot be read back.
     fn reload_usage_history_owned(&self) {
         if !self
             .usage_writer
@@ -437,14 +449,20 @@ impl HostState {
             );
             return;
         }
-        let (logs, skipped) =
-            LogStore::load_jsonl(&self.home_dir.join("usage.jsonl"), unix_now_ms());
-        if skipped > 0 {
+        let lost = self.usage_writer.failures();
+        if lost > 0 {
             diagnostics::emit(format!(
-                "usage.jsonl reload skipped {skipped} unreadable lines"
+                "usage.jsonl reload after home lock skipped: {lost} lines were not written"
             ));
+            return;
         }
-        *self.logs.lock().unwrap_or_else(|e| e.into_inner()) = logs;
+        let loaded = LogStore::load_jsonl(&self.home_dir.join("usage.jsonl"), unix_now_ms());
+        if loaded.read_error.is_some() {
+            report_history_load(loaded);
+            diagnostics::emit("usage.jsonl reload after home lock skipped: history unreadable".to_owned());
+            return;
+        }
+        *self.logs.lock().unwrap_or_else(|e| e.into_inner()) = report_history_load(loaded);
     }
 
     /// Release the home directory once this host stops serving.

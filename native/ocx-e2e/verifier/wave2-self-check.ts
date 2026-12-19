@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { normalizeTraceForDiff } from "./comparator";
 import { parseSseText } from "./sse-spec-parser";
 import type { DashboardProbe, DashboardRead, ScenarioTrace, TurnTrace } from "./types";
-import { preOutputFailureClass } from "./wave2-cooldown";
+import { preOutputFailureClass, r09ComboUnavailableMessage, validateR09Invariants, withR09RetryAdviceNormalized } from "./wave2-cooldown";
 import {
+  allowedTurnCounts,
   expectedAttestationProof,
   expectedUsageSince,
   normalizeDashboardProbe,
@@ -58,6 +59,39 @@ function assertR09Projection(): void {
     preOutputFailureClass(turn({ status: 503, jsonBody: { error: { code: "rate_limit_exceeded" } } })),
     want,
   );
+  // A second terminal after the failure is not the failure class, whatever the first tuple says.
+  const extraTerminal = parseSseText(
+    'data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_is_overloaded"}}}\n\n' +
+      'data: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+  );
+  assert.equal(extraTerminal.terminalCount, 2);
+  assert.equal(preOutputFailureClass(turn({ sse: extraTerminal })), null);
+
+  // The refusal advice follows each engine's own Retry-After: ~58s and ~1m are both valid, a
+  // suffix that disagrees with the header is not, and the diff sees neither value.
+  assert.ok(r09ComboUnavailableMessage(58).endsWith("(retry in ~58s)"));
+  assert.ok(r09ComboUnavailableMessage(60).endsWith("(retry in ~1m)"));
+  const refusal = (seconds: number, message = r09ComboUnavailableMessage(seconds)) =>
+    turn({
+      turnIndex: 3,
+      status: 503,
+      headers: { "retry-after": String(seconds) },
+      jsonBody: { error: { message, type: "server_error", code: "combo_unavailable",
+        combo: { cause: "transient", targets: 2, attempted: 0, causes: { transient: 2 } } } },
+    });
+  const advice = (t: TurnTrace) => JSON.stringify(withR09RetryAdviceNormalized(t).jsonBody) + withR09RetryAdviceNormalized(t).headers["retry-after"];
+  assert.equal(advice(refusal(58)), advice(refusal(60)));
+  const r09Errors = (t4: TurnTrace) => validateR09Invariants({
+    engine: "rust",
+    scenario: "R09",
+    turns: [turn({ turnIndex: 0 }), turn({ turnIndex: 1 }), turn({ sse: parseSseText(
+      'data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_is_overloaded"}}}\n\n') }), t4],
+    upstream: { scenario: "R09", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 0, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    management: { activeTurnCount: 0, isDraining: false, logsTotal: 0, logs: [], usageTotals: null },
+  }).filter((e) => e.startsWith("R09 turn[3]"));
+  assert.deepEqual(r09Errors(refusal(58)), []);
+  assert.deepEqual(r09Errors(refusal(60)), []);
+  assert.ok(r09Errors(refusal(58, r09ComboUnavailableMessage(60))).some((e) => e.includes("does not match Retry-After")));
 
   // The projection applies to R09 turn[2] only: the same turn elsewhere is compared in full.
   const trace = (scenario: "R09" | "R08"): ScenarioTrace => ({
@@ -78,7 +112,7 @@ function goodProbe(): DashboardProbe {
   const now = Date.UTC(2026, 11, 19, 12);
   const reads: DashboardRead[] = [];
   const add = (method: string, path: string, auth: boolean, status: number, json: unknown) =>
-    reads.push({ method, path, auth, status, headers: { "content-type": "application/json" }, json, rawText: JSON.stringify(json) });
+    reads.push({ method, path, auth, status, headers: { "content-type": "application/json" }, json, rawText: JSON.stringify(json), startedAtMs: now, finishedAtMs: now });
   add("GET", "/healthz", false, 200, { status: "ok", service: "opencodex", version: "x", uptime: 1, pid: 7, port });
   add("GET", "/readyz", false, 200, { status: "ready", service: "opencodex", pid: 7, port, protocol: 1, minimumClientProtocol: 1, managementUrl: "http://127.0.0.1:" + port, features: [] });
   for (const path of R10_MANAGEMENT_PATHS) {
@@ -101,6 +135,8 @@ function goodProbe(): DashboardProbe {
     adminToken: "synth-e2e-admin-token-m1v1",
     pid: 7,
     probedAtMs: now,
+    turnStartedAtMs: now - 1_000,
+    turnFinishedAtMs: now - 900,
     reads,
     attestation: { proof, expectedProof: proof, invalidChallengeProof: null, secretFound: true },
   };
@@ -151,6 +187,36 @@ function assertR10Invariants(): void {
     mutate(probe);
     assert.ok(validateR10Invariants(probe).some((e) => e.includes(expected)), "R10 must reject " + label);
   }
+  // UTC midnight between the turn and a read, or inside one read, is a valid run: each read's
+  // window may follow its send or its answer, and `today` then no longer holds the turn.
+  const midnight = Date.UTC(2026, 11, 20);
+  const crossing = goodProbe();
+  crossing.turnStartedAtMs = midnight - 2_000;
+  crossing.turnFinishedAtMs = midnight - 1_900;
+  for (const r of crossing.reads) {
+    r.startedAtMs = midnight - 100;
+    r.finishedAtMs = midnight + 100;
+    if (r.auth && r.path.startsWith("/api/usage?range=")) {
+      const range = r.path.split("range=")[1]!;
+      (r.json as { since: number | null }).since = expectedUsageSince(range, r.finishedAtMs);
+      if (range === "today") (r.json as { summary: { requests: number } }).summary.requests = 0;
+    }
+  }
+  assert.deepEqual(validateR10Invariants(crossing), []);
+  assert.deepEqual(allowedTurnCounts(midnight, crossing), [0]);
+  const stillCounted = structuredClone(crossing);
+  const todayRead = stillCounted.reads.find((x) => x.path === "/api/usage?range=today" && x.auth)!;
+  (todayRead.json as { summary: { requests: number } }).summary.requests = 1;
+  assert.ok(validateR10Invariants(stillCounted).some((e) => e.includes("range=today: expected the R10 turn counted 0")));
+  const straddling = structuredClone(crossing);
+  straddling.turnFinishedAtMs = midnight + 50;
+  assert.deepEqual(allowedTurnCounts(midnight, straddling), [0, 1]);
+  // A window for neither end of the read is still wrong.
+  const stale = structuredClone(crossing);
+  const week = stale.reads.find((x) => x.path === "/api/usage?range=7d" && x.auth)!;
+  (week.json as { since: number | null }).since = expectedUsageSince("7d", midnight - 2 * 86_400_000);
+  assert.ok(validateR10Invariants(stale).some((e) => e.includes("range=7d: expected range=7d since=")));
+
   // The normalized view keeps the unauthorized body and the usage window verdict.
   const normalized = normalizeDashboardProbe(goodProbe()) as { reads: Array<{ request: string; body: unknown }> };
   assert.deepEqual(normalized.reads.find((r) => r.request === "GET /api/config")?.body, UNAUTHORIZED_BODY);

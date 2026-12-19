@@ -7,7 +7,7 @@ import type {
   TurnTrace,
   UpstreamDispatchRecord,
 } from "./types";
-import { preOutputFailureClass, validateR09Invariants } from "./wave2-cooldown";
+import { preOutputFailureClass, validateR09Invariants, withR09RetryAdviceNormalized } from "./wave2-cooldown";
 import { normalizeDashboardProbe, validateR10Invariants } from "./wave2-dashboard";
 
 export const MAX_R04_ABORT_PROPAGATION_MS = 2_000;
@@ -353,7 +353,7 @@ export function normalizeTraceForDiff(trace: ScenarioTrace) {
     turns: trace.turns.map((turn, index) =>
       projectedTurn(index)
         ? { turnIndex: turn.turnIndex, model: turn.model, preOutputFailure: preOutputFailureClass(turn) }
-        : normalizeTurn(turn, turnReqIdToSlot),
+        : normalizeTurn(trace.scenario === "R09" && index === 3 ? withR09RetryAdviceNormalized(turn) : turn, turnReqIdToSlot),
     ),
     upstream: {
       scenario: trace.upstream.scenario,

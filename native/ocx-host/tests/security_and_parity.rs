@@ -86,7 +86,7 @@ async fn p1_sec_3_ssrf_default_deny_blocks_loopback_when_allow_private_omitted()
             base_url: format!("http://127.0.0.1:{p1}/v1"),
             auth_mode: None,
             api_key: None,
-            models: vec![],
+            models: None,
             transient_retry_on_5xx: None,
             // Omitted (None) MUST default-deny loopback/private addresses!
             allow_private_network: None,

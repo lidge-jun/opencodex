@@ -208,6 +208,9 @@ export interface DashboardRead {
   headers: Record<string, string>;
   json: unknown;
   rawText: string;
+  /** When the request was sent and its body fully read; a usage window must fit one of them. */
+  startedAtMs: number;
+  finishedAtMs: number;
 }
 
 export interface DashboardProbe {
@@ -216,6 +219,9 @@ export interface DashboardProbe {
   /** The pid /healthz reported; attestation binds the proof to it. */
   pid: number | null;
   probedAtMs: number;
+  /** When the R10 turn was sent and finished; it falls in a usage window by that interval. */
+  turnStartedAtMs: number | null;
+  turnFinishedAtMs: number | null;
   reads: DashboardRead[];
   attestation: {
     proof: string | null;

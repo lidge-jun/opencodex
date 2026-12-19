@@ -353,14 +353,28 @@ async fn management_wire_shapes_match_the_typescript_authority() {
     use ocx_host::config::{ModelEntry, ProviderModelSpec};
     let home = TestHome::new("w2d_shapes");
     let mut cfg = make_host_config(9, 10);
-    cfg.providers.get_mut("p1").unwrap().models = vec![
+    cfg.providers.get_mut("p1").unwrap().models = Some(vec![
         ProviderModelSpec::Id("m-plain".to_owned()),
         ProviderModelSpec::Entry(ModelEntry {
             id: "m-named".to_owned(),
             name: Some("Named".to_owned()),
             context_window: Some(1000),
         }),
-    ];
+        // A native id with its own slash: advertised as `routedSlug`, routed back natively.
+        ProviderModelSpec::Id("org/model".to_owned()),
+    ]);
+    // Set but empty: `/api/config` echoes it as written.
+    cfg.providers.get_mut("p2").unwrap().models = Some(vec![]);
+
+    let plan = cfg.resolve_model("p1/org-model").unwrap();
+    assert_eq!((plan.log_model.as_str(), plan.targets[0].model.as_str()), ("org/model", "org/model"));
+    // The raw full-slash selector keeps working, and unknown ids pass through unchanged.
+    assert_eq!(cfg.resolve_model("p1/org/model").unwrap().targets[0].model, "org/model");
+    assert_eq!(cfg.resolve_model("p1/x-y").unwrap().targets[0].model, "x-y");
+    let mut ambiguous = cfg.clone();
+    ambiguous.providers.get_mut("p1").unwrap().models =
+        Some(vec![ProviderModelSpec::Id("a/b".to_owned()), ProviderModelSpec::Id("a-b".to_owned())]);
+    assert!(ambiguous.resolve_model("p1/a-b").unwrap_err().contains("ambiguous"));
     let server = spawn_host(&home, cfg).await;
     let port = server.port();
 
@@ -388,9 +402,9 @@ async fn management_wire_shapes_match_the_typescript_authority() {
     let config = get_admin_json(port, "/api/config").await;
     assert_eq!(
         config["providers"]["p1"]["models"],
-        json!(["m-plain", { "id": "m-named", "name": "Named", "contextWindow": 1000 }])
+        json!(["m-plain", { "id": "m-named", "name": "Named", "contextWindow": 1000 }, "org/model"])
     );
-    assert!(config["providers"]["p2"].get("models").is_none(), "{config}");
+    assert_eq!(config["providers"]["p2"]["models"], json!([]), "{config}");
     let providers = get_admin_json(port, "/api/providers").await;
     assert_eq!(providers[1]["models"], json!([]));
 
@@ -402,6 +416,8 @@ async fn management_wire_shapes_match_the_typescript_authority() {
               "displayNameSource": "fallback", "disabled": false },
             { "id": "m-named", "provider": "p1", "namespaced": "p1/m-named", "displayName": "Named",
               "displayNameSource": "provider", "disabled": false, "contextWindow": 1000 },
+            { "id": "org/model", "provider": "p1", "namespaced": "p1/org-model", "displayName": "p1/org-model",
+              "displayNameSource": "fallback", "disabled": false },
         ])
     );
     server.shutdown().await;

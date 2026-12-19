@@ -8,8 +8,45 @@ import type { ScenarioTrace, TurnTrace } from "./types";
  *   t4 every target is cooling: 503 combo_unavailable with Retry-After, nothing sent upstream.
  */
 
-export const R09_COMBO_UNAVAILABLE_MESSAGE =
-  "No available targets for combo (2 targets; target 1 (p1): cooldown; target 2 (p2): cooldown) (retry in ~1m)";
+const R09_COMBO_UNAVAILABLE_PREFIX =
+  "No available targets for combo (2 targets; target 1 (p1): cooldown; target 2 (p2): cooldown)";
+
+/** `formatClientRetryIn` (src/lib/client-retry-after.ts) for whole seconds. */
+export function formatRetryIn(seconds: number): string {
+  const s = Math.max(1, seconds);
+  if (s < 60) return s + "s";
+  const minutes = Math.ceil(s / 60);
+  if (minutes < 60) return minutes + "m";
+  const hours = Math.ceil(minutes / 60);
+  return hours < 24 ? hours + "h" : Math.ceil(hours / 24) + "d";
+}
+
+/**
+ * The refusal message for a given Retry-After: both engines build the advice from the header
+ * they send, so ~58s and ~1m are equally valid depending on how long the first turns took.
+ */
+export function r09ComboUnavailableMessage(retryAfterSeconds: number): string {
+  return R09_COMBO_UNAVAILABLE_PREFIX + " (retry in ~" + formatRetryIn(retryAfterSeconds) + ")";
+}
+
+const RETRY_ADVICE_PLACEHOLDER = "<retry advice checked per engine>";
+
+/**
+ * R09 turn[3] with its remaining-cooldown advice replaced: the header and the message suffix
+ * depend on how long each engine took to reach the fourth turn, so validateR09Invariants checks
+ * them per engine (55..60 s, suffix derived from the header) and the diff compares the rest.
+ */
+export function withR09RetryAdviceNormalized(turn: TurnTrace): TurnTrace {
+  const headers = { ...turn.headers };
+  if ("retry-after" in headers) headers["retry-after"] = RETRY_ADVICE_PLACEHOLDER;
+  const error = turn.jsonBody?.error;
+  if (!error || typeof error !== "object" || Array.isArray(error)) return { ...turn, headers };
+  const record = error as Record<string, unknown>;
+  const message = typeof record.message === "string" && record.message.startsWith(R09_COMBO_UNAVAILABLE_PREFIX)
+    ? R09_COMBO_UNAVAILABLE_PREFIX + " (retry in ~" + RETRY_ADVICE_PLACEHOLDER + ")"
+    : record.message;
+  return { ...turn, headers, jsonBody: { ...turn.jsonBody, error: { ...record, message } } };
+}
 
 /**
  * Declared projection, reported in the run evidence: how the final combo target's pre-output
@@ -20,7 +57,7 @@ export const R09_COMBO_UNAVAILABLE_MESSAGE =
  * closeReason; every other turn, dispatch, row and usage total is compared exactly.
  */
 export const R09_DECLARED_PROJECTION =
-  "R09 turn[2]: final combo target pre-output failure compared by class (TS HTTP 503 JSON envelope vs ocx-host SSE response.failed)";
+  "R09 turn[2]: final combo target pre-output failure compared by class (TS HTTP 503 JSON envelope vs ocx-host SSE response.failed); turn[3] Retry-After and its retry advice checked per engine";
 
 export interface PreOutputFailureClass {
   failedBeforeOutput: boolean;
@@ -39,7 +76,10 @@ function canonical(value: unknown): unknown {
 export function preOutputFailureClass(turn: TurnTrace): PreOutputFailureClass | null {
   if (turn.sse) {
     const tuple = turn.sse.terminalTuple;
-    if (turn.status !== 200 || !tuple || tuple.responseStatus !== "failed") return null;
+    // Exactly one terminal, and it is the failure: a later response.completed would otherwise
+    // hide behind the first tuple the parser keeps.
+    if (turn.status !== 200 || turn.sse.terminalCount !== 1 || !tuple
+      || tuple.type !== "response.failed" || tuple.responseStatus !== "failed") return null;
     return { failedBeforeOutput: turn.sse.textConcat === "" && turn.sse.functionCalls.length === 0, code: tuple.errorCode };
   }
   const error = turn.jsonBody?.error;
@@ -66,7 +106,9 @@ export function validateR09Invariants(trace: ScenarioTrace): string[] {
   if (t4.status !== 503 || err?.code !== "combo_unavailable" || err.type !== "server_error") {
     errors.push("R09 turn[3]: expected 503 combo_unavailable, got status=" + t4.status + " " + t4.rawBodyText.slice(0, 200));
   } else {
-    if (err.message !== R09_COMBO_UNAVAILABLE_MESSAGE) errors.push("R09 turn[3]: message " + JSON.stringify(err.message));
+    if (err.message !== r09ComboUnavailableMessage(retryAfter)) {
+      errors.push("R09 turn[3]: message " + JSON.stringify(err.message) + " does not match Retry-After " + JSON.stringify(t4.headers["retry-after"]));
+    }
     const want = { cause: "transient", targets: 2, attempted: 0, causes: { transient: 2 } };
     if (JSON.stringify(canonical(err.combo)) !== JSON.stringify(canonical(want))) {
       errors.push("R09 turn[3]: combo diagnostics " + JSON.stringify(err.combo));

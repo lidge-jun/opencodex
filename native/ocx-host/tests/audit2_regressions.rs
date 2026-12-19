@@ -199,7 +199,7 @@ async fn p1_h4_combo_budget_allows_five_plus_targets() {
                 base_url: format!("http://127.0.0.1:{port}/v1"),
                 auth_mode: Some("key".to_owned()),
                 api_key: Some("k".to_owned()),
-                models: vec![],
+                models: None,
                 transient_retry_on_5xx: None,
                 allow_private_network: Some(true),
                 upstream_websocket: Some(false),

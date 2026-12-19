@@ -139,9 +139,17 @@ async fn x1_all_targets_cooling_refuses_without_sending_and_direct_routes_are_un
     let retry: u64 = headers[RETRY_AFTER].to_str().unwrap().parse().unwrap();
     assert!((55..=60).contains(&retry), "Retry-After {retry}");
     // `comboUnavailable`: exclusion reasons, retry advice and the `combo` diagnostics.
+    // The advice is built from the same Retry-After: a slow run that leaves 58 s reads "~58s".
+    let advice = if retry < 60 {
+        format!("{retry}s")
+    } else {
+        "1m".to_owned()
+    };
     assert_eq!(
         body["error"]["message"],
-        "No available targets for combo (2 targets; target 1 (p1): cooldown; target 2 (p2): cooldown) (retry in ~1m)"
+        format!(
+            "No available targets for combo (2 targets; target 1 (p1): cooldown; target 2 (p2): cooldown) (retry in ~{advice})"
+        )
     );
     assert_eq!(
         body["error"]["combo"],

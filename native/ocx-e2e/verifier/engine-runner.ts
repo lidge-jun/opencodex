@@ -450,8 +450,11 @@ export function buildIsolatedConfig(
       apiKey: R10_SECRET_SENTINELS[0],
       allowPrivateNetwork: true,
       upstreamWebsocket: false,
-      models: ["m-r10"],
+      // A native id with its own slash: TS advertises it as routedSlug "p3/org-r10-model".
+      models: ["m-r10", "org/r10-model"],
     };
+    // Set but empty: /api/config echoes the stored field as written.
+    (config.providers.p1 as Record<string, unknown>).models = [];
   }
   return config;
 }
@@ -1119,6 +1122,7 @@ export async function executeScenario(
   const beforeLogCount = beforeLogs.logs.length;
   await resetUpstream(upstreamBaseUrl, scenario);
   const turns: TurnTrace[] = [];
+  let r10TurnWindow: { startedAtMs: number; finishedAtMs: number } | null = null;
 
   if (scenario === "R01") {
     const gate = createGateReleaser(upstreamBaseUrl, "r01_completion");
@@ -1328,6 +1332,7 @@ export async function executeScenario(
       );
     }
   } else if (scenario === "R10") {
+    r10TurnWindow = { startedAtMs: Date.now(), finishedAtMs: 0 };
     turns.push(
       await sendResponsesRequest({
         engineBaseUrl: engine.baseUrl,
@@ -1336,6 +1341,7 @@ export async function executeScenario(
         body: { model: "p2/m2", stream: true, input: [{ role: "user", content: "r10-usage-row" }] },
       }),
     );
+    r10TurnWindow.finishedAtMs = Date.now();
   } else if (scenario === "R08") {
     turns.push(
       await sendResponsesRequest({
@@ -1409,7 +1415,7 @@ export async function executeScenario(
     upstream = await inspectUpstream(upstreamBaseUrl);
   }
 
-  const dashboard: DashboardProbe | null = scenario === "R10" ? await collectDashboardProbe(engine) : null;
+  const dashboard: DashboardProbe | null = scenario === "R10" ? await collectDashboardProbe(engine, r10TurnWindow) : null;
 
   return {
     engine: engine.kind,
