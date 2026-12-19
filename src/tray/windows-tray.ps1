@@ -489,7 +489,7 @@ $script:pendingDeadline = 0L
 $script:pendingOldProxyPid = $null
 $script:pendingProcess = $null
 
-function Set-PendingAction([string]$Action, [int]$TimeoutSeconds) {
+function Set-PendingAction([string]$Action, [long]$TimeoutSeconds) {
   if ($null -ne $script:pendingAction) {
     Write-ActionLog "$Action ignored because $($script:pendingAction) is still pending"
     return $false
@@ -517,13 +517,15 @@ function Get-StopWatchdogSeconds {
   $raw = [Environment]::GetEnvironmentVariable("OCX_STOP_DEADLINE_MS")
   if ($null -ne $raw) {
     $trimmed = $raw.Trim()
+    # Match the CLI parser: leading zeros are part of the numeric text, not its length.
+    $digits = $trimmed -replace '^0+', ''
     $parsed = 0L
-    if ($trimmed -match '^[0-9]+$' -and $trimmed.Length -le 16 -and
-        [long]::TryParse($trimmed, [ref]$parsed) -and $parsed -gt 0 -and $parsed -le 9007199254740991L) {
+    if ($trimmed -match '^[0-9]+$' -and $digits.Length -gt 0 -and $digits.Length -le 16 -and
+        [long]::TryParse($digits, [ref]$parsed) -and $parsed -gt 0 -and $parsed -le 9007199254740991L) {
       $budgetMs = [Math]::Max($budgetMs, $parsed)
     }
   }
-  return [int][Math]::Ceiling($budgetMs / 1000.0) + 15
+  return [long][Math]::Ceiling($budgetMs / 1000.0) + 15L
 }
 
 function Complete-PendingAction([bool]$Success) {
@@ -588,6 +590,8 @@ function Update-TrayState {
   if ($cameOnline) {
     # A restart-safety reading belongs to the listener that produced it. Route or
     # service changes during an outage can invalidate it before a fresh probe returns.
+    # A probe launched before the outage must not settle into the cache afterward.
+    if ($null -ne $script:startupProbeProcess) { Stop-StartupHealthProbe }
     $script:startupHealth = $null
     $script:startupHealthCheckedAt = 0L
   }

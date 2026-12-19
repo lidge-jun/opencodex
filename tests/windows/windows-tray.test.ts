@@ -373,9 +373,12 @@ describe("Windows tray packaging and command safety", () => {
     const startBudget = source.match(/Set-PendingAction "Start Proxy" (\d+)/);
     expect(startBudget).not.toBeNull();
     expect(Number(startBudget![1])).toBeGreaterThanOrEqual(75);
-    expect(source).toContain('Set-PendingAction "Stop Proxy" (Get-StopWatchdogSeconds)');
+    expect(source).toContain("function Set-PendingAction([string]$Action, [long]$TimeoutSeconds)");
+    const stopHandler = source.slice(source.indexOf('$stopItem.add_Click'), source.indexOf('$restartItem.add_Click'));
+    expect(stopHandler).toContain('if (-not (Set-PendingAction "Stop Proxy" (Get-StopWatchdogSeconds))) { return }');
+    expect(stopHandler).toContain('$stopProcess = Start-OcxCommand @("stop") -TrackExit');
     expect(source).toContain("$budgetMs = 60000L");
-    expect(source).toContain("return [int][Math]::Ceiling($budgetMs / 1000.0) + 15");
+    expect(source).toContain("return [long][Math]::Ceiling($budgetMs / 1000.0) + 15L");
     expect(DEFAULT_WINDOWS_STOP_DEADLINE_MS).toBe(60_000);
     const restartBudget = source.match(/Set-PendingAction "Restart Proxy" (\d+)/);
     expect(restartBudget).not.toBeNull();
@@ -478,6 +481,8 @@ describe("Windows tray packaging and command safety", () => {
     expect(onlineIdx).toBeGreaterThanOrEqual(0);
     expect(proxyPidIdx).toBeGreaterThan(onlineIdx);
     expect(cameOnlineIdx).toBeGreaterThan(proxyPidIdx);
+    const cameOnlineBlock = tick.slice(cameOnlineIdx, tick.indexOf("$script:wasOnline = $script:online", cameOnlineIdx));
+    expect(cameOnlineBlock).toContain("Stop-StartupHealthProbe");
     expect(tick).not.toContain("$health.status -eq");
     expect(tray).toMatch(/function sourceTrayScriptPath\(\): string \{\s*return join\(import\.meta\.dir, "windows-tray\.ps1"\);/);
     expect(tray).toContain("const sourceScript = sourceTrayScriptPath();");
@@ -1328,10 +1333,13 @@ describe("Windows tray packaging and command safety", () => {
     if (process.platform !== "win32") return;
     const verdict = await runTrayLivenessDriver("StopWatchdog");
     expect(verdict.ticks).toEqual([
-      { value: null, watchdog: 75 },
-      { value: "120000", watchdog: 135 },
-      { value: "bad", watchdog: 75 },
-      { value: "9007199254740992", watchdog: 75 },
+      { value: null, watchdog: 75, stopAccepted: true },
+      { value: "120000", watchdog: 135, stopAccepted: true },
+      { value: "000000000000120000", watchdog: 135, stopAccepted: true },
+      { value: "bad", watchdog: 75, stopAccepted: true },
+      { value: "9007199254740992", watchdog: 75, stopAccepted: true },
+      { value: "9007199254740991", watchdog: 9007199254756, stopAccepted: true },
+      { value: "0009007199254740992", watchdog: 75, stopAccepted: true },
     ]);
   }, { timeout: SPAWN_BUDGET_MS });
 });
