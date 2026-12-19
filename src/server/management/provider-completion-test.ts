@@ -3,6 +3,7 @@
  * Unsupported transports: TLS profiles, HTTP version pins, enabled pacing, custom fetch + proxy.
  * Adding an exclusion requires a regression test. No retries, failover, or output preview.
  */
+import { randomUUID } from "node:crypto";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { routedProviderConfig } from "../../providers/routed-config";
 import { PROVIDER_REGISTRY } from "../../providers/registry";
@@ -86,7 +87,7 @@ function nativeModel(config: OcxConfig, name: string, row: OcxProviderConfig, mo
   const known = new Set([...(row.models ?? []), ...Object.keys(row.modelAliases ?? {})]);
   return known.has(model) ? model : resolveModelAlias(config, row, known, model, name) ?? model;
 }
-function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: string) {
+function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: string, probeKey: string) {
   const resolved = routedProviderConfig(name, row);
   const native = nativeModel(config, name, resolved, model);
   const wireProvider = resolveWireProtocolOverride(name, native, resolved);
@@ -94,8 +95,8 @@ function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: 
   if (wire !== "openai-chat" && wire !== "openai-responses") throw new Error("unsupported adapter");
   const destination = resolved.adapter === "openai-responses" ? { ...resolved, adapter: "openai-chat" as const } : resolved;
   const routed = resolveOpenCodeGoTransport(wireProvider, `provider-completion-test:${name}:${model}`, destination);
-  const transport = wire === "openai-chat" ? openAIChatTransport(routed)
-    : buildResponsesTransport(routed, { headers: new Headers() });
+  const transport = wire === "openai-chat" ? openAIChatTransport(routed, { probeKey })
+    : buildResponsesTransport(routed, { headers: new Headers() }, { probeKey });
   const headers = new Headers(transport.headers);
   headers.set("Accept", "text/event-stream");
   const wireModel = routed.modelSuffixBracketStrip ? stripBracketedModelSuffix(native) : native;
@@ -203,8 +204,9 @@ export async function runProviderCompletionTest(
   let resolved: OcxProviderConfig;
   try { resolved = routedProviderConfig(name, row); } catch { return fail("credential_missing"); }
   if (resolved.authMode === "key" && !resolved.keyOptional && !resolved.apiKey?.trim()) return fail("credential_missing");
+  const probeKey = randomUUID();
   let authority: ReturnType<typeof derive>;
-  try { authority = derive(config, name, row, model); } catch { return fail("network"); }
+  try { authority = derive(config, name, row, model, probeKey); } catch { return fail("network"); }
   const secrets = [authority.routed.apiKey, ...Object.values(authority.routed.headers ?? {}),
     ...[...authority.headers].filter(([name]) => name === "authorization" || name === "x-api-key").map(([, value]) => value)];
   result.wire = authority.wire;
@@ -233,7 +235,7 @@ export async function runProviderCompletionTest(
         try {
           const current = config.providers[name];
           return current === row && !current.disabled && !transportExclusion(current)
-            && derive(config, name, current, model).fingerprint === authority.fingerprint
+            && derive(config, name, current, model, probeKey).fingerprint === authority.fingerprint
             && (!authority.routed.apiKey || providerApiKeySelectionIsCurrent(config, name, authority.routed));
         } catch { return false; }
       },

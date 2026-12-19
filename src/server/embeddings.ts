@@ -182,7 +182,8 @@ async function serveEmbeddings(
     let transport: ReturnType<typeof openAIChatTransport>;
     let url: string;
     try {
-      transport = openAIChatTransport(active);
+      // Embeddings targets `/embeddings`, outside Command Code's chat/messages/responses session contract.
+      transport = openAIChatTransport(active, false);
     } catch {
       return finish(formatErrorResponse(400, "invalid_request_error", MISSING_CREDENTIAL));
     }

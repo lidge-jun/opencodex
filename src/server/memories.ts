@@ -9,11 +9,13 @@ import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../co
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { formatCodexProviderForLog } from "../codex/routing";
 import { listOpenAiForwardSidecarCandidates } from "../providers/openai-sidecar";
+import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers-destination";
 import { clearableDeadline, type ClearableDeadline } from "../lib/abort";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { formatClientRetryAfter } from "../lib/client-retry-after";
 import type { AdmissionLease } from "../lib/admission";
 import type { OcxConfig } from "../types";
+import { admissionScopeDenial } from "./admission-model-scope";
 import { ForwardAdmissionCredentialError, validateForwardAdmissionCredential, type DataPlaneAdmission } from "./auth-cors";
 import { readBoundedJsonRequestBody } from "./request-decompress";
 import { codexLogAccountId, decodeRequestErrorResponse } from "./responses";
@@ -56,6 +58,11 @@ async function relay(
     if (err instanceof ForwardAdmissionCredentialError) return formatErrorResponse(401, "authentication_error", err.message);
     throw err;
   }
+  // The service selects the model. The local "memories" quota label grants no model access.
+  const denied = admissionScopeDenial(config, admission, undefined, {
+    providerName: OPENAI_CODEX_PROVIDER_ID, modelId: undefined,
+  });
+  if (denied) return denied;
   let body: unknown;
   try { body = await readBoundedJsonRequestBody(req, MAX_BYTES, undefined, { signal: deadline.signal }); }
   catch (err) { return cancelled(req, deadline) ?? decodeRequestErrorResponse(err, "memories"); }
@@ -95,6 +102,7 @@ async function relay(
     const value = req.headers.get(key); if (value !== null) headers.set(key, value);
   }
   const stopped = cancelled(req, deadline); if (stopped) return stopped;
+  let dispatchAdmission = admission;
   if (revalidateAdmission) {
     const current = revalidateAdmission();
     if (!current || !admission || current.kind !== admission.kind || current.source !== admission.source
@@ -102,7 +110,13 @@ async function relay(
       || (current.kind === "configured" && (admission.kind !== "configured" || current.keyId !== admission.keyId))) {
       return formatErrorResponse(401, "authentication_error", "API key changed during this request; retry with current credentials");
     }
+    dispatchAdmission = current;
   }
+  // The key can retain its identity while its policy changes during account selection.
+  const dispatchDenied = admissionScopeDenial(config, dispatchAdmission, undefined, {
+    providerName: candidate.providerName, modelId: undefined,
+  });
+  if (dispatchDenied) return dispatchDenied;
   let response: Response | undefined;
   try {
     response = await fetch(`${candidate.provider.baseUrl}/memories/trace_summarize`, {
