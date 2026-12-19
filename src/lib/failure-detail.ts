@@ -8,6 +8,7 @@ export const FAILURE_DETAIL_CODES = [
   "header_timeout",
   "connect_timeout",
   "connect_failed",
+  "connection_reset",
   "client_closed",
   "body_stall",
   "body_overflow",

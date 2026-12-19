@@ -12,6 +12,7 @@ describe("failure detail renders as proxy-owned localized text", () => {
   test("each closed code renders, with its bounded parameter", () => {
     expect(failureDetailLabel({ code: "header_timeout" }, t)).toBe("Timed out waiting for response headers");
     expect(failureDetailLabel({ code: "header_timeout", value: 300 }, t)).toBe("Timed out waiting for response headers after 300 ms");
+    expect(failureDetailLabel({ code: "connection_reset" }, t)).toBe("The connection was reset before the provider responded");
     expect(failureDetailLabel({ code: "body_overflow", value: 1024 }, t)).toBe("The response body exceeded 1024 bytes");
     expect(failureDetailLabel({ code: "provider_error", type: "permission_error" }, t)).toBe("The provider returned an error (permission_error)");
     expect(failureDetailLabel({ code: "provider_error" }, t)).toBe("The provider returned an error");

@@ -8,6 +8,7 @@ import {
   isNonReplayableResponse,
   carryReplayRefusal, hasClientReplayVeto, isAutomaticReplayBlocked,
   isReplayRefusalResponse,
+  replayRefusalDetail,
   UPSTREAM_RESET_REPLAY_REFUSED_CODE,
   prepareSameTarget429Wait,
   releaseResponseBodyBestEffort,
@@ -906,6 +907,8 @@ describe("operator-granted replacement of an ambiguous reset", () => {
       expect(response.status).toBe(429);
       expect(isNonReplayableResponse(response)).toBe(true);
       expect(isReplayRefusalResponse(response)).toBe(true);
+      // The replacement was answered, so nothing observed here explains the refusal.
+      expect(replayRefusalDetail(response)).toBeUndefined();
       expect(response.headers.get("x-should-retry")).toBe("false");
       expect((await response.json()).error.code).toBe(UPSTREAM_RESET_REPLAY_REFUSED_CODE);
       expect(cancelled).toBe(true);

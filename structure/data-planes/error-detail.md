@@ -59,7 +59,7 @@ through the disk reader. A row keeps:
   `FAILURE_DETAIL_CODES`, `value` a safe integer (milliseconds or bytes) kept only for codes that take one,
   `type` a closed provider error class (the Anthropic envelope types or a canonical Google RPC status
   name such as `INVALID_ARGUMENT`) and `finishReason` a member of the Gemini/Vertex FinishReason enum,
-  both kept only on `provider_error`. `recordLocalFailureDetail` in
+  both kept only on `provider_error`. A [replay refusal](replay-refusals.md#client-projection) made here records `header_timeout` or `connection_reset` when its transport saw the cause. `recordLocalFailureDetail` in
   `src/server/request-log-failure-detail.ts` takes the detail beside the English text it leaves on the
   context; `incompleteReasonDetail` maps the known `incomplete_details.reason` values (`max_output_tokens`,
   `upstream_stall_timeout`, `adapter_eof`), and an unknown reason stays on the context only. A relayed error
