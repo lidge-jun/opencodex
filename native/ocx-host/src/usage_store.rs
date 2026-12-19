@@ -118,15 +118,23 @@ impl LogStore {
 
     /// Read `usage.jsonl` back. Returns the store and the number of lines skipped as
     /// unreadable; a missing file is an empty store.
-    pub(crate) fn load_jsonl(path: &Path, now_ms: i64) -> (Self, u64) {
+    pub(crate) fn load_jsonl(path: &Path, now_ms: i64) -> io::Result<(Self, u64)> {
         Self::load_jsonl_with_limit(path, now_ms, crate::state::MAX_RETAINED_LOG_BYTES)
     }
 
-    pub(crate) fn load_jsonl_with_limit(path: &Path, now_ms: i64, limit: usize) -> (Self, u64) {
+    pub(crate) fn load_jsonl_with_limit(
+        path: &Path,
+        now_ms: i64,
+        limit: usize,
+    ) -> io::Result<(Self, u64)> {
         let mut store = Self::default();
         let Ok(file) = File::open(path) else {
-            return (store, 0);
+            return Ok((store, 0));
         };
+        // A writer can outlive the shutdown flush deadline. Refuse a busy
+        // snapshot instead of treating a Windows lock error as a corrupt row.
+        // BufReader owns the handle and holds the lock for the whole replay.
+        file.try_lock_shared()?;
         let mut skipped = 0u64;
         let mut reader = BufReader::new(file);
         let mut line = Vec::new();
@@ -161,7 +169,7 @@ impl LogStore {
                 Err(_) => skipped += 1,
             }
         }
-        (store, skipped)
+        Ok((store, skipped))
     }
 }
 

@@ -394,14 +394,6 @@ fn resolve_sse_idle_timeout_ms() -> u64 {
 
 impl HostState {
     pub fn new(config: HostConfig, home_dir: PathBuf, admin_token: String, port: u16) -> Arc<Self> {
-        // Read history before the writer can append to the same file.
-        let usage_path = home_dir.join("usage.jsonl");
-        let (logs, skipped) = LogStore::load_jsonl(&usage_path, unix_now_ms());
-        if skipped > 0 {
-            diagnostics::emit(format!(
-                "usage.jsonl reload skipped {skipped} unreadable lines"
-            ));
-        }
         // Without a stored secret /healthz omits the proof, as TS does for an invalid secret.
         let attestation_pending = match crate::attestation::create_secret() {
             Ok(secret) => Some(secret),
@@ -422,7 +414,7 @@ impl HostState {
             turn_state: AtomicUsize::new(0),
             drain_notify: Notify::new(),
             next_request_seq: AtomicU64::new(1),
-            logs: Mutex::new(logs),
+            logs: Mutex::new(LogStore::default()),
             usage_writer,
             started_at: Instant::now(),
             home_lock: Mutex::new(None),
@@ -460,6 +452,17 @@ impl HostState {
             }
             Err(fs::TryLockError::Error(err)) => return Err(err),
         }
+        // A predecessor can still be appending when this state is constructed.
+        // Reload only after ownership transfers, and before accepting requests.
+        // On failure the local file drops, leaving the home free for a retry.
+        let usage_path = self.home_dir.join("usage.jsonl");
+        let (logs, skipped) = LogStore::load_jsonl(&usage_path, unix_now_ms())?;
+        if skipped > 0 {
+            diagnostics::emit(format!(
+                "usage.jsonl reload skipped {skipped} unreadable lines"
+            ));
+        }
+        *self.logs.lock().unwrap_or_else(|e| e.into_inner()) = logs;
         *self.home_lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
         Ok(())
     }
@@ -733,7 +736,8 @@ mod tests {
             writeln!(file, "{line}").unwrap();
         }
         drop(file);
-        let (store, skipped) = LogStore::load_jsonl_with_limit(&path, unix_now_ms(), last_len);
+        let (store, skipped) =
+            LogStore::load_jsonl_with_limit(&path, unix_now_ms(), last_len).unwrap();
         fs::remove_file(path).unwrap();
         assert_eq!(skipped, 0);
         assert_eq!(store.retained_bytes, last_len);
@@ -825,7 +829,10 @@ mod tests {
         append_usage_line(&mut open(), "{}", 11).unwrap();
         open().write_all(b"{}").unwrap();
         append_usage_line(&mut open(), "{}", 17).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n{}\n{\n{}\n{}\n{}\n");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{}\n{}\n{\n{}\n{}\n{}\n"
+        );
         fs::remove_file(path).unwrap();
     }
 }

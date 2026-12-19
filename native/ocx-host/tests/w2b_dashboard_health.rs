@@ -274,6 +274,28 @@ fn entry(id: &str, at: SystemTime, tokens: u64) -> RequestLogEntry {
     }
 }
 
+#[test]
+fn usage_reload_waits_for_ownership_and_preserves_the_last_append() {
+    let home = TestHome::new("usage_handoff");
+    let make_state =
+        || ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    let first = make_state();
+    first.acquire_home_lock().unwrap();
+    let mut log = ocx_host::usage_store::open_usage_log(&home.dir.join("usage.jsonl")).unwrap();
+    log.try_lock().unwrap();
+    let replacement = make_state();
+    assert!(replacement.acquire_home_lock().is_err());
+    serde_json::to_writer(&mut log, &entry("last", SystemTime::now(), 42)).unwrap();
+    first.release_home_lock();
+    // A timed-out shutdown can leave a writer holding the append lock.
+    assert!(replacement.acquire_home_lock().is_err());
+    drop(log);
+    replacement.acquire_home_lock().unwrap();
+    assert_eq!(replacement.snapshot_logs().0, 1);
+    assert_eq!(replacement.summarize_usage().total_tokens, 42);
+    replacement.release_home_lock();
+}
+
 #[tokio::test]
 async fn usage_survives_restart_and_filters_by_utc_day_range() {
     let home = TestHome::new("w2b_usage");
