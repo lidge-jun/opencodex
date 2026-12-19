@@ -655,12 +655,15 @@ function Update-TrayState {
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $elapsed = $now - $script:pendingStarted
     $reached = ($script:pendingAction -eq "Start Proxy" -and $script:online) -or
-      ($script:pendingAction -eq "Stop Proxy" -and -not $script:online) -or
       ($script:pendingAction -eq "Restart Proxy" -and $elapsed -gt 3000 -and $script:online -and $script:proxyPid -ne $script:pendingOldProxyPid)
     $commandFailed = $false
+    $commandCompleted = $false
     if ($null -ne $script:pendingProcess) {
       try {
-        $commandFailed = $script:pendingProcess.HasExited -and $script:pendingProcess.ExitCode -ne 0
+        if ($script:pendingProcess.HasExited) {
+          if ($script:pendingProcess.ExitCode -eq 0) { $commandCompleted = $true }
+          else { $commandFailed = $true }
+        }
       } catch {
         Write-ActionLog "pending process result inspection failed: $($_.Exception.GetType().Name)"
         # If we cannot inspect the tracked command, we cannot prove it is still
@@ -669,7 +672,16 @@ function Update-TrayState {
         $commandFailed = $true
       }
     }
+    # The CLI owns Stop and Restart teardown, restoration and replacement checks.
+    # Listener loss or a new PID observed while it is still running is only interim
+    # state; the exit status decides whether the action completed or failed.
+    $awaitsCommandResult = $null -ne $script:pendingProcess -and $script:pendingAction -ne "Start Proxy"
     if ($commandFailed) { Complete-PendingAction $false }
+    elseif ($awaitsCommandResult) {
+      if ($commandCompleted) { Complete-PendingAction $true }
+      elseif ($now -gt $script:pendingDeadline) { Complete-PendingAction $false }
+    }
+    elseif ($commandCompleted) { Complete-PendingAction $true }
     elseif ($reached) { Complete-PendingAction $true }
     elseif ($now -gt $script:pendingDeadline) { Complete-PendingAction $false }
   }
