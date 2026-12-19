@@ -458,6 +458,26 @@ describe("Windows tray packaging and command safety", () => {
     expect(launchCatch).toContain("Stop-StartupHealthProbe");
   });
 
+  test("tray liveness wiring uses the pure health predicate and installs the changed source", () => {
+    const source = readFileSync(repoPath("src", "tray", "windows-tray.ps1"), "utf8");
+    const tray = readFileSync(repoPath("src", "tray", "windows.ts"), "utf8");
+    const predicateIdx = source.indexOf("function Test-TrayHealthOnline");
+    const updateIdx = source.indexOf("function Update-TrayState");
+    expect(predicateIdx).toBeGreaterThanOrEqual(0);
+    expect(updateIdx).toBeGreaterThan(predicateIdx);
+    const tick = source.slice(updateIdx, source.indexOf("\n$openItem.add_Click", updateIdx));
+    const onlineIdx = tick.indexOf("$script:online = Test-TrayHealthOnline $health $script:port $target.pid");
+    const proxyPidIdx = tick.indexOf("$script:proxyPid = if ($script:online)");
+    const cameOnlineIdx = tick.indexOf("$cameOnline = $script:online");
+    expect(onlineIdx).toBeGreaterThanOrEqual(0);
+    expect(proxyPidIdx).toBeGreaterThan(onlineIdx);
+    expect(cameOnlineIdx).toBeGreaterThan(proxyPidIdx);
+    expect(tick).not.toContain("$health.status -eq");
+    expect(tray).toMatch(/function sourceTrayScriptPath\(\): string \{\s*return join\(import\.meta\.dir, "windows-tray\.ps1"\);/);
+    expect(tray).toContain("const sourceScript = sourceTrayScriptPath();");
+    expect(tray).toContain("replaceWindowsTrayOwnedFile(entry.script, readFileSync(sourceScript));");
+  });
+
   test("drops CODEX_HOME for tray children only when the default home is still missing", () => {
     if (process.platform !== "win32") return;
     const directory = mkdtempSync(join(tmpdir(), "ocx-tray-env-"));
@@ -1019,5 +1039,265 @@ describe("Windows tray packaging and command safety", () => {
       removeTreeWithRetry(root);
     }
   });
+
+  type ScriptedLivenessResponse =
+    | { kind: "json"; body: (port: number) => Record<string, unknown>; refreshRuntimePid?: number }
+    | { kind: "httpError"; status: number; refreshRuntimePid?: number };
+
+  type LivenessTick = {
+    online: boolean;
+    proxyPid: number | null;
+    port: number;
+    statusText: string;
+    notifyText: string;
+    notifyIcon: string | null;
+    safetyText: string;
+    startEnabled: boolean;
+    stopEnabled: boolean;
+    restartEnabled: boolean;
+    updateVisible: boolean;
+    updateEnabled: boolean;
+    pendingAction: string | null;
+    startupHealthNull: boolean;
+    startupHealthStatus: string | null;
+    probeStarts: number;
+    notificationCount: number;
+    actionLogCount: number;
+  };
+
+  type LivenessVerdict = {
+    scenario: string;
+    results?: Record<string, boolean>;
+    ticks?: LivenessTick[];
+    notifications?: Array<{ title: string; text: string }>;
+    actionLog?: string[];
+    probeStarts?: number;
+  };
+
+  async function runTrayLivenessDriver(
+    scenario: "Predicate" | "ClientSequence" | "RestartPid" | "StartupProtected",
+    options: { initialPid?: number | null; responses?: ScriptedLivenessResponse[] } = {},
+  ): Promise<LivenessVerdict> {
+    const directory = mkdtempSync(join(tmpdir(), "ocx-tray-liveness-"));
+    const codexHome = join(directory, "codex");
+    const openCodexHome = join(directory, "ohome");
+    mkdirSync(codexHome, { recursive: true });
+    mkdirSync(openCodexHome, { recursive: true });
+    const resultPath = join(directory, "verdict.json");
+    let server: ReturnType<typeof Bun.serve> | undefined;
+    try {
+      const runtimePortPath = join(openCodexHome, "runtime-port.json");
+      if (scenario !== "Predicate") {
+        const responses = options.responses ?? [];
+        let requestIndex = 0;
+        let serverPort = 0;
+        const listening = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch: request => {
+            if (new URL(request.url).pathname !== "/healthz") {
+              return new Response("not found", { status: 404 });
+            }
+            const next = responses[Math.min(requestIndex, responses.length - 1)];
+            requestIndex += 1;
+            if (!next) return new Response("no scripted response", { status: 500 });
+            // Read-ListenTarget runs before this request, so a refreshed runtime record
+            // written while answering becomes the target of the NEXT Update-TrayState tick.
+            if (next.refreshRuntimePid !== undefined) {
+              writeFileSync(runtimePortPath, JSON.stringify({
+                port: serverPort,
+                hostname: "127.0.0.1",
+                pid: next.refreshRuntimePid,
+              }));
+            }
+            if (next.kind === "httpError") {
+              return new Response("unavailable", { status: next.status });
+            }
+            return Response.json(next.body(serverPort));
+          },
+        });
+        server = listening;
+        serverPort = listening.port;
+        writeFileSync(runtimePortPath, JSON.stringify({
+          port: listening.port,
+          hostname: "127.0.0.1",
+          ...(options.initialPid === undefined || options.initialPid === null ? {} : { pid: options.initialPid }),
+        }));
+      }
+      const child = Bun.spawn([
+        windowsPowerShellPath(), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-File", helperPath("windows-tray-liveness-driver.ps1"),
+        "-TrayScriptPath", repoPath("src", "tray", "windows-tray.ps1"),
+        "-CodexHome", codexHome,
+        "-OpenCodexHome", openCodexHome,
+        "-ResultPath", resultPath,
+        "-Scenario", scenario,
+      ], {
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env },
+      });
+      const stdoutPromise = new Response(child.stdout).text();
+      const stderrPromise = new Response(child.stderr).text();
+      const finished = await Promise.race([
+        Promise.all([stdoutPromise, stderrPromise, child.exited])
+          .then(([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode })),
+        Bun.sleep(30_000).then(() => null),
+      ]);
+      if (!finished) {
+        try { child.kill(); } catch { /* already exited */ }
+        await Bun.sleep(500);
+        throw new Error(`${scenario}: liveness driver hung for 30s`);
+      }
+      const { stdout, stderr, exitCode } = finished;
+      expect(exitCode, `${scenario}: driver exit=${exitCode} stdout=${stdout.slice(0, 500)} stderr=${stderr.slice(0, 500)}`).toBe(0);
+      expect(existsSync(resultPath), `${scenario}: driver exited 0 without writing ${resultPath}`).toBe(true);
+      return JSON.parse(readFileSync(resultPath, "utf8")) as LivenessVerdict;
+    } finally {
+      if (server) await server.stop(true);
+      removeTreeWithRetry(directory);
+    }
+  }
+
+  test("tray liveness predicate accepts Home ok and connected-client health while rejecting invalid identities", async () => {
+    if (process.platform !== "win32") return;
+    const verdict = await runTrayLivenessDriver("Predicate");
+    expect(verdict.scenario).toBe("Predicate");
+    expect(verdict.results).toEqual({
+      homeOk: true,
+      homeOkNoTargetPid: true,
+      clientOk: true,
+      clientOkNoTargetPid: true,
+      nullHealth: false,
+      missingStatusAndRole: false,
+      explicitNullStatus: false,
+      emptyStatus: false,
+      errorStatusWithClientRole: false,
+      arrayStatusWithClientRole: false,
+      arrayStatusMultipleWithClientRole: false,
+      nullRole: false,
+      emptyRole: false,
+      wrongRole: false,
+      arrayRole: false,
+      arrayRoleMultiple: false,
+      wrongServiceHome: false,
+      wrongServiceClient: false,
+      missingService: false,
+      wrongPortHome: false,
+      wrongPortClient: false,
+      staleTargetPidHome: false,
+      staleTargetPidClient: false,
+    });
+  }, { timeout: SPAWN_BUDGET_MS });
+
+  test("tray liveness UI treats connected-client health as online and clears stale pids after an outage", async () => {
+    if (process.platform !== "win32") return;
+    const verdict = await runTrayLivenessDriver("ClientSequence", {
+      initialPid: 4343,
+      responses: [
+        { kind: "json", body: port => ({ service: "opencodex", role: "client", pid: 4343, port }) },
+        { kind: "httpError", status: 503, refreshRuntimePid: 6262 },
+        { kind: "json", body: port => ({ status: "ok", service: "opencodex", pid: 6262, port }) },
+      ],
+    });
+    expect(verdict.scenario).toBe("ClientSequence");
+    expect(verdict.ticks).toHaveLength(3);
+    const [client, outage, home] = verdict.ticks!;
+    expect(client.online).toBe(true);
+    expect(client.proxyPid).toBe(4343);
+    expect(client.statusText).toBe(`Proxy: Online (port ${client.port})`);
+    expect(client.notifyText).toBe("opencodex: Online");
+    expect(client.safetyText).toBe("Restart safety: unavailable");
+    expect(client.notifyIcon).toBe("warning-base");
+    expect(client.startEnabled).toBe(false);
+    expect(client.stopEnabled).toBe(true);
+    expect(client.restartEnabled).toBe(true);
+    expect(client.startupHealthNull).toBe(true);
+    expect(client.pendingAction).toBeNull();
+    expect(client.actionLogCount).toBe(0);
+    expect(client.probeStarts).toBe(1);
+    expect(outage.online).toBe(false);
+    expect(outage.proxyPid).toBeNull();
+    expect(outage.statusText).toBe("Proxy: Offline");
+    expect(outage.notifyText).toBe("opencodex: Offline");
+    expect(outage.safetyText).toBe("Restart safety: start the proxy to inspect");
+    expect(outage.notifyIcon).toBe("offline-base");
+    expect(outage.startEnabled).toBe(true);
+    expect(outage.stopEnabled).toBe(false);
+    expect(outage.restartEnabled).toBe(false);
+    expect(outage.pendingAction).toBeNull();
+    expect(outage.actionLogCount).toBe(0);
+    expect(home.online).toBe(true);
+    expect(home.proxyPid).toBe(6262);
+    expect(home.statusText).toBe(`Proxy: Online (port ${home.port})`);
+    expect(home.notifyText).toBe("opencodex: Online");
+    expect(home.startEnabled).toBe(false);
+    expect(home.stopEnabled).toBe(true);
+    expect(home.restartEnabled).toBe(true);
+    expect(home.notifyIcon).toBe("warning-base");
+    expect(home.pendingAction).toBeNull();
+    expect(home.actionLogCount).toBe(0);
+    expect(verdict.notifications ?? []).toEqual([]);
+    expect(verdict.actionLog ?? []).toEqual([]);
+  }, { timeout: SPAWN_BUDGET_MS });
+
+  test("tray pending restart waits for a refreshed replacement pid", async () => {
+    if (process.platform !== "win32") return;
+    const verdict = await runTrayLivenessDriver("RestartPid", {
+      initialPid: 4242,
+      responses: [
+        { kind: "json", body: port => ({ status: "ok", service: "opencodex", pid: 4242, port }) },
+        {
+          kind: "json",
+          body: port => ({ status: "ok", service: "opencodex", pid: 5252, port }),
+          refreshRuntimePid: 5252,
+        },
+        { kind: "json", body: port => ({ status: "ok", service: "opencodex", pid: 5252, port }) },
+      ],
+    });
+    expect(verdict.scenario).toBe("RestartPid");
+    expect(verdict.ticks).toHaveLength(3);
+    const [samePid, staleTarget, replacement] = verdict.ticks!;
+    expect(samePid.online).toBe(true);
+    expect(samePid.proxyPid).toBe(4242);
+    expect(samePid.pendingAction).toBe("Restart Proxy");
+    expect(samePid.notificationCount).toBe(0);
+    expect(samePid.startEnabled).toBe(false);
+    expect(samePid.stopEnabled).toBe(false);
+    expect(samePid.restartEnabled).toBe(false);
+    expect(staleTarget.online).toBe(false);
+    expect(staleTarget.proxyPid).toBeNull();
+    expect(staleTarget.pendingAction).toBe("Restart Proxy");
+    expect(staleTarget.notificationCount).toBe(0);
+    expect(replacement.online).toBe(true);
+    expect(replacement.proxyPid).toBe(5252);
+    expect(replacement.pendingAction).toBeNull();
+    expect(replacement.notificationCount).toBe(1);
+    expect(verdict.notifications ?? []).toEqual([
+      { title: "opencodex", text: "Restart Proxy completed." },
+    ]);
+  }, { timeout: SPAWN_BUDGET_MS });
+
+  test("tray liveness keeps startup-safety icon selection independent of online status", async () => {
+    if (process.platform !== "win32") return;
+    const verdict = await runTrayLivenessDriver("StartupProtected", {
+      initialPid: 4343,
+      responses: [
+        { kind: "json", body: port => ({ service: "opencodex", role: "client", pid: 4343, port }) },
+      ],
+    });
+    expect(verdict.ticks).toHaveLength(1);
+    const tick = verdict.ticks![0];
+    expect(tick.online).toBe(true);
+    expect(tick.proxyPid).toBe(4343);
+    expect(tick.startupHealthNull).toBe(false);
+    expect(tick.startupHealthStatus).toBe("protected");
+    expect(tick.safetyText).toBe("Restart safety: Protected");
+    expect(tick.notifyIcon).toBe("online-base");
+    expect(tick.statusText).toBe(`Proxy: Online (port ${tick.port})`);
+    expect(tick.startEnabled).toBe(false);
+    expect(tick.stopEnabled).toBe(true);
+    expect(tick.restartEnabled).toBe(true);
+  }, { timeout: SPAWN_BUDGET_MS });
 });
 import { ManagementRequest as Request } from "../helpers/management-auth";
