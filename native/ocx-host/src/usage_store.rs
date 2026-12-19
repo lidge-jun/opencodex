@@ -63,6 +63,7 @@ impl UsageRange {
 pub(crate) struct LogStore {
     pub(crate) entries: VecDeque<(RequestLogEntry, usize)>,
     pub(crate) retained_bytes: usize,
+    pub(crate) persistence_warning: bool,
     pub(crate) total_count: u64,
     pub(crate) summary: UsageSummary,
     days: BTreeMap<i64, UsageSummary>,
@@ -128,13 +129,17 @@ impl LogStore {
         limit: usize,
     ) -> io::Result<(Self, u64)> {
         let mut store = Self::default();
-        let Ok(file) = File::open(path) else {
-            return Ok((store, 0));
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((store, 0)),
+            Err(e) => return Err(e),
         };
-        // A writer can outlive the shutdown flush deadline. Refuse a busy
-        // snapshot instead of treating a Windows lock error as a corrupt row.
-        // BufReader owns the handle and holds the lock for the whole replay.
+        // Hosts now retain ownership through the drain. Check for a busy file
+        // as well, e.g. when upgrading from a writer without that guarantee.
         file.try_lock_shared()?;
+        // A refused row leaves no record on disk. Warn conservatively when
+        // the remaining space cannot fit every admissible row plus its LF.
+        store.persistence_warning = crate::state::usage_near_limit(file.metadata()?.len());
         let mut skipped = 0u64;
         let mut reader = BufReader::new(file);
         let mut line = Vec::new();

@@ -30,6 +30,10 @@ const USAGE_WRITER_QUEUE_CAP: usize = 4096;
 pub(crate) const MAX_RETAINED_LOG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PENDING_LOG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_USAGE_FILE_BYTES: u64 = 128 * 1024 * 1024;
+
+pub(crate) fn usage_near_limit(length: u64) -> bool {
+    MAX_USAGE_FILE_BYTES.saturating_sub(length) <= MAX_PENDING_LOG_BYTES as u64
+}
 /// Held exclusively by the host serving a home directory.
 pub const HOME_LOCK_FILE: &str = "ocx-host.lock";
 /// P1-H2: MSB bit in `turn_state` atomically marks draining alongside active turn count.
@@ -122,9 +126,15 @@ pub struct UsageSummary {
     pub total_tokens: u64,
 }
 
+// Drop the last reference only after the sink returns, even when the host's
+// bounded shutdown flush timed out. No file handle is duplicated per row.
+type UsageLine = (String, String, Option<Arc<fs::File>>);
+
 #[derive(Default)]
 struct UsageWriterQueue {
-    lines: VecDeque<(String, String)>,
+    lines: VecDeque<UsageLine>,
+    home: Option<Arc<fs::File>>,
+    retired: bool,
     // Includes the line held by the worker until its sink returns.
     pending_bytes: usize,
     enqueued_seq: u64,
@@ -272,17 +282,28 @@ impl UsageLogWriter {
         }
     }
 
+    fn set_home(&self, file: Option<fs::File>) {
+        let previous = {
+            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.retired = file.is_none();
+            std::mem::replace(&mut q.home, file.map(Arc::new))
+        };
+        drop(previous);
+    }
+
     pub fn enqueue_line(&self, request_id: String, line: String) {
         let bytes = request_id.capacity().saturating_add(line.capacity());
         {
             let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
             if !q.shutdown
+                && !q.retired
                 && !q.worker_exited
                 && q.lines.len() < USAGE_WRITER_QUEUE_CAP
                 && bytes <= MAX_PENDING_LOG_BYTES.saturating_sub(q.pending_bytes)
             {
                 q.pending_bytes += bytes;
-                q.lines.push_back((request_id, line));
+                let home = q.home.clone();
+                q.lines.push_back((request_id, line, home));
                 q.enqueued_seq = q.enqueued_seq.saturating_add(1);
                 self.shared.work_cv.notify_one();
                 return;
@@ -375,8 +396,6 @@ pub struct HostState {
     logs: Mutex<LogStore>,
     usage_writer: Arc<UsageLogWriter>,
     started_at: Instant,
-    /// Exclusive `ocx-host.lock` in the home directory while this host serves.
-    home_lock: Mutex<Option<fs::File>>,
     /// Generated at construction, published by `publish_attestation_secret` after bind.
     attestation_pending: Mutex<Option<String>>,
     attestation_secret: OnceLock<String>,
@@ -417,7 +436,6 @@ impl HostState {
             logs: Mutex::new(LogStore::default()),
             usage_writer,
             started_at: Instant::now(),
-            home_lock: Mutex::new(None),
             attestation_pending: Mutex::new(attestation_pending),
             attestation_secret: OnceLock::new(),
             combo_cooldowns: ComboCooldowns::default(),
@@ -456,27 +474,28 @@ impl HostState {
         // Reload only after ownership transfers, and before accepting requests.
         // On failure the local file drops, leaving the home free for a retry.
         let usage_path = self.home_dir.join("usage.jsonl");
-        let (logs, skipped) = LogStore::load_jsonl(&usage_path, unix_now_ms())?;
+        let (mut logs, skipped) = match LogStore::load_jsonl(&usage_path, unix_now_ms()) {
+            Ok(history) => history,
+            // A directory in place of the ledger has no rows to recover.
+            // Keep the existing degraded-service behavior on this path.
+            Err(_) if usage_path.is_dir() => (LogStore::default(), 1),
+            Err(error) => return Err(error),
+        };
         if skipped > 0 {
+            logs.persistence_warning = true;
             diagnostics::emit(format!(
                 "usage.jsonl reload skipped {skipped} unreadable lines"
             ));
         }
         *self.logs.lock().unwrap_or_else(|e| e.into_inner()) = logs;
-        *self.home_lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+        self.usage_writer.set_home(Some(file));
         Ok(())
     }
 
-    /// Release the home directory once this host stops serving.
+    /// Close admission without waiting for I/O. Already admitted rows keep
+    /// ownership through their final write so replay cannot race the drain.
     pub fn release_home_lock(&self) {
-        let held = self
-            .home_lock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(file) = held {
-            let _ = file.unlock();
-        }
+        self.usage_writer.set_home(None);
     }
 
     /// Write the attestation secret for local verifiers once this process owns its
@@ -520,6 +539,15 @@ impl HostState {
 
     pub fn usage_write_failures(&self) -> u64 {
         self.usage_writer.failures()
+    }
+
+    pub fn usage_persistence_warning(&self) -> bool {
+        self.usage_write_failures() != 0
+            || self
+                .logs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .persistence_warning
     }
 
     pub fn port(&self) -> u16 {
@@ -730,8 +758,15 @@ mod tests {
         ));
         let mut file = fs::File::create_new(&path).unwrap();
         let mut last_len = 0;
-        for id in ["first", "second", "last"] {
-            let line = serde_json::to_string(&row(id)).unwrap();
+        let case: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/usage-retention-case.json")).unwrap();
+        let ids = case["ids"].as_array().unwrap();
+        for id in ids {
+            let entry = row(id.as_str().unwrap());
+            let usage = entry.usage.as_ref().unwrap();
+            assert_eq!(usage.input_tokens, case["inputTokens"]);
+            assert_eq!(usage.output_tokens, case["outputTokens"]);
+            let line = serde_json::to_string(&entry).unwrap();
             last_len = line.len();
             writeln!(file, "{line}").unwrap();
         }
@@ -741,10 +776,58 @@ mod tests {
         fs::remove_file(path).unwrap();
         assert_eq!(skipped, 0);
         assert_eq!(store.retained_bytes, last_len);
-        assert_eq!(store.entries.len(), 1);
-        assert_eq!(store.entries[0].0.request_id, "last");
-        assert_eq!(store.total_count, 3);
-        assert_eq!(store.summary.total_tokens, 9);
+        let retained: Vec<_> = store
+            .entries
+            .iter()
+            .map(|(row, _)| &row.request_id)
+            .collect();
+        assert_eq!(
+            serde_json::json!(retained),
+            case["rustRetainedAtLastRowBudget"]
+        );
+        assert_eq!(store.total_count, ids.len() as u64);
+        assert_eq!(store.summary.total_tokens, case["totalTokens"]);
+    }
+
+    #[test]
+    fn retiring_a_writer_keeps_ownership_until_the_last_admitted_write() {
+        let path = std::env::temp_dir().join(format!("usage-drain-{}.lock", std::process::id()));
+        let file = fs::File::create_new(&path).unwrap();
+        file.try_lock().unwrap();
+        let next = fs::File::options().write(true).open(&path).unwrap();
+        let (started, ready) = std::sync::mpsc::channel();
+        let (advance, resume) = std::sync::mpsc::channel();
+        let writer = UsageLogWriter::spawn_with_sink(move |id, _| {
+            started.send(id.to_owned()).unwrap();
+            resume.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(())
+        });
+        writer.set_home(Some(file));
+        writer.enqueue_line("first".into(), "{}".into());
+        writer.enqueue_line("last".into(), "{}".into());
+        let timeout = Duration::from_secs(2);
+        assert_eq!(ready.recv_timeout(timeout).unwrap(), "first");
+        assert!(!writer.flush_bounded(Duration::ZERO));
+        writer.set_home(None);
+        writer.enqueue_line("late".into(), "{}".into());
+        assert_eq!(writer.failures(), 2); // flush timeout and late admission
+        assert!(matches!(next.try_lock(), Err(fs::TryLockError::WouldBlock)));
+        advance.send(()).unwrap();
+        assert_eq!(ready.recv_timeout(timeout).unwrap(), "last");
+        assert!(matches!(next.try_lock(), Err(fs::TryLockError::WouldBlock)));
+        advance.send(()).unwrap();
+        assert!(writer.flush_bounded(timeout));
+        next.try_lock().unwrap();
+        drop(next);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn disk_warning_covers_a_refused_row_before_the_file_is_full() {
+        let boundary = MAX_USAGE_FILE_BYTES - MAX_PENDING_LOG_BYTES as u64;
+        assert!(!usage_near_limit(boundary - 1));
+        assert!(usage_near_limit(boundary));
+        assert!(usage_near_limit(MAX_USAGE_FILE_BYTES));
     }
 
     #[test]

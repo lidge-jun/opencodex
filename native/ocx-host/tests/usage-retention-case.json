@@ -1,0 +1,8 @@
+{
+  "ids": ["first", "second", "last"],
+  "inputTokens": 1,
+  "outputTokens": 2,
+  "totalTokens": 9,
+  "tsRetained": ["first", "second", "last"],
+  "rustRetainedAtLastRowBudget": ["last"]
+}

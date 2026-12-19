@@ -211,6 +211,7 @@ pub fn handle_logs(state: &HostState) -> Response<RespBody> {
             "generatedAt": now_iso8601_utc(),
             "total": total,
             "logs": logs,
+            "usagePersistenceWarning": state.usage_persistence_warning(),
         }),
     )
 }
@@ -245,6 +246,7 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
             "since": since,
             "generatedAt": now_iso8601_utc(),
             "summary": summary,
+            "usagePersistenceWarning": state.usage_persistence_warning(),
         }),
     )
 }

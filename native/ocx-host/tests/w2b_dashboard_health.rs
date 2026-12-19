@@ -287,13 +287,35 @@ fn usage_reload_waits_for_ownership_and_preserves_the_last_append() {
     assert!(replacement.acquire_home_lock().is_err());
     serde_json::to_writer(&mut log, &entry("last", SystemTime::now(), 42)).unwrap();
     first.release_home_lock();
-    // A timed-out shutdown can leave a writer holding the append lock.
+    // An older writer can still hold the append lock at handoff.
     assert!(replacement.acquire_home_lock().is_err());
     drop(log);
     replacement.acquire_home_lock().unwrap();
     assert_eq!(replacement.snapshot_logs().0, 1);
     assert_eq!(replacement.summarize_usage().total_tokens, 42);
+    assert!(!replacement.usage_persistence_warning());
     replacement.release_home_lock();
+}
+
+#[cfg(windows)]
+#[test]
+fn inaccessible_usage_file_is_not_treated_as_empty() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = TestHome::new("usage_denied");
+    let path = home.dir.join("usage.jsonl");
+    let record = serde_json::to_vec(&entry("prior", SystemTime::now(), 7)).unwrap();
+    fs::write(&path, record).unwrap();
+    let busy = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let state = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    assert!(state.acquire_home_lock().is_err());
+    drop(busy);
+    state.acquire_home_lock().unwrap();
+    assert_eq!(state.summarize_usage().total_tokens, 7);
+    state.release_home_lock();
 }
 
 #[tokio::test]
@@ -321,8 +343,10 @@ async fn usage_survives_restart_and_filters_by_utc_day_range() {
     let logs = get_admin_json(server.port(), "/api/logs").await;
     assert_eq!(logs["total"], 3);
     assert_eq!(logs["logs"][2]["requestId"], "today");
+    assert_eq!(logs["usagePersistenceWarning"], true);
     let tokens = |v: &Value| v["summary"]["totalTokens"].as_u64().unwrap();
     let all = get_admin_json(server.port(), "/api/usage?range=all&surface=all").await;
+    assert_eq!(all["usagePersistenceWarning"], true);
     assert_eq!(
         (all["range"].clone(), tokens(&all), all["since"].clone()),
         (json!("all"), 1101, Value::Null)
