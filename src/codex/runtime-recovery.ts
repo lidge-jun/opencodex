@@ -24,8 +24,8 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   deps: RuntimeRecoveryDeps = {}): RuntimeRecoveryResult {
   const stamp = observeCodexRuntimeSelection(deps);
   if (stamp.envPath?.trim()) return { kind: "environment-override" };
-  const { result, valid } = discoverCodexRuntimeCandidates(deps, deps.trustedInstall);
-  if (!valid.length) return { kind: "none", reason: "selection_unverified" };
+  const { result, valid, unverifiedInstall } = discoverCodexRuntimeCandidates(deps, deps.trustedInstall);
+  if (unverifiedInstall || !valid.length) return { kind: "none", reason: "selection_unverified" };
   const ladder = (runtime: ResolvedCodexRuntime) => deps.supportedEfforts
     ? deps.supportedEfforts(runtime)
     : codexSupportedReasoningEfforts({ commandCandidates: () => [runtime.command], selectedRuntime: runtime });
@@ -38,23 +38,34 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   // Success must leave the runtime the priority-only resolver (catalog gate, readiness, Codex sync) will
   // actually use accepting the catalog: an unpinned "discovered" record can still be superseded there by a
   // strictly newer installed CLI, which may be the incompatible one.
-  const confirmAndPersist = (chosen: ResolvedCodexRuntime): Extract<RuntimeRecoveryResult, { kind: "none" }> | null => {
-    // Only a still-valid configured record keeps its original origin. Check a proposed discovery
-    // in memory so a failed confirmation cannot change the saved selection, even transiently.
-    const proposed = chosen.source === "configured" ? undefined : chosen;
-    const observation = discoverCodexRuntimeCandidates(deps, deps.trustedInstall, false, proposed);
+  const effectiveAccepts = (chosen: ResolvedCodexRuntime, proposed: boolean): boolean => {
+    const observation = discoverCodexRuntimeCandidates(deps, deps.trustedInstall, false, proposed ? chosen : undefined);
     if (observation.unverifiedInstall || !observation.valid.some(item => item.source === "configured"
       && item.command === chosen.command && item.version === chosen.version)) {
-      return { kind: "none", reason: "unstable_selection" };
+      return false;
     }
     const effective = observation.result.runtime;
-    if (effective.command !== chosen.command) {
-      const supported = ladder(effective);
-      if (!supported || !accepts(supported)) return { kind: "none", reason: "unstable_selection" };
+    if (proposed && effective.command === chosen.command) return true;
+    const supported = ladder(effective);
+    return Boolean(supported && accepts(supported));
+  };
+  const confirmAndPersist = (chosen: ResolvedCodexRuntime): Extract<RuntimeRecoveryResult, { kind: "none" }> | null => {
+    const proposed = chosen.source !== "configured";
+    if (!effectiveAccepts(chosen, proposed)) return { kind: "none", reason: "unstable_selection" };
+    if (!proposed) {
+      const after = observeCodexRuntimeSelection(deps);
+      return after.bytes === stamp.bytes && after.envPath === stamp.envPath ? null : { kind: "none", reason: "selection_changed" };
     }
-    if (!proposed) return null;
+    // The installation can change between preflight and persistence. Re-read the actual
+    // selection and its effective ladder before authorizing the caller's catalog write.
+    let reason = "selection_changed";
     try {
-      if (!persistCodexRuntimeIfUnchanged(proposed, stamp, deps, "discovered")) return { kind: "none", reason: "selection_changed" };
+      const saved = persistCodexRuntimeIfUnchanged(chosen, stamp, deps, "discovered", () => {
+        if (effectiveAccepts(chosen, false)) return true;
+        reason = "unstable_selection";
+        return false;
+      });
+      if (!saved) return { kind: "none", reason };
     } catch (error) {
       if (error instanceof CodexCliSelectionMutationBusyError) return { kind: "none", reason: "selection_busy" };
       throw error;

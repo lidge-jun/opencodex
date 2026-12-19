@@ -102,6 +102,31 @@ test("no verified selection leaves the catalog and saved discovery alone", () =>
   expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.old);
 });
 
+test("an unverified saved discovery cannot be downgraded to an older trusted CLI", () => {
+  const f = fixture("discovered");
+  const state = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(state, "utf8");
+  const probed: string[] = [];
+  const deps = {
+    ...f.deps,
+    trustedInstall: (file: string) => file === f.newer,
+    execFileSync(file: string) { probed.push(file); return "codex-cli 0.170.0"; },
+  };
+  expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps))
+    .toEqual({ kind: "none", reason: "selection_unverified" });
+  expect(probed).not.toContain(f.old);
+  expect(readFileSync(state, "utf8")).toBe(before);
+  const unknownVersion = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
+    ...f.deps, execFileSync: file => file === f.old ? "unknown" : "codex-cli 0.170.0",
+  });
+  expect(unknownVersion).toEqual({ kind: "none", reason: "selection_unverified" });
+  expect(readFileSync(state, "utf8")).toBe(before);
+  // A removed executable, unlike an unverified one, no longer sets an upgrade floor.
+  rmSync(f.old);
+  expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps).kind).toBe("already-compatible");
+  expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
+});
+
 test("mixed-case Windows install roots participate in recovery without searching PATH", () => {
   const f = fixture();
   const old = join(f.root, "old", "codex.exe");
@@ -175,6 +200,53 @@ test("failed confirmation of a compatible discovery neither creates a selection 
     expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
     expect(selection()).toBe(before);
   }
+});
+
+test("removal at commit blocks catalog authorization and restores the pin or absence", () => {
+  for (const pinned of [true, false]) {
+    const f = fixture();
+    const state = join(f.configDir, "codex-runtime.json");
+    if (!pinned) rmSync(state);
+    const selection = () => existsSync(state) ? readFileSync(state, "utf8") : null;
+    const before = selection();
+    expect(() => assertClientCatalogCompatible(body, {
+      supportedEfforts: () => new Set(["high"]),
+      recoverRuntime: accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, {
+        ...f.deps,
+        now() { rmSync(f.newer); return Date.now(); },
+      })),
+    })).toThrow(ClientCatalogIncompatibleError);
+    expect(existsSync(f.newer)).toBe(false);
+    expect(selection()).toBe(before);
+  }
+});
+
+test("the saved runtime must still report a compatible ladder at authorization", () => {
+  const f = fixture();
+  const state = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(state, "utf8");
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
+    ...f.deps,
+    supportedEfforts: runtime => loadPersistedCodexRuntime(f.deps)?.command === f.newer
+      ? new Set(["high"]) : f.deps.supportedEfforts(runtime),
+  });
+  expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
+  expect(readFileSync(state, "utf8")).toBe(before);
+});
+
+test("a selection written by another process during final confirmation survives rejection", () => {
+  const f = fixture();
+  const state = join(f.configDir, "codex-runtime.json");
+  const other = JSON.stringify({ ...loadPersistedCodexRuntime(f.deps), updatedAt: "2026-01-01T00:00:00.000Z" });
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
+    ...f.deps,
+    supportedEfforts(runtime) {
+      if (loadPersistedCodexRuntime(f.deps)?.command === f.newer) writeFileSync(state, other);
+      return f.deps.supportedEfforts(runtime);
+    },
+  });
+  expect(result).toEqual({ kind: "none", reason: "selection_changed" });
+  expect(readFileSync(state, "utf8")).toBe(other);
 });
 
 test("no compatible candidate leaves the pin untouched", () => {

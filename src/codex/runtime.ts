@@ -435,15 +435,13 @@ export function persistCodexRuntime(
   const selectionWrite = beginCodexCliSelectionParentWrite(deps.configDir);
   if (!selectionWrite.entered) throw new CodexCliSelectionMutationBusyError();
   try {
-    writeCodexRuntimeSelection(runtime, deps, origin);
+    writeCodexRuntimeSelection(runtimeSelectionBytes(runtime, deps, origin), deps);
   } finally {
     selectionWrite.exit();
   }
 }
 
-function writeCodexRuntimeSelection(runtime: ResolvedCodexRuntime, deps: ResolveCodexRuntimeDeps, origin: CodexRuntimePinOrigin): void {
-  const configDir = deps.configDir ?? getConfigDir();
-  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+function runtimeSelectionBytes(runtime: ResolvedCodexRuntime, deps: ResolveCodexRuntimeDeps, origin: CodexRuntimePinOrigin): string {
   const payload: PersistedCodexRuntimeState = {
     version: 1,
     command: runtime.command,
@@ -452,9 +450,16 @@ function writeCodexRuntimeSelection(runtime: ResolvedCodexRuntime, deps: Resolve
     updatedAt: new Date((deps.now ?? Date.now)()).toISOString(),
     origin,
   };
+  return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+function writeCodexRuntimeSelection(bytes: string | null, deps: ResolveCodexRuntimeDeps): void {
+  const configDir = deps.configDir ?? getConfigDir();
+  if (bytes !== null) mkdirSync(configDir, { recursive: true, mode: 0o700 });
   // Invalidate process authority before the persisted replacement is visible.
   clearCodexRuntimeResolveCache();
-  atomicWriteFile(codexRuntimeStatePath(configDir), `${JSON.stringify(payload, null, 2)}\n`);
+  if (bytes === null) unlinkSync(codexRuntimeStatePath(configDir));
+  else atomicWriteFile(codexRuntimeStatePath(configDir), bytes);
 }
 
 export interface CodexRuntimeSelectionStamp { readonly bytes: string | null; readonly envPath: string | undefined }
@@ -472,14 +477,30 @@ export function observeCodexRuntimeSelection(deps: ResolveCodexRuntimeDeps = {})
 }
 
 export function persistCodexRuntimeIfUnchanged(runtime: ResolvedCodexRuntime, observed: CodexRuntimeSelectionStamp,
-  deps: ResolveCodexRuntimeDeps = {}, origin: CodexRuntimePinOrigin = "pinned"): boolean {
+  deps: ResolveCodexRuntimeDeps = {}, origin: CodexRuntimePinOrigin = "pinned", confirmSaved?: () => boolean): boolean {
   const selectionWrite = beginCodexCliSelectionParentWrite(deps.configDir);
   if (!selectionWrite.entered) throw new CodexCliSelectionMutationBusyError();
   try {
+    const bytes = runtimeSelectionBytes(runtime, deps, origin);
     const current = observeCodexRuntimeSelection(deps);
     if (current.bytes !== observed.bytes || current.envPath !== observed.envPath) return false;
-    writeCodexRuntimeSelection(runtime, deps, origin);
-    return true;
+    writeCodexRuntimeSelection(bytes, deps);
+    if (!confirmSaved) return true;
+    // Hold the process-local gate through the final probe. A different process can still
+    // change the selection, so only undo our own exact write on rejection or exception.
+    let accepted = false;
+    try {
+      const saved = observeCodexRuntimeSelection(deps);
+      accepted = saved.bytes === bytes && saved.envPath === observed.envPath && confirmSaved();
+    } finally {
+      const after = observeCodexRuntimeSelection(deps);
+      if (after.bytes !== bytes) accepted = false;
+      else if (!accepted || after.envPath !== observed.envPath) {
+        writeCodexRuntimeSelection(observed.bytes, deps);
+        accepted = false;
+      }
+    }
+    return accepted;
   } finally { selectionWrite.exit(); }
 }
 
@@ -1378,15 +1399,21 @@ function* resolveCodexRuntimeSteps(
     if (recovery) {
       const explicitPin = candidate.source === "configured" && pinned;
       if (!isAbsolute(candidate.command) || (!explicitPin && !recovery.trusted(candidate.command))) {
-        // After the priority filter, an existing install could supersede a discovery.
-        // Its version must stay unknown because we cannot probe excluded commands.
-        if (deps.discoverAlternatives === false && candidate.source === "installed"
-          && (deps.existsSync ?? existsSync)(candidate.command)) recovery.unverifiedInstall = true;
+        // An excluded incumbent has no known upgrade floor. Only a missing absolute path
+        // can be treated as gone. Priority-only checks also guard against unseen upgrades.
+        const relevant = candidate.source === "configured"
+          || (deps.discoverAlternatives === false && candidate.source === "installed");
+        if (relevant && (!isAbsolute(candidate.command) || (deps.existsSync ?? existsSync)(candidate.command))) {
+          recovery.unverifiedInstall = true;
+        }
         return;
       }
     }
     const probed = (yield { kind: "probe", candidate }) as VersionProbeResult;
     if (!probed.ok) {
+      if (recovery && candidate.source === "configured" && !pinned && probed.reason !== PATH_MISSING_REASON) {
+        recovery.unverifiedInstall = true;
+      }
       failures.push({ command: candidate.command, source: candidate.source, reason: probed.reason });
       return;
     }
