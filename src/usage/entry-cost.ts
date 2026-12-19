@@ -7,6 +7,7 @@
  */
 import type { PersistedUsageEntry } from "./log";
 import { usageModelPriceOptions } from "./model-identity";
+import { usageDisplayTotalTokens } from "./totals";
 import {
   estimateAttemptCost,
   estimateRequestCost,
@@ -17,7 +18,6 @@ import {
   type ServiceTierContext,
 } from "./cost";
 import type { UsageSummaryTotals } from "./summary";
-import { isValidTotalOnlyTokens } from "./totals";
 
 
 export interface EntryCostInfo {
@@ -87,7 +87,7 @@ export function addEstimatedCost(
   // A measured total-only observation is metered even though it has no input/output breakdown to
   // price; it belongs in unpricedRequests, never unmeteredRequests.
   const measuredTotalOnly = !entry.usage && !entry.attempts?.length
-    && isMeasuredStatus(entry.usageStatus) && isValidTotalOnlyTokens(entry.totalTokens);
+    && isMeasuredStatus(entry.usageStatus) && usageDisplayTotalTokens(entry.usage, entry.totalTokens) !== undefined;
   if (!measuredAttempt && !measuredTotalOnly
     && (entry.usageStatus === "unreported" || entry.usageStatus === "unsupported"
       || (!entry.usage && !entry.attempts?.length))) {

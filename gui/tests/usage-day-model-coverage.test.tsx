@@ -194,7 +194,7 @@ test("daily model rows show unavailable, zero, partial subtotal, and legacy tota
 
 test("a focused day keeps its coverage description while the pointer inspects another day", async () => {
   const models = MODELS.map(row => row.model === "mixed-image"
-    ? { ...row, measuredTotalTokens: 9 } : row);
+    ? { ...row, model: "gpt-5.6-sol", measuredTotalTokens: 9 } : row);
   const neighbor = payload(models);
   neighbor.days[0]!.models = [{ provider: "openai", model: "neighbor-image", requests: 2, totalTokens: 25, attemptCount: 2, measuredAttempts: 2, measuredTotalTokens: 25 }];
   globalThis.fetch = (async () => Response.json(neighbor)) as typeof fetch;
@@ -214,7 +214,8 @@ test("a focused day keeps its coverage description while the pointer inspects an
   const fallback = document.getElementById(focusedTipId!)!;
   expect(fallback.id).toBe(focusedTipId);
   expect(fallback.hidden).toBe(true);
-  expect(fallback.textContent).toContain("mixed-image");
+  expect(fallback.textContent).toContain("gpt-5.6-sol");
+  expect(fallback.textContent).not.toContain("[object Object]");
   expect(fallback.textContent).toContain("9");
   expect(fallback.textContent).toContain("2 of 3 measured");
   expect(hoverTip.textContent).toContain("neighbor-image");

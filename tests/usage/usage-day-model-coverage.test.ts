@@ -382,12 +382,16 @@ describe("daily model token coverage", () => {
         requests: 1,
         attemptCount: 1,
         measuredAttempts: 0,
+        measuredRequests: 0,
+        reportedRequests: 1,
         totalTokens: 0,
       });
       expect(summary.providers.find(row => row.provider === `provider-${label}`)).toMatchObject({
         requests: 2,
         attemptCount: 2,
         measuredAttempts: 1,
+        measuredRequests: 1,
+        reportedRequests: 2,
         totalTokens: 10,
       });
       expect(summary.accounts[0]).toMatchObject({
@@ -398,6 +402,42 @@ describe("daily model token coverage", () => {
         totalTokens: 10,
       });
     }
+  });
+
+  test("keeps a valid measured attempt beside a malformed one in row-unique breakdowns", () => {
+    const validAttempt = {
+      ordinal: 1 as const,
+      provider: "openai",
+      model: "shared-image",
+      adapter: "openai-responses",
+      status: 200,
+      durationMs: 10,
+      sendCount: 1,
+      recoveryKinds: [],
+      usageStatus: "reported" as const,
+      usage: { inputTokens: 8, outputTokens: 2 },
+      totalTokens: 10,
+    };
+    const invalidAttempt = {
+      ...validAttempt,
+      ordinal: 2 as const,
+      usage: undefined,
+      totalTokens: -1,
+    };
+    const summary = createUsageSummaryAccumulator({ mode: "row-unique" });
+    summary.add(entry({
+      ts: NOW, requestId: "row-unique-malformed", provider: "combo", model: "combo/shared-image",
+      accountLogLabel: "pabcdef", usageStatus: "reported", attempts: [validAttempt, invalidAttempt],
+    }));
+    const result = summary.summarize("today", NOW);
+    expect(result.models[0]).toMatchObject({
+      provider: "openai", model: "shared-image", requests: 1, attemptCount: 2,
+      measuredRequests: 1, reportedRequests: 1, totalTokens: 10,
+    });
+    expect(result.providers[0]).toMatchObject({
+      provider: "openai", requests: 1, attemptCount: 2,
+      measuredRequests: 1, reportedRequests: 1, totalTokens: 10,
+    });
   });
 
   test("counts retried attempts without inflating the logical request count", () => {

@@ -49,7 +49,9 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
   const modelCoverageText = (day: UsageDay) => day.models.slice(0, 8).map(model => {
     const coverage = dayModelTokenCoverage(model);
     const known = dayModelDisplayTokens(model);
-    const name = modelLabel(model.model);
+    // This string becomes a hidden accessible description, so it needs a plain model
+    // identifier. modelLabel() can return a React element for icon-bearing slugs.
+    const name = model.model;
     if (coverage.kind === "unavailable") {
       return known === undefined ? name + " " + t("usageV2.dayModelUnavailable")
         : name + " " + formatTokens(known, locale) + " " + t("usageV2.dayModelUnavailable") + " " + t("usageV2.dayModelCoverage", { measured: 0, total: model.attemptCount ?? 0 });

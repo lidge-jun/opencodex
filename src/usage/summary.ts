@@ -628,6 +628,7 @@ const REQUEST_UNREPORTED = 1 << 2;
 const REQUEST_UNSUPPORTED = 1 << 3;
 const REQUEST_PRICED = 1 << 4;
 const REQUEST_UNPRICED = 1 << 5;
+const REQUEST_MEASURED = 1 << 6;
 const REQUEST_STATUS_MASK = REQUEST_REPORTED | REQUEST_ESTIMATED | REQUEST_UNREPORTED | REQUEST_UNSUPPORTED;
 
 type UsagePartitionSurface = Exclude<UsageSurface, "all"> | "other";
@@ -783,7 +784,7 @@ function blankRequestCounts(): UsageRequestCounts {
 function bumpRequestCounts(counts: UsageRequestCounts, facts: number, amount = 1): void {
   counts.requests += amount;
   const status = statusFromRequestFacts(facts);
-  if (isMeasuredStatus(status)) counts.measuredRequests += amount;
+  if ((facts & REQUEST_MEASURED) !== 0) counts.measuredRequests += amount;
   if (status === "reported") counts.reportedRequests += amount;
   else if (status === "estimated") counts.estimatedRequests += amount;
   // Unpriced dominates: one unpriceable part makes the request's cost unknown, and counting it
@@ -1605,9 +1606,14 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
         ? costInfo.attemptEstimates?.[index] ?? null
         : costInfo.estimate;
       const ordinal = this.nextOrdinal++;
+      const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
+      // Request facts OR repeated rows and rewrite them for combo overlap, so they need an
+      // explicit validated-measurement bit rather than deriving it from the raw status.
+      const measured = isMeasuredStatus(attribution.usageStatus) && displayTotal !== undefined;
       const facts = (entry.attempts?.length
         ? attemptStatusFact(entry.attempts[index]!)
         : requestStatusFact(attribution.usageStatus))
+        | (measured ? REQUEST_MEASURED : 0)
         | (estimate ? REQUEST_PRICED : spentNothing(entry.attempts?.[index]) ? 0 : REQUEST_UNPRICED);
       const modelKey = this.addModelAttribution(partition, attribution, estimate, ordinal);
       modelFacts.set(modelKey, (modelFacts.get(modelKey) ?? 0) | facts);
