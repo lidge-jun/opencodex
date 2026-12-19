@@ -1,7 +1,9 @@
 import { isBareOpenAiFamilyModel } from "./codex/control-plane-models";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "./types";
 import { createHash } from "node:crypto";
-import { peekAuthStore } from "./oauth/store";
+import { credentialGeneration, peekAuthStore } from "./oauth/store";
+import { oauthCredentialSlot } from "./oauth/credential-siblings";
+import { kimiCatalogAuthority } from "./providers/kimi-catalog-authority";
 import { resolveDevinApiBaseUrl, validateDevinApiBaseUrl } from "./oauth/devin/api-base";
 import {
   getCombo,
@@ -182,16 +184,29 @@ export function knownModelIdsForProvider(
     if (routed.adapter === "agy-acp") return agyCatalogSelection()?.authority;
     let key = routed.apiKey;
     let destination = routed.baseUrl;
+    let oauthAccountId: string | undefined;
+    let oauthGeneration: string | undefined;
     if (routed.authMode === "oauth") {
-      const set = peekAuthStore()[provName];
+      const set = peekAuthStore()[oauthCredentialSlot(provName)];
       const account = set?.accounts.find(row => row.id === set.activeAccountId);
       if (!account || account.needsReauth || !Number.isFinite(account.credential.expires)
         || account.credential.expires <= Date.now()) return undefined;
       key = account.credential.access;
+      oauthAccountId = account.id;
+      oauthGeneration = credentialGeneration(account.credential);
       if (provName === "workbuddy-ai") return workBuddyCatalogIdentity(key, account.credential.workbuddy);
       if (routed.adapter === "devin") destination = validateDevinApiBaseUrl(account.credential.apiBaseUrl) ?? routed.baseUrl;
     }
     if (!key) return undefined;
+    const kimiAuthority = kimiCatalogAuthority({
+      providerName: provName,
+      adapter: prov.adapter,
+      baseUrl: prov.baseUrl,
+      ...(oauthAccountId !== undefined ? { accountId: oauthAccountId } : {}),
+      ...(oauthGeneration !== undefined ? { credentialGeneration: oauthGeneration } : {}),
+      apiKey: key,
+    });
+    if (kimiAuthority !== undefined) return kimiAuthority;
     return createHash("sha256")
       .update(routed.adapter === "devin"
         ? JSON.stringify([key, resolveDevinApiBaseUrl(destination)])
