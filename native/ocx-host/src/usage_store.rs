@@ -91,9 +91,12 @@ impl LogStore {
         let Some(days) = range.days() else {
             return (self.summary.clone(), None);
         };
-        let first_day = now_ms.div_euclid(DAY_MS) - (days - 1);
+        let today = now_ms.div_euclid(DAY_MS);
+        let first_day = today - (days - 1);
         let mut total = UsageSummary::default();
-        for summary in self.days.range(first_day..).map(|(_, s)| s) {
+        // A bucket dated after today (the clock moved back) stays stored for its day but
+        // is not part of a window that ends today.
+        for summary in self.days.range(first_day..=today).map(|(_, s)| s) {
             merge(&mut total, summary);
         }
         (total, Some(first_day * DAY_MS))

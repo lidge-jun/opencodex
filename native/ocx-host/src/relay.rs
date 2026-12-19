@@ -70,7 +70,8 @@ pub struct LiveRelayContext {
     pub log_model: String,
     /// Canonical combo id when this relay serves a combo's target.
     pub combo_id: Option<String>,
-    /// A relayed frame carried a retryable error before any committed output.
+    /// A relayed frame carried a retryable error before any committed output, and no
+    /// semantic output has followed it.
     pub retryable_pre_output_error: bool,
     pub prior_attempts: Vec<AttemptLog>,
     pub target: ResolvedTarget,
@@ -246,8 +247,8 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                     for sse_frame in framed {
                         let raw = frame_to_bytes(&sse_frame);
                         let is_term = !sse_frame.continuation && is_responses_terminal_raw(&raw);
-                        if !sse_frame.continuation
-                            && observe_relayed_frame(
+                        if !sse_frame.continuation {
+                            observe_relayed_frame(
                                 &mut ctx.decoder,
                                 &mut ctx.coord,
                                 &mut ctx.observed_usage,
@@ -256,10 +257,9 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                                 &mut ctx.terminal_error_code,
                                 &mut ctx.terminal_error_status,
                                 &mut ctx.incomplete_reason,
+                                &mut ctx.retryable_pre_output_error,
                                 &raw,
-                            )
-                        {
-                            ctx.retryable_pre_output_error = true;
+                            );
                         }
                         if send_chunk(&ctx.tx, &ctx.cancel, raw).await {
                             if is_term {

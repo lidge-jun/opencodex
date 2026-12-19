@@ -1,8 +1,8 @@
 use bytes::Bytes;
 use http_body::Frame;
 use ocx_protocol::{
-    BoundaryClose, CommitDecision, SseDecoder, SseFrame, SseRecord, TerminalBoundary,
-    TurnCoordinatorState, is_body_replay_veto,
+    BoundaryClose, CommitDecision, CommitReason, OutputCommitGate, SseDecoder, SseFrame, SseRecord,
+    TerminalBoundary, TurnCoordinatorState, is_body_replay_veto,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -155,8 +155,9 @@ fn is_json_number_grammar(token: &str) -> bool {
     i == b.len()
 }
 
-/// Observe one relayed SSE frame. Returns whether it carried a retryable pre-output
-/// error, the same evidence on which preflight fails over to the next target.
+/// Observe one relayed SSE frame. `retryable_pre_output` becomes true on the evidence
+/// preflight fails over on (a retryable error before any committed output, with replay
+/// still allowed) and false again once semantic output follows it.
 #[allow(clippy::too_many_arguments)]
 pub fn observe_relayed_frame(
     decoder: &mut SseDecoder,
@@ -167,11 +168,11 @@ pub fn observe_relayed_frame(
     terminal_error_code: &mut Option<String>,
     terminal_error_status: &mut Option<u16>,
     incomplete_reason: &mut Option<String>,
+    retryable_pre_output: &mut bool,
     raw_frame: &[u8],
-) -> bool {
-    let mut retryable_pre_output = false;
+) {
     let Ok(records) = decoder.feed(raw_frame) else {
-        return false;
+        return;
     };
     for rec in records {
         let SseRecord::Event(ev) = rec else {
@@ -181,11 +182,22 @@ pub fn observe_relayed_frame(
             continue;
         }
         let committed_before = coord.is_output_committed();
+        // A bare error commits the opaque-event gate when observed, so replay eligibility
+        // (header or earlier body veto) is read first, as preflight does.
+        let replayable_before = coord.can_replay();
         let decision = coord.observe_sse_event(ev.event.as_deref(), &ev.data, raw_frame.len());
         if !committed_before
-            && is_retryable_pre_output_error(ev.event.as_deref(), &ev.data, &decision)
+            && is_retryable_pre_output_error(
+                ev.event.as_deref(),
+                &ev.data,
+                &decision,
+                replayable_before,
+                coord.can_replay(),
+            )
         {
-            retryable_pre_output = true;
+            *retryable_pre_output = true;
+        } else if *retryable_pre_output && is_semantic_output(&ev.data) {
+            *retryable_pre_output = false;
         }
         if let Some(bare) = extract_bare_error_evidence(ev.event.as_deref(), &ev.data) {
             *bare_error = Some(bare);
@@ -214,7 +226,6 @@ pub fn observe_relayed_frame(
             }
         }
     }
-    retryable_pre_output
 }
 
 /// `replayUnsafe` (or `replay_unsafe`) on the frame or its `response`.
@@ -228,12 +239,15 @@ pub(crate) fn json_is_replay_unsafe(val: &Value) -> bool {
 }
 
 /// Preflight's failover test for one event observed before any committed output: a
-/// bare error that is neither vetoed nor replay-unsafe, or a typed event the commit
-/// gate still holds, classified as a retryable pre-output error.
+/// bare error seen while replay was still allowed that is neither vetoed nor
+/// replay-unsafe, or a typed event the commit gate holds with replay still allowed,
+/// classified as a retryable pre-output error.
 fn is_retryable_pre_output_error(
     event: Option<&str>,
     data: &str,
     decision: &CommitDecision,
+    replayable_before: bool,
+    replayable_after: bool,
 ) -> bool {
     let parsed = parse_json_lenient(data);
     let ev_type = parsed
@@ -241,13 +255,25 @@ fn is_retryable_pre_output_error(
         .and_then(|v| v.get("type"))
         .and_then(Value::as_str);
     if is_bare_error_event(event, ev_type) {
-        if is_body_replay_veto(data) || parsed.as_ref().is_some_and(json_is_replay_unsafe) {
+        if !replayable_before
+            || is_body_replay_veto(data)
+            || parsed.as_ref().is_some_and(json_is_replay_unsafe)
+        {
             return false;
         }
-    } else if !matches!(decision, CommitDecision::Hold) {
+    } else if !matches!(decision, CommitDecision::Hold) || !replayable_after {
         return false;
     }
     classify_pre_output_sse_error(event, data).is_some_and(|err| err.retryable)
+}
+
+/// Whether this payload alone commits the output gate as semantic output (text,
+/// tool calls, a terminal carrying output), judged by a fresh gate.
+fn is_semantic_output(data: &str) -> bool {
+    matches!(
+        OutputCommitGate::new().observe_payload(data),
+        CommitDecision::Committed(CommitReason::OutputEvent(_))
+    )
 }
 
 /// Observe and flush tail SSE frames to the client.
@@ -260,8 +286,8 @@ pub async fn flush_tail_frames(
     for f in tail_frames {
         let raw = frame_to_bytes(&f);
         let is_term = !f.continuation && is_responses_terminal_raw(&raw);
-        if !f.continuation
-            && observe_relayed_frame(
+        if !f.continuation {
+            observe_relayed_frame(
                 &mut ctx.decoder,
                 &mut ctx.coord,
                 &mut ctx.observed_usage,
@@ -270,10 +296,9 @@ pub async fn flush_tail_frames(
                 &mut ctx.terminal_error_code,
                 &mut ctx.terminal_error_status,
                 &mut ctx.incomplete_reason,
+                &mut ctx.retryable_pre_output_error,
                 &raw,
-            )
-        {
-            ctx.retryable_pre_output_error = true;
+            );
         }
         if send_chunk(&ctx.tx, &ctx.cancel, raw).await {
             if is_term {

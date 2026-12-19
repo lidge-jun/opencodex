@@ -115,6 +115,7 @@ impl PreflightAcc {
                     &mut self.terminal_error_code,
                     &mut self.terminal_error_status,
                     &mut self.incomplete_reason,
+                    &mut false,
                     &raw,
                 );
             }
@@ -144,6 +145,7 @@ impl PreflightAcc {
                         &mut self.terminal_error_code,
                         &mut self.terminal_error_status,
                         &mut self.incomplete_reason,
+                        &mut false,
                         &raw,
                     );
                 }

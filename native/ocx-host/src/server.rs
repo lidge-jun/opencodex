@@ -120,8 +120,19 @@ pub async fn start_server(
 ) -> io::Result<RunningServer> {
     state.config.validate()?;
     let bind_ip = resolve_loopback_bind_ip(bind_host)?;
-    let listener = TcpListener::bind((bind_ip, port)).await?;
-    let addr = listener.local_addr()?;
+    // One host per home: refuse before binding or publishing anything.
+    state.acquire_home_lock()?;
+    let bound = match TcpListener::bind((bind_ip, port)).await {
+        Ok(listener) => listener.local_addr().map(|addr| (listener, addr)),
+        Err(err) => Err(err),
+    };
+    let (listener, addr) = match bound {
+        Ok(bound) => bound,
+        Err(err) => {
+            state.release_home_lock();
+            return Err(err);
+        }
+    };
     state.set_port(addr.port());
     // Publish only now that this process owns the listener (CodeRabbit r1 #7).
     state.publish_attestation_secret();
@@ -210,6 +221,7 @@ async fn serve_loop(
     let _ = state
         .flush_usage_log_bounded(USAGE_SHUTDOWN_FLUSH_TIMEOUT)
         .await;
+    state.release_home_lock();
 }
 
 fn spawn_connection(

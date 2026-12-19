@@ -158,18 +158,31 @@ fn canonical_https_origin(raw: &str) -> Result<String, String> {
         return Err(SHAPE.to_owned());
     }
     let (host, port) = split_host_port(authority).ok_or(SHAPE)?;
-    if host.is_empty() || (!host.starts_with('[') && !is_plain_url_host(host)) {
+    if host.is_empty() {
         return Err(SHAPE.to_owned());
     }
+    let host = if host.starts_with('[') {
+        host.to_owned()
+    } else {
+        url_domain_to_ascii(host).ok_or(SHAPE)?
+    };
     Ok(match port {
         Some(p) if p != 443 => format!("https://{host}:{p}"),
         _ => format!("https://{host}"),
     })
 }
 
-/// An unbracketed host `new URL` accepts unchanged: ASCII with none of the WHATWG
-/// forbidden domain code points (`:`, `^`, `|`, `<`, `>`, brackets, controls and the
-/// rest). Non-ASCII would be IDNA-mapped by `new URL`, so this exact-origin check refuses it.
+/// The host `new URL` serializes for an unbracketed domain: UTS #46 mapping and
+/// Punycode under the URL forbidden-code-point deny list (`https://bücher.example`
+/// becomes `xn--bcher-kva.example`). `None` for anything the URL host parser rejects,
+/// such as `foo:bar` or `foo^bar`.
+fn url_domain_to_ascii(host: &str) -> Option<String> {
+    let ascii = idna::domain_to_ascii_cow(host.as_bytes(), idna::AsciiDenyList::URL).ok()?;
+    (!ascii.is_empty() && is_plain_url_host(&ascii)).then(|| ascii.into_owned())
+}
+
+/// ASCII with none of the WHATWG forbidden domain code points (`:`, `^`, `|`, `<`,
+/// `>`, brackets, controls and the rest); a second guard after IDNA processing.
 fn is_plain_url_host(host: &str) -> bool {
     host.bytes().all(|b| {
         b.is_ascii_graphic()

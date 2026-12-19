@@ -247,7 +247,6 @@ fn r1_05_unbracketed_origin_host_must_be_a_url_host() {
         "https://foo^bar",
         "https://foo|bar",
         "https://foo<bar",
-        "https://f\u{00e9}e.example",
     ] {
         assert!(proxy(bad).is_err(), "{bad}");
     }

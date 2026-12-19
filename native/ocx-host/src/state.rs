@@ -26,6 +26,8 @@ pub const USAGE_READ_FLUSH_TIMEOUT: Duration = Duration::from_millis(150);
 pub const USAGE_SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 const USAGE_DROP_TIMEOUT: Duration = Duration::from_millis(500);
 const USAGE_WRITER_QUEUE_CAP: usize = 4096;
+/// Held exclusively by the host serving a home directory.
+pub const HOME_LOCK_FILE: &str = "ocx-host.lock";
 /// P1-H2: MSB bit in `turn_state` atomically marks draining alongside active turn count.
 const DRAINING_BIT: usize = 1usize << (usize::BITS - 1);
 
@@ -143,6 +145,7 @@ pub struct UsageLogWriter {
 impl UsageLogWriter {
     fn spawn(home_dir: PathBuf) -> Self {
         let mut dir_created = false;
+        let mut tail_framed = false;
         Self::spawn_with_sink(move |request_id, line| {
             if !dir_created {
                 fs::create_dir_all(&home_dir).map_err(|err| {
@@ -151,6 +154,14 @@ impl UsageLogWriter {
                 dir_created = true;
             }
             let path = home_dir.join("usage.jsonl");
+            // Frame an unterminated tail before the first append. Until that succeeds
+            // nothing is appended, so a record never joins a truncated line.
+            if !tail_framed {
+                crate::usage_store::terminate_unterminated_tail(&path).map_err(|err| {
+                    format!("failed to frame usage.jsonl tail for request_id={request_id}: {err}")
+                })?;
+                tail_framed = true;
+            }
             let mut file = OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -325,6 +336,8 @@ pub struct HostState {
     logs: Mutex<LogStore>,
     usage_writer: Arc<UsageLogWriter>,
     started_at: Instant,
+    /// Exclusive `ocx-host.lock` in the home directory while this host serves.
+    home_lock: Mutex<Option<fs::File>>,
     /// Generated at construction, published by `publish_attestation_secret` after bind.
     attestation_pending: Mutex<Option<String>>,
     attestation_secret: OnceLock<String>,
@@ -350,10 +363,6 @@ impl HostState {
                 "usage.jsonl reload skipped {skipped} unreadable lines"
             ));
         }
-        // Frame an unterminated tail before the writer's first append joins it.
-        if let Err(err) = crate::usage_store::terminate_unterminated_tail(&usage_path) {
-            diagnostics::emit(format!("usage.jsonl tail repair failed: {err}"));
-        }
         // Without a stored secret /healthz omits the proof, as TS does for an invalid secret.
         let attestation_pending = match crate::attestation::create_secret() {
             Ok(secret) => Some(secret),
@@ -377,6 +386,7 @@ impl HostState {
             logs: Mutex::new(logs),
             usage_writer,
             started_at: Instant::now(),
+            home_lock: Mutex::new(None),
             attestation_pending: Mutex::new(attestation_pending),
             attestation_secret: OnceLock::new(),
             combo_cooldowns: ComboCooldowns::default(),
@@ -390,6 +400,41 @@ impl HostState {
 
     pub fn attestation_secret(&self) -> Option<&str> {
         self.attestation_secret.get().map(String::as_str)
+    }
+
+    /// Take exclusive ownership of the home directory for as long as this host serves.
+    /// A second host on the same home, on any port, is refused before it binds or
+    /// publishes anything, so it cannot replace a running host's attestation secret.
+    pub fn acquire_home_lock(&self) -> std::io::Result<()> {
+        fs::create_dir_all(&self.home_dir)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.home_dir.join(HOME_LOCK_FILE))?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(std::io::Error::other(
+                    "another ocx-host is already serving this home directory",
+                ));
+            }
+            Err(fs::TryLockError::Error(err)) => return Err(err),
+        }
+        *self.home_lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+        Ok(())
+    }
+
+    /// Release the home directory once this host stops serving.
+    pub fn release_home_lock(&self) {
+        let held = self
+            .home_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(file) = held {
+            let _ = file.unlock();
+        }
     }
 
     /// Write the attestation secret for local verifiers once this process owns its
