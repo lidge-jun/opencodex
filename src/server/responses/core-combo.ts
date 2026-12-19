@@ -1599,9 +1599,11 @@ export async function executeComboResponses(
       // A hosted web-search stream settles only when the loop reports a completed response.
       if (!isNativePassthroughSseResponse(response) && !hostedWebSearchStream) settleServingSuccess();
       carryProxyErrorContext(childLog, logCtx);
+      const servingWireModel = childLog.wireModel ?? childLog.model;
       Object.assign(logCtx, childLog, {
         client: logCtx.client,
         requestedModel: responseModel,
+        requestedAlias: logCtx.requestedAlias,
         model: responseModel,
         provider: "combo",
         comboId,
@@ -1612,6 +1614,7 @@ export async function executeComboResponses(
         attempts: logCtx.attempts,
         activeAttempt: attempt,
         activeAttemptStartedAt: segmentStartedAt(),
+        wireModel: servingWireModel && servingWireModel !== responseModel ? servingWireModel : undefined,
         resolvedModel: childLog.resolvedModel ?? childLog.model,
       });
       carryLocalFailureState(childLog, logCtx);

@@ -9,11 +9,19 @@ import {
   clearRequestLogsForTests,
   getRequestLogEntries,
   type RequestLogContext,
+  type RequestLogEntry,
 } from "../../src/server/request-log";
+import { responseWithDeferredRequestLog } from "../../src/server/relay";
+import { handleResponses } from "../../src/server/responses";
+import { getDefaultConfig } from "../../src/config";
+import { clearComboSelectionState } from "../../src/combos";
+import { clearComboRecallForTests } from "../../src/server/responses/combo-session-recall";
 import {
   appendUsageEntry, normalizeUsageEntryForTest, resetUsageReadCacheForTests, usageLogPath,
   type PersistedUsageEntry,
 } from "../../src/usage/log";
+import type { OcxConfig } from "../../src/types";
+import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { log } from "../helpers/request-log-entry";
 
@@ -139,4 +147,230 @@ test("rows persisted with a selector echo lose it on read", () => {
   const unknown = normalizeUsageEntryForTest(row({ wireModel: "claude-opus-5-5", servedModel: "claude-opus-5-1", resolvedModel: "claude-opus-5-1" }));
   expect(unknown).not.toHaveProperty("servedModel");
   expect(unknown).not.toHaveProperty("resolvedModel");
+});
+
+function modelFixtureResponse(model: string, status = 200): Response {
+  return Response.json({
+    id: `resp_${status}`, object: "response", status: "completed", model,
+    output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "OK" }] }],
+    usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+  }, { status });
+}
+
+async function captureLoggedResponse(
+  config: OcxConfig,
+  body: Record<string, unknown>,
+  requestId: string,
+): Promise<{ entry: RequestLogEntry; status: number }> {
+  const logCtx: RequestLogContext = { model: "unknown", provider: "unknown" };
+  const start = Date.now();
+  const response = await handleResponses(new Request("http://localhost/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", session_id: "model-switch-fixture" },
+    body: JSON.stringify(body),
+  }), config, logCtx);
+  const entries: RequestLogEntry[] = [];
+  const logged = responseWithDeferredRequestLog(response, requestId, start, logCtx, entry => entries.push(entry));
+  await logged.text();
+  expect(entries).toHaveLength(1);
+  return { entry: entries[0]!, status: logged.status };
+}
+
+async function withModelLogFixture(upstream: typeof fetch, run: () => Promise<void>): Promise<void> {
+  const home = mkdtempSync(join(tmpdir(), "ocx-model-identity-"));
+  const previousHome = process.env.OPENCODEX_HOME;
+  const originalFetch = globalThis.fetch;
+  process.env.OPENCODEX_HOME = home;
+  globalThis.fetch = upstream;
+  clearRequestLogsForTests();
+  resetUsageReadCacheForTests();
+  clearComboSelectionState();
+  clearComboRecallForTests();
+  const releaseSpendHome = acquireOwnedSpendHome();
+  try {
+    await run();
+  } finally {
+    releaseSpendHome();
+    globalThis.fetch = originalFetch;
+    clearComboSelectionState();
+    clearComboRecallForTests();
+    clearRequestLogsForTests();
+    resetUsageReadCacheForTests();
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+    removeTreeWithRetry(home);
+  }
+}
+
+const failingAstraUpstream = (sent: string[]): typeof fetch => (async (_input: unknown, init?: RequestInit) => {
+  const body = JSON.parse(String(init?.body)) as { model: string };
+  sent.push(body.model);
+  return body.model === "gpt-6.2-astra"
+    ? Response.json({ error: { type: "rate_limit_error", code: "usage_limit_reached", message: "usage limit reached" } },
+      { status: 429, headers: { "retry-after": "1" } })
+    : modelFixtureResponse(body.model);
+}) as typeof fetch;
+
+test("a combo fallback records the client selector separately from the serving wire, served model and attempts", async () => {
+  const sent: string[] = [];
+  await withModelLogFixture(failingAstraUpstream(sent), async () => {
+    const config: OcxConfig = {
+      ...getDefaultConfig(),
+      defaultProvider: "native",
+      providers: {
+        native: {
+          adapter: "openai-responses", authMode: "key", apiKey: "fixture-key",
+          baseUrl: "https://fixture.example/v1",
+        },
+      },
+      combos: {
+        daily: {
+          strategy: "failover",
+          alias: "gpt-6.2-astra",
+          targets: [
+            { provider: "native", model: "gpt-6.2-astra" },
+            { provider: "native", model: "gpt-6.1-sol" },
+          ],
+        },
+      },
+    };
+    const { entry, status } = await captureLoggedResponse(
+      config, { model: "gpt-6.2-astra", input: "hello", stream: false }, "combo-astra-sol",
+    );
+    expect(status).toBe(200);
+    expect(sent).toEqual(["gpt-6.2-astra", "gpt-6.1-sol"]);
+    expect(entry).toMatchObject({
+      provider: "combo",
+      model: "gpt-6.2-astra",
+      requestedModel: "gpt-6.2-astra",
+      resolvedModel: "gpt-6.1-sol",
+      wireModel: "gpt-6.1-sol",
+      servedModel: "gpt-6.1-sol",
+      attempts: [
+        { ordinal: 1, provider: "native", model: "gpt-6.2-astra", status: 429 },
+        { ordinal: 2, provider: "native", model: "gpt-6.1-sol", status: 200 },
+      ],
+    });
+    // The child's provider/model selector is not a user-facing requested alias.
+    expect(entry).not.toHaveProperty("requestedAlias");
+    // A proxy-selected target served the model it was sent: no false upstream-reroute marker.
+    expect(entry.servedModel).toBe(entry.wireModel ?? entry.model);
+  });
+});
+
+test("a routing-profile fallback keeps the client selector instead of the fallback target alias", async () => {
+  const sent: string[] = [];
+  await withModelLogFixture(failingAstraUpstream(sent), async () => {
+    const config: OcxConfig = {
+      ...getDefaultConfig(),
+      defaultProvider: "native",
+      providers: {
+        native: {
+          adapter: "openai-responses", authMode: "key", apiKey: "fixture-key",
+          baseUrl: "https://fixture.example/v1",
+        },
+      },
+      routingProfiles: {
+        daily: {
+          candidates: [
+            { provider: "native", model: "gpt-6.2-astra" },
+            { provider: "native", model: "gpt-6.1-sol" },
+          ],
+        },
+      },
+    };
+    const { entry, status } = await captureLoggedResponse(
+      config, { model: "policy/daily", input: "hello", stream: false }, "policy-astra-sol",
+    );
+    expect(status).toBe(200);
+    expect(sent).toEqual(["gpt-6.2-astra", "gpt-6.1-sol"]);
+    expect(entry).toMatchObject({
+      provider: "native",
+      model: "gpt-6.1-sol",
+      requestedModel: "policy/daily",
+      requestedAlias: "policy/daily",
+      resolvedModel: "gpt-6.1-sol",
+      servedModel: "gpt-6.1-sol",
+      routeDecision: {
+        requestedModel: "policy/daily",
+        routeKind: "policy",
+        selected: { provider: "native", model: "gpt-6.2-astra" },
+      },
+      attempts: [
+        { ordinal: 1, provider: "native", model: "gpt-6.2-astra", status: 429 },
+        { ordinal: 2, provider: "native", model: "gpt-6.1-sol", status: 200 },
+      ],
+    });
+    expect(entry).not.toHaveProperty("wireModel");
+    expect(entry.servedModel).toBe(entry.wireModel ?? entry.model);
+  });
+});
+
+test("a client-switched model and a native Astra turn keep their own identities without rewrite markers", async () => {
+  const sent: string[] = [];
+  await withModelLogFixture((async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sent.push(body.model);
+    return modelFixtureResponse(body.model);
+  }) as typeof fetch, async () => {
+    const config: OcxConfig = {
+      ...getDefaultConfig(),
+      defaultProvider: "native",
+      providers: {
+        native: {
+          adapter: "openai-responses", authMode: "key", apiKey: "fixture-key",
+          baseUrl: "https://fixture.example/v1", liveModels: false,
+          models: ["gpt-6.2-astra", "gpt-6.1-sol"],
+        },
+      },
+    };
+    const astra = await captureLoggedResponse(
+      config, { model: "native/gpt-6.2-astra", input: "hello", stream: false }, "native-astra",
+    );
+    const sol = await captureLoggedResponse(
+      config, { model: "native/gpt-6.1-sol", input: "hello", stream: false }, "client-sol",
+    );
+    expect(sent).toEqual(["gpt-6.2-astra", "gpt-6.1-sol"]);
+    expect(astra).toMatchObject({
+      status: 200,
+      entry: {
+        provider: "native",
+        model: "gpt-6.2-astra",
+        requestedModel: "native/gpt-6.2-astra",
+        requestedAlias: "native/gpt-6.2-astra",
+        resolvedModel: "gpt-6.2-astra",
+        servedModel: "gpt-6.2-astra",
+        routeDecision: {
+          requestedModel: "native/gpt-6.2-astra",
+          routeKind: "explicit-provider",
+          selected: { provider: "native", model: "gpt-6.2-astra" },
+        },
+        attempts: [{ ordinal: 1, provider: "native", model: "gpt-6.2-astra", status: 200 }],
+      },
+    });
+    expect(astra.entry).not.toHaveProperty("wireModel");
+    expect(astra.entry).not.toHaveProperty("shadowCallRewrittenFrom");
+    expect(astra.entry.servedModel).toBe(astra.entry.wireModel ?? astra.entry.model);
+
+    expect(sol).toMatchObject({
+      status: 200,
+      entry: {
+        provider: "native",
+        model: "gpt-6.1-sol",
+        requestedModel: "native/gpt-6.1-sol",
+        requestedAlias: "native/gpt-6.1-sol",
+        resolvedModel: "gpt-6.1-sol",
+        servedModel: "gpt-6.1-sol",
+        routeDecision: {
+          requestedModel: "native/gpt-6.1-sol",
+          routeKind: "explicit-provider",
+          selected: { provider: "native", model: "gpt-6.1-sol" },
+        },
+        attempts: [{ ordinal: 1, provider: "native", model: "gpt-6.1-sol", status: 200 }],
+      },
+    });
+    expect(sol.entry).not.toHaveProperty("wireModel");
+    expect(sol.entry).not.toHaveProperty("shadowCallRewrittenFrom");
+    expect(sol.entry.servedModel).toBe(sol.entry.wireModel ?? sol.entry.model);
+  });
 });

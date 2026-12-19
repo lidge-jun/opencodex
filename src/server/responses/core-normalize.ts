@@ -252,7 +252,8 @@ export async function applyFinalRouteRequestNormalization(args: {
   logCtx.providerAdapter = route.provider.adapter;
   logCtx.routeDecision = route.routeDecision;
   logCtx.policyEligibility = route.policyEligibility;
-  if (route.routeReason === "model-alias" || route.modelId !== responseModelId && responseModelId.includes("/")) logCtx.requestedAlias = responseModelId;
+  const requestedAliasSource = logCtx.requestedModel ?? responseModelId;
+  if (route.routeReason === "model-alias" || route.modelId !== requestedAliasSource && requestedAliasSource.includes("/")) logCtx.requestedAlias = requestedAliasSource;
 
   if (responsesUpstreamStreaming === false && route.provider.adapter === "openai-responses") {
     parsed.stream = false;
