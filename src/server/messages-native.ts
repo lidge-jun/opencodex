@@ -50,6 +50,7 @@ import {
 import { effortFromOutputConfig, nativeAnthropicProjection, resolveInboundModel } from "../claude/inbound";
 import { anthropicErrorBody, claudeOverflowSsePayload, claudePromptTooLongMessage, collectAnthropicMessage, isContextOverflowText, isThroughputLimitText } from "../claude/outbound";
 import type { AdmissionLease } from "../lib/admission";
+import { resolveContextPrincipal } from "./auth-cors";
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import { classifyError } from "../lib/errors";
 import { relaySseWithPayloadRewrite } from "./sse-payload-rewrite";
@@ -723,6 +724,8 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       providerAccountUuid: oauthBinding?.providerAccountUuid,
       clientIdentity: options.clientIdentity,
       sessionKey: oauthBinding?.sessionKey ?? options.sessionKey,
+      incomingHeaders: req.headers,
+      clientPrincipalId: resolveContextPrincipal(req, config, options.admission),
     });
     if (built.strippedOpaqueState && rejectUnrepresentable) throw new NativeOpaqueStateRefusal();
     if (built.droppedBetas) {

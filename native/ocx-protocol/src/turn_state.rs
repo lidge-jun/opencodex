@@ -10,15 +10,9 @@ pub use crate::execution_budget::{
     BudgetDenial, DispatchIntent, DispatchPermit, ExecutionBudget, ExecutionBudgetPolicy, SendClass,
 };
 use crate::json_lite::{JsonValue, parse_json};
+use crate::json_veto_scan::{REPLAY_REFUSAL_CODES, scan_body_replay_veto};
 
 const MAX_REPLAY_ENVELOPE_DEPTH: usize = 12;
-
-/// Matches `isReplayRefusalCode` in `src/lib/upstream-retry.ts:207-209`
-/// and `HINTS` in `src/lib/turn-replay-receipt.ts:22`.
-const REPLAY_REFUSAL_CODES: &[&str] = &[
-    "upstream_response_refused",
-    "upstream_reset_replay_refused",
-];
 
 /// Irreversible reason a logical turn may no longer be dispatched again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,9 +216,11 @@ impl TurnCoordinatorState {
         }
 
         let parsed = parse_json(data);
-        if let Some(ref value) = parsed
-            && is_body_replay_veto_value(value)
-        {
+        let body_vetoed = match parsed.as_ref() {
+            Some(value) => is_body_replay_veto_value(value),
+            None => scan_body_replay_veto(data),
+        };
+        if body_vetoed {
             self.seal.seal(SealReason::BodyVeto);
         }
         let decision = self
@@ -254,29 +250,18 @@ impl TurnCoordinatorState {
 /// Detect explicit upstream body replay vetoes (`retryable: false` or refusal codes)
 /// across protocol error carriers and bounded `cause`/`details`/`incomplete_details`
 /// branches, without matching model output text or echoed metadata.
+///
+/// Uses a non-allocating iterative scanner so deeply nested or large flat unrelated
+/// fields never fail-open.
 pub fn is_body_replay_veto(payload: &str) -> bool {
-    let Some(parsed) = parse_json(payload) else {
-        return false;
-    };
-    is_body_replay_veto_value(&parsed)
+    scan_body_replay_veto(payload)
 }
 
-fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
+/// Matches `replayRefusalProviderErrorVerdict` in `src/lib/upstream-retry.ts:214-255`
+/// without root `type` filtering: only protocol carrier branches are traversed, so
+/// model text (`delta`, `output`) and echoed metadata never match.
+pub(crate) fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
     if parsed.as_object().is_none() {
-        return false;
-    }
-    let event_type = parsed.get("type").and_then(JsonValue::as_str);
-    let is_terminal_or_error = match event_type {
-        Some("response.completed" | "response.failed" | "response.incomplete" | "error") => true,
-        Some(_) => false,
-        None => {
-            parsed.has_own("error")
-                || parsed.has_own("last_error")
-                || parsed.has_own("incomplete_details")
-                || parsed.has_own("retryable")
-        }
-    };
-    if !is_terminal_or_error {
         return false;
     }
 
@@ -285,7 +270,6 @@ fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
         .get("error")
         .filter(|v| v.as_object().is_some())
         .and_then(|e| e.get("last_error"));
-    // Matches `replayRefusalProviderErrorVerdict` in `src/lib/upstream-retry.ts:214-255`.
     let roots: [(Option<&JsonValue>, usize); 9] = [
         (Some(parsed), 0),
         (parsed.get("error"), 1),
@@ -299,22 +283,51 @@ fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
     ];
     roots
         .into_iter()
-        .any(|(carrier, depth)| carrier.is_some_and(|v| visit_replay_carrier(v, depth, false)))
+        .any(|(carrier, depth)| {
+            carrier.is_some_and(|v| visit_replay_carrier(v, depth, false, true))
+        })
 }
 
-fn visit_replay_carrier(value: &JsonValue, depth: usize, in_details: bool) -> bool {
+/// Canonical `replayRefusalVerdict` refusal-code check (excludes provider-only
+/// `error.last_error` and checks only refusal codes, matching `src/lib/errors.ts:128`).
+pub(crate) fn is_canonical_replay_refusal_code_value(parsed: &JsonValue) -> bool {
+    if parsed.as_object().is_none() {
+        return false;
+    }
+    let response = parsed.get("response").filter(|v| v.as_object().is_some());
+    let roots: [(Option<&JsonValue>, usize); 8] = [
+        (Some(parsed), 0),
+        (parsed.get("error"), 1),
+        (parsed.get("last_error"), 1),
+        (parsed.get("incomplete_details"), 1),
+        (response, 1),
+        (response.and_then(|r| r.get("error")), 2),
+        (response.and_then(|r| r.get("last_error")), 2),
+        (response.and_then(|r| r.get("incomplete_details")), 2),
+    ];
+    roots.into_iter().any(|(carrier, depth)| {
+        carrier.is_some_and(|v| visit_replay_carrier(v, depth, false, false))
+    })
+}
+
+fn visit_replay_carrier(
+    value: &JsonValue,
+    depth: usize,
+    in_details: bool,
+    include_explicit_veto: bool,
+) -> bool {
     if depth > MAX_REPLAY_ENVELOPE_DEPTH {
         return false;
     }
     if in_details && let Some(items) = value.as_array() {
         return items
             .iter()
-            .any(|item| visit_replay_carrier(item, depth + 1, true));
+            .any(|item| visit_replay_carrier(item, depth + 1, true, include_explicit_veto));
     }
     if value.as_object().is_none() {
         return false;
     }
-    if value.get("retryable").and_then(JsonValue::as_bool) == Some(false) {
+    if include_explicit_veto && value.get("retryable").and_then(JsonValue::as_bool) == Some(false) {
         return true;
     }
     if let Some(code) = value.get("code").and_then(JsonValue::as_str)
@@ -323,12 +336,12 @@ fn visit_replay_carrier(value: &JsonValue, depth: usize, in_details: bool) -> bo
         return true;
     }
     if let Some(cause) = value.get("cause")
-        && visit_replay_carrier(cause, depth + 1, false)
+        && visit_replay_carrier(cause, depth + 1, false, include_explicit_veto)
     {
         return true;
     }
     if let Some(details) = value.get("details")
-        && visit_replay_carrier(details, depth + 1, true)
+        && visit_replay_carrier(details, depth + 1, true, include_explicit_veto)
     {
         return true;
     }

@@ -1,0 +1,49 @@
+[package]
+name = "ocx-host"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[lib]
+name = "ocx_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ocx-host"
+path = "src/main.rs"
+
+[dependencies]
+bytes = "1"
+getrandom = "0.3"
+http-body = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "tokio"] }
+# WHATWG URL host processing (UTS #46 + Punycode), as `new URL` applies to
+# dashboardTrustedProxy origins. Same version the desktop and ocx-acp lockfiles use.
+idna = "1.1.0"
+ocx-protocol = { path = "../ocx-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = "0.7"
+
+[profile.dev]
+# Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
+debug = false
+incremental = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = "symbols"
+
+[profile.release.build-override]
+strip = false
+
+[lints.rust]
+unsafe_code = "forbid"

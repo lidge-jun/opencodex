@@ -214,6 +214,33 @@ export async function withProviderDiscoveryInFlight<T>(name: string, run: () => 
   }
 }
 
+/**
+ * Ordered dedupe union: implicit default seed, then `models`, then `retainModels`. This is the
+ * single seed for the static path, the degraded fallback, drop diagnostics, and provider hints,
+ * so a retain-only id must enter here or it never exists to be retained (#1690).
+ */
+export function configuredProviderModelIds(prov: OcxProviderConfig): string[] {
+  const unseeded = (prov.models?.length ?? 0) === 0 && Boolean(prov.defaultModel);
+  const seedVertexDefault = prov.adapter === "google" && prov.googleMode === "vertex" && unseeded;
+  const seedStaticDefault = prov.liveModels === false && unseeded;
+  return [...new Set([
+    ...((seedVertexDefault || seedStaticDefault) && prov.defaultModel ? [prov.defaultModel] : []),
+    ...(prov.models ?? []),
+    ...(prov.retainModels ?? []),
+  ])].filter(id => !isDeclaredEmbeddingModel(prov, id));
+}
+
+/**
+ * The roster a passive read (a Remote Link Child's `/api/models`, #9865) can show without
+ * discovery: each routed provider's configured ids, as the gather would seed them. It reads no
+ * credential, cache or upstream; a forward provider lists nothing, as its gather does.
+ */
+export function configuredProviderRoster(config: OcxConfig): CatalogModel[] {
+  return Object.entries(config.providers)
+    .filter(([, prov]) => prov.disabled !== true && prov.adapter !== "jev-decision" && prov.authMode !== "forward")
+    .flatMap(([name, prov]) => configuredProviderModelIds(prov).map(id => ({ id, provider: name })));
+}
+
 /** Project provider evidence without synthetic sidecar image input, which belongs to each gather. */
 export function fetchProviderModelsWithAuth(
   captured: CapturedProviderGather,
@@ -264,17 +291,7 @@ async function fetchProviderModelsUncached(
     && prov.googleMode === "vertex"
     && (prov.models?.length ?? 0) === 0
     && Boolean(prov.defaultModel);
-  const seedStaticDefault = prov.liveModels === false
-    && (prov.models?.length ?? 0) === 0
-    && Boolean(prov.defaultModel);
-  // Ordered dedupe union: implicit default seed, then `models`, then `retainModels`. `configured` is the
-  // single seed for the static path, the degraded fallback, drop diagnostics, and provider hints,
-  // so a retain-only id must enter here or it never exists to be retained (#1690).
-  const configuredIds = [...new Set([
-    ...((seedVertexDefault || seedStaticDefault) && prov.defaultModel ? [prov.defaultModel] : []),
-    ...(prov.models ?? []),
-    ...(prov.retainModels ?? []),
-  ])].filter(id => !isDeclaredEmbeddingModel(prov, id));
+  const configuredIds = configuredProviderModelIds(prov);
   const configured: CatalogModel[] = configuredIds.map(id => applyProviderConfigHints(
     name, prov, { id, provider: name }, contextCap, metadataModelIdCaseFold,
     captured.effectiveAlias, metadataConfigDir, false,

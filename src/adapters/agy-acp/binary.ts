@@ -9,11 +9,11 @@
  * A Desktop app launched from the macOS GUI hands the proxy a minimal PATH
  * (`/usr/bin:/bin:/usr/sbin:/sbin`), so a CLI installed in `~/.local/bin` or by Homebrew is
  * invisible to a PATH lookup (issue 9731). When PATH has no `agy`, the usual POSIX install
- * directories are tried; a candidate counts only when it is an executable regular file.
+ * directories are tried; automatic selection requires a trusted path to an executable file.
  */
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, posix } from "node:path";
 
 /** Includes the terminal sandbox security fix documented in the CLI 1.5.3 changelog. */
 export const AGY_ACP_MIN_VERSION: readonly [number, number, number] = [1, 5, 3];
@@ -25,33 +25,78 @@ export const AGY_INSTALL_HINT = `Install the Antigravity CLI (agy) ${AGY_ACP_MIN
 export function agyInstallCandidates(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
   if (platform === "win32") return [];
   const envHome = env.HOME?.trim();
-  const home = envHome && isAbsolute(envHome) ? envHome : homedir();
+  const home = envHome && posix.isAbsolute(envHome) ? envHome : homedir();
   const candidates = ["/usr/local/bin/agy", "/opt/homebrew/bin/agy"];
-  return isAbsolute(home) ? [join(home, ".local", "bin", "agy"), ...candidates] : candidates;
+  return posix.isAbsolute(home) ? [posix.join(home, ".local", "bin", "agy"), ...candidates] : candidates;
 }
 
-function isExecutableFile(path: string): boolean {
-  try {
-    if (!statSync(path).isFile()) return false;
+interface InstallFilesystem {
+  uid(): number | undefined;
+  inspect(path: string): Pick<import("node:fs").Stats, "uid" | "mode" | "isSymbolicLink" | "isDirectory" | "isFile">;
+  link(path: string): string;
+  executable(path: string, resolved: string): boolean;
+}
+
+const localInstallFilesystem: InstallFilesystem = {
+  uid: () => process.geteuid?.(),
+  inspect: path => lstatSync(path),
+  link: path => readlinkSync(path),
+  executable(path, resolved) {
     accessSync(path, constants.X_OK);
-    return true;
+    return realpathSync.native(path) === resolved;
+  },
+};
+
+// Walk links in lookup order. Checking only realpath would miss directories before a link
+// or a "..". Symlink mode bits are immaterial, but the link owner and parent must be trusted.
+function trustedInstall(path: string, fs: InstallFilesystem): boolean {
+  try {
+    const uid = fs.uid();
+    if (uid === undefined) return false;
+    const pending = path.split("/").reverse();
+    let parent = "/";
+    let links = 0;
+    for (let steps = 0; steps < 256 && pending.length; steps++) {
+      const part = pending.pop()!;
+      if (part === "." || (part === "" && steps > 0)) continue;
+      if (part === "..") {
+        parent = posix.dirname(parent);
+        continue;
+      }
+      const current = posix.join(parent, part);
+      const stat = fs.inspect(current);
+      if (stat.uid !== 0 && stat.uid !== uid) return false;
+      if (stat.isSymbolicLink()) {
+        if (++links > 40) return false;
+        const target = fs.link(current);
+        if (target.startsWith("/")) parent = "/";
+        pending.push(...target.split("/").reverse());
+        continue;
+      }
+      if (stat.mode & 0o022) return false;
+      if (!pending.length) return stat.isFile() && fs.executable(path, current);
+      if (!stat.isDirectory()) return false;
+      parent = current;
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
 /**
- * The configured absolute override, else `agy` on PATH, else the first executable install
+ * The configured absolute override, else `agy` on PATH, else the first trusted executable install
  * candidate; undefined when none resolves. A set override is never replaced by discovery.
  */
 export function resolveAgyBinary(
   env: NodeJS.ProcessEnv = process.env,
   which: (name: string) => string | null = name => Bun.which(name),
   platform: NodeJS.Platform = process.platform,
+  fs: InstallFilesystem = localInstallFilesystem,
 ): string | undefined {
   const override = env[AGY_BIN_ENV]?.trim();
   if (override) return isAbsolute(override) ? override : undefined;
-  return which("agy") ?? agyInstallCandidates(env, platform).find(isExecutableFile);
+  return which("agy") ?? agyInstallCandidates(env, platform).find(path => trustedInstall(path, fs));
 }
 
 /** agy --version prints a single line containing the numeric version. */

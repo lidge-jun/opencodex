@@ -186,6 +186,21 @@ impl SseFrameBuffer {
     /// frame was already completed earlier in the same chunk, trailing overflow
     /// in that chunk is discarded instead of retroactively failing the turn.
     pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<SseFrame>, SseFrameError> {
+        self.feed_with_terminal_pred(chunk, |frames| {
+            frames
+                .iter()
+                .any(|frame| is_responses_terminal_block(&frame.block))
+        })
+    }
+
+    /// Feed a raw byte chunk using a caller-supplied ordered terminal predicate
+    /// for same-chunk overflow suppression (used by [`TerminalBoundary`] so its
+    /// `typed_bare_seen` state governs overflow recovery).
+    pub(crate) fn feed_with_terminal_pred(
+        &mut self,
+        chunk: &[u8],
+        has_terminal: impl Fn(&[SseFrame]) -> bool,
+    ) -> Result<Vec<SseFrame>, SseFrameError> {
         if self.disposed || chunk.is_empty() {
             return Ok(Vec::new());
         }
@@ -226,12 +241,13 @@ impl SseFrameBuffer {
                         SseFrameError::FrameCountLimit {
                             max_frames: self.max_frames_per_feed,
                         },
+                        &has_terminal,
                     );
                 }
                 if let Err(err) =
                     self.retain_range(retained_through, index, &previous_tail, chunk)
                 {
-                    return self.finish_or_fail_after_terminal(frames, err);
+                    return self.finish_or_fail_after_terminal(frames, err, &has_terminal);
                 }
                 let block = self.take_candidate();
                 let delimiter = intern_delimiter(index, delimiter_len, byte_at);
@@ -250,7 +266,7 @@ impl SseFrameBuffer {
         }
 
         if let Err(err) = self.retain_range(retained_through, index, &previous_tail, chunk) {
-            return self.finish_or_fail_after_terminal(frames, err);
+            return self.finish_or_fail_after_terminal(frames, err, &has_terminal);
         }
         if index < total_len {
             self.delimiter_tail.reserve(total_len - index);
@@ -329,13 +345,11 @@ impl SseFrameBuffer {
         &mut self,
         frames: Vec<SseFrame>,
         err: SseFrameError,
+        has_terminal: &impl Fn(&[SseFrame]) -> bool,
     ) -> Result<Vec<SseFrame>, SseFrameError> {
         self.clear();
         self.disposed = true;
-        if frames
-            .iter()
-            .any(|frame| is_responses_terminal_block(&frame.block))
-        {
+        if has_terminal(&frames) {
             Ok(frames)
         } else {
             Err(err)

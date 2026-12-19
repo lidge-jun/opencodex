@@ -37,6 +37,8 @@ listener, not the management port. Local clients use the configured loopback com
   Advisor model used by managed native Anthropic Messages. Bare model IDs and the hub's configured
   `provider/model` names are accepted. A disallowed or unnamed Advisor destination returns HTTP 403
   before provider dispatch; provider-only and unrestricted keys retain their existing scope.
+- Memory summarization uses the native `openai` provider. The service chooses the model.
+  A key that excludes this provider or specifies a model allowlist receives HTTP 403.
 - GitHub Copilot Auto rechecks the concrete model selected during negotiation and
   renewal. A model outside the client's allowed scope ends the request with
   `model_not_allowed_for_key` (HTTP 403 before streaming, or a terminal error in

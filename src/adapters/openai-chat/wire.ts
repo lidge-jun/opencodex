@@ -1,4 +1,8 @@
 import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
+import {
+  applyCommandCodeProviderSessionHeader,
+  type CommandCodeProviderSessionInput,
+} from "../../providers/command-code-session";
 import { agentRouterDefaultHeaders } from "../agentrouter";
 import { openaiChatCompletionsUrl } from "../openai-chat-url";
 import type { OcxProviderConfig } from "../../types";
@@ -10,7 +14,10 @@ export function stripBracketedModelSuffix(modelId: string): string {
   return modelIdWithoutBracketSuffix(modelId, modelId.trimEnd().length);
 }
 
-export function openAIChatTransport(provider: OcxProviderConfig): {
+export function openAIChatTransport(
+  provider: OcxProviderConfig,
+  commandCodeSession?: CommandCodeProviderSessionInput | false,
+): {
   url: string;
   headers: Record<string, string>;
   hasCredential: boolean;
@@ -32,6 +39,9 @@ export function openAIChatTransport(provider: OcxProviderConfig): {
   const url = provider.chatCompletionsPath === undefined
     ? openaiChatCompletionsUrl(provider.baseUrl)
     : `${provider.baseUrl.replace(/\/$/, "")}${provider.chatCompletionsPath}`;
+  if (commandCodeSession !== false) {
+    applyCommandCodeProviderSessionHeader(headers, url, commandCodeSession);
+  }
   return { url, headers, hasCredential };
 }
 

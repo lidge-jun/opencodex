@@ -45,6 +45,7 @@
   "responses-passive-key-limits.test.ts": "responses",
   "responses-pinned-http-403.test.ts": "responses",
   "responses-pool-traversal.test.ts": "responses",
+  "responses-relay-suffixed-opaque-recovery.test.ts": "responses",
   "responses-replay-owner-storage.test.ts": "responses",
   "responses-reset-replay-chained.test.ts": "responses",
   "responses-websocket-workflow-ceiling.test.ts": "responses",

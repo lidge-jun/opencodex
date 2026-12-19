@@ -65,10 +65,11 @@ A thread switched to Grok can replay reasoning `encrypted_content` another provi
 serving record proves the switch. xAI refuses it before inference with HTTP 400
 `{"code":"invalid-argument","error":"Could not decrypt the provided encrypted_content..."}` and
 `x-should-retry: false`. The veto keeps that request from being resent, so the client receives the
-original 400. The passthrough records digests of the reasoning ciphertext it sent for this thread and
-serving identity (five minutes, at most 256). Within that window, the client's next request omits only
-the matching fragments and their item ids; reasoning Grok minted later keeps its ciphertext. A
-compaction-blob refusal, another status or another wording records nothing. Coverage:
+original 400. The passthrough remembers up to 256 distinct reasoning digests for five minutes per
+thread and serving identity. A client-initiated follow-up omits only matching fragments and their
+item IDs. If the observation or its union with a live selection cannot fit, the entire observation
+is skipped. Existing entries keep their expiry. A veto cannot create or renew a blanket rejection.
+A compaction-blob refusal, another status or another wording records nothing. Coverage comes from
 `tests/responses/responses-xai-ciphertext-veto-memo.test.ts`.
 
 ### Reasoning-model sampling parameters

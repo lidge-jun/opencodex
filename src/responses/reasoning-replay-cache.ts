@@ -51,7 +51,7 @@ export function reasoningCiphertextFingerprint(blob: string): string {
 const MAX_TOTAL_BYTES = 256 * 1024;
 const TTL_MS = 60 * 60 * 1000;
 const OPAQUE_BLOB_REJECTION_TTL_MS = 5 * 60 * 1000;
-const MAX_OPAQUE_BLOB_REJECTION_FINGERPRINTS = 256;
+export const MAX_OPAQUE_BLOB_REJECTION_FINGERPRINTS = 256;
 const replayIdentityKey = randomBytes(32);
 const CREDENTIAL_HEADER_NAMES = new Set([
   "authorization",
@@ -353,10 +353,11 @@ function boundedRejectionFingerprints(fingerprints: ReadonlySet<string> | undefi
   return copy.size > 0 ? copy : undefined;
 }
 
-/** Record only after a blobless retry succeeded for this durable serving identity. */
+/** Only a successful retry can justify a blanket rejection for this serving identity. */
 export function rememberReasoningReplayOpaqueBlobRejection(
   scope: OcxReasoningReplayScopeRef | undefined,
   fingerprints?: ReadonlySet<string>,
+  evidence: "successful-retry" | "veto" = "successful-retry",
 ): void {
   const key = opaqueBlobRejectionKeyFor(scope);
   if (!key) return;
@@ -374,6 +375,8 @@ export function rememberReasoningReplayOpaqueBlobRejection(
   }
   // A near-limit key can still retain its existing blanket memo if the digest set will not fit.
   if (merged && keyBytes + merged.size * 64 > MAX_TOTAL_BYTES) merged = undefined;
+  // A veto cannot create a blanket rejection or refresh an existing blanket entry's expiry.
+  if (evidence === "veto" && !merged) return;
   const bytes = keyBytes + (merged?.size ?? 0) * 64;
   if (previous) deleteOpaqueBlobRejection(key);
   opaqueBlobRejections.set(key, { bytes, at, ...(merged ? { fingerprints: merged } : {}) });

@@ -70,10 +70,6 @@ impl JsonValue {
             .find(|(k, _)| k == key)
             .map(|(_, v)| v)
     }
-
-    pub(crate) fn has_own(&self, key: &str) -> bool {
-        self.get(key).is_some()
-    }
 }
 
 pub(crate) fn parse_json(input: &str) -> Option<JsonValue> {

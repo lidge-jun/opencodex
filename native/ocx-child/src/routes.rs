@@ -67,6 +67,9 @@ const LINK_MANAGEMENT_READ_PATHS: &[&str] = &[
     "/api/system/memory",
     "/api/provider-presets",
     "/api/provider-context-caps",
+    "/api/config",
+    "/api/models",
+    "/api/selected-models",
 ];
 
 const FORBIDDEN_MANAGEMENT_QUERY_KEYS: &[&str] = &["refresh", "reload", "force", "quota"];
@@ -251,4 +254,28 @@ fn routing_requires_plain_get() {
         false
     ));
     assert!(!link_management_route_allowed("GET", path, "", true));
+}
+
+#[test]
+fn providers_and_models_page_reads_relay() {
+    // #9865: the Child dashboard's Providers and Models pages read these from the Home.
+    for suffix in ["/api/config", "/api/models", "/api/selected-models"] {
+        let path = format!("/v1/link-management{suffix}");
+        assert!(link_management_route_allowed("GET", &path, "", false));
+        assert!(link_management_route_allowed("HEAD", &path, "", false));
+        assert!(!link_management_route_allowed("PUT", &path, "", false));
+        assert!(!link_management_route_allowed(
+            "GET",
+            &path,
+            "?refresh=1",
+            false
+        ));
+        assert!(!link_management_route_allowed("GET", &path, "", true));
+    }
+    assert!(!link_management_route_allowed(
+        "GET",
+        "/v1/link-management/api/model-presets",
+        "",
+        false
+    ));
 }
