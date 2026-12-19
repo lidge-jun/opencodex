@@ -28,7 +28,9 @@ replacement is persisted. Discovery includes native npm vendors and the app-serv
 newest per root even if those executables fail to probe. Under full discovery, a configured runtime
 that no longer runs, pinned or not, hands over to the newest working candidate; a priority-only
 resolve may first select an earlier valid candidate such as a PATH CLI. The catalog gate passes
-the version observed with the rejected ladder to recovery. Any replacement must be strictly newer
+the version observed with the rejected ladder to recovery. Hub and Link connect use the same
+read-only observation in `src/cli/connect.ts`, even before a selection exists. After recovery,
+readiness resolves the current CLI again. Any replacement must be strictly newer
 than that version, even when limited discovery finds a compatible installation first. With no
 runnable configured selection and no observed version, recovery refuses the handover.
 For recovery, `src/codex/runtime-recovery.ts` limits both discovery and

@@ -189,11 +189,12 @@ function readInstalledCatalogBody(): string | null {
  * A caller that has already resolved passes its selection in through `selectedCodexRuntime` rather
  * than paying for a second `--version` probe of the command it just resolved.
  */
-function observeLocalCodexEffortLadder(selected?: ResolvedCodexRuntime): ReadonlySet<string> | null {
+function observeLocalCodexEffortLadder(selected?: ResolvedCodexRuntime) {
   const runtime = selected ?? resolveCodexRuntime({ discoverAlternatives: false }).runtime;
   // The selection travels with its command so the probe can tell an unresolved sentinel, which may
   // fall back to the ChatGPT.app CLI on macOS (#8360), from a bare command that actually ran.
-  return codexSupportedReasoningEfforts({ commandCandidates: () => [runtime.command], selectedRuntime: runtime });
+  const supported = codexSupportedReasoningEfforts({ commandCandidates: () => [runtime.command], selectedRuntime: runtime });
+  return { supported, version: runtime.version };
 }
 
 /**
@@ -203,16 +204,25 @@ function observeLocalCodexEffortLadder(selected?: ResolvedCodexRuntime): Readonl
  * would run its own probe, which is how the two checks could disagree about the ladder within
  * a single `ocx connect`.
  */
-export function catalogObserver(deps: ClientCatalogProbeDeps | undefined, state?: { repinned: boolean }): CatalogCompatibilityDeps {
-  const selected = deps?.selectedCodexRuntime;
+export function catalogObserver(deps: ClientCatalogProbeDeps | undefined, state = { repinned: false }): CatalogCompatibilityDeps {
+  if (deps?.supportedEfforts) return { supportedEfforts: deps.supportedEfforts };
+  let incumbentVersion: string | null = null;
   return {
-    supportedEfforts: deps?.supportedEfforts ?? (() => observeLocalCodexEffortLadder(state?.repinned ? undefined : selected)),
-    ...(deps?.supportedEfforts ? {} : { recoverRuntime: (accepts: (supported: ReadonlySet<string>) => boolean) => {
-      // Either outcome changes which runtime the readiness check below must observe.
-      const repinned = runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts));
-      if (repinned && state) state.repinned = true;
+    supportedEfforts() {
+      const observation = observeLocalCodexEffortLadder(state.repinned ? undefined : deps?.selectedCodexRuntime);
+      incumbentVersion = observation.version;
+      return observation.supported;
+    },
+    recoverRuntime(accepts) {
+      // Recovery excludes PATH and shims. Only the observation that rejected the catalog
+      // can supply their version without another probe or a provisional selection write.
+      const repinned = runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, { incumbentVersion }));
+      if (repinned) {
+        state.repinned = true;
+        incumbentVersion = null;
+      }
       return repinned;
-    } }),
+    },
   };
 }
 

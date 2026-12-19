@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { assertClientCatalogCompatible, ClientCatalogIncompatibleError } from "../../src/client/catalog-compatibility";
 
 const body = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [{ effort: "persistent" }] }] });
@@ -286,6 +286,54 @@ test("a broken pinned runtime resolves to the newest working candidate, not an o
   const result = resolveCodexRuntime(deps);
   expect(result.replacedConfigured?.from.command).toBe(f.old);
   expect(result.runtime.command).toBe(f.newer);
+});
+
+test("the connect observer carries the PATH version from the rejected catalog into fresh-home recovery", async () => {
+  const { catalogObserver } = await import("../../src/cli/connect");
+  const runtime = await import("../../src/codex/runtime");
+  const recovery = await import("../../src/codex/runtime-recovery");
+  const effort = await import("../../src/codex/catalog/effort");
+  const resolve = runtime.resolveCodexRuntime, recover = recovery.recoverCodexRuntimeForCatalog;
+  const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [{ effort: "max" }] }] });
+  for (const [version, override, preselected, upgrade] of [
+    ["0.170.0", false, false, true], ["0.170.0", false, true, true],
+    ["0.179.0", false, false, false], ["0.170.0", true, false, false],
+  ] as const) {
+    const f = fixture();
+    const path = join(f.configDir, "codex-runtime.json");
+    rmSync(path);
+    let probes = 0;
+    const isolated = {
+      ...f.deps, env: { ...f.deps.env, PATH: dirname(f.old), ...(override ? { CODEX_CLI_PATH: f.old } : {}) },
+      supportedEfforts: (runtime: { command: string }) => new Set(runtime.command === f.newer ? ["max"] : ["high"]),
+      execFileSync(file: string) {
+        if (file === f.old) { probes++; return `codex-cli ${version}`; }
+        return f.deps.execFileSync(file);
+      },
+    };
+    // Run both real drivers against one disposable home. The observer supplies the version.
+    const resolution = spyOn(runtime, "resolveCodexRuntime").mockImplementation(opts => resolve({ ...isolated, ...opts }));
+    const handover = spyOn(recovery, "recoverCodexRuntimeForCatalog")
+      .mockImplementation((accepts, opts) => recover(accepts, { ...isolated, ...opts }));
+    const ladder = spyOn(effort, "codexSupportedReasoningEfforts").mockImplementation(opts =>
+      isolated.supportedEfforts({ command: opts!.commandCandidates!()[0]! }));
+    try {
+      const state = { repinned: false };
+      const observer = catalogObserver(preselected ? { selectedCodexRuntime: resolve({ ...isolated, discoverAlternatives: false }).runtime } : undefined, state);
+      const check = () => assertClientCatalogCompatible(catalog, observer);
+      if (upgrade) check();
+      else expect(check).toThrow(ClientCatalogIncompatibleError);
+      expect(probes).toBe(1);
+      expect(handover.mock.calls[0]?.[1]?.incumbentVersion).toBe(version);
+      expect(state.repinned).toBe(upgrade);
+      if (upgrade) {
+        expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.newer);
+        expect(observer.supportedEfforts?.()).toEqual(new Set(["max"]));
+      } else expect(existsSync(path)).toBe(false);
+    } finally {
+      ladder.mockRestore(); handover.mockRestore(); resolution.mockRestore();
+    }
+  }
 });
 
 test("a compatible install cannot downgrade or tie an excluded PATH incumbent on first connection", () => {
