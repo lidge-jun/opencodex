@@ -487,8 +487,11 @@ export function observeCodexRuntimeSelection(deps: ResolveCodexRuntimeDeps = {})
   return { bytes, envPath: (deps.env ?? process.env).CODEX_CLI_PATH };
 }
 
+export type RestoreRuntimeSelection = () => boolean;
+
 export function persistCodexRuntimeIfUnchanged(runtime: ResolvedCodexRuntime, observed: CodexRuntimeSelectionStamp,
-  deps: ResolveCodexRuntimeDeps = {}, origin: CodexRuntimePinOrigin = "pinned", confirmSaved?: () => boolean): boolean {
+  deps: ResolveCodexRuntimeDeps = {}, origin: CodexRuntimePinOrigin = "pinned", confirmSaved?: () => boolean,
+  onConfirmed?: (restore: RestoreRuntimeSelection) => void): boolean {
   return withSelectionWrite(deps, () => {
     const bytes = runtimeSelectionBytes(runtime, deps, origin);
     const current = observeCodexRuntimeSelection(deps);
@@ -508,6 +511,21 @@ export function persistCodexRuntimeIfUnchanged(runtime: ResolvedCodexRuntime, ob
         writeCodexRuntimeSelection(observed.bytes, deps);
         accepted = false;
       }
+    }
+    // Publication can fail after the CLI probe. Give the publisher a one-shot
+    // restore for this exact write without holding either lock across its awaits.
+    if (accepted && onConfirmed && bytes !== observed.bytes) {
+      let used = false;
+      const target = { configDir: deps.configDir ?? getConfigDir() };
+      onConfirmed(() => {
+        if (used) return false;
+        used = true;
+        return withSelectionWrite(target, () => {
+          if (observeCodexRuntimeSelection(target).bytes !== bytes) return false;
+          writeCodexRuntimeSelection(observed.bytes, target);
+          return true;
+        });
+      });
     }
     return accepted;
   });

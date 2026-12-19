@@ -60,6 +60,7 @@ import type {
   EffortClampDiagnostic,
   ResolveCodexRuntimeResult,
   ResolvedCodexRuntime,
+  RestoreRuntimeSelection,
 } from "../runtime";
 import type {
   CatalogGatherEvidenceSession,
@@ -468,15 +469,16 @@ function observeSelectedBundle(deps: BundledCatalogDeps, resolved: ResolveCodexR
   return { observedCatalog: step.value, observedVersion: step.value ? version : null };
 }
 
-export type ConfirmCatalogSelection = (accepts: (observed: BundledCatalogObservation) => boolean) => void;
+export type ConfirmCatalogSelection = (accepts: (observed: BundledCatalogObservation) => boolean) => RestoreRuntimeSelection | undefined;
 
 export function loadBundledCatalogObservation(
-  deps: BundledCatalogDeps & { persistSelection?: boolean | "defer" } = {},
+  deps: BundledCatalogDeps & { persistSelection?: boolean | "defer" | "connect" } = {},
 ): BundledCatalogObservation & { confirmSelection?: ConfirmCatalogSelection } {
   const runtimeDeps = bundledRuntimeDeps(deps);
-  const stamp = deps.persistSelection === "defer" && !deps.commandCandidates
+  const deferred = deps.persistSelection === "defer" || deps.persistSelection === "connect";
+  const stamp = deferred && !deps.commandCandidates
     ? observeCodexRuntimeSelection(runtimeDeps) : null;
-  const resolve = deps.persistSelection === false || deps.persistSelection === "defer"
+  const resolve = deps.persistSelection === false || deferred
     ? resolveCodexRuntime : resolveAndPersistCodexRuntime;
   const resolved = deps.commandCandidates ? null : resolve(runtimeDeps);
   const observation = observeSelectedBundle(deps, resolved);
@@ -487,6 +489,9 @@ export function loadBundledCatalogObservation(
   const changed = "Codex runtime selection changed during catalog sync. Retry sync.";
   const after = observeCodexRuntimeSelection(runtimeDeps);
   if (after.bytes !== stamp.bytes || after.envPath !== stamp.envPath) throw new Error(changed);
+  // First-time Hub/Link enrollment has always left ordinary PATH selection alone.
+  // Creating a discovery here would change how later full discovery ranks PATH.
+  if (deps.persistSelection === "connect" && runtime.source !== "environment") return observation;
   return { ...observation, confirmSelection(accepts) {
     const same = stamp.bytes && parsePersistedCodexRuntime(stamp.bytes)?.command === runtime.command;
     if (same && runtime.source !== "environment") return;
@@ -517,7 +522,11 @@ export function loadBundledCatalogObservation(
         if (final.bytes === stamp.bytes && final.envPath === stamp.envPath) return;
         throw new Error(changed);
       }
-    } else if (persistCodexRuntimeIfUnchanged(runtime, stamp, runtimeDeps, "discovered", confirm)) return;
+    } else {
+      let restore: RestoreRuntimeSelection | undefined;
+      if (persistCodexRuntimeIfUnchanged(runtime, stamp, runtimeDeps, "discovered", confirm,
+        undo => { restore = undo; })) return restore;
+    }
     throw new Error("Could not confirm the CLI for the shared catalog. Check the selection and retry sync.");
   } };
 }

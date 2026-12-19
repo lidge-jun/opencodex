@@ -24,7 +24,7 @@ test("a compatible catalog never invokes recovery", () => {
 import { afterEach } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../../src/codex/runtime-recovery";
 import { loadPersistedCodexRuntime, persistCodexRuntime, resolveCodexRuntime } from "../../src/codex/runtime";
 
@@ -125,7 +125,7 @@ test("connected sync makes a compatible override available to consumers without 
     expect(inspectClientCatalogReadiness("present", catalog).kind).toBe("ready");
     expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.old);
     probes.length = 0;
-    assertClientCatalogCompatible(catalog);
+    const undo = assertClientCatalogCompatible(catalog);
     // Version and bundled catalog both with, then without, the temporary override.
     expect(probes).toEqual([f.newer, f.newer, f.newer, f.newer]);
     expect(debugEnvs.at(-1)).toEqual(f.deps.env);
@@ -134,6 +134,9 @@ test("connected sync makes a compatible override available to consumers without 
     });
     delete env.CODEX_CLI_PATH;
     expect(inspectClientCatalogReadiness("present", catalog).kind).toBe("ready");
+    expect(undo?.()).toBe(true);
+    expect(loadPersistedCodexRuntime(f.deps)).toMatchObject({ command: f.old, origin: "pinned" });
+    expect(undo?.()).toBe(false);
   } finally {
     observation.mockRestore();
   }
@@ -175,11 +178,12 @@ test("connected sync confirms the effective selection without the override befor
 });
 
 test("connected sync shares a compatible absolute PATH discovery with other launches on a fresh profile", async () => {
+  const { catalogObserver } = await import("../../src/cli/connect");
   const f = fixture();
   rmSync(join(f.configDir, "codex-runtime.json"));
   const bundled = await import("../../src/codex/catalog/bundled");
   const observe = bundled.loadBundledCatalogObservation;
-  const env = { ...f.deps.env, PATH: dirname(f.old) };
+  const env = { ...f.deps.env, PATH: [dirname(f.old), dirname(f.newer)].join(delimiter) };
   const observation = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
     ...f.deps, ...opts, env,
     execFileSync(file, args) {
@@ -190,10 +194,18 @@ test("connected sync shares a compatible absolute PATH discovery with other laun
   }));
   try {
     const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
-    assertClientCatalogCompatible(catalog);
+    // A normal Hub/Link enrollment must not turn the first PATH hit into an
+    // unpinned discovery that a later full resolve would immediately replace.
+    expect(assertClientCatalogCompatible(catalog, catalogObserver(undefined))).toBeUndefined();
+    expect(loadPersistedCodexRuntime(f.deps)).toBeNull();
+    expect(resolveCodexRuntime({ ...f.deps, env }).runtime.command).toBe(f.old);
+    const rollback = assertClientCatalogCompatible(catalog);
     expect(loadPersistedCodexRuntime(f.deps)).toMatchObject({ command: f.old, origin: "discovered" });
     env.PATH = dirname(f.newer);
     expect(inspectClientCatalogReadiness("present", catalog).kind).toBe("ready");
+    persistCodexRuntime({ command: f.newer, version: "0.178.0", source: "configured" }, f.deps);
+    expect(rollback?.()).toBe(false);
+    expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.newer);
   } finally {
     observation.mockRestore();
   }
@@ -587,8 +599,8 @@ test("the connect observer carries the PATH version from the rejected catalog in
         ? { selectedCodexRuntime: { command: f.newer, version: "0.178.0", source: "installed" } }
         : undefined, state);
       const check = () => assertClientCatalogCompatible(catalog, observer);
-      if (upgrade) check();
-      else expect(check).toThrow(ClientCatalogIncompatibleError);
+      const undo = upgrade ? check() : undefined;
+      if (!upgrade) expect(check).toThrow(ClientCatalogIncompatibleError);
       expect(probes).toBe(1);
       expect(handover.mock.calls[0]?.[1]?.incumbentVersion).toBe(version);
       expect(state.repinned).toBe(upgrade);
@@ -596,6 +608,8 @@ test("the connect observer carries the PATH version from the rejected catalog in
         expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.newer);
         // The real ladder also grants Persistent from CLI 0.177.0 onwards.
         expect(observer.supportedEfforts?.()).toEqual(new Set(["max", "persistent"]));
+        expect(undo?.()).toBe(true);
+        expect(existsSync(path)).toBe(false);
       } else expect(existsSync(path)).toBe(false);
     } finally {
       ladder.mockRestore(); handover.mockRestore(); resolution.mockRestore();

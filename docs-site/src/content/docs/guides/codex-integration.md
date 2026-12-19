@@ -493,7 +493,9 @@ If a previously discovered standalone CLI is older than 0.177.0, OpenCodex can s
 
 When the selected CLI cannot read a client catalog, OpenCodex can switch even a manual pin to a newer installed CLI whose reported reasoning levels support that catalog. Automatic recovery checks ownership of replacement installations and excludes shim records and candidates discovered only through `PATH`. An incompatible `CODEX_CLI_PATH` override or a failed recovery leaves the previous catalog and saved selection in place.
 
-Use an absolute path to a trusted CLI for `CODEX_CLI_PATH`. Connected sync saves compatible discoveries for future launches. A compatible override can replace a different saved selection. OpenCodex checks which CLI would read the shared catalog without the override and refuses the change if that CLI is incompatible. A pin for the same command stays pinned. Checking readiness alone leaves the selection unchanged.
+Use an absolute path to a trusted CLI for `CODEX_CLI_PATH`. A compatible override can replace a different saved selection. OpenCodex checks which CLI would read the shared catalog without the override and refuses the change if that CLI is incompatible. A pin for the same command stays pinned.
+
+First-time Hub or Link enrollment leaves a compatible ordinary `PATH` choice alone. Connected sync can save an absolute discovery for future launches. If setup fails and the previous catalog is restored, OpenCodex also tries to restore its previous CLI selection. A subsequent manual selection takes precedence. Checking readiness alone leaves the selection unchanged.
 
 Execution checks also recognize `Codex.app` and `ChatGPT.app` at any location, including relocated
 bundles, explicit `CODEX_CLI_PATH` or configured runtime commands, and symlink aliases. A recognized

@@ -207,7 +207,7 @@ export function catalogObserver(deps: ClientCatalogProbeDeps | undefined, state 
   let incumbentVersion: string | null = null;
   return {
     observeForWrite() {
-      const observation = loadBundledCatalogObservation({ persistSelection: "defer" });
+      const observation = loadBundledCatalogObservation({ persistSelection: "connect" });
       incumbentVersion = observation.observedVersion;
       return observation;
     },
@@ -216,10 +216,10 @@ export function catalogObserver(deps: ClientCatalogProbeDeps | undefined, state 
       incumbentVersion = observation.version;
       return observation.supported;
     },
-    recoverRuntime(accepts) {
+    recoverRuntime(accepts, onConfirmed) {
       // Recovery excludes PATH and shims. Only the observation that rejected the catalog
       // can supply their version without another probe or a provisional selection write.
-      const repinned = runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, { incumbentVersion }));
+      const repinned = runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, { incumbentVersion, onConfirmed }));
       if (repinned) {
         state.repinned = true;
         incumbentVersion = null;

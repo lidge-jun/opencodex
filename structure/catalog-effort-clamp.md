@@ -35,8 +35,10 @@ profile. It preserves an unchanged configured command (including an existing bar
 requires absolute paths for new selections and overrides, and confirms the effective
 CLI without the temporary override. If an installed contender supersedes the saved discovery,
 its ladder must also accept the catalog. Readiness never commits a selection. The gate passes the version
-observed with the rejected ladder to recovery. Hub and Link connect use the same deferred
-write gate in `src/cli/connect.ts`, even before a selection exists. A preselected status
+observed with the rejected ladder to recovery. Hub and Link enrollment in `src/cli/connect.ts`
+leaves compatible ordinary PATH choices alone. Creating a discovery on first enrollment
+would allow a later full resolver to supersede it. Overrides still require confirmation
+without the temporary environment before the client can share a catalog. A preselected status
 runtime can be reused for readiness but cannot authorize a catalog write. After recovery,
 readiness resolves the current CLI again. Any replacement must be strictly newer
 than that version, even when limited discovery finds a compatible installation first. With no
@@ -55,7 +57,10 @@ file lock on `codex-runtime.json`. Pin, clear and conditional replacement share 
 across cooperating processes. Recovery holds both from the selection comparison through
 confirmation of the effective CLI and any rollback. It restores the previous selection or
 absence only if the file still matches the bytes it wrote. A nonparticipating editor can
-still race a final filesystem operation. Neither lock covers the later catalog write.
+still race a final filesystem operation. Neither lock spans asynchronous publication.
+If publication fails and the previous catalog is intact or restored, `src/client/connect.ts`
+can undo its own confirmed selection once. The undo reacquires both locks and compares
+the exact selection bytes again. A different operator choice or a replacement catalog survives.
 The recovery and race cases are covered by `tests/codex-integration/codex-runtime-recovery.test.ts`.
 
 Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the

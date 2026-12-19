@@ -2,9 +2,10 @@ import { codexSupportedReasoningEfforts } from "./catalog/effort";
 import { CodexCliSelectionMutationBusyError } from "./cli-update-selection-gate";
 import { compareCodexVersions, discoverCodexRuntimeCandidates, displayCodexRuntimePath,
   observeCodexRuntimeSelection, persistCodexRuntimeIfUnchanged, type ResolveCodexRuntimeDeps,
-  type ResolvedCodexRuntime } from "./runtime";
+  type ResolvedCodexRuntime, type RestoreRuntimeSelection } from "./runtime";
 
 export interface RuntimeRecoveryDeps extends ResolveCodexRuntimeDeps {
+  onConfirmed?: (restore: RestoreRuntimeSelection) => void;
   /** Version observed by the catalog gate, including an incumbent excluded from recovery probes. */
   incumbentVersion?: string | null;
   trustedInstall?: (command: string) => boolean;
@@ -69,7 +70,7 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
         if (effectiveAccepts(chosen, false)) return true;
         reason = "unstable_selection";
         return false;
-      });
+      }, deps.onConfirmed);
       if (!saved) return { kind: "none", reason };
     } catch (error) {
       if (error instanceof CodexCliSelectionMutationBusyError) return { kind: "none", reason: "selection_busy" };
