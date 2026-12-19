@@ -16,7 +16,7 @@
  * projection (the client would then silently disagree with hub truth) and terminate running
  * Codex processes. Both are ruled out by the issue.
  */
-import { loadBundledCatalogObservation } from "../codex/catalog/bundled";
+import { loadBundledCatalogObservation, type ConfirmCatalogSelection } from "../codex/catalog/bundled";
 import { catalogEffortCompatibility, codexSupportedReasoningEfforts } from "../codex/catalog/effort";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import type { RawEntry } from "../codex/catalog/parsing";
@@ -135,17 +135,23 @@ export function assertClientCatalogCompatible(body: string, deps: CatalogCompati
   // Keep the version paired with the rejected ladder. The probe must not replace a pin
   // before recovery snapshots it, and recovery cannot safely re-probe PATH or a shim.
   let incumbentVersion: string | null = null;
-  let persistOverride: (() => void) | undefined;
+  let confirmSelection: ConfirmCatalogSelection | undefined;
   const assessment = assessClientCatalogCompatibility(body, {
     supportedEfforts: deps.supportedEfforts ?? (() => {
-      const observation = loadBundledCatalogObservation({ persistSelection: "defer-override" });
+      const observation = loadBundledCatalogObservation({ persistSelection: "defer" });
       incumbentVersion = observation.observedVersion;
-      persistOverride = observation.persistOverride;
+      confirmSelection = observation.confirmSelection;
       return codexSupportedReasoningEfforts(observation);
     }),
   });
   // Other consumers of the shared file may not inherit this invocation's CODEX_CLI_PATH.
-  if (assessment.kind === "compatible") persistOverride?.();
+  if (assessment.kind === "compatible" && confirmSelection) {
+    const models = parseModels(body)!;
+    confirmSelection(observation => {
+      const supported = codexSupportedReasoningEfforts(observation);
+      return !!supported && catalogEffortCompatibility(models, supported).compatible;
+    });
+  }
   if (assessment.kind !== "incompatible") return;
   const recover = deps.recoverRuntime ?? (deps.supportedEfforts ? undefined :
     (accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, { incumbentVersion }))));

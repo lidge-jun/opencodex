@@ -40,7 +40,9 @@ import { isSpawnableCodexCandidate } from "../exec-invocation";
 import { validatedCodexExecInvocation, validatedCodexExecInvocationAsync } from "../exec-boundary";
 import { macCodexAppCommands } from "../mac-app-bundle";
 import { isPlainObject } from "../../lib/plain-data";
+import { codexLaunchProjectAliasIsOwned } from "../../cli/codex-launch-ownership";
 import {
+  discoverCodexRuntimeCandidates,
   observeCodexRuntimeSelection,
   parsePersistedCodexRuntime,
   peekCodexRuntimeProcessCache,
@@ -187,6 +189,7 @@ export type ExecFile = (
     stdio: ["ignore", "pipe", "ignore"];
     timeout: number;
     windowsHide: boolean;
+    env?: NodeJS.ProcessEnv;
     shell?: boolean;
     windowsVerbatimArguments?: boolean;
     signal?: AbortSignal;
@@ -445,16 +448,9 @@ export function loadBundledCodexCatalog(deps: BundledCatalogDeps = {}): Readonly
   return loadBundledCatalogObservation(deps).observedCatalog;
 }
 
-export function loadBundledCatalogObservation(
-  deps: BundledCatalogDeps & { persistSelection?: boolean | "defer-override" } = {},
-): BundledCatalogObservation & { persistOverride?: () => void } {
+function observeSelectedBundle(deps: BundledCatalogDeps, resolved: ResolveCodexRuntimeResult | null): BundledCatalogObservation {
   const useCache = !deps.commandCandidates && !deps.execFileSync && !deps.execFile && !deps.configDir && !deps.env;
   const runtimeDeps = bundledRuntimeDeps(deps);
-  const stamp = deps.persistSelection === "defer-override" && !deps.commandCandidates
-    && (deps.env ?? process.env).CODEX_CLI_PATH?.trim() ? observeCodexRuntimeSelection(runtimeDeps) : null;
-  const resolve = deps.persistSelection === false || deps.persistSelection === "defer-override"
-    ? resolveCodexRuntime : resolveAndPersistCodexRuntime;
-  const resolved = deps.commandCandidates ? null : resolve(runtimeDeps);
   const inputs = codexRuntimeSelectionIdentity(runtimeDeps);
   const current = () => inputs === codexRuntimeSelectionIdentity(runtimeDeps);
   const candidates = unique(bundledCatalogCandidates(deps, resolved));
@@ -469,19 +465,60 @@ export function loadBundledCatalogObservation(
     catch { /* try next candidate */ }
     step = steps.next(output);
   }
-  const observation = { observedCatalog: step.value, observedVersion: step.value ? version : null };
+  return { observedCatalog: step.value, observedVersion: step.value ? version : null };
+}
+
+export type ConfirmCatalogSelection = (accepts: (observed: BundledCatalogObservation) => boolean) => void;
+
+export function loadBundledCatalogObservation(
+  deps: BundledCatalogDeps & { persistSelection?: boolean | "defer" } = {},
+): BundledCatalogObservation & { confirmSelection?: ConfirmCatalogSelection } {
+  const runtimeDeps = bundledRuntimeDeps(deps);
+  const stamp = deps.persistSelection === "defer" && !deps.commandCandidates
+    ? observeCodexRuntimeSelection(runtimeDeps) : null;
+  const resolve = deps.persistSelection === false || deps.persistSelection === "defer"
+    ? resolveCodexRuntime : resolveAndPersistCodexRuntime;
+  const resolved = deps.commandCandidates ? null : resolve(runtimeDeps);
+  const observation = observeSelectedBundle(deps, resolved);
   const runtime = resolved?.runtime;
-  if (!stamp || runtime?.source !== "environment") return observation;
+  if (!stamp || !runtime || runtime.source === "fallback") return observation;
   // A changed selection invalidates even a null observation: the probe may have
   // stopped early, which would otherwise let sync publish an unverified catalog.
   const changed = "Codex runtime selection changed during catalog sync. Retry sync.";
   const after = observeCodexRuntimeSelection(runtimeDeps);
   if (after.bytes !== stamp.bytes || after.envPath !== stamp.envPath) throw new Error(changed);
-  return { ...observation, persistOverride() {
+  return { ...observation, confirmSelection(accepts) {
     // Bare commands and relative paths can select different binaries in another process.
     if (!isAbsolute(runtime.command)) throw new Error("Use an absolute CODEX_CLI_PATH for catalog sync.");
-    if (stamp.bytes && parsePersistedCodexRuntime(stamp.bytes)?.command === runtime.command) return;
-    if (!persistCodexRuntimeIfUnchanged(runtime, stamp, runtimeDeps, "discovered")) throw new Error(changed);
+    const same = stamp.bytes && parsePersistedCodexRuntime(stamp.bytes)?.command === runtime.command;
+    if (same && runtime.source !== "environment") return;
+    // A saved discovery can be superseded by an installed CLI. Check what a consumer
+    // without this invocation's override would use, retaining the recovery trust boundary.
+    const env: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(deps.env ?? process.env)) {
+      const name = (deps.platform ?? process.platform) === "win32" ? key.toUpperCase() : key;
+      if (name !== "CODEX_CLI_PATH") env[name] = value;
+    }
+    const confirm = () => {
+      const check = discoverCodexRuntimeCandidates({ ...runtimeDeps, env },
+        command => command === runtime.command || codexLaunchProjectAliasIsOwned(command), false);
+      if (check.unverifiedInstall || !check.valid.some(candidate => candidate.source === "configured"
+        && candidate.command === runtime.command && candidate.version === runtime.version)) return false;
+      const effective = check.result.runtime;
+      if (effective.command === runtime.command && runtime.source !== "environment") return true;
+      const probe = deps.execFileSync ?? (execFileSync as unknown as ExecFile);
+      return accepts(observeSelectedBundle({ ...deps, env,
+        execFileSync: (file, args, options) => probe(file, args, { ...options, env }),
+        commandCandidates: () => [effective.command], selectedRuntime: effective }, null));
+    };
+    if (same) {
+      if (confirm()) {
+        const final = observeCodexRuntimeSelection(runtimeDeps);
+        if (final.bytes === stamp.bytes && final.envPath === stamp.envPath) return;
+        throw new Error(changed);
+      }
+    } else if (persistCodexRuntimeIfUnchanged(runtime, stamp, runtimeDeps, "discovered", confirm)) return;
+    throw new Error("Could not confirm the CLI for the shared catalog. Check the selection and retry sync.");
   } };
 }
 

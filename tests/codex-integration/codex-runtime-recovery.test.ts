@@ -110,11 +110,13 @@ test("connected sync makes a compatible override available to consumers without 
   const observe = bundled.loadBundledCatalogObservation;
   const env: NodeJS.ProcessEnv = { ...f.deps.env, CODEX_CLI_PATH: f.newer };
   const probes: string[] = [];
+  const debugEnvs: (NodeJS.ProcessEnv | undefined)[] = [];
   const observation = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
     ...f.deps, ...opts, env,
-    execFileSync(file, args) {
+    execFileSync(file, args, options) {
       probes.push(file);
       if (args[0] !== "debug") return f.deps.execFileSync(file);
+      debugEnvs.push(options.env);
       return JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
         default_reasoning_level: file === f.newer ? "max" : "high" }] });
     },
@@ -124,11 +126,68 @@ test("connected sync makes a compatible override available to consumers without 
     expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.old);
     probes.length = 0;
     assertClientCatalogCompatible(catalog);
-    expect(probes).toEqual([f.newer, f.newer]);
+    // Version and bundled catalog both with, then without, the temporary override.
+    expect(probes).toEqual([f.newer, f.newer, f.newer, f.newer]);
+    expect(debugEnvs.at(-1)).toEqual(f.deps.env);
     expect(loadPersistedCodexRuntime(f.deps)).toMatchObject({
       command: f.newer, selectedVersion: "0.178.0", origin: "discovered",
     });
     delete env.CODEX_CLI_PATH;
+    expect(inspectClientCatalogReadiness("present", catalog).kind).toBe("ready");
+  } finally {
+    observation.mockRestore();
+  }
+});
+
+test("connected sync confirms the effective selection without the override before sharing the catalog", async () => {
+  const f = fixture();
+  const state = join(f.configDir, "codex-runtime.json");
+  const bundled = await import("../../src/codex/catalog/bundled");
+  const observe = bundled.loadBundledCatalogObservation;
+  const contender = join(f.home, ".local", "bin", "codex");
+  mkdirSync(dirname(contender), { recursive: true });
+  writeFileSync(contender, "fixture"); chmodSync(contender, 0o755);
+  const env = { ...f.deps.env, CODEX_CLI_PATH: f.newer };
+  const observation = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
+    ...f.deps, ...opts, env,
+    execFileSync(file, args) {
+      if (args[0] !== "debug") return file === contender ? "codex-cli 0.180.0" : f.deps.execFileSync(file);
+      return JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
+        default_reasoning_level: file === contender ? "high" : "max" }] });
+    },
+  }));
+  try {
+    const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
+    const before = readFileSync(state, "utf8");
+    expect(() => assertClientCatalogCompatible(catalog)).toThrow("shared catalog");
+    expect(readFileSync(state, "utf8")).toBe(before);
+    rmSync(state);
+    expect(() => assertClientCatalogCompatible(catalog)).toThrow("shared catalog");
+    expect(existsSync(state)).toBe(false);
+  } finally {
+    observation.mockRestore();
+  }
+});
+
+test("connected sync shares a compatible absolute PATH discovery with other launches on a fresh profile", async () => {
+  const f = fixture();
+  rmSync(join(f.configDir, "codex-runtime.json"));
+  const bundled = await import("../../src/codex/catalog/bundled");
+  const observe = bundled.loadBundledCatalogObservation;
+  const env = { ...f.deps.env, PATH: dirname(f.old) };
+  const observation = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
+    ...f.deps, ...opts, env,
+    execFileSync(file, args) {
+      if (args[0] !== "debug") return f.deps.execFileSync(file);
+      return JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
+        default_reasoning_level: file === f.old ? "max" : "high" }] });
+    },
+  }));
+  try {
+    const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
+    assertClientCatalogCompatible(catalog);
+    expect(loadPersistedCodexRuntime(f.deps)).toMatchObject({ command: f.old, origin: "discovered" });
+    env.PATH = dirname(f.newer);
     expect(inspectClientCatalogReadiness("present", catalog).kind).toBe("ready");
   } finally {
     observation.mockRestore();
