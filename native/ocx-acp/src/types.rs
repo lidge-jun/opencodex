@@ -15,6 +15,20 @@ use crate::stderr::StderrStats;
 pub const AGY_ACP_IDENTITY_URL: &str = "https://antigravity.google/docs/cli/acp";
 pub const AGY_ACP_ARGS: &[&str] = &["acp", "--sandbox"];
 pub const AGY_ACP_CANCEL_GRACE: Duration = Duration::from_millis(1500);
+/// Process environment variable carrying the delegation opt-in.
+pub const AGY_ACP_DELEGATION_ENV: &str = "OCX_AGY_ACP_DELEGATION";
+
+/// The delegation decision for an environment value: only an exact `"1"` opts in
+/// (`delegation_value` in `desktop/src-tauri/src/sidecar.rs`, `bin/ocx.mjs`).
+pub fn delegation_opt_in_from_value(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+/// Read the opt-in from this process's environment, once, at startup. A non-UTF-8 or
+/// absent value is no opt-in. Project dotenv files are the launcher's concern.
+pub fn delegation_opt_in_from_process_env() -> bool {
+    delegation_opt_in_from_value(std::env::var(AGY_ACP_DELEGATION_ENV).ok().as_deref())
+}
 
 #[derive(Debug, Clone)]
 pub struct AcpClientConfig {
@@ -25,6 +39,8 @@ pub struct AcpClientConfig {
     pub proxy: ProxyConfig,
     /// Optional host env override so tests can inject denied vars without mutating global env.
     pub host_env_override: Option<BTreeMap<String, String>>,
+    /// Process-level `OCX_AGY_ACP_DELEGATION=1` opt-in, set by the host from
+    /// [`delegation_opt_in_from_process_env`]. Defaults to `false`; requests cannot set it.
     pub delegation_opt_in: bool,
     pub turn_timeout: Duration,
     pub version_timeout: Duration,

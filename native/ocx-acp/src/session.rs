@@ -142,10 +142,9 @@ impl AcpRuntime {
         F: FnMut(&TurnEvent),
     {
         // 1. ZERO-TRUST POLICY GATE FIRST — before binary check, version probe, or spawn.
-        let delegation_opt_in = self.config.delegation_opt_in || request.policy.delegation_opt_in;
-        let mut effective_policy = request.policy.clone();
-        effective_policy.delegation_opt_in = delegation_opt_in;
-        if let Some(refusal) = agy_acp_policy_refusal(&effective_policy) {
+        // Only the process-level opt-in counts; a request cannot lift the refusals.
+        let delegation_opt_in = self.config.delegation_opt_in;
+        if let Some(refusal) = agy_acp_policy_refusal(&request.policy, delegation_opt_in) {
             return Err(AcpError::PolicyRefusal(refusal));
         }
         if is_cancelled(&cancel_rx) {
@@ -341,7 +340,7 @@ impl AcpRuntime {
                 profile_key: profile_key.clone(),
                 delegation_opt_in,
                 kept_at: Instant::now(),
-                state: SessionLiveState::Live(live),
+                state: SessionLiveState::Live(Box::new(live)),
             };
             let (retired_entries, tickets) = self.pool.lock().await.keep(owner, &end_key, entry);
             let reap_opts = self.config.reap_options();
@@ -453,7 +452,7 @@ impl AcpRuntime {
             );
             retire_kept_sessions(evicted, self.config.reap_options()).await;
             match outcome {
-                TakeOutcome::Found(found) => return Some(found),
+                TakeOutcome::Found(found) => return Some(*found),
                 TakeOutcome::Miss => return None,
                 TakeOutcome::WaitReclaim(mut rx) => {
                     if wait_reclaim(&mut rx).await != ReclaimOutcome::ColdReady {

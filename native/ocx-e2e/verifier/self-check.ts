@@ -6,7 +6,16 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compareTraces, MAX_R04_ABORT_PROPAGATION_MS, validateScenarioInvariants } from "./comparator";
-import { fetchManagementSnapshot, REPO_ROOT, sendResponsesRequest, startUpstream } from "./engine-runner";
+import {
+  createDeltaSentinelWatch,
+  createSentinelGateRelease,
+  fetchManagementSnapshot,
+  type GateRelease,
+  R07C_RST_SENTINEL,
+  REPO_ROOT,
+  sendResponsesRequest,
+  startUpstream,
+} from "./engine-runner";
 import { runNegativeControls } from "./negative-controls";
 import {
   computeEngineColumns,
@@ -676,7 +685,7 @@ function assertSseSpecParser(): void {
     'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"before-rst"}\n\n' +
     'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"upstream_reset"}}}\n\n' +
     "data: [DONE]\n\n";
-  const makeR07CTrace = (rawSse: string, rstInjected = true): ScenarioTrace => ({
+  const makeR07CTrace = (rawSse: string, rstInjected = true, firstDeltaBeforeRelease: boolean | null = true): ScenarioTrace => ({
     engine: "ts",
     scenario: "R07C",
     turns: [
@@ -689,7 +698,7 @@ function assertSseSpecParser(): void {
         sse: parseSseText(rawSse),
         jsonBody: null,
         rawBodyText: rawSse,
-        firstDeltaBeforeRelease: null,
+        firstDeltaBeforeRelease,
         abortedByClient: false,
         clientAbortedAtMs: null,
         abortPropagationMs: null,
@@ -719,10 +728,74 @@ function assertSseSpecParser(): void {
     validateScenarioInvariants(makeR07CTrace(r07cGoodSse, false)).some((e) => e.includes("rstInjected")),
     "P1-E3: R07C with rstInjected!==true must fail",
   );
+  for (const notGated of [false, null]) {
+    assert.ok(
+      validateScenarioInvariants(makeR07CTrace(r07cGoodSse, true, notGated)).some((e) => e.includes("firstDeltaBeforeRelease")),
+      "R07C whose RST was not gated on the client receiving before-rst must fail",
+    );
+  }
   assert.ok(
     validateScenarioInvariants(makeR07CTrace(r07cGoodSse.replace("data: [DONE]\n\n", ""))).some((e) => e.includes("[DONE]")),
     "R07C missing [DONE] must fail",
   );
+  // The R07C RST gate opens only once the accumulated deltas complete "before-rst": an empty or
+  // partial delta first must not release it, and a split sentinel releases on its last piece.
+  const releaseIndex = (deltas: string[]): number | null => {
+    const watch = createDeltaSentinelWatch(R07C_RST_SENTINEL);
+    const raw =
+      'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r07c"}}\n\n' +
+      deltas
+        .map((d) => 'event: response.output_text.delta\ndata: ' + JSON.stringify({ type: "response.output_text.delta", delta: d }) + "\n\n")
+        .join("");
+    const fired = parseSseText(raw).events.flatMap((ev, i) => (watch(ev) ? [i] : []));
+    assert.ok(fired.length <= 1, "the sentinel watch fires at most once");
+    return fired[0] ?? null;
+  };
+  assert.equal(releaseIndex(["before-rst"]), 1);
+  assert.equal(releaseIndex(["", "before-rst"]), 2, "an empty delta must not release r07c_rst");
+  assert.equal(releaseIndex(["", "bef", "ore-", "rst"]), 4, "a split sentinel releases on its completing piece");
+  assert.equal(releaseIndex(["", "before"]), null, "an incomplete sentinel never releases");
+  assert.equal(releaseIndex(["before-rst", "again"]), 1);
+
+  // The R07C wiring executeScenario uses: it must release the gate (and record
+  // firstDeltaBeforeRelease) only on the completing event, and the fallback must release
+  // without that record. A first-delta condition fails these checks.
+  const driveR07cRelease = (deltas: string[], runFallback: boolean) => {
+    const releasedAt: number[] = [];
+    let current = -1;
+    const gate: GateRelease = {
+      state: { attempted: false, acked: false, error: null },
+      trigger: (_abort) => {
+        gate.state.attempted = true;
+        gate.state.acked = true;
+        releasedAt.push(current);
+        return Promise.resolve();
+      },
+      isIdle: () => !gate.state.acked,
+    };
+    const wiring = createSentinelGateRelease(gate, R07C_RST_SENTINEL);
+    const raw = deltas
+      .map((d) => 'event: response.output_text.delta\ndata: ' + JSON.stringify({ type: "response.output_text.delta", delta: d }) + "\n\n")
+      .join("");
+    parseSseText(raw).events.forEach((ev, i) => {
+      current = i;
+      wiring.onEvent(ev, { abortClient: () => undefined });
+    });
+    if (runFallback) {
+      current = -2;
+      // The fake trigger runs synchronously, before onTimeout reaches its first await.
+      void wiring.fallbackReleaseAfterMs.onTimeout({ abortClient: () => undefined });
+    }
+    return { releasedAt, firstDeltaBeforeRelease: wiring.firstDeltaBeforeRelease() };
+  };
+  assert.deepEqual(driveR07cRelease(["", "bef", "ore-rst"], true), { releasedAt: [2], firstDeltaBeforeRelease: true });
+  assert.deepEqual(driveR07cRelease(["", "before-rst"], false), { releasedAt: [1], firstDeltaBeforeRelease: true });
+  assert.deepEqual(
+    driveR07cRelease(["", "before"], true),
+    { releasedAt: [-2], firstDeltaBeforeRelease: false },
+    "an incomplete sentinel is released only by the fallback, without firstDeltaBeforeRelease",
+  );
+  assert.deepEqual(driveR07cRelease([], true), { releasedAt: [-2], firstDeltaBeforeRelease: false });
 
   // 16. Explicit runtime I/O detail normalization on response.failed (code==="upstream_reset" ONLY).
   const makeR07CWithErrorMsg = (engine: "ts" | "rust", code: string, message: string): ScenarioTrace => {

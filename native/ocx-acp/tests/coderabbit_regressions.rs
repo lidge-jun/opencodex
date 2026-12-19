@@ -213,7 +213,8 @@ process.stdin.on("data", (c: string) => {
         &[("NEW_LOG", log_file.to_string_lossy().into_owned())],
     );
 
-    // #18: Local turn followed by opted-in turn with same owner MUST NOT reuse live child.
+    // #18: the opt-in is process-level (#9838/#9860), so an opted-in runtime never reuses
+    // a child started without it, and its sessions always disable local builtins.
     let runtime = AcpRuntime::new(env.config_with_binary(&bin));
     let t1 = runtime
         .run_turn(interactive_request("hello", Some("same-owner")), None, |_| {})
@@ -221,7 +222,10 @@ process.stdin.on("data", (c: string) => {
         .expect("local turn 1");
     assert_eq!(t1.cleanup_status, CleanupStatus::RetainedInPool);
 
-    let mut t2_req = TurnRequest {
+    let mut delegated_cfg = env.config_with_binary(&bin);
+    delegated_cfg.delegation_opt_in = true;
+    let delegated = AcpRuntime::new(delegated_cfg);
+    let t2_req = TurnRequest {
         model: "antigravity-acp/gemini-4-argon".to_string(),
         reasoning_effort: None,
         system_prompt: None,
@@ -231,10 +235,9 @@ process.stdin.on("data", (c: string) => {
             ChatMessage::user("second delegated"),
         ],
         policy: PolicySignals::local_interactive(),
-        session_owner: SessionOwnerKey::new("same-owner"),
+        session_owner: SessionOwnerKey::http("same-owner", Some("thread-1")),
     };
-    t2_req.policy.delegation_opt_in = true;
-    let t2 = runtime.run_turn(t2_req, None, |_| {}).await.expect("delegated turn 2");
+    let t2 = delegated.run_turn(t2_req, None, |_| {}).await.expect("delegated turn 2");
     assert!(!t2.reused_live_process, "delegated turn must not reuse non-restricted live process");
     assert_ne!(t2.child_pid, t1.child_pid);
 
@@ -247,6 +250,7 @@ process.stdin.on("data", (c: string) => {
     assert!(!new_logs[0].as_array().unwrap().iter().any(|v| v == "run_command"));
     assert!(new_logs[1].as_array().unwrap().iter().any(|v| v == "run_command"));
     runtime.shutdown().await;
+    delegated.shutdown().await;
 
     // #8a: max_kept_sessions = 0 retains nothing and cleans up child.
     let mut cfg_zero_kept = env.config_with_binary(&bin);
@@ -291,7 +295,7 @@ process.stdin.on("data", (c: string) => {
                     ChatMessage::user("cold next"),
                 ],
                 policy: PolicySignals::local_interactive(),
-                session_owner: SessionOwnerKey::new("owner-cold"),
+                session_owner: SessionOwnerKey::http("owner-cold", Some("thread-1")),
             },
             None,
             |_| {},
@@ -388,7 +392,7 @@ process.stdin.on("data", (c: string) => {
                     ChatMessage::user("idle-read-switch"),
                 ],
                 policy: PolicySignals::local_interactive(),
-                session_owner: SessionOwnerKey::new("cfg-owner"),
+                session_owner: SessionOwnerKey::http("cfg-owner", Some("thread-1")),
             },
             None,
             |_| {},
@@ -415,7 +419,7 @@ process.stdin.on("data", (c: string) => {
                     ChatMessage::user("final check"),
                 ],
                 policy: PolicySignals::local_interactive(),
-                session_owner: SessionOwnerKey::new("cfg-owner"),
+                session_owner: SessionOwnerKey::http("cfg-owner", Some("thread-1")),
             },
             None,
             |_| {},
@@ -547,7 +551,7 @@ process.stdin.on("data", (c: string) => {
                     ChatMessage::user("after poison"),
                 ],
                 policy: PolicySignals::local_interactive(),
-                session_owner: SessionOwnerKey::new("owner-poison"),
+                session_owner: SessionOwnerKey::http("owner-poison", Some("thread-1")),
             },
             None,
             |_| {},

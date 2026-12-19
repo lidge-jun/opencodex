@@ -872,6 +872,9 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
       errors.push(`R07C: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
     }
+    if (t.firstDeltaBeforeRelease !== true) {
+      errors.push("R07C: firstDeltaBeforeRelease must be true (the RST is gated on the client receiving before-rst)");
+    }
     if (trace.upstream.dispatches[0]?.rstInjected !== true) {
       errors.push(
         `R07C: expected upstream dispatches[0].rstInjected===true (true TCP RST via resetAndDestroy), got ${JSON.stringify(trace.upstream.dispatches[0]?.rstInjected)}`,
