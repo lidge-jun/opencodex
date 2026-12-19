@@ -51,6 +51,8 @@ export interface ConsumedComboFailure {
   providerModerationRefusal?: boolean;
   /** Complete bounded-envelope provider-413 intake verdict captured before display truncation. */
   providerIntakeRefusal?: boolean;
+  /** Complete bounded-envelope OpenRouter request-budget verdict captured before display truncation. */
+  openRouterWeightExceedsBudget?: boolean;
   /** Structured upstream `error.code` when present in the failure body. */
   upstreamCode?: string;
   /**

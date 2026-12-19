@@ -11,6 +11,7 @@ import {
   coolComboTarget,
   isConfirmedComboExhaustion,
   isMalformedResponseFormatRequest,
+  isOpenRouterWeightExceedsBudget,
   isOpenRouterOpaque400Envelope,
   isUnofferedToolCallRefusal,
   isProviderModerationRefusal,
@@ -283,6 +284,10 @@ export function dispatchedComboQuotaBinding(pick: ComboPick, route: RouteResult)
 export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResult, failure: ConsumedComboFailure): void {
   const quotaBinding = dispatchedComboQuotaBinding(pick, route);
   if (!quotaBinding || isProxyQuotaExhaustion(failure.response)) return;
+  // A request-local budget refusal says nothing about the target's quota. Recording it would
+  // cool the target for later smaller requests that this provider could still serve.
+  if (failure.openRouterWeightExceedsBudget
+    || isOpenRouterWeightExceedsBudget(failure.response.status, failure.upstreamMessage ?? failure.classificationText, failure.upstreamCode)) return;
   coolComboTarget(pick.comboId, pick.target, {
     quotaBinding, writerGeneration: pick.writerGeneration, status: failure.response.status,
     code: failure.upstreamCode, message: failure.classificationText, retryAfter: failure.retryAfter, resetAt: failure.resetAt,
@@ -305,7 +310,11 @@ export function confirmedComboExhaustion(failure: ConsumedComboFailure): boolean
 export function comboAccountExhaustionCanAdvance(
   config: OcxConfig, route: RouteResult, response: Response, servedAccountLabel: string | undefined, now: number,
   auth: CodexAuthContext | undefined,
+  requestLocalBudgetRefusal = false,
 ): boolean {
+  // A request-local budget refusal proves no account or key is spent, so a key pool must not
+  // hold the combo on this target waiting for every key to be marked spent.
+  if (requestLocalBudgetRefusal) return true;
   if (route.codexAccountMode === "pool" && isCanonicalOpenAiForwardProvider(route.provider)) {
     if (route.codexAccountId || codexQuotaScopeForModel(route.modelId) !== "shared") return false;
     const refusedId = !isProxyError(response) && auth?.kind === "pool" && !auth.fixedAccount
@@ -410,6 +419,7 @@ export async function consumeComboFailure(
   let openRouterOpaque400: boolean | undefined;
   let unofferedToolCallRefusal: boolean | undefined;
   let providerModerationRefusal: boolean | undefined;
+  let openRouterWeightExceedsBudget: boolean | undefined;
   // A 413 may hop only once its complete body was read and judged; an oversized, unreadable or
   // aborted body leaves the evidence unknown, and unknown evidence keeps dev's terminal 413.
   let providerIntakeRefusal: boolean | undefined = response.status === 413 ? false : undefined;
@@ -507,6 +517,11 @@ export async function consumeComboFailure(
         verifiedPlanRefusal = isModelNotInPlanRefusal(response, upstreamCode);
         upstreamMessage = normalized.message;
         upstreamType = normalized.type;
+        // Judged on the parsed envelope, not the 500-char classification cut: the vendor
+        // wording or metadata reason may sit past that cut in a padded body.
+        openRouterWeightExceedsBudget = isOpenRouterWeightExceedsBudget(
+          response.status, normalized.message ?? "", normalized.code,
+        ) || undefined;
       }
       if (response.status === 403 && proxyErrorPresentation(response) === "scope" && upstreamType === MODEL_NOT_ALLOWED_FOR_KEY) {
         scopeRefusalBody = body.text;
@@ -596,6 +611,7 @@ export async function consumeComboFailure(
     ...(unofferedToolCallRefusal !== undefined ? { unofferedToolCallRefusal } : {}),
     ...(providerModerationRefusal !== undefined ? { providerModerationRefusal } : {}),
     ...(providerIntakeRefusal !== undefined ? { providerIntakeRefusal } : {}),
+    ...(openRouterWeightExceedsBudget !== undefined ? { openRouterWeightExceedsBudget } : {}),
     ...(normalizedUpstreamCode !== undefined ? { upstreamCode: normalizedUpstreamCode } : {}),
     // A rewritten identity (policy, replay refusal) is the whole verdict; the root's own code
     // would only re-open a decision that rewrite already settled.

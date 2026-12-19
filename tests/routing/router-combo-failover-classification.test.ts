@@ -17,7 +17,8 @@ import {
   isOpenRouterOpaque400Envelope,
   isProviderModerationRefusal,
 } from "../../src/combos/failover";
-import { consumeComboFailure } from "../../src/server/responses/core-combo-failure";
+import { comboAccountExhaustionCanAdvance, consumeComboFailure, rememberPinnedComboExhaustion } from "../../src/server/responses/core-combo-failure";
+import { routeConcreteModel } from "../../src/router";
 import { normalizeUpstreamErrorText } from "../../src/server/responses/core-errors";
 import { adapterFailureFromMessage, inferHttpStatusFromAdapterMessage } from "../../src/lib/errors";
 import type { OcxConfig } from "../../src/types";
@@ -664,6 +665,60 @@ describe("combo failure hop/stop verdicts", () => {
     const normalized = normalizeUpstreamErrorText(body, "Provider error 402");
     expect(normalized.code).toBe("weight_exceeds_budget");
     expect(normalized.message).toContain("maximum cost exceeds");
+  });
+
+  test("a padded OpenRouter 402 body carries the budget verdict past the classification cut", async () => {
+    // The classification text is cut at 500 chars for display. A long leading field must not
+    // hide the vendor wording from the cooldown scope: without the whole-body verdict the
+    // scope falls through to "provider" and cools every same-provider target.
+    const body = JSON.stringify({
+      request_id: "r".repeat(600),
+      error: {
+        message: "This request's maximum cost exceeds your available credits. Add credits, or lower max_tokens or prompt size.",
+        type: "billing_error",
+      },
+    });
+    const failure = await consumeComboFailure(new Response(body, { status: 402 }));
+    expect(failure.openRouterWeightExceedsBudget).toBe(true);
+    expect(failure.classificationText).not.toContain("maximum cost exceeds");
+    expect(comboFailureCooldownScope(402, failure.classificationText, { code: failure.upstreamCode })).toBe("provider");
+    expect(comboFailureCooldownScope(402, failure.classificationText, {
+      code: failure.upstreamCode, openRouterWeightExceedsBudget: failure.openRouterWeightExceedsBudget,
+    })).toBe("none");
+  });
+
+  test("a request-local budget refusal lets a multi-key pool advance the quota-only combo", () => {
+    // No key is marked spent by this refusal, so the spent-key rule alone would park the
+    // combo on this target. The request-local verdict must advance it instead.
+    const config = comboConfig();
+    config.providers.a = { ...config.providers.a!, apiKeyPool: [{ id: "k1", key: "k1" }, { id: "k2", key: "k2" }] };
+    const route = routeConcreteModel(config, "a/m1");
+    const response = new Response(null, { status: 402 });
+    expect(comboAccountExhaustionCanAdvance(config, route, response, undefined, Date.now(), undefined)).toBe(false);
+    expect(comboAccountExhaustionCanAdvance(config, route, response, undefined, Date.now(), undefined, true)).toBe(true);
+  });
+
+  test("a pinned tool continuation does not cool the target for a budget refusal", async () => {
+    // The pinned path never consults comboFailureCooldownScope. A budget refusal recorded
+    // there would cool the target for later smaller requests this provider could serve.
+    const config = comboConfig();
+    config.combos.free = { strategy: "failover", quotaOnlyFallback: true, allowMeteredTargets: true, targets: config.combos.free!.targets };
+    const now = 20_000;
+    const pick = pickComboTarget(config, "free", { now })!;
+    const route = routeConcreteModel(config, "a/m1");
+    const budgetFailure = await consumeComboFailure(new Response(JSON.stringify({ error: {
+      message: "This request's maximum cost exceeds your available credits.",
+      code: 402, metadata: { reason: "weight_exceeds_budget" },
+    } }), { status: 402 }));
+    expect(budgetFailure.openRouterWeightExceedsBudget).toBe(true);
+    rememberPinnedComboExhaustion(pick, route, budgetFailure);
+    expect(isComboTargetInCooldown("free", first, now)).toBe(false);
+    // Genuine account exhaustion still records the pinned cooldown.
+    const spentFailure = await consumeComboFailure(new Response(JSON.stringify({ error: {
+      message: "Account quota exhausted", code: "insufficient_quota",
+    } }), { status: 402 }));
+    rememberPinnedComboExhaustion(pick, route, spentFailure);
+    expect(isComboTargetInCooldown("free", first, now)).toBe(true);
   });
 
   test("a per-request free-tier cap still hops", () => {
