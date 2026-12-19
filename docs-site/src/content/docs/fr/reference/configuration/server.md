@@ -200,7 +200,7 @@ Ces paramètres régissent `/v1/messages`, `/v1/messages/count_tokens`, le lance
 | `claudeCode.bodyMaxBytes?` | `number` | `67108864` | Plafond cumulatif du corps lors d'un transfert natif, pour les réponses diffusées en continu comme pour celles mises en mémoire tampon. La valeur exacte `0` désactive ce plafond. |
 | `claudeCode.authMode?` | `"proxy" \| "subscription"` | automatique | Manière dont le lancement gère `ANTHROPIC_AUTH_TOKEN`. Le mode automatique détecte l'authentification à chaque lancement ; une valeur explicite n'est jamais remplacée. |
 | `claudeCode.authModeMigratedAt?` | `string` | non défini | Marqueur de mise à niveau interne unique. Ne réglez pas manuellement. |
-| `claudeCode.subagentEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max"` | hériter | Effort écrit pour générer `~/.claude/agents/ocx-*.md` ; distinct des plafonds d’orientation et de proxy Codex. Redémarrez par `ocx claude` pour régénérer. |
+| `claudeCode.subagentEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max" \| "persistent"` | hériter | Effort écrit pour générer `~/.claude/agents/ocx-*.md` ; distinct des plafonds d’orientation et de proxy Codex. Redémarrez par `ocx claude` pour régénérer. |
 
 L'authentification automatique sélectionne l'abonnement lorsqu'une authentification Claude stockée est trouvée, le proxy lorsqu'aucune ne l'est et
 l'abonnement avec un avertissement lorsque la détection n'est pas concluante. Voir

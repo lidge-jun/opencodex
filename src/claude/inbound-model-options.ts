@@ -67,8 +67,10 @@ export function effortForThinkingBudget(budget: number): string {
  * `thinking:{type:"adaptive"}` + `output_config:{effort:"..."}` (verified by local
  * capture of claude 2.1.207 and CLIProxyAPI#1540). Forward the level verbatim when it
  * is a known Responses effort; unknown strings are dropped so downstream defaults win.
+ * `persistent` reaches here only through the generated-agent effort directive; the route's
+ * Persistent capability decides its wire value downstream.
  */
-const OUTPUT_CONFIG_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+const OUTPUT_CONFIG_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 export function effortFromOutputConfig(outputConfig: unknown): string | undefined {
   if (!isRec(outputConfig)) return undefined;
   const effort = outputConfig.effort;
@@ -114,7 +116,7 @@ export function formatFromOutputConfig(outputConfig: unknown, resolvedModel?: st
  * FIRST directive wins; the scan is bounded to the system field.
  */
 const OCX_ROUTE_RE = /<!--\s*ocx-route:\s*([^\s]+)\s*-->/;
-const OCX_EFFORT_RE = /<!--\s*ocx-effort:\s*(low|medium|high|xhigh|max)\s*-->/;
+const OCX_EFFORT_RE = /<!--\s*ocx-effort:\s*(low|medium|high|xhigh|max|persistent)\s*-->/;
 
 function systemText(body: unknown): string | null {
   if (!isRec(body)) return null;
