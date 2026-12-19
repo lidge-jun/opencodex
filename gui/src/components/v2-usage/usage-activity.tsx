@@ -1,12 +1,12 @@
 import { createPortal } from "react-dom";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { modelLabel } from "../../model-display";
 import type { Locale, TFn } from "../../i18n/shared";
 import { formatTokens } from "../../format-tokens";
-import { modelLabel } from "../../model-display";
 import { SegmentedControl } from "@/components/ui-v2/segmented-control";
 import { cn } from "@/lib/utils";
 import {
-  chartTipPosition, dayDetail, dayModelTokenCoverage, formatCalendarDate, niceCeiling,
+  chartTipPosition, dayDetail, dayModelDisplayTokens, dayModelTokenCoverage, formatCalendarDate, niceCeiling,
   type Heatmap, type HeatmapCell, type UsageDay,
 } from "./usage-model";
 
@@ -26,10 +26,14 @@ function UsageChartOverlay({ anchor, className, children, id }: { anchor: DOMRec
 }
 
 function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn }) {
-  const [active, setActive] = useState<{ date: string; anchor: DOMRect } | null>(null);
+  type Owner = { date: string; anchor: DOMRect };
+  const [focused, setFocused] = useState<Owner | null>(null);
+  const [pointer, setPointer] = useState<Owner | null>(null);
   const tipId = useId();
+  const focusedDescriptionId = String(tipId) + String("focused");
   const ceiling = niceCeiling(Math.max(0, ...bars.map(day => day.totalTokens)));
   const ticks = [ceiling, ceiling / 2, 0];
+  const active = pointer ?? focused;
   const activeDay = bars.find(day => day.date === active?.date);
   const few = bars.length <= 7;
   // Roughly eight date labels however many bars there are, always including the latest day.
@@ -39,7 +43,22 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
   const coarse = (index: number) => few || (bars.length - 1 - index) % (every * 2) === 0;
   const label = (date: string) => new Intl.DateTimeFormat(locale, few ? { weekday: "short" } : { month: "numeric", day: "numeric" })
     .format(new Date(`${date}T12:00:00`));
-  const show = (day: UsageDay, element: HTMLElement) => setActive({ date: day.date, anchor: element.getBoundingClientRect() });
+  const owner = (day: UsageDay, element: HTMLElement): Owner => ({
+    date: day.date, anchor: element.getBoundingClientRect(),
+  });
+  const modelCoverageText = (day: UsageDay) => day.models.slice(0, 8).map(model => {
+    const coverage = dayModelTokenCoverage(model);
+    const known = dayModelDisplayTokens(model);
+    const name = modelLabel(model.model);
+    if (coverage.kind === "unavailable") {
+      return known === undefined ? name + " " + t("usageV2.dayModelUnavailable")
+        : name + " " + formatTokens(known, locale) + " " + t("usageV2.dayModelUnavailable") + " " + t("usageV2.dayModelCoverage", { measured: 0, total: model.attemptCount ?? 0 });
+    }
+    if (coverage.kind === "partial") {
+      return name + " " + (known === undefined ? t("usageV2.dayModelUnavailable") : formatTokens(known, locale)) + " " + t("usageV2.dayModelPartial") + " " + t("usageV2.dayModelCoverage", { measured: coverage.measured, total: coverage.total });
+    }
+    return name + " " + formatTokens(known ?? model.totalTokens, locale);
+  }).join(". ");
 
   return (
     <div className="@container flex flex-col gap-2">
@@ -59,20 +78,33 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
             {bars.map(day => {
               const pct = Math.max(0, Math.min(100, (day.totalTokens / ceiling) * 100));
               const selected = active?.date === day.date;
+              const isFocused = focused?.date === day.date;
+              const describedBy = isFocused && !selected ? focusedDescriptionId : selected ? tipId : undefined;
               return (
                 <button
                   type="button"
                   key={day.date}
                   className="daybar group relative flex h-full min-w-0 flex-1 cursor-pointer flex-col items-center justify-end gap-0 rounded-[4px] p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-highlight"
                   aria-label={dayDetail(day, locale, t)}
-                  aria-describedby={selected ? tipId : undefined}
-                  onFocus={event => show(day, event.currentTarget)}
-                  onBlur={() => setActive(current => current?.date === day.date ? null : current)}
-                  onPointerEnter={event => show(day, event.currentTarget)}
-                  onPointerDown={event => show(day, event.currentTarget)}
+                  aria-describedby={describedBy}
+                  onFocus={event => {
+                    setFocused(owner(day, event.currentTarget));
+                  }}
+                  onBlur={() => {
+                    setFocused(current => current?.date === day.date ? null : current);
+                    setPointer(current => current?.date === day.date ? null : current);
+                  }}
+                  onPointerEnter={event => {
+                    if (event.pointerType !== "touch") setPointer(owner(day, event.currentTarget));
+                  }}
+                  onMouseEnter={event => {
+                    // happy-dom and older browsers dispatch mouseenter without pointer events.
+                    if (typeof PointerEvent === "undefined") setPointer(owner(day, event.currentTarget));
+                  }}
+                  onPointerDown={event => setPointer(owner(day, event.currentTarget))}
                   onPointerLeave={event => {
                     if (event.pointerType !== "touch" && document.activeElement !== event.currentTarget) {
-                      setActive(current => current?.date === day.date ? null : current);
+                      setPointer(current => current?.date === day.date ? null : current);
                     }
                   }}
                 >
@@ -110,6 +142,11 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
           ))}
         </div>
       </div>
+      {focused && active?.date !== focused.date && bars.find(day => day.date === focused.date) && (
+        <span id={focusedDescriptionId} hidden>
+          {modelCoverageText(bars.find(day => day.date === focused.date)!)}
+        </span>
+      )}
       {active && activeDay && (
         <UsageChartOverlay id={tipId} className="daybar-tip" anchor={active.anchor}>
           <div className="daybar-tip-date">{formatCalendarDate(activeDay.date, locale)}</div>
@@ -119,19 +156,20 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
           </div>
           {activeDay.models.slice(0, 8).map(model => {
             const coverage = dayModelTokenCoverage(model);
+            const known = dayModelDisplayTokens(model);
             const coverageLabel = coverage.kind === "partial"
               ? t("usageV2.dayModelCoverage", { measured: coverage.measured, total: coverage.total })
-              : coverage.kind === "unavailable" && model.totalTokens > 0
+              : coverage.kind === "unavailable" && known !== undefined
                 ? t("usageV2.dayModelCoverage", { measured: 0, total: model.attemptCount ?? 0 })
                 : undefined;
             return (
-              <div key={`${model.provider}/${model.model}`} className="daybar-tip-row">
+              <div key={model.provider + "/" + model.model} className="daybar-tip-row">
                 <span className="daybar-tip-name">{modelLabel(model.model)}</span>
                 <span className="daybar-tip-val" title={coverageLabel}>
                   {coverage.kind === "unavailable" ? (
-                    model.totalTokens > 0 ? (
+                    known !== undefined ? (
                       <>
-                        {formatTokens(model.totalTokens, locale)}{" "}
+                        {formatTokens(known, locale)}{" "}
                         <span className="text-fg-subtle" aria-hidden="true">{t("usageV2.dayModelUnavailable")}</span>
                         <span className="sr-only">{coverageLabel}</span>
                       </>
@@ -140,11 +178,11 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
                     )
                   ) : coverage.kind === "partial" ? (
                     <>
-                      {formatTokens(model.totalTokens, locale)}{" "}
+                      {known === undefined ? t("usageV2.dayModelUnavailable") : formatTokens(known, locale)}{" "}
                       <span className="text-fg-subtle" aria-hidden="true">{t("usageV2.dayModelPartial")}</span>
                       <span className="sr-only">{coverageLabel}</span>
                     </>
-                  ) : formatTokens(model.totalTokens, locale)}
+                  ) : formatTokens(known ?? model.totalTokens, locale)}
                 </span>
               </div>
             );

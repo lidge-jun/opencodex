@@ -1528,6 +1528,7 @@ export const zh: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "未上报正数输出 token。",
   "logs.detail.reason.invalid_duration": "请求耗时无效。",
   "logs.detail.reason.price_unmatched": "未找到匹配的价格。",
+  "logs.detail.reason.pricing_inputs_missing": "上报的总数缺少估算费用所需的输入和输出 token 明细。",
   "logs.detail.reason.invalid_cache_breakdown": "缓存 token 明细与输入 token 总数冲突。",
   "logs.detail.reason.invalid_usage": "Usage 包含无效的 token 值。",
   "logs.detail.reason.combo_attempt_unavailable": "至少一次上游尝试无法计价。",

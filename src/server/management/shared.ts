@@ -86,7 +86,7 @@ export function parseDebugLogQuery(url: URL): { after: number; limit: number } {
 
 export type MetricUnavailableReason =
   | "usage_missing" | "usage_unsupported" | "output_missing" | "invalid_duration"
-  | "price_unmatched" | "invalid_cache_breakdown"
+  | "price_unmatched" | "pricing_inputs_missing" | "invalid_cache_breakdown"
   | "invalid_usage" | "combo_attempt_unavailable"
   | "ttft_missing" | "decode_window_missing" | "decode_window_too_short"
   // The row is credit-priced, but `providerCredits x creditPriceUsd` cannot be represented (an
@@ -220,7 +220,7 @@ export function unavailableCostReason(entry: MetricSource): MetricUnavailableRea
   // pre-check would misclassify recoverable rows (020 audit blocker #2).
   if (!entry.usage && !entry.attempts?.length) {
     return isMeasuredStatus(entry.usageStatus) && isValidTotalOnlyTokens(entry.totalTokens)
-      ? "price_unmatched" : "usage_missing";
+      ? "pricing_inputs_missing" : "usage_missing";
   }
   if (entry.usageStatus === "unsupported") return "usage_unsupported";
   // A Combo is unpriced when ANY attempt is, and the generic reason covers every other cause.

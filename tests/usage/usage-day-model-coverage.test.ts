@@ -285,6 +285,48 @@ describe("daily model token coverage", () => {
     });
   });
 
+  test("reports a measured subtotal separately from recorded unreported attributions", () => {
+    const summary = summarizeUsage([
+      entry({
+        ts: NOW - 2,
+        requestId: "measured",
+        provider: "openai",
+        model: "image_gen",
+        accountLogLabel: "pabcdef",
+        usageStatus: "reported",
+        usage: { inputTokens: 10, outputTokens: 5 },
+        totalTokens: 15,
+      }),
+      entry({
+        ts: NOW - 1,
+        requestId: "unreported-count",
+        provider: "openai",
+        model: "image_gen",
+        accountLogLabel: "pabcdef",
+        usageStatus: "unreported",
+        totalTokens: 7,
+      }),
+    ], "today", NOW);
+    expect(dayModel(summary, "2026-06-28", "image_gen")).toMatchObject({
+      requests: 2,
+      measuredAttempts: 1,
+      measuredTotalTokens: 15,
+      totalTokens: 22,
+    });
+    expect(summary.models[0]).toMatchObject({
+      attemptCount: 2,
+      measuredAttempts: 1,
+      measuredTotalTokens: 15,
+      totalTokens: 22,
+    });
+    expect(summary.providers[0]).toMatchObject({
+      attemptCount: 2,
+      measuredAttempts: 1,
+      measuredTotalTokens: 15,
+      totalTokens: 22,
+    });
+  });
+
   test("excludes malformed historical total-only values while retaining request counts", () => {
     const cases: Array<[number, string]> = [
       [-1, "negative"],
@@ -320,11 +362,14 @@ describe("daily model token coverage", () => {
       expect(summary.summary).toMatchObject({
         requests: 2,
         attemptCount: 2,
+        measuredRequests: 1,
         reportedRequests: 2,
         totalTokens: 10,
       });
       expect(summary.days.find(day => day.date === "2026-06-28")).toMatchObject({
         requests: 2,
+        measuredRequests: 1,
+        reportedRequests: 2,
         totalTokens: 10,
       });
       expect(summary.models.find(row => row.model === `valid-${label}`)).toMatchObject({
@@ -479,6 +524,6 @@ describe("daily model token coverage", () => {
       measuredAttempts: 3,
       totalTokens: 16,
     });
-    expect(USAGE_SUMMARY_SHAPE_VERSION).toBe(1);
+    expect(USAGE_SUMMARY_SHAPE_VERSION).toBe(2);
   });
 });

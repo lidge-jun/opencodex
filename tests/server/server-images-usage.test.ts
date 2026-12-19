@@ -500,7 +500,7 @@ test("total-only wire usage logs reported total without fabricated input/output 
     const logRow = logs.logs.find(row => row.requestId === persisted[0]!.requestId);
     expect(logRow).toMatchObject({ usageStatus: "reported", totalTokens: 12 });
     expect(logRow?.usage).toBeUndefined();
-    expect(logRow?.displayMetrics?.cost).toEqual({ kind: "unavailable", reason: "price_unmatched" });
+    expect(logRow?.displayMetrics?.cost).toEqual({ kind: "unavailable", reason: "pricing_inputs_missing" });
   } finally {
     await server.stop(true);
     await upstream.server.stop(true);

@@ -1457,6 +1457,7 @@ export const ja: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "正の出力トークン数が報告されませんでした。",
   "logs.detail.reason.invalid_duration": "リクエストの所要時間が有効ではありません。",
   "logs.detail.reason.price_unmatched": "一致する価格が見つかりませんでした。",
+  "logs.detail.reason.pricing_inputs_missing": "報告された合計には、費用を推定するために必要な入力トークンと出力トークンの内訳がありません。",
   "logs.detail.reason.invalid_cache_breakdown": "キャッシュトークンの詳細が合計入力トークンと矛盾しています。",
   "logs.detail.reason.invalid_usage": "使用量に無効なトークン値が含まれています。",
   "logs.detail.reason.combo_attempt_unavailable": "少なくとも 1 回の上流への試行の料金を算出できませんでした。",

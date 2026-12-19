@@ -1539,6 +1539,7 @@ export const vi: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "Không có số lượng output token dương nào được báo cáo.",
   "logs.detail.reason.invalid_duration": "Thời lượng request không hợp lệ.",
   "logs.detail.reason.price_unmatched": "Không tìm thấy giá khớp.",
+  "logs.detail.reason.pricing_inputs_missing": "Tổng được báo cáo không có chi tiết token đầu vào và đầu ra cần thiết để ước tính chi phí.",
   "logs.detail.reason.invalid_cache_breakdown": "Chi tiết cache token không khớp với tổng số input token.",
   "logs.detail.reason.invalid_usage": "Mức sử dụng chứa giá trị token không hợp lệ.",
   "logs.detail.reason.combo_attempt_unavailable": "Không tính được chi phí của ít nhất một lượt gửi đến nhà cung cấp.",

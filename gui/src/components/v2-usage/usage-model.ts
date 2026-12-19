@@ -43,6 +43,8 @@ export interface UsageDayModel {
   attemptCount?: number;
   /** Attributions among `attemptCount` whose token total is known; absent on older servers. */
   measuredAttempts?: number;
+  /** Token subtotal from measured attributions only; older servers omit it. */
+  measuredTotalTokens?: number;
   totalTokens: number;
 }
 
@@ -64,6 +66,7 @@ export interface UsageModel {
   requests: number;
   attemptCount?: number;
   measuredAttempts?: number;
+  measuredTotalTokens?: number;
   measuredRequests: number;
   reportedRequests: number;
   estimatedRequests: number;
@@ -185,6 +188,26 @@ export function dayModelTokenCoverage(
   if (measured === 0) return { kind: "unavailable" };
   if (measured === total) return { kind: "complete" };
   return { kind: "partial", measured, total };
+}
+
+/**
+ * The numeric figure to show beside a day model's coverage state. Partial rows use
+ * measuredTotalTokens when the server supplies it, so a recorded total that includes
+ * unreported attributions is never presented as a measured subtotal. Unavailable rows
+ * may still show a recorded total with the visible unavailable marker, as before.
+ */
+export function dayModelDisplayTokens(
+  model: Pick<UsageDayModel, "attemptCount" | "measuredAttempts" | "totalTokens" | "measuredTotalTokens">,
+): number | undefined {
+  const coverage = dayModelTokenCoverage(model);
+  if (coverage.kind === "legacy" || coverage.kind === "unavailable") {
+    return model.totalTokens > 0 ? model.totalTokens : undefined;
+  }
+  if (model.measuredTotalTokens !== undefined) {
+    return Number.isFinite(model.measuredTotalTokens) && model.measuredTotalTokens >= 0
+      ? model.measuredTotalTokens : undefined;
+  }
+  return coverage.kind === "complete" || coverage.kind === "partial" ? model.totalTokens : undefined;
 }
 
 /**

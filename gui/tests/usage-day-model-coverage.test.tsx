@@ -137,8 +137,7 @@ test("daily model rows show unavailable, zero, partial subtotal, and legacy tota
   const activeBar = bars[bars.length - 1]!;
   const tooltip = document.querySelector<HTMLElement>(".daybar-tip")!;
   const describedBy = activeBar.getAttribute("aria-describedby");
-  expect(describedBy).toBeTruthy();
-  expect(tooltip.id).toBe(describedBy);
+  expect(describedBy).toBe(tooltip.id);
   expect(tooltip.getAttribute("role")).toBe("tooltip");
   expect(document.getElementById(describedBy!)).toBe(tooltip);
   const activeMixedVal = Array.from(tooltip.querySelectorAll<HTMLElement>(".daybar-tip-row"))[3]!
@@ -174,6 +173,45 @@ test("daily model rows show unavailable, zero, partial subtotal, and legacy tota
   await act(async () => { activeBar.blur(); });
   expect(activeBar.getAttribute("aria-describedby")).toBeNull();
   expect(document.querySelector(".daybar-tip")).toBeNull();
+});
+
+test("a focused day keeps its coverage description while the pointer inspects another day", async () => {
+  const models = MODELS.map(row => row.model === "mixed-image"
+    ? { ...row, measuredTotalTokens: 9 } : row);
+  const neighbor = payload(models);
+  neighbor.days[0]!.models = [{ provider: "openai", model: "neighbor-image", requests: 2, totalTokens: 25, attemptCount: 2, measuredAttempts: 2, measuredTotalTokens: 25 }];
+  globalThis.fetch = (async () => Response.json(neighbor)) as typeof fetch;
+  const container = await mount(<Usage apiBase="http://usage-day-model-pointer" />);
+  await waitFor(() => container.querySelectorAll(".daybar").length === 30);
+  const bars = container.querySelectorAll<HTMLElement>(".daybar");
+  const focusedBar = bars[bars.length - 1]!;
+  const hoveredBar = bars[bars.length - 2]!;
+  await act(async () => { focusedBar.focus(); });
+  const enter = new win.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" });
+  Object.defineProperty(enter, "pointerType", { value: "mouse" });
+  await act(async () => { hoveredBar.dispatchEvent(enter as unknown as Event); });
+  const hoverTip = document.querySelector<HTMLElement>(".daybar-tip")!;
+  const focusedTipId = focusedBar.getAttribute("aria-describedby");
+  expect(focusedTipId).toBeTruthy();
+  expect(hoverTip.id).not.toBe(focusedTipId);
+  const fallback = document.getElementById(focusedTipId!)!;
+  expect(fallback.id).toBe(focusedTipId);
+  expect(fallback.hidden).toBe(true);
+  expect(fallback.textContent).toContain("mixed-image");
+  expect(fallback.textContent).toContain("9");
+  expect(fallback.textContent).toContain("2 of 3 measured");
+  expect(hoverTip.textContent).toContain("neighbor-image");
+  const leave = new win.PointerEvent("pointerout", { bubbles: true, pointerType: "mouse" });
+  Object.defineProperty(leave, "pointerType", { value: "mouse" });
+  await act(async () => { hoveredBar.dispatchEvent(leave as unknown as Event); });
+  await waitFor(() => {
+    const tip = document.querySelector<HTMLElement>(".daybar-tip");
+    return tip !== null && focusedBar.getAttribute("aria-describedby") === tip.id;
+  });
+  const restored = document.querySelector<HTMLElement>(".daybar-tip")!;
+  expect(restored.id).not.toBe(focusedTipId);
+  expect(restored.getAttribute("role")).toBe("tooltip");
+  expect(restored.textContent).toContain("2 of 3 measured");
 });
 
 test("translated partial marker and accessible count survive a narrow tooltip viewport", async () => {
