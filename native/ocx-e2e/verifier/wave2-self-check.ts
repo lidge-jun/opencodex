@@ -107,6 +107,13 @@ function assertR09Projection(): void {
   assert.ok("jsonBody" in r08 && !("preOutputFailure" in r08), "only R09 turn[2] is projected");
 }
 
+/** The usage summary of the one R10 turn, and of a window that does not hold it. */
+const TURN_SUMMARY = {
+  requests: 1, attemptCount: 1, measuredRequests: 1, reportedRequests: 1, unreportedRequests: 0,
+  inputTokens: 4, outputTokens: 3, totalTokens: 7, sends: 1, settledSends: 1, unresolvedSends: 0,
+};
+const EMPTY_SUMMARY = Object.fromEntries(Object.keys(TURN_SUMMARY).map((k) => [k, 0]));
+
 function goodProbe(): DashboardProbe {
   const port = 4242;
   const now = Date.UTC(2026, 11, 19, 12);
@@ -120,7 +127,7 @@ function goodProbe(): DashboardProbe {
     const json = path === "/api/config"
       ? { port, providers: { p3: { hasApiKey: true, hasHeaders: false } } }
       : range
-        ? { range, surface: "all", since: expectedUsageSince(range, now), generatedAt: now, summary: { requests: 1 } }
+        ? { range, surface: "all", since: expectedUsageSince(range, now), generatedAt: now, summary: { ...TURN_SUMMARY } }
         : {};
     add("GET", path, true, 200, json);
     add("GET", path, false, 401, UNAUTHORIZED_BODY);
@@ -199,10 +206,19 @@ function assertR10Invariants(): void {
     if (r.auth && r.path.startsWith("/api/usage?range=")) {
       const range = r.path.split("range=")[1]!;
       (r.json as { since: number | null }).since = expectedUsageSince(range, r.finishedAtMs);
-      if (range === "today") (r.json as { summary: { requests: number } }).summary.requests = 0;
+      if (range === "today") (r.json as { summary: unknown }).summary = { ...EMPTY_SUMMARY };
     }
   }
   assert.deepEqual(validateR10Invariants(crossing), []);
+  // Only the request count right is not enough: tokens must follow the same verdict.
+  const wrongTokens = goodProbe();
+  const sameDay = wrongTokens.reads.find((x) => x.path === "/api/usage?range=today" && x.auth)!;
+  (sameDay.json as { summary: { inputTokens: number } }).summary.inputTokens = 99;
+  assert.ok(validateR10Invariants(wrongTokens).some((e) => e.includes("range=today: summary must equal range=all")));
+  const leftoverTokens = structuredClone(crossing);
+  const crossedToday = leftoverTokens.reads.find((x) => x.path === "/api/usage?range=today" && x.auth)!;
+  (crossedToday.json as { summary: { totalTokens: number } }).summary.totalTokens = 7;
+  assert.ok(validateR10Invariants(leftoverTokens).some((e) => e.includes("range=today: summary must equal range=all")));
   assert.deepEqual(allowedTurnCounts(midnight, crossing), [0]);
   const stillCounted = structuredClone(crossing);
   const todayRead = stillCounted.reads.find((x) => x.path === "/api/usage?range=today" && x.auth)!;

@@ -185,6 +185,25 @@ export function allowedTurnCounts(since: unknown, probe: DashboardProbe): number
   return [0, 1];
 }
 
+/**
+ * `today`'s whole summary as the turn window allows it: the same totals as `all` (which holds
+ * exactly the one R10 turn) when the turn is counted, every field zero when midnight put it
+ * before this window. Checking only the request count would let wrong tokens or spend pass.
+ */
+export function todaySummaryFitsTurnWindow(probe: DashboardProbe): boolean {
+  const usage = (range: string) => probe.reads.find((x) => x.auth && x.path === "/api/usage?range=" + range)?.json;
+  const today = usage("today");
+  const all = usage("all");
+  if (!isRecord(today) || !isRecord(all)) return false;
+  const todaySummary = pick(today.summary, SUMMARY_KEYS);
+  const allSummary = pick(all.summary, SUMMARY_KEYS);
+  if (!todaySummary || !allSummary) return false;
+  const allowed = allowedTurnCounts(today.since, probe);
+  const counted = allowed.includes(1) && JSON.stringify(todaySummary) === JSON.stringify(allSummary);
+  const excluded = allowed.includes(0) && SUMMARY_KEYS.every((k) => todaySummary[k] === 0);
+  return counted || excluded;
+}
+
 function projectBody(r: DashboardRead, probe: DashboardProbe): unknown {
   const body = r.json;
   const port = probe.enginePort;
@@ -258,9 +277,7 @@ function projectBody(r: DashboardRead, probe: DashboardProbe): unknown {
         generatedAtIsNumber: typeof b.generatedAt === "number",
         // `today` alone can lose the turn to a UTC midnight, at a different moment for each
         // engine, so its count is checked per engine; 7d, 30d and all always hold the turn.
-        summary: range === "today"
-          ? { requestsFitTurnWindow: allowedTurnCounts(b.since, probe).includes(summary?.requests as number) }
-          : summary,
+        summary: range === "today" ? { fitsTurnWindow: todaySummaryFitsTurnWindow(probe) } : summary,
       };
     }
     default:
@@ -335,6 +352,9 @@ export function validateR10Invariants(probe: DashboardProbe | null | undefined):
       errors.push("R10 /api/usage?range=" + range + ": expected the R10 turn counted " + allowed.join(" or ") + " time(s), got " + JSON.stringify(summary?.requests));
     }
     if (typeof body?.generatedAt !== "number") errors.push("R10 /api/usage?range=" + range + ": generatedAt must be epoch ms, got " + JSON.stringify(body?.generatedAt));
+  }
+  if (!todaySummaryFitsTurnWindow(probe)) {
+    errors.push("R10 /api/usage?range=today: summary must equal range=all when the turn is counted, or be all zero when it is not");
   }
   for (const path of ["/healthz", "/readyz"]) {
     const body = get("GET", path, false)?.json;
