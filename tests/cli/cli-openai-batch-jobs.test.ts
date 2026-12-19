@@ -203,15 +203,32 @@ describe("offline Batch JSONL export", () => {
     } finally { out.mockRestore(); err.mockRestore(); }
   });
 
-  test.skipIf(process.platform === "win32")("chooses trusted staging for a shared POSIX output directory", async () => {
+  test("requires the same selected output directory and filesystem identity at publication", async () => {
+    const { checkBatchParent } = await import("../../src/cli/openai-batch-export");
+    const selected = checkBatchParent(home);
+    const { dev, ino } = selected.identity;
+    expect(() => checkBatchParent(home, { ...selected, identity: { dev, ino: ino + 1n } })).toThrow("output directory");
+    expect(() => checkBatchParent(home, { ...selected, identity: { dev: dev + 1n, ino } })).toThrow("output directory");
+    expect(() => checkBatchParent(home, { ...selected, path: dirname(selected.path) })).toThrow("output directory");
+    expect(readdirSync(home)).toEqual([]);
+  });
+
+  test.skipIf(process.platform === "win32")("trusted staging cannot authorize a shared POSIX output parent or ancestor", async () => {
     const root = mkdtempSync(join(realpathSync("/tmp"), "ocx-batch-policy-"));
     const shared = mkdtempSync(join(root, "shared-"));
     const trusted = mkdtempSync(join(root, "private-"));
     const { createBatchStage } = await import("../../src/cli/openai-batch-stage");
+    const { exportBatchFile } = await import("../../src/cli/openai-batch-export");
     try {
+      const nested = mkdtempSync(join(shared, "private-"));
       chmodSync(shared, 0o777);
       await expect(createBatchStage(shared, [shared])).rejects.toThrow("trusted staging directory");
       expect(dirname(await createBatchStage(shared, [trusted]))).toBe(trusted);
+      for (const directory of [shared, nested]) {
+        const before = readdirSync(directory);
+        await expect(exportBatchFile(join(directory, "batch.jsonl"), "{}\n")).rejects.toThrow("output directory");
+        expect(readdirSync(directory)).toEqual(before);
+      }
       if (process.geteuid?.() !== 0) {
         const readOnly = mkdtempSync(join(root, "read-only-"));
         chmodSync(readOnly, 0o500);
@@ -222,7 +239,7 @@ describe("offline Batch JSONL export", () => {
     }
   });
 
-  test.skipIf(process.platform !== "win32")("explains an unverified staging path without exposing the input or submitting", async () => {
+  test.skipIf(process.platform !== "win32")("refuses an unverified output parent before attempting fallback staging", async () => {
     const { setWindowsOwnerAclRunnerForTests } = await import("../../src/lib/windows-owner-acl");
     const load = mock(never);
     const fetcher = mock(never);
@@ -230,12 +247,19 @@ describe("offline Batch JSONL export", () => {
     const err = spyOn(console, "error").mockImplementation(() => {});
     const output = join(home, "private-filename.jsonl");
     const before = readdirSync(home).sort();
-    setWindowsOwnerAclRunnerForTests(() => ({ success: false, timedOut: true, stdout: "" }));
+    const checked: string[][] = [];
+    setWindowsOwnerAclRunnerForTests(entries => {
+      checked.push(entries.map(entry => entry.path));
+      return { success: false, timedOut: true, stdout: "" };
+    });
     try {
       const preview = [...submit, "--dry-run", "--json"];
       expect(await handleOpenAiBatchCommand([...preview, "--output", output], load, fake(fetcher), human)).not.toBe(0);
+      expect(checked).toHaveLength(1);
+      expect(checked[0][0]).toBe(home);
       expect(out).not.toHaveBeenCalled();
       const message = err.mock.calls.flat().join(" ");
+      expect(message).toContain("output directory");
       expect(message).toContain("volume root");
       expect(message).toContain("keep --dry-run");
       expect(message).toContain("omit --output");

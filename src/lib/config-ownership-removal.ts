@@ -363,6 +363,24 @@ export function darwinAclsDenyOnly(paths: readonly string[]): boolean {
   return true;
 }
 
+/** Check an existing creation parent and the path used to reach it, without inspecting its children. */
+export function trustedCreationParent(directory: string): boolean {
+  const path = resolve(directory);
+  if (process.platform === "win32") {
+    return windowsSpellingNearest(path) === path && windowsAclAllows([
+      { path, directory: true, policy: "write-private" },
+      ...rootAncestors(path).map(path => ({ path, directory: true, policy: "trusted-ancestry" as const })),
+    ]);
+  }
+  const uid = process.geteuid?.();
+  if (uid === undefined) return false;
+  const visited = posixSpellingVisited(path, uid);
+  if (!visited) return false;
+  const parent = lstatSync(realpathSync.native(path));
+  return parent.isDirectory() && !posixSharedWritable(parent, uid)
+    && (process.platform !== "darwin" || darwinAclsDenyOnly(visited));
+}
+
 /**
  * When uninstall runs elevated, a reason to refuse the whole run if another account can change the
  * spelling it was given, the canonical root, one of its ancestors, or any directory in the root's

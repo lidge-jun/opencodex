@@ -11,7 +11,7 @@
 
 ## Workspace authorization and process lifecycle
 
-- `src/agy-delegation/workspace.ts` (`validateAuthorizedWorkspace`) requires an absolute path without control characters, resolves symlinks and Windows NTFS junctions (`realpath`), confirms a directory, rejects filesystem roots and paths inside `OPENCODEX_HOME` (`getConfigDir()`), and requires containment within at least one canonicalized entry of `allowedWorkspaces`. On `win32`, `isPathWithinRoot` compares paths case-insensitively and rejects cross-drive paths.
+- `src/agy-delegation/workspace.ts` (`validateAuthorizedWorkspace`) requires an absolute directory path without control characters, resolves symlinks and Windows NTFS junctions (`realpath`), rejects filesystem roots, and requires containment within at least one canonicalized entry of `allowedWorkspaces`. Both enrollment and launch require the workspace and its authorization root to be disjoint from `OPENCODEX_HOME` (`getConfigDir()`). On `win32`, `isPathWithinRoot` compares paths case-insensitively and rejects cross-drive paths.
 - `src/agy-delegation/runner.ts` (`runAgyDelegatedTask`) reuses leaf helpers from `src/adapters/agy-acp/` (`binary.ts`, `env.ts`, `process.ts`, `shutdown.ts`, `stderr.ts`, `output-redaction.ts`, `quota-banner.ts`, `error-envelope.ts`, `acp.ts`, `options.ts`):
   - Verifies `agy --version >= 1.5.3` offline in a private temp directory (`createTurnWorkspace` + `agyAcpProbeEnv`).
   - Launches `agy acp --sandbox` directly (`shell: false`, never `--dangerously-skip-permissions`) with `cwd` set to the canonical authorized workspace, `clientCapabilities: {}`, and `mcpServers: []`.

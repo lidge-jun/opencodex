@@ -1,17 +1,34 @@
 import { closeSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { canonicalRootUnchanged, rootIdentity, trustedCreationParent, type RootIdentity } from "../lib/config-ownership-removal";
 import { sameFileIdentity } from "../lib/file-identity";
 import { createBatchStage } from "./openai-batch-stage";
+
+type BatchParent = { path: string; identity: RootIdentity };
+
+/** Staging can fall back to a different directory. The requested publication parent cannot. */
+export function checkBatchParent(directory: string, selected?: BatchParent): BatchParent {
+  try {
+    const path = realpathSync.native(directory);
+    const parent = selected ?? { path, identity: rootIdentity(path) };
+    if (path === parent.path && parent.identity.ino !== 0n && trustedCreationParent(directory)
+      && realpathSync.native(directory) === path && canonicalRootUnchanged(path, parent.identity)) return parent;
+  } catch {
+    // Filesystem errors may include private paths.
+  }
+  throw new Error("Could not verify the Batch output directory. Check permissions up to the volume root. To preview without saving, keep --dry-run and omit --output FILE.");
+}
 
 /** Publish the complete reviewed bytes to a new name on the destination volume. */
 export async function exportBatchFile(destination: string, jsonl: string): Promise<string> {
   const requested = resolve(destination);
-  const parent = realpathSync(dirname(requested));
-  const target = join(parent, basename(requested));
+  const directory = dirname(requested);
+  const parent = checkBatchParent(directory);
+  const target = join(parent.path, basename(requested));
   const windows = process.platform === "win32";
   const acl = windows ? await import("../lib/windows-secret-acl") : undefined;
   const owner = windows ? await import("../lib/windows-owner-acl") : undefined;
-  const stage = await createBatchStage(parent);
+  const stage = await createBatchStage(parent.path);
   const file = join(stage, "requests.jsonl");
   let created = false;
   try {
@@ -32,6 +49,7 @@ export async function exportBatchFile(destination: string, jsonl: string): Promi
       fsyncSync(fd);
       const written = fstatSync(fd, { bigint: true });
       if (written.ino === 0n) throw new Error("This filesystem cannot identify the prepared Batch file.");
+      checkBatchParent(directory, parent);
       try {
         linkSync(file, target);
       } catch (error) {
@@ -39,7 +57,7 @@ export async function exportBatchFile(destination: string, jsonl: string): Promi
           throw new Error("Batch output already exists. Choose a new --output path.");
         throw new Error("Could not publish the Batch output. Choose a writable directory on a filesystem that supports hard links.");
       }
-      if (!sameFileIdentity(written, lstatSync(target, { bigint: true })))
+      if (!canonicalRootUnchanged(parent.path, parent.identity) || !sameFileIdentity(written, lstatSync(target, { bigint: true })))
         throw new Error("The published Batch file could not be confirmed. Check the destination before retrying.");
     } finally {
       closeSync(fd);

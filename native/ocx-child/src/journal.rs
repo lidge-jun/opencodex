@@ -7,12 +7,15 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
 use crate::codex_home::{CodexHomeGuard, RestoreStepError};
-use crate::codex_settings::HomeCodexSettings;
+use crate::codex_routing::{self, Routing, RoutingCommit};
+use crate::codex_settings::{CodexRoutingDocument, CodexRoutingMode, HomeCodexSettings};
 use crate::platform::{
     DirectoryIdentity, directory_identity, ensure_private_dir, reject_symlink, sha256_hex,
     write_private_atomic, write_regular_atomic,
 };
 use crate::state::{CATALOG_FILENAME, ChildPaths};
+use crate::state::{StateReadOutcome, read_child_state};
+use crate::toml_surgeon::StripPolicy;
 use crate::toml_surgeon::{
     CatalogPathMatch, ChildInjectedLedger, apply_design_b_config, config_catalog_reference,
     detect_unowned_root_routing_conflict, surgical_detach_config,
@@ -62,6 +65,7 @@ pub enum JournalWriteFault {
     AfterJournalWrite,
     AfterCatalogWrite,
     AfterCacheWrite,
+    AfterConfigWrite,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,11 +96,15 @@ pub fn read_journal(path: &Path) -> Result<Option<ChildJournalV1>, String> {
     Ok(Some(parsed))
 }
 
-pub fn write_journal(path: &Path, journal: &ChildJournalV1) -> Result<(), String> {
+fn encode_journal(journal: &ChildJournalV1) -> Result<Vec<u8>, String> {
     let mut bytes = serde_json::to_vec_pretty(journal)
         .map_err(|e| format!("failed serializing journal: {e}"))?;
     bytes.push(b'\n');
-    write_private_atomic(path, &bytes)
+    Ok(bytes)
+}
+
+pub fn write_journal(path: &Path, journal: &ChildJournalV1) -> Result<(), String> {
+    write_private_atomic(path, &encode_journal(journal)?)
 }
 
 fn validate_journal_paths(paths: &ChildPaths, journal: &ChildJournalV1) -> Result<(), String> {
@@ -305,6 +313,56 @@ pub fn apply_attach_or_sync_with_fault(
     settings: &HomeCodexSettings,
     fault: Option<JournalWriteFault>,
 ) -> Result<ChildJournalV1, String> {
+    let prepared = prepare_attach_or_sync(
+        guard,
+        link_id,
+        api_key_id,
+        listen_port,
+        catalog_bytes,
+        settings,
+        None,
+    )?;
+    let (journal, commit) = prepared.publish(guard, fault)?;
+    commit.commit(guard.paths())?;
+    Ok(journal)
+}
+
+fn read_input(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    reject_symlink(path)?;
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("failed reading {}: {e}", path.display())),
+    }
+}
+
+struct InputHashes {
+    config: Option<String>,
+    catalog: Option<String>,
+    models_cache: Option<String>,
+    routing: Option<String>,
+}
+
+pub(crate) struct PreparedApply<'a> {
+    inputs: InputHashes,
+    journal: ChildJournalV1,
+    previous: Option<Routing>,
+    document: Option<CodexRoutingDocument>,
+    catalog_bytes: &'a [u8],
+    interim_backup: Option<Vec<u8>>,
+    prepared_cache: Option<Vec<u8>>,
+    next_cfg_text: String,
+}
+
+pub(crate) fn prepare_attach_or_sync<'a>(
+    guard: &CodexHomeGuard,
+    link_id: &str,
+    api_key_id: &str,
+    listen_port: u16,
+    catalog_bytes: &'a [u8],
+    settings: &HomeCodexSettings,
+    document: Option<CodexRoutingDocument>,
+) -> Result<PreparedApply<'a>, String> {
     if !guard.is_owner() {
         return Err("attach refused: this OpenCodex home does not own the Codex home".to_owned());
     }
@@ -314,18 +372,19 @@ pub fn apply_attach_or_sync_with_fault(
     let config_path = paths.codex_config_path();
     let catalog_path = paths.codex_catalog_path();
     let cache_path = paths.codex_models_cache_path();
-    reject_symlink(&config_path)?;
-    reject_symlink(&catalog_path)?;
-    reject_symlink(&cache_path)?;
-
     let existing_journal = read_journal(&paths.journal_file)?;
     if let Some(journal) = &existing_journal {
         validate_journal_paths(paths, journal)?;
     }
-    let current_cfg_bytes = match fs::read(&config_path) {
-        Ok(b) => Some(b),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("failed reading {}: {e}", config_path.display())),
+    let current_cfg_bytes = read_input(&config_path)?;
+    let current_catalog = read_input(&catalog_path)?;
+    let current_cache = read_input(&cache_path)?;
+    let routing_bytes = read_input(&paths.routing_file)?;
+    let inputs = InputHashes {
+        config: current_cfg_bytes.as_deref().map(sha256_hex),
+        catalog: current_catalog.as_deref().map(sha256_hex),
+        models_cache: current_cache.as_deref().map(sha256_hex),
+        routing: routing_bytes.as_deref().map(sha256_hex),
     };
     let current_cfg_text = match &current_cfg_bytes {
         Some(b) => std::str::from_utf8(b)
@@ -350,6 +409,28 @@ pub fn apply_attach_or_sync_with_fault(
         .to_str()
         .ok_or("canonical catalog path is not UTF-8")?
         .to_owned();
+    // A replacement link strips the old link's artifacts. The journal and
+    // state must agree on the owner of any sidecar before we trust its claims.
+    let previous = routing_bytes
+        .as_deref()
+        .map(|bytes| {
+            let prior = existing_journal
+                .as_ref()
+                .ok_or("missing journal for codex-routing.json")?;
+            codex_routing::parse(bytes, &prior.link_id)
+        })
+        .transpose()?;
+    let prior_port = existing_journal
+        .as_ref()
+        .and_then(|j| bound_port(paths, &j.link_id));
+    if previous.is_some() && prior_port.is_none() {
+        return Err("missing link-bound state for config.toml routing".into());
+    }
+    let policy = StripPolicy::for_routing(
+        previous.as_ref(),
+        &current_cfg_text,
+        Some(prior_port.unwrap_or(listen_port)),
+    );
     let (next_cfg_text, next_ledger) = apply_design_b_config(
         &current_cfg_text,
         listen_port,
@@ -358,13 +439,17 @@ pub fn apply_attach_or_sync_with_fault(
             .map_or(default_catalog.as_path(), |j| Path::new(&j.catalog_path)),
         settings,
         existing_journal.as_ref().map(|j| &j.ledger),
+        document
+            .as_ref()
+            .map_or(CodexRoutingMode::Default, |d| d.mode),
+        policy,
     )?;
     let next_cfg_sha = sha256_hex(next_cfg_text.as_bytes());
     let next_cat_sha = sha256_hex(catalog_bytes);
 
     let (pre_cfg_existed, pre_cfg_b64, pre_cfg_sha, first_inj_sha, prev_inj_sha, untouched) =
         if let Some(prev) = &existing_journal {
-            let cur_sha = current_cfg_bytes.as_ref().map(|b| sha256_hex(b));
+            let cur_sha = inputs.config.clone();
             let cur_matches_owned = cur_sha.as_deref()
                 == Some(prev.latest_injected_config_sha256.as_str())
                 || (cur_sha.is_some() && cur_sha == prev.previous_injected_config_sha256);
@@ -387,7 +472,7 @@ pub fn apply_attach_or_sync_with_fault(
             )
         } else {
             let b64 = current_cfg_bytes.as_ref().map(|b| BASE64.encode(b));
-            let sha = current_cfg_bytes.as_ref().map(|b| sha256_hex(b));
+            let sha = inputs.config.clone();
             (
                 current_cfg_bytes.is_some(),
                 b64,
@@ -403,11 +488,10 @@ pub fn apply_attach_or_sync_with_fault(
             .previous_catalog_sha256
             .clone()
             .or_else(|| Some(prev.latest_catalog_sha256.clone()));
-        if catalog_path.exists() {
-            let existing_cat = fs::read(&catalog_path)
-                .map_err(|e| format!("failed reading {}: {e}", catalog_path.display()))?;
-            let existing_cat_sha = sha256_hex(&existing_cat);
-            let matches_owned_injected = existing_cat_sha == prev.latest_catalog_sha256
+        if let (Some(existing_cat), Some(existing_cat_sha)) =
+            (current_catalog.as_deref(), inputs.catalog.as_ref())
+        {
+            let matches_owned_injected = existing_cat_sha == &prev.latest_catalog_sha256
                 || Some(existing_cat_sha.as_str()) == prev.previous_catalog_sha256.as_deref();
             let matches_pre_attach = prev
                 .pre_attach_catalog_bytes_b64
@@ -421,7 +505,7 @@ pub fn apply_attach_or_sync_with_fault(
                 );
             }
             if matches_owned_injected {
-                carried_prev_cat = Some(existing_cat_sha);
+                carried_prev_cat = Some(existing_cat_sha.clone());
             }
         }
         (
@@ -430,64 +514,49 @@ pub fn apply_attach_or_sync_with_fault(
             carried_prev_cat,
         )
     } else {
-        match fs::read(&catalog_path) {
-            Ok(b) => (true, Some(BASE64.encode(&b)), None),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (false, None, None),
-            Err(e) => return Err(format!("failed reading {}: {e}", catalog_path.display())),
-        }
+        (
+            current_catalog.is_some(),
+            current_catalog.as_ref().map(|b| BASE64.encode(b)),
+            None,
+        )
     };
 
     let (mut pre_cache_existed, mut pre_cache_b64, prev_cache_sha) =
         if let Some(prev) = &existing_journal {
-            let carried_prev_cache = match fs::read(&cache_path) {
-                Ok(existing_cache) => {
-                    let existing_cache_sha = sha256_hex(&existing_cache);
-                    let matches_owned = Some(existing_cache_sha.as_str())
-                        == prev.latest_models_cache_sha256.as_deref()
-                        || Some(existing_cache_sha.as_str())
-                            == prev.previous_models_cache_sha256.as_deref();
-                    if matches_owned {
-                        Some(existing_cache_sha)
-                    } else {
-                        prev.previous_models_cache_sha256
-                            .clone()
-                            .or_else(|| prev.latest_models_cache_sha256.clone())
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => prev
-                    .previous_models_cache_sha256
-                    .clone()
-                    .or_else(|| prev.latest_models_cache_sha256.clone()),
-                Err(e) => return Err(format!("failed reading {}: {e}", cache_path.display())),
-            };
+            let carried_prev_cache = inputs
+                .models_cache
+                .clone()
+                .filter(|hash| {
+                    Some(hash) == prev.latest_models_cache_sha256.as_ref()
+                        || Some(hash) == prev.previous_models_cache_sha256.as_ref()
+                })
+                .or_else(|| prev.previous_models_cache_sha256.clone())
+                .or_else(|| prev.latest_models_cache_sha256.clone());
             (
                 prev.pre_attach_models_cache_existed,
                 prev.pre_attach_models_cache_bytes_b64.clone(),
                 carried_prev_cache,
             )
         } else {
-            match fs::read(&cache_path) {
-                Ok(b) => (true, Some(BASE64.encode(&b)), None),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (false, None, None),
-                Err(e) => return Err(format!("failed reading {}: {e}", cache_path.display())),
-            }
+            (
+                current_cache.is_some(),
+                current_cache.as_ref().map(|b| BASE64.encode(b)),
+                None,
+            )
         };
 
     let mut retained_external_cache_entries = existing_journal
         .as_ref()
         .is_some_and(|j| j.retained_external_cache_entries);
     let (prepared_cache, latest_cache_sha) = if let Some(prev) = &existing_journal {
-        let current = match fs::read(&cache_path) {
-            Ok(bytes) => Some(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(format!("failed reading models_cache.json: {e}")),
-        };
-        let externally_modified = current.as_ref().is_some_and(|bytes| {
-            let hash = sha256_hex(bytes);
+        let current = current_cache.as_deref();
+        let externally_modified = inputs.models_cache.as_ref().is_some_and(|hash| {
             Some(hash.as_str()) != prev.latest_models_cache_sha256.as_deref()
                 && Some(hash.as_str()) != prev.previous_models_cache_sha256.as_deref()
         });
-        if current.is_some() && (externally_modified || retained_external_cache_entries) {
+        if let Some(current) = current
+            && (externally_modified || retained_external_cache_entries)
+        {
             let original = match (
                 &prev.pre_attach_models_cache_bytes_b64,
                 prev.pre_attach_models_cache_existed,
@@ -500,9 +569,6 @@ pub fn apply_attach_or_sync_with_fault(
                 (None, false) => None,
                 _ => return Err("missing pre-attach models_cache snapshot".to_owned()),
             };
-            let current = current
-                .as_deref()
-                .ok_or("models_cache disappeared during sync")?;
             // `reconciled` is the detach snapshot: injected slugs carry their pre-attach
             // versions there. The live cache below lets the new catalog win every shared slug,
             // exactly as first attach does, and keeps only entries whose slug it does not carry.
@@ -518,10 +584,10 @@ pub fn apply_attach_or_sync_with_fault(
             retained_external_cache_entries = true;
             (rendered.or(Some(reconciled)), hash)
         } else {
-            prepare_codex_models_cache(&cache_path, &catalog_models)?
+            render_codex_models_cache(current_cache.as_deref(), &catalog_models, false)?
         }
     } else {
-        prepare_codex_models_cache(&cache_path, &catalog_models)?
+        render_codex_models_cache(current_cache.as_deref(), &catalog_models, false)?
     };
     // Until the cache write lands, the cache may still hold the previous catalog's entries, so
     // the backup that tells reconciliation which slugs the Child injected names both catalogs.
@@ -563,30 +629,172 @@ pub fn apply_attach_or_sync_with_fault(
         retained_external_cache_entries,
         ledger: next_ledger,
     };
-    // Persist recovery journal BEFORE mutating any file in $CODEX_HOME (write-ahead durability).
-    write_journal(&paths.journal_file, &journal)?;
-    if fault == Some(JournalWriteFault::AfterJournalWrite) {
-        return Err("injected fault: AfterJournalWrite".to_owned());
+    Ok(PreparedApply {
+        inputs,
+        journal,
+        previous,
+        document,
+        catalog_bytes,
+        interim_backup,
+        prepared_cache,
+        next_cfg_text,
+    })
+}
+
+impl PreparedApply<'_> {
+    // Check both windows: preparation to rollback capture (including the
+    // daemon probe), then capture to publication. Absence differs from empty.
+    pub(crate) fn verify_attach_inputs(
+        &self,
+        paths: &ChildPaths,
+        config: Option<&[u8]>,
+        catalog: Option<&[u8]>,
+        models_cache: Option<&[u8]>,
+        routing: Option<&[u8]>,
+    ) -> Result<(), String> {
+        for (path, expected, captured) in [
+            (paths.codex_catalog_path(), &self.inputs.catalog, catalog),
+            (
+                paths.codex_models_cache_path(),
+                &self.inputs.models_cache,
+                models_cache,
+            ),
+            (paths.routing_file.clone(), &self.inputs.routing, routing),
+            (paths.codex_config_path(), &self.inputs.config, config),
+        ] {
+            if captured.map(sha256_hex) != *expected || read_input(&path)?.as_deref() != captured {
+                return Err(format!(
+                    "attach refused: {} changed during preparation",
+                    path.display()
+                ));
+            }
+        }
+        Ok(())
     }
-    write_regular_atomic(&catalog_path, catalog_bytes)?;
-    write_private_atomic(
-        &paths.catalog_backup_file,
-        interim_backup.as_deref().unwrap_or(catalog_bytes),
-    )?;
-    if fault == Some(JournalWriteFault::AfterCatalogWrite) {
-        return Err("injected fault: AfterCatalogWrite".to_owned());
+
+    pub(crate) fn publish(
+        self,
+        guard: &CodexHomeGuard,
+        fault: Option<JournalWriteFault>,
+    ) -> Result<(ChildJournalV1, RoutingCommit), String> {
+        let paths = guard.paths();
+        let config_path = paths.codex_config_path();
+        let catalog_path = paths.codex_catalog_path();
+        let cache_path = paths.codex_models_cache_path();
+        let Self {
+            inputs,
+            journal,
+            previous,
+            document,
+            catalog_bytes,
+            interim_backup,
+            prepared_cache,
+            next_cfg_text,
+        } = self;
+        let commit = codex_routing::stage(
+            paths,
+            &journal.link_id,
+            previous,
+            document,
+            inputs.config.as_deref(),
+            &journal.latest_injected_config_sha256,
+        )?;
+        // Persist recovery journal BEFORE mutating any file in $CODEX_HOME (write-ahead durability).
+        use crate::attach_plan::{Plan, Target};
+        let journal_bytes = encode_journal(&journal)?;
+        let mut writes = vec![
+            (Target::Journal, Some(journal_bytes.as_slice())),
+            (Target::Catalog, Some(catalog_bytes)),
+            (Target::Backup, Some(catalog_bytes)),
+            (Target::Config, Some(next_cfg_text.as_bytes())),
+        ];
+        if let Some(bytes) = interim_backup.as_deref() {
+            writes.push((Target::Backup, Some(bytes)));
+        }
+        if let Some(bytes) = prepared_cache.as_deref() {
+            writes.push((Target::Cache, Some(bytes)));
+        }
+        Plan::record(paths, writes)?;
+        write_private_atomic(&paths.journal_file, &journal_bytes)?;
+        if fault == Some(JournalWriteFault::AfterJournalWrite) {
+            return Err("injected fault: AfterJournalWrite".to_owned());
+        }
+        write_regular_atomic(&catalog_path, catalog_bytes)?;
+        write_private_atomic(
+            &paths.catalog_backup_file,
+            interim_backup.as_deref().unwrap_or(catalog_bytes),
+        )?;
+        if fault == Some(JournalWriteFault::AfterCatalogWrite) {
+            return Err("injected fault: AfterCatalogWrite".to_owned());
+        }
+        if let Some(cache_bytes) = prepared_cache {
+            write_regular_atomic(&cache_path, &cache_bytes)?;
+        }
+        if interim_backup.is_some() {
+            write_private_atomic(&paths.catalog_backup_file, catalog_bytes)?;
+        }
+        if fault == Some(JournalWriteFault::AfterCacheWrite) {
+            return Err("injected fault: AfterCacheWrite".to_owned());
+        }
+        write_regular_atomic(&config_path, next_cfg_text.as_bytes())?;
+        if fault == Some(JournalWriteFault::AfterConfigWrite) {
+            return Err("injected fault: AfterConfigWrite".to_owned());
+        }
+        Ok((journal, commit))
     }
-    if let Some(cache_bytes) = prepared_cache {
-        write_regular_atomic(&cache_path, &cache_bytes)?;
+}
+
+fn bound_port(paths: &ChildPaths, link_id: &str) -> Option<u16> {
+    match read_child_state(&paths.state_file) {
+        StateReadOutcome::Valid(st) if st.link_id == link_id && st.listen_port != 0 => {
+            Some(st.listen_port)
+        }
+        _ => None,
     }
-    if interim_backup.is_some() {
-        write_private_atomic(&paths.catalog_backup_file, catalog_bytes)?;
+}
+
+fn exact_config(journal: &ChildJournalV1, sha: &str) -> bool {
+    journal.untouched_by_external_writer
+        && (sha == journal.latest_injected_config_sha256
+            || Some(sha) == journal.pre_attach_config_sha256.as_deref()
+            || Some(sha) == journal.previous_injected_config_sha256.as_deref())
+}
+
+fn prepare_strip(
+    paths: &ChildPaths,
+    journal: &ChildJournalV1,
+    text: &str,
+) -> Result<Option<String>, String> {
+    let routing = codex_routing::read(paths, &journal.link_id)?;
+    let policy =
+        StripPolicy::for_routing(routing.as_ref(), text, bound_port(paths, &journal.link_id));
+    surgical_detach_config(
+        text,
+        &journal.ledger,
+        Path::new(&journal.catalog_path),
+        policy,
+    )
+}
+
+/// Refuse ambiguous ownership before setting disconnect pending or stopping the relay.
+/// The actual restore checks again in case an editor changed the file.
+pub(crate) fn preflight_detach(paths: &ChildPaths) -> Result<(), String> {
+    let Some(journal) = read_journal(&paths.journal_file)? else {
+        return Ok(());
+    };
+    validate_journal_paths(paths, &journal)?;
+    let path = paths.codex_config_path();
+    reject_symlink(&path)?;
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("failed reading config.toml: {e}")),
+    };
+    if !exact_config(&journal, &sha256_hex(&bytes)) {
+        let text = std::str::from_utf8(&bytes).map_err(|_| "config.toml is not UTF-8")?;
+        prepare_strip(paths, &journal, text)?;
     }
-    if fault == Some(JournalWriteFault::AfterCacheWrite) {
-        return Err("injected fault: AfterCacheWrite".to_owned());
-    }
-    write_regular_atomic(&config_path, next_cfg_text.as_bytes())?;
-    Ok(journal)
+    Ok(())
 }
 
 /// Catalog backup naming the slugs of both the new catalog and the last one the Child injected,
@@ -780,10 +988,7 @@ fn offline_detach_inner(
         None => DetachOutcome::SurgicalRestore,
         Some(bytes) => {
             let cur_sha = sha256_hex(&bytes);
-            let matches_untouched_sha = cur_sha == journal.latest_injected_config_sha256
-                || Some(cur_sha.as_str()) == journal.pre_attach_config_sha256.as_deref()
-                || Some(cur_sha.as_str()) == journal.previous_injected_config_sha256.as_deref();
-            if journal.untouched_by_external_writer && matches_untouched_sha {
+            if exact_config(&journal, &cur_sha) {
                 if journal.pre_attach_config_existed {
                     let orig = journal
                         .pre_attach_config_bytes_b64
@@ -808,8 +1013,8 @@ fn offline_detach_inner(
             } else {
                 let text = std::str::from_utf8(&bytes)
                     .map_err(|_| DetachError::Conflict("config.toml is not UTF-8".to_owned()))?;
-                let stripped = surgical_detach_config(text, &journal.ledger, catalog_path)
-                    .map_err(DetachError::Conflict)?;
+                let stripped =
+                    prepare_strip(paths, &journal, text).map_err(DetachError::Conflict)?;
                 match stripped {
                     Some(updated) => {
                         guard
@@ -900,6 +1105,9 @@ fn offline_detach_inner(
         .map_err(step_err)?;
 
     if !defer_cleanup {
+        guard
+            .restore_step(|| remove_optional_file(&paths.routing_file))
+            .map_err(step_err)?;
         guard
             .restore_step(|| remove_optional_file(&paths.catalog_backup_file))
             .map_err(step_err)?;

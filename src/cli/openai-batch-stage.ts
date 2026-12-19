@@ -26,7 +26,7 @@ async function trustedAncestry(directory: string): Promise<boolean> {
   return true;
 }
 
-/** Keep the link source in a namespace other users cannot rename, even for a shared output directory. */
+/** Select only the private link source. The caller verifies the output directory independently. */
 export async function createBatchStage(destinationDir: string, fallbacks: readonly string[] = [homedir(), process.cwd()]): Promise<string> {
   const destination = realpathSync(destinationDir);
   const device = statSync(destination, { bigint: true }).dev;
