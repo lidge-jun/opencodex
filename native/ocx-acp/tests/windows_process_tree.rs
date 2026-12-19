@@ -58,9 +58,33 @@ async fn until(mut condition: impl FnMut() -> bool) {
     .expect("timed out waiting for the test process");
 }
 
+struct TestWorkspace {
+    workspace: TurnWorkspace,
+    removed: bool,
+}
+
+impl Drop for TestWorkspace {
+    fn drop(&mut self) {
+        if !self.removed {
+            // Created before the child, so unwinding drops the handles and kills the job first.
+            let _ = fs::write(self.workspace.dir.join("finish"), b"");
+            for _ in 0..5 {
+                if self.workspace.remove().is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
 async fn check_tree(role: &str, drop_only: bool) {
     let root = std::env::temp_dir();
-    let workspace = TurnWorkspace::create(&root.join("ocx-home"), Some(&root)).unwrap();
+    let mut cleanup = TestWorkspace {
+        workspace: TurnWorkspace::create(&root.join("ocx-home"), Some(&root)).unwrap(),
+        removed: false,
+    };
+    let workspace = &cleanup.workspace;
     let mut env = BTreeMap::from([(ROLE.to_owned(), role.to_owned())]);
     if let Ok(root) = std::env::var("SystemRoot") {
         env.insert("SystemRoot".to_owned(), root);
@@ -107,6 +131,7 @@ async fn check_tree(role: &str, drop_only: bool) {
     assert!(output.contains("leaf-ready"));
     drop(file);
     workspace.remove().unwrap();
+    cleanup.removed = true;
     assert!(
         released,
         "cleanup reported success while the descendant still owned its file"
