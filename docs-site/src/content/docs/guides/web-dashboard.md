@@ -656,7 +656,7 @@ While browser authentication is pending, the dashboard does not recommend restar
 
 ### Usage chart keyboard and touch controls
 
-Usage heatmap days have one Tab entry point. Use Up/Down for adjacent days and Left/Right for adjacent weeks. Weekly bars expose the same day details on keyboard focus, pointer hover, or touch. Day labels include the date, request count, and token count; tooltip overlays stay within the viewport. Daily model rows show localized **Unavailable** when no token usage is known, a numeric total when every attribution is known, and a known subtotal with a visible unavailable or partial marker and an accessible measured/total count when coverage is unavailable or incomplete; an older proxy without coverage fields keeps its previous rendering.
+Usage heatmap days have one Tab entry point. Use Up/Down for adjacent days and Left/Right for adjacent weeks. Weekly bars expose the same day details on keyboard focus, pointer hover, or touch. Day labels include the date, request count, and token count, and an active bar links its tooltip as its accessible description so focused coverage counts are announced; tooltip overlays stay within the viewport. Daily model rows show localized **Unavailable** when no token usage is known, a numeric total when every attribution is known, and a known subtotal with a visible unavailable or partial marker and an accessible measured/total count when coverage is unavailable or incomplete; an older proxy without coverage fields keeps its previous rendering.
 
 ### Claude
 

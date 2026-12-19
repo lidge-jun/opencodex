@@ -18,15 +18,16 @@ import {
 
 export type ActivityView = "bars" | "calendar";
 
-function UsageChartOverlay({ anchor, className, children }: { anchor: DOMRect; className: string; children: ReactNode }) {
+function UsageChartOverlay({ anchor, className, children, id }: { anchor: DOMRect; className: string; children: ReactNode; id?: string }) {
   return createPortal(
-    <div className={`${className} chart-overlay`} role="tooltip" style={chartTipPosition(anchor)}>{children}</div>,
+    <div id={id} className={`${className} chart-overlay`} role="tooltip" style={chartTipPosition(anchor)}>{children}</div>,
     document.body,
   );
 }
 
 function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn }) {
   const [active, setActive] = useState<{ date: string; anchor: DOMRect } | null>(null);
+  const tipId = useId();
   const ceiling = niceCeiling(Math.max(0, ...bars.map(day => day.totalTokens)));
   const ticks = [ceiling, ceiling / 2, 0];
   const activeDay = bars.find(day => day.date === active?.date);
@@ -64,6 +65,7 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
                   key={day.date}
                   className="daybar group relative flex h-full min-w-0 flex-1 cursor-pointer flex-col items-center justify-end gap-0 rounded-[4px] p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-highlight"
                   aria-label={dayDetail(day, locale, t)}
+                  aria-describedby={selected ? tipId : undefined}
                   onFocus={event => show(day, event.currentTarget)}
                   onBlur={() => setActive(current => current?.date === day.date ? null : current)}
                   onPointerEnter={event => show(day, event.currentTarget)}
@@ -109,7 +111,7 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
         </div>
       </div>
       {active && activeDay && (
-        <UsageChartOverlay className="daybar-tip" anchor={active.anchor}>
+        <UsageChartOverlay id={tipId} className="daybar-tip" anchor={active.anchor}>
           <div className="daybar-tip-date">{formatCalendarDate(activeDay.date, locale)}</div>
           <div className="daybar-tip-row">
             <span>{t("usage.heatmap.tooltipRequests", { requests: activeDay.requests })}</span>

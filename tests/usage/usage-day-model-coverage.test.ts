@@ -5,9 +5,10 @@ import {
   projectUsageSummary,
   summarizeUsage,
 } from "../../src/usage/summary";
-import type { PersistedUsageEntry } from "../../src/usage/log";
+import { normalizePersistedUsageRow, type PersistedUsageEntry } from "../../src/usage/log";
+import { usageDisplayTotalTokens } from "../../src/usage/totals";
 
-const NOW = Date.UTC(2026, 5, 28, 12, 0, 0);
+const NOW = new Date(2026, 5, 28, 12, 0, 0).getTime();
 
 function entry(overrides: Partial<PersistedUsageEntry> & { ts: number }): PersistedUsageEntry {
   const { ts, ...rest } = overrides;
@@ -32,6 +33,15 @@ function dayModel(summary: ReturnType<typeof summarizeUsage>, date: string, mode
 }
 
 describe("daily model token coverage", () => {
+  test("validates total-only values with the shared safe-integer bound", () => {
+    expect(usageDisplayTotalTokens(undefined, 0)).toBe(0);
+    expect(usageDisplayTotalTokens(undefined, 12)).toBe(12);
+    expect(usageDisplayTotalTokens(undefined)).toBeUndefined();
+    for (const invalid of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(usageDisplayTotalTokens(undefined, invalid)).toBeUndefined();
+    }
+  });
+
   test("distinguishes unknown, measured zero, and mixed subtotals", () => {
     const unknown = summarizeUsage([
       entry({ ts: NOW, requestId: "unknown", usageStatus: "unreported" }),
@@ -273,6 +283,76 @@ describe("daily model token coverage", () => {
       measuredAttempts: 1,
       totalTokens: 13,
     });
+  });
+
+  test("excludes malformed historical total-only values while retaining request counts", () => {
+    const cases: Array<[number, string]> = [
+      [-1, "negative"],
+      [1.5, "fraction"],
+      [Number.MAX_SAFE_INTEGER + 1, "unsafe"],
+    ];
+    for (const [value, label] of cases) {
+      const normalized = normalizePersistedUsageRow({
+        requestId: `invalid-${label}`,
+        timestamp: NOW,
+        provider: `provider-${label}`,
+        model: `invalid-${label}`,
+        status: 200,
+        durationMs: 10,
+        accountLogLabel: "pabcdef",
+        usageStatus: "reported",
+        totalTokens: value,
+      })!;
+      expect(normalized.totalTokens).toBe(value);
+      const summary = summarizeUsage([
+        entry({
+          ts: NOW - 1,
+          requestId: `valid-${label}`,
+          provider: `provider-${label}`,
+          model: `valid-${label}`,
+          accountLogLabel: "pabcdef",
+          usageStatus: "reported",
+          totalTokens: 10,
+        }),
+        normalized,
+      ], "today", NOW);
+
+      expect(summary.summary).toMatchObject({
+        requests: 2,
+        attemptCount: 2,
+        reportedRequests: 2,
+        totalTokens: 10,
+      });
+      expect(summary.days.find(day => day.date === "2026-06-28")).toMatchObject({
+        requests: 2,
+        totalTokens: 10,
+      });
+      expect(summary.models.find(row => row.model === `valid-${label}`)).toMatchObject({
+        requests: 1,
+        attemptCount: 1,
+        measuredAttempts: 1,
+        totalTokens: 10,
+      });
+      expect(summary.models.find(row => row.model === `invalid-${label}`)).toMatchObject({
+        requests: 1,
+        attemptCount: 1,
+        measuredAttempts: 0,
+        totalTokens: 0,
+      });
+      expect(summary.providers.find(row => row.provider === `provider-${label}`)).toMatchObject({
+        requests: 2,
+        attemptCount: 2,
+        measuredAttempts: 1,
+        totalTokens: 10,
+      });
+      expect(summary.accounts[0]).toMatchObject({
+        requests: 2,
+        attemptCount: 2,
+        measuredAttempts: 1,
+        unmeteredAttempts: 1,
+        totalTokens: 10,
+      });
+    }
   });
 
   test("counts retried attempts without inflating the logical request count", () => {

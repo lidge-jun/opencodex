@@ -134,6 +134,19 @@ test("daily model rows show unavailable, zero, partial subtotal, and legacy tota
   await waitFor(() => container.querySelectorAll(".daybar").length === 30);
   const bars = container.querySelectorAll<HTMLElement>(".daybar");
   await act(async () => { bars[bars.length - 1]!.focus(); });
+  const activeBar = bars[bars.length - 1]!;
+  const tooltip = document.querySelector<HTMLElement>(".daybar-tip")!;
+  const describedBy = activeBar.getAttribute("aria-describedby");
+  expect(describedBy).toBeTruthy();
+  expect(tooltip.id).toBe(describedBy);
+  expect(tooltip.getAttribute("role")).toBe("tooltip");
+  expect(document.getElementById(describedBy!)).toBe(tooltip);
+  const activeMixedVal = Array.from(tooltip.querySelectorAll<HTMLElement>(".daybar-tip-row"))[3]!
+    .querySelector<HTMLElement>(".daybar-tip-val")!;
+  expect(activeMixedVal.querySelector(".sr-only")?.textContent).toBe("2 of 3 measured");
+  expect(tooltip.textContent).toContain("2 of 3 measured");
+  expect(tooltip.textContent).toContain("0 of 2 measured");
+  expect(bars[0]!.getAttribute("aria-describedby")).toBeNull();
   const rows = Array.from(document.querySelectorAll<HTMLElement>(".daybar-tip-row")).slice(1);
   expect(rows).toHaveLength(5);
 
@@ -158,6 +171,9 @@ test("daily model rows show unavailable, zero, partial subtotal, and legacy tota
   expect([...rows].map(row => row.querySelector(".daybar-tip-name")?.textContent)).toEqual([
     "unknown-image", "zero-image", "mixed-image", "legacy-image", "unreported-image",
   ]);
+  await act(async () => { activeBar.blur(); });
+  expect(activeBar.getAttribute("aria-describedby")).toBeNull();
+  expect(document.querySelector(".daybar-tip")).toBeNull();
 });
 
 test("translated partial marker and accessible count survive a narrow tooltip viewport", async () => {
@@ -171,6 +187,11 @@ test("translated partial marker and accessible count survive a narrow tooltip vi
   await waitFor(() => document.documentElement.lang === "de" && container.querySelectorAll(".daybar").length === 30);
   const bars = container.querySelectorAll<HTMLElement>(".daybar");
   await act(async () => { bars[bars.length - 1]!.focus(); });
+  const activeBar = bars[bars.length - 1]!;
+  const tooltip = document.querySelector<HTMLElement>(".daybar-tip")!;
+  expect(activeBar.getAttribute("aria-describedby")).toBe(tooltip.id);
+  expect(tooltip.textContent).toContain("2 von 3 gemessen");
+  expect(tooltip.textContent).toContain("0 von 2 gemessen");
   const rows = Array.from(document.querySelectorAll<HTMLElement>(".daybar-tip-row")).slice(1);
   expect(rows[0]!.textContent).toContain("Nicht verfügbar");
   const mixedVal = rows[2]!.querySelector<HTMLElement>(".daybar-tip-val")!;
@@ -180,7 +201,6 @@ test("translated partial marker and accessible count survive a narrow tooltip vi
   expect(unreportedVal.textContent).toContain("17");
   expect(unreportedVal.textContent).toContain("Nicht verfügbar");
   expect(unreportedVal.querySelector(".sr-only")?.textContent).toBe("0 von 2 gemessen");
-  const tooltip = document.querySelector<HTMLElement>(".daybar-tip")!;
   expect(parseFloat(tooltip.style.maxWidth)).toBeLessThanOrEqual(240);
   expect(tooltip.style.left).toBeTruthy();
   const css = await Bun.file(new URL("../src/design/pages/usage.css", import.meta.url)).text();
