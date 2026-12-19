@@ -557,18 +557,32 @@ mod tests {
         }"#,
         )
         .unwrap();
-        let model = "é".repeat(512);
-        assert_eq!(cfg.resolve_model(&model).unwrap().log_model, model);
-        for input in [
-            format!("{model}x"),
-            format!("p1/{model}"),
-            format!(" {model}"),
-        ] {
-            let err = cfg.resolve_model(&input).expect_err("model is over budget");
-            assert!(!err.contains(&model));
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Case {
+            name: String,
+            prefix: String,
+            unit: String,
+            repeat: usize,
+            #[serde(default)]
+            combo: bool,
+            rust_accepts: bool,
         }
-        assert!(cfg.resolve_model("combo/pair").is_ok());
-        cfg.combos.get_mut("pair").unwrap().targets[0].model = format!("{model}x");
-        assert!(cfg.resolve_model("combo/pair").is_err());
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../tests/model-id-cases.json")).unwrap();
+        for case in cases {
+            let model = case.prefix + &case.unit.repeat(case.repeat);
+            let input = if case.combo {
+                cfg.combos.get_mut("pair").unwrap().targets[0].model = model.clone();
+                "combo/pair"
+            } else {
+                &model
+            };
+            let route = cfg.resolve_model(input);
+            assert_eq!(route.is_ok(), case.rust_accepts, "{}", case.name);
+            if let Err(err) = route {
+                assert!(!err.contains(&model));
+            }
+        }
     }
 }

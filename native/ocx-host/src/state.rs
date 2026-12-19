@@ -168,10 +168,31 @@ pub struct UsageLogWriter {
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
+// A second instance can briefly hold the file lock. Back off only on contention and
+// only on the background writer, without extending the caller's flush deadline.
+fn acquire_usage_lock(
+    mut attempt: impl FnMut() -> Result<(), fs::TryLockError>,
+) -> std::io::Result<()> {
+    let deadline = Instant::now() + Duration::from_millis(32);
+    for delay_ms in [1, 2, 4, 8, 16] {
+        match attempt() {
+            Err(fs::TryLockError::WouldBlock) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(delay_ms).min(remaining));
+            }
+            result => return result.map_err(Into::into),
+        }
+    }
+    attempt().map_err(Into::into)
+}
+
 /// Only the background worker touches disk. Do not truncate existing history to make room.
 fn append_usage_line(file: &mut fs::File, line: &str, limit: u64) -> std::io::Result<()> {
     // The worker opens a fresh handle per write. Closing it releases this lock on all paths.
-    file.try_lock()?;
+    acquire_usage_lock(|| file.try_lock())?;
     let available = limit.saturating_sub(file.metadata()?.len());
     if line.len() as u64 >= available {
         return Err(std::io::Error::other("usage log byte limit reached"));
@@ -244,6 +265,7 @@ impl UsageLogWriter {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
                         diagnostics::emit(msg);
                     }
+                    drop(item);
                     let mut q = worker_shared
                         .queue
                         .lock()
@@ -677,6 +699,42 @@ mod tests {
         writer.enqueue_line("c".into(), line());
         assert!(writer.flush_bounded(Duration::from_secs(2)));
         assert_eq!(writer.failures(), 1);
+    }
+
+    #[test]
+    fn writer_retries_only_transient_lock_contention() {
+        let mut calls = 0;
+        acquire_usage_lock(|| {
+            calls += 1;
+            if calls == 1 {
+                Err(fs::TryLockError::WouldBlock)
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+
+        let mut attempts = 0;
+        assert!(
+            acquire_usage_lock(|| {
+                attempts += 1;
+                Err(fs::TryLockError::WouldBlock)
+            })
+            .is_err()
+        );
+        assert!((2..=6).contains(&attempts));
+
+        let mut errors = 0;
+        let err = acquire_usage_lock(|| {
+            errors += 1;
+            Err(fs::TryLockError::Error(
+                std::io::ErrorKind::PermissionDenied.into(),
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(errors, 1);
     }
 
     #[test]
