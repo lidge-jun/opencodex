@@ -54,6 +54,21 @@ Bun-native TypeScript with no separate server compile step.
 Read the nearest nested `AGENTS.md` before changing files in a scoped
 directory (`src/`, `gui/`, `docs-site/`, `scripts/`, `.github/`).
 
+## Rust development
+
+Read the [proxy roadmap](devlog/_plan/261219_rust_proxy/00_roadmap.md) before porting.
+Keep TypeScript authoritative; add a shared regression case before changing behavior.
+For parallel builds follow the [disk and kache guide](native/BUILDING.md): use separate
+worktree targets, no incremental builds, and run `bun scripts/rust-preflight.mjs`
+before heavy local builds. Stop on refusal. Never change global settings or purge
+another worktree. Neither CI nor contributors need kache.
+
+For Rust, aim for 300 to 600 lines per responsibility. At 800 lines review
+boundaries. The file-size ratchet rejects new scanned .rs files at 1,000 lines
+(including tests); existing oversized paths may only shrink. Keep tests near
+their contract, not in unrelated helpers. Do not generate empty crates up front.
+Use the [end-to-end checklist](devlog/_plan/261219_rust_proxy/10_e2e.md) for port claims.
+
 ## Optional subsystems stay off the core path
 
 `src/lab/` (Compatibility Lab) is opt-in. A user who configures one provider and

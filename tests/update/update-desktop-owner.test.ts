@@ -422,7 +422,7 @@ describe("Node service refresh mutation boundaries", () => {
       homePolicy: { check: () => true, serviceAllowed: true }, authorityLauncher: "fixture",
       planUpdateRuntimeHandling, readOwnership: () => ({ ownership: null }),
       process: { env: {}, execPath: "fixture", platform: windows ? "win32" : "linux" },
-      bakePort: 12345, bakeHostname: "127.0.0.23", postUpdateLauncher: "fixture",
+      bakePort: 12345, bakeHostname: "127.0.0.23", postUpdateLauncher: "fixture", UPDATED_STATUS_PROBE_MS: 60_000,
       console: { log() {}, warn(line: string) { warnings.push(line); } }, mutationChildEnvironment: () => ({}),
       serviceRefreshArgs: () => ["repair"], serviceInstallArgs: () => ["install"],
       readServiceInstalledFromStatus: () => false,

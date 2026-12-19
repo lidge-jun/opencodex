@@ -194,6 +194,7 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     const { agyAcpPolicyRefusal } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/policy.ts"))});
+    const { vibeAcpPolicyRefusal } = await import(${JSON.stringify(repoPath("src/adapters/vibe-acp/policy.ts"))});
     const { agyAcpPreflightResponse } = await import(${JSON.stringify(repoPath("src/server/responses/agy-acp-preflight.ts"))});
     const { agyAcpConfigIssues } = await import(${JSON.stringify(repoPath("src/config/schema/agy-acp-references.ts"))});
     const { sanitizeAgyAcpForLoad } = await import(${JSON.stringify(repoPath("src/config/load-degrade.ts"))});
@@ -230,6 +231,9 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     const taskFrame = blocksBuiltins(sessionNewFrame(1, "/tmp/w", undefined, [], "session", "1.5.30"));
     const meta = (value) => ({ "x-codex-turn-metadata": JSON.stringify(value) });
     const parent = { "x-codex-parent-thread-id": "p" };
+    const vibe = [{}, { local: false }, { headers: new Headers(parent) }, { comboAttempt: true },
+      { subagentFallback: true }, { internalDecisionCall: true }, { unattendedHttpTurn: true }, { policyRoute: true }]
+      .map(signals => vibeAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals })?.code ?? null);
     const refusal = (signals) => agyAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals })?.code ?? null;
     const runtime = [
       refusal({ headers: new Headers(parent) }),
@@ -269,7 +273,7 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     writeFileSync(getConfigPath(), JSON.stringify(config()));
     console.error = () => {};
     const loaded = loadConfig();
-    console.log(JSON.stringify({ runtime, frames, taskFrame, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
+    console.log(JSON.stringify({ runtime, vibe, frames, taskFrame, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
   const run = (value?: string) => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-"));
     try {
@@ -280,6 +284,7 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
       const result = Bun.spawnSync([process.execPath, "-e", script], { env });
       expect(result.exitCode, result.stderr.toString()).toBe(0);
       return JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!) as {
+        vibe: (string | null)[];
         runtime: (string | number | null)[]; frames: boolean[]; taskFrame: boolean; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; loadedCombos: string[];
       };
     } finally {
@@ -288,8 +293,11 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
   };
   const stock = run();
 
-  test("set to 1, every admitted request type passes both refusals, including direct and Hub subagents", () => {
-    expect(run("1").runtime).toEqual(Array(stock.runtime.length).fill(null));
+  test("set to 1, every admitted Antigravity request passes while Vibe stays local and interactive", () => {
+    const enabled = run("1");
+    expect(enabled.runtime).toEqual(Array(stock.runtime.length).fill(null));
+    expect(stock.vibe).toEqual([null, "vibe_acp_local_only", ...Array(6).fill("vibe_acp_interactive_only")]);
+    expect(enabled.vibe).toEqual(stock.vibe);
   });
 
   test("absent or any other value keeps the stock refusals", () => {

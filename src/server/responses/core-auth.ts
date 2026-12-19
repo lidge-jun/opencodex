@@ -50,6 +50,7 @@ import { rebindPoolCreditPolicy } from "../../codex/pool-credit-policy";
 import { safeCallerSessionId } from "../caller-session-identity";
 import type { MainHardLockCallerCheck } from "./main-hard-lock-routing";
 import { copyResponsesClientMetadata } from "../../adapters/openai-responses/transport";
+import { copyInternalSessionAffinityHeaders, isCommandCodeProviderTarget } from "../../providers/command-code-session";
 import { AgentAssertionUnsupportedError, agentAssertionUnsupportedResponse, authorizationCredential, carryAccountRoutingForCallerBearer, carryAgentAssertionForCallerBearer, hasAgentAssertionAuthorization } from "../../lib/authorization-scheme";
 
 /** Normalize caller aliases only on native egress; preserve ingress and fallback identity. */
@@ -389,6 +390,9 @@ export async function resolveResponsesCodexAuth(
     // Auth materialization keeps only its credential allowlist. Responses turns and compact
     // handoffs also need the provider's permitted metadata, without replacing selected identity.
     restoreResponsesClientMetadata(headers, authInputHeaders, route.provider, options.compactionRecoveryKind);
+    if (isCommandCodeProviderTarget(route.provider)) {
+      copyInternalSessionAffinityHeaders(headers, authInputHeaders);
+    }
     // dual_header: the assertion is first-party only and travels only beside the caller's own
     // unchanged Bearer, compared with the ORIGINAL request (injected credentials do not count).
     if (isCanonicalOpenAiForwardProvider(route.provider) && authCtx?.kind === "main" && !substituteMainCredential) {

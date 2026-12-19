@@ -1,0 +1,566 @@
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+pub use crate::security::load_or_create_admin_token;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliArgs {
+    pub port: Option<u16>,
+    pub hostname: Option<String>,
+    pub show_help: bool,
+}
+
+impl CliArgs {
+    pub fn parse_from<I, S>(args: I) -> Result<Self, String>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut iter = args.into_iter().skip(1);
+        let mut port = None;
+        let mut hostname = None;
+        let mut show_help = false;
+        let mut first_pos = true;
+
+        while let Some(raw) = iter.next() {
+            let arg = raw.as_ref();
+            if first_pos && arg == "start" {
+                first_pos = false;
+                continue;
+            }
+            first_pos = false;
+
+            if arg == "-h" || arg == "--help" {
+                show_help = true;
+                continue;
+            }
+            if arg == "--port" || arg == "-p" {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "missing value for --port".to_owned())?;
+                port = Some(parse_port(value.as_ref())?);
+                continue;
+            }
+            if let Some(value) = arg.strip_prefix("--port=") {
+                port = Some(parse_port(value)?);
+                continue;
+            }
+            if arg == "--host" || arg == "--hostname" {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| format!("missing value for {arg}"))?;
+                hostname = Some(value.as_ref().to_owned());
+                continue;
+            }
+            if let Some(value) = arg
+                .strip_prefix("--host=")
+                .or_else(|| arg.strip_prefix("--hostname="))
+            {
+                hostname = Some(value.to_owned());
+                continue;
+            }
+            return Err(format!("unexpected argument: {arg}"));
+        }
+
+        Ok(Self {
+            port,
+            hostname,
+            show_help,
+        })
+    }
+}
+
+fn parse_port(raw: &str) -> Result<u16, String> {
+    raw.parse::<u16>()
+        .map_err(|_| format!("invalid port value: {raw}"))
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TransientRetryConfig {
+    #[serde(default = "default_retry_enabled")]
+    pub enabled: bool,
+    #[serde(default = "default_retry_attempts")]
+    pub attempts: u32,
+}
+
+fn default_retry_enabled() -> bool {
+    true
+}
+
+fn default_retry_attempts() -> u32 {
+    3
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetryOnResetPolicy {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub replacements: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum RetryOnResetValue {
+    Bool(bool),
+    Policy(RetryOnResetPolicy),
+}
+
+impl RetryOnResetValue {
+    pub fn is_enabled(&self) -> bool {
+        match self {
+            Self::Bool(b) => *b,
+            Self::Policy(p) => p.enabled.unwrap_or(true),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelEntry {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub context_window: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ProviderModelSpec {
+    Id(String),
+    Entry(ModelEntry),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderConfig {
+    #[serde(default = "default_adapter")]
+    pub adapter: String,
+    #[serde(alias = "base_url")]
+    pub base_url: String,
+    #[serde(default, alias = "auth_mode")]
+    pub auth_mode: Option<String>,
+    #[serde(default, alias = "api_key")]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub models: Vec<ProviderModelSpec>,
+    #[serde(default, alias = "transient_retry_on_5xx")]
+    pub transient_retry_on_5xx: Option<TransientRetryConfig>,
+    #[serde(default, alias = "allow_private_network")]
+    pub allow_private_network: Option<bool>,
+    #[serde(default, alias = "upstream_websocket")]
+    pub upstream_websocket: Option<bool>,
+    #[serde(default, alias = "retry_on_reset")]
+    pub retry_on_reset: Option<RetryOnResetValue>,
+}
+
+fn default_adapter() -> String {
+    "openai-responses".to_owned()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComboTarget {
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComboConfig {
+    #[serde(default)]
+    pub alias: Option<String>,
+    #[serde(default)]
+    pub strategy: Option<String>,
+    #[serde(default, alias = "wait_for_cooldown_ms")]
+    pub wait_for_cooldown_ms: Option<u64>,
+    #[serde(default)]
+    pub targets: Vec<ComboTarget>,
+}
+
+impl ComboConfig {
+    /// The alias clients address: trimmed, absent when blank (`src/combos/identifiers.ts`).
+    /// Resolution and the dashboard DTO share it so an advertised alias always resolves.
+    pub fn normalized_alias(&self) -> Option<&str> {
+        self.alias
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostConfig {
+    #[serde(default = "default_hostname")]
+    pub hostname: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default, alias = "default_provider")]
+    pub default_provider: Option<String>,
+    #[serde(default, alias = "allow_private_network")]
+    pub allow_private_network: Option<bool>,
+    #[serde(default, alias = "upstream_websocket")]
+    pub upstream_websocket: Option<bool>,
+    #[serde(default, alias = "retry_on_reset")]
+    pub retry_on_reset: Option<RetryOnResetValue>,
+    #[serde(default)]
+    pub providers: BTreeMap<String, ProviderConfig>,
+    #[serde(default)]
+    pub combos: BTreeMap<String, ComboConfig>,
+    /// `dashboardTrustedProxy` (#8338); parsed by `peer_scope`, refused when malformed.
+    #[serde(default)]
+    pub dashboard_trusted_proxy: Option<serde_json::Value>,
+}
+
+fn default_hostname() -> String {
+    "127.0.0.1".to_owned()
+}
+
+impl Default for HostConfig {
+    fn default() -> Self {
+        Self {
+            hostname: default_hostname(),
+            port: None,
+            default_provider: None,
+            allow_private_network: None,
+            upstream_websocket: None,
+            retry_on_reset: None,
+            providers: BTreeMap::new(),
+            combos: BTreeMap::new(),
+            dashboard_trusted_proxy: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedTarget {
+    pub provider_id: String,
+    pub model: String,
+    pub provider: ProviderConfig,
+}
+
+#[derive(Debug, Clone)]
+pub struct RoutePlan {
+    pub requested_model: String,
+    pub log_provider: String,
+    pub log_model: String,
+    pub is_combo: bool,
+    /// Canonical combo id (the `combos` key) for combo plans.
+    pub combo_id: Option<String>,
+    pub targets: Vec<ResolvedTarget>,
+}
+
+impl HostConfig {
+    pub fn load_from_home(home: &Path) -> io::Result<Self> {
+        let path = home.join("config.json");
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let text = fs::read_to_string(&path)?;
+        Self::parse_and_validate(&text)
+    }
+
+    pub fn parse_and_validate(text: &str) -> io::Result<Self> {
+        let cfg = serde_json::from_str::<Self>(text)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn validate(&self) -> io::Result<()> {
+        if self.upstream_websocket == Some(true) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported in ocx-host M1: upstreamWebsocket",
+            ));
+        }
+        if self
+            .retry_on_reset
+            .as_ref()
+            .is_some_and(RetryOnResetValue::is_enabled)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported in ocx-host M1: retryOnReset",
+            ));
+        }
+        if let Some(default_id) = self.default_provider.as_deref()
+            && !self.providers.contains_key(default_id)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("defaultProvider '{default_id}' does not exist in providers"),
+            ));
+        }
+        for (id, p) in &self.providers {
+            if p.adapter != "openai-responses" {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "unsupported in ocx-host M1: provider '{id}' adapter '{}' (only 'openai-responses' is supported)",
+                        p.adapter
+                    ),
+                ));
+            }
+            // P1-H7 & CR#23 (CWE-319): Fail closed on unsupported baseUrl schemes and
+            // refuse cleartext HTTP with bearer credentials to non-loopback hosts.
+            let parsed_url = crate::upstream_http::build_responses_url(&p.base_url).map_err(|err| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported in ocx-host M1: provider '{id}' baseUrl: {err}"),
+                )
+            })?;
+            let has_key = p.api_key.as_deref().is_some_and(|k| !k.trim().is_empty());
+            if has_key && crate::security::resolve_loopback_bind_ip(&parsed_url.host).is_err() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "refusing cleartext HTTP with bearer apiKey for non-loopback provider '{id}' host '{}'",
+                        parsed_url.host
+                    ),
+                ));
+            }
+            if let Some(mode) = p.auth_mode.as_deref()
+                && mode != "key"
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "unsupported in ocx-host M1: provider '{id}' authMode '{mode}' (only 'key' is supported)"
+                    ),
+                ));
+            }
+            if p.upstream_websocket == Some(true) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported in ocx-host M1: provider '{id}' upstreamWebsocket"),
+                ));
+            }
+            if p.retry_on_reset
+                .as_ref()
+                .is_some_and(RetryOnResetValue::is_enabled)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported in ocx-host M1: provider '{id}' retryOnReset"),
+                ));
+            }
+            if let Some(retry) = &p.transient_retry_on_5xx
+                && (retry.attempts < 1 || retry.attempts > 10)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "invalid provider '{id}' transientRetryOn5xx.attempts {} (must be 1..=10)",
+                        retry.attempts
+                    ),
+                ));
+            }
+        }
+        if let Some(raw) = &self.dashboard_trusted_proxy {
+            crate::peer_scope::parse_dashboard_trusted_proxy(raw).map_err(|err| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("dashboardTrustedProxy: {err}"),
+                )
+            })?;
+        }
+        for (id, c) in &self.combos {
+            if let Some(strategy) = c.strategy.as_deref()
+                && !matches!(strategy, "fallback" | "failover" | "priority")
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported in ocx-host M1: combo '{id}' strategy '{strategy}'"),
+                ));
+            }
+            if c.wait_for_cooldown_ms.is_some_and(|ms| ms > 0) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsupported in ocx-host M1: combo '{id}' waitForCooldownMs > 0"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn resolve_model(&self, requested_model: &str) -> Result<RoutePlan, String> {
+        let trimmed = requested_model.trim();
+        if trimmed.is_empty() {
+            return Err("request model must not be empty".to_owned());
+        }
+
+        if let Some(combo_id) = trimmed.strip_prefix("combo/") {
+            return self.resolve_combo(combo_id, trimmed);
+        }
+
+        for (combo_id, combo) in &self.combos {
+            if combo.normalized_alias() == Some(trimmed) || combo_id == trimmed {
+                return self.resolve_combo(combo_id, trimmed);
+            }
+        }
+
+        if let Some((provider_id, model)) = trimmed.split_once('/') {
+            if let Some(provider) = self.providers.get(provider_id) {
+                return Ok(RoutePlan {
+                    requested_model: trimmed.to_owned(),
+                    log_provider: provider_id.to_owned(),
+                    log_model: model.to_owned(),
+                    is_combo: false,
+                    combo_id: None,
+                    targets: vec![ResolvedTarget {
+                        provider_id: provider_id.to_owned(),
+                        model: model.to_owned(),
+                        provider: provider.clone(),
+                    }],
+                });
+            }
+            return Err(format!("unknown provider '{provider_id}'"));
+        }
+
+        if let Some(default_id) = &self.default_provider {
+            if let Some(provider) = self.providers.get(default_id) {
+                return Ok(RoutePlan {
+                    requested_model: trimmed.to_owned(),
+                    log_provider: default_id.clone(),
+                    log_model: trimmed.to_owned(),
+                    is_combo: false,
+                    combo_id: None,
+                    targets: vec![ResolvedTarget {
+                        provider_id: default_id.clone(),
+                        model: trimmed.to_owned(),
+                        provider: provider.clone(),
+                    }],
+                });
+            }
+            // CR#4: Never fall back to another provider when an explicit defaultProvider is invalid.
+            return Err(format!("unknown defaultProvider '{default_id}'"));
+        }
+
+        if self.providers.len() == 1
+            && let Some((provider_id, provider)) = self.providers.iter().next()
+        {
+            return Ok(RoutePlan {
+                requested_model: trimmed.to_owned(),
+                log_provider: provider_id.clone(),
+                log_model: trimmed.to_owned(),
+                is_combo: false,
+                combo_id: None,
+                targets: vec![ResolvedTarget {
+                    provider_id: provider_id.clone(),
+                    model: trimmed.to_owned(),
+                    provider: provider.clone(),
+                }],
+            });
+        }
+
+        Err(format!("unable to resolve model '{trimmed}'"))
+    }
+
+    fn resolve_combo(&self, combo_id: &str, requested_model: &str) -> Result<RoutePlan, String> {
+        let combo = self
+            .combos
+            .get(combo_id)
+            .ok_or_else(|| format!("unknown combo '{combo_id}'"))?;
+        let mut targets = Vec::with_capacity(combo.targets.len());
+        for entry in &combo.targets {
+            let provider = self.providers.get(&entry.provider).ok_or_else(|| {
+                format!(
+                    "combo '{combo_id}' references unknown provider '{}'",
+                    entry.provider
+                )
+            })?;
+            targets.push(ResolvedTarget {
+                provider_id: entry.provider.clone(),
+                model: entry.model.clone(),
+                provider: provider.clone(),
+            });
+        }
+        if targets.is_empty() {
+            return Err(format!("combo '{combo_id}' has no targets"));
+        }
+        Ok(RoutePlan {
+            requested_model: requested_model.to_owned(),
+            log_provider: "combo".to_owned(),
+            log_model: requested_model.to_owned(),
+            is_combo: true,
+            combo_id: Some(combo_id.to_owned()),
+            targets,
+        })
+    }
+}
+
+pub fn resolve_opencodex_home() -> PathBuf {
+    let env_ocx = env::var("OPENCODEX_HOME").ok();
+    let env_home = env::var("HOME").ok();
+    resolve_opencodex_home_from(env_ocx.as_deref(), env_home.as_deref())
+}
+
+pub fn resolve_opencodex_home_from(
+    env_opencodex_home: Option<&str>,
+    env_home: Option<&str>,
+) -> PathBuf {
+    if let Some(raw) = env_opencodex_home {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    // CR#15: Default to a Rust-specific state directory so evaluation runs without
+    // OPENCODEX_HOME never append rows into the authoritative TS `$HOME/.opencodex/usage.jsonl`.
+    if let Some(home) = env_home {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join(".opencodex-rust-m1");
+        }
+    }
+    PathBuf::from(".opencodex-rust-m1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CliArgs, HostConfig};
+
+    #[test]
+    fn parses_start_and_flag_forms() {
+        let a = CliArgs::parse_from(["ocx-host", "start", "--port", "4123"]).unwrap();
+        assert_eq!(a.port, Some(4123));
+        let b = CliArgs::parse_from(["ocx-host", "--port=0"]).unwrap();
+        assert_eq!(b.port, Some(0));
+        let c = CliArgs::parse_from(["ocx-host"]).unwrap();
+        assert_eq!(c.port, None);
+    }
+
+    #[test]
+    fn resolves_combo_alias_provider_and_default_provider() {
+        let json = r#"{
+            "hostname": "127.0.0.1",
+            "port": 0,
+            "defaultProvider": "p1",
+            "providers": {
+                "p1": { "adapter": "openai-responses", "baseUrl": "http://127.0.0.1:9001/v1", "apiKey": "k1", "allowPrivateNetwork": true },
+                "p2": { "adapter": "openai-responses", "baseUrl": "http://127.0.0.1:9002/v1", "apiKey": "k2" }
+            },
+            "combos": {
+                "fast": { "alias": "my-fast", "strategy": "fallback", "targets": [
+                    { "provider": "p1", "model": "m1" },
+                    { "provider": "p2", "model": "m2" }
+                ]}
+            }
+        }"#;
+        let cfg: HostConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(cfg.resolve_model("combo/fast").unwrap().targets.len(), 2);
+        assert_eq!(cfg.resolve_model("my-fast").unwrap().log_provider, "combo");
+        assert_eq!(cfg.resolve_model("p2/m2").unwrap().log_provider, "p2");
+        assert_eq!(cfg.resolve_model("m-bare").unwrap().log_provider, "p1");
+    }
+}
