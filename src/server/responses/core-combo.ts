@@ -93,6 +93,7 @@ import {
 import { memoryModelRouteReason } from "./memory-models";
 import { poolAccountProviderLabel } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { isCanonicalOpenRouterTarget } from "../../providers/openrouter-routing";
 import type { AgentTaskRecoveryFailureReason } from "./agent-task-recovery";
 import {
   agentTaskRecoveryConfig,
@@ -1716,7 +1717,12 @@ export async function executeComboResponses(
     // A non-replayable failure can come from a committed provider terminal or a send whose
     // outcome is ambiguous. Neither permits another target, regardless of the HTTP status.
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
-    const confirmedExhaustion = combo.quotaOnlyFallback && confirmedComboExhaustion(failure);
+    // The request-local budget verdict belongs to the canonical OpenRouter destination that
+    // priced this request. Another configured upstream echoing the wording earns no exception.
+    const budgetRefusal = failure.openRouterWeightExceedsBudget === true
+      && isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl);
+    const confirmedExhaustion = combo.quotaOnlyFallback
+      && confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) });
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
       ? "stop"
       : localDeadline || isPolicyCandidateRefusal(failure.response) ? "hop"
@@ -1815,7 +1821,7 @@ export async function executeComboResponses(
       unofferedToolCallRefusal: failure.unofferedToolCallRefusal,
       undeclaredToolCallRefusal: failure.undeclaredToolCallRefusal,
       providerModerationRefusal: failure.providerModerationRefusal,
-      openRouterWeightExceedsBudget: failure.openRouterWeightExceedsBudget,
+      openRouterWeightExceedsBudget: budgetRefusal || undefined,
       budgetVerdictAuthoritative: failure.upstreamCompleteMessage !== undefined,
     });
     const failedTargetKey = targetKey(pick.target);
@@ -1834,10 +1840,10 @@ export async function executeComboResponses(
       : cooledPoolAccountLabel(config, pick.target.provider, pick.target.model, poolAccountLabel)
       ?? (failure.response.status === 429 && failureCooldownScope === "target"
       ? cooledGenericOAuthAccountLabel(config, pick.target.provider, pick.target.model, childLog.accountLogLabel, failure.retryAfter,
-        confirmedComboExhaustion(failure))
+        confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) }))
       : undefined);
     if (combo.quotaOnlyFallback
-      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth, failure.openRouterWeightExceedsBudget === true)) {
+      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth, budgetRefusal)) {
       adoptFailedChildLog(childLog);
       return lastFailure;
     }

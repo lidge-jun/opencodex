@@ -70,7 +70,12 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
     const source = candidates.find((candidate): candidate is Record<string, unknown> => {
       if (candidate === null || typeof candidate !== "object" || Array.isArray(candidate)) return false;
       const record = candidate as Record<string, unknown>;
-      return [record.message, record.type, record.code].some(value => typeof value === "string");
+      if ([record.message, record.type, record.code].some(value => typeof value === "string")) return true;
+      const metadata = record.metadata;
+      if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) return false;
+      const reason = (metadata as Record<string, unknown>).reason;
+      return typeof reason === "string"
+        && reason.trim().toLowerCase().replaceAll("-", "_") === "weight_exceeds_budget";
     });
     if (!source) return { safeText, cyberPolicy: isCyberPolicyMessage(safeText) };
     if (typeof source.message === "string" && source.message.trim()) {

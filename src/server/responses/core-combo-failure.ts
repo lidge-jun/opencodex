@@ -54,6 +54,7 @@ import { MODEL_NOT_ALLOWED_FOR_KEY } from "../admission-model-scope";
 import { usageFromResponsesPayload } from "../request-log";
 import type { ResponsesTerminalStatus } from "../../bridge";
 import { isXaiLegacyPrivacyError, isXaiPrivacyModeRefusal, xaiPrivacyModeRefusal, XAI_LEGACY_PRIVACY_MESSAGE } from "../../providers/xai-privacy-mode";
+import { isCanonicalOpenRouterTarget } from "../../providers/openrouter-routing";
 import { stampMetaMusePlanRefusal } from "../../providers/meta-muse-plan-refusal";
 import type { RequestFailureCause } from "../../usage/telemetry-contract";
 import { isRewrittenUpstreamError } from "../../adapters/upstream-http-error";
@@ -287,8 +288,9 @@ export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResul
   if (!quotaBinding || isProxyQuotaExhaustion(failure.response)) return;
   // A request-local budget refusal says nothing about the target's quota. Recording it would
   // cool the target for later smaller requests that this provider could still serve.
-  if (failure.openRouterWeightExceedsBudget
-    || isOpenRouterWeightExceedsBudget(failure.response.status, budgetEvidenceMessage(failure), failure.upstreamCode ?? failure.upstreamType)) return;
+  if (isCanonicalOpenRouterTarget(route.provider.baseUrl)
+    && (failure.openRouterWeightExceedsBudget
+      || isOpenRouterWeightExceedsBudget(failure.response.status, budgetEvidenceMessage(failure), failure.upstreamCode ?? failure.upstreamType))) return;
   coolComboTarget(pick.comboId, pick.target, {
     quotaBinding, writerGeneration: pick.writerGeneration, status: failure.response.status,
     code: failure.upstreamCode, message: failure.classificationText, retryAfter: failure.retryAfter, resetAt: failure.resetAt,
@@ -305,8 +307,18 @@ function budgetEvidenceMessage(failure: ConsumedComboFailure): string {
   return failure.upstreamCompleteMessage ?? failure.upstreamMessage ?? failure.classificationText;
 }
 
-export function confirmedComboExhaustion(failure: ConsumedComboFailure): boolean {
+/** The bounded message the former spent classification read, never the complete canonical text. */
+function spentEvidenceMessage(failure: ConsumedComboFailure): string {
+  if (failure.upstreamCompleteMessage === null) return "";
+  return failure.upstreamMessage ?? failure.classificationText;
+}
+
+export function confirmedComboExhaustion(
+  failure: ConsumedComboFailure,
+  options?: { openRouterBudgetAllowed?: boolean },
+): boolean {
   const { response, upstreamCode, upstreamType } = failure;
+  const budgetAllowed = options?.openRouterBudgetAllowed !== false;
   // A root hard stop keeps a 402 envelope terminal. The budget verdict is request-local
   // evidence from the nested record and must not override that root verdict.
   const rootStopsBudget = response.status === 402 && failure.upstreamRootCode !== undefined
@@ -314,8 +326,8 @@ export function confirmedComboExhaustion(failure: ConsumedComboFailure): boolean
   return !isReplayRefusalResponse(response) && (isProxyQuotaExhaustion(response) || (
     // The whole-body budget verdict counts under the same guards: neither truncated text
     // field can carry an OpenRouter refusal that sits past the display cut.
-    !isProxyError(response) && !rootStopsBudget && (failure.openRouterWeightExceedsBudget === true
-      || isConfirmedComboExhaustion(response.status, budgetEvidenceMessage(failure), upstreamCode, upstreamType))
+    !isProxyError(response) && !rootStopsBudget && ((budgetAllowed && failure.openRouterWeightExceedsBudget === true)
+      || isConfirmedComboExhaustion(response.status, spentEvidenceMessage(failure), upstreamCode, upstreamType, { allowOpenRouterBudget: budgetAllowed }))
   ));
 }
 
