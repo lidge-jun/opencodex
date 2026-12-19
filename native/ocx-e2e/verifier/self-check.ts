@@ -6,7 +6,14 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compareTraces, MAX_R04_ABORT_PROPAGATION_MS, validateScenarioInvariants } from "./comparator";
-import { fetchManagementSnapshot, REPO_ROOT, sendResponsesRequest, startUpstream } from "./engine-runner";
+import {
+  createDeltaSentinelWatch,
+  fetchManagementSnapshot,
+  R07C_RST_SENTINEL,
+  REPO_ROOT,
+  sendResponsesRequest,
+  startUpstream,
+} from "./engine-runner";
 import { runNegativeControls } from "./negative-controls";
 import {
   computeEngineColumns,
@@ -729,6 +736,24 @@ function assertSseSpecParser(): void {
     validateScenarioInvariants(makeR07CTrace(r07cGoodSse.replace("data: [DONE]\n\n", ""))).some((e) => e.includes("[DONE]")),
     "R07C missing [DONE] must fail",
   );
+  // The R07C RST gate opens only once the accumulated deltas complete "before-rst": an empty or
+  // partial delta first must not release it, and a split sentinel releases on its last piece.
+  const releaseIndex = (deltas: string[]): number | null => {
+    const watch = createDeltaSentinelWatch(R07C_RST_SENTINEL);
+    const raw =
+      'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r07c"}}\n\n' +
+      deltas
+        .map((d) => 'event: response.output_text.delta\ndata: ' + JSON.stringify({ type: "response.output_text.delta", delta: d }) + "\n\n")
+        .join("");
+    const fired = parseSseText(raw).events.flatMap((ev, i) => (watch(ev) ? [i] : []));
+    assert.ok(fired.length <= 1, "the sentinel watch fires at most once");
+    return fired[0] ?? null;
+  };
+  assert.equal(releaseIndex(["before-rst"]), 1);
+  assert.equal(releaseIndex(["", "before-rst"]), 2, "an empty delta must not release r07c_rst");
+  assert.equal(releaseIndex(["", "bef", "ore-", "rst"]), 4, "a split sentinel releases on its completing piece");
+  assert.equal(releaseIndex(["", "before"]), null, "an incomplete sentinel never releases");
+  assert.equal(releaseIndex(["before-rst", "again"]), 1);
 
   // 16. Explicit runtime I/O detail normalization on response.failed (code==="upstream_reset" ONLY).
   const makeR07CWithErrorMsg = (engine: "ts" | "rust", code: string, message: string): ScenarioTrace => {

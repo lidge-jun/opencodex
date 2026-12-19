@@ -975,6 +975,31 @@ async function pollUpstreamAborted(upstreamBaseUrl: string, timeoutMs = 3_000): 
   return latest;
 }
 
+/** The R07C pre-RST text the client must hold before the upstream may inject the RST. */
+export const R07C_RST_SENTINEL = "before-rst";
+
+/**
+ * Fires once, on the event whose accumulated output_text deltas first contain `sentinel`.
+ * An empty or partial delta does not fire, and a sentinel split across deltas fires on its
+ * completing piece. Only a tail as long as the sentinel is kept between events.
+ */
+export function createDeltaSentinelWatch(sentinel: string): (ev: SseEvent) => boolean {
+  let fired = false;
+  let tail = "";
+  return (ev) => {
+    if (fired || ev.effectiveType !== "response.output_text.delta") return false;
+    const delta = ev.json?.delta;
+    if (typeof delta !== "string" || delta.length === 0) return false;
+    const text = tail + delta;
+    if (text.includes(sentinel)) {
+      fired = true;
+      return true;
+    }
+    tail = text.slice(-Math.max(0, sentinel.length - 1));
+    return false;
+  };
+}
+
 /**
  * Releases one upstream gate once, retrying the control call up to three times. A failed
  * release aborts the client stream so the scenario ends instead of waiting for the deadline.
@@ -1198,6 +1223,7 @@ export async function executeScenario(
     // fallback release keeps a buffering engine from hanging; its trace then fails the
     // firstDeltaBeforeRelease invariant.
     const gate = createGateReleaser(upstreamBaseUrl, "r07c_rst");
+    const sentinelComplete = createDeltaSentinelWatch(R07C_RST_SENTINEL);
     let firstDeltaBeforeRelease = false;
     const trace = await sendResponsesRequest({
       engineBaseUrl: engine.baseUrl,
@@ -1209,7 +1235,7 @@ export async function executeScenario(
         input: [{ role: "user", content: "r07c-tcp-rst" }],
       },
       onEvent: (ev, { abortClient }) => {
-        if (!gate.state.attempted && ev.effectiveType === "response.output_text.delta") {
+        if (!gate.state.attempted && sentinelComplete(ev)) {
           firstDeltaBeforeRelease = true;
           void gate.trigger(abortClient);
         }
