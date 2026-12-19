@@ -6,7 +6,7 @@ use hyper::{HeaderMap, Response, StatusCode, Uri};
 use serde_json::{Value, json};
 
 use crate::attestation;
-use crate::state::{HostState, now_iso8601_utc};
+use crate::state::{HostState, unix_now_ms};
 use crate::usage_store::UsageRange;
 
 pub const VERSION: &str = "0.1.0-rust-m1";
@@ -40,10 +40,16 @@ pub fn error_json_response(status: StatusCode, err_type: &str, message: &str) ->
 }
 
 pub fn not_found_response(method: &str, path: &str) -> Response<RespBody> {
-    error_json_response(
+    // The fallback route's body (`src/lib/messages-error-body.ts` messagesUnknownEndpointMessage).
+    json_response(
         StatusCode::NOT_FOUND,
-        "not_found",
-        &format!("Route not found: {method} {path}"),
+        &json!({
+            "error": {
+                "message": format!("Unknown endpoint: {method} {path}"),
+                "type": "not_found",
+                "code": "not_found",
+            }
+        }),
     )
 }
 
@@ -184,10 +190,10 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 pub fn unauthorized_response() -> Response<RespBody> {
-    error_json_response(
+    // `requireManagementAuth` (`src/server/management-auth.ts`): a bare string `error`.
+    json_response(
         StatusCode::UNAUTHORIZED,
-        "unauthorized",
-        "Invalid or missing admin API token",
+        &json!({ "error": "opencodex admin token required" }),
     )
 }
 
@@ -208,7 +214,7 @@ pub fn handle_logs(state: &HostState) -> Response<RespBody> {
         StatusCode::OK,
         &json!({
             "timeZone": "UTC",
-            "generatedAt": now_iso8601_utc(),
+            "generatedAt": unix_now_ms(),
             "total": total,
             "logs": logs,
         }),
@@ -243,7 +249,7 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
             "range": parsed_range.as_str(),
             "surface": "all",
             "since": since,
-            "generatedAt": now_iso8601_utc(),
+            "generatedAt": unix_now_ms(),
             "summary": summary,
         }),
     )

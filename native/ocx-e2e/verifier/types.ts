@@ -8,7 +8,9 @@ export type ScenarioId =
   | "R07A"
   | "R07B"
   | "R07C"
-  | "R08";
+  | "R08"
+  | "R09"
+  | "R10";
 
 export const M1_SCENARIOS: readonly ScenarioId[] = [
   "R01",
@@ -21,6 +23,8 @@ export const M1_SCENARIOS: readonly ScenarioId[] = [
   "R07B",
   "R07C",
   "R08",
+  "R09",
+  "R10",
 ] as const;
 
 export type EngineKind = "ts" | "rust";
@@ -191,6 +195,41 @@ export interface ScenarioTrace {
   turns: TurnTrace[];
   upstream: UpstreamInspectResponse;
   management: ManagementSnapshot;
+  /** R10 only: the dashboard reads taken after the turn. */
+  dashboard?: DashboardProbe | null;
+}
+
+export interface DashboardRead {
+  method: string;
+  path: string;
+  /** Whether the admin token was sent. */
+  auth: boolean;
+  status: number;
+  headers: Record<string, string>;
+  json: unknown;
+  rawText: string;
+  /** When the request was sent and its body fully read; a usage window must fit one of them. */
+  startedAtMs: number;
+  finishedAtMs: number;
+}
+
+export interface DashboardProbe {
+  enginePort: number;
+  adminToken: string;
+  /** The pid /healthz reported; attestation binds the proof to it. */
+  pid: number | null;
+  probedAtMs: number;
+  /** When the R10 turn was sent and finished; it falls in a usage window by that interval. */
+  turnStartedAtMs: number | null;
+  turnFinishedAtMs: number | null;
+  reads: DashboardRead[];
+  attestation: {
+    proof: string | null;
+    /** HMAC recomputed by the verifier from the secret the engine published for local verifiers. */
+    expectedProof: string | null;
+    invalidChallengeProof: string | null;
+    secretFound: boolean;
+  };
 }
 
 export interface ComparisonResult {

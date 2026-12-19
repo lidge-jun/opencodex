@@ -27,6 +27,7 @@ import {
 } from "./run-m1";
 import { createSseSpecParser, parseSseBytes, parseSseText } from "./sse-spec-parser";
 import { M1_SCENARIOS, type RunsJsonlRow, type ScenarioTrace } from "./types";
+import { assertWave2Checks } from "./wave2-self-check";
 
 function assertSseSpecParser(): void {
   // 1. Mixed CR, LF, CRLF, split CRLF, UTF-8 multibyte + non-BMP split across 1-2 byte chunks,
@@ -1474,11 +1475,12 @@ async function main(): Promise<void> {
   try {
     assertSseSpecParser();
     assertNegativeControls();
+    assertWave2Checks();
     await assertCliAndRunnerGuards();
     await assertRustMissingBinaryBlocked(tmpDir);
     await assertRustStaleBinaryRejected(tmpDir);
     await assertTsVsTsDeterminism(tmpDir);
-    console.log("\nALL SELF-CHECKS PASSED (SSE spec + NC01~NC04 + E1 STALE + Rust BLOCKED + TS-vs-TS R01~R08 incl. R07C)");
+    console.log("\nALL SELF-CHECKS PASSED (SSE spec + NC01~NC04 + R09/R10 checks + E1 STALE + Rust BLOCKED + TS-vs-TS R01~R10 incl. R07C)");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

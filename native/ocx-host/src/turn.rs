@@ -8,7 +8,7 @@ use ocx_protocol::{DispatchIntent, SendClass, SseDecoder, TerminalBoundary, is_b
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::combo_cooldown::{combo_unavailable_response, cool_failed_target};
+use crate::combo_cooldown::{cool_failed_target, refuse_cooling_combo};
 use crate::management::RespBody;
 use crate::preflight::{PreflightOutcome, preflight_sse_stream};
 use crate::relay::start_sse_response;
@@ -67,11 +67,11 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
 
     // Aside X1: a combo turn skips targets still cooling from an earlier pre-output failure.
     if let Some(combo_id) = plan.combo_id.clone()
-        && let Err(wait) = state
+        && let Err(refusal) = state
             .combo_cooldowns()
             .filter_plan(&combo_id, &mut plan, Instant::now())
     {
-        return combo_unavailable_response(wait, &request_id);
+        return refuse_cooling_combo(&state, &plan, &refusal, &request_id);
     }
 
     let expect_stream = payload_val
@@ -336,7 +336,8 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                 }
 
                 if is_retryable_http_status(http_status) {
-                    cool_failed_target(&state, &plan, target, cooldown_retry_after.as_ref());
+                    let status = Some(http_status);
+                    cool_failed_target(&state, &plan, target, cooldown_retry_after.as_ref(), status);
                 }
                 let (_turn_guard, attempts) = guard.disarm();
                 record_non_stream_final(
@@ -565,7 +566,8 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         }
         // The target was abandoned after a pre-output failure: cool it for later turns.
         if attempted {
-            cool_failed_target(&state, &plan, target, cooldown_retry_after.as_ref());
+            let status = last_error_response.as_ref().map(|e| e.0.as_u16());
+            cool_failed_target(&state, &plan, target, cooldown_retry_after.as_ref(), status);
         }
     }
 
