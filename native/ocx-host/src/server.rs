@@ -17,10 +17,16 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::dashboard::{
+    handle_combos, handle_config, handle_models, handle_providers, handle_settings,
+    handle_system_health,
+};
 use crate::management::{
     RespBody, error_json_response, handle_healthz, handle_logs, handle_readyz,
-    handle_system_memory, handle_usage, is_authorized, not_found_response, unauthorized_response,
+    handle_system_memory, handle_usage, is_authorized, not_found_response, readyz_path,
+    unauthorized_response,
 };
+use crate::peer_scope::{RequestPeerSnapshot, is_local_client};
 use crate::security::{
     is_json_content_type, is_loopback_host_header, is_loopback_origin_header,
     resolve_loopback_bind_ip,
@@ -114,9 +120,16 @@ pub async fn start_server(
 ) -> io::Result<RunningServer> {
     state.config.validate()?;
     let bind_ip = resolve_loopback_bind_ip(bind_host)?;
+    // One host per home: refuse before binding or publishing anything.
+    state.acquire_home_lock()?;
+    // Released on a failed bind, and also if this future is dropped mid-bind.
+    let mut home_lock = HomeLockRelease(Some(Arc::clone(&state)));
     let listener = TcpListener::bind((bind_ip, port)).await?;
     let addr = listener.local_addr()?;
+    home_lock.0 = None; // the serve loop owns the lock from here
     state.set_port(addr.port());
+    // Publish only now that this process owns the listener (CodeRabbit r1 #7).
+    state.publish_attestation_secret();
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let server_state = Arc::clone(&state);
@@ -130,6 +143,17 @@ pub async fn start_server(
         shutdown_tx: Some(shutdown_tx),
         task,
     })
+}
+
+/// Releases the home lock when dropped while still armed.
+struct HomeLockRelease(Option<Arc<HostState>>);
+
+impl Drop for HomeLockRelease {
+    fn drop(&mut self) {
+        if let Some(state) = self.0.take() {
+            state.release_home_lock();
+        }
+    }
 }
 
 async fn serve_loop(
@@ -152,10 +176,11 @@ async fn serve_loop(
                 _ = deadline.as_mut() => break,
                 accepted = listener.accept() => {
                     match accepted {
-                        Ok((stream, _)) => {
+                        Ok((stream, peer)) => {
                             if let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned() {
                                 spawn_connection(
                                     stream,
+                                    peer,
                                     Arc::clone(&state),
                                     conn_cancel.clone(),
                                     Arc::clone(&tracker),
@@ -178,10 +203,11 @@ async fn serve_loop(
             }
             accepted = listener.accept() => {
                 match accepted {
-                    Ok((stream, _)) => {
+                    Ok((stream, peer)) => {
                         if let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned() {
                             spawn_connection(
                                 stream,
+                                peer,
                                 Arc::clone(&state),
                                 conn_cancel.clone(),
                                 Arc::clone(&tracker),
@@ -200,10 +226,12 @@ async fn serve_loop(
     let _ = state
         .flush_usage_log_bounded(USAGE_SHUTDOWN_FLUSH_TIMEOUT)
         .await;
+    state.release_home_lock();
 }
 
 fn spawn_connection(
     stream: tokio::net::TcpStream,
+    peer: SocketAddr,
     state: Arc<HostState>,
     conn_cancel: CancellationToken,
     tracker: Arc<ConnectionTracker>,
@@ -215,8 +243,11 @@ fn spawn_connection(
     tokio::spawn(async move {
         let _conn_guard = conn_guard;
         let _permit = permit;
-        let svc = service_fn(move |req: Request<Incoming>| {
+        let svc = service_fn(move |mut req: Request<Incoming>| {
             let st = Arc::clone(&state);
+            // The kernel-observed peer is fixed per request; no header can set it.
+            let local = is_local_client(Some(peer.ip()), st.proxy_declaration(), req.headers());
+            req.extensions_mut().insert(RequestPeerSnapshot { local });
             async move { Ok::<Response<RespBody>, Infallible>(route_request(st, req).await) }
         });
         let conn = http1::Builder::new()
@@ -274,8 +305,36 @@ async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Respons
         if !is_authorized(req.headers(), &state.admin_token) {
             return unauthorized_response();
         }
+        // The Tier 1 dashboard reads keep the `is_local_client` boundary captured per request:
+        // a relayed or declared-proxy peer is remote even when it carries the admin token.
+        let dashboard_read = matches!(
+            path,
+            "/api/system/health"
+                | "/api/config"
+                | "/api/providers"
+                | "/api/models"
+                | "/api/combos"
+                | "/api/settings"
+        );
+        let local = req
+            .extensions()
+            .get::<RequestPeerSnapshot>()
+            .is_some_and(|snapshot| snapshot.local);
+        if dashboard_read && !local {
+            return error_json_response(
+                StatusCode::FORBIDDEN,
+                "forbidden_peer",
+                "Dashboard reads require a local client",
+            );
+        }
         return match (method.clone(), path) {
+            (Method::GET, "/api/system/health") => handle_system_health(&state),
             (Method::GET, "/api/system/memory") => handle_system_memory(&state),
+            (Method::GET, "/api/config") => handle_config(&state),
+            (Method::GET, "/api/providers") => handle_providers(&state),
+            (Method::GET, "/api/models") => handle_models(&state),
+            (Method::GET, "/api/combos") => handle_combos(&state),
+            (Method::GET, "/api/settings") => handle_settings(&state),
             (Method::GET, "/api/logs") => {
                 // CR-R2#7: Bounded flush falls back to in-memory snapshot if disk stalls.
                 let _ = state
@@ -293,9 +352,17 @@ async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Respons
         };
     }
 
+    // Readiness is exact GET on the decoded literal path; `/readyz/`, `/readyz%2F` and
+    // any other method (OPTIONS included) answer a JSON 404.
+    if let Some(ready_path) = readyz_path(path) {
+        if ready_path != "/readyz" || method != Method::GET {
+            return not_found_response(method.as_str(), path);
+        }
+        return handle_readyz(&state, req.headers());
+    }
+
     match (method.clone(), path) {
-        (Method::GET, "/healthz") => handle_healthz(&state),
-        (Method::GET, "/readyz") => handle_readyz(&state),
+        (Method::GET, "/healthz") => handle_healthz(&state, req.headers()),
         (Method::POST, "/v1/responses") => handle_data_plane_responses(state, req).await,
         (Method::OPTIONS, "/v1/responses") => handle_data_plane_preflight(&state),
         _ => not_found_response(method.as_str(), path),

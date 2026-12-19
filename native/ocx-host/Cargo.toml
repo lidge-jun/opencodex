@@ -21,9 +21,13 @@ http-body = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["http1", "tokio"] }
+# WHATWG URL host processing (UTS #46 + Punycode), as `new URL` applies to
+# dashboardTrustedProxy origins. Same version the desktop and ocx-acp lockfiles use.
+idna = "1.1.0"
 ocx-protocol = { path = "../ocx-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = "0.7"
 
