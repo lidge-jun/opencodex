@@ -52,10 +52,20 @@ describe("capability probe: gates", () => {
     test(`${reason} is not applicable and sends nothing`, async () => {
       const f = probeFixture(ok, overrides as Partial<OcxProviderConfig>);
       const result = await f.probe({ name: "fixture", model: "test-model", confirmMetered: true });
-      expect(result.body).toMatchObject({ applicable: false, reason, sent: false });
+      expect(result.body).toMatchObject({ applicable: false, reason, sent: false,
+        ...(reason === "unsupported_adapter" ? { adapter: "anthropic" } : {}) });
       expect(f.calls).toHaveLength(0);
     });
   }
+  test("anthropic bearer provider remains unsupported_adapter for the capability probe", async () => {
+    const f = probeFixture(ok, { adapter: "anthropic", apiKeyTransport: "bearer" });
+    expect(await f.probe({ name: "fixture", model: "test-model", confirmMetered: true })).toEqual({
+      status: 200,
+      body: { applicable: false, reason: "unsupported_adapter", adapter: "anthropic", sent: false,
+        provider: "fixture", model: "test-model" },
+    });
+    expect(f.calls).toHaveLength(0);
+  });
   const invalid: unknown[] = [null, [], {}, { name: "fixture" }, { model: "test-model" }, { name: "fixture", model: " " },
     { name: "fixture", model: "a\nb" }, { name: "fixture", model: "x".repeat(257) }, { name: "fixture", model: "m", extra: 1 },
     { name: "fixture", model: "m", checks: [] }, { name: "fixture", model: "m", checks: ["video"] },

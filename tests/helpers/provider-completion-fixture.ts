@@ -3,6 +3,13 @@ import { runProviderCompletionTest, type ProviderCompletionTestDependencies } fr
 import { handleManagementAPI } from "../../src/server/management-api";
 export const frame = (data: unknown, event?: string) => `${event ? `event: ${event}\n` : ""}data: ${typeof data === "string" ? data : JSON.stringify(data)}\n\n`;
 export const chat = (model: string | undefined = "test-model", content = "OK") => frame({ model, choices: [{ delta: { content }, finish_reason: "stop" }] }) + frame("[DONE]");
+export const anthropic = (model: string | undefined = "test-model", deltas: string[] = ["O", "K"]) =>
+  frame({ type: "message_start", message: { model } }, "message_start")
+  + frame({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }, "content_block_start")
+  + deltas.map(text => frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }, "content_block_delta")).join("")
+  + frame({ type: "content_block_stop", index: 0 }, "content_block_stop")
+  + frame({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: {} }, "message_delta")
+  + frame({ type: "message_stop" }, "message_stop");
 export function fixture(overrides: Partial<OcxProviderConfig> = {}, respond: (init?: RequestInit) => Response | Promise<Response> = () => new Response(chat())) {
   const calls: { url: string; init?: RequestInit }[] = [];
   const row: OcxProviderConfig & { fetch?: typeof fetch } = {

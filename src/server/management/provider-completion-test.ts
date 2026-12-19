@@ -12,6 +12,8 @@ import { providerApiKeySelectionIsCurrent } from "../../providers/api-key-select
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { openAIChatTransport, stripBracketedModelSuffix } from "../../adapters/openai-chat/wire";
 import { buildResponsesTransport } from "../../adapters/openai-responses/transport";
+import { anthropicBaseRequestHeaders, applyAnthropicKeyAuth, resolveAnthropicMessagesUrl } from "../../adapters/anthropic";
+import { applyCommandCodeProviderSessionHeader } from "../../providers/command-code-session";
 import { openRouterProviderPayload, resolveOpenRouterRouting } from "../../providers/openrouter-routing";
 import { resolveOpenCodeGoTransport } from "../../providers/opencode-go-transport";
 import { resolveVercelGatewayRouting, vercelGatewayProviderPayload } from "../../providers/vercel-gateway-routing";
@@ -30,7 +32,9 @@ export const COMPLETION_TEST_OUTPUT_TOKEN_CAP = 32;
 export const COMPLETION_TEST_TIMEOUT_MS = 20_000;
 export const COMPLETION_TEST_MAX_BYTES = 64 * 1024;
 
-type Wire = "openai-chat" | "openai-responses";
+export type ProviderCompletionTestWire = "openai-chat" | "openai-responses" | "anthropic";
+type Wire = ProviderCompletionTestWire;
+const COMPLETION_TEST_WIRES: readonly Wire[] = ["openai-chat", "openai-responses", "anthropic"];
 type Code = "destination_refused" | "credential_missing" | "credential_changed" | "http_status" | "redirect"
   | "network" | "stream_error" | "premature_eof" | "no_content" | "timeout" | "aborted" | "too_large";
 const MESSAGES: Record<Code, string> = {
@@ -92,12 +96,23 @@ function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: 
   const native = nativeModel(config, name, resolved, model);
   const wireProvider = resolveWireProtocolOverride(name, native, resolved);
   const wire = wireProvider.adapter;
-  if (wire !== "openai-chat" && wire !== "openai-responses") throw new Error("unsupported adapter");
+  if (wire !== "openai-chat" && wire !== "openai-responses" && wire !== "anthropic") throw new Error("unsupported adapter");
   const destination = resolved.adapter === "openai-responses" ? { ...resolved, adapter: "openai-chat" as const } : resolved;
   const routed = resolveOpenCodeGoTransport(wireProvider, `provider-completion-test:${name}:${model}`, destination);
-  const transport = wire === "openai-chat" ? openAIChatTransport(routed, { probeKey })
-    : buildResponsesTransport(routed, { headers: new Headers() }, { probeKey });
-  const headers = new Headers(transport.headers);
+  let url: string;
+  let rawHeaders: Record<string, string>;
+  if (wire === "openai-chat") {
+    ({ url, headers: rawHeaders } = openAIChatTransport(routed, { probeKey }));
+  } else if (wire === "openai-responses") {
+    ({ url, headers: rawHeaders } = buildResponsesTransport(routed, { headers: new Headers() }, { probeKey }));
+  } else {
+    url = resolveAnthropicMessagesUrl(routed);
+    rawHeaders = anthropicBaseRequestHeaders(true);
+    applyAnthropicKeyAuth(rawHeaders, routed);
+    if (routed.headers) Object.assign(rawHeaders, routed.headers);
+    applyCommandCodeProviderSessionHeader(rawHeaders, url, { probeKey });
+  }
+  const headers = new Headers(rawHeaders);
   headers.set("Accept", "text/event-stream");
   const wireModel = routed.modelSuffixBracketStrip ? stripBracketedModelSuffix(native) : native;
   const openRouterRouting = wire === "openai-chat" ? resolveOpenRouterRouting(routed, native) : undefined;
@@ -109,11 +124,11 @@ function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: 
   const allowLocalCleartextPost = providerAllowsPrivateNetwork(name, routed);
   // Capture primitive values now: rows and their nested header objects may mutate in place.
   const selection = routed._apiKeyAttempt;
-  const fingerprint = JSON.stringify({ wire, providerRouting, allowLocalCleartextPost, url: transport.url, wireModel, headers: [...headers].sort(([a], [b]) => a.localeCompare(b)),
+  const fingerprint = JSON.stringify({ wire, providerRouting, allowLocalCleartextPost, url, wireModel, headers: [...headers].sort(([a], [b]) => a.localeCompare(b)),
     authMode: routed.authMode, apiKey: routed.apiKey,
     selection: selection && { entryId: selection.entryId, reference: selection.reference, revision: selection.revision },
     allowPrivateNetwork: routed.allowPrivateNetwork, proxy: routed.proxy, noProxy: routed.noProxy, disabled: row.disabled });
-  return { routed, wire: wire as Wire, wireModel, providerRouting, allowLocalCleartextPost, headers, url: transport.url, fingerprint };
+  return { routed, wire: wire as Wire, wireModel, providerRouting, allowLocalCleartextPost, headers, url, fingerprint };
 }
 function maskedModel(raw: string, secrets: Array<string | undefined>): string {
   if (secrets.some(secret => typeof secret === "string" && secret.length > 0 && raw.includes(secret))) return "[redacted]";
@@ -136,15 +151,24 @@ function requestBody(wire: Wire, model: string, providerRouting: unknown, varian
     return JSON.stringify({ model, messages: [{ role: "user", content }], stream: true, max_tokens: 32,
       ...(effort !== undefined ? { reasoning_effort: effort } : {}), ...(providerRouting ? { provider: providerRouting } : {}) });
   }
+  if (wire === "anthropic") {
+    // Capability-probe variants stay OpenAI-only; the capability probe rejects Anthropic first.
+    return JSON.stringify({ model, max_tokens: 32, messages: [{ role: "user", content: COMPLETION_TEST_PROMPT }], stream: true });
+  }
   const input = variant.image ? [{ role: "user", content: [{ type: "input_text", text: COMPLETION_TEST_PROMPT },
     { type: "input_image", image_url: COMPLETION_TEST_IMAGE_DATA_URL }] }] : COMPLETION_TEST_PROMPT;
   return JSON.stringify({ model, input, stream: true, max_output_tokens: 32, store: false,
     ...(effort !== undefined ? { reasoning: { effort } } : {}) });
 }
 type Inapplicable = Extract<ProviderCompletionTestResult, { applicable: false }>;
-/** The no-send applicability gate, shared with the capability probe. Never dereferences credentials. */
-export function providerCompletionTestApplicability(config: OcxConfig, name: string, model: string): Inapplicable | null {
-  const gate = applicability(config, name, model);
+/**
+ * The no-send applicability gate, shared with the capability probe. Never dereferences credentials.
+ * Callers may narrow the admitted wires; the capability probe keeps Anthropic unsupported.
+ */
+export function providerCompletionTestApplicability(
+  config: OcxConfig, name: string, model: string, wires: readonly Wire[] = COMPLETION_TEST_WIRES,
+): Inapplicable | null {
+  const gate = applicability(config, name, model, wires);
   return gate.blocked ?? null;
 }
 /**
@@ -157,7 +181,7 @@ export function providerCompletionTestNativeModel(config: OcxConfig, name: strin
 }
 type Gate = { blocked: Inapplicable } | { blocked?: undefined; row: OcxProviderConfig; snapshot: OcxProviderConfig;
   native: string; wire: Wire; destinationRefused: boolean };
-function applicability(config: OcxConfig, name: string, model: string): Gate {
+function applicability(config: OcxConfig, name: string, model: string, wires: readonly Wire[] = COMPLETION_TEST_WIRES): Gate {
   const row = config.providers[name];
   if (!Object.hasOwn(config.providers, name) || !row) throw new Error("unknown provider");
   if (row.disabled) return { blocked: { applicable: false, reason: "disabled" } };
@@ -173,7 +197,7 @@ function applicability(config: OcxConfig, name: string, model: string): Gate {
   try { snapshot = routedProviderConfig(name, metadata); } catch { destinationRefused = true; }
   const native = nativeModel(config, name, snapshot, model);
   const wire = resolveWireProtocolOverride(name, native, snapshot).adapter;
-  if (wire !== "openai-chat" && wire !== "openai-responses") {
+  if (!wires.includes(wire as Wire)) {
     return { blocked: { applicable: false, reason: "unsupported_adapter", adapter: wire } };
   }
   return { row, snapshot, native, wire: wire as Wire, destinationRefused };
@@ -274,6 +298,12 @@ export async function runProviderCompletionTest(
           if (typeof choice?.delta?.content === "string" && choice.delta.content.length > 0) text = true;
           if (choice?.finish_reason != null) finishReason = true;
         }
+      } else if (authority.wire === "anthropic") {
+        const type = chunk.type ?? event.event;
+        if (type === "message_start") observe(chunk.message?.model);
+        text = type === "content_block_delta" && chunk.delta?.type === "text_delta"
+          && typeof chunk.delta?.text === "string" && chunk.delta.text.length > 0;
+        terminal = type === "message_stop";
       } else {
         const type = chunk.type ?? event.event;
         if (["response.created", "response.completed", "response.incomplete"].includes(type)) observe(chunk.response?.model);

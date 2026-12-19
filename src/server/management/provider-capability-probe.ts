@@ -187,7 +187,8 @@ export async function handleProviderCapabilityProbeRoute(
   if (!parsed) return invalid();
   if (!parsed.known) return jsonResponse({ error: "unknown provider" }, 404);
   const { name, model, checks, apply } = parsed;
-  const blocked = providerCompletionTestApplicability(config, name, model);
+  // Anthropic stays outside the capability probe's image/reasoning variants.
+  const blocked = providerCompletionTestApplicability(config, name, model, ["openai-chat", "openai-responses"]);
   if (blocked) return jsonResponse({ ...blocked, sent: false, provider: name, model });
   const authority = probeAuthority(config, name, model);
   if (!authority) return jsonResponse({ error: "unknown provider" }, 404);
