@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { applyProxyEnv } from "../../src/config";
-import { configuredOutboundFetch, noProxyMatches, resolveProxyRoute, configureSocks5Fetch, type ProxyCapableRequestInit } from "../../src/lib/proxy-env";
+import { configuredOutboundFetch, encodeNativeBunUploadBody, noProxyMatches, resolveProxyRoute, configureSocks5Fetch, type ProxyCapableRequestInit } from "../../src/lib/proxy-env";
 import type { OcxConfig } from "../../src/types";
 
 const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "OCX_TEST_PROXY_REF", "OCX_TEST_NO_PROXY_REF"] as const;
@@ -33,6 +33,32 @@ function configWithProxy(proxy?: string, noProxy?: string | string[]): OcxConfig
 function configWithRawProxy(proxy: unknown, noProxy?: unknown): OcxConfig {
   return { proxy, noProxy, providers: {} } as unknown as OcxConfig;
 }
+
+describe("native Bun upload encoding", () => {
+  test("injected fallback executors receive the original string body", async () => {
+    let seen: RequestInit | undefined;
+    const response = await configuredOutboundFetch(
+      "https://edge.example.test/v1/chat/completions",
+      { method: "POST", body: "{}" },
+      async (_input, init) => {
+        seen = init;
+        return new Response("ok");
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(seen?.body).toBe("{}");
+  });
+
+  test("helper encodes multibyte custom strings and preserves canonical small strings", () => {
+    const body = JSON.stringify({ input: "é🦊".repeat(60_000) });
+    const custom = encodeNativeBunUploadBody("https://edge.example.test/v1/chat/completions", {
+      method: "POST", headers: { "content-type": "application/json" }, body,
+    });
+    expect(custom?.body instanceof Uint8Array).toBe(true);
+    expect(Buffer.from(custom?.body as Uint8Array).equals(Buffer.from(body, "utf8"))).toBe(true);
+    expect(new Headers(custom?.headers).get("content-type")).toBe("application/json");
+  });
+});
 
 describe("resolveProxyRoute", () => {
   test("wss uses HTTPS_PROXY and never HTTP_PROXY", () => {
