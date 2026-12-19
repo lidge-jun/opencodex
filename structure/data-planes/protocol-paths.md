@@ -499,8 +499,8 @@ advisor, scoped-cache and context-management schemas. The table in
 `src/adapters/anthropic/beta-body-pairs.ts` owns admission and final-header pairing for
 `context_management`, `safeguards` and `thinking.block_binding`. First-party key and OAuth requests admit
 `thinking-binding-controls-2026-08-01` for every caller; `context-management-2025-06-27` and `dangerous-tool-use-2026-09-03` (auto mode's server review: context in `safeguards`, verdicts relayed unchanged in `message_delta.delta.safeguard_results`) retain
-the observed-native-client requirement; a request asking for that review on a route that does not send `safeguards` (translated, compatible host, unrecognized client) gets the `auto-mode-review-unavailable` trace reason, `x-opencodex-auto-mode-review: unavailable` and one log line per lane from `src/claude/auto-mode-review.ts`, and no verdict is synthesized. After caller and operator betas merge, the builder removes
-unsupported or unpaired fields copy-on-write; binding also requires adaptive or enabled thinking.
+the observed-native-client requirement. A request asking for that review on a route that does not send `safeguards` (translated, compatible host, unrecognized client) gets the `auto-mode-review-unavailable` trace reason, `x-opencodex-auto-mode-review: unavailable` and one log line per lane from `src/claude/auto-mode-review.ts`. No verdict is synthesized.
+For Messages combos with native candidates, the winning child's final wire body determines the parent's warning before final log callbacks run. Translated winners never forward the field. After caller and operator betas merge, the builder removes unsupported or unpaired fields copy-on-write. Binding also requires adaptive or enabled thinking.
 Operator betas can enable first-party fields; compatible and cloud destinations receive neither caller
 beta nor paired field. Header-only thinking controls remain valid for transformation diagnostics. OAuth rewrites context edits' `exclude_tools`
 to the prefixed wire names of declared client tools when names are prefixed. Translated Responses constructs its own thinking
