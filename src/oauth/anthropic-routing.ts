@@ -805,11 +805,14 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    * under its own threshold. An unordered pool returns the same list, so nothing changes until an
    * order is stored. A strict model route already declares its account order and keeps it.
    * Bound sessions and a manual choice never reach this; it only shapes a fresh pick or a recovery.
+   * A disabled pool keeps every stored policy inert, in reactive recovery too, so it is not tiered.
+   * `set` lets a caller that already read the store share that read instead of repeating it.
    */
-  function preferredTier(config: OcxConfig, ids: string[], decision: AnthropicRouteDecision | null, model?: string): string[] {
-    if (ids.length <= 1 || usesDeclaredRouteOrder(ids, decision)) return ids;
+  function preferredTier(config: OcxConfig, ids: string[], decision: AnthropicRouteDecision | null, model?: string,
+    set: { accounts: readonly { id: string; priority?: number }[] } | null = null): string[] {
+    if (ids.length <= 1 || !isAnthropicAccountPoolEnabled(config) || usesDeclaredRouteOrder(ids, decision)) return ids;
     const priorities = new Map<string, number>();
-    for (const account of getAccountSet(PROVIDER)?.accounts ?? []) {
+    for (const account of (set ?? getAccountSet(PROVIDER))?.accounts ?? []) {
       if (account.priority !== undefined) priorities.set(account.id, normalizeAccountPriority(account.priority));
     }
     if (priorities.size === 0) return ids;
@@ -1072,7 +1075,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
 
     const strategy = anthropicPoolStrategy(config);
     // An unbound pick holds the active account only while it sits in the preferred order tier.
-    const preferred = preferredTier(config, eligible, decision, model);
+    const preferred = preferredTier(config, eligible, decision, model, set);
     // No session identity (Desktop turns without a sticky key): hold the current
     // active for new-session rotation strategies while it can still serve the turn.
     if (!key && (strategy === "round-robin" || strategy === "fill-first" || strategy === "reset-near-weighted")) {

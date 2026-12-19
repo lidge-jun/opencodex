@@ -1,3 +1,4 @@
+import { rotateAnthropicAccountOn429 } from "../../helpers/anthropic-shared-quota";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,6 +106,18 @@ test("a disabled pool ignores the order", async () => {
   const [a, b] = ids; quota(a, 10); quota(b, 10);
   await setPriority(b, 2);
   expect(pick("new", config("quota", false))).toMatchObject({ accountId: a, reason: "pool-disabled" });
+});
+
+test("a disabled pool also ignores the order during 429 recovery", async () => {
+  const [a, b, c] = ids; quota(a, 90); quota(b, 20); quota(c, 50);
+  const off = config("quota", false);
+  const unordered = rotateAnthropicAccountOn429(off, a, "60");
+  expect(unordered).toBe(b);
+  await setActiveAccount("anthropic", a);
+  clearAnthropicAccountPoolState();
+  // `c` is ordered first, but pool-off recovery keeps the plain lowest-usage pick.
+  await setPriority(c, 10);
+  expect(rotateAnthropicAccountOn429(off, a, "60")).toBe(b);
 });
 
 test("a strict model route keeps its declared account order", async () => {

@@ -56,6 +56,10 @@ alternate. Four boundaries hold:
 - a strict model route already declares its account order and is not re-tiered;
 - a disabled pool ignores the order, as it ignores every other pool policy.
 
+A manual choice is one dispatch, as before: once it is spent the order decides again, so under
+round-robin a manually chosen lower-tier account is not held for the rest of its `stickyLimit`.
+The pool-off rule covers 429 recovery too, matching how stored thresholds behave there.
+
 When every tier is drained the unordered list is used, which keeps the legacy ranking and
 fallback. Covered by `tests/adapters/anthropic/anthropic-account-priority.test.ts`.
 
