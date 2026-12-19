@@ -21,6 +21,7 @@ export declare function canRecoverServiceAfterStop(
   liveness: "live" | "dead" | "unknown",
   settlement: StopSettlement | null,
   serviceInstalled: boolean,
+  teardownOutstanding: boolean,
 ): boolean;
 export declare function stoppedProxyGuidance(input: { hostname: string; port: number; serviceInstalled: boolean }): string;
 export declare function stopFailedWithProxyDown(decision: { proceed: boolean; reason: string }, liveness: "live" | "dead" | "unknown"): boolean;

@@ -800,7 +800,9 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       if (typeof current !== "string" || current === "?" || current === "unknown" || current === "0.0.0") {
         return { ok: false, reason: "version-unverified" };
       }
-      const { serviceReinstallArgs } = await import("../service");
+      // Recheck the endpoint is still dead immediately before the only service mutation.
+      if (probeProxyLiveness(capturedListen.port, capturedListen.hostname) !== "dead") return { ok: false, reason: "endpoint-reappeared" };
+      const { serviceReinstallArgs, isServiceViable, installedServiceListenPort } = await import("../service");
       const prevBake = process.env.OCX_BAKE_PORT;
       process.env.OCX_BAKE_PORT = String(capturedListen.port);
       try {
@@ -810,6 +812,9 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         });
         if (service.status !== 0) return { ok: false, reason: "service-restore-failed" };
         if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return { ok: false, reason: "runtime-authority-refused" };
+        if (!isServiceViable() || installedServiceListenPort() !== capturedListen.port) {
+          return { ok: false, reason: "service-unverified" };
+        }
         const deadline = Date.now() + 30_000;
         while (Date.now() < deadline) {
           const identity = await proxyIdentityAt(capturedListen.port, { hostname: capturedListen.hostname });
@@ -952,14 +957,15 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     // files are weak evidence - a crashed-but-listening proxy leaves none - so the captured
     // endpoint is asked, and `null` from proxyIdentityAt covers refusal AND timeout alike.
     const identity = await proxyIdentityAt(capturedListen.port, { hostname: capturedListen.hostname });
-    const postStopLiveness = identity ? "live" : probeProxyLiveness(capturedListen.port, capturedListen.hostname);
+    let postStopLiveness = identity ? "live" : probeProxyLiveness(capturedListen.port, capturedListen.hostname);
+    // Re-checked AFTER the stop: a quarantined receipt lets the stop itself succeed
+    // (there is nothing left to stop), so a pre-stop check alone let the retry install
+    // over a teardown that never ran.
+    const teardownOutstanding = pendingTeardownOutstanding();
     const decision = decidePostStopUpdate({
       status: stop.status,
       hasRuntimeState: !!(readPid() || readRuntimePort()),
-      // Re-checked AFTER the stop: a quarantined receipt lets the stop itself succeed
-      // (there is nothing left to stop), so a pre-stop check alone let the retry install
-      // over a teardown that never ran.
-      teardownOutstanding: pendingTeardownOutstanding(),
+      teardownOutstanding,
       liveness: postStopLiveness,
     });
     const settlement = readStopSettlement(stop.stdout, stop.status);
@@ -971,13 +977,15 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           if (homePolicy.authorizeMutation("own-tray")) guardedStartWindowsTray(homePolicy.authorizeMutation);
         } catch { /* preserve the proxy stop failure */ }
       }
-      if (canRecoverServiceAfterStop(decision, postStopLiveness, settlement, serviceWasInstalled)) {
+      if (canRecoverServiceAfterStop(decision, postStopLiveness, settlement, serviceWasInstalled, teardownOutstanding)) {
         const restored = await restoreCertifiedStoppedService();
         if (restored.ok) {
           console.warn(`⚠️  Update stopped before replacing the package, but the previous background service was restored and is healthy on ${capturedListen.hostname}:${capturedListen.port} (version ${restored.version}).`);
           return 1;
         }
         console.error(`⚠️  The previous background service could not be restored and verified (${restored.reason}).`);
+        const freshIdentity = await proxyIdentityAt(capturedListen.port, { hostname: capturedListen.hostname });
+        postStopLiveness = freshIdentity ? "live" : probeProxyLiveness(capturedListen.port, capturedListen.hostname);
       }
       if (decision.reason === "teardown-outstanding") {
         console.error("⚠️  A shared teardown from an earlier stop is still outstanding and needs manual review; aborting the update.");

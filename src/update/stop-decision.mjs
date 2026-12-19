@@ -95,7 +95,8 @@ export function readStopSettlement(stdout, status) {
  * ownership is verified, the service manager is settled, shared teardown completed, and the
  * endpoint is dead. Anything uncertain, direct, live or outstanding keeps refusal guidance.
  */
-export function canRecoverServiceAfterStop(decision, liveness, settlement, serviceInstalled) {
+export function canRecoverServiceAfterStop(decision, liveness, settlement, serviceInstalled, teardownOutstanding) {
+  if (teardownOutstanding !== false) return false;
   if (serviceInstalled !== true || liveness !== "dead") return false;
   if (!decision || decision.proceed !== false) return false;
   if (decision.reason !== "stop-failed" && decision.reason !== "runtime-state") return false;

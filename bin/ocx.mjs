@@ -941,6 +941,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
         }
         if (!postUpdateLauncherUsable || !existsSync(postUpdateLauncher)) return fail("launcher-unavailable");
         if (!homePolicy.authorizeMutation("service")) return fail("service-authority-refused");
+        // Recheck the endpoint is still dead immediately before the only service mutation.
+        if (probeProxyLiveness(bakePort, bakeHostname) !== "dead") return fail("endpoint-reappeared");
         const prevBake = process.env.OCX_BAKE_PORT;
         process.env.OCX_BAKE_PORT = String(bakePort);
         try {
@@ -960,7 +962,14 @@ async function runPackageManagerSelfUpdate(manager, child) {
           const parsed = JSON.parse(status.stdout);
           const live = parsed?.proxy?.running === true && parsed?.proxy?.health?.ok === true;
           const version = parsed?.versionSkew?.proxyVersion;
-          if (!live || version !== expected) return fail("health-unverified");
+          const normalizeHost = host => !host || host === "0.0.0.0" || host === "*" ? "127.0.0.1"
+            : host === "::" ? "::1" : host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+          const endpointMatches = parsed?.listen?.port === bakePort
+            && normalizeHost(parsed?.listen?.hostname ?? bakeHostname) === normalizeHost(bakeHostname);
+          const serviceOwned = parsed?.startup?.serviceInstalled === true
+            && parsed?.startup?.serviceRunning === true
+            && parsed?.startup?.serviceViable === true;
+          if (!live || version !== expected || !endpointMatches || !serviceOwned) return fail("health-unverified");
           return { ok: true, version };
         } finally {
           if (prevBake === undefined) delete process.env.OCX_BAKE_PORT;
@@ -1027,28 +1036,32 @@ async function runPackageManagerSelfUpdate(manager, child) {
       // The same decision the Bun updater makes, from the same module (#3008). Absent PID and
       // runtime files are weak evidence, so the captured endpoint is asked; "unknown" aborts
       // because a silent listener is exactly the state where replacing files is dangerous.
-      const postStopLiveness = probeProxyLiveness(bakePort, bakeHostname);
+      let postStopLiveness = probeProxyLiveness(bakePort, bakeHostname);
+      // Re-checked AFTER the stop: a quarantined receipt lets the stop itself succeed
+      // (there is nothing left to stop), so a pre-stop check alone let the retry install
+      // over a teardown that never ran.
+      const teardownOutstanding = hasPendingTeardownIn(readdirSync, configDir());
       const decision = decidePostStopUpdate({
         status: stopRes.status,
         hasRuntimeState: stillHasRuntimeState,
-        // Re-checked AFTER the stop: a quarantined receipt lets the stop itself succeed
-        // (there is nothing left to stop), so a pre-stop check alone let the retry install
-        // over a teardown that never ran.
-        teardownOutstanding: hasPendingTeardownIn(readdirSync, configDir()),
+        teardownOutstanding,
         liveness: postStopLiveness,
       });
       const settlement = readStopSettlement(stopRes.stdout, stopRes.status);
       const historyOnlyStop = decision.reason === "history-only";
       if (!decision.proceed) {
         if (trayBeforeUpdate.restoreOnFailure && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(launcher, "start", homePolicy.authorizeMutation);
-        if (canRecoverServiceAfterStop(decision, postStopLiveness, settlement, serviceWasInstalled)) {
+        if (canRecoverServiceAfterStop(decision, postStopLiveness, settlement, serviceWasInstalled, teardownOutstanding)) {
           const restored = restoreCertifiedStoppedService();
           if (restored.ok) {
             console.warn(`opencodex: update stopped before replacing the package, but the previous background service was restored and is healthy on ${bakeHostname}:${bakePort} (version ${restored.version}).`);
+            const restoredMarker = dashboardStopMarker(dashboardStopToken, stopRes, null, "service");
+            if (restoredMarker) console.log("\n" + restoredMarker);
             releaseUpdateLease();
             process.exit(1);
           }
           console.error(`opencodex: the previous background service could not be restored and verified (${restored.reason}).`);
+          postStopLiveness = probeProxyLiveness(bakePort, bakeHostname);
         }
         if (decision.reason === "teardown-outstanding") {
           console.error("opencodex: a shared teardown from an earlier stop is still outstanding and needs manual review; aborting the update.");

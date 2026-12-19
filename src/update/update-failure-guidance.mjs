@@ -106,9 +106,10 @@ export function takeDashboardStopToken(argv, platform) {
   return token;
 }
 
-/** A failed stop whose report names none of the reasons above, carried only beside proxy-down. */
+/** A failed stop whose report names none of the reasons above, carried only beside proxy-down or restoration. */
 const UNCLASSIFIED_STOP = "unclassified";
 const PROXY_DOWN = new Set(["service", "direct"]);
+const PROXY_RESTORED = new Set(["service"]);
 
 function stopReportReason(result) {
   if (result.status !== 1 || result.signal || result.error
@@ -127,11 +128,12 @@ function stopReportReason(result) {
  * `service` or `direct` names how it was run, so the dashboard can name the restart. It rides on
  * the same token-bound line, with `unclassified` standing in for a stop reason the report lacks.
  */
-export function dashboardStopMarker(token, result, proxyDown = null) {
+export function dashboardStopMarker(token, result, proxyDown = null, proxyRestored = null) {
   if (!token) return null;
   const down = PROXY_DOWN.has(proxyDown) ? ` proxy-down=${proxyDown}` : "";
-  const reason = stopReportReason(result) ?? (down ? UNCLASSIFIED_STOP : null);
-  return reason ? `ocx-dashboard-pre-stop/1 ${token} ${reason}${down}` : null;
+  const restored = PROXY_RESTORED.has(proxyRestored) ? ` proxy-restored=${proxyRestored}` : "";
+  const reason = stopReportReason(result) ?? ((down || restored) ? UNCLASSIFIED_STOP : null);
+  return reason ? `ocx-dashboard-pre-stop/1 ${token} ${reason}${down}${restored}` : null;
 }
 
 function readDashboardMarker(token, result) {
@@ -140,11 +142,22 @@ function readDashboardMarker(token, result) {
   const line = stdout.slice(stdout.lastIndexOf("\n") + 1);
   const prefix = `ocx-dashboard-pre-stop/1 ${token} `;
   if (!line.startsWith(prefix)) return null;
-  const [reason, down, ...rest] = line.slice(prefix.length).split(" ");
-  if (rest.length > 0 || !(stopMessages.has(reason) || (reason === UNCLASSIFIED_STOP && down !== undefined))) return null;
-  if (down === undefined) return { reason, proxyDown: null };
-  const kind = down.startsWith("proxy-down=") ? down.slice("proxy-down=".length) : null;
-  return PROXY_DOWN.has(kind) ? { reason, proxyDown: kind } : null;
+  const [reason, ...flags] = line.slice(prefix.length).split(" ");
+  if (!reason || flags.length > 2 || !(stopMessages.has(reason) || reason === UNCLASSIFIED_STOP)) return null;
+  let proxyDown = null, proxyRestored = null, index = 0;
+  if (flags[index]?.startsWith("proxy-down=")) {
+    const kind = flags[index].slice("proxy-down=".length);
+    if (!PROXY_DOWN.has(kind)) return null;
+    proxyDown = kind; index++;
+  }
+  if (flags[index]?.startsWith("proxy-restored=")) {
+    const kind = flags[index].slice("proxy-restored=".length);
+    if (!PROXY_RESTORED.has(kind)) return null;
+    proxyRestored = kind; index++;
+  }
+  if (index !== flags.length || (proxyDown && proxyRestored)) return null;
+  if (reason === UNCLASSIFIED_STOP && !proxyDown && !proxyRestored) return null;
+  return { reason, proxyDown, proxyRestored };
 }
 
 export function readDashboardStopReason(token, result) {
@@ -157,8 +170,17 @@ export function readDashboardProxyDown(token, result) {
   return readDashboardMarker(token, result)?.proxyDown ?? null;
 }
 
-export function dashboardStopFailureMessage(reason, proxyDown = null) {
+/** `service` when the launcher restored the previous background service after a refused stop (#9273). */
+export function readDashboardProxyRestored(token, result) {
+  return readDashboardMarker(token, result)?.proxyRestored ?? null;
+}
+
+export function dashboardStopFailureMessage(reason, proxyDown = null, proxyRestored = null) {
   const recovery = stopMessages.get(reason);
+  if (proxyRestored === "service") {
+    const why = recovery ? ` ${recovery.message}` : "";
+    return `Update stopped before package replacement.${why} The previous background service was restored and is healthy at the unchanged version; the package was not replaced. Run 'ocx update' again to install the update.`;
+  }
   const down = proxyDown === "service" || proxyDown === "direct"
     ? `The proxy is no longer answering, and Codex may still be routed to it. Run '${proxyDown === "service" ? "ocx service restart" : "ocx start"}' to serve again, or 'ocx stop' to return Codex to its native setup; then check 'ocx status' and retry the update.`
     : null;
