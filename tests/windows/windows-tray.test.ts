@@ -41,6 +41,7 @@ import {
 } from "../../src/lib/windows-secret-acl";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { MEMORY_DRAIN_RESTART_MS, REPLACEMENT_READY_TIMEOUT_MS } from "../../src/server/management/system-restart";
+import { DEFAULT_WINDOWS_STOP_DEADLINE_MS } from "../../src/service/windows-stop-budget";
 import type { OcxConfig } from "../../src/types";
 import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -372,8 +373,12 @@ describe("Windows tray packaging and command safety", () => {
     const startBudget = source.match(/Set-PendingAction "Start Proxy" (\d+)/);
     expect(startBudget).not.toBeNull();
     expect(Number(startBudget![1])).toBeGreaterThanOrEqual(75);
+    const stopBudget = source.match(/Set-PendingAction "Stop Proxy" (\d+)/);
+    expect(stopBudget).not.toBeNull();
+    expect(Number(stopBudget![1]) * 1000).toBe(DEFAULT_WINDOWS_STOP_DEADLINE_MS + 15_000);
     const restartBudget = source.match(/Set-PendingAction "Restart Proxy" (\d+)/);
     expect(restartBudget).not.toBeNull();
+    expect(Number(restartBudget![1])).toBe(160);
     expect(Number(restartBudget![1]) * 1000).toBeGreaterThanOrEqual(
       MEMORY_DRAIN_RESTART_MS + REPLACEMENT_READY_TIMEOUT_MS + 30_000,
     );

@@ -701,7 +701,9 @@ $startItem.add_Click({
   }
 })
 $stopItem.add_Click({
-  if (-not (Set-PendingAction "Stop Proxy" 15)) { return }
+  # Windows stop admits a 60s teardown/restoration budget. Keep the same 15s
+  # polling margin as Start for dispatch and the final process-result tick.
+  if (-not (Set-PendingAction "Stop Proxy" 75)) { return }
   $statusItem.Text = (Get-TrayText "Proxy: Stopping..." "代理: 停止中...")
   $stopProcess = Start-OcxCommand @("stop") -TrackExit
   if ($stopProcess -is [System.Diagnostics.Process]) {
