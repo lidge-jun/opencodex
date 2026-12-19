@@ -1089,6 +1089,7 @@ describe("registry configuration isolation", () => {
       const calls: CapturedCall[] = [];
       const ownedDuringRun: string[] = [];
       let realRan = false;
+      let realResult: ReturnType<typeof spawnSync> | undefined;
       const spawn = ((bin: string, args: string[], options: Record<string, unknown>) => {
         const cwd = options.cwd as string;
         const call: CapturedCall = {
@@ -1106,6 +1107,7 @@ describe("registry configuration isolation", () => {
           : [...args, "--offline", "--fetch-retries=0", "--fetch-timeout=1000"];
         const result = spawnSync(bin, offlineArgs, { ...options, env, timeout: 10_000, windowsHide: true, encoding: "utf8" });
         realRan = true;
+        realResult = result;
         // A spawn that never started (ENOENT, timeout kill) proves nothing; require
         // a real process exit so the residue assertions actually bound npm's writes.
         expect(result.error).toBeUndefined();
@@ -1118,6 +1120,10 @@ describe("registry configuration isolation", () => {
       }) as never;
       await resolveArtifact("latest", spawn);
       expect(realRan).toBe(true);
+      // The artifact resolver turns a throw from this spawn into "unresolved", so the checks above
+      // can be swallowed. Repeat them here: a timed-out npm must fail as itself, not as residue.
+      expect({ error: realResult?.error?.message, signal: realResult?.signal ?? null }).toEqual({ error: undefined, signal: null });
+      expect(realResult?.status === 0 || realResult?.status === 1).toBe(true);
       const cwd = calls[0]!.options.cwd as string;
       // Anything npm persisted was inside the owned root and is removed with it;
       // the disposable HOME stays completely empty (no ~/.npm, no ~/.npmrc, no _logs).
