@@ -415,7 +415,33 @@ impl HostState {
             Err(fs::TryLockError::Error(err)) => return Err(err),
         }
         *self.home_lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+        self.reload_usage_history_owned();
         Ok(())
+    }
+
+    /// Re-read `usage.jsonl` now that this host owns the home. The load in `new` can
+    /// predate a departing host's last appends (it may still hold the lock and flush its
+    /// final requests), so the serving snapshot is taken only after ownership. This
+    /// host's own pending lines are flushed first so the reload includes them. If that
+    /// flush cannot be confirmed, the in-memory store is kept rather than lose them.
+    fn reload_usage_history_owned(&self) {
+        if !self
+            .usage_writer
+            .flush_bounded(USAGE_SHUTDOWN_FLUSH_TIMEOUT)
+        {
+            diagnostics::emit(
+                "usage.jsonl reload after home lock skipped: pending lines unconfirmed".to_owned(),
+            );
+            return;
+        }
+        let (logs, skipped) =
+            LogStore::load_jsonl(&self.home_dir.join("usage.jsonl"), unix_now_ms());
+        if skipped > 0 {
+            diagnostics::emit(format!(
+                "usage.jsonl reload skipped {skipped} unreadable lines"
+            ));
+        }
+        *self.logs.lock().unwrap_or_else(|e| e.into_inner()) = logs;
     }
 
     /// Release the home directory once this host stops serving.
