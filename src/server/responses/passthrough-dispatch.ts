@@ -118,8 +118,9 @@ import {
   rotateCodexPoolOnRefusals,
   PoolPreOutputRefusals,
   subscriptionPreOutputRefusalHold,
-  codexPoolAccountEgressRoute,
+  codexPoolAccountRoute,
 } from "./core-codex-account";
+import { CodexWsCooldownTurn } from "./codex-ws-cooldown";
 import { codexAuthContextLogLabel } from "../../codex/account-label";
 import { codexWsSocketDeathStage, isCodexWsUpstreamResponse } from "./codex-ws-wire";
 import { codexWsReceiptMode, capturePhysicalSendRecovery } from "./codex-ws-send-accounting";
@@ -279,7 +280,8 @@ export async function preparePassthroughExchange(
 ) {
   const { config, logCtx, options, req } = requestContext;
   // Read at each physical send: failover may move this request to another pool account.
-  const accountRoute = () => codexPoolAccountEgressRoute(config, admissionState.authCtx);
+  const accountRoute = () => codexPoolAccountRoute(config, admissionState.authCtx);
+  const codexWsCooldown = new CodexWsCooldownTurn();
   const codexWsCaller = codexWsAdmittedCaller(options.replayPrincipal, () => resolveContextPrincipal(req, config, options.admission));
   const {
     route,
@@ -1061,6 +1063,7 @@ export async function preparePassthroughExchange(
             body: request.body,
           }, recovery), upstream.signal, sendConnectMs(), upstreamRequestsStream,
             providerFetch(route.provider, options.codexWsRuntimeIdentity, { account: accountRoute,
+              codexWsCooldown,
               httpOnly: canonicalBufferedJson, codexWsCaller, captureCodexWsRecovery: capturePhysicalSendRecovery, onRecoveryPhysicalDispatch: recordPhysicalSend(),
               nativeControl: nativeResponseControlEligible(route.provider, options.nativeControl) && options.inboundTransport === "websocket" && !options.comboAttempt
                 && responseEffects.plaintextV2AgentMessageToolNames.size === 0
@@ -1143,6 +1146,7 @@ export async function preparePassthroughExchange(
           method: request.method, headers: request.headers, body: request.body,
         }, recovery), upstream.signal, sendConnectMs(), upstreamRequestsStream,
           providerFetch(route.provider, options.codexWsRuntimeIdentity, { account: accountRoute,
+            codexWsCooldown,
             httpOnly: canonicalBufferedJson, codexWsCaller, captureCodexWsRecovery: capturePhysicalSendRecovery, onRecoveryPhysicalDispatch: recordPhysicalSend(() => commit(request, adapter)),
             nativeControl: nativeResponseControlEligible(route.provider, options.nativeControl) && options.inboundTransport === "websocket" && !options.comboAttempt
               && responseEffects.plaintextV2AgentMessageToolNames.size === 0 ? options.nativeControl : undefined,
@@ -1238,6 +1242,7 @@ export async function preparePassthroughExchange(
               body: request.body,
             }, innerRecovery), upstream.signal, sendConnectMs(), upstreamRequestsStream,
               providerFetch(route.provider, options.codexWsRuntimeIdentity, { account: accountRoute,
+                codexWsCooldown,
                 httpOnly: canonicalBufferedJson, codexWsCaller, captureCodexWsRecovery: capturePhysicalSendRecovery, onRecoveryPhysicalDispatch: recordPhysicalSend(),
                 nativeControl: nativeResponseControlEligible(route.provider, options.nativeControl) && options.inboundTransport === "websocket" && !options.comboAttempt
                   && responseEffects.plaintextV2AgentMessageToolNames.size === 0
@@ -1623,6 +1628,7 @@ export async function preparePassthroughExchange(
               body: request.body,
             }, recovery), upstream.signal, sendConnectMs(), upstreamRequestsStream,
               providerFetch(route.provider, options.codexWsRuntimeIdentity, { account: accountRoute,
+                codexWsCooldown,
                 httpOnly: canonicalBufferedJson, codexWsCaller, captureCodexWsRecovery: capturePhysicalSendRecovery, onRecoveryPhysicalDispatch: recordPhysicalSend(),
                 nativeControl: nativeResponseControlEligible(route.provider, options.nativeControl) && options.inboundTransport === "websocket" && !options.comboAttempt
                   && responseEffects.plaintextV2AgentMessageToolNames.size === 0
@@ -1674,7 +1680,7 @@ export async function preparePassthroughExchange(
       route,
       parsed,
       logCtx,
-      options: { ...options, workflowRootId },
+      options: { ...options, workflowRootId, codexWsCooldown },
       codex401ReplayKind,
       configuredSendsRemaining: () => transientSendPolicy() ? transientSendAttempts()
         : compactHandoffSendCeiling === undefined ? undefined : Math.max(0, compactHandoffSendCeiling - sendBudgetState.sendsUsed),
