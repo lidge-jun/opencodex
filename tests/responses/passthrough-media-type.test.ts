@@ -1,7 +1,24 @@
 import { describe, expect, test } from "bun:test";
+import { replayBufferedSse } from "../../src/server/responses/passthrough-plaintext-sse";
 import { deliverPassthroughResponse } from "../../src/server/responses/passthrough-delivery";
 import { guardBufferedComboRequiredTool } from "../../src/server/responses/combo-required-tool-contract";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
+
+test("keeps buffered SSE byte order and bounded replay slices", async () => {
+  const linePrefix = 'data: {"type":"response.output_text.delta","delta":"';
+  const chunkSize = 64 * 1024;
+  const text = linePrefix + "x".repeat(chunkSize - 1 - linePrefix.length) + '图"}\n\ndata: [DONE]\n\n';
+  const raw = new TextEncoder().encode(text);
+  const reader = replayBufferedSse(raw).getReader();
+  const chunks: Uint8Array[] = [];
+  for (;;) {
+    const part = await reader.read();
+    if (part.done) break;
+    chunks.push(part.value);
+  }
+  expect(chunks.map(bytes => bytes.byteLength)).toEqual([chunkSize, raw.byteLength - chunkSize]);
+  expect(Buffer.concat(chunks)).toEqual(Buffer.from(raw));
+});
 
 const payload = {
   id: "resp_media_type", object: "response", status: "completed", model: "m1",
