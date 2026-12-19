@@ -12,6 +12,7 @@ import {
   codexAccountModelRefusalHardStopCode,
   comboFailureCooldownScope,
   comboFailureDecision,
+  isConfirmedComboExhaustion,
   isMalformedResponseFormatRequest,
   isOpenRouterOpaque400Envelope,
   isProviderModerationRefusal,
@@ -637,6 +638,32 @@ describe("combo failure hop/stop verdicts", () => {
   test("402 and 425 hop instead of ending the chain", () => {
     expect(comboFailureDecision(402, "payment required")).toBe("hop");
     expect(comboFailureDecision(425, "too early")).toBe("hop");
+  });
+
+  test("OpenRouter weight_exceeds_budget 402 is confirmed exhaustion that hops without cooling", () => {
+    // OpenRouter prices the request up front: a prompt plus output budget whose maximum cost
+    // exceeds the remaining credits is refused with 402 and metadata.reason
+    // "weight_exceeds_budget" while its numeric code carries no classification. A quota-only
+    // combo must still advance, but the refusal describes this request's size, so no target
+    // or provider cooldown may be recorded for it.
+    const message = "This request's maximum cost exceeds your available credits. Add credits, or lower max_tokens or prompt size.";
+    expect(isConfirmedComboExhaustion(402, message)).toBe(true);
+    expect(isConfirmedComboExhaustion(402, message, "weight_exceeds_budget")).toBe(true);
+    expect(isConfirmedComboExhaustion(402, "payment required")).toBe(false);
+    expect(comboFailureDecision(402, message)).toBe("hop");
+    expect(comboFailureCooldownScope(402, message)).toBe("none");
+    expect(comboFailureCooldownScope(402, message, { code: "weight_exceeds_budget" })).toBe("none");
+  });
+
+  test("normalizeUpstreamErrorText surfaces OpenRouter metadata.reason when the code is numeric", () => {
+    const body = JSON.stringify({ error: {
+      message: "This request's maximum cost exceeds your available credits.",
+      code: 402,
+      metadata: { reason: "weight_exceeds_budget", limit_source: "openrouter_credits" },
+    } });
+    const normalized = normalizeUpstreamErrorText(body, "Provider error 402");
+    expect(normalized.code).toBe("weight_exceeds_budget");
+    expect(normalized.message).toContain("maximum cost exceeds");
   });
 
   test("a per-request free-tier cap still hops", () => {

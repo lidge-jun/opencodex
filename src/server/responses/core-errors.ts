@@ -73,6 +73,15 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
     if (typeof source.code === "string" && source.code.trim()) {
       code = source.code.trim();
     }
+    if (!code) {
+      // OpenRouter carries its classification in metadata.reason beside a numeric code;
+      // without this the combo classifiers see no structured code at all.
+      const metadata = source.metadata;
+      if (metadata !== null && typeof metadata === "object" && !Array.isArray(metadata)) {
+        const reason = (metadata as Record<string, unknown>).reason;
+        if (typeof reason === "string" && reason.trim()) code = reason.trim();
+      }
+    }
   } catch {
     /* non-JSON upstream body — retain the bounded display-safe text */
   }
