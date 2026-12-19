@@ -9,10 +9,10 @@
  * `/compact <instructions>`. Nothing is truncated, and native Anthropic passthrough never sees it.
  *
  * Recognition is structural: the whole final user text must open with Claude Code's text-only
- * compact preamble, list the numbered summary sections, and close with its tool reminder. A
- * prompt that only quotes part of the template is left alone. A verbatim copy of the complete
- * template sent as the final user message cannot be told apart from a real compact and is
- * treated as one.
+ * compact preamble, list all nine numbered summary sections in order, and close with its tool
+ * reminder. A prompt that only quotes part of the template is left alone. A verbatim copy of the
+ * complete template sent as the final user message cannot be told apart from a real compact and
+ * is treated as one.
  */
 
 import type { OcxClaudeCodeConfig } from "../types";
@@ -22,7 +22,17 @@ const isRec = (value: unknown): value is Rec => value !== null && typeof value =
 
 const COMPACT_OPENING = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.";
 const COMPACT_SECTIONS_INTRO = "Your summary should include the following sections:";
-const COMPACT_SECTION_HEADINGS = ["1. Primary Request and Intent:", "8. Current Work:", "9. Optional Next Step:"] as const;
+const COMPACT_SECTION_HEADINGS = [
+  "1. Primary Request and Intent:",
+  "2. Key Technical Concepts:",
+  "3. Files and Code Sections:",
+  "4. Errors and fixes:",
+  "5. Problem Solving:",
+  "6. All user messages:",
+  "7. Pending Tasks:",
+  "8. Current Work:",
+  "9. Optional Next Step:",
+] as const;
 const COMPACT_CLOSING = "REMINDER: Do NOT call any tools.";
 const USER_INSTRUCTIONS_LABEL = "\nAdditional Instructions:";
 

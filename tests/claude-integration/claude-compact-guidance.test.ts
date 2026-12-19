@@ -73,6 +73,8 @@ describe("Claude Code compact recognition", () => {
     expect(isClaudeCodeCompactPrompt(`${full}\nAlso, what do you think of it?`)).toBe(false);
     expect(isClaudeCodeCompactPrompt(`${full.replaceAll("\n", "\r\n")}\r\nAlso, what do you think of it?`)).toBe(false);
     expect(isClaudeCodeCompactPrompt(full.replace("8. Current Work:", "8. Work:"))).toBe(false);
+    expect(isClaudeCodeCompactPrompt(full.replace("2. Key Technical Concepts:", "2. Concepts:"))).toBe(false);
+    expect(isClaudeCodeCompactPrompt(full.replace("\n2. Key Technical Concepts: placeholder.", ""))).toBe(false);
     expect(isClaudeCodeCompactPrompt(full.replace("Your summary should include the following sections:", "Sections:"))).toBe(false);
     expect(isClaudeCodeCompactPrompt(full.replace(/\nREMINDER: Do NOT call any tools\.[^\n]*$/, ""))).toBe(false);
     expect(isClaudeCodeCompactPrompt("Please summarize our conversation in under 500 words.")).toBe(false);
@@ -146,6 +148,35 @@ describe("claudeCode.compactGuidance on translated routes", () => {
   test("leaves an ordinary request untouched even when enabled", () => {
     const ordinary = body("Summarize the conversation so far in five bullets.");
     expect(claudeTranslatedMessages(ordinary, { compactGuidance: true })).toBe(ordinary.messages);
+  });
+
+  test("reaches the final prompt of a long synthetic history on both translated lanes", () => {
+    // Issue #9691 reported a 1,937-message synthetic history; keep the same shape offline.
+    const history = Array.from({ length: 1_936 }, (_, index) => ({
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `history-${index} ${"context ".repeat(64)}`,
+    }));
+    const long = {
+      model: MODEL,
+      max_tokens: 128_000,
+      stream: true,
+      messages: [...history, { role: "user", content: compactPrompt("keep the exact migration steps") }],
+    };
+    const before = structuredClone(long);
+    const cc = { compactGuidance: true };
+    const outputs = [
+      anthropicToResponsesTranslation(long, cc).body.input,
+      messagesConversationToIr(long, cc, createTranslatorBudget(), MODEL),
+    ];
+    expect(long).toEqual(before);
+    for (const output of outputs) {
+      const serialized = JSON.stringify(output);
+      expect(serialized.split(CLAUDE_COMPACT_GUIDANCE)).toHaveLength(2);
+      expect(serialized).toContain("history-0 ");
+      expect(serialized).toContain("history-1935 ");
+      expect(serialized).toContain("keep the exact migration steps");
+      expect(serialized.indexOf(CLAUDE_COMPACT_GUIDANCE)).toBeGreaterThan(serialized.lastIndexOf("history-1935 "));
+    }
   });
 });
 
