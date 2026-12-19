@@ -57,12 +57,24 @@ export async function exportBatchFile(destination: string, jsonl: string): Promi
           throw new Error("Batch output already exists. Choose a new --output path.");
         throw new Error("Could not publish the Batch output. Choose a writable directory on a filesystem that supports hard links.");
       }
-      if (!canonicalRootUnchanged(parent.path, parent.identity) || !sameFileIdentity(written, lstatSync(target, { bigint: true })))
-        throw new Error("The published Batch file could not be confirmed. Check the destination before retrying.");
+      const matchesWrittenFile = () => sameFileIdentity(written, lstatSync(target, { bigint: true }));
+      try {
+        if (canonicalRootUnchanged(parent.path, parent.identity) && matchesWrittenFile()) return target;
+      } catch {
+        // A transient lookup failure must not expose the destination path.
+      }
+      // Keep the descriptor open until cleanup so its file ID cannot be reused.
+      // The directory and file checks are best effort, not atomic with unlink.
+      try {
+        checkBatchParent(directory, parent);
+        if (matchesWrittenFile()) unlinkSync(target);
+      } catch {
+        // The name may have disappeared, or we may no longer trust its parent.
+      }
+      throw new Error("The published Batch file could not be confirmed. Check the destination before retrying.");
     } finally {
       closeSync(fd);
     }
-    return target;
   } finally {
     try {
       if (created) {

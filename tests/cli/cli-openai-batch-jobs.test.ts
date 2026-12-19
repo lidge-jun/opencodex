@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createBatchClient } from "../../src/cli/openai-batch-wire";
@@ -202,6 +202,35 @@ describe("offline Batch JSONL export", () => {
       expect(fetcher).not.toHaveBeenCalled();
     } finally { out.mockRestore(); err.mockRestore(); }
   });
+
+  for (const action of ["keep", "replace", "remove"] as const) {
+    test(`unconfirmed Batch publication cleans up only its own link (${action})`, async () => {
+      const ownership = await import("../../src/lib/config-ownership-removal");
+      const { exportBatchFile } = await import("../../src/cli/openai-batch-export");
+      const target = join(home, "review.jsonl");
+      const original = ownership.canonicalRootUnchanged;
+      let injected = false;
+      const check = spyOn(ownership, "canonicalRootUnchanged").mockImplementation((...args) => {
+        if (!injected && existsSync(target)) {
+          injected = true;
+          if (action !== "keep") unlinkSync(target);
+          if (action === "replace") writeFileSync(target, "other output", { flag: "wx" });
+          return false;
+        }
+        return original(...args);
+      });
+      try {
+        await expect(exportBatchFile(target, "{}\n")).rejects.toThrow("could not be confirmed");
+      } finally { check.mockRestore(); }
+      expect(injected).toBe(true);
+      expect(readdirSync(home)).toEqual(action === "replace" ? ["review.jsonl"] : []);
+      if (action === "replace") expect(readFileSync(target, "utf8")).toBe("other output");
+      if (action === "keep") {
+        await exportBatchFile(target, "{}\n");
+        expect(readFileSync(target, "utf8")).toBe("{}\n");
+      }
+    });
+  }
 
   test("requires the same selected output directory and filesystem identity at publication", async () => {
     const { checkBatchParent } = await import("../../src/cli/openai-batch-export");

@@ -6,6 +6,8 @@
 
 The offline `submit --dry-run` hashes the full UTF-8 JSONL including the final newline. For `--output`, `src/cli/openai-batch-export.ts` checks the requested directory and its ancestors before private staging, then rechecks permissions, canonical path and directory identity immediately before publishing a new hard link. Only staging can fall back to another trusted directory on that volume. A failed trust check prompts inspection through the volume root without identifying a path or claiming a specific permission was denied. A preview without `--output` needs no staging.
 
+If the CLI cannot confirm the new link, it rechecks the trusted parent and compares the destination with the still-open file. It attempts to remove only a matching link. Cleanup is best effort because the final identity check and unlink are separate operations. The command reports the confirmation failure even when cleanup succeeds.
+
 The Batch model gate shares the router's cross-provider redirect eligibility for provider-qualified keys, refusing an applicable redirect before resolving the active key. Qualified keys the router ignores, including same-provider targets, remain allowed. Literal `--prompt=TEXT` accepts leading dashes; a missing separate `--prompt` operand cannot consume `--dry-run`.
 
 Integration status uses a 10-second direct management read deadline covering headers and body. Caller cancellation remains effective; mutations receive no deadline or retries.
