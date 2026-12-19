@@ -156,23 +156,30 @@ dial URL plus resolved proxy). A qualifying failure is a transport close or erro
 the frame was sent and before any upstream application event (responses events; metadata
 or quota control frames do not count). Dial failures, caller aborts, local deadlines,
 protocol refusals (including refusal close codes 1002, 1003, 1007-1010 and wrapped 4xx),
-quota failures and disconnects after an application event are neutral. Successful
-`response.completed` WS completion clears state; HTTP success or failure supplies no WS
-evidence. The process-local map is keyed by an HMAC over those identity components, never
-a display label; it is capped at 512 entries, evicts idle expired records first and then
-idle LRU records, and bypasses new keys when saturated by active leases. Each logical
-submission freezes its decision per route so internal retries keep their transport
-behavior.
+quota failures and disconnects after an application event are neutral. The first upstream
+application response (a responses event or `error`, including an error event; metadata or
+quota control frames do not count) settles success and clears state without waiting for
+terminal completion; HTTP success or failure supplies no WS evidence. The process-local map
+is keyed by an HMAC over those identity components, never a display label; it is capped at
+512 entries, evicts idle expired records first and then idle LRU records, and bypasses new
+keys when saturated by active leases. Each logical submission freezes its decision per
+route so internal retries keep their transport behavior.
 
 On preference expiry one generation-tagged probe is claimed synchronously while
-concurrent turns use HTTP. A successful terminal probe clears state, a qualifying
-failure reopens the 120-second preference, and a neutral completion releases the lease
-for the next eligible turn. An abandoned lease is reclaimed at the existing
-`CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS` deadline and stale completions from an older
-generation are ignored. Settlement is attached once at exchange settlement for both
-early pre-response failures and terminal events, including stream cancellation; setup
-exceptions before ownership release the lease neutrally. Emitted diagnostics contain
-only bounded `transport`, `reason`, `stage` and numeric `closeCode` fields.
+concurrent turns use HTTP. The probe's first upstream application response (including an
+error event) settles success and clears state; a qualifying failure before that reopens the
+120-second preference, and a neutral completion releases the lease for the next eligible
+turn. Live exchange activity before the first application response (pongs, the physical
+send and inbound frames) renews the probe lease to `CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS`
+from the latest activity. There is no timer: an expired lease is reclaimed lazily on the
+next decision or capacity eviction, a matching-generation outcome still settles after its
+deadline unless a replacement generation has been claimed, and stale completions from an
+older generation are ignored. Settlement is recorded once per exchange: the first
+application response settles success, a qualifying post-send disconnect before it settles
+failure, and fallback, cancellation, local deadlines, protocol refusals and other neutral
+outcomes settle neutrally; setup exceptions before ownership release the lease neutrally.
+Emitted diagnostics contain only bounded `transport`, `reason`, `stage` and numeric
+`closeCode` fields.
 `tests/responses/ws-upstream-cooldown.test.ts` covers the deterministic state machine,
 exact boundaries, concurrent probes, stale callbacks, pressure, incremental turns,
 retryOnReset settings and pooled account/egress separation.
