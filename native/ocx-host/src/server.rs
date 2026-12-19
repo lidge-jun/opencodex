@@ -122,17 +122,11 @@ pub async fn start_server(
     let bind_ip = resolve_loopback_bind_ip(bind_host)?;
     // One host per home: refuse before binding or publishing anything.
     state.acquire_home_lock()?;
-    let bound = match TcpListener::bind((bind_ip, port)).await {
-        Ok(listener) => listener.local_addr().map(|addr| (listener, addr)),
-        Err(err) => Err(err),
-    };
-    let (listener, addr) = match bound {
-        Ok(bound) => bound,
-        Err(err) => {
-            state.release_home_lock();
-            return Err(err);
-        }
-    };
+    // Released on a failed bind, and also if this future is dropped mid-bind.
+    let mut home_lock = HomeLockRelease(Some(Arc::clone(&state)));
+    let listener = TcpListener::bind((bind_ip, port)).await?;
+    let addr = listener.local_addr()?;
+    home_lock.0 = None; // the serve loop owns the lock from here
     state.set_port(addr.port());
     // Publish only now that this process owns the listener (CodeRabbit r1 #7).
     state.publish_attestation_secret();
@@ -149,6 +143,17 @@ pub async fn start_server(
         shutdown_tx: Some(shutdown_tx),
         task,
     })
+}
+
+/// Releases the home lock when dropped while still armed.
+struct HomeLockRelease(Option<Arc<HostState>>);
+
+impl Drop for HomeLockRelease {
+    fn drop(&mut self) {
+        if let Some(state) = self.0.take() {
+            state.release_home_lock();
+        }
+    }
 }
 
 async fn serve_loop(

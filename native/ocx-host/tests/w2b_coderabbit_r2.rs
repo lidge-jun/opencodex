@@ -152,6 +152,34 @@ async fn r2_c2_unframed_tail_is_never_appended_to() {
     );
 }
 
+// C-Gate R2 P2: framing is checked on every append, so a usage.jsonl replaced (or
+// left unterminated by a partial write) while the host runs is still framed.
+#[tokio::test]
+async fn r2_c3_tail_is_reframed_after_the_file_changes_under_the_writer() {
+    let home = TestHome::new("r2_tail_reframe");
+    let usage = home.dir.join("usage.jsonl");
+    let server = spawn_host(&home, make_host_config(1, 1)).await;
+    let turn = || async {
+        let body = Bytes::from(json!({ "model": "p1/m1", "input": "hi" }).to_string());
+        let _ = send_http(
+            server.port(),
+            Method::POST,
+            "/v1/responses",
+            None,
+            Some(body),
+        )
+        .await;
+        let _ = get_admin_json(server.port(), "/api/logs").await; // flushes the writer
+    };
+    turn().await;
+    fs::write(&usage, "cut").unwrap();
+    turn().await;
+    server.shutdown().await;
+    let text = fs::read_to_string(&usage).unwrap();
+    assert!(text.starts_with("cut\n{"), "{text}");
+    assert!(!text.contains("cut{"), "{text}");
+}
+
 // CodeRabbit R2 #1: valid IDNA origins canonicalize like new URL.
 #[test]
 fn r2_01_idna_origins_are_accepted_in_canonical_punycode() {

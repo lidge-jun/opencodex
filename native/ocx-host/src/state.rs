@@ -145,7 +145,6 @@ pub struct UsageLogWriter {
 impl UsageLogWriter {
     fn spawn(home_dir: PathBuf) -> Self {
         let mut dir_created = false;
-        let mut tail_framed = false;
         Self::spawn_with_sink(move |request_id, line| {
             if !dir_created {
                 fs::create_dir_all(&home_dir).map_err(|err| {
@@ -154,14 +153,12 @@ impl UsageLogWriter {
                 dir_created = true;
             }
             let path = home_dir.join("usage.jsonl");
-            // Frame an unterminated tail before the first append. Until that succeeds
-            // nothing is appended, so a record never joins a truncated line.
-            if !tail_framed {
-                crate::usage_store::terminate_unterminated_tail(&path).map_err(|err| {
-                    format!("failed to frame usage.jsonl tail for request_id={request_id}: {err}")
-                })?;
-                tail_framed = true;
-            }
+            // Frame an unterminated tail before every append: a partial earlier write or a
+            // replaced file can leave one at any time. If framing fails nothing is
+            // appended, so a record never joins a truncated line.
+            crate::usage_store::terminate_unterminated_tail(&path).map_err(|err| {
+                format!("failed to frame usage.jsonl tail for request_id={request_id}: {err}")
+            })?;
             let mut file = OpenOptions::new()
                 .create(true)
                 .append(true)
