@@ -12,3 +12,8 @@ export function usageDisplayTotalTokens(usage: OcxUsage | undefined, storedTotal
   const explicitTotal = usage.totalTokens ?? storedTotal;
   return typeof explicitTotal === "number" ? Math.max(explicitTotal, baseTotal) : baseTotal;
 }
+
+/** A valid total-only observation: a non-negative safe integer with no input/output breakdown. */
+export function isValidTotalOnlyTokens(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}

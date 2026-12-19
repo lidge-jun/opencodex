@@ -121,6 +121,11 @@ export interface UsageDayModel {
   hasUnresolvedRequestedModel?: true;
   requests: number;
   attemptCount: number;
+  /**
+   * Attributions among `attemptCount` whose display token total is known, measured zero
+   * included. Absent from older servers; absence is not zero known requests.
+   */
+  measuredAttempts?: number;
   totalTokens: number;
   inputTokens?: number;
   outputTokens?: number;
@@ -140,6 +145,8 @@ export interface UsageModel {
   resolvedModel?: string;
   requests: number;
   attemptCount: number;
+  /** Attributions whose display token total is known (measured zero included). */
+  measuredAttempts?: number;
   measuredRequests: number;
   reportedRequests: number;
   estimatedRequests: number;
@@ -167,6 +174,8 @@ export interface UsageProvider {
   provider: string;
   requests: number;
   attemptCount: number;
+  /** Attributions whose display token total is known (measured zero included). */
+  measuredAttempts?: number;
   measuredRequests: number;
   reportedRequests: number;
   estimatedRequests: number;
@@ -263,6 +272,8 @@ export interface UsageFilterEcho {
 
 const DAY_MS = 86_400_000;
 export const MAX_USAGE_MODEL_BREAKDOWN_ROWS = 256;
+/** Bumped when accumulator output adds fields cached aggregates cannot reconstruct. */
+export const USAGE_SUMMARY_SHAPE_VERSION = 1;
 
 export function parseRange(input: string | null | undefined): UsageRange {
   // `1d` normalises here rather than becoming a second union member: a second
@@ -526,6 +537,8 @@ function addTokens(
   totals: UsageSummaryTotals,
   entry: Pick<PersistedUsageEntry, "usage" | "totalTokens">,
 ): void {
+  const displayTotal = usageDisplayTotalTokens(entry.usage, entry.totalTokens);
+  if (displayTotal !== undefined) totals.totalTokens += displayTotal;
   if (!entry.usage) return;
   totals.inputTokens += entry.usage.inputTokens;
   totals.outputTokens += entry.usage.outputTokens;
@@ -536,7 +549,6 @@ function addTokens(
   }
   if (typeof creation === "number") totals.cacheCreationInputTokens += creation;
   if (typeof entry.usage.reasoningOutputTokens === "number") totals.reasoningOutputTokens += entry.usage.reasoningOutputTokens;
-  totals.totalTokens += usageDisplayTotalTokens(entry.usage, entry.totalTokens) ?? 0;
 }
 
 /**
@@ -637,7 +649,9 @@ interface UsageModelAccumulator {
   firstSeen: number;
   attemptCount: number;
   dayTotalTokens: number;
+  dayMeasuredAttempts: number;
   summaryTotalTokens: number;
+  summaryMeasuredAttempts: number;
   inputTokens: number;
   outputTokens: number;
   cacheReadInputTokens: number;
@@ -844,7 +858,9 @@ function blankModelAccumulator(
     firstSeen,
     attemptCount: 0,
     dayTotalTokens: 0,
+    dayMeasuredAttempts: 0,
     summaryTotalTokens: 0,
+    summaryMeasuredAttempts: 0,
     inputTokens: 0,
     outputTokens: 0,
     cacheReadInputTokens: 0,
@@ -875,7 +891,9 @@ function mergeModelAccumulator(target: UsageModelAccumulator, source: UsageModel
   }
   target.attemptCount += source.attemptCount;
   target.dayTotalTokens += source.dayTotalTokens;
+  target.dayMeasuredAttempts += source.dayMeasuredAttempts;
   target.summaryTotalTokens += source.summaryTotalTokens;
+  target.summaryMeasuredAttempts += source.summaryMeasuredAttempts;
   target.inputTokens += source.inputTokens;
   target.outputTokens += source.outputTokens;
   target.cacheReadInputTokens += source.cacheReadInputTokens;
@@ -1057,6 +1075,7 @@ function buildDayModels(
     ...(model.hasUnresolvedRequestedModel ? { hasUnresolvedRequestedModel: true as const } : {}),
     requests: requestCountsFor(model).requests,
     attemptCount: model.attemptCount,
+    measuredAttempts: model.dayMeasuredAttempts,
     totalTokens: model.dayTotalTokens,
     inputTokens: model.inputTokens,
     outputTokens: model.outputTokens,
@@ -1086,6 +1105,7 @@ function buildUsageModels(
       ...(model.resolvedModel ? { resolvedModel: model.resolvedModel } : {}),
       requests,
       attemptCount: model.attemptCount,
+      measuredAttempts: model.summaryMeasuredAttempts,
       measuredRequests: counts.measuredRequests,
       reportedRequests: counts.reportedRequests,
       estimatedRequests: counts.estimatedRequests,
@@ -1131,6 +1151,7 @@ function buildUsageProviders(
         provider: provider.provider,
         requests,
         attemptCount: provider.attemptCount,
+        measuredAttempts: provider.summaryMeasuredAttempts,
         measuredRequests: counts.measuredRequests,
         reportedRequests: counts.reportedRequests,
         estimatedRequests: counts.estimatedRequests,
@@ -1342,6 +1363,12 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
   ): void {
     if (attribution.hasUnresolvedRequestedModel) breakdown.hasUnresolvedRequestedModel = true;
     breakdown.attemptCount += 1;
+    const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
+    // Coverage uses the attribution unit and trusts the request log's status: a measured
+    // status with a defined display total counts even when that total is an explicit zero.
+    // Unreported/unsupported observations keep their numeric contribution where the legacy
+    // sums already included it, but never count as known coverage.
+    const measured = isMeasuredStatus(attribution.usageStatus) && displayTotal !== undefined;
     if (attribution.usage) {
       breakdown.inputTokens += attribution.usage.inputTokens;
       breakdown.outputTokens += attribution.usage.outputTokens;
@@ -1363,9 +1390,11 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       }
       if (typeof read === "number") breakdown.cacheReadInputTokens += read;
       if (typeof creation === "number") breakdown.cacheCreationInputTokens += creation;
-      breakdown.summaryTotalTokens += usageDisplayTotalTokens(attribution.usage, attribution.totalTokens) ?? 0;
     }
-    breakdown.dayTotalTokens += usageDisplayTotalTokens(attribution.usage, attribution.totalTokens) ?? 0;
+    breakdown.summaryTotalTokens += displayTotal ?? 0;
+    if (measured) breakdown.summaryMeasuredAttempts += 1;
+    breakdown.dayTotalTokens += displayTotal ?? 0;
+    if (measured) breakdown.dayMeasuredAttempts += 1;
     if (estimate) breakdown.estimatedCostUsd = (breakdown.estimatedCostUsd ?? 0) + estimate.cost.total;
   }
 
@@ -1468,22 +1497,25 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       this.estimatedRetainedBytes += ESTIMATED_BREAKDOWN_BYTES + label.length * 2;
     }
     account.attemptCount += 1;
-    if (!attribution.usage || !isMeasuredStatus(attribution.usageStatus)) {
+    const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
+    if (displayTotal !== undefined) account.totalTokens += displayTotal;
+    if (!isMeasuredStatus(attribution.usageStatus) || displayTotal === undefined) {
       account.unmeteredAttempts += 1;
       return label;
     }
     account.measuredAttempts += 1;
     if (attribution.usageStatus === "reported") account.reportedAttempts += 1;
     else if (attribution.usageStatus === "estimated") account.estimatedAttempts += 1;
-    account.inputTokens += attribution.usage.inputTokens;
-    account.outputTokens += attribution.usage.outputTokens;
-    const { read, creation } = cacheTokensFromUsage(attribution.usage);
-    if (typeof read === "number") account.cacheReadInputTokens += read;
-    if (typeof creation === "number") account.cacheCreationInputTokens += creation;
-    if (typeof attribution.usage.reasoningOutputTokens === "number") {
-      account.reasoningOutputTokens += attribution.usage.reasoningOutputTokens;
+    if (attribution.usage) {
+      account.inputTokens += attribution.usage.inputTokens;
+      account.outputTokens += attribution.usage.outputTokens;
+      const { read, creation } = cacheTokensFromUsage(attribution.usage);
+      if (typeof read === "number") account.cacheReadInputTokens += read;
+      if (typeof creation === "number") account.cacheCreationInputTokens += creation;
+      if (typeof attribution.usage.reasoningOutputTokens === "number") {
+        account.reasoningOutputTokens += attribution.usage.reasoningOutputTokens;
+      }
     }
-    account.totalTokens += usageDisplayTotalTokens(attribution.usage, attribution.totalTokens) ?? 0;
     if (estimate) {
       account.pricedAttempts += 1;
       account.estimatedCostUsd = (account.estimatedCostUsd ?? 0) + estimate.cost.total;

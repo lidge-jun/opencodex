@@ -6,7 +6,7 @@ import { modelLabel } from "../../model-display";
 import { SegmentedControl } from "@/components/ui-v2/segmented-control";
 import { cn } from "@/lib/utils";
 import {
-  chartTipPosition, dayDetail, formatCalendarDate, niceCeiling,
+  chartTipPosition, dayDetail, dayModelTokenCoverage, formatCalendarDate, niceCeiling,
   type Heatmap, type HeatmapCell, type UsageDay,
 } from "./usage-model";
 
@@ -115,12 +115,38 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
             <span>{t("usage.heatmap.tooltipRequests", { requests: activeDay.requests })}</span>
             <span className="daybar-tip-val">{t("usage.heatmap.tooltipTokens", { tokens: formatTokens(activeDay.totalTokens, locale) })}</span>
           </div>
-          {activeDay.models.slice(0, 8).map(model => (
-            <div key={`${model.provider}/${model.model}`} className="daybar-tip-row">
-              <span className="daybar-tip-name">{modelLabel(model.model)}</span>
-              <span className="daybar-tip-val">{formatTokens(model.totalTokens, locale)}</span>
-            </div>
-          ))}
+          {activeDay.models.slice(0, 8).map(model => {
+            const coverage = dayModelTokenCoverage(model);
+            const coverageLabel = coverage.kind === "partial"
+              ? t("usageV2.dayModelCoverage", { measured: coverage.measured, total: coverage.total })
+              : coverage.kind === "unavailable" && model.totalTokens > 0
+                ? t("usageV2.dayModelCoverage", { measured: 0, total: model.attemptCount ?? 0 })
+                : undefined;
+            return (
+              <div key={`${model.provider}/${model.model}`} className="daybar-tip-row">
+                <span className="daybar-tip-name">{modelLabel(model.model)}</span>
+                <span className="daybar-tip-val" title={coverageLabel}>
+                  {coverage.kind === "unavailable" ? (
+                    model.totalTokens > 0 ? (
+                      <>
+                        {formatTokens(model.totalTokens, locale)}{" "}
+                        <span className="text-fg-subtle" aria-hidden="true">{t("usageV2.dayModelUnavailable")}</span>
+                        <span className="sr-only">{coverageLabel}</span>
+                      </>
+                    ) : (
+                      <span className="text-fg-subtle">{t("usageV2.dayModelUnavailable")}</span>
+                    )
+                  ) : coverage.kind === "partial" ? (
+                    <>
+                      {formatTokens(model.totalTokens, locale)}{" "}
+                      <span className="text-fg-subtle" aria-hidden="true">{t("usageV2.dayModelPartial")}</span>
+                      <span className="sr-only">{coverageLabel}</span>
+                    </>
+                  ) : formatTokens(model.totalTokens, locale)}
+                </span>
+              </div>
+            );
+          })}
         </UsageChartOverlay>
       )}
     </div>
