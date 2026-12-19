@@ -38,6 +38,12 @@ export async function readDisplaySafeErrorText(
 export interface NormalizedUpstreamErrorText {
   safeText: string;
   message?: string;
+  /**
+   * The canonical message without the 500-char display cut: the structured `error.message`
+   * when the body carries one, otherwise the whole plain-text body. Classification evidence
+   * only; never a display string. Unrelated JSON fields never count as the message.
+   */
+  completeMessage?: string;
   type?: string;
   code?: string;
   cyberPolicy: boolean;
@@ -52,6 +58,7 @@ export interface NormalizedUpstreamErrorText {
 export function normalizeUpstreamErrorText(text: string, fallback: string): NormalizedUpstreamErrorText {
   const safeText = redactSecretString(text).slice(0, 500).trim() || fallback;
   let message: string | undefined;
+  let completeMessage: string | undefined;
   let type: string | undefined;
   let code: string | undefined;
   try {
@@ -68,6 +75,7 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
     if (!source) return { safeText, cyberPolicy: isCyberPolicyMessage(safeText) };
     if (typeof source.message === "string" && source.message.trim()) {
       message = redactSecretString(source.message.trim()).slice(0, 500);
+      completeMessage = redactSecretString(source.message.trim());
     }
     if (typeof source.type === "string" && source.type.trim()) type = source.type.trim();
     if (typeof source.code === "string" && source.code.trim()) {
@@ -83,10 +91,11 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
       }
     }
   } catch {
-    /* non-JSON upstream body — retain the bounded display-safe text */
+    /* non-JSON upstream body — retain the bounded display-safe text; the whole body is the message */
+    completeMessage = redactSecretString(text).trim() || undefined;
   }
   const cyberPolicy = isCyberPolicyCode(code) || isCyberPolicyMessage(message ?? safeText);
-  return { safeText, message, type, code, cyberPolicy };
+  return { safeText, message, ...(completeMessage !== undefined ? { completeMessage } : {}), type, code, cyberPolicy };
 }
 
 

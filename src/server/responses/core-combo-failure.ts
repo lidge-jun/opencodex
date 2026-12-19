@@ -297,7 +297,10 @@ export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResul
 export function confirmedComboExhaustion(failure: ConsumedComboFailure): boolean {
   const { response, upstreamMessage, classificationText, upstreamCode, upstreamType } = failure;
   return !isReplayRefusalResponse(response) && (isProxyQuotaExhaustion(response) || (
-    !isProxyError(response) && isConfirmedComboExhaustion(response.status, upstreamMessage ?? classificationText, upstreamCode, upstreamType)
+    // The whole-body budget verdict counts under the same guards: neither truncated text
+    // field can carry an OpenRouter refusal that sits past the display cut.
+    !isProxyError(response) && (failure.openRouterWeightExceedsBudget === true
+      || isConfirmedComboExhaustion(response.status, upstreamMessage ?? classificationText, upstreamCode, upstreamType))
   ));
 }
 
@@ -362,7 +365,7 @@ export async function readQuotaRefusal(response: Response, signal?: AbortSignal)
   return {
     response: peeked.response,
     at: peeked.at,
-    quotaExhausted: isConfirmedComboExhaustion(response.status, refusal.message ?? refusal.safeText, refusal.code, refusal.type),
+    quotaExhausted: isConfirmedComboExhaustion(response.status, refusal.completeMessage ?? refusal.message ?? refusal.safeText, refusal.code, refusal.type),
     text: peeked.text,
   };
 }
@@ -520,7 +523,7 @@ export async function consumeComboFailure(
         // Judged on the parsed envelope, not the 500-char classification cut: the vendor
         // wording or metadata reason may sit past that cut in a padded body.
         openRouterWeightExceedsBudget = isOpenRouterWeightExceedsBudget(
-          response.status, normalized.message ?? "", normalized.code,
+          response.status, normalized.completeMessage ?? normalized.message ?? "", normalized.code,
         ) || undefined;
       }
       if (response.status === 403 && proxyErrorPresentation(response) === "scope" && upstreamType === MODEL_NOT_ALLOWED_FOR_KEY) {

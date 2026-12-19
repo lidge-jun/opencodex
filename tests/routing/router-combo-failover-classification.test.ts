@@ -17,7 +17,7 @@ import {
   isOpenRouterOpaque400Envelope,
   isProviderModerationRefusal,
 } from "../../src/combos/failover";
-import { comboAccountExhaustionCanAdvance, consumeComboFailure, rememberPinnedComboExhaustion } from "../../src/server/responses/core-combo-failure";
+import { comboAccountExhaustionCanAdvance, confirmedComboExhaustion, consumeComboFailure, rememberPinnedComboExhaustion } from "../../src/server/responses/core-combo-failure";
 import { routeConcreteModel } from "../../src/router";
 import { normalizeUpstreamErrorText } from "../../src/server/responses/core-errors";
 import { adapterFailureFromMessage, inferHttpStatusFromAdapterMessage } from "../../src/lib/errors";
@@ -684,6 +684,31 @@ describe("combo failure hop/stop verdicts", () => {
     expect(comboFailureCooldownScope(402, failure.classificationText, { code: failure.upstreamCode })).toBe("provider");
     expect(comboFailureCooldownScope(402, failure.classificationText, {
       code: failure.upstreamCode, openRouterWeightExceedsBudget: failure.openRouterWeightExceedsBudget,
+    })).toBe("none");
+  });
+
+  test("a plain-text OpenRouter 402 carries the budget verdict for the multi-key gate", async () => {
+    // A non-JSON body has no structured message field, so the truncated message stays
+    // undefined. The whole plain-text body is the canonical message and must still verdict.
+    const failure = await consumeComboFailure(new Response(
+      "This request's maximum cost exceeds your available credits. Add credits, or lower max_tokens or prompt size.",
+      { status: 402 },
+    ));
+    expect(failure.openRouterWeightExceedsBudget).toBe(true);
+    expect(confirmedComboExhaustion(failure)).toBe(true);
+  });
+
+  test("a long error.message carries the budget verdict past every truncation", async () => {
+    // Both the normalized message and the classification text cut at 500 chars, so a refusal
+    // stated after 600 chars of message text would stop a quota-only combo outright.
+    const failure = await consumeComboFailure(new Response(JSON.stringify({ error: {
+      message: `${"x".repeat(600)} This request's maximum cost exceeds your available credits.`,
+      type: "billing_error",
+    } }), { status: 402 }));
+    expect(failure.openRouterWeightExceedsBudget).toBe(true);
+    expect(confirmedComboExhaustion(failure)).toBe(true);
+    expect(comboFailureCooldownScope(402, failure.classificationText, {
+      openRouterWeightExceedsBudget: failure.openRouterWeightExceedsBudget,
     })).toBe("none");
   });
 
