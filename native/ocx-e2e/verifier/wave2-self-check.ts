@@ -129,6 +129,18 @@ function assertR10Invariants(): void {
       const r = p.reads.find((x) => x.path === "/api/usage?range=7d" && x.auth)!;
       r.json = { summary: { requests: 0 } };
     }, "range=7d"],
+    ["a usage window starting at the wrong day", (p) => {
+      const r = p.reads.find((x) => x.path === "/api/usage?range=30d" && x.auth)!;
+      (r.json as { since: number }).since -= 86_400_000;
+    }, "since="],
+    ["an ISO generatedAt", (p) => {
+      const r = p.reads.find((x) => x.path === "/api/usage?range=all" && x.auth)!;
+      (r.json as { generatedAt: unknown }).generatedAt = "2026-12-19T12:00:00.000Z";
+    }, "generatedAt must be epoch ms"],
+    ["a /healthz for another port", (p) => { (p.reads[0]!.json as { port: number }).port = 1; }, "GET /healthz: expected this engine's port"],
+    ["a /readyz management URL for another host", (p) => {
+      (p.reads[1]!.json as { managementUrl: string }).managementUrl = "http://localhost:4242";
+    }, "managementUrl must name this engine"],
     ["an exposed apiKey field", (p) => {
       const r = p.reads.find((x) => x.path === "/api/config" && x.auth)!;
       r.json = { providers: { p3: { hasApiKey: true, apiKey: "<redacted>" } } };

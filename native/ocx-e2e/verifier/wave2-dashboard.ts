@@ -294,8 +294,25 @@ export function validateR10Invariants(probe: DashboardProbe | null | undefined):
   }
   for (const range of ["today", "7d", "30d", "all"]) {
     const r = get("GET", "/api/usage?range=" + range, true);
-    const summary = isRecord(r?.json) && isRecord(r.json.summary) ? r.json.summary : null;
+    const body = isRecord(r?.json) ? r.json : null;
+    const summary = body && isRecord(body.summary) ? body.summary : null;
     if (summary?.requests !== 1) errors.push("R10 /api/usage?range=" + range + ": expected the R10 turn counted once, got " + JSON.stringify(summary?.requests));
+    // Required per engine: the diff alone would accept two engines that are wrong the same way.
+    const since = expectedUsageSince(range, probe.probedAtMs);
+    if (body?.range !== range || body.since !== since) {
+      errors.push("R10 /api/usage?range=" + range + ": expected range=" + range + " since=" + since + ", got range=" + JSON.stringify(body?.range) + " since=" + JSON.stringify(body?.since));
+    }
+    if (typeof body?.generatedAt !== "number") errors.push("R10 /api/usage?range=" + range + ": generatedAt must be epoch ms, got " + JSON.stringify(body?.generatedAt));
+  }
+  for (const path of ["/healthz", "/readyz"]) {
+    const body = get("GET", path, false)?.json;
+    if (!isRecord(body) || body.port !== probe.enginePort || typeof body.pid !== "number") {
+      errors.push("R10 GET " + path + ": expected this engine's port and a numeric pid, got " + JSON.stringify(isRecord(body) ? { port: body.port, pid: body.pid } : body));
+    }
+  }
+  const ready = get("GET", "/readyz", false)?.json;
+  if (!isRecord(ready) || ready.managementUrl !== "http://127.0.0.1:" + probe.enginePort) {
+    errors.push("R10 GET /readyz: managementUrl must name this engine, got " + JSON.stringify(isRecord(ready) ? ready.managementUrl : ready));
   }
   if (!probe.attestation.secretFound) errors.push("R10: attestation secret not found under the engine home");
   if (probe.attestation.proof === null || probe.attestation.proof !== probe.attestation.expectedProof) {

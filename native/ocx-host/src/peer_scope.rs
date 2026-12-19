@@ -221,11 +221,14 @@ fn parse_ipv4_number(input: &str) -> Option<u64> {
     if !digits.chars().all(|c| c.is_digit(radix)) {
         return None;
     }
-    // Longer than any 32-bit value in any radix: it cannot pass the range check below.
-    if digits.len() > 32 {
-        return Some(u64::MAX);
+    // The syntax is valid, so the only failure left is overflow. That is still a number
+    // (out of range, refused by the IPv4 parser), never a domain label. Leading zeros
+    // carry no value: `0x` + 30 zeros + `7f000001` is 127.0.0.1 to `new URL`.
+    let significant = digits.trim_start_matches('0');
+    if significant.is_empty() {
+        return Some(0);
     }
-    u64::from_str_radix(digits, radix).ok()
+    Some(u64::from_str_radix(significant, radix).unwrap_or(u64::MAX))
 }
 
 /// WHATWG URL "IPv4 parser".
@@ -386,7 +389,9 @@ mod tests {
     #[test]
     fn numeric_origin_hosts_follow_the_whatwg_ipv4_parser() {
         // Expected values from `new URL(origin).origin` (Bun/Node WHATWG URL).
-        let cases: [(&str, Option<&str>); 17] = [
+        let zero_padded = format!("https://0x{}7f000001", "0".repeat(30));
+        let long_hex = format!("https://0x{}", "f".repeat(40));
+        let cases: [(&str, Option<&str>); 22] = [
             ("https://１２７。１", Some("https://127.0.0.1")),
             ("https://９９９。１", None),
             ("https://0x7f.1", Some("https://127.0.0.1")),
@@ -407,6 +412,12 @@ mod tests {
             ("https://08.1", None),
             ("https://1..2", None),
             ("https://0x100.1", None),
+            // Valid hex digits that overflow u64 are an out-of-range number, not a domain.
+            ("https://0xfffffffffffffffff", None),
+            ("https://1.0xfffffffffffffffff", None),
+            (long_hex.as_str(), None),
+            (zero_padded.as_str(), Some("https://127.0.0.1")),
+            ("https://0xffffffff", Some("https://255.255.255.255")),
         ];
         for (origin, expected) in cases {
             let parsed = parse_dashboard_trusted_proxy(&json!({
