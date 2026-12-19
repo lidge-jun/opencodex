@@ -65,6 +65,17 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         }
     };
 
+    // Even a cooling refusal records a zero-attempt row. Keep it inside
+    // the same drain fence as an upstream settlement.
+    let Some(turn_guard) = state.try_enter_turn() else {
+        return error_with_request_id(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &request_id,
+            "server_draining",
+            "Server is shutting down",
+        );
+    };
+
     // Aside X1: a combo turn skips targets still cooling from an earlier pre-output failure.
     if let Some(combo_id) = plan.combo_id.clone()
         && let Err(refusal) = state
@@ -79,15 +90,6 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    // P1-H2: Atomically admit turn only when not draining (eliminates drain TOCTOU).
-    let Some(turn_guard) = state.try_enter_turn() else {
-        return error_with_request_id(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &request_id,
-            "server_draining",
-            "Server is shutting down",
-        );
-    };
     let cancel = CancellationToken::new();
     let mut guard = PreResponseGuard::new(
         Arc::clone(&state),

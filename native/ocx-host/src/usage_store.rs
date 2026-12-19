@@ -407,6 +407,43 @@ mod tests {
     }
 
     #[test]
+    fn deferred_gap_recovers_on_a_later_success_without_another_overflow() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |_, line| {
+            let mut events = seen.lock().unwrap();
+            events.push(line.to_owned());
+            if events.len() <= 2 {
+                return Err("temporarily unavailable".to_owned());
+            }
+            Ok(())
+        });
+        let deadline = Duration::from_secs(2);
+        writer.enqueue_line("dropped".into(), String::with_capacity(16 * 1024 * 1024 + 1));
+        assert!(writer.flush_bounded(deadline));
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        let case: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/usage-retention-case.json")).unwrap();
+        let row = serde_json::to_string(&case["ledger"][0]).unwrap();
+        writer.enqueue_line("first".into(), row.clone());
+        writer.enqueue_line("next".into(), serde_json::to_string(&case["ledger"][2]).unwrap());
+        assert!(writer.flush_bounded(deadline));
+        let events = calls.lock().unwrap();
+        assert_eq!(events.len(), 5);
+        assert_eq!(events[2], row);
+        assert_eq!(events[3], super::PERSISTENCE_GAP);
+        let ledger = events[2..].join("\n");
+        let (store, skipped) = super::LogStore::default()
+            .read_history(ledger.as_bytes(), 0, 4096)
+            .unwrap();
+        assert_eq!((store.total_count, skipped), (2, 0));
+        assert!(store.persistence_warning);
+    }
+
+    #[test]
     fn failed_marker_stops_after_two_attempts_and_does_not_retry_requests() {
         use std::sync::mpsc;
         use std::time::Duration;

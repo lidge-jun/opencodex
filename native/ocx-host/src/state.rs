@@ -236,6 +236,8 @@ impl UsageLogWriter {
         let handle = match thread::Builder::new()
             .name("ocx-usage-log".to_owned())
             .spawn(move || {
+                let marker = crate::usage_store::PERSISTENCE_GAP;
+                let mut gap_pending = false;
                 loop {
                     let item = {
                         let mut q = worker_shared
@@ -258,20 +260,25 @@ impl UsageLogWriter {
                     };
                     let (bytes, result) = match &item.0 {
                         UsageLine::Request(id, line) => {
-                            (id.capacity() + line.capacity(), sink(id, line))
+                            let mut result = sink(id, line);
+                            // Recovery is driven by progress, never by an idle timer.
+                            if gap_pending && result.is_ok() {
+                                result = sink("gap", marker);
+                                gap_pending = result.is_err();
+                            }
+                            (id.capacity() + line.capacity(), result)
                         }
                         UsageLine::Gap => {
                             // Only this idempotent marker gets one delayed retry.
                             // Keep its home handle and flush sequence until done.
-                            let marker = crate::usage_store::PERSISTENCE_GAP;
                             let result = sink("gap", marker).or_else(|_| {
                                 thread::sleep(Duration::from_millis(25));
                                 sink("gap", marker)
                             });
+                            gap_pending = result.is_err();
                             (0, result)
                         }
                     };
-                    let gap_failed = result.is_err() && matches!(item.0, UsageLine::Gap);
                     if let Err(msg) = result {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
                         diagnostics::emit(msg);
@@ -282,9 +289,6 @@ impl UsageLogWriter {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     q.pending_bytes -= bytes;
-                    if gap_failed {
-                        q.gap_admitted = false;
-                    }
                     q.completed_seq = q.completed_seq.saturating_add(1);
                     worker_shared.done_cv.notify_all();
                 }
@@ -487,8 +491,8 @@ impl HostState {
     /// Take exclusive ownership of the home directory for as long as this host serves.
     /// A second host on the same home, on any port, is refused before it binds or
     /// publishes anything, so it cannot replace a running host's attestation secret.
-    /// Use a fresh state for serving after recording requests directly. Some
-    /// of those rows may be in flight, evicted, or missing from the ledger.
+    /// Before switching from direct recording, stop producers, confirm a bounded
+    /// flush and check write failures. A fresh state only recovers persisted rows.
     pub fn acquire_home_lock(&self) -> std::io::Result<()> {
         fs::create_dir_all(&self.home_dir)?;
         let file = OpenOptions::new()
