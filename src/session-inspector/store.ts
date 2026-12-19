@@ -32,6 +32,7 @@ import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { hardenSecretDir, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString } from "../lib/redact";
 import { computeCacheCutoff, placeTurnInTree } from "./analyzer";
+import { snapshotDirectory } from "./snapshot-removal";
 import { parsePromptPayload } from "./parser";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
@@ -122,17 +123,6 @@ function settingsPath(): string {
 
 function sessionsDir(): string {
   return join(inspectorDir(), "sessions");
-}
-
-/** Missing storage is empty. Reject redirected paths before listing any snapshots. */
-function existingSnapshotDir(): string | undefined {
-  const dir = sessionsDir();
-  for (const path of [inspectorDir(), dir]) {
-    const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (!stat) return undefined;
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Invalid session storage directory");
-  }
-  return dir;
 }
 
 function safeSessionStem(id: string): string {
@@ -532,7 +522,7 @@ function loadFromDiskIfNeeded(): void {
   if (sessionsLoaded) return;
   sessionsLoaded = true;
   try {
-    const dir = existingSnapshotDir();
+    const dir = snapshotDirectory(sessionsDir())?.dir;
     if (dir) {
       const entries = readdirSync(dir);
       const maxFileBytes = cachedSettings.maxDiskMb * 1024 * 1024;
@@ -627,7 +617,7 @@ function measureSessionDiskBytes(sessionId: string): number {
 function measureStorage(): { storageBytes: number; hasStoredSnapshots: boolean } {
   const usage = { storageBytes: 0, hasStoredSnapshots: false };
   try {
-    const dir = existingSnapshotDir();
+    const dir = snapshotDirectory(sessionsDir())?.dir;
     if (!dir) return usage;
     for (const file of readdirSync(dir)) {
       if (!snapshotStem(file)) continue;
@@ -1286,26 +1276,30 @@ export function deleteCapturedSession(sessionId: string): boolean {
 }
 
 /** Clear also covers snapshots skipped by the bounded loader. Never inflate files to delete them. */
-function clearStoredSnapshots(stems: Set<string>, remove: (path: string) => void): boolean {
-  const dir = existingSnapshotDir();
-  if (!dir) return true;
-  let complete = true;
-  for (const name of readdirSync(dir)) {
-    const stem = snapshotStem(name);
-    if (!stem) continue;
-    try {
-      const path = join(dir, name);
-      if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
-      remove(path);
-      stems.add(stem);
-    } catch {
-      complete = false;
+function clearStoredSnapshots(stems: Set<string>, beforeRemove?: (path: string) => void): boolean {
+  const storage = snapshotDirectory(sessionsDir());
+  if (!storage) return true;
+  const { dir } = storage;
+  return storage.clear(remove => {
+    let complete = true;
+    for (const name of readdirSync(dir)) {
+      const stem = snapshotStem(name);
+      if (!stem) continue;
+      try {
+        const path = join(dir, name);
+        if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
+        beforeRemove?.(path);
+        remove(name);
+        stems.add(stem);
+      } catch {
+        complete = false;
+      }
     }
-  }
-  return complete;
+    return complete;
+  });
 }
 
-export function clearCapturedSessions(remove: (path: string) => void = unlinkSync): number {
+export function clearCapturedSessions(beforeRemove?: (path: string) => void): number {
   loadSettingsIfNeeded();
   const stems = new Set(Array.from(sessions.keys(), safeSessionStem));
   // Clear replaces the initial load. A failed removal stays on disk for retry, out of this live view.
@@ -1314,7 +1308,7 @@ export function clearCapturedSessions(remove: (path: string) => void = unlinkSyn
   sessions.clear();
   pendingByRequestId.clear();
   turnSessionIndex.clear();
-  if (!clearStoredSnapshots(stems, remove)) throw new Error("Could not clear all snapshots");
+  if (!clearStoredSnapshots(stems, beforeRemove)) throw new Error("Could not clear all snapshots");
   return stems.size;
 }
 

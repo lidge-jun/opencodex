@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1403,7 +1403,6 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(() => clearCapturedSessions(path => {
       attempted.push(path);
       if (attempted.length === 2) throw new Error("simulated removal failure");
-      unlinkSync(path);
     })).toThrow("Could not clear all snapshots");
     expect(attempted).toHaveLength(3);
     expect(attempted.map(path => existsSync(path))).toEqual([false, true, false]);
@@ -1454,6 +1453,35 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(res?.status).toBe(500);
     expect(await res?.json()).toEqual({ error: "session_clear_failed" });
     expect(readFileSync(dir, "utf8")).toBe("preserve");
+  });
+
+  test.each(["session-inspector", "sessions"])("clear keeps its original %s directory and releases it for retry", level => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    const dir = level === "sessions" ? sessionsPath() : join(tempHome, "session-inspector");
+    const saved = join(tempHome, "saved-store");
+    const name = "demo.json";
+    const file = join(sessionsPath(), name);
+    writeFileSync(file, "original");
+    let attempted = false;
+    expect(() => clearCapturedSessions(() => {
+      attempted = true;
+      // Windows can refuse a rename while the directory is held.
+      renameSync(dir, saved);
+      mkdirSync(sessionsPath(), { recursive: true });
+      writeFileSync(file, "replacement");
+    })).toThrow();
+    expect(attempted).toBe(true);
+    if (existsSync(saved)) {
+      expect(readFileSync(file, "utf8")).toBe("replacement");
+      expect(readFileSync(join(saved, level === "sessions" ? "" : "sessions", name), "utf8")).toBe("original");
+    } else {
+      expect(process.platform).toBe("win32");
+      expect(readFileSync(file, "utf8")).toBe("original");
+      renameSync(dir, saved);
+      renameSync(saved, dir);
+    }
+    expect(clearCapturedSessions()).toBe(1);
+    expect(existsSync(file)).toBe(false);
   });
 
   test("clear leaves a redirected snapshot directory untouched", async () => {
