@@ -334,8 +334,12 @@ There you can check again, install a pending signed update, or return to the das
 You can also install from the tray menu. If installation fails, reopen the menu.
 **Retry update** shows the version and the reason the attempt stopped. Checking again
 keeps the reason visible while the same update is available.
-If the reason is that the runtime did not stop, choose **Stop proxy** in the tray menu, then select
-**Install update** again; a plain retry can meet the runtime the app has already brought back.
+If the runtime does not stop, the tray and update page show one fixed reason instead of raw
+diagnostics: Windows denied stopping the service (run `ocx stop` from an elevated terminal), the
+safe stop budget was too small (retry `ocx stop` from a terminal), a service wrapper started
+outside the service, unreadable service state, or another program holding the runtime's port.
+Choose **Stop proxy** in the tray menu, then select **Install update** again; a plain retry can
+meet the runtime the app has already brought back.
 The app also brings back the proxy it stopped for
 the install, so a failed update does not leave Codex without one. This page also works on Linux when the
 desktop has no tray icon. A normal browser dashboard manages the package installation
