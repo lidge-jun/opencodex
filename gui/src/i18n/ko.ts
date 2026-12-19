@@ -5010,7 +5010,7 @@ export const ko: Record<TKey, string> = {
   "sessions.settingsSubtitle": "선택적 로컬 캡처는 OpenCodex를 통해 전송된 암호화되지 않은 프롬프트를 기록해 전체 컨텍스트와 프롬프트 캐시를 확인할 수 있게 합니다.",
   "sessions.storageSummary": "세션 {sessions}개 · {size}",
   "sessions.clearAll": "모두 지우기",
-  "sessions.clearUnsupported": "저장된 기록이 디스크에 남아 있습니다. 이 프록시를 중지하고 동일한 OpenCodex 데이터 폴더를 사용하는 x64 버전에서 삭제하세요.",
+  "sessions.clearUnsupported": "저장된 기록이 디스크에 남아 있습니다. 이 버전에서는 삭제할 수 없습니다. 다시 시작하기 전에 세션 폴더를 확인하세요.",
   "sessions.settingCapture": "세션 캡처 활성화",
   "sessions.settingCaptureHint": "끄기 전까지 프록시를 다시 시작해도 계속 켜져 있습니다.",
   "sessions.settingEnvForced": "OPENCODEX_SESSION_INSPECTOR=1 설정으로 강제 활성화되었습니다.",

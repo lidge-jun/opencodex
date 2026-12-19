@@ -5010,7 +5010,7 @@ export const ja: Record<TKey, string> = {
   "sessions.settingsSubtitle": "任意のローカル記録を有効にすると、OpenCodex 経由で送信された暗号化されていないプロンプトを保存し、全コンテキストとプロンプトキャッシュを確認できます。",
   "sessions.storageSummary": "{sessions} セッション · {size}",
   "sessions.clearAll": "すべて削除",
-  "sessions.clearUnsupported": "保存済みの記録はディスクに残っています。このプロキシを停止し、同じ OpenCodex データフォルダーを使って x64 版から削除してください。",
+  "sessions.clearUnsupported": "保存済みの記録はディスクに残っています。このビルドでは削除できません。再起動前にセッションフォルダーを確認してください。",
   "sessions.settingCapture": "セッション記録を有効化",
   "sessions.settingCaptureHint": "オフにするまで、プロキシを再起動しても有効のままです。",
   "sessions.settingEnvForced": "OPENCODEX_SESSION_INSPECTOR=1 により強制的に有効です。",

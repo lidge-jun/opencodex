@@ -4983,7 +4983,7 @@ export const pt: Record<TKey, string> = {
   "sessions.settingsSubtitle": "A captura local opcional registra prompts sem criptografia enviados pelo OpenCodex para você inspecionar o contexto completo e o cache de prompts.",
   "sessions.storageSummary": "{sessions} sessões · {size}",
   "sessions.clearAll": "Limpar tudo",
-  "sessions.clearUnsupported": "As capturas salvas continuam no disco. Pare este proxy e use a versão x64 com a mesma pasta de dados do OpenCodex para excluí-las.",
+  "sessions.clearUnsupported": "As capturas salvas continuam no disco. Esta versão não pode removê-las. Verifique a pasta de sessões antes de reiniciar.",
   "sessions.settingCapture": "Ativar captura de sessão",
   "sessions.settingCaptureHint": "Continua ativada após reiniciar o proxy até ser desativada.",
   "sessions.settingEnvForced": "Ativada à força por OPENCODEX_SESSION_INSPECTOR=1.",

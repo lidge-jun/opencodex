@@ -1540,6 +1540,35 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     } finally { closeSync(fd); }
   });
 
+  test("unsupported removal clears memory when a managed-looking directory is the only entry", async () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: false });
+    capture("memory");
+    expect(listCapturedSessions()).toHaveLength(1);
+    const folder = join(sessionsPath(), "folder.json");
+    mkdirSync(folder, { recursive: true });
+    const support = spyOn(removal, "supportsSnapshotRemoval").mockReturnValue(false);
+    try {
+      const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+      expect(res?.status).toBe(200);
+      expect(await res?.json()).toMatchObject({ ok: true, cleared: 1 });
+      expect(listCapturedSessions()).toEqual([]);
+      expect(statSync(folder).isDirectory()).toBe(true);
+    } finally { support.mockRestore(); }
+  });
+
+  test("the unsupported removal check rejects a replacement directory during the listing", () => {
+    const dir = sessionsPath();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "saved.json"), "{}");
+    const storage = removal.snapshotDirectory(dir)!;
+    expect(() => storage.hasRegularSnapshot(() => {
+      renameSync(dir, dir + "-original");
+      mkdirSync(dir);
+      return true;
+    })).toThrow("Session storage changed");
+    expect(readFileSync(join(dir + "-original", "saved.json"), "utf8")).toBe("{}");
+  });
+
   test("unsupported removal returns a distinct error, clears memory and preserves files", async () => {
     expect(removal.supportsSnapshotRemoval("win32", "arm64")).toBe(false);
     expect(removal.supportsSnapshotRemoval("win32", "x64")).toBe(true);

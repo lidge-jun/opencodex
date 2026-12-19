@@ -4988,7 +4988,7 @@ export const de: Record<TKey, string> = {
   "sessions.settingsSubtitle": "Optionale lokale Aufzeichnung speichert unverschlüsselte Prompts für diese Instanz, um Kontext, Tools und Prompt-Caching transparent zu prüfen.",
   "sessions.storageSummary": "{sessions} Sessions · {size}",
   "sessions.clearAll": "Alle löschen",
-  "sessions.clearUnsupported": "Gespeicherte Aufzeichnungen bleiben auf dem Datenträger. Beende den Proxy und verwende die x64-Version mit demselben OpenCodex-Datenordner, um sie zu löschen.",
+  "sessions.clearUnsupported": "Gespeicherte Aufzeichnungen verbleiben auf dem Datenträger. Diese Version kann sie nicht löschen. Prüfen Sie den Sitzungsordner vor dem Neustart.",
   "sessions.settingCapture": "Session-Aufzeichnung aktivieren",
   "sessions.settingCaptureHint": "Bleibt über Neustarts hinweg dauerhaft aktiv, bis du es ausschaltest.",
   "sessions.settingEnvForced": "Über OPENCODEX_SESSION_INSPECTOR=1 dauerhaft erzwungen.",

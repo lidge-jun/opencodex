@@ -5011,7 +5011,7 @@ export const tr: Record<TKey, string> = {
   "sessions.settingsSubtitle": "İsteğe bağlı yerel kayıt, tüm bağlamı ve istem önbelleğini inceleyebilmeniz için OpenCodex üzerinden gönderilen şifrelenmemiş istemleri saklar.",
   "sessions.storageSummary": "Oturum: {sessions} · {size}",
   "sessions.clearAll": "Tümünü temizle",
-  "sessions.clearUnsupported": "Kayıtlar diskte kaldı. Silmek için bu proxy'yi durdurun ve aynı OpenCodex veri klasörüyle x64 sürümünü kullanın.",
+  "sessions.clearUnsupported": "Kayıtlar diskte kaldı. Bu sürüm kayıtları silemiyor. Yeniden başlatmadan önce oturum klasörünü kontrol edin.",
   "sessions.settingCapture": "Oturum kaydını etkinleştir",
   "sessions.settingCaptureHint": "Kapatana kadar proxy yeniden başlatmalarında da açık kalır.",
   "sessions.settingEnvForced": "OPENCODEX_SESSION_INSPECTOR=1 ile zorunlu olarak açık.",

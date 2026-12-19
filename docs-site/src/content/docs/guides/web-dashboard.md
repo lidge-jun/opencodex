@@ -285,10 +285,16 @@ with the others and reports the error. In-memory captures are cleared even if th
 unavailable. The error stays visible during refresh. Once storage is available, retry **Clear all**.
 Retry before restarting the proxy, since it can load files left on disk at startup.
 
-On Windows ARM64, the native proxy cannot clear saved snapshots. If the dashboard says the
-captures remain on disk, stop that proxy and use the Windows x64 build with the same OpenCodex
-data folder to clear them. Retrying on the same ARM64 build cannot remove those files.
-The dashboard excludes Windows files with reparse tags from the capture list and storage totals.
+On Linux, Clear needs read access to the open directory through `/proc/self/fd`. If that
+access is unavailable, restore it or use a supported environment with the same data folder
+before retrying. Clear will not delete files by an unchecked path.
+
+On Windows ARM64, the native proxy clears memory but cannot remove saved snapshots. Stop the
+proxy before inspecting `session-inspector/sessions` in the OpenCodex data folder. The Windows
+x64 build can clear ordinary snapshot files there. When native file attributes are available,
+the dashboard excludes reparse points from loading, storage totals and removal. ARM64 may
+list some of those files as regular captures. Check the folder for remaining captures before
+restarting ARM64, even after a successful x64 Clear. Leave redirected targets untouched.
 
 On older proxies, **Clear all** only clears loaded sessions and requires at least one loaded session.
 

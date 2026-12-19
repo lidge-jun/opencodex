@@ -96,8 +96,9 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
-  const [clearFailure, setClearFailure] = useState<{ apiBase: string; message: string } | null>(null);
-  const clearError = clearFailure?.apiBase === apiBase ? clearFailure.message : null;
+  const [clearFailure, setClearFailure] = useState<{ apiBase: string; error: Error } | null>(null);
+  const failure = clearFailure?.apiBase === apiBase ? clearFailure.error : null;
+  const clearError = failure instanceof SessionClearUnsupported ? t("sessions.clearUnsupported") : failure?.message;
   const [error, setError] = useState<string | null>(null);
   const [notFoundSessionId, setNotFoundSessionId] = useState<string | null>(null);
 
@@ -470,9 +471,7 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
       setSessions([]);
       closeSession(false);
     } catch (err) {
-      const message = err instanceof SessionClearUnsupported ? t("sessions.clearUnsupported")
-        : err instanceof Error ? err.message : String(err);
-      setClearFailure({ apiBase, message });
+      setClearFailure({ apiBase, error: err instanceof Error ? err : new Error(String(err)) });
     } finally {
       setSettingsBusy(false);
     }

@@ -3,6 +3,8 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
+import { loadLocaleCatalog } from "../src/i18n/loader";
+import { useI18n } from "../src/i18n/shared";
 import { resolveAppHashChange } from "../src/app-routing";
 import { MarkdownBlockBody } from "../src/components/session-inspector/MarkdownBlockBody";
 import { sessionRows } from "../src/components/session-inspector/tree-layout";
@@ -54,6 +56,11 @@ afterEach(async () => {
 });
 
 describe("Sessions page", () => {
+  function ChangeLanguage() {
+    const { setLocale } = useI18n();
+    return <button onClick={() => setLocale("ko")}>한국어</button>;
+  }
+
   test.each([500, 501])("a detail 404 after Clear status %i preserves the error until a successful retry", async status => {
     testWindow.location.hash = "#sessions?session=cleared";
     const settings = {
@@ -80,7 +87,7 @@ describe("Sessions page", () => {
     testWindow.document.body.appendChild(host);
     root = createRoot(host);
     await act(async () => {
-      root!.render(<LanguageProvider><Sessions apiBase="http://127.0.0.1:10101" /></LanguageProvider>);
+      root!.render(<LanguageProvider><ChangeLanguage /><Sessions apiBase="http://127.0.0.1:10101" /></LanguageProvider>);
     });
     const click = (label: string) => act(async () => {
       const button = [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
@@ -99,9 +106,14 @@ describe("Sessions page", () => {
     });
     expect(detailAfterClear).toBe(true);
     expect(host.textContent).toContain(expected);
-    await click("Clear all");
+    const ko = await loadLocaleCatalog("ko");
+    await click("한국어");
+    const localized = status === 501 ? ko["sessions.clearUnsupported"] : expected;
+    expect(host.textContent).toContain(localized);
+    if (status === 501) expect(host.textContent).not.toContain(expected);
+    await click(ko["sessions.clearAll"]);
     expect(clears).toBe(2);
-    expect(host.textContent).not.toContain(expected);
+    expect(host.textContent).not.toContain(localized);
   });
 
   test("Clear all reaches unloaded captures, including empty files, but respects busy and empty states", async () => {

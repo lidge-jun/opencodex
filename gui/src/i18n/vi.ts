@@ -4980,7 +4980,7 @@ export const vi: Record<TKey, string> = {
   "sessions.settingsSubtitle": "Tính năng ghi cục bộ tùy chọn lưu các prompt chưa mã hóa được gửi qua OpenCodex để bạn xem toàn bộ ngữ cảnh và việc lưu cache prompt.",
   "sessions.storageSummary": "{sessions} phiên · {size}",
   "sessions.clearAll": "Xóa tất cả",
-  "sessions.clearUnsupported": "Các bản ghi đã lưu vẫn còn trên ổ đĩa. Hãy dừng proxy này và dùng bản x64 với cùng thư mục dữ liệu OpenCodex để xóa chúng.",
+  "sessions.clearUnsupported": "Các bản ghi đã lưu vẫn còn trên ổ đĩa. Bản dựng này không thể xóa chúng. Hãy kiểm tra thư mục phiên trước khi khởi động lại.",
   "sessions.settingCapture": "Bật ghi phiên",
   "sessions.settingCaptureHint": "Vẫn bật sau khi khởi động lại proxy cho đến khi bạn tắt.",
   "sessions.settingEnvForced": "Bị buộc bật bởi OPENCODEX_SESSION_INSPECTOR=1.",

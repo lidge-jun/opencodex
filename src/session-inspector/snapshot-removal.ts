@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { sameFileIdentity } from "../lib/file-identity";
 import { isWindowsReparsePoint, nativeReparseProbeApplies } from "../lib/private-sqlite-path";
 import { darwinSnapshotNames } from "./snapshot-removal-darwin";
@@ -88,5 +88,12 @@ export function snapshotDirectory(dir: string) {
       ? withWindowsSnapshotRemoval(dirname(inspector), parent, sessions, visit)
       : withPosixSnapshotRemoval(dir, sessions, visit);
   };
-  return { dir, clear };
+  // Unsupported backends still need to distinguish an empty store from saved files.
+  const hasRegularSnapshot = (managed: (name: string) => boolean) => {
+    check();
+    const found = readdirSync(dir).some(name => managed(name) && regularSnapshot(join(dir, name)));
+    check();
+    return found;
+  };
+  return { dir, clear, hasRegularSnapshot };
 }

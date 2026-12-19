@@ -1280,8 +1280,7 @@ function clearStoredSnapshots(stems: Set<string>, beforeRemove?: (path: string) 
   if (!storage) return true;
   const { dir } = storage;
   if (!supportsSnapshotRemoval()) {
-    // An empty store needs no native removal. A managed name requires a supported build.
-    if (readdirSync(dir).some(name => snapshotStem(name))) throw new SnapshotRemovalUnsupported();
+    if (storage.hasRegularSnapshot(name => !!snapshotStem(name))) throw new SnapshotRemovalUnsupported();
     return true;
   }
   return storage.clear((names, remove) => {

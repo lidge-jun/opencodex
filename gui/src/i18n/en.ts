@@ -5022,7 +5022,7 @@ export const en = {
   "sessions.settingsSubtitle": "Opt-in local capture records unencrypted prompts sent through OpenCodex so you can inspect full context and prompt caching.",
   "sessions.storageSummary": "{sessions} sessions · {size}",
   "sessions.clearAll": "Clear all",
-  "sessions.clearUnsupported": "Saved captures remain on disk. Stop this proxy and use the x64 build with the same OpenCodex data folder to clear them.",
+  "sessions.clearUnsupported": "Saved captures remain on disk. This build cannot clear them. Check the sessions folder before restarting.",
   "sessions.settingCapture": "Enable session capture",
   "sessions.settingCaptureHint": "Stays enabled across proxy restarts until turned off.",
   "sessions.settingEnvForced": "Forced on by OPENCODEX_SESSION_INSPECTOR=1.",
