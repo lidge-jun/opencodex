@@ -41,8 +41,9 @@ export function queryRequestLogs(
   const account = params.get("account")?.trim();
   const protocolMode = params.get("protocolMode")?.trim().toLowerCase();
   const status = params.get("status")?.trim().toLowerCase();
+  const requestId = params.get("requestId")?.trim();
 
-  const hasFilters = Boolean(provider || conversationId || model || account || protocolMode || status);
+  const hasFilters = Boolean(provider || conversationId || model || account || protocolMode || status || requestId);
   let filtered: RequestLogEntry[];
   if (!hasFilters) {
     filtered = logs;
@@ -50,6 +51,7 @@ export function queryRequestLogs(
     const statusClass = status && /^[1-5]xx$/.test(status) ? Number(status[0]) : undefined;
     filtered = [];
     for (const entry of logs) {
+      if (requestId && entry.requestId !== requestId) continue;
       if (provider && entry.provider !== provider && !entry.attempts?.some(attempt => attempt.provider === provider)) continue;
       if (conversationId && !matchesLogConversationId(entry.conversationId, conversationId)) continue;
       if (model && !matchesModel(entry, model) && !entry.attempts?.some(attempt => matchesModel(attempt, model))) continue;

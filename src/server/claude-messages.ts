@@ -100,9 +100,10 @@ import { evidenceFromBody } from "../routing/request-evidence";
 import { resolveWireProtocolOverride } from "./adapter-resolve";
 import type { OcxConfig } from "../types";
 import { readJsonRequestBody, resolveInboundBodyLimitBytes } from "./request-decompress";
-import { addFinalRequestLog, httpStatusForRequestLogTerminal, recordFirstOutput, type RequestLogContext } from "./request-log";
+import { addFinalRequestLog, hasFinalRequestLogInterceptor, httpStatusForRequestLogTerminal, recordFirstOutput, type RequestLogContext } from "./request-log";
 import { createFinalRequestLog } from "./inference/final-log";
 import { deferFinalRequestLogUntilTranslated, markClientBufferedSseDelivery, markClientJsonDelivery, recordClientStreamPreference, startClientTextDelivery } from "./client-delivery";
+import { endClientDeliveryLive, registerClientDeliveryLive } from "./client-delivery-live";
 import {
   conversationIdFromClaudeMetadata,
   getOrAllocateRequestSessionLane,
@@ -698,6 +699,7 @@ export async function handleClaudeMessages(
     return normalizeMessagesProxyRefusal(req, evidence === undefined ? finalized : attachComboFailureEvidence(finalized, evidence))
       .then(normalized => withAutoModeReviewHeader(normalized, logCtx));
   } catch (error) {
+    endClientDeliveryLive(logIds?.requestId);
     translatorBudget.dispose();
     throw error;
   }
@@ -1429,6 +1431,7 @@ async function handleClaudeMessagesWithBudget(
   if (requestsAutoModeReview(req.headers.get("anthropic-beta"), anthropicBody) && !(nativeComboSource && envelope && settledRoute?.combo)) {
     reportAutoModeReviewUnavailable(logCtx, "translated");
   }
+  if (logIds && !clientEncoder) registerClientDeliveryLive(logIds.requestId, logIds.start, logCtx);
   // The replay view is a new object; link it so the Advisor factory registered on `config` applies.
   const upstream = await handleResponses(internalReq, linkAdvisorPlanConfig(config, {
     ...buildClaudeReplayConfig(config),
@@ -1501,11 +1504,32 @@ async function handleClaudeMessagesWithBudget(
       ? { directRequest: messagesDirectRequestOption(directPlan, anthropicBody, cc, translatorBudget) }
       : {}),
   });
+  const directMessagesWire = clientWireOf(upstream) === "messages";
   // Native combo children report through gated callbacks, not the Responses log inspector.
-  if (clientWireOf(upstream) === "messages" && upstream.ok && settledRoute?.combo) return upstream;
+  if (directMessagesWire && upstream.ok && settledRoute?.combo) {
+    endClientDeliveryLive(logIds?.requestId);
+    return upstream;
+  }
+  // The non-SSE branch parses the collected body as JSON and synthesizes SSE when stream:true.
+  // Hold its final row until the branch knows whether it produced an answer: the wrapper can
+  // finalize a non-application/json body synchronously before mode is decided, while a discarded
+  // failure body must not claim buffered_sse. An outer owner that already intercepts keeps the row.
+  const bufferedResponse = !directMessagesWire && upstream.ok && !!upstream.body
+    && !(upstream.headers.get("content-type") ?? "").includes("text/event-stream");
+  const ownsBufferedFinalLog = bufferedResponse && !!logIds && !hasFinalRequestLogInterceptor(logCtx);
+  const settleBufferedLog = ownsBufferedFinalLog && logIds
+    ? deferFinalRequestLogUntilTranslated(logIds, logCtx)
+    : undefined;
+  if (bufferedResponse && !ownsBufferedFinalLog) {
+    if (stream) markClientBufferedSseDelivery(logCtx);
+    else markClientJsonDelivery(logCtx);
+  }
   const response = logIds ? responseWithDeferredRequestLog(upstream, logIds.requestId, logIds.start, logCtx) : upstream;
   // Already in the Messages wire (direct encoder): no conversion.
-  if (clientWireOf(upstream) === "messages") return response;
+  if (directMessagesWire) {
+    endClientDeliveryLive(logIds?.requestId);
+    return response;
+  }
 
   if (!response.ok) {
     // Read the shared provenance verdict before consuming and re-wrapping the body. A refusal
@@ -1682,74 +1706,81 @@ async function handleClaudeMessagesWithBudget(
   }
 
   // Defensive: some passthrough paths may answer JSON despite stream:true.
-  if (stream) markClientBufferedSseDelivery(logCtx);
-  else markClientJsonDelivery(logCtx);
-  let json: unknown;
+  const markBufferedAnswer = () => {
+    if (stream) markClientBufferedSseDelivery(logCtx);
+    else markClientJsonDelivery(logCtx);
+  };
   try {
-    json = await response.json();
-  } catch {
-    return anthropicErrorResponse(502, "internal replay returned a non-JSON response", "api_error");
-  }
-  const status = (json as Rec)?.status;
-  if (status === "failed") {
-    const error = (json as { error?: { message?: string; type?: string; code?: string } }).error;
-    const verdict = replayRefusalProviderErrorVerdict(json);
-    if (verdict.explicitVeto) requireClientReplayVeto(response);
-    if (verdict.refusalCode) {
-      return translatedMessagesReplayRefusal(response, verdict.refusalCode);
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      return anthropicErrorResponse(502, "internal replay returned a non-JSON response", "api_error");
     }
-    if (error?.code === "translation_buffer_limit") {
-      const originalMessage = error.message ?? "upstream translation buffer exceeded the safe limit";
-      const legacy = anthropicErrorBody(413, originalMessage, "request_too_large", "translation_buffer_limit");
-      return carryReplayRefusalToClient(response, ownedAnthropicErrorResponse({ status: 413, type: "request_too_large", code: "translation_buffer_limit",
-        evidence: { status: 413, message: originalMessage }, overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy));
+    const status = (json as Rec)?.status;
+    if (status === "failed") {
+      const error = (json as { error?: { message?: string; type?: string; code?: string } }).error;
+      const verdict = replayRefusalProviderErrorVerdict(json);
+      if (verdict.explicitVeto) requireClientReplayVeto(response);
+      if (verdict.refusalCode) {
+        return translatedMessagesReplayRefusal(response, verdict.refusalCode);
+      }
+      if (error?.code === "translation_buffer_limit") {
+        const originalMessage = error.message ?? "upstream translation buffer exceeded the safe limit";
+        const legacy = anthropicErrorBody(413, originalMessage, "request_too_large", "translation_buffer_limit");
+        return carryReplayRefusalToClient(response, ownedAnthropicErrorResponse({ status: 413, type: "request_too_large", code: "translation_buffer_limit",
+          evidence: { status: 413, message: originalMessage }, overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy));
+      }
+      const originalMessage = typeof error?.message === "string" ? error.message : "";
+      if (error && isContextOverflowError(error, originalMessage)) {
+        const throughput = isThroughputLimitText(originalMessage);
+        const legacy = anthropicErrorBody(400, originalMessage, "invalid_request_error", "context_length_exceeded");
+        return carryReplayRefusalToClient(response, Response.json(ownedAnthropicErrorPayload({
+          status: 400, type: "invalid_request_error", code: "context_length_exceeded", overflow: messagesOverflowPresentation((legacy.error as Rec).message),
+          ...(throughput ? { condition: "rate_limited" as const } : {}), evidence: { status: 400, message: originalMessage },
+        }), { status: 400 }));
+      }
+      const legacy = anthropicErrorBody(502, originalMessage, "api_error");
+      return carryReplayRefusalToClient(response, Response.json(ownedAnthropicErrorPayload({ status: 502, type: "api_error",
+        overflow: messagesOverflowPresentation((legacy.error as Rec).message),
+        evidence: { status: 502, message: error?.message, type: error?.type, code: error?.code } }), { status: 502 }));
     }
-    const originalMessage = typeof error?.message === "string" ? error.message : "";
-    if (error && isContextOverflowError(error, originalMessage)) {
-      const throughput = isThroughputLimitText(originalMessage);
-      const legacy = anthropicErrorBody(400, originalMessage, "invalid_request_error", "context_length_exceeded");
-      return carryReplayRefusalToClient(response, Response.json(ownedAnthropicErrorPayload({
-        status: 400, type: "invalid_request_error", code: "context_length_exceeded", overflow: messagesOverflowPresentation((legacy.error as Rec).message),
-        ...(throughput ? { condition: "rate_limited" as const } : {}), evidence: { status: 400, message: originalMessage },
-      }), { status: 400 }));
+    let message: Rec;
+    try {
+      message = responsesJsonToAnthropicMessage(json, clientFacingModelText(clientModelLabel), translatorBudget, blob => nativeReasoningTag(nativeReasoningMint.owner, blob));
+    } catch (err) {
+      if (!isTranslatorBudgetExceededError(err)) throw err;
+      return anthropicErrorResponse(413, "upstream translation buffer exceeded the safe limit", "request_too_large", "translation_buffer_limit");
     }
-    const legacy = anthropicErrorBody(502, originalMessage, "api_error");
-    return carryReplayRefusalToClient(response, Response.json(ownedAnthropicErrorPayload({ status: 502, type: "api_error",
-      overflow: messagesOverflowPresentation((legacy.error as Rec).message),
-      evidence: { status: 502, message: error?.message, type: error?.type, code: error?.code } }), { status: 502 }));
-  }
-  let message: Rec;
-  try {
-    message = responsesJsonToAnthropicMessage(json, clientFacingModelText(clientModelLabel), translatorBudget, blob => nativeReasoningTag(nativeReasoningMint.owner, blob));
-  } catch (err) {
-    if (!isTranslatorBudgetExceededError(err)) throw err;
-    return anthropicErrorResponse(413, "upstream translation buffer exceeded the safe limit", "request_too_large", "translation_buffer_limit");
-  }
-  if ((message as Rec).type === "error") {
-    return new Response(JSON.stringify(message), {
-      status: 529,
-      headers: { "Content-Type": "application/json", "Retry-After": "2" },
+    if ((message as Rec).type === "error") {
+      return new Response(JSON.stringify(message), {
+        status: 529,
+        headers: { "Content-Type": "application/json", "Retry-After": "2" },
+      });
+    }
+    markBufferedAnswer();
+    if (!stream) {
+      return new Response(JSON.stringify(message), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    // Streaming client + JSON upstream: synthesize a minimal valid Anthropic stream.
+    const encoder = new TextEncoder();
+    const frames: string[] = [];
+    const emit = (name: string, data: Rec) => frames.push(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+    emit("message_start", { type: "message_start", message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 0, output_tokens: 0 } } });
+    const blocks = Array.isArray((message as Rec).content) ? (message as Rec).content as Rec[] : [];
+    blocks.forEach((block, index) => {
+      emit("content_block_start", { type: "content_block_start", index, content_block: block });
+      emit("content_block_stop", { type: "content_block_stop", index });
     });
+    emit("message_delta", { type: "message_delta", delta: { stop_reason: (message as Rec).stop_reason ?? "end_turn", stop_sequence: null }, usage: (message as Rec).usage ?? {} });
+    emit("message_stop", { type: "message_stop" });
+    return new Response(encoder.encode(frames.join("")), {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
+    });
+  } finally {
+    settleBufferedLog?.();
   }
-  if (!stream) {
-    return new Response(JSON.stringify(message), { status: 200, headers: { "Content-Type": "application/json" } });
-  }
-  // Streaming client + JSON upstream: synthesize a minimal valid Anthropic stream.
-  const encoder = new TextEncoder();
-  const frames: string[] = [];
-  const emit = (name: string, data: Rec) => frames.push(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
-  emit("message_start", { type: "message_start", message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 0, output_tokens: 0 } } });
-  const blocks = Array.isArray((message as Rec).content) ? (message as Rec).content as Rec[] : [];
-  blocks.forEach((block, index) => {
-    emit("content_block_start", { type: "content_block_start", index, content_block: block });
-    emit("content_block_stop", { type: "content_block_stop", index });
-  });
-  emit("message_delta", { type: "message_delta", delta: { stop_reason: (message as Rec).stop_reason ?? "end_turn", stop_sequence: null }, usage: (message as Rec).usage ?? {} });
-  emit("message_stop", { type: "message_stop" });
-  return new Response(encoder.encode(frames.join("")), {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
-  });
 }
 
 /**
