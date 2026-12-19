@@ -87,7 +87,10 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
       const metadata = source.metadata;
       if (metadata !== null && typeof metadata === "object" && !Array.isArray(metadata)) {
         const reason = (metadata as Record<string, unknown>).reason;
-        if (typeof reason === "string" && reason.trim()) code = reason.trim();
+        // Only the OpenRouter budget reason is promoted. A descriptive reason must not become
+        // the structured code, where replay and policy classifiers would treat it as a verdict.
+        if (typeof reason === "string"
+          && reason.trim().toLowerCase().replaceAll("-", "_") === "weight_exceeds_budget") code = reason.trim();
       }
     }
   } catch {

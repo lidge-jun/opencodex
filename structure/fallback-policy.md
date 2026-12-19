@@ -77,7 +77,11 @@ held by a rate pause alone. A generic
 OAuth pool advances once no account other than the refused one is eligible for the model and the
 last refusal of every unavailable sibling proved a spent quota. An Antigravity sibling whose model
 roster omits the model does not count. A key pool advances once every
-enabled key refused with a spent quota or credit. Both verdicts come from the refusal body on the
+enabled key refused with a spent quota or credit. The exception is a matching OpenRouter 402
+budget refusal (weight_exceeds_budget, or its maximum-cost wording on a 402). It proves only
+that this request exceeds the remaining balance, so a quota-only combo advances request-locally
+with no target or provider cooldown and no spent-key proof. A bare 402 keeps the ordinary rule.
+Both verdicts come from the refusal body on the
 adapter send path and last as long as the cooldown of that refusal. A rotation on another send path
 records none, which keeps the Combo on the pool. A committed output ceiling does not cool a quota-only target. Scoped fallback policy, consent, account selection and replay
 safeguards remain in force. Destinations outside recognized subscription channels and configured

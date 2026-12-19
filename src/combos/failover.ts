@@ -524,7 +524,7 @@ const ROOT_VERDICT_CODES = new Set([
 ]);
 
 /** A root code that is itself a hard stop or terminal request verdict; blank means "no verdict". */
-function rootCodeStatesVerdict(code: string): boolean {
+export function rootCodeStatesVerdict(code: string): boolean {
   const normalized = normalizedFailureCode(code);
   return ROOT_VERDICT_CODES.has(normalized)
     || isTerminalRefusalCode(normalized)
