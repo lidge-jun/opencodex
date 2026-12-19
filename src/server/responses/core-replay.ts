@@ -196,6 +196,106 @@ export function bindRouteReasoningReplayScope(args: {
   bindProviderContinuationForRoute(parsed, continuationOwner);
 }
 
+export const COMPACT_CONTEXT_UNAVAILABLE_MESSAGE = "No readable conversation history remains after omitting reasoning this destination cannot decrypt. Resume this conversation on the original provider or start from a readable summary.";
+
+/** Raised when applying a rejection memo leaves no readable continuation for compact. */
+export class NativeCompactContextUnavailableError extends Error {
+  constructor() {
+    super(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE);
+    this.name = "NativeCompactContextUnavailableError";
+  }
+}
+
+/** Whether any input item remains readable after compact replay memo handling. */
+export function compactReplayBodyHasReadableContinuation(
+  body: unknown,
+  options: { stripReasoningCiphertext?: boolean } = {},
+): boolean {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const input = (body as { input?: unknown }).input;
+  if (typeof input === "string") return input.trim().length > 0;
+  if (!Array.isArray(input)) return false;
+  const hasText = (parts: unknown): boolean => Array.isArray(parts) && parts.some(part =>
+    !!part && typeof part === "object" && !Array.isArray(part)
+    && typeof (part as { text?: unknown }).text === "string"
+    && (part as { text: string }).text.trim().length > 0);
+  return input.some(item => {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) return false;
+    const record = item as Record<string, unknown>;
+    if (record.type === "compaction_trigger") return false;
+    if (record.type !== "reasoning") return true;
+    return (!options.stripReasoningCiphertext
+        && typeof record.encrypted_content === "string" && record.encrypted_content.length > 0)
+      || hasText(record.summary) || hasText(record.content);
+  });
+}
+
+/**
+ * Whether this compact attempt actually applies a rejection memo to its history. Selective
+ * memos rewrite matching reasoning items during route binding; blanket memos set strip flags
+ * that remove every reasoning ciphertext and foreign item id during serialization.
+ */
+export function compactReplayRejectionMemoApplied(args: {
+  beforeInput: unknown[] | undefined;
+  afterBody: unknown;
+  scope: OcxParsedRequest["_reasoningReplayScope"];
+}): boolean {
+  const input = (args.afterBody as { input?: unknown } | undefined)?.input;
+  const selectiveRejected = args.beforeInput !== undefined && Array.isArray(input)
+    && args.beforeInput.some((item, index) => input[index] !== item);
+  if (selectiveRejected) return true;
+  if (getReasoningReplayOpaqueBlobRejection(args.scope)?.mode !== "blanket") return false;
+  return args.beforeInput?.some(item => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+    const record = item as Record<string, unknown>;
+    if (record.type !== "reasoning") return false;
+    return (typeof record.encrypted_content === "string" && record.encrypted_content.length > 0)
+      || typeof record.id === "string";
+  }) === true;
+}
+
+/**
+ * One native compact send rebuilds from the initial sanitized body, binds the final serving
+ * route, and applies the existing rejection memo reader before serialization. The parsed copy
+ * keeps per-attempt flags and body copies from leaking across key/account rotation.
+ */
+export function applyNativeCompactReasoningReplay(args: {
+  replayParsed: OcxParsedRequest | undefined;
+  compactBody: { input?: unknown };
+  providerName: string;
+  provider: OcxProviderConfig;
+  adapterName: string;
+  codexAuthContext?: CodexAuthContext;
+  forwardHeaders?: Headers;
+}): { body: Record<string, unknown>; parsed?: OcxParsedRequest; rejectionMemoApplied: boolean } {
+  if (!args.replayParsed) return { body: args.compactBody as Record<string, unknown>, rejectionMemoApplied: false };
+  const source = args.compactBody as Record<string, unknown>;
+  const input = source.input;
+  const before = Array.isArray(input) ? input : undefined;
+  const body = { ...source, ...(before ? { input: [...before] } : {}) };
+  const scope = args.replayParsed._reasoningReplayScope;
+  const parsed: OcxParsedRequest = {
+    ...args.replayParsed,
+    _rawBody: body,
+    context: { ...args.replayParsed.context, messages: [] },
+    _reasoningReplayScope: scope ? { ...scope } : undefined,
+  };
+  bindRouteReasoningReplayScope({
+    parsed,
+    providerName: args.providerName,
+    provider: args.provider,
+    adapterName: args.adapterName,
+    codexAuthContext: args.codexAuthContext,
+    forwardHeaders: args.forwardHeaders,
+  });
+  const rejectionMemoApplied = compactReplayRejectionMemoApplied({
+    beforeInput: before,
+    afterBody: parsed._rawBody,
+    scope: parsed._reasoningReplayScope,
+  });
+  return { body: parsed._rawBody as Record<string, unknown>, parsed, rejectionMemoApplied };
+}
+
 function stripNativeReasoningBlobs(parsed: OcxParsedRequest, rejected: (blob: string) => boolean): void {
   const input = (parsed._rawBody as { input?: unknown } | undefined)?.input;
   if (Array.isArray(input)) {

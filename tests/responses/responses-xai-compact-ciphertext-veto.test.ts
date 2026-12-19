@@ -1,0 +1,459 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { clearReasoningReplayCacheForTests } from "../../src/responses/reasoning-replay-cache";
+import { resetThoughtSignatureReplayForTests } from "../../src/responses/thought-signature-replay";
+import { handleResponsesCompact } from "../../src/server/responses";
+import { handleResponses } from "../../src/server/responses/core";
+import { clearCompactHandoffRoutesForTests } from "../../src/server/responses/compact";
+import { COMPACT_PROMPT } from "../../src/responses/compaction";
+import type { OcxConfig } from "../../src/types";
+import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { removeCompactionFixture } from "../helpers/compaction-routing-fixtures";
+
+const originalFetch = globalThis.fetch;
+const originalOpenCodexHome = process.env.OPENCODEX_HOME;
+const PROVIDER = "xg";
+const THREAD = "thread-9893";
+const FOREIGN_BLOB = "foreign-provider-reasoning-ciphertext";
+const FOREIGN_ID = "rs_foreign_1";
+const UNRELATED_BLOB = "xai-minted-reasoning-ciphertext";
+const UNRELATED_ID = "rs_xai_2";
+const OPAQUE_COMPACTION = { type: "compaction", encrypted_content: "native-compaction-fixture" };
+const XAI_DECRYPT_ERROR = JSON.stringify({
+  code: "invalid-argument",
+  error: "Could not decrypt the provided encrypted_content. Ensure the value is the unmodified encrypted_content from a previous response.",
+});
+const XAI_COMPACTION_ERROR = JSON.stringify({ code: "invalid-argument", error: "Could not decode the compaction blob: invalid payload" });
+const ORDINARY_ERROR = JSON.stringify({ code: "invalid-argument", error: "max_output_tokens must be positive" });
+const OPENAI_BLOB_ERROR = JSON.stringify({
+  error: { type: "invalid_request_error", code: "invalid_encrypted_content", message: "The encrypted content could not be verified." },
+});
+
+let testDir = "";
+let releaseSpendHome: (() => void) | undefined;
+let sent: Array<{ url: string; body: Record<string, unknown> }>;
+let answers: Array<() => Response>;
+let handler: ((url: string, body: Record<string, unknown>) => Response | Promise<Response>) | undefined;
+
+beforeEach(() => {
+  testDir = mkdtempSync(join(tmpdir(), "ocx-xai-compact-veto-"));
+  process.env.OPENCODEX_HOME = testDir;
+  releaseSpendHome = acquireOwnedSpendHome();
+  clearReasoningReplayCacheForTests();
+  resetThoughtSignatureReplayForTests();
+  clearCompactHandoffRoutesForTests();
+  sent = [];
+  answers = [];
+  handler = undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    sent.push({ url: String(input), body });
+    const next = answers.shift();
+    if (next) return next();
+    if (handler) return handler(String(input), body);
+    throw new Error("Unexpected upstream send in #9893 fixture");
+  }) as typeof fetch;
+});
+
+afterEach(async () => {
+  releaseSpendHome?.();
+  releaseSpendHome = undefined;
+  globalThis.fetch = originalFetch;
+  clearReasoningReplayCacheForTests();
+  resetThoughtSignatureReplayForTests();
+  clearCompactHandoffRoutesForTests();
+  if (originalOpenCodexHome === undefined) delete process.env.OPENCODEX_HOME;
+  else process.env.OPENCODEX_HOME = originalOpenCodexHome;
+  await removeCompactionFixture(testDir);
+});
+
+function config(options: { native?: boolean; baseUrl?: string; apiKey?: string; decodes?: boolean } = {}): OcxConfig {
+  return {
+    defaultProvider: PROVIDER,
+    providers: { [PROVIDER]: {
+      adapter: "openai-responses", baseUrl: options.baseUrl ?? "https://api.x.ai/v1", authMode: "key",
+      apiKey: options.apiKey ?? "test-xai-key",
+      ...(options.native === false ? {} : { supportsNativeCompactEndpoint: true }),
+      ...(options.decodes === true ? { decodesNativeCompactionBlobs: true } : {}),
+    } },
+  } as OcxConfig;
+}
+
+function history(extra: Array<Record<string, unknown>> = []): Array<Record<string, unknown>> {
+  return [
+    { type: "message", role: "user", content: [{ type: "input_text", text: "Remember marker ALPHA-729." }] },
+    {
+      type: "reasoning", id: FOREIGN_ID,
+      summary: [{ type: "summary_text", text: "earlier plan" }], encrypted_content: FOREIGN_BLOB,
+    },
+    { type: "function_call", call_id: "call_pair_1", name: "shell", arguments: "{}" },
+    { type: "function_call_output", call_id: "call_pair_1", output: "recorded result" },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "Noted." }] },
+    ...extra,
+    { type: "message", role: "user", content: [{ type: "input_text", text: "Reply OK." }] },
+  ];
+}
+
+function compactRequest(input = history(), headers: Record<string, string> = { "x-codex-parent-thread-id": THREAD }): Request {
+  return new Request("http://localhost/v1/responses/compact", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify({ model: `${PROVIDER}/grok-4.7`, stream: false, store: true, input }),
+  });
+}
+
+function responsesRequest(input = history(), headers: Record<string, string> = { "x-codex-parent-thread-id": THREAD }): Request {
+  return new Request("http://localhost/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify({ model: `${PROVIDER}/grok-4.7`, stream: false, store: true, input }),
+  });
+}
+
+function vetoed(body: string = XAI_DECRYPT_ERROR, status = 400): () => Response {
+  return () => new Response(body, { status, headers: { "content-type": "application/json", "x-should-retry": "false" } });
+}
+
+function recoverableDecryptError(): () => Response {
+  return () => new Response(XAI_DECRYPT_ERROR, { status: 400, headers: { "content-type": "application/json" } });
+}
+
+const compactPromptItem = { type: "message", role: "user", content: [{ type: "input_text", text: COMPACT_PROMPT }] };
+
+function compactOk(): () => Response {
+  return () => Response.json({ status: "completed", output: [{ type: "compaction", encrypted_content: "xai-compacted-blob" }] });
+}
+
+function responseOk(): () => Response {
+  return () => Response.json({ id: "resp-control", object: "response", status: "completed", model: "grok-4.7", output: [] });
+}
+
+const reasoningItems = (body: Record<string, unknown>) =>
+  (body.input as Array<Record<string, unknown>>).filter(item => item.type === "reasoning");
+
+async function sendCompact(request: Request, settings = config()): Promise<Response> {
+  const response = await handleResponsesCompact(request, settings, { model: "", provider: "" });
+  await response.clone().text();
+  return response;
+}
+
+async function sendResponses(request: Request, settings = config()): Promise<Response> {
+  const response = await handleResponses(request, settings, { model: "", provider: "" });
+  await response.clone().text();
+  return response;
+}
+
+describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
+  test("native compact returns the first 400 and the next submission succeeds in exactly two sends", async () => {
+    handler = (_url, body) => JSON.stringify(body).includes(FOREIGN_BLOB) ? vetoed()() : compactOk()();
+    const first = await sendCompact(compactRequest());
+    expect(first.status).toBe(400);
+    expect(first.headers.get("x-should-retry")).toBe("false");
+    expect(await first.text()).toContain("Could not decrypt the provided encrypted_content");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe("https://api.x.ai/v1/responses/compact");
+    expect(JSON.stringify(sent[0]!.body)).toContain(FOREIGN_BLOB);
+
+    const second = await sendCompact(compactRequest());
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject({
+      output: [{ type: "compaction", encrypted_content: "xai-compacted-blob" }],
+    });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.url).toBe(sent[0]!.url);
+    const serialized = JSON.stringify(sent[1]!.body);
+    expect(serialized).not.toContain(FOREIGN_BLOB);
+    expect(serialized).not.toContain(FOREIGN_ID);
+    expect(serialized).toContain("earlier plan");
+    expect(serialized).toContain("Remember marker ALPHA-729.");
+    expect(serialized).toContain("Reply OK.");
+    expect(serialized).toContain("recorded result");
+    const input = sent[1]!.body.input as Array<Record<string, unknown>>;
+    expect(input.map(item => item.type)).toEqual([
+      "message", "reasoning", "function_call", "function_call_output", "message", "message",
+    ]);
+    expect(reasoningItems(sent[1]!.body)).toEqual([{ type: "reasoning", summary: [{ type: "summary_text", text: "earlier plan" }] }]);
+    expect(input.filter(item => item.type === "function_call" || item.type === "function_call_output")).toEqual([
+      { type: "function_call", call_id: "call_pair_1", name: "shell", arguments: "{}" },
+      { type: "function_call_output", call_id: "call_pair_1", output: "recorded result" },
+    ]);
+  });
+
+  test("routed compact records and applies the same veto memo", async () => {
+    handler = (_url, body) => JSON.stringify(body).includes(FOREIGN_BLOB) ? vetoed()() : compactOk()();
+    const settings = config({ native: false });
+    const first = await sendCompact(compactRequest(), settings);
+    expect(first.status).toBe(400);
+    expect(sent[0]!.url).toBe("https://api.x.ai/v1/responses");
+    expect(sent[0]!.body.input).toContainEqual(compactPromptItem);
+    expect(JSON.stringify(sent[0]!.body)).not.toContain("compaction_trigger");
+    const second = await sendCompact(compactRequest(), settings);
+    expect(second.status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.body.input).toContainEqual(compactPromptItem);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain("compaction_trigger");
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_ID);
+    expect(JSON.stringify(sent[1]!.body)).toContain("Remember marker ALPHA-729.");
+    expect(JSON.stringify(sent[1]!.body)).toContain("earlier plan");
+  });
+
+  test("the registry xAI Responses fixture records and applies the memo on routed compact", async () => {
+    const settings = {
+      defaultProvider: "xai",
+      providers: { xai: {
+        adapter: "openai-responses", baseUrl: "https://api.x.ai/v1", authMode: "key", apiKey: "test-xai-key",
+        modelAdapters: { "grok-4.7": "openai-responses" },
+      } },
+    } as OcxConfig;
+    const request = () => new Request("http://localhost/v1/responses/compact", {
+      method: "POST", headers: { "content-type": "application/json", "x-codex-parent-thread-id": THREAD },
+      body: JSON.stringify({ model: "xai/grok-4.7", stream: false, store: true, input: history() }),
+    });
+    handler = (_url, body) => JSON.stringify(body).includes(FOREIGN_BLOB) ? vetoed()() : compactOk()();
+    expect((await sendCompact(request(), settings)).status).toBe(400);
+    expect((await sendCompact(request(), settings)).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_ID);
+  });
+
+  test("mixed blobs keep the unrelated reasoning, id, order and opaque compaction item", async () => {
+    const settings = config({ decodes: true });
+    answers.push(vetoed(), compactOk());
+    const first = await sendCompact(compactRequest(), settings);
+    expect(first.status).toBe(400);
+    const unrelated = {
+      type: "reasoning", id: UNRELATED_ID, summary: [{ type: "summary_text", text: "xai plan" }],
+      encrypted_content: UNRELATED_BLOB,
+    };
+    const secondInput = [
+      ...history().slice(0, 5),
+      unrelated,
+      OPAQUE_COMPACTION,
+      ...history().slice(5),
+    ];
+    const second = await sendCompact(compactRequest(secondInput), settings);
+    expect(second.status).toBe(200);
+    expect(sent).toHaveLength(2);
+    const serialized = JSON.stringify(sent[1]!.body);
+    expect(serialized).not.toContain(FOREIGN_BLOB);
+    expect(serialized).not.toContain(FOREIGN_ID);
+    expect(serialized).toContain(UNRELATED_BLOB);
+    expect(serialized).toContain(UNRELATED_ID);
+    expect(sent[1]!.body.input).toContainEqual(unrelated);
+    expect(sent[1]!.body.input).toContainEqual(OPAQUE_COMPACTION);
+    const reasoning = reasoningItems(sent[1]!.body);
+    expect(reasoning.map(item => item.encrypted_content)).toEqual([undefined, UNRELATED_BLOB]);
+    expect(reasoning.map(item => item.id)).toEqual([undefined, UNRELATED_ID]);
+    expect(reasoning[0]!.summary).toEqual([{ type: "summary_text", text: "earlier plan" }]);
+  });
+
+  test("normal Responses control and cross-path normal-to-compact memo matching agree", async () => {
+    answers.push(vetoed(), responseOk());
+    const first = await sendResponses(responsesRequest());
+    expect(first.status).toBe(400);
+    const normal = await sendResponses(responsesRequest());
+    expect(normal.status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_ID);
+
+    clearReasoningReplayCacheForTests();
+    sent = [];
+    answers = [vetoed(), compactOk()];
+    expect((await sendResponses(responsesRequest())).status).toBe(400);
+    const unrelated = {
+      type: "reasoning", id: UNRELATED_ID, summary: [{ type: "summary_text", text: "xai plan" }],
+      encrypted_content: UNRELATED_BLOB,
+    };
+    const compact = await sendCompact(compactRequest(history([unrelated])), config({ decodes: true }));
+    expect(compact.status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_ID);
+    expect(JSON.stringify(sent[1]!.body)).toContain(UNRELATED_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).toContain(UNRELATED_ID);
+  });
+
+  test("same-provider compact without a refusal preserves reasoning", async () => {
+    answers.push(compactOk(), compactOk());
+    expect((await sendCompact(compactRequest())).status).toBe(200);
+    expect((await sendCompact(compactRequest())).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(reasoningItems(sent[1]!.body)).toEqual(reasoningItems(sent[0]!.body));
+    expect(reasoningItems(sent[1]!.body)[0]!.encrypted_content).toBe(FOREIGN_BLOB);
+  });
+
+  test.each([
+    { label: "another thread", headers: { "x-codex-parent-thread-id": "thread-other" }, settings: config() },
+    { label: "another credential", headers: { "x-codex-parent-thread-id": THREAD }, settings: config({ apiKey: "other-xai-key" }) },
+    { label: "another destination", headers: { "x-codex-parent-thread-id": THREAD }, settings: config({ baseUrl: "https://api.x.ai.us.example/v1" }) },
+    { label: "no scope", headers: {}, settings: config() },
+  ])("$label leaves unrelated scope state untouched", async row => {
+    answers.push(vetoed(), compactOk());
+    expect((await sendCompact(compactRequest())).status).toBe(400);
+    const second = await sendCompact(compactRequest(history(), row.headers), row.settings);
+    expect(second.status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent[1]!.body)).toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).toContain(FOREIGN_ID);
+  });
+
+  test.each([
+    { label: "ordinary vetoed 400", body: ORDINARY_ERROR, status: 400 },
+    { label: "non-xAI encrypted_content refusal", body: OPENAI_BLOB_ERROR, status: 400 },
+    { label: "compaction decode refusal", body: XAI_COMPACTION_ERROR, status: 400 },
+    { label: "vetoed 429 with decrypt wording", body: XAI_DECRYPT_ERROR, status: 429 },
+    { label: "vetoed 500 with decrypt wording", body: XAI_DECRYPT_ERROR, status: 500 },
+    { label: "oversized truncated body", body: XAI_DECRYPT_ERROR + " ".repeat(70_000), status: 400 },
+  ])("$label records nothing", async row => {
+    answers.push(vetoed(row.body, row.status), compactOk());
+    expect((await sendCompact(compactRequest())).status).toBe(row.status);
+    expect((await sendCompact(compactRequest())).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent[1]!.body)).toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).toContain(FOREIGN_ID);
+  });
+
+  test("aborted response records nothing and expired memo does not carry over", async () => {
+    let clock = 1000;
+    clearReasoningReplayCacheForTests(() => clock);
+    const controller = new AbortController();
+    handler = () => {
+      controller.abort(new DOMException("fixture abort", "AbortError"));
+      return vetoed()();
+    };
+    const aborted = await handleResponsesCompact(
+      new Request("http://localhost/v1/responses/compact", {
+        method: "POST", headers: { "content-type": "application/json", "x-codex-parent-thread-id": THREAD },
+        body: JSON.stringify({ model: `${PROVIDER}/grok-4.7`, stream: false, store: true, input: history() }),
+        signal: controller.signal,
+      }), config(), { model: "", provider: "" });
+    await aborted.clone().text();
+    expect(aborted.status).toBe(499);
+    handler = (_url, body) => JSON.stringify(body).includes(FOREIGN_BLOB) ? vetoed()() : compactOk()();
+    expect((await sendCompact(compactRequest())).status).toBe(400);
+    expect(sent).toHaveLength(2);
+    clock += 5 * 60 * 1000;
+    answers.push(compactOk());
+    expect((await sendCompact(compactRequest())).status).toBe(200);
+    expect(sent).toHaveLength(3);
+    expect(JSON.stringify(sent[2]!.body)).toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[2]!.body)).toContain(FOREIGN_ID);
+  });
+
+  test("a rejection without a readable continuation returns the typed context error", async () => {
+    answers.push(vetoed());
+    const onlyReasoning = [{
+      type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB,
+    }];
+    expect((await sendCompact(compactRequest(onlyReasoning))).status).toBe(400);
+    const second = await sendCompact(compactRequest(onlyReasoning));
+    expect(second.status).toBe(400);
+    expect(await second.json()).toMatchObject({
+      error: {
+        code: "context_length_exceeded",
+        message: expect.stringContaining("Resume this conversation on the original provider or start from a readable summary."),
+      },
+    });
+    expect(sent).toHaveLength(1);
+  });
+
+  test("routed compact with only refused reasoning returns context error without another send", async () => {
+    const settings = config({ native: false });
+    const onlyReasoning = [{
+      type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB,
+    }];
+    answers.push(vetoed());
+    const first = await sendCompact(compactRequest(onlyReasoning), settings);
+    expect(first.status).toBe(400);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe("https://api.x.ai/v1/responses");
+    expect(sent[0]!.body.input).toContainEqual(compactPromptItem);
+    expect(JSON.stringify(sent[0]!.body)).toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[0]!.body)).not.toContain("compaction_trigger");
+    const second = await sendCompact(compactRequest(onlyReasoning), settings);
+    expect(second.status).toBe(400);
+    expect(await second.json()).toMatchObject({
+      error: {
+        code: "context_length_exceeded",
+        message: expect.stringContaining("Resume this conversation on the original provider or start from a readable summary."),
+      },
+    });
+    expect(sent).toHaveLength(1);
+  });
+
+  test("native 404 fallback records the veto and rejects a no-history follow-up", async () => {
+    const settings = config();
+    const onlyReasoning = [{
+      type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB,
+    }];
+    handler = (url, body) => {
+      if (url.endsWith("/responses/compact")) {
+        return new Response(JSON.stringify({ error: { message: "Missing endpoint fixture." } }), {
+          status: 404, headers: { "content-type": "application/json" },
+        });
+      }
+      return JSON.stringify(body).includes(FOREIGN_BLOB) ? vetoed()() : compactOk()();
+    };
+    const first = await sendCompact(compactRequest(onlyReasoning), settings);
+    expect(first.status).toBe(400);
+    expect(sent.map(item => new URL(item.url).pathname)).toEqual(["/v1/responses/compact", "/v1/responses"]);
+    expect(sent[1]!.body.input).toContainEqual(compactPromptItem);
+    expect(JSON.stringify(sent[1]!.body)).toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain("compaction_trigger");
+    const second = await sendCompact(compactRequest(onlyReasoning), settings);
+    expect(second.status).toBe(400);
+    expect(await second.json()).toMatchObject({
+      error: {
+        code: "context_length_exceeded",
+        message: expect.stringContaining("Resume this conversation on the original provider or start from a readable summary."),
+      },
+    });
+    expect(sent).toHaveLength(2);
+  });
+
+  test("healthy native 404 fallback still compacts with readable history and synthetic prompt", async () => {
+    const settings = config();
+    handler = (url, _body) => {
+      if (url.endsWith("/responses/compact")) {
+        return new Response(JSON.stringify({ error: { message: "Missing endpoint fixture." } }), {
+          status: 404, headers: { "content-type": "application/json" },
+        });
+      }
+      return compactOk()();
+    };
+    const response = await sendCompact(compactRequest(), settings);
+    expect(response.status).toBe(200);
+    expect(sent.map(item => new URL(item.url).pathname)).toEqual(["/v1/responses/compact", "/v1/responses"]);
+    expect(sent[1]!.body.input).toContainEqual(compactPromptItem);
+    expect(JSON.stringify(sent[1]!.body)).toContain("Remember marker ALPHA-729.");
+    expect(JSON.stringify(sent[1]!.body)).toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain("compaction_trigger");
+  });
+
+  test.each([
+    { label: "native", settings: config() },
+    { label: "routed", settings: config({ native: false }) },
+  ])("blanket rejection memo with no readable history returns context error: $label", async row => {
+    const onlyReasoning = [{
+      type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB,
+    }];
+    answers.push(recoverableDecryptError(), responseOk());
+    const seeded = await sendResponses(responsesRequest(), row.settings);
+    expect(seeded.status).toBe(200);
+    expect(sent).toHaveLength(2);
+    const compact = await sendCompact(compactRequest(onlyReasoning), row.settings);
+    expect(compact.status).toBe(400);
+    expect(await compact.json()).toMatchObject({
+      error: {
+        code: "context_length_exceeded",
+        message: expect.stringContaining("Resume this conversation on the original provider or start from a readable summary."),
+      },
+    });
+    expect(sent).toHaveLength(2);
+  });
+});

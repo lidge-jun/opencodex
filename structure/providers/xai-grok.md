@@ -69,8 +69,16 @@ original 400. The passthrough remembers up to 256 distinct reasoning digests for
 thread and serving identity. A client-initiated follow-up omits only matching fragments and their
 item IDs. If the observation or its union with a live selection cannot fit, the entire observation
 is skipped. Existing entries keep their expiry. A veto cannot create or renew a blanket rejection.
-A compaction-blob refusal, another status or another wording records nothing. Coverage comes from
-`tests/responses/responses-xai-ciphertext-veto-memo.test.ts`.
+A compaction-blob refusal, another status or another wording records nothing. Custom gateway native compact and
+routed compact use the same memo: native compact records it from the untouched buffered refusal
+using the send's own outbound body and bound scope, then applies the selective reader after final
+route binding to a fresh per-attempt body copy; routed compact records it in
+`src/server/responses/adapter-dispatch.ts`. If applying a rejection memo leaves no readable
+continuation, including a blanket memo or a routed compact whose only client history was the
+refused item, compaction returns HTTP 400 `context_length_exceeded` with advice to resume on the
+original provider or start from a readable summary; routed compaction sends its synthetic prompt
+but does not count it as readable conversation history. Coverage comes from `tests/responses/responses-xai-ciphertext-veto-memo.test.ts` and
+`tests/responses/responses-xai-compact-ciphertext-veto.test.ts`.
 
 ### Reasoning-model sampling parameters
 

@@ -32,6 +32,12 @@ import { localAcpPreflightResponse } from "./vibe-acp-preflight";
 import { commandCodeDecisionRouteRefusal } from "./command-code-decision-refusal";
 import { runTurnAdapterSseResponses } from "./core-lifetime";
 import { wrapSessionInspectorResponse } from "../../session-inspector/request-log-hook";
+import {
+  compactReplayBodyHasReadableContinuation,
+  compactReplayRejectionMemoApplied,
+  COMPACT_CONTEXT_UNAVAILABLE_MESSAGE,
+} from "./core-replay";
+import { jsonProviderContextOverflowResponse } from "./context-overflow";
 
 /** Compose request phases while retaining the original admission-finally ownership. */
 export async function handleResponsesInner(
@@ -56,8 +62,27 @@ export async function handleResponsesInner(
     // reported as a compaction-recovery source route either.
     const decisionRefusal = commandCodeDecisionRouteRefusal(requestState.route.provider, requestState.parsed.modelId, logCtx);
     if (decisionRefusal) return decisionRefusal;
+    const routedCompactReplayGuard = options.compactionRecoveryKind === "compaction-v1"
+      && requestState.parsed._compactionRequest === true;
+    const compactReplayInputBefore = routedCompactReplayGuard
+      ? (() => {
+        const input = (requestState.parsed._rawBody as { input?: unknown } | undefined)?.input;
+        return Array.isArray(input) ? [...input] : undefined;
+      })()
+      : undefined;
     const transportState = await prepareResponsesTransport(requestContext, admissionState, requestState);
     if (transportState instanceof Response) return markProxyError(transportState);
+    if (routedCompactReplayGuard
+      && compactReplayRejectionMemoApplied({
+        beforeInput: compactReplayInputBefore,
+        afterBody: requestState.parsed._rawBody,
+        scope: requestState.parsed._reasoningReplayScope,
+      })
+      && !compactReplayBodyHasReadableContinuation(requestState.parsed._rawBody, {
+        stripReasoningCiphertext: requestState.parsed._stripReasoningEncryptedContent === true,
+      })) {
+      return jsonProviderContextOverflowResponse(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE);
+    }
     const agyAcpRefusal = localAcpPreflightResponse({
       adapterName: transportState.runTurnAdapter.name, requestHeaders: req.headers,
       forwardHeaders: requestState.selectedForwardHeaders, body: requestState.parsed._rawBody, comboAttempt: options.comboAttempt === true,
