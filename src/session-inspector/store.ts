@@ -1280,15 +1280,13 @@ function clearStoredSnapshots(stems: Set<string>, beforeRemove?: (path: string) 
   const storage = snapshotDirectory(sessionsDir());
   if (!storage) return true;
   const { dir } = storage;
-  return storage.clear(remove => {
+  return storage.clear((names, remove) => {
     let complete = true;
-    for (const name of readdirSync(dir)) {
+    for (const name of names) {
       const stem = snapshotStem(name);
       if (!stem) continue;
       try {
-        const path = join(dir, name);
-        if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
-        beforeRemove?.(path);
+        beforeRemove?.(join(dir, name));
         remove(name);
         stems.add(stem);
       } catch {

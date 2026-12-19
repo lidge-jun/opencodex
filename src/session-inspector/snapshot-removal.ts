@@ -1,11 +1,13 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { sameFileIdentity } from "../lib/file-identity";
+import { isWindowsReparsePoint, nativeReparseProbeApplies } from "../lib/private-sqlite-path";
+import { darwinSnapshotNames } from "./snapshot-removal-darwin";
 import { withWindowsSnapshotRemoval } from "./snapshot-removal-windows";
 
 type Remove = (name: string) => void;
 
-function withPosixSnapshotRemoval<T>(dir: string, expected: { dev: bigint; ino: bigint }, run: (remove: Remove) => T): T {
+function withPosixSnapshotRemoval<T>(dir: string, expected: { dev: bigint; ino: bigint }, run: (names: Iterable<string>, remove: Remove) => T): T {
   if (process.platform !== "linux" && process.platform !== "darwin") throw new Error("Snapshot handles unavailable");
   const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
@@ -20,7 +22,9 @@ function withPosixSnapshotRemoval<T>(dir: string, expected: { dev: bigint; ino: 
       libc = open(process.arch === "x64" ? "/lib/ld-musl-x86_64.so.1" : "/lib/ld-musl-aarch64.so.1");
     }
     try {
-      return run(name => {
+      const names = process.platform === "darwin" ? darwinSnapshotNames(fd)
+        : readdirSync("/proc/self/fd/" + fd, { withFileTypes: true }).filter(entry => entry.isFile()).map(entry => entry.name);
+      return run(names, name => {
         if (libc.symbols.unlinkat(fd, Buffer.from(name + "\0"), 0) !== 0) throw new Error("Snapshot removal failed");
       });
     } finally {
@@ -36,7 +40,10 @@ export function snapshotDirectory(dir: string) {
   const inspector = dirname(dir);
   const inspect = (path: string) => {
     const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-    if (stat && (!stat.isDirectory() || stat.isSymbolicLink())) throw new Error("Invalid session storage directory");
+    if (stat && (!stat.isDirectory() || stat.isSymbolicLink()
+      || (nativeReparseProbeApplies(process.platform, process.arch) && isWindowsReparsePoint(path)))) {
+      throw new Error("Invalid session storage directory");
+    }
     return stat;
   };
   const parent = inspect(inspector);
@@ -52,10 +59,10 @@ export function snapshotDirectory(dir: string) {
       throw new Error("Session storage changed");
     }
   };
-  const clear = (run: (remove: Remove) => boolean) => {
-    function visit(remove: Remove) {
+  const clear = (run: (names: Iterable<string>, remove: Remove) => boolean) => {
+    function visit(names: Iterable<string>, remove: Remove) {
       check();
-      const result = run(name => {
+      const result = run(names, name => {
         if (!/^[A-Za-z0-9_-]{1,80}\.json(?:\.gz)?$/.test(name)) throw new Error("Invalid snapshot name");
         check();
         remove(name);
@@ -64,7 +71,7 @@ export function snapshotDirectory(dir: string) {
       return result;
     }
     return process.platform === "win32"
-      ? withWindowsSnapshotRemoval(dirname(inspector), visit)
+      ? withWindowsSnapshotRemoval(dirname(inspector), parent, sessions, visit)
       : withPosixSnapshotRemoval(dir, sessions, visit);
   };
   return { dir, clear };

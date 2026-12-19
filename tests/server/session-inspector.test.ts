@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,8 @@ import {
   updateSessionInspectorSettings,
 } from "../../src/session-inspector";
 import { setSessionInspectorDirHardenerForTests, setSessionInspectorLoadLimitsForTests } from "../../src/session-inspector/store";
+import * as pathAttributes from "../../src/lib/private-sqlite-path";
+import { withWindowsSnapshotRemoval } from "../../src/session-inspector/snapshot-removal-windows";
 import {
   recordSessionInspectorPayload,
   rememberSessionInspectorIngress,
@@ -1482,6 +1484,58 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     }
     expect(clearCapturedSessions()).toBe(1);
     expect(existsSync(file)).toBe(false);
+  });
+
+  test("clear enumerates more than one page of managed entries and leaves other types alone", () => {
+    const dir = sessionsPath();
+    mkdirSync(join(dir, "folder.json"), { recursive: true });
+    writeFileSync(join(dir, "unrelated.txt"), "preserve");
+    for (let i = 0; i < 300; i++) writeFileSync(join(dir, String(i).padStart(80, "a") + ".json"), "");
+    expect(clearCapturedSessions()).toBe(300);
+    expect(readdirSync(dir).sort()).toEqual(["folder.json", "unrelated.txt"]);
+  });
+
+  test.skipIf(process.platform !== "win32")("Windows validates both pinned identities before enumeration", () => {
+    const root = join(tempHome, "session-inspector");
+    mkdirSync(sessionsPath(), { recursive: true });
+    const inspector = statSync(root, { bigint: true });
+    const sessions = statSync(sessionsPath(), { bigint: true });
+    let visited = false;
+    const visit = () => { visited = true; };
+    expect(() => withWindowsSnapshotRemoval(tempHome, { dev: inspector.dev, ino: inspector.ino + 1n }, sessions, visit)).toThrow();
+    expect(() => withWindowsSnapshotRemoval(tempHome, inspector, { dev: sessions.dev + 1n, ino: sessions.ino }, visit)).toThrow();
+    expect(visited).toBe(false);
+    withWindowsSnapshotRemoval(tempHome, inspector, sessions, visit);
+    expect(visited).toBe(true);
+  });
+
+  test.skipIf(process.platform !== "win32")("native reparse attributes keep ordinary-looking directories out of all three paths", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("tagged");
+    resetSessionInspectorForTests();
+    const probe = spyOn(pathAttributes, "isWindowsReparsePoint").mockImplementation(path => path === sessionsPath());
+    try {
+      expect(listCapturedSessions()).toEqual([]);
+      expect(getSessionInspectorSettingsState().hasStoredSnapshots).toBe(false);
+      expect(() => clearCapturedSessions()).toThrow("Invalid session storage directory");
+      expect(existsSync(join(sessionsPath(), "tagged.json.gz"))).toBe(true);
+    } finally { probe.mockRestore(); }
+  });
+
+  test.skipIf(process.platform !== "win32")("clear and retry while another Windows reader holds a snapshot", async () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("reader");
+    const file = join(sessionsPath(), "reader.json.gz");
+    const fd = openSync(file, "r");
+    try {
+      const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+      expect(res?.status).toBe(200);
+      expect(readdirSync(sessionsPath())).not.toContain("reader.json.gz");
+      expect(clearCapturedSessions()).toBe(0);
+      resetSessionInspectorForTests();
+      expect(listCapturedSessions()).toEqual([]);
+      expect(getSessionInspectorSettingsState().hasStoredSnapshots).toBe(false);
+    } finally { closeSync(fd); }
   });
 
   test("clear leaves a redirected snapshot directory untouched", async () => {
