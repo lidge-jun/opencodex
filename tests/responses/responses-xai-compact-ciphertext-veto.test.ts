@@ -7,7 +7,7 @@ import { resetThoughtSignatureReplayForTests } from "../../src/responses/thought
 import { handleResponsesCompact } from "../../src/server/responses";
 import { handleResponses } from "../../src/server/responses/core";
 import { clearCompactHandoffRoutesForTests } from "../../src/server/responses/compact";
-import { COMPACT_PROMPT } from "../../src/responses/compaction";
+import { COMPACT_PROMPT, OPAQUE_COMPACTION_NOTE } from "../../src/responses/compaction";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeCompactionFixture } from "../helpers/compaction-routing-fixtures";
@@ -69,14 +69,26 @@ afterEach(async () => {
   await removeCompactionFixture(testDir);
 });
 
-function config(options: { native?: boolean; baseUrl?: string; apiKey?: string; decodes?: boolean } = {}): OcxConfig {
+function config(options: {
+  native?: boolean;
+  baseUrl?: string;
+  apiKey?: string;
+  decodes?: boolean;
+  preserveReasoningContent?: boolean;
+  dropReasoningItems?: boolean;
+  adapter?: string;
+  modelAdapter?: string;
+} = {}): OcxConfig {
   return {
     defaultProvider: PROVIDER,
     providers: { [PROVIDER]: {
-      adapter: "openai-responses", baseUrl: options.baseUrl ?? "https://api.x.ai/v1", authMode: "key",
+      adapter: options.adapter ?? "openai-responses", baseUrl: options.baseUrl ?? "https://api.x.ai/v1", authMode: "key",
       apiKey: options.apiKey ?? "test-xai-key",
       ...(options.native === false ? {} : { supportsNativeCompactEndpoint: true }),
       ...(options.decodes === true ? { decodesNativeCompactionBlobs: true } : {}),
+      ...(options.preserveReasoningContent === true ? { preserveResponsesReasoningContent: true } : {}),
+      ...(options.dropReasoningItems === true ? { dropResponsesReasoningItems: true } : {}),
+      ...(options.modelAdapter ? { modelAdapters: { "grok-4.7": options.modelAdapter } } : {}),
     } },
   } as OcxConfig;
 }
@@ -116,7 +128,8 @@ function vetoed(body: string = XAI_DECRYPT_ERROR, status = 400): () => Response 
   return () => new Response(body, { status, headers: { "content-type": "application/json", "x-should-retry": "false" } });
 }
 
-function recoverableDecryptError(): () => Response {
+/** A recoverable decrypt refusal seeds the blanket memo for the serving identity. */
+function seedBlanketMemo(): () => Response {
   return () => new Response(XAI_DECRYPT_ERROR, { status: 400, headers: { "content-type": "application/json" } });
 }
 
@@ -143,6 +156,16 @@ async function sendResponses(request: Request, settings = config()): Promise<Res
   const response = await handleResponses(request, settings, { model: "", provider: "" });
   await response.clone().text();
   return response;
+}
+
+async function expectContextUnavailable(response: Response): Promise<void> {
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({
+    error: {
+      code: "context_length_exceeded",
+      message: expect.stringContaining("Resume this conversation on the original provider or start from a readable summary."),
+    },
+  });
 }
 
 describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
@@ -438,11 +461,11 @@ describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
   test.each([
     { label: "native", settings: config() },
     { label: "routed", settings: config({ native: false }) },
-  ])("blanket rejection memo with no readable history returns context error: $label", async row => {
+  ])("rejection memo with no readable history returns context error: $label", async row => {
     const onlyReasoning = [{
       type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB,
     }];
-    answers.push(recoverableDecryptError(), responseOk());
+    answers.push(seedBlanketMemo(), responseOk());
     const seeded = await sendResponses(responsesRequest(), row.settings);
     expect(seeded.status).toBe(200);
     expect(sent).toHaveLength(2);
@@ -454,6 +477,125 @@ describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
         message: expect.stringContaining("Resume this conversation on the original provider or start from a readable summary."),
       },
     });
+    expect(sent).toHaveLength(2);
+  });
+
+  test.each([
+    { label: "native", settings: config() },
+    { label: "routed", settings: config({ native: false }) },
+  ])("empty messages and captured control items do not satisfy the guard: $label", async row => {
+    const controlOnly = [
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      { type: "message", role: "user", content: [] },
+      { type: "message", role: "user", content: "   " },
+    ];
+    answers.push(vetoed());
+    expect((await sendCompact(compactRequest(controlOnly), row.settings)).status).toBe(400);
+    await expectContextUnavailable(await sendCompact(compactRequest(controlOnly), row.settings));
+    expect(sent).toHaveLength(1);
+
+    if (row.label === "routed") {
+      // additional_tools is stripped by routed xAI serialization, so it cannot keep a
+      // contextless follow-up alive even though it is accepted as a client input item.
+      const controlOnlyFollowUp = [
+        { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+        { type: "additional_tools", tools: [{ type: "function", name: "lookup" }] },
+        { type: "configuration_update", reasoning: { effort: "high" } },
+      ];
+      await expectContextUnavailable(await sendCompact(compactRequest(controlOnlyFollowUp), row.settings));
+      expect(sent).toHaveLength(1);
+    }
+  });
+
+  test.each([
+    { label: "native", settings: config() },
+    { label: "routed", settings: config({ native: false }) },
+  ])("blanket memo ignores reasoning content the destination blanks: $label", async row => {
+    const reasoningOnly = [{
+      type: "reasoning", id: FOREIGN_ID, summary: [], content: [{ type: "reasoning_text", text: "remaining context" }],
+    }];
+    answers.push(seedBlanketMemo(), responseOk());
+    expect((await sendResponses(responsesRequest(history()), row.settings)).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    await expectContextUnavailable(await sendCompact(compactRequest(reasoningOnly), row.settings));
+    expect(sent).toHaveLength(2);
+  });
+
+  test("routed guard retains plaintext reasoning only when the resolved destination preserves it", async () => {
+    const settings = config({ native: false, preserveReasoningContent: true });
+    const reasoningOnly = [{
+      type: "reasoning", id: FOREIGN_ID, summary: [], content: [{ type: "reasoning_text", text: "remaining context" }],
+    }];
+    answers.push(seedBlanketMemo(), responseOk(), compactOk());
+    expect((await sendResponses(responsesRequest(history()), settings)).status).toBe(200);
+    expect((await sendCompact(compactRequest(reasoningOnly), settings)).status).toBe(200);
+    expect(sent).toHaveLength(3);
+    const reasoning = reasoningItems(sent[2]!.body)[0]!;
+    expect(reasoning.content).toEqual([{ type: "reasoning_text", text: "remaining context" }]);
+  });
+
+  test("routed guard ignores reasoning content when the resolved destination drops reasoning items", async () => {
+    const seedSettings = config({ native: false });
+    const settings = config({ native: false, preserveReasoningContent: true, dropReasoningItems: true });
+    const reasoningOnly = [{
+      type: "reasoning", id: FOREIGN_ID, summary: [], content: [{ type: "reasoning_text", text: "remaining context" }],
+    }];
+    answers.push(seedBlanketMemo(), responseOk());
+    const seeded = await sendResponses(responsesRequest(history()), seedSettings);
+    if (seeded.status !== 200) throw new Error(`seed ${seeded.status}: ${await seeded.clone().text()}`);
+    expect(seeded.status).toBe(200);
+    await expectContextUnavailable(await sendCompact(compactRequest(reasoningOnly), settings));
+    expect(sent).toHaveLength(2);
+  });
+
+  test("routed guard retains reasoning summary text even when raw content is blanked", async () => {
+    const settings = config({ native: false });
+    const summaryOnly = [{
+      type: "reasoning", id: FOREIGN_ID, summary: [{ type: "summary_text", text: "kept summary" }],
+      content: [{ type: "reasoning_text", text: "private raw text" }],
+    }];
+    answers.push(seedBlanketMemo(), responseOk(), compactOk());
+    expect((await sendResponses(responsesRequest(history()), settings)).status).toBe(200);
+    expect((await sendCompact(compactRequest(summaryOnly), settings)).status).toBe(200);
+    expect(sent).toHaveLength(3);
+    expect(reasoningItems(sent[2]!.body)[0]).toMatchObject({ summary: [{ type: "summary_text", text: "kept summary" }] });
+    expect(reasoningItems(sent[2]!.body)[0]!.content).toEqual([]);
+  });
+
+  test("routed guard preserves real messages, tool exchanges, and readable compaction payloads", async () => {
+    const seedSettings = config({ native: false });
+    const settings = config({ native: false, decodes: true });
+    const cases = [
+      { label: "message", input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "keep me" }] }], value: "keep me" },
+      { label: "tool exchange", input: [...history().slice(2, 4)], value: "recorded result" },
+      { label: "portable compaction", input: [{ type: "compaction", encrypted_content: "ocx1:" + Buffer.from("portable summary").toString("base64") }], value: "portable summary" },
+      { label: "opaque compaction", input: [OPAQUE_COMPACTION], value: OPAQUE_COMPACTION_NOTE },
+    ];
+    for (const item of cases) {
+      sent = [];
+      clearReasoningReplayCacheForTests();
+      answers = [seedBlanketMemo(), responseOk(), compactOk()];
+      const seeded = await sendResponses(responsesRequest(history()), seedSettings);
+      if (seeded.status !== 200) throw new Error(`seed ${seeded.status}: ${await seeded.clone().text()}`);
+      expect(seeded.status).toBe(200);
+      expect((await sendCompact(compactRequest(item.input), settings)).status).toBe(200);
+      expect(sent).toHaveLength(3);
+      expect(JSON.stringify(sent[2]!.body)).toContain(item.value);
+    }
+  });
+
+  test("blanket memo keeps a forced xAI wire on the native compact path and rejects content-only reasoning", async () => {
+    const settings = config({ adapter: "openai-chat", modelAdapter: "openai-responses" });
+    const reasoningOnly = [{
+      type: "reasoning", id: FOREIGN_ID, summary: [], content: [{ type: "reasoning_text", text: "remaining context" }],
+    }];
+    answers.push(seedBlanketMemo(), responseOk());
+    const seeded = await sendResponses(responsesRequest(history()), settings);
+    if (seeded.status !== 200) throw new Error(`seed ${seeded.status}: ${await seeded.clone().text()}`);
+    expect(seeded.status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.url).toBe("https://api.x.ai/v1/responses");
+    await expectContextUnavailable(await sendCompact(compactRequest(reasoningOnly), settings));
     expect(sent).toHaveLength(2);
   });
 });

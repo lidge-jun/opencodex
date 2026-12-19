@@ -206,10 +206,57 @@ export class NativeCompactContextUnavailableError extends Error {
   }
 }
 
-/** Whether any input item remains readable after compact replay memo handling. */
+const COMPACT_CONTROL_INPUT_TYPES = new Set([
+  "additional_tools",
+  "compaction_trigger",
+  "configuration_update",
+]);
+
+const nonBlankString = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+
+/** Whether a message item carries content the destination can actually read. */
+function messageHasUsableContent(content: unknown): boolean {
+  if (nonBlankString(content)) return true;
+  if (!Array.isArray(content)) return false;
+  return content.some(part => {
+    if (!part || typeof part !== "object" || Array.isArray(part)) return false;
+    const record = part as Record<string, unknown>;
+    switch (record.type) {
+      case "text":
+      case "input_text":
+      case "output_text":
+        return nonBlankString(record.text);
+      case "refusal":
+        return nonBlankString(record.refusal);
+      case "input_image":
+        return nonBlankString(record.image_url) || nonBlankString(record.file_id);
+      case "input_video":
+        return nonBlankString(record.video_url) || nonBlankString(record.file_id);
+      case "input_video_reference":
+        return nonBlankString(record.file_id);
+      case "input_audio":
+        return nonBlankString(record.audio_url);
+      case "input_file":
+        return nonBlankString(record.file_id) || nonBlankString(record.filename) || nonBlankString(record.file_data);
+      default:
+        return false;
+    }
+  });
+}
+
+/**
+ * Whether any input item remains readable after compact replay memo handling. Native compact calls
+ * this on the serialized body. Routed compact calls it before serialization and therefore tells it
+ * which reasoning fields that destination preserves; control items never count as history.
+ */
 export function compactReplayBodyHasReadableContinuation(
   body: unknown,
-  options: { stripReasoningCiphertext?: boolean } = {},
+  options: {
+    stripReasoningCiphertext?: boolean;
+    ignoreReasoningContent?: boolean;
+    ignoreReasoningItems?: boolean;
+  } = {},
 ): boolean {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
   const input = (body as { input?: unknown }).input;
@@ -222,11 +269,16 @@ export function compactReplayBodyHasReadableContinuation(
   return input.some(item => {
     if (item === null || typeof item !== "object" || Array.isArray(item)) return false;
     const record = item as Record<string, unknown>;
-    if (record.type === "compaction_trigger") return false;
-    if (record.type !== "reasoning") return true;
+    const type = typeof record.type === "string"
+      ? record.type : typeof record.role === "string" ? "message" : undefined;
+    if (!type || COMPACT_CONTROL_INPUT_TYPES.has(type)) return false;
+    if (type === "message") return messageHasUsableContent(record.content);
+    if (type !== "reasoning") return true;
+    if (options.ignoreReasoningItems) return false;
     return (!options.stripReasoningCiphertext
         && typeof record.encrypted_content === "string" && record.encrypted_content.length > 0)
-      || hasText(record.summary) || hasText(record.content);
+      || hasText(record.summary)
+      || (!options.ignoreReasoningContent && hasText(record.content));
   });
 }
 

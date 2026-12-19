@@ -72,6 +72,12 @@ export async function handleResponsesInner(
       : undefined;
     const transportState = await prepareResponsesTransport(requestContext, admissionState, requestState);
     if (transportState instanceof Response) return markProxyError(transportState);
+    const routedCompactProvider = transportState.initialAdapterProvider;
+    const routedResponsesAdapter = transportState.adapter.name === "openai-responses";
+    // Every Responses serializer uses the same destination-preserve gate; translated adapters
+    // rebuild reasoning from parsed context and never consume the raw content channel this way.
+    const routedPreservesReasoningContent = !routedResponsesAdapter
+      || routedCompactProvider.preserveResponsesReasoningContent === true;
     if (routedCompactReplayGuard
       && compactReplayRejectionMemoApplied({
         beforeInput: compactReplayInputBefore,
@@ -80,6 +86,8 @@ export async function handleResponsesInner(
       })
       && !compactReplayBodyHasReadableContinuation(requestState.parsed._rawBody, {
         stripReasoningCiphertext: requestState.parsed._stripReasoningEncryptedContent === true,
+        ignoreReasoningContent: !routedPreservesReasoningContent,
+        ignoreReasoningItems: routedResponsesAdapter && routedCompactProvider.dropResponsesReasoningItems === true,
       })) {
       return jsonProviderContextOverflowResponse(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE);
     }

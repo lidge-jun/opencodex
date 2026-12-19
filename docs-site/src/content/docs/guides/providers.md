@@ -144,13 +144,17 @@ Other include entries are preserved; an empty result omits the field. Other prov
 
 If xAI returns HTTP 400 because it cannot decrypt earlier reasoning and disallows a retry,
 OpenCodex returns the error without resending. On your next request in the same thread to the
-same destination, model and account, it omits only matching reasoning fragments and their IDs.
+same destination, model and account, it fingerprints every reasoning ciphertext sent in the
+rejected outbound request and omits matching items and their IDs. xAI does not identify which
+ciphertext failed, so a valid ciphertext that accompanied the refused one can also be omitted.
 It remembers up to 256 distinct fingerprints for five minutes. If adding a refusal would exceed
 that limit, it keeps the previous selection unchanged, so the same error may recur.
 The same memo applies to `/v1/responses/compact`: an independent follow-up in the same thread and
-serving route omits the refused fragments and their IDs before compaction. If only unreadable
+serving route omits matching ciphertexts and their IDs before compaction. If only unreadable
 reasoning remains, the proxy returns `context_length_exceeded` advising you to resume on the
-original provider or start from a readable summary. Compaction errors do not create these entries.
+original provider or start from a readable summary. This reasoning-decryption refusal records the
+same memo on `/v1/responses/compact` too. Errors decoding an opaque compaction item do not create
+these entries.
 
 ## Auth modes
 

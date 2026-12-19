@@ -189,15 +189,21 @@ A vetoed opaque-state refusal is never rebuilt or resent. For xAI's exact HTTP 4
 decrypt refusal, `rememberVetoedReasoningCiphertextRejection` in
 `src/server/responses/core-opaque-recovery.ts` records digests of the reasoning ciphertext that
 request sent, keyed to the thread and serving identity for five minutes, and the original failure
-is returned unchanged. A later request from the client omits only the recorded fragments and their
-IDs. An observation that cannot be stored selectively leaves any prior entry and its expiry unchanged.
-Other statuses and wordings record nothing. Gateway native compact classifies the same veto from
+is returned unchanged. The observation fingerprints every reasoning `encrypted_content` in the rejected
+outbound request because xAI does not identify the failing value. A later request from the client
+omits matching items and their IDs, including a valid ciphertext that accompanied the refused one.
+An observation that cannot be stored selectively leaves any prior entry and its expiry unchanged.
+Other statuses and wordings, including an opaque compaction-blob decode refusal, record nothing. Gateway native compact classifies the same veto from
 its untouched buffered response against the send's own serialized attempt record and applies the
 rejection memo per attempt before serialization; routed compact records the same veto in
 `src/server/responses/adapter-dispatch.ts` before the vetoed loop exits. If applying a rejection
 memo leaves no readable continuation, compact returns HTTP 400 `context_length_exceeded` with
-advice to resume on the original provider or start from a readable summary; routed compaction's
-synthetic prompt is not counted as readable conversation history. See
+advice to resume on the original provider or start from a readable summary. Native compact checks
+the serialized body. Routed compact checks the bound request body before adapter serialization and
+uses the same resolved-destination policy for reasoning `content` (preserved only when
+`preserveResponsesReasoningContent` permits it) and reasoning-item drops. Empty messages,
+`compaction_trigger`, `additional_tools`, and `configuration_update` never count as readable
+history; routed compaction's synthetic prompt is also excluded. See
 [xAI ciphertext refusals](../providers/xai-grok.md#reasoning-ciphertext-refusal).
 
 When an emergency compaction attempt carries a replay veto, compaction recovery publishes a
