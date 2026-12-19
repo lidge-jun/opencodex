@@ -942,7 +942,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
         if (!postUpdateLauncherUsable || !existsSync(postUpdateLauncher)) return fail("launcher-unavailable");
         if (!homePolicy.authorizeMutation("service")) return fail("service-authority-refused");
         // Recheck the endpoint is still dead immediately before the only service mutation.
-        if (probeProxyLiveness(bakePort, bakeHostname) !== "dead") return fail("endpoint-reappeared");
+        // Foreign and unreadable listeners are not absence: leave repair to manual recovery.
+        if (probeProxyEndpoint(bakePort, bakeHostname) !== "dead") return fail("endpoint-reappeared");
         const prevBake = process.env.OCX_BAKE_PORT;
         process.env.OCX_BAKE_PORT = String(bakePort);
         try {

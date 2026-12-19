@@ -84,7 +84,7 @@ const stopMessages = new Map([
   }],
   ["unbound-wrapper", {
     message: "OpenCodex could not verify ownership of the Windows service wrapper.",
-    action: "End the wscript.exe/cmd.exe wrapper running this home's service script, then run 'ocx stop' in the same Windows account",
+    action: "End the wscript.exe/cmd.exe wrapper running the service script for this installation, then run 'ocx stop' in the same Windows account",
   }],
   ["unverified-budget", {
     message: "The remaining time was insufficient to verify the Windows service stop.",

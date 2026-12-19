@@ -4,7 +4,7 @@ import { createSupervisionLatch, inspectDesktopSupervision } from "../service/de
 import { manualUpdateFailureGuidance } from "./update-failure-guidance.mjs";
 import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "./stop-contract.mjs";
 import { proxyIdentityAt } from "../server/proxy-liveness";
-import { probeProxyLiveness } from "./proxy-liveness-probe.mjs";
+import { probeProxyEndpoint, probeProxyLiveness } from "./proxy-liveness-probe.mjs";
 import { verifyOrchestratedInstall } from "./orchestrated-tree.mjs";
 import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from "./stop-decision.mjs";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
@@ -801,7 +801,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         return { ok: false, reason: "version-unverified" };
       }
       // Recheck the endpoint is still dead immediately before the only service mutation.
-      if (probeProxyLiveness(capturedListen.port, capturedListen.hostname) !== "dead") return { ok: false, reason: "endpoint-reappeared" };
+      // Foreign and unreadable listeners are not absence: leave repair to manual recovery.
+      if (probeProxyEndpoint(capturedListen.port, capturedListen.hostname) !== "dead") return { ok: false, reason: "endpoint-reappeared" };
       const { serviceReinstallArgs, isServiceViable, installedServiceListenPort } = await import("../service");
       const prevBake = process.env.OCX_BAKE_PORT;
       process.env.OCX_BAKE_PORT = String(capturedListen.port);

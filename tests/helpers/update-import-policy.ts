@@ -113,7 +113,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { manualUpdateFailureGuidance } from \"./update-failure-guidance.mjs\";",
     "import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from \"./stop-contract.mjs\";",
     "import { proxyIdentityAt } from \"../server/proxy-liveness\";",
-    "import { probeProxyLiveness } from \"./proxy-liveness-probe.mjs\";",
+    "import { probeProxyEndpoint, probeProxyLiveness } from \"./proxy-liveness-probe.mjs\";",
     "import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from \"./stop-decision.mjs\";",
     "import { existsSync, readFileSync, readdirSync } from \"node:fs\";",
     "import { fileURLToPath } from \"node:url\";",

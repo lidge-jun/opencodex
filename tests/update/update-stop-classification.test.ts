@@ -113,7 +113,7 @@ describe("Windows dashboard pre-update stop reporting", () => {
     expect(dashboardStopFailureMessage("access-denied")).toContain(
       "Run 'ocx stop' from an elevated terminal in the same Windows account.");
     expect(dashboardStopFailureMessage("unbound-wrapper")).toContain(
-      "End the wscript.exe/cmd.exe wrapper running this home's service script, then run 'ocx stop' in the same Windows account.");
+      "End the wscript.exe/cmd.exe wrapper running the service script for this installation, then run 'ocx stop' in the same Windows account.");
     expect(dashboardStopFailureMessage("evidence-unreadable")).toContain(
       "Check 'ocx service status' and the stop message, then run 'ocx stop' in the same Windows account.");
     expect(dashboardStopFailureMessage("unverified-budget")).toContain(
@@ -216,6 +216,36 @@ describe("Windows dashboard pre-update stop reporting", () => {
       });
       const job = JSON.parse(readFileSync(updateJobPath(), "utf8"));
       expect(job).toMatchObject({ status: "failed", exitCode: 1, error: dashboardStopFailureMessage(null, "service") });
+    } finally {
+      temp.remove();
+    }
+  });
+
+  test("a dashboard job keeps the unbound-wrapper recovery text through persisted job sanitization", async () => {
+    const temp = createTempHome("ocx-stop-unbound-wrapper-");
+    try {
+      await runGuiUpdateWorker("stop-unbound-wrapper", "latest", true, {
+        checkForUpdateFn: () => ({
+          currentVersion: "2.7.40", latestVersion: "2.7.41", channel: "latest", installer: "pnpm",
+          updateAvailable: true, canUpdate: true, command: "node /old/bin/ocx.mjs update --tag latest",
+          releaseNotesUrl: "https://github.com/lidge-jun/opencodex/releases/latest",
+        }),
+        resolvePnpmOwnerFn: () => ({ ok: true as const, owner: {
+          commandPath: "/pnpm/owner/bin/pnpm", packagePath: "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex",
+          globalDir: "/pnpm/owner/global", globalRoot: "/pnpm/owner/global/v11", globalBinDir: "/pnpm/owner/bin",
+        } }),
+        resolvePnpmActiveLauncherFn: () => "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex/bin/ocx.mjs",
+        integrityFn: () => ({ ok: true as const, integrity: "sha512-testfixturevalue000000000" }),
+        serviceHomeAuthorityFn: () => ({ kind: "absent" }),
+        launcherSupportsUpdateHomeFn: () => true,
+        trayHandoffFn: () => ({ installed: false, running: false, stopBeforeReplacement: false,
+          refreshAfterReplacement: false, restoreOnFailure: false, installArgs: ["tray", "install", "--no-start"] }),
+        runCommandFn: () => ({ status: 1, signal: null, stopReason: "unbound-wrapper" as const }),
+      });
+      const job = JSON.parse(readFileSync(updateJobPath(), "utf8"));
+      expect(job).toMatchObject({ status: "failed", exitCode: 1, error: dashboardStopFailureMessage("unbound-wrapper") });
+      expect(job.error).toContain("service script for this installation");
+      expect(job.error).not.toContain("<withheld");
     } finally {
       temp.remove();
     }

@@ -424,7 +424,7 @@ test("production Node certified service recovery verifies healthy version and fa
     statusDoc?: unknown;
     currentOwner?: { ownership: unknown; ownershipUnknown: boolean };
     launcherUsable?: boolean;
-    preLiveness?: "live" | "dead" | "unknown";
+    preEndpoint?: "live" | "dead" | "foreign" | "unknown";
   } = {}) {
     const calls: Array<{ args: string[]; env: Record<string, string | undefined>; bake: string | undefined }> = [];
     let releases = 0;
@@ -443,7 +443,7 @@ test("production Node certified service recovery verifies healthy version and fa
       mutationChildEnvironment: () => ({}),
       currentPackageVersion: () => "1.2.3",
       UPDATED_STATUS_PROBE_MS: 12_345, bakePort: 10100, bakeHostname: "127.0.0.1",
-      probeProxyLiveness: () => options.preLiveness ?? "dead",
+      probeProxyEndpoint: () => options.preEndpoint ?? "dead",
       spawnSync: (_file: string, args: string[], spawnOptions: { env?: Record<string, string | undefined>; windowsHide?: boolean }) => {
         calls.push({ args, env: spawnOptions.env ?? {}, bake: processEnv.OCX_BAKE_PORT });
         if (args[1] === "service") return { status: options.serviceStatus ?? 0 };
@@ -476,9 +476,11 @@ test("production Node certified service recovery verifies healthy version and fa
   const ownershipChanged = await runRecovery({ currentOwner: { ownership: { owner: "desktop" }, ownershipUnknown: false } });
   expect(ownershipChanged.result).toEqual({ ok: false, reason: "runtime-ownership-changed" });
   expect(ownershipChanged.calls).toEqual([]);
-  const endpointReappeared = await runRecovery({ preLiveness: "live" });
-  expect(endpointReappeared.result).toEqual({ ok: false, reason: "endpoint-reappeared" });
-  expect(endpointReappeared.calls).toEqual([]);
+  for (const preEndpoint of ["live", "foreign", "unknown"] as const) {
+    const endpointReappeared = await runRecovery({ preEndpoint });
+    expect(endpointReappeared.result).toEqual({ ok: false, reason: "endpoint-reappeared" });
+    expect(endpointReappeared.calls).toEqual([]);
+  }
 });
 
 async function runBunStopScenario(options: {
@@ -586,7 +588,7 @@ test("production Bun certified service recovery verifies healthy version and fai
     identity?: { pid: number; version?: string } | null;
     ownershipChanged?: boolean;
     current?: string;
-    preLiveness?: "live" | "dead" | "unknown";
+    preEndpoint?: "live" | "dead" | "foreign" | "unknown";
     serviceViable?: boolean;
     servicePort?: number;
   } = {}) {
@@ -607,7 +609,7 @@ test("production Bun certified service recovery verifies healthy version and fai
       capturedListen: { hostname: "127.0.0.1", port: 10100 },
       process: { execPath: "fixture-bun", env: processEnv },
       updateChildStdio: () => "pipe",
-      probeProxyLiveness: () => options.preLiveness ?? "dead",
+      probeProxyEndpoint: () => options.preEndpoint ?? "dead",
       moduleIo: { service: async () => ({
         serviceReinstallArgs: () => ["service", "repair"],
         isServiceViable: () => options.serviceViable ?? true,
@@ -645,9 +647,11 @@ test("production Bun certified service recovery verifies healthy version and fai
   const changed = await runRecovery({ ownershipChanged: true });
   expect(changed.result).toEqual({ ok: false, reason: "runtime-ownership-changed" });
   expect(changed.calls).toEqual([]);
-  const endpointReappeared = await runRecovery({ preLiveness: "live" });
-  expect(endpointReappeared.result).toEqual({ ok: false, reason: "endpoint-reappeared" });
-  expect(endpointReappeared.calls).toEqual([]);
+  for (const preEndpoint of ["live", "foreign", "unknown"] as const) {
+    const endpointReappeared = await runRecovery({ preEndpoint });
+    expect(endpointReappeared.result).toEqual({ ok: false, reason: "endpoint-reappeared" });
+    expect(endpointReappeared.calls).toEqual([]);
+  }
 });
 
 test("production Node full stop refuses lost service permission before Windows wrapper cleanup", async () => {
