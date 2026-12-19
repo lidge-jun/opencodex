@@ -1578,6 +1578,10 @@ describe("session resume", () => {
       ["options without a model selector", [
         { id: "thought_level", name: "Thinking", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }] },
       ]],
+      ["a model selector with an unresolved current value", [
+        { id: "model", name: "Model", category: "model", type: "select", currentValue: "removed-model",
+          options: [{ value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }] },
+      ]],
     ] as const)("cold session/resume with %s falls back to full replay with long context", async (_label, configOptions) => {
       await seedLongConversation();
       const fallback = await run(script((frame, api) => {
@@ -1593,6 +1597,24 @@ describe("session resume", () => {
       expect(replay).toContain("TURN1_FINAL_ANSWER");
       expect(replay).toContain("TOOL_11_HEAD");
       expect(terminal(fallback)).toMatchObject([{ type: "done" }]);
+    });
+
+    test("ignores stale config updates from a rejected resume while full replay starts", async () => {
+      await seedLongConversation();
+      const fallback = await run(script((frame, api) => {
+        if (frame.method !== "session/resume") return false;
+        api.reply(frame.id, {
+          sessionId: frame.params.sessionId,
+          configOptions: [
+            { id: "thought_level", name: "Thinking", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }] },
+          ],
+        });
+        api.notify({ sessionUpdate: "config_option_update", configOptions: "malformed" }, frame.params.sessionId);
+        return true;
+      }, { resume: true }), { parsed: longFollowUp() });
+      expect(methods(fallback)).toEqual(["initialize", "session/resume", "session/new", "session/prompt"]);
+      expect(terminal(fallback)).toMatchObject([{ type: "done" }]);
+      expect(promptText(fallback.sent)).toContain("SECOND_FOLLOWUP_QUESTION");
     });
   });
 });

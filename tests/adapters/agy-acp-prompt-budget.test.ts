@@ -161,6 +161,33 @@ describe("buildAcpPrompt anchor selection and ingress diagnostics", () => {
     expect(stats[0]!.ingressBytes).toBe(withoutPrefixStats[0]!.ingressBytes + prefixBytes);
     expect(stats[0]!.promptBytes).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
   });
+  test("counts only the images kept in the delivered prompt when clipping drops an older image block", () => {
+    const stats: AcpPromptStats[] = [];
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const parsed = {
+      context: {
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "<environment_context><cwd>/old</cwd></environment_context>" },
+              { type: "image", imageUrl: png },
+            ],
+          },
+          { role: "user", content: "PRIOR_USER" },
+          { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "exec", arguments: {} }] },
+          { role: "toolResult", toolCallId: "t1", content: "x".repeat(MAX_ACP_PROMPT_BYTES + 5_000) },
+          { role: "user", content: "LATEST_USER" },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+
+    const blocks = acpPromptBlocks(parsed, false, undefined, s => stats.push(s));
+    expect(blocks.some(block => block.type === "image")).toBe(false);
+    expect(stats).toHaveLength(1);
+    expect(stats[0]!.images).toBe(0);
+    expect(blocks.map(block => block.type === "text" ? block.text : "").join("")).toContain("LATEST_USER");
+  });
   test("keeps a real request that consists solely of a supported tag as a priority anchor", () => {
     const filler = Array.from({ length: 6 }, (_, i) => [
       { role: "assistant" as const, content: [{ type: "toolCall" as const, id: `f${i}`, name: "exec", arguments: { i } }] },

@@ -600,11 +600,13 @@ export function buildAcpPrompt(
   }
   const totalBytes = blocks.reduce((sum, block, index) => sum + block.bytes + (index > 0 ? 2 : 0), 0);
   if (totalBytes <= budgetBytes) {
+    const body = blocks.map(block => block.text).join("\n\n");
     onStats?.({
       ingressBytes: totalBytes, promptBytes: totalBytes, budgetBytes, blocksTotal: blocks.length, blocksKept: blocks.length,
-      blocksDropped: 0, blocksClipped: 0, latestUserPreserved: latestUserBlock >= 0, latestUserClipped: false, images: 0,
+      blocksDropped: 0, blocksClipped: 0, latestUserPreserved: latestUserBlock >= 0, latestUserClipped: false,
+      images: imagePattern ? [...body.matchAll(imagePattern)].length : 0,
     });
-    return blocks.map(block => block.text).join("\n\n");
+    return body;
   }
 
   // Keep the decision, approved scope, paired call and outcome in order under pressure.
@@ -719,7 +721,7 @@ export function buildAcpPrompt(
       blocksClipped: [...kept].filter(([i, text]) => text !== blocks[i]!.text).length,
       latestUserPreserved: latestUserBlock >= 0 && kept.has(latestUserBlock),
       latestUserClipped: latestUserBlock >= 0 && kept.has(latestUserBlock) && kept.get(latestUserBlock) !== blocks[latestUserBlock]!.text,
-      images: 0,
+      images: imagePattern ? [...result.matchAll(imagePattern)].length : 0,
     };
     onClipped?.(stats);
     onStats?.(stats);
@@ -794,7 +796,6 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
     ingressBytes: stats.ingressBytes + prefixBytes,
     promptBytes: stats.promptBytes + prefixBytes,
     budgetBytes: MAX_ACP_PROMPT_BYTES,
-    images: images.length,
   });
   const text = buildAcpPrompt(
     { ...parsed, context: { ...parsed.context, messages } },
