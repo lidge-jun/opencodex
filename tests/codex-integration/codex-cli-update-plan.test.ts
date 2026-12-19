@@ -39,6 +39,12 @@ import {
 } from "../helpers/codex-cli-content-fs";
 
 const REGISTRY_INTEGRITY = `sha512-${Buffer.alloc(64, 7).toString("base64")}`;
+/**
+ * One cold offline npm start on a Windows CI runner took 12.9 to 18.5 s (dev lane=all run
+ * 50415565698, windows 4/14), past the 10 s spawn deadline these real-npm cases used.
+ */
+const REAL_NPM_SPAWN_TIMEOUT_MS = process.platform === "win32" ? 30_000 : 10_000;
+const REAL_NPM_TEST_TIMEOUT_MS = process.platform === "win32" ? 45_000 : 15_000;
 function resolveArtifact(channel: "latest", spawn: CodexCliUpdateSpawn = spawnCodexCliUpdateMetadata, env?: NodeJS.ProcessEnv) {
   return resolveCodexCliUpdateArtifactTarget(channel, spawn, env, "linux", "x64");
 }
@@ -1021,7 +1027,7 @@ describe("registry configuration isolation", () => {
             : [...args, "--version", "--offline"];
           for (const key of Object.keys(env)) if (key.toLowerCase() === "node_disable_compile_cache") delete env[key];
           const result = spawnSync(bin, probeArgs, { ...options, env,
-            timeout: 15_000, windowsHide: true, encoding: "utf8" });
+            timeout: Math.max(15_000, REAL_NPM_SPAWN_TIMEOUT_MS), windowsHide: true, encoding: "utf8" });
           expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
           expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
           observedCache = env.NODE_COMPILE_CACHE;
@@ -1105,7 +1111,7 @@ describe("registry configuration isolation", () => {
         const offlineArgs = options.windowsVerbatimArguments
           ? [...args.slice(0, 3), args[3]!.slice(0, -1) + ' --offline --fetch-retries=0 --fetch-timeout=1000"']
           : [...args, "--offline", "--fetch-retries=0", "--fetch-timeout=1000"];
-        const result = spawnSync(bin, offlineArgs, { ...options, env, timeout: 10_000, windowsHide: true, encoding: "utf8" });
+        const result = spawnSync(bin, offlineArgs, { ...options, env, timeout: REAL_NPM_SPAWN_TIMEOUT_MS, windowsHide: true, encoding: "utf8" });
         realRan = true;
         realResult = result;
         // A spawn that never started (ENOENT, timeout kill) proves nothing; require
@@ -1135,5 +1141,5 @@ describe("registry configuration isolation", () => {
     } finally {
       rmSync(fakeHome, { recursive: true, force: true });
     }
-  }, 15_000);
+  }, REAL_NPM_TEST_TIMEOUT_MS);
 });
