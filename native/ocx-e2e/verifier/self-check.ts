@@ -8,7 +8,9 @@ import { join, resolve } from "node:path";
 import { compareTraces, MAX_R04_ABORT_PROPAGATION_MS, validateScenarioInvariants } from "./comparator";
 import {
   createDeltaSentinelWatch,
+  createSentinelGateRelease,
   fetchManagementSnapshot,
+  type GateRelease,
   R07C_RST_SENTINEL,
   REPO_ROOT,
   sendResponsesRequest,
@@ -754,6 +756,46 @@ function assertSseSpecParser(): void {
   assert.equal(releaseIndex(["", "bef", "ore-", "rst"]), 4, "a split sentinel releases on its completing piece");
   assert.equal(releaseIndex(["", "before"]), null, "an incomplete sentinel never releases");
   assert.equal(releaseIndex(["before-rst", "again"]), 1);
+
+  // The R07C wiring executeScenario uses: it must release the gate (and record
+  // firstDeltaBeforeRelease) only on the completing event, and the fallback must release
+  // without that record. A first-delta condition fails these checks.
+  const driveR07cRelease = (deltas: string[], runFallback: boolean) => {
+    const releasedAt: number[] = [];
+    let current = -1;
+    const gate: GateRelease = {
+      state: { attempted: false, acked: false, error: null },
+      trigger: (_abort) => {
+        gate.state.attempted = true;
+        gate.state.acked = true;
+        releasedAt.push(current);
+        return Promise.resolve();
+      },
+      isIdle: () => !gate.state.acked,
+    };
+    const wiring = createSentinelGateRelease(gate, R07C_RST_SENTINEL);
+    const raw = deltas
+      .map((d) => 'event: response.output_text.delta\ndata: ' + JSON.stringify({ type: "response.output_text.delta", delta: d }) + "\n\n")
+      .join("");
+    parseSseText(raw).events.forEach((ev, i) => {
+      current = i;
+      wiring.onEvent(ev, { abortClient: () => undefined });
+    });
+    if (runFallback) {
+      current = -2;
+      // The fake trigger runs synchronously, before onTimeout reaches its first await.
+      void wiring.fallbackReleaseAfterMs.onTimeout({ abortClient: () => undefined });
+    }
+    return { releasedAt, firstDeltaBeforeRelease: wiring.firstDeltaBeforeRelease() };
+  };
+  assert.deepEqual(driveR07cRelease(["", "bef", "ore-rst"], true), { releasedAt: [2], firstDeltaBeforeRelease: true });
+  assert.deepEqual(driveR07cRelease(["", "before-rst"], false), { releasedAt: [1], firstDeltaBeforeRelease: true });
+  assert.deepEqual(
+    driveR07cRelease(["", "before"], true),
+    { releasedAt: [-2], firstDeltaBeforeRelease: false },
+    "an incomplete sentinel is released only by the fallback, without firstDeltaBeforeRelease",
+  );
+  assert.deepEqual(driveR07cRelease([], true), { releasedAt: [-2], firstDeltaBeforeRelease: false });
 
   // 16. Explicit runtime I/O detail normalization on response.failed (code==="upstream_reset" ONLY).
   const makeR07CWithErrorMsg = (engine: "ts" | "rust", code: string, message: string): ScenarioTrace => {

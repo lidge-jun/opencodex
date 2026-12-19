@@ -1004,6 +1004,39 @@ export function createDeltaSentinelWatch(sentinel: string): (ev: SseEvent) => bo
  * Releases one upstream gate once, retrying the control call up to three times. A failed
  * release aborts the client stream so the scenario ends instead of waiting for the deadline.
  */
+/** The release control the scenario wiring drives; `createGateReleaser` is the live one. */
+export interface GateRelease {
+  state: { attempted: boolean; acked: boolean; error: string | null };
+  trigger: (abortClient: () => void) => Promise<void>;
+  isIdle: () => boolean;
+}
+
+/**
+ * R07C client-side wiring: release `gate` on the event whose deltas complete `sentinel`
+ * (recording firstDeltaBeforeRelease), or from the fallback timer without that record.
+ */
+export function createSentinelGateRelease(gate: GateRelease, sentinel: string, fallbackMs = 3_000) {
+  const sentinelComplete = createDeltaSentinelWatch(sentinel);
+  let firstDeltaBeforeRelease = false;
+  return {
+    onEvent: (ev: SseEvent, { abortClient }: { abortClient: () => void }): void => {
+      if (!gate.state.attempted && sentinelComplete(ev)) {
+        firstDeltaBeforeRelease = true;
+        void gate.trigger(abortClient);
+      }
+    },
+    fallbackReleaseAfterMs: {
+      ms: fallbackMs,
+      onTimeout: async ({ abortClient }: { abortClient: () => void }): Promise<void> => {
+        if (gate.isIdle()) {
+          await gate.trigger(abortClient);
+        }
+      },
+    },
+    firstDeltaBeforeRelease: (): boolean => firstDeltaBeforeRelease,
+  };
+}
+
 function createGateReleaser(upstreamBaseUrl: string, gate: UpstreamGate) {
   const state = { attempted: false, acked: false, error: null as string | null };
   let inFlight: Promise<void> | null = null;
@@ -1223,8 +1256,7 @@ export async function executeScenario(
     // fallback release keeps a buffering engine from hanging; its trace then fails the
     // firstDeltaBeforeRelease invariant.
     const gate = createGateReleaser(upstreamBaseUrl, "r07c_rst");
-    const sentinelComplete = createDeltaSentinelWatch(R07C_RST_SENTINEL);
-    let firstDeltaBeforeRelease = false;
+    const release = createSentinelGateRelease(gate, R07C_RST_SENTINEL);
     const trace = await sendResponsesRequest({
       engineBaseUrl: engine.baseUrl,
       turnIndex: 0,
@@ -1234,22 +1266,11 @@ export async function executeScenario(
         stream: true,
         input: [{ role: "user", content: "r07c-tcp-rst" }],
       },
-      onEvent: (ev, { abortClient }) => {
-        if (!gate.state.attempted && sentinelComplete(ev)) {
-          firstDeltaBeforeRelease = true;
-          void gate.trigger(abortClient);
-        }
-      },
-      fallbackReleaseAfterMs: {
-        ms: 3_000,
-        onTimeout: async ({ abortClient }) => {
-          if (gate.isIdle()) {
-            await gate.trigger(abortClient);
-          }
-        },
-      },
+      onEvent: release.onEvent,
+      fallbackReleaseAfterMs: release.fallbackReleaseAfterMs,
     });
     await gate.settle();
+    const firstDeltaBeforeRelease = release.firstDeltaBeforeRelease();
     trace.firstDeltaBeforeRelease = firstDeltaBeforeRelease;
     if (gate.state.error !== null) {
       throw new Error(`R07C /control/release failed (firstDeltaBeforeRelease=${firstDeltaBeforeRelease}): ${gate.state.error}`);
