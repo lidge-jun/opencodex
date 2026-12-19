@@ -284,6 +284,12 @@ snapshot naming rules, such as `session.backup.json.gz`, untouched. A file named
 with the others and reports the error. In-memory captures are cleared even if the folder is
 unavailable. The error stays visible during refresh. Once storage is available, retry **Clear all**.
 Retry before restarting the proxy, since it can load files left on disk at startup.
+
+On Windows ARM64, the native proxy cannot clear saved snapshots. If the dashboard says the
+captures remain on disk, stop that proxy and use the Windows x64 build with the same OpenCodex
+data folder to clear them. Retrying on the same ARM64 build cannot remove those files.
+The dashboard excludes Windows files with reparse tags from the capture list and storage totals.
+
 On older proxies, **Clear all** only clears loaded sessions and requires at least one loaded session.
 
 ### Filtering request logs

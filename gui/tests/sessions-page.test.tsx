@@ -54,7 +54,7 @@ afterEach(async () => {
 });
 
 describe("Sessions page", () => {
-  test("a detail 404 after a partial Clear preserves the error until a successful retry", async () => {
+  test.each([500, 501])("a detail 404 after Clear status %i preserves the error until a successful retry", async status => {
     testWindow.location.hash = "#sessions?session=cleared";
     const settings = {
       settings: { enabled: true, persistToDisk: true, maxSessions: 40, maxTurnsPerSession: 120, maxDiskMb: 64, redactSecrets: true },
@@ -92,12 +92,16 @@ describe("Sessions page", () => {
     // A failed directory read can also hide the remaining file from the next storage count.
     settings.storageBytes = 0;
     settings.hasStoredSnapshots = false;
-    await act(async () => { respond(new Response(null, { status: 500, statusText: "Clear failed" })); });
+    const expected = status === 501 ? "Saved captures remain on disk" : "500 Clear failed";
+    await act(async () => {
+      respond(status === 501 ? Response.json({ error: "session_clear_unsupported" }, { status })
+        : new Response(null, { status, statusText: "Clear failed" }));
+    });
     expect(detailAfterClear).toBe(true);
-    expect(host.textContent).toContain("500 Clear failed");
+    expect(host.textContent).toContain(expected);
     await click("Clear all");
     expect(clears).toBe(2);
-    expect(host.textContent).not.toContain("500 Clear failed");
+    expect(host.textContent).not.toContain(expected);
   });
 
   test("Clear all reaches unloaded captures, including empty files, but respects busy and empty states", async () => {

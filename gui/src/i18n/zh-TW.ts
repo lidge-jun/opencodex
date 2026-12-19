@@ -4974,6 +4974,7 @@ export const zhTW: Record<TKey, string> = {
   "sessions.settingsSubtitle": "啟用選擇性的本機擷取後，會記錄透過 OpenCodex 傳送的未加密提示詞，方便檢視完整上下文與提示詞快取。",
   "sessions.storageSummary": "{sessions} 個工作階段 · {size}",
   "sessions.clearAll": "全部清除",
+  "sessions.clearUnsupported": "儲存的記錄仍在磁碟上。請停止此代理伺服器，並使用相同的 OpenCodex 資料夾，在 x64 版本中清除記錄。",
   "sessions.settingCapture": "啟用工作階段擷取",
   "sessions.settingCaptureHint": "關閉前，即使重新啟動 Proxy 也會維持啟用。",
   "sessions.settingEnvForced": "已由 OPENCODEX_SESSION_INSPECTOR=1 強制啟用。",

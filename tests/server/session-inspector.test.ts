@@ -24,6 +24,7 @@ import {
 } from "../../src/session-inspector";
 import { setSessionInspectorDirHardenerForTests, setSessionInspectorLoadLimitsForTests } from "../../src/session-inspector/store";
 import * as pathAttributes from "../../src/lib/private-sqlite-path";
+import * as removal from "../../src/session-inspector/snapshot-removal";
 import { withWindowsSnapshotRemoval } from "../../src/session-inspector/snapshot-removal-windows";
 import {
   recordSessionInspectorPayload,
@@ -784,7 +785,7 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     expect(detail?.selectedTurn?.divergence.reason).toBe("system-changed");
 
     // Legacy persisted Claude Code delta session auto-repair on reload
-    clearCapturedSessions();
+    expect(deleteCapturedSession(list[0]!.id)).toBe(true);
     const sessDir = join(tempHome, "session-inspector", "sessions");
     mkdirSync(sessDir, { recursive: true });
     const t1Parsed = parsePromptPayload({
@@ -1265,6 +1266,7 @@ describe("Session Inspector lineage", () => {
 });
 
 describe("Session Inspector disk safety (#9681 carry review)", () => {
+  const supportsDiskClear = removal.supportsSnapshotRemoval();
   const sessionsPath = () => join(process.env.OPENCODEX_HOME!, "session-inspector", "sessions");
   const capture = (conversationId: string) => {
     captureSessionTurn({
@@ -1319,7 +1321,7 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(listCapturedSessions().map(session => session.id)).toEqual(["conv-small"]);
   });
 
-  test("clear removes unloaded and legacy snapshots without clearing settings or unrelated files", async () => {
+  test.skipIf(!supportsDiskClear)("clear removes unloaded and legacy snapshots without clearing settings or unrelated files", async () => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
     capture("conv-small");
     const dir = sessionsPath();
@@ -1344,7 +1346,7 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(clearCapturedSessions()).toBe(0);
   });
 
-  test("unmanaged copies stay on disk without reappearing after clear and restart", () => {
+  test.skipIf(!supportsDiskClear)("unmanaged copies stay on disk without reappearing after clear and restart", () => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
     capture("conv-original");
     const dir = sessionsPath();
@@ -1377,7 +1379,7 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(getSessionInspectorSettingsState().storageBytes).toBe(size);
   });
 
-  test("a failed cold clear does not load surviving snapshots into the live store", () => {
+  test.skipIf(!supportsDiskClear)("a failed cold clear does not load surviving snapshots into the live store", () => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
     capture("cold-survivor");
     resetSessionInspectorForTests();
@@ -1391,7 +1393,7 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(listCapturedSessions()).toEqual([]);
   });
 
-  test("a partial clear continues past a failed file and forgets in-flight captures", () => {
+  test.skipIf(!supportsDiskClear)("a partial clear continues past a failed file and forgets in-flight captures", () => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
     for (const id of ["first", "second", "third"]) {
       captureSessionTurn({
@@ -1422,7 +1424,7 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(readdirSync(sessionsPath())).toEqual([]);
   });
 
-  test("a zero-byte managed snapshot remains clearable with no loaded sessions", () => {
+  test.skipIf(!supportsDiskClear)("a zero-byte managed snapshot remains clearable with no loaded sessions", () => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
     writeFileSync(join(sessionsPath(), "empty.json.gz"), "");
     resetSessionInspectorForTests();
@@ -1457,7 +1459,7 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(readFileSync(dir, "utf8")).toBe("preserve");
   });
 
-  test.each(["session-inspector", "sessions"])("clear keeps its original %s directory and releases it for retry", level => {
+  test.skipIf(!supportsDiskClear).each(["session-inspector", "sessions"])("clear keeps its original %s directory and releases it for retry", level => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
     const dir = level === "sessions" ? sessionsPath() : join(tempHome, "session-inspector");
     const saved = join(tempHome, "saved-store");
@@ -1486,7 +1488,7 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(existsSync(file)).toBe(false);
   });
 
-  test("clear enumerates more than one page of managed entries and leaves other types alone", () => {
+  test.skipIf(!supportsDiskClear)("clear enumerates more than one page of managed entries and leaves other types alone", () => {
     const dir = sessionsPath();
     mkdirSync(join(dir, "folder.json"), { recursive: true });
     writeFileSync(join(dir, "unrelated.txt"), "preserve");
@@ -1495,7 +1497,7 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(readdirSync(dir).sort()).toEqual(["folder.json", "unrelated.txt"]);
   });
 
-  test.skipIf(process.platform !== "win32")("Windows validates both pinned identities before enumeration", () => {
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("Windows validates both pinned identities before enumeration", () => {
     const root = join(tempHome, "session-inspector");
     mkdirSync(sessionsPath(), { recursive: true });
     const inspector = statSync(root, { bigint: true });
@@ -1509,7 +1511,7 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     expect(visited).toBe(true);
   });
 
-  test.skipIf(process.platform !== "win32")("native reparse attributes keep ordinary-looking directories out of all three paths", () => {
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("native reparse attributes keep ordinary-looking directories out of all three paths", () => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
     capture("tagged");
     resetSessionInspectorForTests();
@@ -1522,7 +1524,7 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     } finally { probe.mockRestore(); }
   });
 
-  test.skipIf(process.platform !== "win32")("clear and retry while another Windows reader holds a snapshot", async () => {
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("clear and retry while another Windows reader holds a snapshot", async () => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
     capture("reader");
     const file = join(sessionsPath(), "reader.json.gz");
@@ -1536,6 +1538,36 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
       expect(listCapturedSessions()).toEqual([]);
       expect(getSessionInspectorSettingsState().hasStoredSnapshots).toBe(false);
     } finally { closeSync(fd); }
+  });
+
+  test("unsupported removal returns a distinct error, clears memory and preserves files", async () => {
+    expect(removal.supportsSnapshotRemoval("win32", "arm64")).toBe(false);
+    expect(removal.supportsSnapshotRemoval("win32", "x64")).toBe(true);
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("saved");
+    const file = join(sessionsPath(), "saved.json.gz");
+    const original = readFileSync(file);
+    const support = spyOn(removal, "supportsSnapshotRemoval").mockReturnValue(false);
+    try {
+      const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+      expect(res?.status).toBe(501);
+      expect(await res?.json()).toEqual({ error: "session_clear_unsupported" });
+      expect(listCapturedSessions()).toEqual([]);
+      expect(readFileSync(file)).toEqual(original);
+    } finally { support.mockRestore(); }
+  });
+
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("native reparse files stay out of loading and disk totals", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("tagged-file");
+    resetSessionInspectorForTests();
+    const file = join(sessionsPath(), "tagged-file.json.gz");
+    const probe = spyOn(pathAttributes, "isWindowsReparsePoint").mockImplementation(path => path === file);
+    try {
+      expect(listCapturedSessions()).toEqual([]);
+      expect(getSessionInspectorSettingsState()).toMatchObject({ storageBytes: 0, hasStoredSnapshots: false });
+      expect(existsSync(file)).toBe(true);
+    } finally { probe.mockRestore(); }
   });
 
   test("clear leaves a redirected snapshot directory untouched", async () => {

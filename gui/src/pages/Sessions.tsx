@@ -7,6 +7,7 @@ import { LiveToggle } from "../components/v2-logs/live-toggle";
 import { quietButton, quietIconButton } from "../components/v2-logs/classes";
 import {
   clearAllSessions,
+  SessionClearUnsupported,
   deleteSessionById,
   fetchSessionDetail,
   fetchSessionList,
@@ -469,7 +470,9 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
       setSessions([]);
       closeSession(false);
     } catch (err) {
-      setClearFailure({ apiBase, message: err instanceof Error ? err.message : String(err) });
+      const message = err instanceof SessionClearUnsupported ? t("sessions.clearUnsupported")
+        : err instanceof Error ? err.message : String(err);
+      setClearFailure({ apiBase, message });
     } finally {
       setSettingsBusy(false);
     }

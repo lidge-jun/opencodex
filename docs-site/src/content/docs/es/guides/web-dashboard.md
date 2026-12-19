@@ -182,6 +182,9 @@ El material capturado puede incluir mensajes privados y resultados de herramient
 
 Elimina una sesión para borrar su captura. **Borrar todo** también elimina las capturas guardadas que el panel no pudo cargar. Conserva la configuración y los archivos cuyos nombres no siguen el formato de las capturas, como `session.backup.json.gz`. Un archivo llamado `backup.json.gz` sí se considera una captura. Si no se puede eliminar un archivo, el panel continúa con los demás e informa del error. Las capturas en memoria se borran aunque no se pueda acceder a la carpeta. El aviso de error sigue visible al actualizar la vista. Cuando vuelvas a tener acceso al almacenamiento, vuelve a pulsar **Borrar todo**.
 Hazlo antes de reiniciar el proxy, ya que al arrancar puede volver a cargar los archivos que queden en el disco.
+
+En Windows ARM64, el proxy nativo no puede eliminar las capturas guardadas. Si el panel indica que siguen en el disco, detén ese proxy y usa la versión x64 para Windows con la misma carpeta de datos de OpenCodex. Reintentar con la misma versión ARM64 no borra esos archivos. El panel excluye los archivos de Windows con etiquetas de punto de reanálisis de la lista de capturas y del cálculo del espacio utilizado.
+
 En los proxies antiguos, **Borrar todo** solo elimina las sesiones cargadas y requiere al menos una sesión cargada.
 
 

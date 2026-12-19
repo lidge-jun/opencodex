@@ -7,6 +7,20 @@ import { withWindowsSnapshotRemoval } from "./snapshot-removal-windows";
 
 type Remove = (name: string) => void;
 
+export class SnapshotRemovalUnsupported extends Error {}
+
+export function supportsSnapshotRemoval(platform = process.platform, arch = process.arch): boolean {
+  return platform === "linux" || platform === "darwin" || (platform === "win32" && arch === "x64");
+}
+
+/** Enumeration by handle on Windows also excludes native reparse tags. */
+export function regularSnapshot(path: string) {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (!entry?.isFile()) return undefined;
+  if (nativeReparseProbeApplies(process.platform, process.arch) && isWindowsReparsePoint(path)) return undefined;
+  return entry;
+}
+
 function withPosixSnapshotRemoval<T>(dir: string, expected: { dev: bigint; ino: bigint }, run: (names: Iterable<string>, remove: Remove) => T): T {
   if (process.platform !== "linux" && process.platform !== "darwin") throw new Error("Snapshot handles unavailable");
   const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);

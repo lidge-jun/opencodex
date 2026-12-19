@@ -32,7 +32,7 @@ import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { hardenSecretDir, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString } from "../lib/redact";
 import { computeCacheCutoff, placeTurnInTree } from "./analyzer";
-import { snapshotDirectory } from "./snapshot-removal";
+import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, supportsSnapshotRemoval } from "./snapshot-removal";
 import { parsePromptPayload } from "./parser";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
@@ -510,8 +510,8 @@ function newestSessionFiles(dir: string, entries: readonly string[], suffix: str
   for (const file of entries) {
     if (!snapshotStem(file, suffix)) continue;
     try {
-      const metadata = lstatSync(join(dir, file));
-      if (metadata.isFile() && metadata.size <= maxBytes) files.push({ file, mtimeMs: metadata.mtimeMs });
+      const metadata = regularSnapshot(join(dir, file));
+      if (metadata && metadata.size <= maxBytes) files.push({ file, mtimeMs: metadata.mtimeMs });
     } catch { /* ignore vanished file */ }
   }
   return files.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, Math.max(0, limit)).map(entry => entry.file);
@@ -603,8 +603,7 @@ export function getSessionInspectorSettings(): SessionInspectorSettings {
 
 function snapshotBytes(path: string): number | undefined {
   try {
-    const entry = lstatSync(path, { throwIfNoEntry: false });
-    return entry?.isFile() ? entry.size : undefined;
+    return regularSnapshot(path)?.size;
   } catch {
     return undefined;
   }
@@ -1280,6 +1279,11 @@ function clearStoredSnapshots(stems: Set<string>, beforeRemove?: (path: string) 
   const storage = snapshotDirectory(sessionsDir());
   if (!storage) return true;
   const { dir } = storage;
+  if (!supportsSnapshotRemoval()) {
+    // An empty store needs no native removal. A managed name requires a supported build.
+    if (readdirSync(dir).some(name => snapshotStem(name))) throw new SnapshotRemovalUnsupported();
+    return true;
+  }
   return storage.clear((names, remove) => {
     let complete = true;
     for (const name of names) {
