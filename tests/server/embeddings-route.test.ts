@@ -15,6 +15,9 @@ import * as destinationPolicy from "../../src/lib/destination-policy";
 import { carryProviderCompatFields, PROVIDER_COMPAT_CARRY_FIELDS } from "../../src/server/management/provider-overwrite-carry";
 import { providerManagementConfigError } from "../../src/server/auth-cors";
 import { handleEmbeddingsRoute, openaiEmbeddingsUrl } from "../../src/server/embeddings";
+import { createAdmittedHttpTurn } from "../../src/server/admitted-http-turn";
+import { abortAndReleaseAllTurns, getActiveTurnCount, sessionLaneMetrics, trackStreamLifetime } from "../../src/server/lifecycle";
+import { resetWorkflowBudgetsForTest, workflowBudgetSnapshot } from "../../src/lib/workflow-budget";
 import { observeRequestLogsForTests } from "../../src/server/request-log";
 import { startServer } from "../../src/server";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
@@ -57,7 +60,7 @@ function baseConfig(extra: Partial<OcxConfig> = {}): OcxConfig {
   } as OcxConfig;
 }
 
-function installFetch(reply: (url: string) => Response): void {
+function installFetch(reply: (url: string, signal?: AbortSignal | null) => Response | Promise<Response>): void {
   calls = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -65,7 +68,7 @@ function installFetch(reply: (url: string) => Response): void {
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     const body = typeof init?.body === "string" ? init.body : "";
     calls.push({ url, headers, body });
-    return reply(url);
+    return reply(url, init?.signal);
   }) as typeof fetch;
 }
 
@@ -308,22 +311,170 @@ describe("POST /v1/embeddings", () => {
   });
 });
 
-describe("provider kind and destination refusals", () => {
-  async function direct(config: OcxConfig, model = "embed/bge-m3"): Promise<Response> {
+describe("direct embeddings route", () => {
+  async function direct(config: OcxConfig, model = "embed/bge-m3", signal?: AbortSignal, root?: string): Promise<Response> {
     return handleEmbeddingsRoute({
       req: new Request("http://127.0.0.1/v1/embeddings", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(root && { "x-codex-parent-thread-id": root }) },
+        signal,
         body: JSON.stringify({ model, input: "hello" }),
       }),
       config,
       policy: config,
       requestServer: undefined,
       drainingResponse: () => new Response("draining", { status: 503 }),
-      runAdmittedHttpTurn: async (_req, _policy, work) => work({} as never),
+      runAdmittedHttpTurn: createAdmittedHttpTurn(() => undefined, () => new Response(null, { status: 503 })),
       requestMetricsLogContext: {},
     });
   }
+
+  test("only the buffer stays reserved during delivery, including until disconnect or forced shutdown", async () => {
+    const config = baseConfig({ hostname: "127.0.0.1" });
+    const before = getActiveTurnCount();
+    const client = new AbortController();
+    const held: Response[] = [];
+    try {
+      held.push(await direct(config, undefined, client.signal));
+      for (let i = 1; i < 4; i++) held.push(await direct(config));
+      expect(held.map(r => r.status)).toEqual([200, 200, 200, 200]);
+      expect(getActiveTurnCount()).toBe(before);
+      const refused = await direct(config);
+      expect(refused.status).toBe(503);
+      expect(refused.headers.get("retry-after")).toBe("1");
+      expect(calls).toHaveLength(4);
+      expect(await held[1]!.text()).toBe(PAYLOAD);
+      held.push(await direct(config));
+      expect(held[4]!.status).toBe(200);
+      await held[2]!.body!.cancel();
+      client.abort();
+      await expect(held[0]!.text()).rejects.toThrow();
+      held.push(await direct(config), await direct(config));
+      expect(held.slice(5).map(r => r.status)).toEqual([200, 200]);
+      expect((await direct(config)).status).toBe(503);
+      abortAndReleaseAllTurns(new Error("forced drain"));
+      for (const response of held.slice(3)) await expect(response.text()).rejects.toThrow("forced drain");
+      for (let i = 0; i < 4; i++) held.push(await direct(config));
+      expect(held.slice(-4).map(r => r.status)).toEqual([200, 200, 200, 200]);
+    } finally {
+      for (const response of held) if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+    }
+    expect(getActiveTurnCount()).toBe(before);
+  });
+
+  test("silent local headers and bodies cannot hold all four reservations indefinitely", async () => {
+    const config = baseConfig({ hostname: "127.0.0.1", providers: {
+      local: provider({ baseUrl: "http://192.168.9.9/v1", allowPrivateNetwork: true }),
+      embed: provider(),
+    } });
+    const before = getActiveTurnCount();
+    const client = new AbortController();
+    const stalled = Promise.withResolvers<void>();
+    let waiting = 0;
+    let cancelled = 0;
+    const entered = () => { if (++waiting === 4) stalled.resolve(); };
+    installFetch((url, signal) => {
+      if (url === EMBED_URL) return new Response(PAYLOAD);
+      if (calls.length <= 2) return new Promise<Response>((_, reject) => {
+        signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+        entered();
+      });
+      return new Response(new ReadableStream<Uint8Array>({
+        pull: entered,
+        cancel() { cancelled++; },
+      }, { highWaterMark: 0 }));
+    });
+    // Fire just the reservation clocks once two sends and two reads are blocked.
+    const expire: Array<() => void> = [];
+    const original = globalThis.setTimeout;
+    const clock = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number, ...args: unknown[]) => {
+      if (ms === 600_000) expire.push(callback);
+      return original(callback, ms, ...args);
+    }) as typeof setTimeout);
+    const pending = Array.from({ length: 4 }, () => direct(config, "local/bge-m3", client.signal));
+    const held: Response[] = [];
+    try {
+      await Promise.race([stalled.promise, ...pending]);
+      expect(waiting).toBe(4);
+      expect((await direct(config)).status).toBe(503);
+      expect(calls).toHaveLength(4);
+      expect(expire).toHaveLength(4);
+      for (const fire of expire) fire();
+      expect((await Promise.all(pending)).map(r => r.status)).toEqual([502, 502, 502, 502]);
+      expect(cancelled).toBe(2);
+      expect(getActiveTurnCount()).toBe(before);
+      for (let i = 0; i < 4; i++) held.push(await direct(config));
+      expect(held.map(r => r.status)).toEqual([200, 200, 200, 200]);
+    } finally {
+      clock.mockRestore();
+      client.abort();
+      await Promise.allSettled(pending);
+      for (const response of held) await response.body?.cancel();
+    }
+    expect(getActiveTurnCount()).toBe(before);
+  });
+
+  test("buffered embeddings return turn, lane and workflow capacity without releasing a later stream's slots", async () => {
+    const root = "embeddings-handoff";
+    const config = baseConfig({ hostname: "127.0.0.1" });
+    const before = getActiveTurnCount();
+    const active = () => workflowBudgetSnapshot(root)?.active;
+    const lanes = sessionLaneMetrics().active;
+    const duringDispatch: Array<Array<number | undefined>> = [];
+    installFetch(() => {
+      duringDispatch.push([getActiveTurnCount(), sessionLaneMetrics().active, active()]);
+      return new Response(PAYLOAD);
+    });
+    const held: Response[] = [];
+    try {
+      for (let i = 0; i < 2; i++) held.push(await direct(config, undefined, undefined, root));
+      expect(held.map(r => r.status)).toEqual([200, 200]);
+      expect(duringDispatch).toEqual([[before + 1, lanes + 1, 1], [before + 1, lanes + 1, 1]]);
+      expect(getActiveTurnCount()).toBe(before);
+      expect(sessionLaneMetrics().active).toBe(lanes);
+      expect(active()).toBe(0);
+
+      const run = createAdmittedHttpTurn(() => undefined, () => new Response(null, { status: 503 }));
+      const req = new Request("http://127.0.0.1/v1/responses", {
+        method: "POST", headers: { "x-codex-parent-thread-id": root }, body: "{}",
+      });
+      const streamed = await run(req, config, async lease =>
+        new Response(trackStreamLifetime(new Response("ok").body!, new AbortController(), undefined, lease)));
+      held.push(streamed);
+      expect(active()).toBe(1);
+      await held[0]!.body!.cancel();
+      expect(await held[1]!.text()).toBe(PAYLOAD);
+      expect(getActiveTurnCount()).toBe(before + 1);
+      expect(sessionLaneMetrics().active).toBe(lanes + 1);
+      expect(active()).toBe(1);
+      expect(await streamed.text()).toBe("ok");
+      expect(active()).toBe(0);
+    } finally {
+      for (const response of held) if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+      resetWorkflowBudgetsForTest();
+    }
+    expect(getActiveTurnCount()).toBe(before);
+    expect(sessionLaneMetrics().active).toBe(lanes);
+  });
+
+  test("invalid UTF-8 inside a JSON string is rejected without replacing bytes", async () => {
+    const before = getActiveTurnCount();
+    installFetch(() => new Response(new Uint8Array([0x22, 0xff, 0x22])));
+    const response = await direct(baseConfig({ hostname: "127.0.0.1" }));
+    expect(response.status).toBe(502);
+    expect(getActiveTurnCount()).toBe(before);
+  });
+
+  test("failed upstream reads and invalid JSON return response capacity", async () => {
+    const config = baseConfig({ hostname: "127.0.0.1" });
+    const before = getActiveTurnCount();
+    installFetch(() => calls.length % 2
+      ? new Response(new ReadableStream({ start(controller) { controller.error(new Error("read failed")); } }))
+      : new Response("{"));
+    for (let i = 0; i < 6; i++) expect((await direct(config)).status).toBe(502);
+    expect(calls).toHaveLength(6);
+    expect(getActiveTurnCount()).toBe(before);
+  });
 
   test("refuses oauth and forward providers without a send", async () => {
     for (const authMode of ["oauth", "forward"] as const) {

@@ -43,6 +43,10 @@ export interface ActiveTurnLease extends AdmissionLease {
   beginCodexAccountSelection(): CodexAccountSelectionAdmission;
   isTransferred(): boolean;
 }
+interface AdmittedTurnLease extends ActiveTurnLease {
+  /** Return turn and lane capacity while keeping a separately bounded delivery in the shutdown drain. */
+  releaseCapacity(): void;
+}
 const activeTurns = new Map<AbortController, ActiveTurnLease>();
 const admittedTurns = new Set<ActiveTurnLease>();
 const activeSessionLaneRefCounts = new Map<string, number>();
@@ -174,7 +178,7 @@ export function resetLifecycleDrainStateForTests(): void {
   serverStartupReleaseFlights = new WeakMap<ReturnType<typeof Bun.serve>, Promise<void>>();
   releaseServerStartupLifecycleImpl = releaseNativeMainStartupLifecycle;
 }
-export function tryAdmitTurn(sessionLaneId?: string, clientSignal?: AbortSignal): ActiveTurnLease | null {
+export function tryAdmitTurn(sessionLaneId?: string, clientSignal?: AbortSignal): AdmittedTurnLease | null {
   if (isDraining()) return null;
   const opaqueSessionLaneId = sessionLaneId
     ? createHash("sha256").update(sessionLaneId).digest("hex").slice(0, SESSION_LANE_ID_BYTES)
@@ -202,7 +206,8 @@ export function tryAdmitTurn(sessionLaneId?: string, clientSignal?: AbortSignal)
   let active = true;
   let transferred = false;
   let nativeMainClaimed = false;
-  const lease: ActiveTurnLease = {
+  let capacityHeld = true;
+  const lease: AdmittedTurnLease = {
     attach(attachedLease) {
       if (!active) attachedLease.release();
       else attachedLeases.add(attachedLease);
@@ -288,6 +293,12 @@ export function tryAdmitTurn(sessionLaneId?: string, clientSignal?: AbortSignal)
       for (const attachedLease of attachedLeases) attachedLease.release();
       attachedLeases.clear();
       nativeMainTurns.delete(lease);
+      lease.releaseCapacity();
+    },
+    releaseCapacity() {
+      // Late stream cleanup must not decrement a new turn's reference to the same lane.
+      if (!capacityHeld) return;
+      capacityHeld = false;
       if (opaqueSessionLaneId) {
         const currentRefCount = activeSessionLaneRefCounts.get(opaqueSessionLaneId);
         if (currentRefCount === 1) activeSessionLaneRefCounts.delete(opaqueSessionLaneId);

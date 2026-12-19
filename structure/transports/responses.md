@@ -589,7 +589,7 @@ keeps allowlisted transport verdict codes, the buffered combo [required-tool ver
 An explicit `tool_call_end.incomplete` closes only that item as incomplete without argument-completion frames or malformed-argument failure; the following turn terminal owns reason and usage. The shared usage shaping's `input_tokens_details` and `output_tokens_details` are always emitted,
 with zero defaults, because strict Responses clients deserialize them as required fields.
 
-Active-turn admission owns workflow admission, so both remain held until a streaming body finishes or is cancelled.
+Active-turn admission owns workflow admission for streaming Responses, so both remain held until the stream finishes or is cancelled. [Buffered embeddings](../data-planes/embeddings.md) release turn, session lane and workflow capacity at handoff while retaining cancellation and drain tracking.
 
 The shared endpoint path also preserves the cyber-policy stop when a malformed UTF-8 5xx body is
 replacement-decoded; other malformed-body usage, quota, reset evidence and classification retain the
