@@ -118,8 +118,8 @@ impl LogStore {
         (total, Some(first_day * DAY_MS))
     }
 
-    /// Read `usage.jsonl` back. Returns the store and the number of lines skipped as
-    /// unreadable; a missing file is an empty store.
+    /// A missing ledger is empty. Skip malformed rows, but propagate I/O
+    /// errors so the caller can never install a partially read history.
     pub(crate) fn load_jsonl(path: &Path, now_ms: i64) -> io::Result<(Self, u64)> {
         Self::load_jsonl_with_limit(path, now_ms, crate::state::MAX_RETAINED_LOG_BYTES)
     }
@@ -141,29 +141,31 @@ impl LogStore {
         // A refused row leaves no record on disk. Warn conservatively when
         // the remaining space cannot fit every admissible row plus its LF.
         store.persistence_warning = crate::state::usage_near_limit(file.metadata()?.len());
+        store.read_history(BufReader::new(file), now_ms, limit)
+    }
+
+    fn read_history(
+        mut self,
+        mut reader: impl BufRead,
+        now_ms: i64,
+        limit: usize,
+    ) -> io::Result<(Self, u64)> {
         let mut skipped = 0u64;
-        let mut reader = BufReader::new(file);
         let mut line = Vec::new();
         loop {
             line.clear();
-            match reader
+            if reader
                 .by_ref()
                 .take(MAX_RELOAD_LINE_BYTES as u64 + 1)
-                .read_until(b'\n', &mut line)
+                .read_until(b'\n', &mut line)?
+                == 0
             {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(_) => {
-                    skipped += 1;
-                    break;
-                }
+                break;
             }
             if line.len() > MAX_RELOAD_LINE_BYTES && line.last() != Some(&b'\n') {
                 // Over-long line: skip the rest of it one buffer at a time.
                 skipped += 1;
-                if discard_through_newline(&mut reader).is_err() {
-                    break;
-                }
+                discard_through_newline(&mut reader)?;
                 continue;
             }
             let text = line.trim_ascii();
@@ -171,11 +173,11 @@ impl LogStore {
                 continue;
             }
             match serde_json::from_slice::<RequestLogEntry>(text) {
-                Ok(entry) => store.record(entry, now_ms, text.len(), limit),
+                Ok(entry) => self.record(entry, now_ms, text.len(), limit),
                 Err(_) => skipped += 1,
             }
         }
-        Ok((store, skipped))
+        Ok((self, skipped))
     }
 }
 
@@ -239,11 +241,10 @@ fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {
     summary.attempt_count = summary
         .attempt_count
         .saturating_add(entry.attempts.len() as u64);
-    summary.sends = summary.sends.saturating_add(entry.spend.sends);
-    summary.settled_sends = summary.settled_sends.saturating_add(entry.spend.settled);
-    summary.unresolved_sends = summary
-        .unresolved_sends
-        .saturating_add(entry.spend.unresolved);
+    let spend = entry.spend.clone().unwrap_or_default();
+    summary.sends = summary.sends.saturating_add(spend.sends);
+    summary.settled_sends = summary.settled_sends.saturating_add(spend.settled);
+    summary.unresolved_sends = summary.unresolved_sends.saturating_add(spend.unresolved);
     if entry.usage_status == "reported" {
         summary.reported_requests = summary.reported_requests.saturating_add(1);
         summary.measured_requests = summary.measured_requests.saturating_add(1);
@@ -359,6 +360,34 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::{UsageRange, civil_from_days, now_iso8601_utc, parse_iso8601_ms};
+
+    #[test]
+    fn io_errors_never_publish_a_prefix_of_history() {
+        use super::{LogStore, MAX_RELOAD_LINE_BYTES};
+        use std::io::{self, BufReader, Read};
+
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("test read error"))
+            }
+        }
+
+        let row = br#"{"requestId":"one","logicalRequestId":"one","timestamp":"2024-01-01T00:00:00Z","provider":"p","model":"m","requestedModel":"m","status":429,"closeReason":"cooldown","usageStatus":"unreported","attempts":[]}
+"#;
+        let read = |suffix_len: usize| {
+            let prefix = row.as_slice().chain(io::repeat(b'x').take(suffix_len as u64));
+            LogStore::default().read_history(BufReader::new(prefix.chain(Broken)), 0, 4096)
+        };
+        assert!(read(0).is_err());
+        assert!(read(MAX_RELOAD_LINE_BYTES + 1).is_err());
+        let (recovered, skipped) = LogStore::default()
+            .read_history(row.as_slice(), 0, 4096)
+            .unwrap();
+        assert_eq!((recovered.total_count, skipped), (1, 0));
+        assert!(recovered.entries[0].0.spend.is_none());
+        assert_eq!(recovered.summary.sends, 0);
+    }
 
     #[test]
     fn parses_written_timestamps_and_ranges() {

@@ -12,7 +12,7 @@ use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-use common::{TestHome, make_host_config, send_http, spawn_host, start_raw_upstream};
+use common::{TestHome, get_admin_json, make_host_config, send_http, spawn_host, start_raw_upstream};
 
 /// An upstream that answers 503 (with an optional Retry-After) for the first `fail_first`
 /// requests and 200 JSON afterwards.
@@ -138,7 +138,39 @@ async fn x1_all_targets_cooling_refuses_without_sending_and_direct_routes_are_un
     assert_eq!(body["error"]["type"], "server_error");
     let retry: u64 = headers[RETRY_AFTER].to_str().unwrap().parse().unwrap();
     assert!((55..=60).contains(&retry), "Retry-After {retry}");
-    assert!(headers.contains_key("x-request-id"));
+    // `comboUnavailable`: exclusion reasons, retry advice and the `combo` diagnostics.
+    // The advice is built from the same Retry-After: a slow run that leaves 58 s reads "~58s".
+    let advice = if retry < 60 {
+        format!("{retry}s")
+    } else {
+        "1m".to_owned()
+    };
+    assert_eq!(
+        body["error"]["message"],
+        format!(
+            "No available targets for combo (2 targets; target 1 (p1): cooldown; target 2 (p2): cooldown) (retry in ~{advice})"
+        )
+    );
+    assert_eq!(
+        body["error"]["combo"],
+        json!({ "cause": "transient", "targets": 2, "attempted": 0, "causes": { "transient": 2 } })
+    );
+    // The refusal carries the same request id header as every other turn, and its
+    // zero-attempt row is logged with no spend.
+    let request_id = headers["x-opencodex-request-id"].to_str().unwrap().to_owned();
+    assert!(!headers.contains_key("x-request-id"));
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    let row = logs["logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["requestId"] == request_id.as_str())
+        .cloned()
+        .expect("refusal row logged");
+    assert_eq!(row["status"], 503);
+    assert_eq!(row["attempts"], json!([]), "{row}");
+    assert_eq!(row["closeReason"], "non_stream", "{row}");
+    assert!(row.get("spend").is_none(), "{row}");
     assert_eq!(
         (
             p1_hits.load(Ordering::SeqCst),

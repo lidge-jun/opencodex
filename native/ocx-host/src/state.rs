@@ -107,7 +107,10 @@ pub struct RequestLogEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_tokens: Option<u64>,
     pub attempts: Vec<AttemptLog>,
-    pub spend: SpendSummary,
+    /// Absent (`null` to readers) for a turn that never reached an attempt, such as a
+    /// combo refused while every target cools, as TypeScript records it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend: Option<SpendSummary>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -740,7 +743,7 @@ mod tests {
             usage: Some(UsageTotals::from_counts(1, 2, Some(3))),
             total_tokens: Some(3),
             attempts: vec![],
-            spend: SpendSummary::default(),
+            spend: None,
         }
     }
 
