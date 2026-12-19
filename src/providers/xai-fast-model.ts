@@ -21,6 +21,12 @@ export const XAI_OAUTH_FAST_MODELS: Readonly<Record<string, string>> = Object.fr
 /** Serving-lane ids that must not be published as rows of their own. */
 export const XAI_OAUTH_FAST_VARIANT_IDS: ReadonlySet<string> = new Set(Object.values(XAI_OAUTH_FAST_MODELS));
 
+/** The logical model a Fast serving-lane id is accounted under, or undefined for any other id. */
+export function xaiOauthFastLogicalModel(providerName: string, modelId: string): string | undefined {
+  if (providerName !== "xai") return undefined;
+  return Object.entries(XAI_OAUTH_FAST_MODELS).find(([, wire]) => wire === modelId)?.[0];
+}
+
 export function xaiOauthFastModel(
   providerName: string,
   provider: Pick<OcxProviderConfig, "authMode">,

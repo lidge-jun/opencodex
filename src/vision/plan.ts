@@ -166,7 +166,9 @@ function routedVisionAuthorized(config: OcxConfig, route: ScopedRoute, callerSco
     const token = selfFetchAdmissionToken(config, destination);
     if (!token) return !destination.requiresAdmissionToken;
     const host = resolveDataPlaneAdmissionSecret(token, config);
-    return host !== null && routeAllowedByScope(resolveAdmissionModelScope(config, host), route);
+    // The proxy chose this credential: its scope binds the helper, its budgets do not (the
+    // caller's own budget exclusions are already in callerScope).
+    return host !== null && routeAllowedByScope(resolveAdmissionModelScope(config, host, { budgets: false }), route);
   } catch {
     return false;
   }

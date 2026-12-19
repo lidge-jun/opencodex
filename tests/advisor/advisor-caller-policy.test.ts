@@ -12,7 +12,7 @@ import { setAdvisorPlanFactory } from "../../src/server/responses/advisor-plan-s
 import { createAdvisorRuntimePlan } from "../../src/advisor/runtime";
 import { ADVISOR_ADMISSION_POLICY_HEADER, readAdvisorAdmissionPolicy, registerAdvisorAdmissionPolicy } from "../../src/server/advisor-admission-scope";
 import { ADVISOR_INTERNAL_CAPABILITY_HEADER, internalCallCapability } from "../../src/lib/local-internal-call-capability";
-import { captureAdmissionPolicy, inheritAdmissionPolicy } from "../../src/server/capture-admission-policy";
+import { captureAdmissionPolicy, inheritAdmissionPolicy, intersectAdmissionPolicies } from "../../src/server/capture-admission-policy";
 import { parseRequest } from "../../src/responses/parser";
 import { admissionMayUseMeteredComboTargets, admissionScopeDenial, resolveAdmissionModelScope, routeAllowedByScope } from "../../src/server/admission-model-scope";
 import { nativeMessagesToolScopeDenial } from "../../src/server/messages-native-scope";
@@ -296,6 +296,18 @@ test("unkeyed caller combo opt-in remains required behind a consenting host key"
   expect(admissionMayUseMeteredComboTargets(f.config, inherited, { allowMeteredTargets: true })).toBe(true);
   f.config.apiKeys![0]!.allowMeteredComboTargets = false;
   expect(admissionMayUseMeteredComboTargets(f.config, inherited, { allowMeteredTargets: true })).toBe(false);
+});
+
+test("a nested hop's consumption still belongs to the key of the request that started the chain", () => {
+  const host = { kind: "configured", keyId: "host", source: "dedicated" } as const;
+  // As chat-completions.ts admits a validated hop: the host policy intersected with the caller's.
+  const firstHop = inheritAdmissionPolicy(host, intersectAdmissionPolicies(captureAdmissionPolicy({}, host), captureAdmissionPolicy({}, caller)));
+  expect(firstHop.callerPolicy?.usageAttribution).toEqual({ admissionKind: "configured", apiKeyId: "caller" });
+  const secondHop = inheritAdmissionPolicy(host, intersectAdmissionPolicies(captureAdmissionPolicy({}, host), captureAdmissionPolicy({}, firstHop)));
+  expect(secondHop.callerPolicy?.usageAttribution).toEqual({ admissionKind: "configured", apiKeyId: "caller" });
+  const loopbackChain = inheritAdmissionPolicy(host, captureAdmissionPolicy({}, { kind: "loopback", source: "loopback" }));
+  expect(captureAdmissionPolicy({}, loopbackChain).usageAttribution).toEqual({ admissionKind: "loopback" });
+  expect(captureAdmissionPolicy({}, undefined).usageAttribution).toEqual({ admissionKind: "loopback" });
 });
 
 test("a live permissive policy token cannot grant an external caller paid consent", async () => {

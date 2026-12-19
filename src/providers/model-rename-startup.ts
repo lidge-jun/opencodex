@@ -1,4 +1,5 @@
 import { mutatePersistedConfig } from "../config";
+import { carryApiKeyBudgetUsage } from "../server/api-key-budgets/runtime";
 import { projectModelRenames } from "./model-rename-migration";
 import { projectStaleContextWindows } from "./stale-context-window-migration";
 import { projectStaleModelRosters } from "./stale-model-roster-migration";
@@ -94,25 +95,30 @@ export function runModelRenameStartupMigration(
   }
   if (deps.save) {
     deps.save(projection.config);
+    carryApiKeyBudgetUsage(config, projection.config);
     adoptConfig(config, projection.config);
     for (const warning of projection.warnings) console.warn(`[model-rename-migration] ${warning}`);
     return config;
   }
   const outcome = mutatePersistedConfig(fresh => {
+    // The projection rewrites `fresh` in place; the carry needs the budgets as they were.
+    const before = structuredClone(fresh);
     const next = deps.project(fresh);
     if (next.changed) adoptConfig(fresh, next.config);
-    return { changed: next.changed, value: next };
+    return { changed: next.changed, value: { before, projection: next } };
   });
   if (outcome.status === "unavailable") {
     console.warn(
       `[model-rename-migration] persistence unavailable (${outcome.reason}); applying the renames `
       + "in memory for this run only.",
     );
+    carryApiKeyBudgetUsage(config, projection.config);
     adoptConfig(config, projection.config);
     for (const warning of projection.warnings) console.warn(`[model-rename-migration] ${warning}`);
     return config;
   }
-  adoptConfig(config, outcome.value.config);
-  for (const warning of outcome.value.warnings) console.warn(`[model-rename-migration] ${warning}`);
+  if (outcome.status === "committed") carryApiKeyBudgetUsage(outcome.value.before, outcome.value.projection.config);
+  adoptConfig(config, outcome.value.projection.config);
+  for (const warning of outcome.value.projection.warnings) console.warn(`[model-rename-migration] ${warning}`);
   return config;
 }

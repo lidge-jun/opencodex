@@ -19,6 +19,7 @@ import { getConfigPath, loadConfig, saveConfig, setPersistedConfigMutationBefore
 import type { OcxConfig } from "../../src/types";
 import { routeModel } from "../../src/router";
 import { requestPacingIntervalMs } from "../../src/providers/request-pacing";
+import { budgetCoversDestination } from "../../src/server/api-key-budgets/policy";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const INTL_BASE_URL = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1";
@@ -90,6 +91,135 @@ describe("registry model rename migration (#1610)", () => {
     const { config } = projectModelRenames(staleConfig(), [RENAME]);
     // Carrying the toggle across would hide the model the rename exists to expose.
     expect(config.disabledModels).toEqual(["other/model"]);
+  });
+
+  test("moves API-key budgets on the retired id onto the supported id, on this provider only", () => {
+    const stale = staleConfig();
+    const budget = (id: string, scope: { provider?: string; model: string }) => ({
+      id, metric: "requests" as const, limit: 1, period: "day" as const, ...scope,
+    });
+    stale.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      budget("bare", { model: "qwen3.8-max-preview" }),
+      budget("pinned", { provider: RENAME.provider, model: "qwen3.8-max-preview" }),
+      budget("qualified", { model: "Alibaba-Token-Plan-Intl/qwen3.8-max-preview" }),
+      budget("elsewhere", { provider: "other", model: "qwen3.8-max-preview" }),
+      budget("foreign", { model: "other/qwen3.8-max-preview" }),
+    ] }];
+    const { config } = projectModelRenames(stale, [RENAME]);
+    expect(config.apiKeys![0]!.budgets!.map(entry => entry.model)).toEqual([
+      "qwen3.8-max",
+      "qwen3.8-max",
+      "Alibaba-Token-Plan-Intl/qwen3.8-max",
+      "qwen3.8-max-preview",
+      "other/qwen3.8-max-preview",
+    ]);
+  });
+
+  test.each(["qwen3.8-max-preview", "QWEN3.8-MAX-PREVIEW"])("a bare budget stays on the retired id while another configured provider still serves it as %s", servedId => {
+    const stale = staleConfig();
+    stale.providers.gw = { adapter: "openai-chat", baseUrl: "https://gw.example.test/v1", models: [servedId] };
+    stale.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "bare", metric: "requests", limit: 1, period: "total", model: "qwen3.8-max-preview" },
+      { id: "pinned", metric: "requests", limit: 1, period: "total", model: "alibaba-token-plan-intl/qwen3.8-max-preview" },
+    ] }];
+    const { config, warnings } = projectModelRenames(stale, [RENAME]);
+    const [bare, pinned] = config.apiKeys![0]!.budgets!;
+    expect(bare!.model).toBe("qwen3.8-max-preview");
+    expect(budgetCoversDestination(bare!, "gw", servedId)).toBe(true);
+    expect(pinned!.model).toBe("alibaba-token-plan-intl/qwen3.8-max");
+    expect(warnings.filter(warning => warning.includes('API key "friend" budget "bare"'))).toHaveLength(1);
+  });
+
+  test("a start after the rename keeps the bare budget on the retired id without warning again", () => {
+    const stale = staleConfig();
+    stale.providers.gw = { adapter: "openai-chat", baseUrl: "https://gw.example.test/v1", models: ["qwen3.8-max-preview"] };
+    stale.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "bare", metric: "requests", limit: 1, period: "total", model: "qwen3.8-max-preview" },
+    ] }];
+    const first = projectModelRenames(stale, [RENAME]);
+    expect(first.warnings.some(warning => warning.includes("API key"))).toBe(true);
+    // Only the gateway serves the retired id now, and it does not rename it.
+    const { config, warnings } = projectModelRenames(first.config, [RENAME]);
+    expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max-preview");
+    expect(warnings.some(warning => warning.includes("API key"))).toBe(false);
+  });
+
+  test("a bare budget follows the only provider still serving the retired id, and stays silently once none does", () => {
+    const config = (kimiModel: string) => ({ providers: {
+      kimi: { adapter: "openai-chat", baseUrl: "https://api.kimi.com/coding/v1", authMode: "key", defaultModel: kimiModel, models: [kimiModel] },
+      moonshot: { adapter: "openai-chat", baseUrl: "https://api.moonshot.ai/v1", defaultModel: "kimi-k3.1-pro", models: ["kimi-k3.1-pro"] },
+    }, apiKeys: [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "bare", metric: "usd", limit: 5, period: "month", model: "kimi-k2.5" },
+    ] }] }) as unknown as OcxConfig;
+    const followed = projectModelRenames(config("kimi-k2.5"));
+    expect(followed.config.apiKeys![0]!.budgets![0]!.model).toBe("kimi-for-coding");
+    expect(followed.warnings.some(warning => warning.includes("API key"))).toBe(false);
+    // Neither provider serves the retired id, and their renames disagree.
+    const kept = projectModelRenames(config("kimi-for-coding"));
+    expect(kept.config.apiKeys![0]!.budgets![0]!.model).toBe("kimi-k2.5");
+    expect(kept.warnings.some(warning => warning.includes("API key"))).toBe(false);
+  });
+
+  test("a bare budget stays on the retired id while a provider serves it only through live discovery", () => {
+    const stale = staleConfig();
+    stale.providers.gw = { adapter: "openai-chat", baseUrl: "https://gw.example.test/v1" };
+    stale.modelDiscovery = { knownModels: { gw: { ids: ["qwen3.8-max-preview"], removed: [], updatedAt: "2026-12-01T00:00:00.000Z" } } };
+    stale.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "bare", metric: "requests", limit: 1, period: "total", model: "qwen3.8-max-preview" },
+    ] }];
+    const { config, warnings } = projectModelRenames(stale, [RENAME]);
+    expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max-preview");
+    expect(warnings.filter(warning => warning.includes('API key "friend" budget "bare"'))).toHaveLength(1);
+  });
+
+  test("a bare budget stays on the retired id when two providers rename it to different ids", () => {
+    const stale = { providers: {
+      kimi: { adapter: "openai-chat", baseUrl: "https://api.kimi.com/coding/v1", authMode: "key", defaultModel: "kimi-k2.5", models: ["kimi-k2.5"] },
+      moonshot: { adapter: "openai-chat", baseUrl: "https://api.moonshot.ai/v1", defaultModel: "kimi-k2.5", models: ["kimi-k2.5"] },
+    }, apiKeys: [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "bare", metric: "usd", limit: 5, period: "month", model: "kimi-k2.5" },
+      { id: "pinned", metric: "usd", limit: 5, period: "month", provider: "moonshot", model: "kimi-k2.5" },
+    ] }] } as unknown as OcxConfig;
+    const { config, warnings } = projectModelRenames(stale);
+    expect(config.providers.kimi!.defaultModel).toBe("kimi-for-coding");
+    expect(config.providers.moonshot!.defaultModel).toBe("kimi-k3.1-pro");
+    expect(config.apiKeys![0]!.budgets!.map(budget => budget.model)).toEqual(["kimi-k2.5", "kimi-k3.1-pro"]);
+    expect(warnings.filter(warning => warning.includes('API key "friend" budget "bare"'))).toHaveLength(1);
+  });
+
+  test("a bare budget moves when every provider serving the retired id renames it to the same id", () => {
+    const stale = staleConfig();
+    stale.providers["alibaba-token-plan"] = {
+      ...providerConfigSeed(PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan")!),
+      models: ["qwen3.8-max-preview"],
+    };
+    stale.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "bare", metric: "requests", limit: 1, period: "total", model: "qwen3.8-max-preview" },
+    ] }];
+    const renames = MODEL_RENAMES.filter(rename => rename.from === "qwen3.8-max-preview");
+    const { config, warnings } = projectModelRenames(stale, renames);
+    expect(config.providers["alibaba-token-plan"]!.models).toEqual(["qwen3.8-max"]);
+    expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max");
+    expect(warnings.some(warning => warning.includes("API key"))).toBe(false);
+  });
+
+  test("a budget on the retired id alone is enough to migrate", () => {
+    const clean = staleConfig();
+    const prov = clean.providers["alibaba-token-plan-intl"]!;
+    prov.models = ["qwen3.8-max", "qwen3.7-max"];
+    for (const field of ["modelContextWindows", "modelInputModalities", "modelReasoningEfforts", "modelDefaultReasoningEfforts"] as const) {
+      prov[field] = {};
+    }
+    for (const field of ["preserveReasoningContentModels", "thinkingBudgetModels", "inlineThinkTagModels", "retainModels"] as const) {
+      prov[field] = [];
+    }
+    clean.disabledModels = [];
+    clean.apiKeys = [{ id: "key", key: "ocx_data_renamebudget", name: "friend", createdAt: "", budgets: [
+      { id: "b1", metric: "usd", limit: 5, period: "month", model: "qwen3.8-max-preview" },
+    ] }];
+    const { config, changed } = projectModelRenames(clean, [RENAME]);
+    expect(changed).toBe(true);
+    expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max");
   });
 
   test("promotes a defaultModel that names the retired id", () => {

@@ -7,6 +7,7 @@ import type { OcxConfig } from "../../src/types";
 import { createLinkListenerLifecycle, linkListenerOwnsTarget } from "../../src/server/index/link-listener";
 import { createOptionalListenerSet } from "../../src/server/index/optional-listeners";
 import { emptyLinkStore, type LinkStore } from "../../src/link/store";
+import { fetchBoundLinkRelay } from "../../src/client/link-relay-transport";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const LINK_ID = "link-key";
@@ -88,6 +89,41 @@ describe("hub-link listener lifecycle", () => {
       expect(listeners.status().state).toBe("listening");
       expect(supervisorStarts).toBe(1);
       expect(current.value.listenerPort).toBe(listeners.status().port);
+    } finally {
+      await listeners.stop();
+    }
+  });
+
+  test("a disabled or expired link key proves no link session, like a deleted key", async () => {
+    tempHome = mkdtempSync(join(tmpdir(), "ocx-link-inactive-key-"));
+    const current = { value: store() };
+    const secret = "ocx_data_" + "l".repeat(40);
+    const cfg = { port: 0, providers: {}, defaultProvider: "test", claudeCode: { enabled: false },
+      apiKeys: [{ id: LINK_ID, name: "link", key: secret, createdAt: "2026-09-25T00:00:00.000Z" }] } as OcxConfig;
+    const listeners = createOptionalListenerSet({
+      storePath: join(tempHome, "links.json"),
+      readStore: () => current.value,
+      writeStore: (_path, next) => { current.value = next; },
+      warn: () => {},
+    });
+    listeners.linkSupervisor().start = () => {};
+    listeners.linkSupervisor().stop = async () => {};
+    listeners.start({ config: cfg, publicPort: 0, maxRequestBodySize: 1024, dispatch: async () => new Response("relayed") });
+    const port = listeners.status().port!;
+    const relay = async () => (await fetchBoundLinkRelay(
+      { tunnelPort: port, admissionKey: secret, apiKeyId: LINK_ID, linkId: current.value.links[0]!.id },
+      `http://127.0.0.1:${port}/v1/models`, {},
+    )).text();
+    const key = cfg.apiKeys![0]!;
+    try {
+      expect(await relay()).toBe("relayed");
+      key.disabled = true;
+      await expect(relay()).rejects.toThrow();
+      delete key.disabled;
+      key.expiresAt = new Date(Date.now() - 1).toISOString();
+      await expect(relay()).rejects.toThrow();
+      key.expiresAt = new Date(Date.now() + 60_000).toISOString();
+      expect(await relay()).toBe("relayed");
     } finally {
       await listeners.stop();
     }

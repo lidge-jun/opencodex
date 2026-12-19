@@ -10,10 +10,14 @@ import { useT } from "../../i18n/shared";
 import type { ExternalModelRow, GatewayInboundProtocol } from "../../api-access-models";
 import {
   API_KEY_NAME_MAX_LENGTH,
+  apiKeyAccessSignature,
   formatCreatedDate,
   type ApiAuthMatrixRow,
   type ApiEndpointInfo,
   type ApiKeyEntry,
+  type ApiKeyPolicyPatch,
+  type ApiKeyPolicySaveFailure,
+  type ApiKeyPolicySaveResult,
   type ApiSurfacesInfo,
   type ModelTests,
   type RevealKeyResult,
@@ -27,9 +31,14 @@ import {
 import ClientConfigPanel from "./ClientConfigPanel";
 import ApiKeysListPanel from "./ApiKeysListPanel";
 import type { UsageReadMetadata } from "../../usage-summary-resource";
-import { UsageIncompleteNotice } from "../usage-incomplete-notice";
 import { DictationPanel, LiveVoicePanel } from "./AudioApiPanel";
 import { ProtocolPlanPanel } from "../protocols/ProtocolPlanPanel";
+import ApiKeyUsageSection from "./ApiKeyUsageSection";
+import ApiKeyBudgetsSection from "./ApiKeyBudgetsSection";
+import ApiKeyAccessSection from "./ApiKeyAccessSection";
+import ApiKeyExpiryRow from "./ApiKeyExpiryRow";
+import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
+import ApiKeyStatusBadge from "./ApiKeyStatusBadge";
 
 export interface ApiKeysWorkspaceProps {
   keys: ApiKeyEntry[];
@@ -80,7 +89,12 @@ export interface ApiKeysWorkspaceProps {
    *  The result discriminates a standing 403 refusal — the list answers it with
    *  the pairing surface, not a retry hint — from a transient failure. */
   onRevealKey?: (id: string) => Promise<RevealKeyResult>;
-  onRename: (id: string, name: string) => Promise<boolean>;
+  /** Same result as a policy edit, so a refusal can say why the server turned the name down. */
+  onRename: (id: string, name: string) => Promise<ApiKeyPolicySaveResult>;
+  /** Scope, lifecycle and budget edits from the detail pane; absent renders them read-only. */
+  onUpdatePolicy?: (id: string, patch: ApiKeyPolicyPatch) => Promise<ApiKeyPolicySaveResult>;
+  /** Whether budget consumption covers the whole history; absent until a budget exists. */
+  budgetHistory?: "complete" | "importing" | "incomplete";
   onRotationStart?: (id: string) => Promise<boolean>;
   onRotationCommit?: (id: string, rotationId: string) => Promise<boolean>;
   onRotationAbort?: (id: string, rotationId: string) => Promise<boolean>;
@@ -134,6 +148,8 @@ export default function ApiKeysWorkspace({
   onDelete,
   onRevealKey,
   onRename,
+  onUpdatePolicy,
+  budgetHistory,
   onRotationStart,
   onRotationCommit,
   onRotationAbort,
@@ -157,10 +173,14 @@ export default function ApiKeysWorkspace({
   const [renamePending, setRenamePending] = useState(false);
   /** Scoped to the open editor: a page-level banner outlives the key it is about
    *  and can end up attached to whichever key the user selects next. */
-  const [renameFailed, setRenameFailed] = useState(false);
+  const [renameFailure, setRenameFailure] = useState<ApiKeyPolicySaveFailure | null>(null);
   const [deleteFailed, setDeleteFailed] = useState(false);
   const [rotationPending, setRotationPending] = useState(false);
   const [rotationFailed, setRotationFailed] = useState(false);
+  const [statusPending, setStatusPending] = useState(false);
+  const [statusFailure, setStatusFailure] = useState<ApiKeyPolicySaveFailure | null>(null);
+  /** Budget, access and expiry saves still awaiting the server; each section tracks its own. */
+  const [policySavesInFlight, setPolicySavesInFlight] = useState(0);
   const [rotationCopyFailed, setRotationCopyFailed] = useState(false);
   // Fallback "copied" badge for when the host shows the one-time secret without
   // wiring onCopyRotationSecret — records the copied rotation's id so a fresh
@@ -177,7 +197,30 @@ export default function ApiKeysWorkspace({
   // revealed one-time secret. Only an idle key still needs a callable start.
   // Buttons inside keep their own per-handler gating.
   const rotationEnabled = selectedRotationId !== undefined || Boolean(onRotationStart);
-  const mutationPending = deleting || renamePending || rotationPending;
+  const mutationPending = deleting || renamePending || rotationPending || statusPending || policySavesInFlight > 0;
+
+  /** The sections' save path: leaving the key mid-save would hide the outcome of the edit. */
+  const updatePolicy = onUpdatePolicy && (async (id: string, patch: ApiKeyPolicyPatch) => {
+    setPolicySavesInFlight(count => count + 1);
+    try {
+      return await onUpdatePolicy(id, patch);
+    } finally {
+      setPolicySavesInFlight(count => count - 1);
+    }
+  });
+
+  /** Suspend or re-admit the key. Pessimistic, like rename: the badge moves after the server agrees. */
+  const toggleDisabled = async () => {
+    if (!selected || !onUpdatePolicy || statusPending) return;
+    setStatusPending(true);
+    setStatusFailure(null);
+    try {
+      const result = await onUpdatePolicy(selected.id, { disabled: selected.disabled !== true });
+      if (!result.ok) setStatusFailure(result);
+    } finally {
+      setStatusPending(false);
+    }
+  };
 
   // When the host did not wire a copy handler, the one-time secret still needs
   // a way off the screen — a disabled button would strand it. Falls back to a
@@ -234,12 +277,15 @@ export default function ApiKeysWorkspace({
     setConfirmArmed(false);
   };
 
-  const showOverview = () => {
-    setSelectedId(null);
+  /** Opens a key, or the overview for null. An open editor or a failure alert belongs to the key it was about. */
+  const selectKey = (id: string | null) => {
+    setSelectedId(id);
     clearDeleteConfirm();
     setRenaming(false);
-    setRenameFailed(false);
+    setRenameFailure(null);
     setDeleteFailed(false);
+    setStatusFailure(null);
+    setRotationFailed(false);
   };
 
   useEffect(() => {
@@ -264,8 +310,7 @@ export default function ApiKeysWorkspace({
       // failure surfaced as a page-level banner detached from the key it was
       // about, with the pane already gone.
       if (await onDelete(selected.id)) {
-        clearDeleteConfirm();
-        setSelectedId(null);
+        selectKey(null);
       } else {
         setDeleteFailed(true);
       }
@@ -277,7 +322,7 @@ export default function ApiKeysWorkspace({
   const startRename = () => {
     if (!selected) return;
     setRenameDraft(selected.name);
-    setRenameFailed(false);
+    setRenameFailure(null);
     setRenaming(true);
   };
 
@@ -289,12 +334,13 @@ export default function ApiKeysWorkspace({
       return;
     }
     setRenamePending(true);
-    setRenameFailed(false);
+    setRenameFailure(null);
     try {
       // Pessimistic: a failure keeps the form and the draft, because retyping a
       // name the user already typed is the rudest possible recovery.
-      if (await onRename(selected.id, next)) setRenaming(false);
-      else setRenameFailed(true);
+      const result = await onRename(selected.id, next);
+      if (result.ok) setRenaming(false);
+      else setRenameFailure(result);
     } finally {
       setRenamePending(false);
     }
@@ -312,14 +358,17 @@ export default function ApiKeysWorkspace({
           {selected ? (
             <div className="awi-detail">
               <div className="awi-detail-toolbar">
-                <button type="button" className="awi-back" onClick={showOverview} disabled={mutationPending}>
+                <button type="button" className="awi-back" onClick={() => selectKey(null)} disabled={mutationPending}>
                   <IconChevron className="awi-back-chevron" aria-hidden="true" />
                   {t("modal.back")}
                 </button>
               </div>
               <div className="awi-detail-body">
                 <div className="awi-detail-head">
-                  <h2 className="awi-detail-title">{selected.name}</h2>
+                  <div className="akp-title-row">
+                    <h2 className="awi-detail-title">{selected.name}</h2>
+                    <ApiKeyStatusBadge status={selected.status} />
+                  </div>
                   <span className="awi-detail-actions">
                     {confirmDelete ? (
                       <>
@@ -347,6 +396,17 @@ export default function ApiKeysWorkspace({
                         >
                           {t("api.key.rename")}
                         </button>
+                        {onUpdatePolicy && (
+                          <button
+                            key="toggle-disabled"
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => { void toggleDisabled(); }}
+                            disabled={statusPending}
+                          >
+                            {selected.disabled ? t("apiKeyPolicy.enable") : t("apiKeyPolicy.disable")}
+                          </button>
+                        )}
                         <button
                           key="request-delete"
                           type="button"
@@ -399,11 +459,59 @@ export default function ApiKeysWorkspace({
                     >
                       {t("common.cancel")}
                     </button>
-                    {renameFailed && (
+                    {renameFailure?.kind === "failed" && (
                       <p className="awi-rename-error" role="alert">{t("api.key.renameFailed")}</p>
                     )}
+                    {renameFailure?.kind === "rejected" && <ApiKeyPolicySaveError failure={renameFailure} />}
                   </div>
                 )}
+                {statusFailure && <ApiKeyPolicySaveError failure={statusFailure} />}
+                <ApiKeyUsageSection
+                  key={selected.id}
+                  apiBase={apiBase}
+                  keyId={selected.id}
+                  localeTag={localeTag}
+                  attributionMetadata={usageMetadata}
+                  usageStamp={JSON.stringify(selected.usage)}
+                >
+                  <div className="akp-attribution" aria-live="polite">
+                    {/* Branch on the DATASET field, not on `usage`: a key with zero
+                        requests under a live dataset really was used zero times,
+                        which is not the same as having nothing to attribute. */}
+                    {!attributionSince ? (
+                      <p className="muted">{t("api.attribution.unavailableDetail")}</p>
+                    ) : selected.usage.ambiguous ? (
+                      <p className="muted">{t("api.attribution.ambiguous")}</p>
+                    ) : (
+                      // Request counts are the range totals above; only these two facts are not.
+                      <dl className="akp-attribution-facts">
+                        <div>
+                          <dt>{t("api.attribution.lastUsed")}</dt>
+                          <dd>{selected.usage.lastUsedAt
+                            ? formatCreatedDate(selected.usage.lastUsedAt, localeTag)
+                            : t(usageMetadata?.usageIncomplete ? "api.attribution.noRecordedUse" : "api.attribution.neverUsed")}</dd>
+                        </div>
+                        <div>
+                          <dt>{historyTruncated || usageMetadata?.usageIncomplete ? t("api.attribution.sinceAvailable") : t("api.attribution.since")}</dt>
+                          <dd>{formatCreatedDate(attributionSince, localeTag)}</dd>
+                        </div>
+                      </dl>
+                    )}
+                  </div>
+                </ApiKeyUsageSection>
+                <ApiKeyBudgetsSection
+                  entry={selected}
+                  models={planModels ?? filteredModels}
+                  localeTag={localeTag}
+                  budgetHistory={budgetHistory}
+                  onUpdatePolicy={updatePolicy}
+                />
+                <ApiKeyAccessSection
+                  key={apiKeyAccessSignature(selected)}
+                  entry={selected}
+                  models={planModels ?? filteredModels}
+                  onUpdatePolicy={updatePolicy}
+                />
                 <div className="awi-section">
                   <h3 className="awi-section-title">{t("api.workspace.keyDetails")}</h3>
                   <dl className="awi-kv">
@@ -415,6 +523,7 @@ export default function ApiKeysWorkspace({
                       <dt>{t("api.colCreated")}</dt>
                       <dd>{formatCreatedDate(selected.createdAt, localeTag)}</dd>
                     </div>
+                    <ApiKeyExpiryRow key={selected.id} entry={selected} localeTag={localeTag} onUpdatePolicy={updatePolicy} />
                   </dl>
                 </div>
                 {rotationEnabled && <div className="awi-section" aria-live="polite">
@@ -465,39 +574,6 @@ export default function ApiKeysWorkspace({
                   )}
                   {rotationFailed && <p className="awi-delete-error" role="alert">{t("api.rotation.failed")}</p>}
                 </div>}
-                <div className="awi-section">
-                  <h3 className="awi-section-title">{t("api.attribution.title")}</h3>
-                  <UsageIncompleteNotice data={usageMetadata} />
-                  {/* Branch on the DATASET field, not on `usage`: a key with zero
-                      requests under a live dataset really was used zero times,
-                      which is not the same as having nothing to attribute. */}
-                  {!attributionSince ? (
-                    <p className="muted">{t("api.attribution.unavailableDetail")}</p>
-                  ) : selected.usage.ambiguous ? (
-                    <p className="muted">{t("api.attribution.ambiguous")}</p>
-                  ) : (
-                    <dl className="awi-kv">
-                      <div className="awi-kv-row">
-                        <dt>{t("api.attribution.requests7d")}</dt>
-                        <dd>{selected.usage.requests7d.toLocaleString(localeTag)}</dd>
-                      </div>
-                      <div className="awi-kv-row">
-                        <dt>{historyTruncated || usageMetadata?.usageIncomplete ? t("api.attribution.totalRequestsAvailable") : t("api.attribution.totalRequests")}</dt>
-                        <dd>{selected.usage.totalRequests.toLocaleString(localeTag)}</dd>
-                      </div>
-                      <div className="awi-kv-row">
-                        <dt>{t("api.attribution.lastUsed")}</dt>
-                        <dd>{selected.usage.lastUsedAt
-                          ? formatCreatedDate(selected.usage.lastUsedAt, localeTag)
-                          : t(usageMetadata?.usageIncomplete ? "api.attribution.noRecordedUse" : "api.attribution.neverUsed")}</dd>
-                      </div>
-                      <div className="awi-kv-row">
-                        <dt>{historyTruncated || usageMetadata?.usageIncomplete ? t("api.attribution.sinceAvailable") : t("api.attribution.since")}</dt>
-                        <dd>{formatCreatedDate(attributionSince, localeTag)}</dd>
-                      </div>
-                    </dl>
-                  )}
-                </div>
               </div>
             </div>
           ) : (
@@ -544,13 +620,7 @@ export default function ApiKeysWorkspace({
                     busy={mutationPending}
                     onDelete={onDelete}
                     onReveal={onRevealKey}
-                    onSelect={id => {
-                      setSelectedId(id);
-                      clearDeleteConfirm();
-                      setRenaming(false);
-                      setRenameFailed(false);
-                      setDeleteFailed(false);
-                    }}
+                    onSelect={selectKey}
                   />
                 </div>
                 {/* Transport before reference: "where do I point a client" is the

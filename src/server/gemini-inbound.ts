@@ -97,7 +97,9 @@ const modelResource = (config: OcxConfig, row: { selector: string; route: RouteR
 });
 
 export function handleGeminiModels(config: OcxConfig, req: Request, admission: DataPlaneAdmission): Response {
-  const scope = resolveAdmissionModelScope(config, admission);
+  // Budgets stay out of the catalog, as on `/v1/models`: a model whose budget ran out is still the
+  // key's to call after the reset. Generation refuses it.
+  const scope = resolveAdmissionModelScope(config, admission, { budgets: false });
   const candidates = geminiCatalogRoutes(config, req);
   const rows = candidates.filter(row => routeAllowedByScope(scope, row.route));
   // A key can allow a concrete effort tier while excluding its source family.
@@ -105,9 +107,10 @@ export function handleGeminiModels(config: OcxConfig, req: Request, admission: D
   return Response.json({ models: [...rows, ...aliases].map(row => modelResource(config, row)) });
 }
 
+/** The point lookup and the local `:countTokens` estimate spend nothing, so budgets stay out like the list. */
 function findGeminiCatalogRow(config: OcxConfig, req: Request, admission: DataPlaneAdmission, model: string) {
   const row = findOllamaRoute(config, model, req) ?? geminiNativeDiscoveredRoutes(config, req, model)[0];
-  const scope = resolveAdmissionModelScope(config, admission);
+  const scope = resolveAdmissionModelScope(config, admission, { budgets: false });
   if (row && routeAllowedByScope(scope, row.route)) return row;
   return geminiNativeCatalogLookup(config, req, model, () => geminiCatalogRoutes(config, req), scope);
 }

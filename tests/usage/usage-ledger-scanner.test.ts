@@ -245,7 +245,7 @@ describe("usage ledger cooperative scanner", () => {
     ]);
     const oversized = Buffer.from(`${"x".repeat(USAGE_LEDGER_MAX_LINE_BYTES + 1)}\n`);
     const torn = Buffer.from(JSON.stringify(entry("valid-json-without-lf")));
-    const contents = Buffer.concat([
+    const parts = [
       Buffer.from(line("valid")),
       Buffer.from("{not-json}\n"),
       Buffer.from(`${JSON.stringify({ requestId: "missing-provider" })}\n`),
@@ -255,15 +255,21 @@ describe("usage ledger cooperative scanner", () => {
       oversized,
       Buffer.from(line("after-oversized")),
       torn,
-    ]);
+    ];
+    const contents = Buffer.concat(parts);
+    const starts = parts.map((_, index) => parts.slice(0, index).reduce((total, part) => total + part.byteLength, 0));
     writeFileSync(usageLogPath(), contents);
     const ids: string[] = [];
+    const skipped: number[] = [];
 
     const result = await scanUsageLedgerCooperatively({
       onEntry: value => ids.push(value.requestId),
+      onSkippedRow: rowStartBytes => skipped.push(rowStartBytes),
     });
 
     expect(ids).toEqual(["valid", "after-oversized"]);
+    // Each skipped row is reported where it starts; blank lines are not rows.
+    expect(skipped).toEqual([1, 2, 3, 6, 8].map(index => starts[index]));
     expect(result).toMatchObject({
       parsedRows: 2,
       invalidRows: 4,

@@ -120,7 +120,7 @@ test("usage workspace i18n keys exist in every locale", async () => {
     expect(dict).toContain('"usage.range.available":');
     expect(dict).toContain('"usage.historyTruncated":');
     expect(dict).toContain('"usage.historyTruncatedWindow":');
-    expect(dict).toContain('"api.attribution.totalRequestsAvailable":');
+    expect(dict).toContain('"api.attribution.sinceAvailable":');
     expect(dict).toContain('"usage.source.connected":');
     expect(dict).toContain('"usage.scope.machine":');
     expect(dict).toContain('"usage.scope.hub":');

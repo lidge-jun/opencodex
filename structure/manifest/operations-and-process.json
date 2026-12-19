@@ -1,0 +1,222 @@
+[
+  {
+    "path": "desktop-shell.md",
+    "tier": 6,
+    "title": "Desktop shell",
+    "scope": "Tauri desktop shell, proxy attachment and sidecar lifecycle, tray controls, bootstrap navigation, and desktop companion presence.",
+    "documents": [
+      "desktop/",
+      "src/server/management/companion-routes.ts"
+    ]
+  },
+  {
+    "path": "desktop-recovery.md",
+    "tier": 6,
+    "title": "Desktop recovery evidence",
+    "scope": "Native recovery intent, independently anchored executable and accepted-connection proof, cold-start decisions and installation scope.",
+    "documents": [
+      "desktop/src-tauri/src/recovery.rs",
+      "desktop/src-tauri/src/recovery_activity.rs",
+      "desktop/src-tauri/src/recovery_presence.rs",
+      "desktop/src-tauri/src/startup.rs",
+      "desktop/src-tauri/src/supervisor.rs",
+      "src/service/desktop-recovery.ts",
+      "src/service/desktop-recovery-process.ts",
+      "src/cli/ensure-desktop-cold-start.ts"
+    ]
+  },
+  {
+    "path": "desktop-terminal-command.md",
+    "tier": 6,
+    "title": "Desktop-owned terminal command",
+    "scope": "Desktop-owned ocx command on PATH: record and journal, POSIX shim and shell blocks, Windows user Path, private-path ACL policy, and the local Terminal command page.",
+    "documents": [
+      "desktop/src-tauri/src/cli_command.rs",
+      "desktop/src-tauri/src/cli_command_record.rs",
+      "desktop/src-tauri/src/cli_command_posix.rs",
+      "desktop/src-tauri/src/cli_command_windows.rs",
+      "desktop/ui/cli.html",
+      "desktop/ui/cli.js"
+    ]
+  },
+  {
+    "path": "desktop-start-at-login.md",
+    "tier": 6,
+    "title": "Desktop Start at Login",
+    "scope": "macOS tray Start at Login judgment shared with Startup safety, its parity fixture, click rules, and the guarded launch-origin migration.",
+    "documents": [
+      "desktop/src-tauri/src/first_run.rs",
+      "desktop/src-tauri/src/login_registration.rs",
+      "desktop/src-tauri/src/tray_login.rs",
+      "src/service/desktop-startup.ts"
+    ]
+  },
+  {
+    "path": "ops/service-and-sidecars.md",
+    "tier": 6,
+    "title": "Background Service And Sidecars",
+    "scope": "Service install/repair, platform launchers, tray, and sidecar processes.",
+    "documents": [
+      "src/lib/",
+      "src/server/",
+      "src/service-manager-probe.ts",
+      "src/sidecar/",
+      "src/update/"
+    ]
+  },
+  {
+    "path": "ops/desktop-supervision.md",
+    "tier": 6,
+    "title": "Desktop Supervision",
+    "scope": "Durable Desktop ownership read, takeover-consent handling, live-supervision evidence, the Windows probe's trusted system-directory acquisition, and the supervision latch blocking contract consumed by service and update guards.",
+    "documents": [
+      "bin/ocx.mjs",
+      "desktop/src-tauri/src/claim.rs",
+      "desktop/src-tauri/src/first_run.rs",
+      "desktop/src-tauri/src/identity.rs",
+      "desktop/src-tauri/src/ownership.rs",
+      "desktop/src-tauri/src/resolve.rs",
+      "desktop/src-tauri/src/runtime_stop.rs",
+      "desktop/src-tauri/src/startup.rs",
+      "src/cli/desktop-runtime-guidance.ts",
+      "src/cli/update-restart.ts",
+      "src/service/cli.ts",
+      "src/service/desktop-command-guard.ts",
+      "src/service/desktop-startup.ts",
+      "src/service/desktop-supervision.d.mts",
+      "src/service/desktop-supervision.mjs",
+      "src/service/orchestration.ts",
+      "src/service/repair.ts",
+      "src/update/index.ts",
+      "src/update/restart-ownership.ts",
+      "src/desktop-update/"
+    ]
+  },
+  {
+    "path": "ops/service-logging.md",
+    "tier": 6,
+    "title": "Managed Service Logging",
+    "scope": "Service-only console timestamps and bounded copy-truncate log retention. Producer bounds for combo positions, target providers and effort diagnostics.",
+    "documents": [
+      "src/service/logging.ts",
+      "src/combos/resolve.ts",
+      "src/combos/request.ts",
+      "src/combos/request-capability.ts",
+      "src/server/responses/core-combo.ts"
+    ]
+  },
+  {
+    "path": "ops/service-health-recovery.md",
+    "tier": 6,
+    "title": "Service Health Recovery",
+    "scope": "Opt-in sentinel that turns a hung but listening managed service proxy into an exit its manager restarts.",
+    "documents": [
+      "src/service/health-sentinel-launch.ts",
+      "src/service/health-sentinel-main.ts",
+      "src/service/health-sentinel-linux.ts",
+      "src/service/health-sentinel-policy.ts",
+      "src/service/health-sentinel-probe.ts",
+      "src/service/health-sentinel-windows.ts"
+    ]
+  },
+  {
+    "path": "ops/windows-checked-stop.md",
+    "tier": 6,
+    "title": "Windows Checked Service Stop",
+    "scope": "Windows process evidence, the wrapper binding rule, the checked manager stop and port confirmation, and their wiring into every Windows stop path (ocx stop, uninstall, /api/stop, service commands, install/switch, updater).",
+    "documents": [
+      "src/cli/stop-windows-checked.ts",
+      "src/server/stop-service-route.ts",
+      "src/service/cli-windows-stop.ts",
+      "src/service/windows-checked-stop.ts",
+      "src/service/windows-checked-stop-live.ts",
+      "src/service/windows-process-evidence.ts",
+      "src/service/windows-process-native.ts",
+      "src/service/windows-service-stop.ts",
+      "src/service/windows-stop-binding.ts",
+      "src/service/windows-stop-budget.ts",
+      "src/service/windows-stop-confirm.ts",
+      "src/service/windows-stop-deadline.ts",
+      "src/service/windows-task-instance-stop.ts"
+    ]
+  },
+  {
+    "path": "ops/update-supervised-recovery.md",
+    "tier": 6,
+    "title": "Update Supervised Recovery",
+    "scope": "Manager-first recovery after a failed post-update service refresh, and the non-zero unsupervised fallback.",
+    "documents": [
+      "src/update/supervised-recovery.mjs",
+      "src/update/mutation-guard.mjs",
+      "src/update/guarded-runtime-ops.ts",
+      "src/update/guarded-port-reclaim.ts",
+      "src/update/guarded-tray-ops.ts",
+      "src/update/job-pinned-start.ts",
+      "src/update/job-supervised-restart.ts",
+      "src/update/job.ts"
+    ]
+  },
+  {
+    "path": "ops/plugins.md",
+    "tier": 6,
+    "title": "Local Plugins",
+    "scope": "Plugin loading from OPENCODEX_HOME/plugins and the upstream rewrite slot plugins attach to.",
+    "documents": [
+      "src/plugins/"
+    ]
+  },
+  {
+    "path": "ops/docs-and-release.md",
+    "tier": 6,
+    "title": "Docs And Release",
+    "scope": "Docs site, workflow map, branch policy, release flow, and cross-platform CI.",
+    "documents": [
+      ".github/",
+      "bin/",
+      "docs-site/",
+      "scripts/",
+      "src/cli.ts",
+      "src/cli/",
+      "src/codex/",
+      "src/lib/",
+      "src/service.ts"
+    ]
+  },
+  {
+    "path": "ops/windows-code-signing.md",
+    "tier": 6,
+    "title": "Windows Code Signing",
+    "scope": "SignPath Authenticode signing in the release legs and the per-release signing statement in the release body.",
+    "documents": [
+      ".github/",
+      "scripts/"
+    ]
+  },
+  {
+    "path": "design-methodology.md",
+    "tier": 6,
+    "title": "Design Methodology For New Surfaces",
+    "scope": "Stage ordering for new GUI, CLI, and user-facing surfaces.",
+    "documents": [
+      "gui/"
+    ]
+  },
+  {
+    "path": "ops/cross-platform-ci.md",
+    "tier": 6,
+    "title": "Cross-platform CI",
+    "scope": "Test lanes, platform coverage, aggregate gating, and release CI proof.",
+    "documents": []
+  },
+  {
+    "path": "ops/test-sandbox-cleanup.md",
+    "tier": 6,
+    "title": "Test Sandbox Cleanup",
+    "scope": "Test-runner home, case-scoped lifecycle teardown, and Bun test lock generation ownership.",
+    "documents": [
+      "scripts/test-run-lock.ts",
+      "scripts/test-run-lock-gate.ts",
+      "tests/"
+    ]
+  }
+]

@@ -2,7 +2,8 @@
 
 This file applies to `structure/` and inherits the repository-wide rules in [`AGENTS.md`](../AGENTS.md).
 [`INDEX.md`](INDEX.md) is the reading order and the source-to-doc map; it is generated from
-[`manifest.json`](manifest.json), so it is never the file you edit to record something.
+[`manifest.json`](manifest.json) and the per-tier doc files under [`manifest/`](manifest/) that it
+lists, so it is never the file you edit to record something.
 
 ## What belongs here
 
@@ -22,9 +23,13 @@ structure doc.
 
 - File names are kebab-case, start with a letter, and sit at most one directory deep:
   `providers/google.md`, not `providers/google/wire.md`, and not `04_transports.md` or `04-transports.md`.
-- **Ordering lives in `manifest.json`, never in a filename.** Leading digits are rejected outright.
+- **Ordering lives in the manifest, never in a filename.** Leading digits are rejected outright.
   The old `NN_topic.md` scheme produced two `09_` files and made splitting a doc cost a renumber, which
   is how `04_transports-and-sidecars.md` reached 1,860 lines before this folder was reorganised.
+- Doc entries live in one JSON file per tier under `manifest/`, listed in order by `docFiles` in
+  `manifest.json`; within a tier, a doc's position in its file is its reading order. A single
+  manifest reached the repository's 2,000-line file cap, so the doc map is split by
+  tier and `manifest.json` keeps the tiers, contracts and grace lists.
 - A doc stays under the line budget in `manifest.json`. Over budget, split it along a topic boundary
   and give each half its own manifest entry. A `grace.oversizeDocs` entry is for a split already
   planned; the gate drops it again once the doc is back under budget.
@@ -114,7 +119,8 @@ violated is worse than admitting the gap: it converts an open question into fals
 ## Adding or changing a doc
 
 1. Write or move the file.
-2. Add or update its `manifest.json` entry: `path`, `tier`, `title`, `scope`, `documents`.
+2. Add or update its entry in its tier's file under `manifest/`: `path`, `tier`, `title`, `scope`,
+   `documents`.
 3. Add or update any affected contract authority and dependent links in `manifest.json`; review every
    document mapped to the changed source area even when its text remains accurate.
 4. `bun run structure:index` to regenerate [`INDEX.md`](INDEX.md).
@@ -125,7 +131,8 @@ violated is worse than admitting the gap: it converts an open question into fals
 `bun run structure:check` — also run by `tests/ci-workflows/structure-ssot.test.ts`, so it blocks CI —
 verifies that:
 
-- every doc on disk is in the manifest and every manifest doc exists, exactly once;
+- every doc on disk is in the manifest and every manifest doc exists, exactly once, with a failure
+  naming the manifest file that holds the entry;
 - file names are kebab-case, letter-initial, and at most one directory deep;
 - no doc exceeds the line budget, and no grace entry outlives the split it promised;
 - every relative link resolves, including its `#anchor`;
@@ -144,8 +151,11 @@ verifies that:
 - every `src/` directory and top-level module is described by a doc or recorded as undescribed;
 - contract ids are unique, owner and dependent documents exist in the manifest, owner anchors exist,
   and every dependent links its declared authority without listing the owner as a dependent;
-- the manifest itself parses and has the shape the gate expects, reported as a failure rather than a
-  stack trace;
+- the manifest and every doc file it lists parse and have the shape the gate expects, reported as a
+  failure rather than a stack trace;
+- doc entries sit inline in `manifest.json` or in the files `docFiles` lists, never both; each of
+  those files is a JSON file directly under `manifest/` and holds one tier, they are listed in tier
+  order, and every JSON file under `manifest/` is listed;
 - `overview.md` exists, because its absence would otherwise silence every invariant check at once;
 - `INDEX.md` matches what the manifest generates, compared after newline normalisation so a CRLF
   checkout is not a failure.

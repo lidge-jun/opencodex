@@ -1,0 +1,212 @@
+[
+  {
+    "path": "config.md",
+    "tier": 2,
+    "title": "Config Surface",
+    "scope": "Persisted config schema, both injection forms, provider validation, and restore.",
+    "documents": [
+      "src/cli/",
+      "src/codex/",
+      "src/config.ts",
+      "src/config/",
+      "src/types.ts",
+      "src/types/config.ts"
+    ]
+  },
+  {
+    "path": "codex-provider-routing.md",
+    "tier": 2,
+    "title": "Custom Codex Provider Routing",
+    "scope": "Explicit provider-ID routing consent, URL-only publication and recovery.",
+    "documents": [
+      "src/codex/provider-routing.ts",
+      "src/cli/codex-provider.ts"
+    ]
+  },
+  {
+    "path": "codex-home.md",
+    "tier": 2,
+    "title": "Codex Home",
+    "scope": "CODEX_HOME resolution, the files opencodex manages there, and Codex-home diagnostics.",
+    "documents": [
+      "src/codex/"
+    ]
+  },
+  {
+    "path": "codex-prompts.md",
+    "tier": 2,
+    "title": "Codex Prompts",
+    "scope": "Prompt-layer repair, base import previews and bounded text-probe sources.",
+    "documents": [
+      "src/codex/",
+      "src/server/"
+    ]
+  },
+  {
+    "path": "codex-cli-update.md",
+    "tier": 2,
+    "title": "Codex CLI Update",
+    "scope": "Content-bound planning and explicit POSIX/Windows x64 apply with isolated npm, artifact validation, installation leases and readback.",
+    "documents": [
+      "src/codex/cli-update-plan.ts",
+      "src/codex/windows-cli-child.ts",
+      "src/codex/windows-cli-child-native.ts",
+      "src/codex/windows-cli-child-pipe.ts",
+      "src/codex/cli-update-apply.ts",
+      "src/codex/cli-update-windows-apply.ts",
+      "src/codex/cli-update-windows-observation.ts",
+      "src/codex/cli-windows-plan-provenance.ts",
+      "src/codex/cli-windows-standalone-provenance.ts",
+      "src/codex/windows-installation-files.ts",
+      "src/codex/windows-npm-execution.ts",
+      "src/lib/windows-owner-acl.ts",
+      "src/codex/cli-update-job.ts",
+      "src/codex/cli-update-job-execution.ts",
+      "src/codex/cli-update-job-store-windows.ts",
+      "src/codex/cli-update-job-worker.ts",
+      "src/codex/cli-update-selection-gate.ts",
+      "src/codex/shim.ts",
+      "src/codex/cli-update-recovery.ts",
+      "src/codex/cli-update-worker-recovery.ts",
+      "src/codex/windows-cli-recovery.ts",
+      "src/codex/windows-cli-recovery-guardian.ts",
+      "src/codex/cli-update-worker.ts",
+      "src/server/management/codex-cli-update-routes.ts",
+      "src/codex/cli-update-inspection-context.ts",
+      "bin/ocx.mjs",
+      "src/codex/cli-update-artifacts.ts",
+      "src/codex/cli-update-windows-layout.ts",
+      "src/codex/cli-update-windows-paths.ts",
+      "src/codex/cli-update-files.ts",
+      "src/codex/cli-update-lease.ts",
+      "src/codex/app-server-processes.ts",
+      "src/cli/codex-cli-update.ts"
+    ]
+  },
+  {
+    "path": "catalog.md",
+    "tier": 2,
+    "title": "Model Catalog",
+    "scope": "Shared Codex catalog assembly, account namespaces, pool rotation, and effort ladders.",
+    "documents": [
+      "src/codex/",
+      "src/routing/",
+      "src/server/"
+    ]
+  },
+  {
+    "path": "catalog-vendor-context.md",
+    "tier": 2,
+    "title": "Custom-provider context estimates",
+    "scope": "Bundled model-ID window fallback, ambiguity handling, and inferred-capacity provenance.",
+    "documents": [
+      "src/codex/catalog/vendor-context.ts",
+      "src/codex/catalog/model-hints.ts",
+      "src/codex/catalog/parsing.ts",
+      "src/codex/catalog/routed-gather.ts",
+      "src/codex/catalog/effort.ts"
+    ]
+  },
+  {
+    "path": "catalog-effort-clamp.md",
+    "tier": 2,
+    "title": "Effort-clamp observations",
+    "scope": "Persisted effort-clamp observation identity and idempotent sync notices.",
+    "documents": [
+      "src/codex/runtime.ts",
+      "src/codex/catalog/effort.ts"
+    ]
+  },
+  {
+    "path": "catalog-routed-ownership.md",
+    "tier": 2,
+    "title": "Routed-row authorship",
+    "scope": "Generated routed-row ownership signals and combo catalog description overrides.",
+    "documents": [
+      "src/codex/catalog/ownership.ts"
+    ]
+  },
+  {
+    "path": "catalog-routed-defaults.md",
+    "tier": 2,
+    "title": "Routed catalog row defaults",
+    "scope": "Config-first routed-row instruction and verbosity defaults, their validation, capture and precedence.",
+    "documents": [
+      "src/codex/catalog/routed-defaults.ts",
+      "src/config/schema/routed-catalog-defaults.ts",
+      "src/types/routed-catalog-defaults.ts"
+    ]
+  },
+  {
+    "path": "subagents.md",
+    "tier": 2,
+    "title": "Subagents And Multi-Agent Surface",
+    "scope": "Multi-agent surface mode and subagent roster ordering.",
+    "documents": [
+      "src/codex/",
+      "src/providers/",
+      "src/server/"
+    ]
+  },
+  {
+    "path": "subagent-capacity.md",
+    "tier": 2,
+    "title": "Subagent Surface And Capacity",
+    "scope": "Surface mode, hybrid global flag, concurrent child limits and canonical Codex setting ownership.",
+    "documents": [
+      "src/codex/"
+    ]
+  },
+  {
+    "path": "advisor.md",
+    "tier": 2,
+    "title": "Advisor Sidecar",
+    "scope": "The optional expert consultation sidecar: manual/preflight/adaptive policies, evidence, durable task allowance, metadata activity, and loopback routing.",
+    "documents": [
+      "src/advisor/",
+      "src/server/management/advisor-routes.ts",
+      "src/server/advisor-destination.ts",
+      "src/server/chat-native-eligibility.ts",
+      "src/server/messages-native-eligibility.ts",
+      "src/server/responses/advisor-slot.ts",
+      "src/server/responses/advisor-question.ts",
+      "src/server/responses/advisor-plan-slot.ts",
+      "src/server/advisor-admission-scope.ts",
+      "src/server/capture-admission-policy.ts",
+      "src/types/admission-policy.ts",
+      "src/server/inference/advisor-diagnostics.ts",
+      "src/lib/advisor-activation.ts",
+      "src/lib/advisor-model.ts"
+    ]
+  },
+  {
+    "path": "config-proxy.md",
+    "tier": 2,
+    "title": "Proxy Configuration",
+    "scope": "Global proxy activation, start flags, and credential-safe CLI output.",
+    "documents": []
+  },
+  {
+    "path": "account-auto-pause.md",
+    "tier": 2,
+    "title": "Account Auto-Pause",
+    "scope": "Opt-in permanent account refusal classification, credential fences, durable pause metadata, bounded recovery and resume.",
+    "documents": [
+      "src/oauth/account-auto-pause.ts",
+      "src/oauth/account-auto-pause-policy.ts",
+      "src/providers/api-key-pause.ts",
+      "src/types/account-auto-pause.ts",
+      "src/lib/account-auto-pause-response.ts",
+      "src/server/responses/request-transport.ts",
+      "src/server/responses/account-auto-pause-recovery.ts",
+      "src/codex/account-pause.ts",
+      "src/config/schema/account-auto-pause.ts",
+      "gui/src/hooks/useProviderAccountPools.ts",
+      "src/config/account-auto-pause-revisions.ts",
+      "src/oauth/api-key-pool-preserve.ts",
+      "gui/src/account-pause-display.ts",
+      "src/oauth/account-resume-health.ts",
+      "src/codex/account-resume-health.ts"
+    ]
+  }
+]
