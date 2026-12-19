@@ -193,7 +193,7 @@ is returned unchanged. The observation fingerprints every reasoning `encrypted_c
 outbound request because xAI does not identify the failing value. A later request from the client
 omits matching items and their IDs, including a valid ciphertext that accompanied the refused one.
 An observation that cannot be stored selectively leaves any prior entry and its expiry unchanged.
-A later veto can extend the selection but never the deadline of entries that were already present.
+A fitting later veto extends the shared deadline for the combined selection.
 Other statuses and wordings, including an opaque compaction-blob decode refusal, record nothing. Gateway native compact classifies the same veto from
 its untouched buffered response against the send's own serialized attempt record and applies the
 rejection memo per attempt before serialization; routed compact records the same veto in

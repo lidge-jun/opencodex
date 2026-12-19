@@ -86,8 +86,7 @@ sus identificadores mientras la memoria siga vigente. xAI no identifica qué tex
 por lo que también puede omitirse un texto cifrado válido que acompañara al rechazado.
 Conserva hasta 256 huellas distintas durante cinco minutos desde que se registra el rechazo.
 Si el nuevo rechazo supera ese límite, mantiene la selección anterior y el error puede repetirse.
-Un rechazo posterior puede añadir huellas, pero nunca mueve el plazo de cinco minutos de una
-entrada que ya existía.
+Un rechazo posterior que quepa amplía el plazo compartido de cinco minutos para toda la selección.
 La misma memoria se aplica a `/v1/responses/compact`: una siguiente compactación independiente en
 el mismo hilo y ruta de servicio omite los textos cifrados coincidentes y sus ID antes de compactar. Si
 solo queda razonamiento ilegible, el proxy devuelve `context_length_exceeded` y aconseja reanudar

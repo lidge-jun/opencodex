@@ -389,11 +389,8 @@ export function rememberReasoningReplayOpaqueBlobRejection(
   // A veto cannot create a blanket rejection or refresh an existing blanket entry's expiry.
   if (evidence === "veto" && !merged) return;
   const bytes = keyBytes + (merged?.size ?? 0) * 64;
-  // A later veto merged into an existing selection must not prolong earlier observations.
-  // Successful-retry coverage keeps its existing rolling expiry for newly completed retries.
-  const entryAt = evidence === "veto" && previous?.fingerprints && merged ? previous.at : at;
   if (previous) deleteOpaqueBlobRejection(key);
-  opaqueBlobRejections.set(key, { bytes, at: entryAt, ...(merged ? { fingerprints: merged } : {}) });
+  opaqueBlobRejections.set(key, { bytes, at, ...(merged ? { fingerprints: merged } : {}) });
   opaqueBlobRejectionTotalBytes += bytes;
   while (
     (opaqueBlobRejectionTotalBytes > MAX_TOTAL_BYTES || opaqueBlobRejections.size > MAX_ENTRIES)

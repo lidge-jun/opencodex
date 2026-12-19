@@ -657,6 +657,26 @@ describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
     expect(sent).toHaveLength(2);
   });
 
+  test("routed guard ignores hidden ocxr1 content that serialization removes", async () => {
+    const settings = config({ native: false });
+    const hiddenBridge = {
+      type: "reasoning", id: UNRELATED_ID, summary: [],
+      encrypted_content: encodeReasoningEnvelope({ sig: "provider-signature", txt: "hidden reasoning" }),
+    };
+    handler = (_url, body) => JSON.stringify(body).includes(FOREIGN_BLOB) ? vetoed()() : routedCompactReply()();
+    const first = await sendCompact(compactRequest([
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      hiddenBridge,
+    ]), settings);
+    expect(first.status).toBe(400);
+    expect(sent).toHaveLength(1);
+    await expectContextUnavailable(await sendCompact(compactRequest([
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      hiddenBridge,
+    ]), settings));
+    expect(sent).toHaveLength(1);
+  });
+
   test("routed guard keeps a signed legacy envelope's provider summary readable", async () => {
     const settings = config({ native: false });
     const summaryText = "signed provider summary";
@@ -673,7 +693,7 @@ describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
     });
   });
 
-  test("a later veto does not extend an older selective memo's expiry", async () => {
+  test("a fitting later veto extends the shared selective memo deadline", async () => {
     let clock = 1_000;
     clearReasoningReplayCacheForTests(() => clock);
     const scope = {
@@ -695,7 +715,11 @@ describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
     expect(getReasoningReplayOpaqueBlobRejection(scope as never)).toEqual({
       mode: "selective", fingerprints: new Set(["a".repeat(64), "b".repeat(64)]),
     });
-    clock = 1_000 + 300_000;
+    clock = 1_000 + 500_000 - 1;
+    expect(getReasoningReplayOpaqueBlobRejection(scope as never)).toEqual({
+      mode: "selective", fingerprints: new Set(["a".repeat(64), "b".repeat(64)]),
+    });
+    clock = 1_000 + 500_000;
     expect(getReasoningReplayOpaqueBlobRejection(scope as never)).toBeUndefined();
     clearReasoningReplayCacheForTests();
   });

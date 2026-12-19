@@ -1,5 +1,5 @@
 import { bindAnthropicRejectionPolicy } from "../../adapters/anthropic-rejection-memo";
-import { decodeReasoningEnvelope, isReasoningDisplayCopy } from "../../responses/reasoning-envelope";
+import { decodeReasoningEnvelope, isReasoningDisplayCopy, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
 import {
   getReasoningReplayOpaqueBlobRejection,
   reasoningCiphertextFingerprint,
@@ -292,6 +292,7 @@ export function compactReplayBodyHasReadableContinuation(
     const readableSummary = hasText(record.summary) && !(options.ignoreReasoningContent && displayOnlySummary);
     return (!options.stripReasoningCiphertext
         && typeof record.encrypted_content === "string" && record.encrypted_content.length > 0
+        && !record.encrypted_content.startsWith(OCX_REASONING_PREFIX)
         && !(options.ignoreReasoningContent && displayOnlySummary))
       || readableSummary
       || (!options.ignoreReasoningContent && hasText(record.content));
