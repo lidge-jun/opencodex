@@ -1816,6 +1816,7 @@ export async function executeComboResponses(
       undeclaredToolCallRefusal: failure.undeclaredToolCallRefusal,
       providerModerationRefusal: failure.providerModerationRefusal,
       openRouterWeightExceedsBudget: failure.openRouterWeightExceedsBudget,
+      budgetVerdictAuthoritative: failure.upstreamCompleteMessage !== undefined,
     });
     const failedTargetKey = targetKey(pick.target);
     let failedTargetCooldownRecorded = false;

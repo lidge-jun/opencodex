@@ -288,15 +288,25 @@ export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResul
   // A request-local budget refusal says nothing about the target's quota. Recording it would
   // cool the target for later smaller requests that this provider could still serve.
   if (failure.openRouterWeightExceedsBudget
-    || isOpenRouterWeightExceedsBudget(failure.response.status, failure.upstreamMessage ?? failure.classificationText, failure.upstreamCode ?? failure.upstreamType)) return;
+    || isOpenRouterWeightExceedsBudget(failure.response.status, budgetEvidenceMessage(failure), failure.upstreamCode ?? failure.upstreamType)) return;
   coolComboTarget(pick.comboId, pick.target, {
     quotaBinding, writerGeneration: pick.writerGeneration, status: failure.response.status,
     code: failure.upstreamCode, message: failure.classificationText, retryAfter: failure.retryAfter, resetAt: failure.resetAt,
   });
 }
 
+/**
+ * The message budget classification may read. A parsed JSON body with no recognized message
+ * carries none, even when unrelated fields in the serialized diagnostic match the wording.
+ * Plain-text bodies keep their complete text as the canonical message.
+ */
+function budgetEvidenceMessage(failure: ConsumedComboFailure): string {
+  if (failure.upstreamCompleteMessage === null) return "";
+  return failure.upstreamCompleteMessage ?? failure.upstreamMessage ?? failure.classificationText;
+}
+
 export function confirmedComboExhaustion(failure: ConsumedComboFailure): boolean {
-  const { response, upstreamMessage, classificationText, upstreamCode, upstreamType } = failure;
+  const { response, upstreamCode, upstreamType } = failure;
   // A root hard stop keeps a 402 envelope terminal. The budget verdict is request-local
   // evidence from the nested record and must not override that root verdict.
   const rootStopsBudget = response.status === 402 && failure.upstreamRootCode !== undefined
@@ -305,7 +315,7 @@ export function confirmedComboExhaustion(failure: ConsumedComboFailure): boolean
     // The whole-body budget verdict counts under the same guards: neither truncated text
     // field can carry an OpenRouter refusal that sits past the display cut.
     !isProxyError(response) && !rootStopsBudget && (failure.openRouterWeightExceedsBudget === true
-      || isConfirmedComboExhaustion(response.status, upstreamMessage ?? classificationText, upstreamCode, upstreamType))
+      || isConfirmedComboExhaustion(response.status, budgetEvidenceMessage(failure), upstreamCode, upstreamType))
   ));
 }
 
@@ -369,13 +379,25 @@ export async function readQuotaRefusal(response: Response, signal?: AbortSignal)
   const refusal = normalizeUpstreamErrorText(peeked.text, "");
   // The complete message belongs to the request-local budget classification. The pool spent
   // marker keeps the former bounded evidence, so a longer 429 body cannot newly prove spent.
+  let budgetMessage = refusal.completeMessage ?? refusal.message ?? refusal.safeText;
+  let spentMessage = refusal.message ?? refusal.safeText;
+  if (refusal.completeMessage === undefined && refusal.message === undefined) {
+    try {
+      JSON.parse(peeked.text);
+      // Parsed JSON without a recognized message has no budget prose to judge.
+      budgetMessage = "";
+      spentMessage = "";
+    } catch {
+      // Plain text keeps the bounded diagnostic as its message.
+    }
+  }
   const budgetRefusal = isOpenRouterWeightExceedsBudget(
-    response.status, refusal.completeMessage ?? refusal.message ?? refusal.safeText, refusal.code ?? refusal.type,
+    response.status, budgetMessage, refusal.code ?? refusal.type,
   );
   return {
     response: peeked.response,
     at: peeked.at,
-    quotaExhausted: budgetRefusal || isConfirmedComboExhaustion(response.status, refusal.message ?? refusal.safeText, refusal.code, refusal.type),
+    quotaExhausted: budgetRefusal || isConfirmedComboExhaustion(response.status, spentMessage, refusal.code, refusal.type),
     text: peeked.text,
   };
 }
@@ -440,6 +462,7 @@ export async function consumeComboFailure(
   let upstreamCode: string | undefined;
   let upstreamRootCode: string | undefined;
   let upstreamMessage: string | undefined;
+  let upstreamCompleteMessage: string | null | undefined;
   let upstreamType: string | undefined;
   // Whether the body itself confirms a quota/rate-limit refusal, computed on the SAME read as
   // the classification below. `shouldRetryCodexPoolAccountQuota` cannot be called here without
@@ -529,6 +552,7 @@ export async function consumeComboFailure(
         if (namesModelNotInPlanCode(upstreamCode) && !isModelNotInPlanRefusal(response, upstreamCode)) upstreamCode = undefined;
         verifiedPlanRefusal = isModelNotInPlanRefusal(response, upstreamCode);
         upstreamMessage = normalized.message;
+        upstreamCompleteMessage = normalized.completeMessage ?? null;
         upstreamType = normalized.type;
         // Judged on the parsed envelope, not the 500-char classification cut: the vendor
         // wording or metadata reason may sit past that cut in a padded body.
@@ -633,6 +657,7 @@ export async function consumeComboFailure(
     // would only re-open a decision that rewrite already settled.
     ...(!cyberFailure && !replayRefusal && upstreamRootCode !== undefined ? { upstreamRootCode } : {}),
     ...(upstreamMessage !== undefined ? { upstreamMessage } : {}),
+    ...(upstreamCompleteMessage !== undefined ? { upstreamCompleteMessage } : {}),
     ...(upstreamType !== undefined ? { upstreamType } : {}),
     ...(!cyberFailure && cooldownRetryAfter !== undefined ? { retryAfter: cooldownRetryAfter } : {}),
     // The EFFECTIVE classification decides, not the raw status. An upstream that wraps a quota

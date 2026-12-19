@@ -65,6 +65,12 @@ export interface ConsumedComboFailure {
   upstreamRootCode?: string;
   /** Sanitized structured `error.message`; compared only against proxy-owned constants, never emitted. */
   upstreamMessage?: string;
+  /**
+   * Complete canonical message for budget classification. `null` means the body parsed as
+   * JSON and carried no recognized message, so unrelated serialized fields are not evidence.
+   * Absent means no authoritative reading was captured.
+   */
+  upstreamCompleteMessage?: string | null;
   /** Complete structured provider type, retained for conservative recovery classification. */
   upstreamType?: string;
   /** Valid numeric/date value used only for cooldown calculation. */

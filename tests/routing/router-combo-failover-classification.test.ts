@@ -771,6 +771,40 @@ describe("combo failure hop/stop verdicts", () => {
     expect(normalizeUpstreamErrorText(body, "Provider error 502").code).toBeUndefined();
   });
 
+  test("unrelated JSON fields are not budget evidence through the combo fallbacks", async () => {
+    const failure = await consumeComboFailure(new Response(JSON.stringify({
+      error: { type: "upstream_error", code: 402 },
+      request: { prompt: "exceeds your available credits" },
+    }), { status: 402 }));
+    expect(failure.upstreamCompleteMessage).toBeNull();
+    expect(failure.openRouterWeightExceedsBudget).toBeUndefined();
+    expect(confirmedComboExhaustion(failure)).toBe(false);
+    expect(comboFailureCooldownScope(402, failure.classificationText, {
+      code: failure.upstreamCode,
+      openRouterWeightExceedsBudget: failure.openRouterWeightExceedsBudget,
+      budgetVerdictAuthoritative: failure.upstreamCompleteMessage !== undefined,
+    })).toBe("provider");
+    const peeked = await readQuotaRefusal(new Response(JSON.stringify({
+      error: { type: "upstream_error", code: 402 },
+      request: { prompt: "exceeds your available credits" },
+    }), { status: 402 }));
+    expect(peeked.quotaExhausted).toBe(false);
+  });
+
+  test("a root hard stop keeps its veto on a body past the smaller envelope limit", async () => {
+    const failure = await consumeComboFailure(new Response(JSON.stringify({
+      request_id: "r".repeat(17_000),
+      code: "context_length_exceeded",
+      error: {
+        message: "refused",
+        code: 402, metadata: { reason: "weight_exceeds_budget" },
+      },
+    }), { status: 402 }));
+    expect(failure.upstreamRootCode).toBe("context_length_exceeded");
+    expect(failure.openRouterWeightExceedsBudget).toBeUndefined();
+    expect(confirmedComboExhaustion(failure)).toBe(false);
+  });
+
   test("a type-only budget identity uses one verdict for the pinned cooldown", async () => {
     const config = comboConfig();
     config.combos.free = { strategy: "failover", quotaOnlyFallback: true, allowMeteredTargets: true, targets: config.combos.free!.targets };
