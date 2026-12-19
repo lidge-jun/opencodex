@@ -120,6 +120,7 @@ test("report validation accepts optional coverage fields and localizes all new l
   expect(isUsageReport(payload([{ ...MODELS[0], measuredAttempts: 0.5 }]))).toBe(false);
   expect(isUsageReport(payload([{ ...MODELS[0], measuredAttempts: 2 }]))).toBe(false);
   expect(isUsageReport(payload([{ ...MODELS[0], attemptCount: undefined, measuredAttempts: 0 }]))).toBe(false);
+  expect(isUsageReport(payload([{ ...MODELS[0], measuredTotalTokens: 2 }]))).toBe(false);
   for (const { code } of LOCALES) {
     expect(DICTS[code]["usageV2.dayModelUnavailable"]).toBeTruthy();
     expect(DICTS[code]["usageV2.dayModelPartial"]).toBeTruthy();
