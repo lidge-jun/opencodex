@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 121 built-in presets: 97 key-based, 18 OAuth, five local, and one default
+opencodex ships 122 built-in presets: 98 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -126,6 +126,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
 | ModAPI | `https://modapi.ai/v1` |
 | Nodecode | `https://api.nodecode.ai/v1` |
+| NodeHelix | `https://nodehelix.io/api/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -329,6 +330,22 @@ window, 131,072 max output tokens, text and image input, tool calling, and `reas
 across `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. Nodecode's
 [terms](https://nodecode.ai/terms) and [privacy policy](https://nodecode.ai/privacy) apply to
 requests sent to this service.
+
+**[NodeHelix](https://nodehelix.io)** is a pay-as-you-go AI inference gateway operated by PT
+Trifidia Cipta Korpora with prepaid IDR billing via QRIS and Virtual Account. Create an
+[API key](https://nodehelix.io/dashboard/ai) (`nh_sk_` prefix), then select **NodeHelix** in
+`ocx init` or the dashboard's **Add provider** picker, or run `ocx provider add nodehelix` and
+supply the key directly or as `${NODEHELIX_API_KEY}`. The preset sends every client through Chat
+Completions at `https://nodehelix.io/api/v1` (documented in the
+[NodeHelix docs](https://nodehelix.io/docs), [OpenAPI spec](https://nodehelix.io/api/v1/openapi.json),
+and [pricing feed](https://nodehelix.io/pricing.json)), rather than the service's Anthropic
+Messages endpoint. `GET /api/v1/models` is public and answers `200` without validating a key, and
+also lists image (`seedream-*`) and video (`seedance-*`) models, so live discovery is off
+(`liveModels: false`) and key validation reports unknown (`apiKeyValidation: "unknown"`). The
+preset seeds the 12 DeepSeek, GLM, and Seed chat models with `deepseek-v4.1-flash` as the default
+and a 32,768-token output limit; `deepseek-v4-pro`, `glm-5.2`, and `deepseek-v4-flash` are text
+only, so images for them go to the vision sidecar. NodeHelix's [terms](https://nodehelix.io/terms)
+and [privacy policy](https://nodehelix.io/privacy) apply to requests sent to this service.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values
