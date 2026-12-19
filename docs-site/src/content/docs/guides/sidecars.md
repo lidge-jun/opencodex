@@ -38,6 +38,14 @@ a missing credential produces no sidecar plan and the request takes the normal r
 
 ## Web-search sidecar
 
+Codex's standalone search endpoint (`POST /v1/alpha/search`) accepts the same OpenCodex data-plane
+key in `Authorization: Bearer` that authenticates model requests. With the OpenAI provider in Pool
+mode, search uses the selected stored ChatGPT account; an account-qualified model uses only that
+account. OpenCodex never sends the Hub key upstream. The key's provider/model scopes and usage
+attribution still apply. If the selected account is unavailable, search fails without switching to
+another paid search backend. Direct mode continues to require caller-owned ChatGPT credentials;
+the dedicated `X-OpenCodex-API-Key` admission header remains supported.
+
 Anthropic search-model calls and their connection-reset retries also consume the logical request's
 shared model-send and token allowances on routed Responses, including RunTurn adapters and the
 passthrough search bridge. `maxSearchesPerTurn` does not grant extra model sends. If admission is
