@@ -125,6 +125,11 @@ export interface UpstreamInspectResponse {
       waiting: boolean;
       released: boolean;
     };
+    /** Held until the client has the R07C pre-RST delta (absent on older upstreams). */
+    r07c_rst?: {
+      waiting: boolean;
+      released: boolean;
+    };
   };
 }
 

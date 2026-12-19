@@ -76,7 +76,7 @@ async fn cr05_usage_rejects_unsupported_filters() {
     for bad_path in [
         "/api/usage?range=24h&surface=all",
         "/api/usage?range=all&surface=claude",
-        "/api/usage?range=7d",
+        "/api/usage?range=90d",
     ] {
         let (st, _, body) = send_http(
             server.port(),

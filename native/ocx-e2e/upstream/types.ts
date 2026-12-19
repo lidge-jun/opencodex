@@ -19,7 +19,13 @@ export function isScenarioId(value: unknown): value is ScenarioId {
 
 export type TargetName = "p1" | "p2";
 
-export type GateName = "r01_completion";
+/** Upstream holds: R01 completion, and the R07C RST until the client has the pre-RST delta. */
+export type GateName = "r01_completion" | "r07c_rst";
+export const GATE_NAMES: readonly GateName[] = ["r01_completion", "r07c_rst"];
+
+export function isGateName(value: unknown): value is GateName {
+  return typeof value === "string" && (GATE_NAMES as readonly string[]).includes(value);
+}
 
 export interface UpstreamDispatchRecord {
   seq: number;
@@ -48,7 +54,8 @@ export interface ControlInspectResponse {
   admittedRequests: number;
   dispatches: UpstreamDispatchRecord[];
   dispatchesByTarget: Record<TargetName, number>;
-  gates: Record<GateName, GateSnapshot>;
+  /** `r07c_rst` is optional so older inspect snapshots still parse. */
+  gates: { r01_completion: GateSnapshot; r07c_rst?: GateSnapshot };
 }
 
 export interface ControlResetRequest {

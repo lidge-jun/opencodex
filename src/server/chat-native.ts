@@ -417,8 +417,8 @@ export async function runNativeChatAttempt(
   const physicalBudget = sendBudget ?? createInferenceSendBudget(req, logCtx);
   let activeAdapter: ProviderAdapter = createOpenAIChatAdapter(activeProvider);
   let activeRequest: AdapterRequest;
-  const replayScope = nativeChatReplayScope(req.headers,
-    resolveContextPrincipal(req, config, execution.admission ?? logIds?.admission));
+  const clientPrincipalId = resolveContextPrincipal(req, config, execution.admission ?? logIds?.admission);
+  const replayScope = nativeChatReplayScope(req.headers, clientPrincipalId);
   let retainedRequestBytes = 0;
   const releaseRetainedRequest = () => {
     if (retainedRequestBytes === 0) return;
@@ -449,6 +449,8 @@ export async function runNativeChatAttempt(
       replayScope,
       undefined,
       translatorBudget,
+      req.headers,
+      clientPrincipalId,
     );
     observeAdvisorNativeReasoning(req.headers, logCtx, request.body);
     recordSessionInspectorPayload(logCtx, {

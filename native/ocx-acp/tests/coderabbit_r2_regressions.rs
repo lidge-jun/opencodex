@@ -114,7 +114,7 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
         max_live: 0,
         ..PoolLimits::default()
     });
-    let owner = SessionOwnerKey::new("owner-gen").unwrap();
+    let owner = SessionOwnerKey::http("owner-gen", Some("thread-1")).unwrap();
     let ws1 = TurnWorkspace::create(&env.opencodex_home, Some(&env.temp_root)).unwrap();
     let ws2 = TurnWorkspace::create(&env.opencodex_home, Some(&env.temp_root)).unwrap();
     let mut spawn_env = BTreeMap::new();
@@ -143,7 +143,7 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
         profile_key: "prof".to_string(),
         delegation_opt_in: false,
         kept_at: Instant::now(),
-        state: SessionLiveState::Live(LiveProcess {
+        state: SessionLiveState::Live(Box::new(LiveProcess {
             child: child1,
             stdout_monitor: None,
             next_id: 2,
@@ -151,7 +151,7 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
             profile_key: "prof".to_string(),
             delegation_opt_in: false,
             last_used: Instant::now(),
-        }),
+        })),
     };
     let entry2 = KeptSession {
         session_id: "sid-new".to_string(),
@@ -161,7 +161,7 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
         profile_key: "prof".to_string(),
         delegation_opt_in: false,
         kept_at: Instant::now(),
-        state: SessionLiveState::Live(LiveProcess {
+        state: SessionLiveState::Live(Box::new(LiveProcess {
             child: child2,
             stdout_monitor: None,
             next_id: 2,
@@ -169,7 +169,7 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
             profile_key: "prof".to_string(),
             delegation_opt_in: false,
             last_used: Instant::now(),
-        }),
+        })),
     };
     let end_key = ocx_acp::pool::end_turn_session_key(
         "gemini-4-argon",

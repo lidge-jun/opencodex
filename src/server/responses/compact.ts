@@ -909,9 +909,14 @@ async function handleResponsesCompactInTurn(
     }
     // Gateway protocol capability never grants official credential authority. Reuse the normal
     // Responses transport for custom paths, static auth and explicitly forwarded client metadata.
+    const compactPrincipalId = resolveContextPrincipal(req, config, admission);
     const gatewayTransport = !isCanonicalOpenAiForwardProvider(compactProvider)
       && compactProvider.supportsNativeCompactEndpoint === true
-      ? buildResponsesTransport({ ...compactProvider, apiKey: compactProvider.apiKey ? resolveProviderApiKey(compactProvider.apiKey) : undefined }, { headers: req.headers })
+      ? buildResponsesTransport(
+        { ...compactProvider, apiKey: compactProvider.apiKey ? resolveProviderApiKey(compactProvider.apiKey) : undefined },
+        { headers: req.headers },
+        { clientPrincipalId: compactPrincipalId },
+      )
       : undefined;
     if (gatewayTransport) {
       headers = new Headers(gatewayTransport.headers);
@@ -1161,7 +1166,11 @@ async function handleResponsesCompactInTurn(
                 for (const [name, value] of Object.entries(current.headers ?? {})) rebuilt.set(name, value);
                 rebuilt.set("authorization", `Bearer ${resolveProviderApiKey(current.apiKey)}`);
                 const currentGateway = gatewayTransport
-                  ? buildResponsesTransport({ ...current, apiKey: resolveProviderApiKey(current.apiKey) }, { headers: req.headers })
+                  ? buildResponsesTransport(
+                    { ...current, apiKey: resolveProviderApiKey(current.apiKey) },
+                    { headers: req.headers },
+                    { clientPrincipalId: compactPrincipalId },
+                  )
                   : undefined;
                 sendHeaders = wireHeaders = headers = currentGateway ? new Headers(currentGateway.headers) : rebuilt;
                 sendProvider = compactProvider = current;

@@ -229,6 +229,11 @@ export interface HandleResponsesOptions {
    */
   promptCacheKeyIsSharedCohort?: boolean;
   /**
+   * Synthetic `session_id` promoted from a body `prompt_cache_key` by the outer Responses ingress
+   * (#9137), forwarded to combo children so they retain its non-conversation provenance.
+   */
+  promotedPromptCacheSessionId?: string;
+  /**
    * Wire protocol the ORIGINAL client spoke. The Chat and Anthropic surfaces translate
    * their body into a Responses shape and replay through this function, so without an
    * explicit value the replay would look like a native Responses request and an

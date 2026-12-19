@@ -30,7 +30,7 @@ pub struct LiveProcess {
 }
 
 pub enum SessionLiveState {
-    Live(LiveProcess),
+    Live(Box<LiveProcess>),
     Reclaiming {
         generation: u64,
         rx: watch::Receiver<Option<ReclaimOutcome>>,
@@ -72,7 +72,7 @@ pub struct TakenSession {
 }
 
 pub enum TakeOutcome {
-    Found(TakenSession),
+    Found(Box<TakenSession>),
     /// A reclaim is currently in progress for this session; await before retrying checkout.
     WaitReclaim(watch::Receiver<Option<ReclaimOutcome>>),
     Miss,
@@ -208,9 +208,9 @@ impl SessionPool {
                     return (TakeOutcome::Miss, evicted);
                 }
                 if live_expired || stderr_fail.is_some() || lv.child.has_leader_exited() {
-                    (None, Some(lv))
+                    (None, Some(*lv))
                 } else {
-                    (Some(lv), None)
+                    (Some(*lv), None)
                 }
             }
             SessionLiveState::Cold => (None, None),
@@ -230,7 +230,7 @@ impl SessionPool {
             && self.idle_reclaimed.take(&kept.profile_key, &kept.session_id);
 
         (
-            TakeOutcome::Found(TakenSession {
+            TakeOutcome::Found(Box::new(TakenSession {
                 session_id: kept.session_id,
                 workspace: kept.workspace,
                 profile_key: kept.profile_key,
@@ -238,7 +238,7 @@ impl SessionPool {
                 live,
                 stale_live_to_reap,
                 was_idle_reclaimed,
-            }),
+            })),
             evicted,
         )
     }
@@ -287,7 +287,7 @@ impl SessionPool {
                         pool_key: key.clone(),
                         profile_key: entry.profile_key.clone(),
                         session_id: entry.session_id.clone(),
-                        live: lv,
+                        live: *lv,
                         tx,
                         is_incoming: true,
                     });
@@ -320,7 +320,7 @@ impl SessionPool {
                                 pool_key: k,
                                 profile_key: target.profile_key.clone(),
                                 session_id: target.session_id.clone(),
-                                live: lv,
+                                live: *lv,
                                 tx,
                                 is_incoming: false,
                             });
@@ -367,7 +367,7 @@ impl SessionPool {
                         pool_key,
                         profile_key: entry.profile_key.clone(),
                         session_id: entry.session_id.clone(),
-                        live: lv,
+                        live: *lv,
                         tx,
                         is_incoming: false,
                     });

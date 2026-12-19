@@ -39,7 +39,7 @@ pub use options::{
 pub use policy::{
     AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, InboundTransport, PolicyRefusal, PolicySignals,
     RequestPeerSnapshot, agy_acp_policy_refusal, classify_request_peer,
-    is_unattended_agy_acp_http_turn,
+    is_unattended_agy_acp_http_turn, local_interactive_acp_refusal,
 };
 pub use pool::{
     AGY_IDLE_RESUME_CLARIFICATION, ChatMessage, IdleReclaimedSessions, PoolLimits, RetiredSessions,
@@ -59,6 +59,7 @@ pub use protocol::{
 pub use session::AcpRuntime;
 pub use stderr::{STDERR_LINE_LIMIT, StderrFailureAction, StderrScanner, StderrStats};
 pub use types::{
-    AGY_ACP_ARGS, AGY_ACP_CANCEL_GRACE, AGY_ACP_IDENTITY_URL, AcpClientConfig, AcpError,
-    CleanupStatus, TurnOutcome, TurnRequest, TurnStopReason,
+    AGY_ACP_ARGS, AGY_ACP_CANCEL_GRACE, AGY_ACP_DELEGATION_ENV, AGY_ACP_IDENTITY_URL,
+    AcpClientConfig, AcpError, CleanupStatus, TurnOutcome, TurnRequest, TurnStopReason,
+    delegation_opt_in_from_process_env, delegation_opt_in_from_value,
 };

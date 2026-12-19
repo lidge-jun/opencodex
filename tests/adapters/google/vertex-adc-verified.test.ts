@@ -11,6 +11,7 @@ import { buildConnectionProbeKey } from "../../../gui/src/components/provider-wo
 import type { OcxConfig, OcxProviderConfig } from "../../../src/types";
 import { removeTreeWithRetry } from "../../helpers/remove-tree";
 import * as apiKeyResolve from "../../../src/providers/api-key-resolve";
+import { runPassiveReadSync } from "../../../src/lib/passive-read";
 
 const OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const ENV_KEYS = ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_API_KEY", "CLOUDSDK_CONFIG", "GOOGLE_VERTEX_REFRESH_SKEW_MS"];
@@ -206,5 +207,20 @@ describe("Vertex ADC verification", () => {
     await getVertexAccessToken();
     const verified = { name: "google-vertex", ...dashboardVertex() } as Parameters<typeof buildConnectionProbeKey>[1];
     expect(buildConnectionProbeKey("http://127.0.0.1", verified)).not.toBe(buildConnectionProbeKey("http://127.0.0.1", unverified));
+  });
+
+  test("a passive read (a Remote Link Child's view) reports the kind without proving the credential (#9865)", async () => {
+    writeUserAdc("fixture-refresh");
+    await getVertexAccessToken();
+    expect(dashboardVertex().vertexCredentialVerified).toBe(true);
+    const resolve = spyOn(apiKeyResolve, "resolveProviderApiKey");
+    try {
+      const ambient = runPassiveReadSync(() => dashboardVertex());
+      expect(ambient.vertexCredentialKind).toBe("ambient");
+      expect(ambient).not.toHaveProperty("vertexCredentialVerified");
+      expect(resolve).not.toHaveBeenCalled();
+    } finally {
+      resolve.mockRestore();
+    }
   });
 });
