@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,9 @@ import {
   updateSessionInspectorSettings,
 } from "../../src/session-inspector";
 import { setSessionInspectorDirHardenerForTests, setSessionInspectorLoadLimitsForTests } from "../../src/session-inspector/store";
+import * as pathAttributes from "../../src/lib/private-sqlite-path";
+import * as removal from "../../src/session-inspector/snapshot-removal";
+import { withWindowsSnapshotRemoval } from "../../src/session-inspector/snapshot-removal-windows";
 import {
   recordSessionInspectorPayload,
   rememberSessionInspectorIngress,
@@ -782,7 +785,7 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     expect(detail?.selectedTurn?.divergence.reason).toBe("system-changed");
 
     // Legacy persisted Claude Code delta session auto-repair on reload
-    clearCapturedSessions();
+    expect(deleteCapturedSession(list[0]!.id)).toBe(true);
     const sessDir = join(tempHome, "session-inspector", "sessions");
     mkdirSync(sessDir, { recursive: true });
     const t1Parsed = parsePromptPayload({
@@ -1263,6 +1266,7 @@ describe("Session Inspector lineage", () => {
 });
 
 describe("Session Inspector disk safety (#9681 carry review)", () => {
+  const supportsDiskClear = removal.supportsSnapshotRemoval();
   const sessionsPath = () => join(process.env.OPENCODEX_HOME!, "session-inspector", "sessions");
   const capture = (conversationId: string) => {
     captureSessionTurn({
@@ -1315,6 +1319,315 @@ describe("Session Inspector disk safety (#9681 carry review)", () => {
     setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1024 * 1024 });
     resetSessionInspectorForTests();
     expect(listCapturedSessions().map(session => session.id)).toEqual(["conv-small"]);
+  });
+
+  test.skipIf(!supportsDiskClear)("clear removes unloaded and legacy snapshots without clearing settings or unrelated files", async () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("conv-small");
+    const dir = sessionsPath();
+    const large = copySnapshot("conv-small", "conv-large", 2 * 1024 * 1024);
+    setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1024 * 1024 });
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions().map(session => session.id)).toEqual(["conv-small"]);
+    expect(existsSync(large)).toBe(true);
+    writeFileSync(join(dir, "conv-legacy.json"), "{}");
+    writeFileSync(join(dir, "conv-small.json"), "{}");
+    writeFileSync(join(dir, "keep.txt"), "keep");
+    writeFileSync(join(dir, "session.json.gz.tmp"), "pending");
+    mkdirSync(join(dir, "keep.json"));
+    const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+    expect(res?.status).toBe(200);
+    expect(await res?.json()).toMatchObject({ ok: true, cleared: 3 });
+    expect(readdirSync(dir).sort()).toEqual(["keep.json", "keep.txt", "session.json.gz.tmp"]);
+    setSessionInspectorLoadLimitsForTests(null);
+    resetSessionInspectorForTests();
+    expect(isSessionInspectorEnabled()).toBe(true);
+    expect(listCapturedSessions()).toEqual([]);
+    expect(clearCapturedSessions()).toBe(0);
+  });
+
+  test.skipIf(!supportsDiskClear)("unmanaged copies stay on disk without reappearing after clear and restart", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("conv-original");
+    const dir = sessionsPath();
+    const bytes = readFileSync(join(dir, "conv-original.json.gz"));
+    const gzipCopy = join(dir, "conv-original.backup.json.gz");
+    const legacyCopy = join(dir, "conv-original.backup.json");
+    writeFileSync(gzipCopy, bytes);
+    writeFileSync(legacyCopy, gunzipSync(bytes));
+    mkdirSync(join(dir, "keep.json"));
+
+    expect(clearCapturedSessions()).toBe(1);
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions()).toEqual([]);
+    expect(getSessionInspectorSettingsState().storageBytes).toBe(0);
+    expect(readFileSync(gzipCopy)).toEqual(bytes);
+    expect(readFileSync(legacyCopy)).toEqual(gunzipSync(bytes));
+    expect(clearCapturedSessions()).toBe(0);
+  });
+
+  test("unmanaged copies cannot displace a valid snapshot or consume its disk budget", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true, maxSessions: 5 });
+    capture("conv-kept");
+    const path = join(sessionsPath(), "conv-kept.json.gz");
+    const size = statSync(path).size;
+    utimesSync(path, 1, 1);
+    for (let i = 0; i < 5; i++) copySnapshot("conv-kept", `conv-${i}.backup`);
+
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions().map(session => session.id)).toEqual(["conv-kept"]);
+    expect(getSessionInspectorSettingsState().storageBytes).toBe(size);
+  });
+
+  test.skipIf(!supportsDiskClear)("a failed cold clear does not load surviving snapshots into the live store", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("cold-survivor");
+    resetSessionInspectorForTests();
+
+    expect(() => clearCapturedSessions(() => { throw new Error("locked"); })).toThrow("Could not clear all snapshots");
+    expect(getCapturedSessionDetail("cold-survivor")).toBeNull();
+    expect(listCapturedSessions()).toEqual([]);
+    expect(getSessionInspectorSettingsState().hasStoredSnapshots).toBe(true);
+    expect(clearCapturedSessions()).toBe(1);
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions()).toEqual([]);
+  });
+
+  test.skipIf(!supportsDiskClear)("a partial clear continues past a failed file and forgets in-flight captures", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    for (const id of ["first", "second", "third"]) {
+      captureSessionTurn({
+        requestId: id, conversationId: id, provider: "anthropic", model: "claude-sonnet-4-6",
+        wireFormatHint: "anthropic", payloadSource: "outbound",
+        body: { messages: [{ role: "user", content: "previous" }] },
+      });
+    }
+    expect(listCapturedSessions()).toHaveLength(3);
+    const attempted: string[] = [];
+    expect(() => clearCapturedSessions(path => {
+      attempted.push(path);
+      if (attempted.length === 2) throw new Error("simulated removal failure");
+    })).toThrow("Could not clear all snapshots");
+    expect(attempted).toHaveLength(3);
+    expect(attempted.map(path => existsSync(path))).toEqual([false, true, false]);
+    expect(listCapturedSessions()).toHaveLength(0);
+    for (const requestId of ["first", "second", "third"]) {
+      finalizeSessionTurn({ requestId, status: 200, durationMs: 1 });
+    }
+    expect(attempted.map(path => existsSync(path))).toEqual([false, true, false]);
+    const removed = ["first", "second", "third"].find(id => attempted[0] === join(sessionsPath(), id + ".json.gz"))!;
+    expect(removed).toBeDefined();
+    capture(removed);
+    resetSessionInspectorForTests();
+    expect(getCapturedSessionDetail(removed)?.turns).toHaveLength(1);
+    expect(clearCapturedSessions()).toBe(2);
+    expect(readdirSync(sessionsPath())).toEqual([]);
+  });
+
+  test.skipIf(!supportsDiskClear)("a zero-byte managed snapshot remains clearable with no loaded sessions", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    writeFileSync(join(sessionsPath(), "empty.json.gz"), "");
+    resetSessionInspectorForTests();
+    expect(getSessionInspectorSettingsState()).toMatchObject({
+      sessionCount: 0, storageBytes: 0, hasStoredSnapshots: true,
+    });
+    expect(clearCapturedSessions()).toBe(1);
+    expect(getSessionInspectorSettingsState().hasStoredSnapshots).toBe(false);
+  });
+
+  test("an inaccessible snapshot directory cannot prevent clearing memory-only turns", async () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: false });
+    capture("memory-only");
+    expect(listCapturedSessions()).toHaveLength(1);
+    const dir = sessionsPath();
+    if (existsSync(dir)) renameSync(dir, join(tempHome, "original-sessions"));
+    writeFileSync(dir, "preserve");
+    const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+    expect(res?.status).toBe(500);
+    expect(await res?.json()).toEqual({ error: "session_clear_failed" });
+    expect(listCapturedSessions()).toEqual([]);
+    expect(readFileSync(dir, "utf8")).toBe("preserve");
+  });
+
+  test("clear refuses an invalid storage directory without exposing local paths", async () => {
+    const dir = sessionsPath();
+    mkdirSync(join(tempHome, "session-inspector"), { recursive: true });
+    writeFileSync(dir, "preserve");
+    const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+    expect(res?.status).toBe(500);
+    expect(await res?.json()).toEqual({ error: "session_clear_failed" });
+    expect(readFileSync(dir, "utf8")).toBe("preserve");
+  });
+
+  test.skipIf(!supportsDiskClear).each(["session-inspector", "sessions"])("clear keeps its original %s directory and releases it for retry", level => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    const dir = level === "sessions" ? sessionsPath() : join(tempHome, "session-inspector");
+    const saved = join(tempHome, "saved-store");
+    const name = "demo.json";
+    const file = join(sessionsPath(), name);
+    writeFileSync(file, "original");
+    let attempted = false;
+    expect(() => clearCapturedSessions(() => {
+      attempted = true;
+      // Windows can refuse a rename while the directory is held.
+      renameSync(dir, saved);
+      mkdirSync(sessionsPath(), { recursive: true });
+      writeFileSync(file, "replacement");
+    })).toThrow();
+    expect(attempted).toBe(true);
+    if (existsSync(saved)) {
+      expect(readFileSync(file, "utf8")).toBe("replacement");
+      expect(readFileSync(join(saved, level === "sessions" ? "" : "sessions", name), "utf8")).toBe("original");
+    } else {
+      expect(process.platform).toBe("win32");
+      expect(readFileSync(file, "utf8")).toBe("original");
+      renameSync(dir, saved);
+      renameSync(saved, dir);
+    }
+    expect(clearCapturedSessions()).toBe(1);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  test.skipIf(!supportsDiskClear)("clear enumerates more than one page of managed entries and leaves other types alone", () => {
+    const dir = sessionsPath();
+    mkdirSync(join(dir, "folder.json"), { recursive: true });
+    writeFileSync(join(dir, "unrelated.txt"), "preserve");
+    for (let i = 0; i < 300; i++) writeFileSync(join(dir, String(i).padStart(80, "a") + ".json"), "");
+    expect(clearCapturedSessions()).toBe(300);
+    expect(readdirSync(dir).sort()).toEqual(["folder.json", "unrelated.txt"]);
+  });
+
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("Windows validates both pinned identities before enumeration", () => {
+    const root = join(tempHome, "session-inspector");
+    mkdirSync(sessionsPath(), { recursive: true });
+    const inspector = statSync(root, { bigint: true });
+    const sessions = statSync(sessionsPath(), { bigint: true });
+    let visited = false;
+    const visit = () => { visited = true; };
+    expect(() => withWindowsSnapshotRemoval(tempHome, { dev: inspector.dev, ino: inspector.ino + 1n }, sessions, visit)).toThrow();
+    expect(() => withWindowsSnapshotRemoval(tempHome, inspector, { dev: sessions.dev + 1n, ino: sessions.ino }, visit)).toThrow();
+    expect(visited).toBe(false);
+    withWindowsSnapshotRemoval(tempHome, inspector, sessions, visit);
+    expect(visited).toBe(true);
+  });
+
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("native reparse attributes keep ordinary-looking directories out of all three paths", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("tagged");
+    resetSessionInspectorForTests();
+    const probe = spyOn(pathAttributes, "isWindowsReparsePoint").mockImplementation(path => path === sessionsPath());
+    try {
+      expect(listCapturedSessions()).toEqual([]);
+      expect(getSessionInspectorSettingsState().hasStoredSnapshots).toBe(false);
+      expect(() => clearCapturedSessions()).toThrow("Invalid session storage directory");
+      expect(existsSync(join(sessionsPath(), "tagged.json.gz"))).toBe(true);
+    } finally { probe.mockRestore(); }
+  });
+
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("clear and retry while another Windows reader holds a snapshot", async () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("reader");
+    const file = join(sessionsPath(), "reader.json.gz");
+    const fd = openSync(file, "r");
+    try {
+      const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+      expect(res?.status).toBe(200);
+      expect(readdirSync(sessionsPath())).not.toContain("reader.json.gz");
+      expect(clearCapturedSessions()).toBe(0);
+      resetSessionInspectorForTests();
+      expect(listCapturedSessions()).toEqual([]);
+      expect(getSessionInspectorSettingsState().hasStoredSnapshots).toBe(false);
+    } finally { closeSync(fd); }
+  });
+
+  test("unsupported removal clears memory when a managed-looking directory is the only entry", async () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: false });
+    capture("memory");
+    expect(listCapturedSessions()).toHaveLength(1);
+    const folder = join(sessionsPath(), "folder.json");
+    mkdirSync(folder, { recursive: true });
+    const support = spyOn(removal, "supportsSnapshotRemoval").mockReturnValue(false);
+    try {
+      const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+      expect(res?.status).toBe(200);
+      expect(await res?.json()).toMatchObject({ ok: true, cleared: 1 });
+      expect(listCapturedSessions()).toEqual([]);
+      expect(statSync(folder).isDirectory()).toBe(true);
+    } finally { support.mockRestore(); }
+  });
+
+  test("the unsupported removal check rejects a replacement directory during the listing", () => {
+    const dir = sessionsPath();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "saved.json"), "{}");
+    const storage = removal.snapshotDirectory(dir)!;
+    expect(() => storage.hasRegularSnapshot(() => {
+      renameSync(dir, dir + "-original");
+      mkdirSync(dir);
+      return true;
+    })).toThrow("Session storage changed");
+    expect(readFileSync(join(dir + "-original", "saved.json"), "utf8")).toBe("{}");
+  });
+
+  test("unsupported removal returns a distinct error, clears memory and preserves files", async () => {
+    expect(removal.supportsSnapshotRemoval("win32", "arm64")).toBe(false);
+    expect(removal.supportsSnapshotRemoval("win32", "x64")).toBe(true);
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("saved");
+    const file = join(sessionsPath(), "saved.json.gz");
+    const original = readFileSync(file);
+    const support = spyOn(removal, "supportsSnapshotRemoval").mockReturnValue(false);
+    try {
+      const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+      expect(res?.status).toBe(501);
+      expect(await res?.json()).toEqual({ error: "session_clear_unsupported" });
+      expect(listCapturedSessions()).toEqual([]);
+      expect(readFileSync(file)).toEqual(original);
+    } finally { support.mockRestore(); }
+  });
+
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("native reparse files stay out of loading and disk totals", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("tagged-file");
+    resetSessionInspectorForTests();
+    const file = join(sessionsPath(), "tagged-file.json.gz");
+    const probe = spyOn(pathAttributes, "isWindowsReparsePoint").mockImplementation(path => path === file);
+    try {
+      expect(listCapturedSessions()).toEqual([]);
+      expect(getSessionInspectorSettingsState()).toMatchObject({ storageBytes: 0, hasStoredSnapshots: false });
+      expect(existsSync(file)).toBe(true);
+    } finally { probe.mockRestore(); }
+  });
+
+  test("clear leaves a redirected snapshot directory untouched", async () => {
+    const target = join(tempHome, "elsewhere");
+    mkdirSync(target);
+    const keep = join(target, "sample.json.gz");
+    writeFileSync(keep, "keep");
+    mkdirSync(join(tempHome, "session-inspector"));
+    symlinkSync(target, sessionsPath(), process.platform === "win32" ? "junction" : "dir");
+    expect(getSessionInspectorSettingsState()).toMatchObject({
+      sessionCount: 0, storageBytes: 0, hasStoredSnapshots: false,
+    });
+    const res = await handleSessionInspectorRoutes(makeCtx("POST", "/api/session-inspector/clear"));
+    expect(res?.status).toBe(500);
+    expect(readFileSync(keep, "utf8")).toBe("keep");
+  });
+
+  test("a redirected inspector root is excluded from snapshot counts, loading and clear", () => {
+    updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
+    capture("outside");
+    const root = join(tempHome, "session-inspector");
+    const other = join(tempHome, "original-inspector");
+    renameSync(root, other);
+    symlinkSync(other, root, process.platform === "win32" ? "junction" : "dir");
+    resetSessionInspectorForTests();
+
+    expect(getSessionInspectorSettingsState()).toMatchObject({
+      sessionCount: 0, storageBytes: 0, hasStoredSnapshots: false,
+    });
+    expect(() => clearCapturedSessions()).toThrow("Invalid session storage directory");
+    expect(existsSync(join(other, "sessions", "outside.json.gz"))).toBe(true);
   });
 
   test("reads only the newest maxSessions snapshots", () => {

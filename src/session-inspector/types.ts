@@ -279,6 +279,8 @@ export interface SessionInspectorSettingsState {
   sessionCount: number;
   activeSessionCount: number;
   storageBytes: number;
+  /** Includes unloaded and empty files. Older proxies only report storageBytes. */
+  hasStoredSnapshots?: boolean;
 }
 
 export const DEFAULT_SESSION_INSPECTOR_SETTINGS: SessionInspectorSettings = {

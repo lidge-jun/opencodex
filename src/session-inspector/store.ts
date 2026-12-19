@@ -21,7 +21,6 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -33,6 +32,7 @@ import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { hardenSecretDir, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString } from "../lib/redact";
 import { computeCacheCutoff, placeTurnInTree } from "./analyzer";
+import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, supportsSnapshotRemoval } from "./snapshot-removal";
 import { parsePromptPayload } from "./parser";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
@@ -497,14 +497,21 @@ export function setSessionInspectorLoadLimitsForTests(limits: Partial<typeof LOA
   loadLimits = { ...LOAD_LIMIT_DEFAULTS, ...(limits ?? {}) };
 }
 
+/** Loading, disk budgets and Clear must agree on which filenames the store owns. */
+function snapshotStem(file: string, suffix = file.endsWith(".json.gz") ? ".json.gz" : ".json"): string | undefined {
+  if (!file.endsWith(suffix)) return undefined;
+  const stem = file.slice(0, -suffix.length);
+  return SAFE_ID_RE.test(stem) ? stem : undefined;
+}
+
 /** The newest session files with this suffix, at most `limit`, skipping ones over `maxBytes`. */
 function newestSessionFiles(dir: string, entries: readonly string[], suffix: string, limit: number, maxBytes: number): string[] {
   const files: { file: string; mtimeMs: number }[] = [];
   for (const file of entries) {
-    if (!file.endsWith(suffix) || (suffix === ".json" && file.endsWith(".json.gz"))) continue;
+    if (!snapshotStem(file, suffix)) continue;
     try {
-      const metadata = lstatSync(join(dir, file));
-      if (metadata.isFile() && metadata.size <= maxBytes) files.push({ file, mtimeMs: metadata.mtimeMs });
+      const metadata = regularSnapshot(join(dir, file));
+      if (metadata && metadata.size <= maxBytes) files.push({ file, mtimeMs: metadata.mtimeMs });
     } catch { /* ignore vanished file */ }
   }
   return files.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, Math.max(0, limit)).map(entry => entry.file);
@@ -515,8 +522,8 @@ function loadFromDiskIfNeeded(): void {
   if (sessionsLoaded) return;
   sessionsLoaded = true;
   try {
-    const dir = sessionsDir();
-    if (existsSync(dir) && !lstatSync(dir).isSymbolicLink()) {
+    const dir = snapshotDirectory(sessionsDir())?.dir;
+    if (dir) {
       const entries = readdirSync(dir);
       const maxFileBytes = cachedSettings.maxDiskMb * 1024 * 1024;
       const gzFiles = newestSessionFiles(dir, entries, ".json.gz", cachedSettings.maxSessions, maxFileBytes);
@@ -594,25 +601,32 @@ export function getSessionInspectorSettings(): SessionInspectorSettings {
   return { ...cachedSettings };
 }
 
-function measureSessionDiskBytes(sessionId: string): number {
-  let size = 0;
-  for (const file of [sessionGzPath(sessionId), legacySessionJsonPath(sessionId)]) {
-    try { if (existsSync(file)) size += statSync(file).size; } catch { /* ignore */ }
+function snapshotBytes(path: string): number | undefined {
+  try {
+    return regularSnapshot(path)?.size;
+  } catch {
+    return undefined;
   }
-  return size;
 }
 
-function measureStorageBytes(): number {
-  let total = 0;
+function measureSessionDiskBytes(sessionId: string): number {
+  return (snapshotBytes(sessionGzPath(sessionId)) ?? 0) + (snapshotBytes(legacySessionJsonPath(sessionId)) ?? 0);
+}
+
+function measureStorage(): { storageBytes: number; hasStoredSnapshots: boolean } {
+  const usage = { storageBytes: 0, hasStoredSnapshots: false };
   try {
-    const dir = sessionsDir();
-    if (!existsSync(dir)) return 0;
+    const dir = snapshotDirectory(sessionsDir())?.dir;
+    if (!dir) return usage;
     for (const file of readdirSync(dir)) {
-      if (!file.endsWith(".json.gz") && !file.endsWith(".json")) continue;
-      try { total += statSync(join(dir, file)).size; } catch { /* ignore */ }
+      if (!snapshotStem(file)) continue;
+      const bytes = snapshotBytes(join(dir, file));
+      if (bytes === undefined) continue;
+      usage.hasStoredSnapshots = true;
+      usage.storageBytes += bytes;
     }
   } catch { /* ignore */ }
-  return total;
+  return usage;
 }
 
 export function getSessionInspectorSettingsState(): SessionInspectorSettingsState {
@@ -628,7 +642,7 @@ export function getSessionInspectorSettingsState(): SessionInspectorSettingsStat
     envForced: isSessionInspectorEnvForced(),
     sessionCount: sessions.size,
     activeSessionCount,
-    storageBytes: measureStorageBytes(),
+    ...measureStorage(),
   };
 }
 
@@ -744,7 +758,7 @@ function enforceRetention(): void {
   // before ever deleting whole sessions.
   if (cachedSettings.persistToDisk) {
     const maxBytes = cachedSettings.maxDiskMb * 1024 * 1024;
-    let totalBytes = measureStorageBytes();
+    let totalBytes = measureStorage().storageBytes;
 
     // 3a: strip remaining rawBodyJson from oldest sessions first and re-persist.
     if (totalBytes > maxBytes) {
@@ -1260,16 +1274,43 @@ export function deleteCapturedSession(sessionId: string): boolean {
   return true;
 }
 
-export function clearCapturedSessions(): number {
-  loadFromDiskIfNeeded();
-  const count = sessions.size;
-  for (const id of sessions.keys()) {
-    removeSessionDiskFile(id);
+/** Clear also covers snapshots skipped by the bounded loader. Never inflate files to delete them. */
+function clearStoredSnapshots(stems: Set<string>, beforeRemove?: (path: string) => void): boolean {
+  const storage = snapshotDirectory(sessionsDir());
+  if (!storage) return true;
+  const { dir } = storage;
+  if (!supportsSnapshotRemoval()) {
+    if (storage.hasRegularSnapshot(name => !!snapshotStem(name))) throw new SnapshotRemovalUnsupported();
+    return true;
   }
+  return storage.clear((names, remove) => {
+    let complete = true;
+    for (const name of names) {
+      const stem = snapshotStem(name);
+      if (!stem) continue;
+      try {
+        beforeRemove?.(join(dir, name));
+        remove(name);
+        stems.add(stem);
+      } catch {
+        complete = false;
+      }
+    }
+    return complete;
+  });
+}
+
+export function clearCapturedSessions(beforeRemove?: (path: string) => void): number {
+  loadSettingsIfNeeded();
+  const stems = new Set(Array.from(sessions.keys(), safeSessionStem));
+  // Clear replaces the initial load. A failed removal stays on disk for retry, out of this live view.
+  sessionsLoaded = true;
+  // Clear live state even if the directory cannot be read. Late completions must not restore old turns.
   sessions.clear();
   pendingByRequestId.clear();
   turnSessionIndex.clear();
-  return count;
+  if (!clearStoredSnapshots(stems, beforeRemove)) throw new Error("Could not clear all snapshots");
+  return stems.size;
 }
 
 /** Test helper: resets in-memory cache so tests get a clean slate. */

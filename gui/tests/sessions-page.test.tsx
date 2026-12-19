@@ -3,6 +3,8 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
+import { loadLocaleCatalog } from "../src/i18n/loader";
+import { useI18n } from "../src/i18n/shared";
 import { resolveAppHashChange } from "../src/app-routing";
 import { MarkdownBlockBody } from "../src/components/session-inspector/MarkdownBlockBody";
 import { sessionRows } from "../src/components/session-inspector/tree-layout";
@@ -16,6 +18,7 @@ import {
 } from "../src/components/session-inspector/scroll-memory";
 import type { CapturedTurn, SessionSummary } from "../src/components/session-inspector/api";
 import Sessions from "../src/pages/Sessions";
+import { SessionSettingsPanel } from "../src/components/session-inspector/SessionSettingsPanel";
 
 const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "Node", "Element", "IS_REACT_ACT_ENVIRONMENT"] as const;
 let previousGlobals: Record<(typeof globals)[number], unknown>;
@@ -53,6 +56,98 @@ afterEach(async () => {
 });
 
 describe("Sessions page", () => {
+  function ChangeLanguage() {
+    const { setLocale } = useI18n();
+    return <button onClick={() => setLocale("ko")}>한국어</button>;
+  }
+
+  test.each([500, 501])("a detail 404 after Clear status %i preserves the error until a successful retry", async status => {
+    testWindow.location.hash = "#sessions?session=cleared";
+    const settings = {
+      settings: { enabled: true, persistToDisk: true, maxSessions: 40, maxTurnsPerSession: 120, maxDiskMb: 64, redactSecrets: true },
+      effectiveEnabled: true, envForced: false, sessionCount: 0, activeSessionCount: 0, storageBytes: 512, hasStoredSnapshots: true,
+    };
+    let clears = 0;
+    let detailAfterClear = false;
+    let respond!: (res: Response) => void;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/clear")) {
+        if (++clears === 1) return new Promise<Response>(resolve => { respond = resolve; });
+        settings.storageBytes = 0;
+        return Response.json({ ok: true, cleared: 1, settings });
+      }
+      if (url.includes("/sessions/cleared")) {
+        if (clears > 0) detailAfterClear = true;
+        return new Response(null, { status: 404 });
+      }
+      return Response.json({ generatedAt: Date.now(), sessions: [], settings });
+    }) as typeof fetch;
+    const host = testWindow.document.createElement("div");
+    testWindow.document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<LanguageProvider><ChangeLanguage /><Sessions apiBase="http://127.0.0.1:10101" /></LanguageProvider>);
+    });
+    const click = (label: string) => act(async () => {
+      const button = [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
+      expect(button?.disabled).toBe(false);
+      button!.click();
+    });
+    await click("Settings");
+    await click("Clear all");
+    // A failed directory read can also hide the remaining file from the next storage count.
+    settings.storageBytes = 0;
+    settings.hasStoredSnapshots = false;
+    const expected = status === 501 ? "Saved captures remain on disk" : "500 Clear failed";
+    await act(async () => {
+      respond(status === 501 ? Response.json({ error: "session_clear_unsupported" }, { status })
+        : new Response(null, { status, statusText: "Clear failed" }));
+    });
+    expect(detailAfterClear).toBe(true);
+    expect(host.textContent).toContain(expected);
+    const ko = await loadLocaleCatalog("ko");
+    await click("한국어");
+    const localized = status === 501 ? ko["sessions.clearUnsupported"] : expected;
+    expect(host.textContent).toContain(localized);
+    if (status === 501) {
+      expect(host.textContent).not.toContain(expected);
+      expect(host.textContent).toContain("session-inspector/sessions");
+      expect(host.textContent).toContain("x64");
+    }
+    await click(ko["sessions.clearAll"]);
+    expect(clears).toBe(2);
+    expect(host.textContent).not.toContain(localized);
+  });
+
+  test("Clear all reaches unloaded captures, including empty files, but respects busy and empty states", async () => {
+    const host = testWindow.document.createElement("div");
+    testWindow.document.body.appendChild(host);
+    root = createRoot(host);
+    let clicks = 0;
+    const button = async (storageBytes: number, hasStoredSnapshots?: boolean, options: { busy?: boolean; retry?: boolean; count?: number } = {}) => {
+      const state = {
+        settings: { enabled: false, persistToDisk: false, maxSessions: 40, maxTurnsPerSession: 120, maxDiskMb: 64, redactSecrets: true },
+        effectiveEnabled: false, envForced: false, sessionCount: options.count ?? 0, activeSessionCount: 0, storageBytes, hasStoredSnapshots,
+      };
+      await act(async () => {
+        root!.render(<LanguageProvider><SessionSettingsPanel state={state} busy={!!options.busy} retryClear={options.retry}
+          onUpdate={() => {}} onClearAll={() => { clicks++; }} /></LanguageProvider>);
+      });
+      return [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === "Clear all")!;
+    };
+    expect((await button(0)).disabled).toBe(true);
+    // A legacy proxy can clear only the sessions it has loaded.
+    expect((await button(1024)).disabled).toBe(true);
+    expect((await button(1024, undefined, { retry: true })).disabled).toBe(true);
+    expect((await button(1024, undefined, { count: 1 })).disabled).toBe(false);
+    expect((await button(1024, true)).disabled).toBe(false);
+    expect((await button(0, true, { busy: true })).disabled).toBe(true);
+    (await button(0, true)).click();
+    expect(clicks).toBe(1);
+    expect((await button(0, false)).disabled).toBe(true);
+  });
+
   test("lists sessions and opens the inspector with tree, divergence banner, cache cutoff, and outline", async () => {
     const settings = {
       settings: { enabled: true, persistToDisk: true, maxSessions: 40, maxTurnsPerSession: 120, maxDiskMb: 64, redactSecrets: true },
