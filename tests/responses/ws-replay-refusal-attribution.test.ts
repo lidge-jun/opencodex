@@ -84,6 +84,7 @@ for (const canonical of [true, false]) {
     expect(error.error.code).toBe("upstream_reset_replay_refused");
     expect(row.errorCode).toBe("upstream_reset_replay_refused");
     expect(row.failureCause).toBe("transport-ambiguous");
+    expect(row.failureDetail).toEqual({ code: "connection_reset" });
     expect(row.terminalSource).toBe("synthetic");
     expect(row.failureStage).toBe("headers-only");
     expect(row.attempts![0]!.failureCause).toBe("transport-ambiguous");
@@ -96,6 +97,7 @@ test("WebSocket ingress retains a genuine upstream 429 as rate-limit evidence", 
   expect(error.status).toBe(429);
   expect(error.error.code).toBe("rate_limit_exceeded");
   expect(row.failureCause).toBe("rate-limit");
+  expect(row.failureDetail?.code).not.toBe("connection_reset");
   expect(row.attempts![0]!.failureCause).toBe("rate-limit");
   expect(row.terminalSource).not.toBe("synthetic");
 });

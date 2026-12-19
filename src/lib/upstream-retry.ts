@@ -19,6 +19,7 @@ import type { AdapterEvent } from "../types";
 import { clearableDeadline, withPausedResponseHeaderDeadline } from "./abort";
 import { isDefiniteContextOverflow } from "./context-overflow-verdict";
 import { errorDestinationLabel, errorDestinationText, type ErrorDestinationLabel } from "./error-destination";
+import type { FailureDetail } from "./failure-detail";
 import { recognizedUpstreamError } from "./recognized-upstream-error";
 export { errorDestinationLabel, providerErrorDestinationLabel, errorDestinationText } from "./error-destination";
 import { redactSecretString } from "./redact";
@@ -156,11 +157,18 @@ export function isAuthoritativePreOutputRefusal(response: Response): boolean {
  * against a credential that refused nothing, the other instructs the client to send the turn
  * again. A marker rather than a body check, because it has to be answerable before the body
  * is read and cannot be spoofed by an upstream that happens to echo the code.
+ *
+ * The value is what ended the exchange, when the transport that refused saw it (#7720).
  */
-const replayRefusalResponses = new WeakSet<Response>();
+const replayRefusalResponses = new WeakMap<Response, FailureDetail | undefined>();
 
 export function isReplayRefusalResponse(response: Response): boolean {
   return replayRefusalResponses.has(response);
+}
+
+/** The observed cause of a refusal this proxy synthesized; undefined means nobody observed one. */
+export function replayRefusalDetail(response: Response): FailureDetail | undefined {
+  return replayRefusalResponses.get(response);
 }
 
 /** Origin never produced a response event; the turn may still be executing. */
@@ -360,9 +368,10 @@ export function applyTerminalRefusalClientHeaders(headers: Headers): void {
  * limit have in common. Every formatter between the helper that made the refusal and the client
  * builds a new Response, so each of them restates the verdict rather than dropping it.
  */
-export function retainReplayRefusal<T extends Response>(response: T): T {
+export function retainReplayRefusal<T extends Response>(response: T, detail?: FailureDetail): T {
   markResponseNonReplayable(response);
-  replayRefusalResponses.add(response);
+  // Marking a response again never forgets the cause already recorded on it.
+  replayRefusalResponses.set(response, detail ?? replayRefusalDetail(response));
   return response;
 }
 
@@ -379,7 +388,7 @@ export function carryReplayRefusal<T extends Response>(source: Response, rewrapp
   if (hasClientReplayVeto(source)) clientReplayVetoes.add(rewrapped);
   carryObservedReplayRefusal(source, rewrapped);
   if (source !== rewrapped && hasNoRetryDirective(source)) applyTerminalRefusalClientHeaders(rewrapped.headers);
-  if (isReplayRefusalResponse(source)) return retainReplayRefusal(rewrapped);
+  if (isReplayRefusalResponse(source)) return retainReplayRefusal(rewrapped, replayRefusalDetail(source));
   if (isNonReplayableResponse(source)) markResponseNonReplayable(rewrapped);
   return rewrapped;
 }
@@ -742,7 +751,7 @@ export async function fetchWithAttemptDeadline(
     const reason = attemptTimeout.signal.reason;
     if (init.method?.toUpperCase() === "POST" && attemptTimeout.didExpire()
       && (error === reason || (error instanceof Error && error.cause === reason))
-      && options?.wasDispatched()) return replayRefusalResponse();
+      && options?.wasDispatched()) return replayRefusalResponse({ code: "header_timeout", value: timeoutMs });
     throw error;
   } finally {
     // Only the header timer is cleared. The composed signal still contains the parent, so a
@@ -922,13 +931,14 @@ export function applyUpstreamRecoveryInit<T extends RequestInit>(
 }
 
 /**
- * The refusal this proxy returns for an ambiguous reset it will not replace. The WeakSet
+ * The refusal this proxy returns for an ambiguous reset it will not replace. The in-process
  * markers protect in-process recovery and the code survives JSON re-wrapping, so a combo or
  * account-recovery layer downstream cannot read it as a replayable upstream fault. The raw
- * exception is never exposed: it can carry credentials or request data.
+ * exception is never exposed: it can carry credentials or request data. A caller that saw what
+ * ended the exchange passes the closed `detail` for the request-log row; the client body is the same.
  */
-export function replayRefusalResponse(): Response {
-  return retainReplayRefusal(projectReplayRefusal(UPSTREAM_RESET_REPLAY_REFUSED_CODE));
+export function replayRefusalResponse(detail?: FailureDetail): Response {
+  return retainReplayRefusal(projectReplayRefusal(UPSTREAM_RESET_REPLAY_REFUSED_CODE), detail);
 }
 
 export const REPLAY_REFUSAL_MESSAGE = "The upstream exchange did not complete reliably. The request may already have been processed; automatic replay was stopped.";
@@ -1041,7 +1051,7 @@ export async function fetchWithResetRetry(
         // otherwise turn it into a replayable 502 and a combo/account recovery resends it.
         if (attempt + 1 >= attempts || (remainingSends && remainingSends() <= 0) || turnReplayRefusal() !== undefined
           || opts.claimAmbiguousResend?.() !== true) {
-          return replayRefusalResponse();
+          return replayRefusalResponse({ code: "connection_reset" });
         }
         spentOperatorReplacement = true;
       }

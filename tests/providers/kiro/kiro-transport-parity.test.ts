@@ -8,7 +8,7 @@ import { clearDebugSetting, getDebugSettings, setDebugSettings } from "../../../
 import { encodeMessage } from "../../../src/lib/eventstream-decoder";
 import { EXECUTOR_PHYSICAL_SEND_RECEIPT, markPhysicalSendReceiptExecutor } from "../../../src/lib/executor-physical-send-receipt";
 import { createRequestExecutionBudget } from "../../../src/lib/request-execution-budget";
-import { isReplayRefusalResponse } from "../../../src/lib/upstream-retry";
+import { isReplayRefusalResponse, replayRefusalDetail } from "../../../src/lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../../src/types";
 import { withTestTranslatorBudget } from "../../helpers/translator-budget";
 
@@ -283,6 +283,7 @@ test.each([false, true])("dispatched Kiro POST deadline and caller abort with si
   expect(sendBudget.used).toBe(1);
   expect(timed.status).toBe(429);
   expect(isReplayRefusalResponse(timed)).toBe(true);
+  expect(replayRefusalDetail(timed)).toEqual({ code: "header_timeout", value: 1 });
   expect(timed.headers.get("x-should-retry")).toBe("false");
   expect(timed.headers.get("retry-after")).toBeNull();
   expect(await timed.json()).toEqual({ error: {
