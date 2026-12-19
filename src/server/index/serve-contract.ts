@@ -1,3 +1,4 @@
+import { isIPv4 } from "node:net";
 import type { Server } from "bun";
 import type { StartServerDeps } from "./startup-warnings";
 import { isClaudeInterceptedPath } from "../../claude/intercept/listener";
@@ -21,9 +22,10 @@ import type { AdmittedHttpTurnOptions } from "../admitted-http-turn";
 
 export type ServerIngress = "public" | "unauthenticated-loopback" | "hub-management" | "claude-intercept" | "hub-link" | "local-control";
 
-export function trustedLoopbackForIngress(ingress: ServerIngress, hostname: string): boolean {
+export function trustedLoopbackForIngress(ingress: ServerIngress, hostname: string, localAdminPeer?: string): boolean {
+  const ipv4Loopback = (value: string) => isIPv4(value) && value.startsWith("127.");
   return ingress === "unauthenticated-loopback" || ingress === "local-control"
-    || (ingress === "public" && isLoopbackHostname(hostname));
+    || (ingress === "public" && (isLoopbackHostname(hostname) || (ipv4Loopback(hostname) && localAdminPeer !== undefined && ipv4Loopback(localAdminPeer))));
 }
 
 /**
