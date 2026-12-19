@@ -1,5 +1,9 @@
 // Run with bun native/ocx-e2e/model-id-reference.ts. No provider calls.
 import assert from "node:assert/strict";
+import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readRecentUsageEntries } from "../../src/usage/log";
 import { previewRouteModel } from "../../src/router";
 import { getRequestLogEntries, hydrateRequestLogsFromDisk } from "../../src/server/request-log";
 import { summarizeUsage } from "../../src/usage/summary";
@@ -28,12 +32,21 @@ console.log(`Verified ${cases.length} model ID cases against the TS resolver.`);
 // The same history fits the TS ring. The Rust replay test scales its byte
 // budget to one serialized row. Both summaries must count every request.
 const now = Date.now();
-const { inputTokens, outputTokens } = retention;
-const entries = retention.ids.map((requestId) => ({
-  requestId, timestamp: now, provider: "p1", model: "m1", status: 200, durationMs: 1,
-  usageStatus: "reported" as const, usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens },
-  totalTokens: inputTokens + outputTokens,
-}));
+const directory = mkdtempSync(join(tmpdir(), "ocx-ledger-reference-"));
+const file = join(directory, "usage.jsonl");
+const entries = (() => {
+  try {
+    writeFileSync(file, retention.ledger.map((row) => JSON.stringify(row)).join("\n") + "\n", { flag: "wx" });
+    try {
+      return readRecentUsageEntries(retention.ledger.length, directory);
+    } finally {
+      unlinkSync(file);
+    }
+  } finally {
+    rmdirSync(directory);
+  }
+})();
+assert.deepEqual(entries.map((entry) => entry.requestId), retention.ids);
 assert.equal(hydrateRequestLogsFromDisk(() => entries), entries.length);
 assert.deepEqual(getRequestLogEntries().map((entry) => entry.requestId), retention.tsRetained);
 const { summary } = summarizeUsage(entries, "all", now);

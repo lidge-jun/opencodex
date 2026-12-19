@@ -260,9 +260,18 @@ impl UsageLogWriter {
                         UsageLine::Request(id, line) => {
                             (id.capacity() + line.capacity(), sink(id, line))
                         }
-                        UsageLine::Gap => (0, sink("gap", crate::usage_store::PERSISTENCE_GAP)),
+                        UsageLine::Gap => {
+                            // Only this idempotent marker gets one delayed retry.
+                            // Keep its home handle and flush sequence until done.
+                            let marker = crate::usage_store::PERSISTENCE_GAP;
+                            let result = sink("gap", marker).or_else(|_| {
+                                thread::sleep(Duration::from_millis(25));
+                                sink("gap", marker)
+                            });
+                            (0, result)
+                        }
                     };
-                    let retry_gap = result.is_err() && matches!(item.0, UsageLine::Gap);
+                    let gap_failed = result.is_err() && matches!(item.0, UsageLine::Gap);
                     if let Err(msg) = result {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
                         diagnostics::emit(msg);
@@ -273,7 +282,7 @@ impl UsageLogWriter {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     q.pending_bytes -= bytes;
-                    if retry_gap {
+                    if gap_failed {
                         q.gap_admitted = false;
                     }
                     q.completed_seq = q.completed_seq.saturating_add(1);
@@ -820,20 +829,24 @@ mod tests {
         let case: serde_json::Value =
             serde_json::from_str(include_str!("../tests/usage-retention-case.json")).unwrap();
         let ids = case["ids"].as_array().unwrap();
-        for id in ids {
-            let entry = row(id.as_str().unwrap());
+        for value in case["ledger"].as_array().unwrap() {
+            let line = serde_json::to_string(value).unwrap();
+            writeln!(file, "{line}").unwrap();
+            if line == crate::usage_store::PERSISTENCE_GAP {
+                continue;
+            }
+            let entry: RequestLogEntry = serde_json::from_value(value.clone()).unwrap();
             let usage = entry.usage.as_ref().unwrap();
             assert_eq!(usage.input_tokens, case["inputTokens"]);
             assert_eq!(usage.output_tokens, case["outputTokens"]);
-            let line = serde_json::to_string(&entry).unwrap();
-            last_len = line.len();
-            writeln!(file, "{line}").unwrap();
+            last_len = serde_json::to_string(&entry).unwrap().len();
         }
         drop(file);
         let (store, skipped) =
             LogStore::load_jsonl_with_limit(&path, unix_now_ms(), last_len).unwrap();
         fs::remove_file(path).unwrap();
         assert_eq!(skipped, 0);
+        assert!(store.persistence_warning);
         assert_eq!(store.retained_bytes, last_len);
         let retained: Vec<_> = store
             .entries

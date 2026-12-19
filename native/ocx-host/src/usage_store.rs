@@ -373,6 +373,56 @@ mod tests {
     use super::{UsageRange, civil_from_days, now_iso8601_utc, parse_iso8601_ms};
 
     #[test]
+    fn only_the_gap_retries_and_replay_still_reports_the_omission() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&calls);
+        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |_, line| {
+            let mut seen = observed.lock().unwrap();
+            seen.push(line.to_owned());
+            if seen.len() == 1 {
+                return Err("temporary marker failure".to_owned());
+            }
+            Ok(())
+        });
+        let case: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/usage-retention-case.json")).unwrap();
+        let row = serde_json::to_string(&case["ledger"][0]).unwrap();
+        writer.enqueue_line("dropped".into(), String::with_capacity(16 * 1024 * 1024 + 1));
+        writer.enqueue_line("first".into(), row.clone());
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        let seen = calls.lock().unwrap();
+        assert_eq!(
+            seen.as_slice(),
+            [super::PERSISTENCE_GAP, super::PERSISTENCE_GAP, &row]
+        );
+        let persisted = seen[1..].join("\n");
+        let (replayed, skipped) = super::LogStore::default()
+            .read_history(persisted.as_bytes(), 0, 4096)
+            .unwrap();
+        assert_eq!((replayed.total_count, skipped), (1, 0));
+        assert!(replayed.persistence_warning);
+    }
+
+    #[test]
+    fn failed_marker_stops_after_two_attempts_and_does_not_retry_requests() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (sent, seen) = mpsc::channel();
+        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |id, _| {
+            sent.send(id.to_owned()).unwrap();
+            Err("unwritable ledger".to_owned())
+        });
+        writer.enqueue_line("dropped".into(), String::with_capacity(16 * 1024 * 1024 + 1));
+        writer.enqueue_line("ordinary".into(), "{}".into());
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["gap", "gap", "ordinary"]);
+    }
+
+    #[test]
     fn io_errors_never_publish_a_prefix_of_history() {
         use super::{LogStore, MAX_RELOAD_LINE_BYTES};
         use std::io::{self, BufReader, Read};
