@@ -40,6 +40,9 @@ export interface UsageDayModel {
   model: string;
   provider: string;
   requests: number;
+  attemptCount?: number;
+  /** Attributions among `attemptCount` whose token total is known; absent on older servers. */
+  measuredAttempts?: number;
   totalTokens: number;
 }
 
@@ -59,6 +62,8 @@ export interface UsageModel {
   model: string;
   resolvedModel?: string;
   requests: number;
+  attemptCount?: number;
+  measuredAttempts?: number;
   measuredRequests: number;
   reportedRequests: number;
   estimatedRequests: number;
@@ -85,6 +90,8 @@ export interface UsageModel {
 export interface UsageProvider {
   provider: string;
   requests: number;
+  attemptCount?: number;
+  measuredAttempts?: number;
   measuredRequests: number;
   reportedRequests: number;
   estimatedRequests: number;
@@ -154,6 +161,30 @@ export function formatOptionalTokens(value: number | undefined, locale: Locale, 
 
 export function formatOptionalPct(value: number | null | undefined, unavailable: string): string {
   return typeof value === "number" && Number.isFinite(value) ? formatPct(value) : unavailable;
+}
+
+export type DayModelTokenCoverage =
+  | { kind: "legacy" }
+  | { kind: "unavailable" }
+  | { kind: "complete" }
+  | { kind: "partial"; measured: number; total: number };
+
+/**
+ * A daily model row's token display state. Missing coverage is legacy-server rendering,
+ * never "zero known requests"; malformed coverage also falls back rather than inventing totals.
+ */
+export function dayModelTokenCoverage(
+  model: Pick<UsageDayModel, "attemptCount" | "measuredAttempts">,
+): DayModelTokenCoverage {
+  const total = model.attemptCount;
+  const measured = model.measuredAttempts;
+  if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0
+    || typeof measured !== "number" || !Number.isSafeInteger(measured) || measured < 0 || measured > total) {
+    return { kind: "legacy" };
+  }
+  if (measured === 0) return { kind: "unavailable" };
+  if (measured === total) return { kind: "complete" };
+  return { kind: "partial", measured, total };
 }
 
 /**

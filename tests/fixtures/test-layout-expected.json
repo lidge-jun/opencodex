@@ -1235,6 +1235,7 @@
   "usage-shape-extraction.test.ts": "usage",
   "usage-snapshot-digest-reuse.test.ts": "usage",
   "usage-spend-cache-provenance.test.ts": "usage",
+  "usage-day-model-coverage.test.ts": "usage",
   "usage-summary.test.ts": "usage",
   "usage-surfaces.test.ts": "usage",
   "usage-telemetry-client.test.ts": "usage",
