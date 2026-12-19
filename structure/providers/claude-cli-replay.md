@@ -38,7 +38,9 @@ under inspection. Before waiting, the adapter snapshots only the session fingerp
 canonical prefix hashes. Idle timers and eviction continue normally. Owner revocation during
 the wait stops the turn even when the HTTP request remains active. Each successful owned
 stateless turn, including the first, records its fingerprint and canonical hashes through
-the assistant reply for 30 minutes (up to 64 owners). A refusal restores a prefix lost
+the assistant reply for 30 minutes (up to 64 owners). Concurrent stateless requests for
+the same owner share one record. The last successful completion replaces earlier branches
+unless a new persistent session took over during that turn. A refusal restores a prefix lost
 during the check without renewing an existing record. This record cannot resume a session.
 It expires on owner abort, replacement by a persistent session, eviction or shutdown.
 A failed reap or cold resume also preserves the

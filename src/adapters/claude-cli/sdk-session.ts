@@ -809,7 +809,8 @@ export function prepareClaudeReplay(
 ): { matched?: ClaudeSessionHistory; observe?: (event: AdapterEvent) => void } {
   const { provider, parsed, owner, deps } = input;
   const current = getClaudeContinuityHistory(owner);
-  const resumable = canPersist ? getClaudeSessionHistory(owner) : undefined;
+  const observedSession = getClaudeSessionHistory(owner);
+  const resumable = canPersist ? observedSession : undefined;
   // Leave the ordinary persistent path to claimClaudeSession's single prefix check.
   if (canPersist && current === resumable && (!beforeCheck || beforeCheck === current)) return {};
   const profile = resolveProfileByBaseUrl(CLAUDE_CLI_PROFILES, provider.baseUrl);
@@ -836,7 +837,7 @@ export function prepareClaudeReplay(
           fingerprint: Object.freeze(fingerprint),
           expectedHashes: Object.freeze(recorder.hashes()),
         });
-        keepClaudeFallbackHistory(owner, history, deps, current);
+        keepClaudeFallbackHistory(owner, history, deps, { observedSession });
       } catch { /* As with a persistent turn, never suppress a completed response if hashing fails. */ }
     },
   };

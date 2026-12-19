@@ -981,7 +981,9 @@ without an active conversation owner, and persistent/resumable sessions with `--
   OpenCodex refuses the turn and leaves any retained session intact. This also applies if
   the session expires or is evicted during the check or if resuming fails. For conversations
   with a verified owner, each successful stateless turn protects the history for 30 minutes
-  (up to 64 conversations), starting with the first turn. If the session expires during the
+  (up to 64 conversations), starting with the first turn. When stateless turns overlap on
+  the same thread, only the last successfully completed branch stays protected. Use a
+  separate `thread-id` for each independent branch. If the session expires during the
   check, the protection also covers retries. Revoking resume access during the storage check
   cancels the turn. For HTTP 413, restore storage access if the session is still available
   or compact the conversation. If all four checks are busy, retry after HTTP 503

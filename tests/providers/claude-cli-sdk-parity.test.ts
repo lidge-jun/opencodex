@@ -15,6 +15,7 @@ import { CLAUDE_CLI_PROFILE, clearClaudeCliBinaryCache } from "../../src/adapter
 import {
   getClaudeCliSessionPoolSnapshotForTests,
   getClaudeContinuityHistory,
+  keepClaudeFallbackHistory,
   waitForPendingClaudeRetirementsForTests,
 } from "../../src/adapters/claude-cli/session-pool";
 import { hashCanonicalClaudeMessage } from "../../src/adapters/claude-cli/stable-replay";
@@ -355,6 +356,19 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
     expect(delta).toContain("after recovery");
     expect(state.spawns).toBe(2);
     expect(getClaudeContinuityHistory(follow._acpResumeOwner!)?.expectedHashes).toHaveLength(6);
+  });
+
+  test("a late stateless completion or refusal cannot shadow a newer persistent session", async () => {
+    const { adapter, follow } = await startSession("small");
+    const owner = follow._acpResumeOwner!;
+    const old = getClaudeContinuityHistory(owner)!;
+    expect((await runTurn(adapter, follow)).at(-1)?.type).toBe("done");
+    const latest = getClaudeContinuityHistory(owner)!;
+    expect(latest.expectedHashes).toHaveLength(4);
+    keepClaudeFallbackHistory(owner, old, {}, { observedSession: old });
+    expect(getClaudeContinuityHistory(owner)).toBe(latest);
+    keepClaudeFallbackHistory(owner, old, {});
+    expect(getClaudeContinuityHistory(owner)).toBe(latest);
   });
 
   test("a failed cold resume cannot switch to a lossy fresh replay", async () => {

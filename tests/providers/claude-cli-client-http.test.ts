@@ -1,16 +1,90 @@
 import { expect, test } from "bun:test";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough, Writable } from "node:stream";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createClaudeCliAdapter } from "../../src/adapters/claude-cli/adapter";
+import { clearClaudeCliSessionsForTests, createClaudeCliAdapter } from "../../src/adapters/claude-cli/adapter";
+import { getClaudeContinuityHistory } from "../../src/adapters/claude-cli/session-pool";
 import { getAdapterDefinition } from "../../src/adapters/registry";
 import { handleOwnedResponses as handleResponses } from "../helpers/response-replay-owner";
 import { rememberResponseState } from "../../src/responses/state";
 import { handleChatCompletions } from "../../src/server/chat-completions";
 import { buildDshClientConfig } from "../../src/clients/config-export/dsh";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
-import type { OcxConfig } from "../../src/types";
+import type { OcxConfig, OcxParsedRequest } from "../../src/types";
+
+test("overlapping HTTP stateless starts protect the last successful branch for the same owner", async () => {
+  const definition = getAdapterDefinition("claude-cli")!;
+  const originalCreate = definition.create;
+  const releaseSpend = acquireOwnedSpendHome();
+  const owners: OcxParsedRequest["_acpResumeOwner"][] = [];
+  const previous: boolean[] = [];
+  const gates = [Promise.withResolvers<() => void>(), Promise.withResolvers<() => void>()];
+  let launches = 0;
+  definition.create = provider => {
+    const adapter = createClaudeCliAdapter({ ...provider, contextWindow: 64_000, modelContextWindows: {} }, {
+      usageAdmission: async () => ({ state: "ok" }),
+      transcriptCapacity: async () => false,
+      which: () => process.execPath,
+      timeoutMs: 5000,
+      spawn: () => {
+        const gate = gates[launches++];
+        const stdout = new PassThrough();
+        const child = Object.assign(new EventEmitter(), {
+          stdout, exitCode: null, kill: () => true,
+          stdin: new Writable({ write(_chunk, _encoding, cb) { cb(); } }),
+        });
+        const complete = () => {
+          stdout.write('{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"OK"}}}\n');
+          stdout.end('{"type":"result","subtype":"success","is_error":false}\n');
+          child.emit("close", 0);
+        };
+        child.stdin.on("finish", () => gate ? gate.resolve(complete) : complete());
+        return child as unknown as ChildProcess;
+      },
+    });
+    return { ...adapter, runTurn(parsed, incoming, emit) {
+      owners.push(parsed._acpResumeOwner);
+      previous.push(Boolean(parsed._acpResumeOwner && getClaudeContinuityHistory(parsed._acpResumeOwner)));
+      return adapter.runTurn!(parsed, incoming, emit);
+    } };
+  };
+  const model = "claude-cli/claude-sonnet-5-5";
+  const config = { port: 0, defaultProvider: "claude-cli", providers: {
+    "claude-cli": { adapter: "claude-cli", baseUrl: "https://api.anthropic.com", authMode: "key", selectedModels: ["claude-sonnet-5-5"] },
+  } } as OcxConfig;
+  const post = (input: unknown) => handleResponses(new Request("http://localhost/v1/responses", {
+    method: "POST", headers: { "thread-id": "claude-overlap" }, body: JSON.stringify({ model, input, stream: false }),
+  }), config, { model: "", provider: "" });
+  const large = { role: "user", content: "x".repeat(200_001) };
+  try {
+    const first = post([{ role: "user", content: "branch A" }]);
+    const completeFirst = await Promise.race([gates[0]!.promise, first.then(() => { throw new Error("first CLI turn did not start"); })]);
+    const second = post([large]);
+    const completeSecond = await Promise.race([gates[1]!.promise, second.then(() => { throw new Error("second CLI turn did not start"); })]);
+    completeFirst();
+    const firstBody = await (await first).json();
+    completeSecond();
+    const secondBody = await (await second).json();
+    expect(previous).toEqual([false, false]);
+    expect(owners[0]).toBeDefined();
+    expect(owners[1]?.key).toBe(owners[0]!.key);
+    expect(owners[1]?.signal).toBe(owners[0]!.signal);
+    for (const body of [firstBody, secondBody]) {
+      expect(body).toMatchObject({ status: "completed" });
+      expect(JSON.stringify(body)).toContain('"text":"OK"');
+    }
+    const follow = await post([large, { role: "assistant", content: "OK" }, { role: "user", content: "next" }]);
+    expect(launches).toBe(2);
+    expect(await follow.json()).toMatchObject({ status: "failed", error: { code: "context_length_exceeded" } });
+  } finally {
+    definition.create = originalCreate;
+    await clearClaudeCliSessionsForTests();
+    releaseSpend();
+  }
+});
 
 test("Chat preserves the local Claude image refusal across direct and combo dispatch", async () => {
   const definition = getAdapterDefinition("claude-cli")!;

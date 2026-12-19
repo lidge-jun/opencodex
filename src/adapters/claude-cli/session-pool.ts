@@ -203,18 +203,20 @@ function observeSessionLifetime(lifetime: AbortSignal): void {
   }, { once: true });
 }
 
-/** A success advances the observed prefix. A refusal only restores a lost snapshot. */
+/** One stateless prefix per owner, in completion order. A refusal only restores a lost snapshot. */
 export function keepClaudeFallbackHistory(
   owner: ClaudeResumeOwner,
   history: ClaudeSessionHistory,
   options: ClaudeSessionPoolOptions,
-  observed?: ClaudeSessionHistory,
+  completion?: { observedSession: ClaudeSessionHistory | undefined },
 ): void {
   const { key, signal } = owner;
   if (signal.aborted || didRunOptionalShutdownHooks()) return;
-  const current = fallbackHistories.get(key) ?? keptSessions.get(key);
-  // Do not replace a concurrent success or extend the TTL on repeated refusals.
-  if (current && (current.lifetime !== signal || current.history !== observed)) return;
+  const fallback = fallbackHistories.get(key);
+  if (fallback && (!completion || fallback.lifetime !== signal)) return;
+  // Concurrent stateless starts may replace each other, but never shadow a newer real session.
+  const session = keptSessions.get(key);
+  if (session && (session.lifetime !== signal || session.history !== completion?.observedSession)) return;
   observeSessionLifetime(signal);
   forgetFallback(key);
   const limit = Math.max(1, options.maxKeptSessions ?? CLAUDE_MAX_KEPT_SESSIONS);
