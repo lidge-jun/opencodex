@@ -16,7 +16,7 @@ import { carryProviderCompatFields, PROVIDER_COMPAT_CARRY_FIELDS } from "../../s
 import { providerManagementConfigError } from "../../src/server/auth-cors";
 import { handleEmbeddingsRoute, openaiEmbeddingsUrl } from "../../src/server/embeddings";
 import { createAdmittedHttpTurn } from "../../src/server/admitted-http-turn";
-import { getActiveTurnCount, trackStreamLifetime } from "../../src/server/lifecycle";
+import { abortAndReleaseAllTurns, getActiveTurnCount, sessionLaneMetrics, trackStreamLifetime } from "../../src/server/lifecycle";
 import { resetWorkflowBudgetsForTest, workflowBudgetSnapshot } from "../../src/lib/workflow-budget";
 import { observeRequestLogsForTests } from "../../src/server/request-log";
 import { startServer } from "../../src/server";
@@ -329,7 +329,7 @@ describe("direct embeddings route", () => {
     });
   }
 
-  test("holds response capacity and active turns until consumption, cancellation or disconnect", async () => {
+  test("only the buffer stays reserved during delivery, including until disconnect or forced shutdown", async () => {
     const config = baseConfig({ hostname: "127.0.0.1" });
     const before = getActiveTurnCount();
     const client = new AbortController();
@@ -338,18 +338,24 @@ describe("direct embeddings route", () => {
       held.push(await direct(config, undefined, client.signal));
       for (let i = 1; i < 4; i++) held.push(await direct(config));
       expect(held.map(r => r.status)).toEqual([200, 200, 200, 200]);
-      expect(getActiveTurnCount()).toBe(before + 4);
+      expect(getActiveTurnCount()).toBe(before);
       const refused = await direct(config);
       expect(refused.status).toBe(503);
       expect(refused.headers.get("retry-after")).toBe("1");
       expect(calls).toHaveLength(4);
       expect(await held[1]!.text()).toBe(PAYLOAD);
-      expect(getActiveTurnCount()).toBe(before + 3);
       held.push(await direct(config));
       expect(held[4]!.status).toBe(200);
       await held[2]!.body!.cancel();
       client.abort();
-      expect(getActiveTurnCount()).toBe(before + 2);
+      await expect(held[0]!.text()).rejects.toThrow();
+      held.push(await direct(config), await direct(config));
+      expect(held.slice(5).map(r => r.status)).toEqual([200, 200]);
+      expect((await direct(config)).status).toBe(503);
+      abortAndReleaseAllTurns(new Error("forced drain"));
+      for (const response of held.slice(3)) await expect(response.text()).rejects.toThrow("forced drain");
+      for (let i = 0; i < 4; i++) held.push(await direct(config));
+      expect(held.slice(-4).map(r => r.status)).toEqual([200, 200, 200, 200]);
     } finally {
       for (const response of held) if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
     }
@@ -408,22 +414,24 @@ describe("direct embeddings route", () => {
     expect(getActiveTurnCount()).toBe(before);
   });
 
-  test("buffered embeddings return workflow slots while a provider stream keeps its own", async () => {
+  test("buffered embeddings return turn, lane and workflow capacity without releasing a later stream's slots", async () => {
     const root = "embeddings-handoff";
     const config = baseConfig({ hostname: "127.0.0.1" });
     const before = getActiveTurnCount();
     const active = () => workflowBudgetSnapshot(root)?.active;
-    const duringDispatch: Array<number | undefined> = [];
+    const lanes = sessionLaneMetrics().active;
+    const duringDispatch: Array<Array<number | undefined>> = [];
     installFetch(() => {
-      duringDispatch.push(active());
+      duringDispatch.push([getActiveTurnCount(), sessionLaneMetrics().active, active()]);
       return new Response(PAYLOAD);
     });
     const held: Response[] = [];
     try {
       for (let i = 0; i < 2; i++) held.push(await direct(config, undefined, undefined, root));
       expect(held.map(r => r.status)).toEqual([200, 200]);
-      expect(duringDispatch).toEqual([1, 1]);
-      expect(getActiveTurnCount()).toBe(before + 2);
+      expect(duringDispatch).toEqual([[before + 1, lanes + 1, 1], [before + 1, lanes + 1, 1]]);
+      expect(getActiveTurnCount()).toBe(before);
+      expect(sessionLaneMetrics().active).toBe(lanes);
       expect(active()).toBe(0);
 
       const run = createAdmittedHttpTurn(() => undefined, () => new Response(null, { status: 503 }));
@@ -436,6 +444,8 @@ describe("direct embeddings route", () => {
       expect(active()).toBe(1);
       await held[0]!.body!.cancel();
       expect(await held[1]!.text()).toBe(PAYLOAD);
+      expect(getActiveTurnCount()).toBe(before + 1);
+      expect(sessionLaneMetrics().active).toBe(lanes + 1);
       expect(active()).toBe(1);
       expect(await streamed.text()).toBe("ok");
       expect(active()).toBe(0);
@@ -444,6 +454,7 @@ describe("direct embeddings route", () => {
       resetWorkflowBudgetsForTest();
     }
     expect(getActiveTurnCount()).toBe(before);
+    expect(sessionLaneMetrics().active).toBe(lanes);
   });
 
   test("invalid UTF-8 inside a JSON string is rejected without replacing bytes", async () => {

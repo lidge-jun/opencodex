@@ -115,7 +115,7 @@ export async function handleEmbeddingsRoute(deps: EmbeddingsRouteDeps): Promise<
     await serveEmbeddings(req, config, lease, admission, logCtx, requestId, start, () => { ownsRequestLog = true; }),
     req,
     policy,
-  ), { requestId, start, logCtx, onLogged: () => { ownsRequestLog = true; } }, { releaseWorkflowOnResponse: true });
+  ), { requestId, start, logCtx, onLogged: () => { ownsRequestLog = true; } }, { releaseAdmissionOnResponse: true });
   return ownsRequestLog ? withRequestLogId(response, requestId) : response;
 }
 
@@ -235,7 +235,7 @@ async function serveEmbeddings(
     const usage = usageFromEmbeddings(payload);
     if (usage) logCtx.usage = usage;
     deadline.signal.throwIfAborted();
-    // Only the active turn and buffer slot follow the server-side response stream.
+    // The buffer reservation follows delivery, even after shared admission is returned.
     const stream = trackStreamLifetime(new Response(bounded.text).body!, upstream, reservation.release, lease);
     const result = finish(new Response(stream, {
       status: response.status,
