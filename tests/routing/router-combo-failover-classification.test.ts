@@ -13,6 +13,7 @@ import {
   comboFailureCooldownScope,
   comboFailureDecision,
   isConfirmedComboExhaustion,
+  isOpenRouterWeightExceedsBudget,
   isMalformedResponseFormatRequest,
   isOpenRouterOpaque400Envelope,
   isProviderModerationRefusal,
@@ -729,6 +730,7 @@ describe("combo failure hop/stop verdicts", () => {
     const config = comboConfig();
     config.combos.free = { strategy: "failover", quotaOnlyFallback: true, allowMeteredTargets: true, targets: config.combos.free!.targets };
     const now = 20_000;
+    config.providers.a = { ...config.providers.a!, baseUrl: "https://openrouter.ai/api/v1" };
     const pick = pickComboTarget(config, "free", { now })!;
     const route = routeConcreteModel(config, "a/m1");
     const budgetFailure = await consumeComboFailure(new Response(JSON.stringify({ error: {
@@ -809,6 +811,7 @@ describe("combo failure hop/stop verdicts", () => {
     const config = comboConfig();
     config.combos.free = { strategy: "failover", quotaOnlyFallback: true, allowMeteredTargets: true, targets: config.combos.free!.targets };
     const now = 20_000;
+    config.providers.a = { ...config.providers.a!, baseUrl: "https://openrouter.ai/api/v1" };
     const pick = pickComboTarget(config, "free", { now })!;
     const route = routeConcreteModel(config, "a/m1");
     const failure = await consumeComboFailure(new Response(JSON.stringify({ error: {
@@ -818,6 +821,50 @@ describe("combo failure hop/stop verdicts", () => {
     expect(confirmedComboExhaustion(failure)).toBe(true);
     rememberPinnedComboExhaustion(pick, route, { ...failure, openRouterWeightExceedsBudget: undefined });
     expect(isComboTargetInCooldown("free", first, now)).toBe(false);
+  });
+
+  test("a metadata-only OpenRouter 402 envelope carries the budget verdict", async () => {
+    const failure = await consumeComboFailure(new Response(JSON.stringify({
+      error: { code: 402, metadata: { reason: "weight_exceeds_budget" } },
+    }), { status: 402 }));
+    expect(failure.openRouterWeightExceedsBudget).toBe(true);
+    expect(confirmedComboExhaustion(failure)).toBe(true);
+    expect(comboFailureCooldownScope(402, failure.classificationText, {
+      code: failure.upstreamCode, openRouterWeightExceedsBudget: failure.openRouterWeightExceedsBudget,
+      budgetVerdictAuthoritative: true,
+    })).toBe("none");
+  });
+
+  test("the budget identity on a 429 proves no spent quota", async () => {
+    expect(isConfirmedComboExhaustion(429, "refused", "weight_exceeds_budget")).toBe(false);
+    const peeked = await readQuotaRefusal(new Response(JSON.stringify({ error: {
+      message: "refused", code: "weight_exceeds_budget",
+    } }), { status: 429 }));
+    expect(peeked.quotaExhausted).toBe(false);
+  });
+
+  test("a long 429 exhaustion wording past the cut confirms nothing through the combo path", async () => {
+    const failure = await consumeComboFailure(new Response(JSON.stringify({ error: {
+      message: "x".repeat(600) + " Your usage limit has been reached.", type: "rate_limit_error",
+    } }), { status: 429 }));
+    expect(confirmedComboExhaustion(failure)).toBe(false);
+  });
+
+  test("budget prose does not override a conflicting structured billing identity", () => {
+    const prose = "maximum cost exceeds your available credits";
+    expect(isOpenRouterWeightExceedsBudget(402, prose, "insufficient_balance")).toBe(false);
+    expect(isOpenRouterWeightExceedsBudget(402, prose, "weight_exceeds_budget")).toBe(true);
+    expect(isConfirmedComboExhaustion(402, prose, "insufficient_balance")).toBe(true);
+  });
+
+  test("a non-OpenRouter destination earns no budget exception in the combo path", async () => {
+    const failure = await consumeComboFailure(new Response(JSON.stringify({ error: {
+      message: "maximum cost exceeds your available credits",
+      code: 402, metadata: { reason: "weight_exceeds_budget" },
+    } }), { status: 402 }));
+    expect(failure.openRouterWeightExceedsBudget).toBe(true);
+    expect(confirmedComboExhaustion(failure, { openRouterBudgetAllowed: false })).toBe(false);
+    expect(confirmedComboExhaustion(failure)).toBe(true);
   });
 
   test("readQuotaRefusal keeps the former bounded spent evidence for a long 429", async () => {

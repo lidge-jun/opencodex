@@ -794,7 +794,7 @@ function hasAccountExhaustionCode(code?: string | null): boolean {
 }
 
 const BILLING_EXHAUSTION_CODES = new Set([
-  "credit_balance_exhausted", "credit_balance_too_low", "insufficient_balance", "billing_hard_limit_reached", "weight_exceeds_budget",
+  "credit_balance_exhausted", "credit_balance_too_low", "insufficient_balance", "billing_hard_limit_reached",
   "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded",
 ]);
 
@@ -811,16 +811,20 @@ export function isOpenRouterWeightExceedsBudget(
   code?: string | null,
 ): boolean {
   if (status !== 402) return false;
-  if (normalizedFailureCode(code) === "weight_exceeds_budget") return true;
+  const normalized = normalizedFailureCode(code);
+  if (normalized === "weight_exceeds_budget") return true;
+  // Prose may echo the budget wording, but a different structured billing or account
+  // exhaustion identity stays authoritative and keeps its spent-credential meaning.
+  if (BILLING_EXHAUSTION_CODES.has(normalized) || hasAccountExhaustionCode(code)) return false;
   return /maximum cost exceeds your available credits|exceeds your available credits/i.test(message);
 }
 
 /** Use structured budget evidence or a recognized quota refusal, never a bare 429. */
-export function isConfirmedComboExhaustion(status: number, message: string, code?: string, type?: string): boolean {
+export function isConfirmedComboExhaustion(status: number, message: string, code?: string, type?: string, options?: { allowOpenRouterBudget?: boolean }): boolean {
   if (isAnthropicBillingFailure(status, message, code ?? type) || isAnthropicExtraUsageFailure(status, message, code ?? type)) return true;
   const identity = code ?? type;
   const normalized = normalizedFailureCode(identity);
-  if (isOpenRouterWeightExceedsBudget(status, message, identity)) return true;
+  if (options?.allowOpenRouterBudget !== false && isOpenRouterWeightExceedsBudget(status, message, identity)) return true;
   // A structured exhaustion code is authoritative on a request, quota or upstream failure status.
   const structuredStatus = status === 400 || status === 402 || status === 422 || status === 429 || (status >= 500 && status < 600);
   if (structuredStatus && (hasAccountExhaustionCode(identity) || BILLING_EXHAUSTION_CODES.has(normalized))) return true;
