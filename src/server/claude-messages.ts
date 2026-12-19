@@ -1431,7 +1431,7 @@ async function handleClaudeMessagesWithBudget(
   if (requestsAutoModeReview(req.headers.get("anthropic-beta"), anthropicBody) && !(nativeComboSource && envelope && settledRoute?.combo)) {
     reportAutoModeReviewUnavailable(logCtx, "translated");
   }
-  if (logIds && !clientEncoder) registerClientDeliveryLive(logIds.requestId, logIds.start, logCtx);
+  if (logIds) registerClientDeliveryLive(logIds.requestId, logIds.start, logCtx);
   // The replay view is a new object; link it so the Advisor factory registered on `config` applies.
   const upstream = await handleResponses(internalReq, linkAdvisorPlanConfig(config, {
     ...buildClaudeReplayConfig(config),
@@ -1511,12 +1511,15 @@ async function handleClaudeMessagesWithBudget(
     return upstream;
   }
   // The non-SSE branch parses the collected body as JSON and synthesizes SSE when stream:true.
-  // Hold its final row until the branch knows whether it produced an answer: the wrapper can
-  // finalize a non-application/json body synchronously before mode is decided, while a discarded
-  // failure body must not claim buffered_sse. An outer owner that already intercepts keeps the row.
+  // Hold the application/json branch's final row until it knows whether it produced an answer so
+  // a discarded failure body does not claim buffered_sse. A non-JSON media type is marked before
+  // the relay wraps it and keeps the relay's immediate finalization for interruption retention;
+  // an outer owner that already intercepts always keeps the row.
+  const bufferedContentType = upstream.headers.get("content-type") ?? "";
   const bufferedResponse = !directMessagesWire && upstream.ok && !!upstream.body
-    && !(upstream.headers.get("content-type") ?? "").includes("text/event-stream");
-  const ownsBufferedFinalLog = bufferedResponse && !!logIds && !hasFinalRequestLogInterceptor(logCtx);
+    && !bufferedContentType.includes("text/event-stream");
+  const ownsBufferedFinalLog = bufferedResponse && bufferedContentType.includes("application/json")
+    && !!logIds && !hasFinalRequestLogInterceptor(logCtx);
   const settleBufferedLog = ownsBufferedFinalLog && logIds
     ? deferFinalRequestLogUntilTranslated(logIds, logCtx)
     : undefined;

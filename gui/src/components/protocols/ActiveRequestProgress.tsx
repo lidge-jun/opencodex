@@ -6,7 +6,7 @@ import {
 } from "../../../../src/usage/client-delivery-live";
 import type { ClientDeliveryFacts } from "../../../../src/usage/client-delivery";
 import { IconX } from "../../icons";
-import type { TFn } from "../../i18n/shared";
+import { useI18n, type TFn } from "../../i18n/shared";
 import {
   clientDeliveryLiveRequestUrl,
   clientDeliveryModeLabelKey,
@@ -30,6 +30,7 @@ export function ActiveRequestsPanel({
   t: TFn;
   onOpen: (snapshot: ClientDeliveryLiveSnapshot) => void;
 }) {
+  const { locale } = useI18n();
   if (snapshots.length === 0) return null;
   return (
     <section
@@ -69,7 +70,7 @@ export function ActiveRequestsPanel({
                 {snapshot.upstreamGeneration?.semanticBytes !== undefined && (
                   <>
                     <span aria-hidden>·</span>
-                    <span>{t("clientDelivery.upstreamBytes")}: {formatClientDeliveryBytes(snapshot.upstreamGeneration.semanticBytes)}</span>
+                    <span>{t("clientDelivery.upstreamBytes")}: {formatClientDeliveryBytes(snapshot.upstreamGeneration.semanticBytes, locale)}</span>
                   </>
                 )}
               </span>
@@ -88,8 +89,11 @@ export function UpstreamGenerationPanel({
   elapsedMs: number;
   t: TFn;
 }) {
+  const { locale } = useI18n();
   const bytes = generation?.semanticBytes;
-  const rate = bytes !== undefined ? formatClientDeliveryRate(bytes, elapsedMs, generation?.genStartMs) : undefined;
+  const rate = bytes !== undefined
+    ? formatClientDeliveryRate(bytes, elapsedMs, generation?.genStartMs, locale)
+    : undefined;
   const lastOutputAge = generation?.lastOutputMs !== undefined
     ? Math.max(0, elapsedMs - generation.lastOutputMs)
     : undefined;
@@ -100,14 +104,16 @@ export function UpstreamGenerationPanel({
       </h4>
       <div className="log-detail-grid" data-upstream-generation={generation ? "observed" : "unavailable"}>
         <span className="muted">{t("clientDelivery.upstreamBytes")}</span>
-        <span className="mono">{bytes === undefined ? t("clientDelivery.notMeasured") : formatClientDeliveryBytes(bytes)}</span>
+        <span className="mono">{bytes === undefined ? t("clientDelivery.notMeasured") : formatClientDeliveryBytes(bytes, locale)}</span>
         <span className="muted">{t("clientDelivery.upstreamRate")}</span>
         <span className="mono">{rate ?? t("clientDelivery.notMeasured")}</span>
         <span className="muted">{t("clientDelivery.upstreamLastOutput")}</span>
         <span className="mono">
           {lastOutputAge !== undefined
             ? t("clientDelivery.elapsedAgo", { value: formatClientDeliveryDuration(lastOutputAge) })
-            : generation ? t("clientDelivery.upstreamNoOutput") : t("clientDelivery.notMeasured")}
+            : generation && (generation.semanticBytes ?? 0) <= 0
+              ? t("clientDelivery.upstreamNoOutput")
+              : t("clientDelivery.notMeasured")}
         </span>
       </div>
       {generation && <p className="log-detail-notes-line muted">{t("clientDelivery.upstreamNote")}</p>}
@@ -120,9 +126,10 @@ interface FinalRowSummary {
   clientDelivery?: unknown;
 }
 
-function finalRowSummary(value: unknown): FinalRowSummary | undefined {
+function finalRowSummary(value: unknown, requestId: string): FinalRowSummary | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const row = value as Record<string, unknown>;
+  if (row.requestId !== requestId) return undefined;
   if (typeof row.status !== "number" || !Number.isFinite(row.status)) return undefined;
   return { status: row.status, clientDelivery: row.clientDelivery };
 }
@@ -143,6 +150,7 @@ export function ActiveRequestDetailDialog({
   const [current, setCurrent] = useState(snapshot);
   const [finalRow, setFinalRow] = useState<FinalRowSummary | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [pollStale, setPollStale] = useState(false);
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -164,6 +172,7 @@ export function ActiveRequestDetailDialog({
         if (!response.ok) throw new Error(`${response.status}`);
         const body = await response.json() as { active?: unknown; logs?: unknown };
         if (cancelled) return;
+        setPollStale(false);
         const live = Array.isArray(body.active)
           ? body.active
             .map(normalizeClientDeliveryLiveSnapshot)
@@ -171,7 +180,9 @@ export function ActiveRequestDetailDialog({
               item !== undefined && item.requestId === requestId)
           : undefined;
         const finished = Array.isArray(body.logs)
-          ? body.logs.map(finalRowSummary).find((item): item is FinalRowSummary => item !== undefined)
+          ? body.logs
+            .map(value => finalRowSummary(value, requestId))
+            .find((item): item is FinalRowSummary => item !== undefined)
           : undefined;
         if (live) {
           setCurrent(live);
@@ -185,7 +196,8 @@ export function ActiveRequestDetailDialog({
         }
         if (!live) setUnavailable(true);
       } catch {
-        // A failed poll keeps the last observed snapshot; the next tick retries.
+        // A failed poll keeps the last observed snapshot and marks it stale.
+        if (!cancelled) setPollStale(true);
       } finally {
         if (!cancelled && !stopped) timer = setTimeout(poll, LIVE_REQUEST_POLL_MS);
       }
@@ -210,8 +222,9 @@ export function ActiveRequestDetailDialog({
       <div className="modal-card log-detail-card" onClick={event => event.stopPropagation()} role="document">
         <div className="modal-head">
           <h3 id="live-request-title" className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <span className={finished ? "badge badge-muted" : "badge badge-green"}>
-              {t(finished ? "clientDelivery.liveFinished" : "clientDelivery.liveBadge")}
+            <span className={finished ? "badge badge-muted" : pollStale ? "badge badge-amber" : "badge badge-green"}>
+              {t(finished ? "clientDelivery.liveFinished"
+                : pollStale ? "clientDelivery.liveStaleBadge" : "clientDelivery.liveBadge")}
             </span>
             <span>{t("clientDelivery.liveTitle")}</span>
           </h3>
@@ -249,6 +262,7 @@ export function ActiveRequestDetailDialog({
             {unavailable
               ? <p className="log-detail-notes-line muted">{t("clientDelivery.liveUnavailable")}</p>
               : <UpstreamGenerationPanel generation={current.upstreamGeneration} elapsedMs={current.elapsedMs} t={t} />}
+            {pollStale && <p className="log-detail-notes-line muted">{t("clientDelivery.liveStale")}</p>}
           </>
         )}
       </div>

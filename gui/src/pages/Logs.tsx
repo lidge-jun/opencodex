@@ -894,7 +894,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
           )}
           {/* Stale rows after a sustained poll outage, or any settled failure while auto-refresh is
               off (no next tick will recover). Cleared by the first successful fetch. */}
-          {pollFailing && logs.length > 0 && (
+          {pollFailing && (logs.length > 0 || activeRequests.length > 0) && (
             <Notice tone="err">
               {t("logs.loadError")}{" "}
               <button type="button" className="btn btn-ghost btn-sm" onClick={retryLogs} disabled={logsResource.refreshing}>
