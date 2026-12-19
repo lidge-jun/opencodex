@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::PathBuf;
+use std::io::{Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -189,15 +189,44 @@ fn acquire_usage_lock(
     attempt().map_err(Into::into)
 }
 
-/// Only the background worker touches disk. Do not truncate existing history to make room.
+fn open_usage_file(path: &Path) -> std::io::Result<fs::File> {
+    // A Windows append-only handle can neither lock nor undo a short write.
+    // Ask for write access without requesting read access or truncating the file.
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .append(!cfg!(windows))
+        .open(path)
+}
+
 fn append_usage_line(file: &mut fs::File, line: &str, limit: u64) -> std::io::Result<()> {
+    append_usage_record(file, line.len(), limit, |out| writeln!(out, "{line}"))
+}
+
+/// Only the worker touches disk. Keep the lock across the size check, append and rollback.
+fn append_usage_record(
+    file: &mut fs::File,
+    line_bytes: usize,
+    limit: u64,
+    write_row: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     // The worker opens a fresh handle per write. Closing it releases this lock on all paths.
     acquire_usage_lock(|| file.try_lock())?;
-    let available = limit.saturating_sub(file.metadata()?.len());
-    if line.len() as u64 >= available {
+    let start = file.seek(SeekFrom::End(0))?;
+    if line_bytes as u64 >= limit.saturating_sub(start) {
         return Err(std::io::Error::other("usage log byte limit reached"));
     }
-    writeln!(file, "{line}")
+    if let Err(write_error) = write_row(file) {
+        // A partial body or a missing newline would corrupt the following row as well.
+        if let Err(rollback) = file.set_len(start) {
+            return Err(std::io::Error::other(format!(
+                "usage log rollback failed after {write_error}: {rollback}"
+            )));
+        }
+        return Err(write_error);
+    }
+    Ok(())
 }
 
 impl UsageLogWriter {
@@ -211,15 +240,9 @@ impl UsageLogWriter {
                 dir_created = true;
             }
             let path = home_dir.join("usage.jsonl");
-            let mut file = OpenOptions::new()
-                .create(true)
-                // Windows cannot lock an append-only handle. Keep Unix append permissions sufficient.
-                .read(cfg!(windows))
-                .append(true)
-                .open(&path)
-                .map_err(|err| {
-                    format!("failed to open usage.jsonl for request_id={request_id}: {err}")
-                })?;
+            let mut file = open_usage_file(&path).map_err(|err| {
+                format!("failed to open usage.jsonl for request_id={request_id}: {err}")
+            })?;
             append_usage_line(&mut file, line, MAX_USAGE_FILE_BYTES).map_err(|err| {
                 format!("failed to write usage.jsonl for request_id={request_id}: {err}")
             })
@@ -747,15 +770,18 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let open = || {
-            OpenOptions::new()
-                .read(true)
-                .append(true)
-                .open(&path)
-                .unwrap()
-        };
+        let open = || open_usage_file(&path).unwrap();
         fs::File::create_new(&path).unwrap();
         append_usage_line(&mut open(), "{}", 6).unwrap();
+        for fragment in [b"{".as_slice(), b"{}".as_slice()] {
+            let err = append_usage_record(&mut open(), 2, 6, |out| {
+                out.write_all(fragment)?;
+                Err(std::io::Error::other("injected write failure"))
+            })
+            .unwrap_err();
+            assert_eq!(err.to_string(), "injected write failure");
+            assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n");
+        }
         append_usage_line(&mut open(), "{}", 6).unwrap();
         assert!(append_usage_line(&mut open(), "{}", 6).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n{}\n");
