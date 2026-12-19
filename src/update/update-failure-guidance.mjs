@@ -71,11 +71,25 @@ export function npmUpdateFailureGuidance({ phase, rolledBack, pkgName, version, 
 export const GUI_UPDATE_FAILURE_NEXT_STEP =
   "Run 'ocx update' in a terminal to see the reason and the exact recovery step.";
 
+// The dashboard withholds the stop child's output, so each reason carries the same
+// reason-specific safe recovery step documented for `ocx stop --json`.
 const stopMessages = new Map([
-  ["access-denied", "Windows denied access during the service stop."],
-  ["evidence-unreadable", "OpenCodex could not read the Windows service or process state needed to verify the stop."],
-  ["unbound-wrapper", "OpenCodex could not verify ownership of the Windows service wrapper."],
-  ["unverified-budget", "The remaining time was insufficient to verify the Windows service stop."],
+  ["access-denied", {
+    message: "Windows denied access during the service stop.",
+    action: "Run 'ocx stop' from an elevated terminal in the same Windows account",
+  }],
+  ["evidence-unreadable", {
+    message: "OpenCodex could not read the Windows service or process state needed to verify the stop.",
+    action: "Check 'ocx service status' and the stop message, then run 'ocx stop' in the same Windows account",
+  }],
+  ["unbound-wrapper", {
+    message: "OpenCodex could not verify ownership of the Windows service wrapper.",
+    action: "End the wscript.exe/cmd.exe wrapper running this home's service script, then run 'ocx stop' in the same Windows account",
+  }],
+  ["unverified-budget", {
+    message: "The remaining time was insufficient to verify the Windows service stop.",
+    action: "Run 'ocx stop --deadline-ms <ms>' with a longer total deadline from a terminal in the same Windows account",
+  }],
 ]);
 export const DASHBOARD_STOP_ARG = "--ocx-dashboard-stop=";
 
@@ -144,15 +158,12 @@ export function readDashboardProxyDown(token, result) {
 }
 
 export function dashboardStopFailureMessage(reason, proxyDown = null) {
-  const message = stopMessages.get(reason);
+  const recovery = stopMessages.get(reason);
   const down = proxyDown === "service" || proxyDown === "direct"
     ? `The proxy is no longer answering, and Codex may still be routed to it. Run '${proxyDown === "service" ? "ocx service restart" : "ocx start"}' to serve again, or 'ocx stop' to return Codex to its native setup; then check 'ocx status' and retry the update.`
     : null;
-  if (!message) return down ? `Update stopped before package replacement. ${down}` : null;
-  const stop = reason === "unverified-budget"
-    ? "Run 'ocx stop --deadline-ms <ms>' with a longer total deadline"
-    : "Run 'ocx stop'";
-  const verified = `Update stopped before package replacement. ${message} ${stop} in the same Windows account. Once the stop is verified, run 'ocx update'.`;
+  if (!recovery) return down ? `Update stopped before package replacement. ${down}` : null;
+  const verified = `Update stopped before package replacement. ${recovery.message} ${recovery.action}. Once the stop is verified, run 'ocx update'.`;
   return down ? `${verified} ${down}` : verified;
 }
 

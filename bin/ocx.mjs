@@ -17,7 +17,7 @@ import { acquireSyncGuard, staleUpdateMarkerHint } from "../src/update/sync-upda
 import { desktopCliRecordPath } from "../src/lib/desktop-cli-record.mjs";
 import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../src/update/stop-contract.mjs";
 import { probeProxyEndpoint, probeProxyLiveness } from "../src/update/proxy-liveness-probe.mjs";
-import { decidePostStopUpdate, stopFailedWithProxyDown, stoppedProxyGuidance } from "../src/update/stop-decision.mjs";
+import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from "../src/update/stop-decision.mjs";
 import { createUpdateServiceHomePolicy, isUpdateHomeProbe, parseUpdateWorkerHome, UPDATE_HOME_LAUNCHER_PROTOCOL, UPDATE_PACKAGE_ONLY_EXIT_CODE, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION } from "../src/update/service-home-policy.mjs";
 import { probeUpdateServiceHome, supportsUpdateHomeProbe, updateHomeProbeEnvironment } from "../src/update/service-home-probe.mjs";
 import {
@@ -918,6 +918,59 @@ async function runPackageManagerSelfUpdate(manager, child) {
       return recovery;
     }
 
+    /**
+     * Restore the previous background service after a certified failed stop (#9273).
+     * Only one service repair runs, and success requires healthy/version-matched status;
+     * failures are reported without starting a second or direct proxy.
+     */
+    function restoreCertifiedStoppedService() {
+      const fail = reason => ({ ok: false, reason });
+      try {
+        if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return fail("runtime-authority-refused");
+        const owner = readOwnership();
+        if (ownershipIdentity(owner) !== stoppedOwnershipIdentity
+          || !planUpdateRuntimeHandling({ ...owner, serviceInstalled: true, supervision: observeSupervision() }).mayRestoreService) {
+          return fail("runtime-ownership-changed");
+        }
+        releaseUpdateLease();
+        if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return fail("runtime-authority-refused");
+        const currentOwner = readOwnership();
+        if (ownershipIdentity(currentOwner) !== stoppedOwnershipIdentity
+          || !planUpdateRuntimeHandling({ ...currentOwner, serviceInstalled: true, supervision: observeSupervision() }).mayRestoreService) {
+          return fail("runtime-ownership-changed");
+        }
+        if (!postUpdateLauncherUsable || !existsSync(postUpdateLauncher)) return fail("launcher-unavailable");
+        if (!homePolicy.authorizeMutation("service")) return fail("service-authority-refused");
+        const prevBake = process.env.OCX_BAKE_PORT;
+        process.env.OCX_BAKE_PORT = String(bakePort);
+        try {
+          const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceRefreshArgs(), {
+            stdio: "inherit", windowsHide: true, env: mutationChildEnvironment(),
+          });
+          if (service.status !== 0) return fail("service-restore-failed");
+          if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return fail("runtime-authority-refused");
+          const expected = currentPackageVersion();
+          if (typeof expected !== "string" || expected === "?" || expected === "unknown" || expected === "0.0.0") {
+            return fail("version-unverified");
+          }
+          const status = probeSpawnSync(process.execPath, [postUpdateLauncher, "status", "--json"], {
+            encoding: "utf8", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true,
+          });
+          if (status.status !== 0 || typeof status.stdout !== "string" || !status.stdout.trim()) return fail("health-unverified");
+          const parsed = JSON.parse(status.stdout);
+          const live = parsed?.proxy?.running === true && parsed?.proxy?.health?.ok === true;
+          const version = parsed?.versionSkew?.proxyVersion;
+          if (!live || version !== expected) return fail("health-unverified");
+          return { ok: true, version };
+        } finally {
+          if (prevBake === undefined) delete process.env.OCX_BAKE_PORT;
+          else process.env.OCX_BAKE_PORT = prevBake;
+        }
+      } catch {
+        return fail("recovery-error");
+      }
+    }
+
     // An outstanding pending-teardown receipt is a fourth reason to run the stop. After a
     // parent crashed mid-deferral the service, pid and runtime records can all be absent
     // while the shared client config still points at a proxy that is gone; installing over
@@ -956,11 +1009,12 @@ async function runPackageManagerSelfUpdate(manager, child) {
       stopAttempted = true;
       console.log("⏹  Stopping the running proxy before updating...");
       if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) { releaseUpdateLease(); process.exit(1); }
-      const stopArgs = dashboardStopToken ? [launcher, "stop", "--json"] : [launcher, "stop"];
+      const stopArgs = [launcher, "stop"];
+      stopArgs.push("--json");
       const stopEnv = mutationChildEnvironment();
       if (process.platform === "win32") stopEnv.OCX_WINDOWS_UPDATE_STOP = "1";
       const stopRes = guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, stopArgs, {
-        stdio: dashboardStopToken ? ["inherit", "pipe", "inherit"] : "inherit", encoding: "utf8",
+        stdio: ["inherit", "pipe", "inherit"], encoding: "utf8",
         windowsHide: true, env: stopEnv,
       });
       const stillHasRuntimeState =
@@ -983,9 +1037,19 @@ async function runPackageManagerSelfUpdate(manager, child) {
         teardownOutstanding: hasPendingTeardownIn(readdirSync, configDir()),
         liveness: postStopLiveness,
       });
+      const settlement = readStopSettlement(stopRes.stdout, stopRes.status);
       const historyOnlyStop = decision.reason === "history-only";
       if (!decision.proceed) {
         if (trayBeforeUpdate.restoreOnFailure && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(launcher, "start", homePolicy.authorizeMutation);
+        if (canRecoverServiceAfterStop(decision, postStopLiveness, settlement, serviceWasInstalled)) {
+          const restored = restoreCertifiedStoppedService();
+          if (restored.ok) {
+            console.warn(`opencodex: update stopped before replacing the package, but the previous background service was restored and is healthy on ${bakeHostname}:${bakePort} (version ${restored.version}).`);
+            releaseUpdateLease();
+            process.exit(1);
+          }
+          console.error(`opencodex: the previous background service could not be restored and verified (${restored.reason}).`);
+        }
         if (decision.reason === "teardown-outstanding") {
           console.error("opencodex: a shared teardown from an earlier stop is still outstanding and needs manual review; aborting the update.");
           console.error("opencodex: confirm no proxy is running, run 'ocx restore', then remove the pending-teardown file in the opencodex home.");

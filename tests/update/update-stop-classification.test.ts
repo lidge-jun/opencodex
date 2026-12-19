@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { STOP_HISTORY_DEFERRED_EXIT_CODE, STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../../src/update/stop-contract.mjs";
 import { probeProxyEndpoint, probeProxyLiveness } from "../../src/update/proxy-liveness-probe.mjs";
-import { decidePostStopUpdate, stopFailedWithProxyDown, stoppedProxyGuidance } from "../../src/update/stop-decision.mjs";
+import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from "../../src/update/stop-decision.mjs";
 import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, dashboardStopMarker, readDashboardProxyDown, readDashboardStopReason, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
 import { runGuiUpdateWorker, UPDATE_TIMEOUT_MS, updateJobPath, WINDOWS_SERVICE_REPAIR_TIMEOUT_MS } from "../../src/update/job";
 import { WINDOWS_NPM_INSTALL_TIMEOUT_MS } from "../../src/update/npm-install.mjs";
@@ -30,6 +30,46 @@ describe("a failed pre-update stop with the proxy down (#9273)", () => {
     expect(stoppedProxyGuidance({ hostname: "127.0.0.1", port: 10100, serviceInstalled: true })).toBe(
       "The proxy on 127.0.0.1:10100 is no longer answering, and Codex may still be routed to it. Run 'ocx service restart' to serve again, or 'ocx stop' to return Codex to its native setup; then check 'ocx status' and retry the update.");
     expect(stoppedProxyGuidance({ hostname: "127.0.0.1", port: 10100, serviceInstalled: false })).toContain("Run 'ocx start' to serve again");
+  });
+
+  test("settlement is read only from a matching, complete ocx-stop/1 report", () => {
+    const settlement = { version: 1, ownership: "verified", manager: "settled", teardown: "certified", endpoint: "dead" };
+    const report = { schema: "ocx-stop/1", ok: false, outcome: "failed", exitCode: 1, settlement };
+    expect(readStopSettlement(JSON.stringify(report), 1)).toEqual(settlement);
+    expect(readStopSettlement(JSON.stringify(report), 0)).toBeNull();
+    expect(readStopSettlement(JSON.stringify({ ...report, schema: "ocx-stop/2" }), 1)).toBeNull();
+    expect(readStopSettlement(JSON.stringify({ ...report, settlement: undefined }), 1)).toBeNull();
+    expect(readStopSettlement(JSON.stringify({ ...report, ok: true }), 1)).toBeNull();
+    expect(readStopSettlement(JSON.stringify({ ...report, settlement: { ...settlement, version: 2 } }), 1)).toBeNull();
+    for (const field of [
+      { teardown: "maybe" }, { manager: "idle" }, { endpoint: "gone" }, { ownership: "foreign" },
+    ]) {
+      expect(readStopSettlement(JSON.stringify({ ...report, settlement: { ...settlement, ...field } }), 1)).toBeNull();
+    }
+    expect(readStopSettlement("not json", 1)).toBeNull();
+    expect(readStopSettlement(JSON.stringify(report), null)).toBeNull();
+  });
+
+  test("only a certified settled Windows service stop may restore automatically", () => {
+    const settlement = { version: 1 as const, ownership: "verified" as const, manager: "settled" as const, teardown: "certified" as const, endpoint: "dead" as const };
+    const failed = decidePostStopUpdate({ status: 1, hasRuntimeState: false, liveness: "dead" });
+    expect(canRecoverServiceAfterStop(failed, "dead", settlement, true)).toBe(true);
+    const runtimeState = decidePostStopUpdate({ status: 0, hasRuntimeState: true, liveness: "dead" });
+    expect(canRecoverServiceAfterStop(runtimeState, "dead", settlement, true)).toBe(true);
+    expect(canRecoverServiceAfterStop(failed, "unknown", settlement, true)).toBe(false);
+    expect(canRecoverServiceAfterStop(failed, "live", settlement, true)).toBe(false);
+    expect(canRecoverServiceAfterStop(failed, "dead", settlement, false)).toBe(false);
+    expect(canRecoverServiceAfterStop({ proceed: true, reason: "ok" }, "dead", settlement, true)).toBe(false);
+    expect(canRecoverServiceAfterStop(decidePostStopUpdate({ status: 0, hasRuntimeState: false, liveness: "dead" }), "dead", settlement, true)).toBe(false);
+    expect(canRecoverServiceAfterStop(failed, "dead", null, true)).toBe(false);
+    for (const changed of [
+      { ownership: "unknown" }, { manager: "unsettled" }, { manager: "unknown" },
+      { teardown: "outstanding" }, { teardown: "unknown" },
+      { endpoint: "live" }, { endpoint: "foreign" }, { endpoint: "unknown" },
+    ]) {
+      expect(canRecoverServiceAfterStop(failed, "dead", { ...settlement, ...changed }, true)).toBe(false);
+    }
+    expect(canRecoverServiceAfterStop({ proceed: false, reason: "teardown-outstanding" }, "dead", settlement, true)).toBe(false);
   });
 });
 
@@ -64,6 +104,21 @@ describe("Windows dashboard pre-update stop reporting", () => {
       expect(dashboardStopMarker(token, { ...failure, stdout: JSON.stringify({ ...report, ...extra }) })).toBeNull();
     }
     expect(dashboardStopMarker(token, { ...failure, stdout: "vendor output\n" + failure.stdout })).toBeNull();
+  });
+
+  test("each Windows stop refusal carries its safe recovery step in the dashboard", () => {
+    // The dashboard withholds the stop child's raw message, so the fixed job error must carry
+    // the same reason-specific action the CLI documents instead of only "run ocx stop".
+    expect(dashboardStopFailureMessage("access-denied")).toContain(
+      "Run 'ocx stop' from an elevated terminal in the same Windows account.");
+    expect(dashboardStopFailureMessage("unbound-wrapper")).toContain(
+      "End the wscript.exe/cmd.exe wrapper running this home's service script, then run 'ocx stop' in the same Windows account.");
+    expect(dashboardStopFailureMessage("evidence-unreadable")).toContain(
+      "Check 'ocx service status' and the stop message, then run 'ocx stop' in the same Windows account.");
+    expect(dashboardStopFailureMessage("unverified-budget")).toContain(
+      "Run 'ocx stop --deadline-ms <ms>' with a longer total deadline from a terminal in the same Windows account.");
+    const down = dashboardStopFailureMessage("access-denied", "service")!;
+    expect(down.indexOf("elevated terminal")).toBeLessThan(down.indexOf("ocx service restart"));
   });
 
   test("a vendor line, another attempt, and abnormal exits keep the generic failure", () => {

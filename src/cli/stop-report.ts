@@ -47,6 +47,27 @@ export type StopSharedTeardownOutcome =
  */
 export type StopServiceReason = "access-denied" | "evidence-unreadable" | "unbound-wrapper" | "unverified-budget";
 
+/** Additive stop-settlement evidence for updater recovery (#9273). */
+export type StopSettlementOwnership = "verified" | "unknown";
+export type StopSettlementManager = "settled" | "unsettled" | "unknown";
+export type StopSettlementTeardown = "certified" | "outstanding" | "unknown";
+export type StopSettlementEndpoint = "dead" | "live" | "foreign" | "unknown";
+
+export interface StopSettlement {
+  version: 1;
+  ownership: StopSettlementOwnership;
+  manager: StopSettlementManager;
+  teardown: StopSettlementTeardown;
+  endpoint: StopSettlementEndpoint;
+}
+
+/** Windows checked-stop facts recorded where their evidence is known. */
+export interface StopSettlementEvidence {
+  ownership: StopSettlementOwnership;
+  manager: StopSettlementManager;
+  endpoint: StopSettlementEndpoint;
+}
+
 /** Facts recorded where the stop path already decides them. */
 export interface StopRunRecord {
   /** What stopServiceIfInstalledDetailed returned, or "error" when it threw. */
@@ -65,6 +86,8 @@ export interface StopRunRecord {
   serviceStopMessage?: string;
   /** Windows checked stop: Part B found another program on the port after ours were gone. */
   portHeldByForeign?: boolean;
+  /** Windows checked-stop evidence for the additive `settlement` field (#9273). */
+  settlementEvidence?: StopSettlementEvidence;
 }
 
 /** The internal booleans that already pick the process exit code. */
@@ -97,6 +120,8 @@ export interface StopSummaryJson {
   serviceStopReason?: StopServiceReason;
   /** Additive (#7771): true or false once Part B ran, omitted otherwise; never null. */
   portHeldByForeign?: boolean;
+  /** Additive (#9273): Windows stop settlement evidence; omitted when the stop path did not record it. */
+  settlement?: StopSettlement;
 }
 
 /** What handleStop returns: the pre-existing boolean plus the structured twin. */
@@ -150,9 +175,28 @@ export function stopReasonFields(record: Partial<Pick<StopRunRecord, "serviceSto
   };
 }
 
+function stopTeardownSettlement(record: StopRunRecord): StopSettlementTeardown {
+  if (record.inheritedTeardownBlocks || record.receiptClearFailed) return "outstanding";
+  if (record.sharedTeardown === "restored" || record.sharedTeardown === "performed-by-proxy") return "certified";
+  if (record.sharedTeardown === "refused" || record.sharedTeardown === "failed") return "outstanding";
+  return "unknown";
+}
+
+function stopSettlement(record: StopRunRecord): StopSettlement | undefined {
+  if (!record.settlementEvidence) return undefined;
+  return {
+    version: 1,
+    ownership: record.settlementEvidence.ownership,
+    manager: record.settlementEvidence.manager,
+    teardown: stopTeardownSettlement(record),
+    endpoint: record.settlementEvidence.endpoint,
+  };
+}
+
 /** Pure mapper from the recorded run to the wire document. */
 export function summarizeStopRun(record: StopRunRecord, signals: StopRunSignals): StopSummaryJson {
   const outcome = stopOutcome(record, signals);
+  const settlement = stopSettlement(record);
   return {
     schema: STOP_SUMMARY_SCHEMA,
     ok: signals.exitCode === 0,
@@ -164,6 +208,7 @@ export function summarizeStopRun(record: StopRunRecord, signals: StopRunSignals)
     sharedTeardown: record.sharedTeardown,
     message: stopMessage(record, signals, outcome),
     ...stopReasonFields(record),
+    ...(settlement ? { settlement } : {}),
   };
 }
 

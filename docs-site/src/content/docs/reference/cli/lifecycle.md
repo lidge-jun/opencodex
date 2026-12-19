@@ -191,6 +191,15 @@ and its catalog to the restarted proxy instead of restoring native Codex. With 8
 down, and the restarted proxy releases the kept teardown after its first sync; if it never starts,
 the next `ocx stop` restores native Codex.
 
+Windows stops add an optional `settlement` object with `version: 1`, `ownership`
+(`verified`/`unknown`), `manager` (`settled`/`unsettled`/`unknown`), `teardown`
+(`certified`/`outstanding`/`unknown`) and `endpoint` (`dead`/`live`/`foreign`/`unknown`). It is
+omitted when the stop path did not record Windows checked-stop evidence. When a refused update
+stop has this settlement certified and the updater also confirms a dead endpoint, a Windows
+service installation runs one service repair and verifies a healthy proxy reporting the unchanged
+installed version; a failed restore is reported without starting a direct fallback. Any uncertain
+or incomplete settlement keeps the refusal guidance and starts nothing.
+
 #### Windows service stop
 
 On Windows, `ocx stop` stops a registered Task Scheduler task or native WinSW service with a

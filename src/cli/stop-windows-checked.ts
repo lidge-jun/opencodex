@@ -187,6 +187,7 @@ export function windowsPartAFailureMessage(): string | undefined {
 export function windowsPartAHolds(record: StopRunRecord): boolean {
   const result = failedWindowsPartA();
   if (!result) return false;
+  record.settlementEvidence = { ownership: "unknown", manager: "unsettled", endpoint: "unknown" };
   const reason = windowsStopReason(result);
   if (reason) record.serviceStopReason = reason;
   record.serviceStopMessage = describeWindowsPartA(result);
@@ -228,6 +229,14 @@ export async function stopWindowFailed(record: StopRunRecord): Promise<boolean> 
   }
   const result = await confirmWindowsServiceStop({ port: state.port ?? windowsServiceStopPort(), remainingMs: windowsStopRemainingMs() });
   record.portHeldByForeign = result.portHeldByForeign;
+  record.settlementEvidence = {
+    ownership: "verified",
+    manager: result.outcome === "freed" || result.outcome === "port-held-by-foreign" ? "settled"
+      : result.outcome === "survived" ? "unsettled" : "unknown",
+    endpoint: result.outcome === "freed" ? "dead"
+      : result.outcome === "port-held-by-foreign" ? "foreign"
+        : result.outcome === "survived" ? "live" : "unknown",
+  };
   if (result.outcome === "freed") return false;
   if (result.outcome === "port-held-by-foreign") {
     console.warn("⚠️  " + describeWindowsPartB(result));
@@ -303,6 +312,14 @@ export async function confirmGuardedFreed(record: StopRunRecord): Promise<boolea
     },
   });
   record.portHeldByForeign = result.portHeldByForeign;
+  record.settlementEvidence = {
+    ownership: "verified",
+    manager: result.outcome === "freed" || result.outcome === "port-held-by-foreign" ? "settled"
+      : result.outcome === "survived" ? "unsettled" : "unknown",
+    endpoint: result.outcome === "freed" ? "dead"
+      : result.outcome === "port-held-by-foreign" ? "foreign"
+        : result.outcome === "survived" ? "live" : "unknown",
+  };
   if (result.outcome === "freed") return true;
   if (result.outcome === "port-held-by-foreign") {
     console.warn("⚠️  " + describeWindowsPartB(result));
