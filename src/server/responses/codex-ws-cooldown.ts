@@ -3,7 +3,9 @@
  *
  * Two distinct qualifying transport disconnects (after the frame left, before any
  * upstream application event) inside a rolling window open a temporary HTTP/SSE
- * preference for the affected account, destination and effective egress path.
+ * preference for the affected conversation window (when the client supplies a bounded
+ * x-codex-window-id), account, destination and effective egress path. Without a window id,
+ * failures stay account-scoped so a missing optional header cannot widen coalescing.
  * The state is deliberately bounded, timer-free and memory-only: no account
  * display label, credential, URL or close reason is retained or emitted.
  */
@@ -49,6 +51,8 @@ export interface CodexWsCooldownEvent {
 }
 
 export interface CodexWsCooldownRoute {
+  /** Client conversation-window generation, hashed in place and never logged. */
+  window?: string;
   /** Opaque account partition input: the stored account id, never its display label. */
   account: string;
   /** Canonical upstream destination. */
@@ -98,11 +102,11 @@ export interface CodexWsCooldownPolicyOptions {
 let processKey: Buffer | undefined;
 let sequence = 0;
 
-/** Opaque process-local key over the final account, canonical destination and effective egress. */
+/** Opaque process-local key over the conversation window (when present), account, destination and egress. */
 export function codexWsCooldownKey(route: CodexWsCooldownRoute): string {
   processKey ??= randomBytes(32);
   return createHmac("sha256", processKey)
-    .update(JSON.stringify([route.account, route.destination, route.egress]))
+    .update(JSON.stringify([route.window ?? null, route.account, route.destination, route.egress]))
     .digest("hex");
 }
 
@@ -307,6 +311,11 @@ export class CodexWsCooldownPolicy {
     }
     entry.lastTouched = now;
     if (outcome.kind === "success") {
+      // A turn started before the preference window can complete after another turn owns the
+      // post-expiry probe. Its success proves that historical exchange completed, but must not
+      // release the lease of the probe generation it did not run. Only the lease owner may
+      // clear the preferred route.
+      if (entry.lease) return;
       const cleared = entry.failureTimes.length > 0 || entry.httpUntil !== null;
       this.entries.delete(decision.key);
       if (cleared) this.report("wss", "ws-complete", "terminal", outcome.closeCode);

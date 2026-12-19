@@ -414,6 +414,34 @@ describe("provider PATCH durable atomicity", () => {
     expect(config.providers.relay.modelContextTiers).toEqual(expected);
     expect(persisted?.providers.relay.modelContextTiers).toEqual(expected);
   });
+
+  test.each([false, true])("POST preserves a concurrent WebSocket cooldown opt-out while validation awaits (submitted=%s)", async submitted => {
+    let entered!: () => void;
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    spyOn(destinationPolicy, "providerDestinationResolvedError").mockImplementation(async (_name, candidate) => {
+      if (candidate.note === "delayed-cooldown-overwrite") { entered(); await gate; }
+      return null;
+    });
+    const config = fixture();
+    config.providers.relay.upstreamWebsocketCooldown = true;
+    let persisted: OcxConfig | undefined;
+    const h = harness(config, saved => { persisted = structuredClone(saved); });
+    const delayed = h.post({ name: "relay", provider: {
+      adapter: "openai-chat", baseUrl: "https://relay.example/v1", models: ["relay-model"],
+      note: "delayed-cooldown-overwrite",
+      ...(submitted ? { upstreamWebsocketCooldown: true } : {}),
+    } });
+    await waiting;
+    try {
+      expect((await h.patch({ upstreamWebsocketCooldown: false }))?.status).toBe(200);
+      expect(config.providers.relay.upstreamWebsocketCooldown).toBe(false);
+    } finally { release(); }
+    expect((await delayed)?.status).toBe(200);
+    expect(config.providers.relay.upstreamWebsocketCooldown).toBe(submitted ? true : false);
+    expect(persisted?.providers.relay.upstreamWebsocketCooldown).toBe(submitted ? true : false);
+  });
 });
 
 describe("provider POST durable atomicity", () => {

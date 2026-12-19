@@ -129,6 +129,7 @@ async function sendTurn(options: {
   turn?: CodexWsCooldownTurn;
   body?: Record<string, unknown>;
   init?: RequestInit;
+  window?: string;
 } = {}) {
   if (options.proxy === undefined) delete process.env.HTTPS_PROXY;
   else process.env.HTTPS_PROXY = options.proxy;
@@ -140,6 +141,9 @@ async function sendTurn(options: {
     codexWsCooldown: options.turn,
   });
   const init = options.init ?? streamingInit(options.body);
+  if (options.window !== undefined) {
+    init.headers = { ...(init.headers as Record<string, string>), "x-codex-window-id": options.window };
+  }
   const response = await wrapped(CODEX_URL, init);
   let text = "";
   let textError: unknown;
@@ -361,7 +365,7 @@ describe("Codex WebSocket cooldown policy state", () => {
     const account = "stored-account-6f1a";
     const destination = "https://private-destination.example/backend?tenant=secret";
     const egress = "http://user:secret-pass@proxy.example.test:8443";
-    const key = codexWsCooldownKey({ account, destination, egress });
+    const key = codexWsCooldownKey({ window: "private-window-7b2c", account, destination, egress });
     expect(key).toMatch(/^[0-9a-f]{64}$/);
     let now = 0;
     const events: CodexWsCooldownEvent[] = [];
@@ -372,7 +376,7 @@ describe("Codex WebSocket cooldown policy state", () => {
     expect(probe.transport).toBe("wss");
     policy.settle(probe, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
     const exposed = JSON.stringify({ key, events, snapshot: policy.snapshot(now) });
-    for (const secret of [account, destination, egress, "secret-pass", "private-destination"]) {
+    for (const secret of ["private-window-7b2c", account, destination, egress, "secret-pass", "private-destination"]) {
       expect(exposed).not.toContain(secret);
     }
     expect(events.every(event =>
@@ -394,6 +398,26 @@ describe("Codex WebSocket cooldown policy state", () => {
     const second = policy.begin(key, now + 1001);
     policy.settle(second, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now + 1001);
     expect(policy.begin(key, now + 1002).transport).toBe("wss");
+  });
+
+  test("late success from an ordinary turn cannot release an active probe lease", () => {
+    let now = 0;
+    const events: CodexWsCooldownEvent[] = [];
+    const policy = new CodexWsCooldownPolicy({ clock: () => now, emit: event => events.push(event) });
+    const key = KEY();
+    // This turn began before the preference opened; it may answer much later.
+    const late = policy.begin(key, now);
+    expect(late).toMatchObject({ transport: "wss", reason: "normal" });
+    if (late.transport !== "wss") throw new Error("expected ordinary wss decision");
+    openPreference(policy, key, now);
+    now += CODEX_WS_COOLDOWN_PREFERENCE_MS;
+    const probe = policy.begin(key, now);
+    expect(probe).toMatchObject({ transport: "wss", reason: "probe", probeGeneration: 1 });
+    policy.settle(late, { kind: "success", closeCode: null }, now);
+    expect(policy.begin(key, now)).toMatchObject({ transport: "https", reason: "probe-active" });
+    expect(policy.snapshot(now)).toEqual({ size: 1, activeLeases: 1, preferences: 0, probes: 1 });
+    policy.settle(probe, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
+    expect(policy.begin(key, now)).toMatchObject({ transport: "https", reason: "preference" });
   });
 
   test("bounded map evicts idle expired records first and bypasses new keys when saturated by active leases", () => {
@@ -540,6 +564,55 @@ describe("providerFetch cooldown integration", () => {
     expect(probe.status).toBe(200);
     expect(FakeWebSocket.instances).toHaveLength(wsAfterOpen + 1);
     expect(http).toHaveLength(httpBefore + 1);
+  });
+
+  test("a healthy conversation cannot clear another window's failures on the same account", async () => {
+    const http = installHttpStub(completedSse);
+    installFakeWebSocket(openAndFail());
+    at(0);
+    expect((await sendTurn({ account: "A", proxy: "http://proxy-1.test:8080", window: "failing-window" })).status).toBe(502);
+    at(1_000);
+    installFakeWebSocket(openAndSucceed);
+    expect((await sendTurn({ account: "A", proxy: "http://proxy-1.test:8080", window: "healthy-window" })).status).toBe(200);
+    at(2_000);
+    installFakeWebSocket(openAndFail());
+    expect((await sendTurn({ account: "A", proxy: "http://proxy-1.test:8080", window: "failing-window" })).status).toBe(502);
+    const after = await sendTurn({ account: "A", proxy: "http://proxy-1.test:8080", window: "failing-window" });
+    expect(after.status).toBe(200);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    expect(http).toHaveLength(1);
+    installFakeWebSocket(openAndSucceed);
+    expect((await sendTurn({ account: "A", proxy: "http://proxy-1.test:8080", window: "healthy-window" })).status).toBe(200);
+    expect(FakeWebSocket.instances).toHaveLength(4);
+  });
+
+  test("a new generation window probes while the prior window remains on HTTP", async () => {
+    installHttpStub(completedSse);
+    installFakeWebSocket(openAndFail());
+    at(0);
+    for (let i = 0; i < 2; i++) {
+      expect((await sendTurn({ account: "A", proxy: "http://proxy-1.test:8080", window: "window-old" })).status).toBe(502);
+    }
+    installFakeWebSocket(openAndSucceed);
+    const fresh = await sendTurn({ account: "A", proxy: "http://proxy-1.test:8080", window: "window-new" });
+    expect(fresh.status).toBe(200);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    const old = await sendTurn({ account: "A", proxy: "http://proxy-1.test:8080", window: "window-old" });
+    expect(old.status).toBe(200);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  test("absent or malformed window header falls back to the account-scoped cooldown", async () => {
+    installHttpStub(completedSse);
+    installFakeWebSocket(openAndFail());
+    at(0);
+    for (let i = 0; i < 2; i++) {
+      expect((await sendTurn({ account: "fallback", proxy: "http://proxy-1.test:8080" })).status).toBe(502);
+    }
+    expect((await sendTurn({ account: "fallback", proxy: "http://proxy-1.test:8080" })).status).toBe(200);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect((await sendTurn({ account: "fallback", proxy: "http://proxy-1.test:8080", window: "x".repeat(257) })).status).toBe(200);
+    expect(FakeWebSocket.instances).toHaveLength(2);
   });
 
   test("simultaneous callers use HTTP while one probe runs; stale callbacks after lease replacement cannot reopen or clear", async () => {
@@ -994,7 +1067,7 @@ describe("canonical pooled Codex integration", () => {
   function poolRequest(body: Record<string, unknown> = {}): Request {
     return new Request("http://localhost/v1/responses", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-codex-window-id": "pool-window" },
       body: JSON.stringify({ model: "gpt-5.5", input: "hello", stream: true, store: false, ...body }),
     });
   }

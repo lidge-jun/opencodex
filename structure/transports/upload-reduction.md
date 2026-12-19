@@ -146,21 +146,26 @@ fallbacks) wins. Only a complete string JSON body with root `stream: true` and n
 `previous_response_id`, `stream_id`, `generate` or `background: true` may be redirected;
 WS-only continuations and active native steering or injection are never redirected.
 Ordinary turns served during an HTTP preference cannot use WebSocket-only native
-mid-turn steering or injection. Setting the flag to `false` (or restarting) rolls back;
-the state is memory-only, timer-free and not persisted.
+mid-turn steering or injection. Persisting the flag as `false` disables future cooldowns;
+restarting only clears the current process's history. The state is memory-only, timer-free
+and not persisted.
 
 Two distinct qualifying WS turns within a rolling 300 seconds (a failure exactly 300
-seconds old has aged out) open a 120-second HTTP/SSE preference for the final pool
-account partition, canonical destination and effective egress partition (rewritten
-dial URL plus resolved proxy). A qualifying failure is a transport close or error after
+seconds old has aged out) open a 120-second HTTP/SSE preference for a client conversation
+window when the bounded `x-codex-window-id` is present, otherwise for the account partition;
+both include the canonical destination and effective egress partition (rewritten dial URL
+plus resolved proxy). A missing or malformed window id therefore never invents a narrower
+partition. A qualifying failure is a transport close or error after
 the frame was sent and before any upstream application event (responses events; metadata
 or quota control frames do not count). Dial failures, caller aborts, local deadlines,
 protocol refusals (including refusal close codes 1002, 1003, 1007-1010 and wrapped 4xx),
 quota failures and disconnects after an application event are neutral. The first upstream
 application response (a responses event or `error`, including an error event; metadata or
 quota control frames do not count) settles success and clears state without waiting for
-terminal completion; HTTP success or failure supplies no WS evidence. The process-local map
-is keyed by an HMAC over those identity components, never a display label; it is capped at
+terminal completion, except that a success from a turn started before the preference cannot
+release an active probe lease. HTTP success or failure supplies no WS evidence. The process-local map
+is keyed by an HMAC over those identity components, never a display label or raw window id;
+it is capped at
 512 entries, evicts idle expired records first and then idle LRU records, and bypasses new
 keys when saturated by active leases. Each logical submission freezes its decision per
 route so internal retries keep their transport behavior.

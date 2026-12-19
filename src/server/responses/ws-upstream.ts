@@ -182,6 +182,17 @@ export interface CodexWsCooldownOptions {
   turn?: CodexWsCooldownTurn;
 }
 
+/**
+ * Codex's forwarded conversation-window id is the only durable client generation here. It is
+ * optional and unauthenticated input, so invalid values simply keep the account-scoped lane.
+ */
+function codexWsConversationWindow(headers: Record<string, string>): string | undefined {
+  const entry = Object.entries(headers).find(([name]) => name.toLowerCase() === "x-codex-window-id");
+  if (!entry) return undefined;
+  const value = entry[1].trim();
+  return value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value) ? value : undefined;
+}
+
 /** Only a complete, replayable canonical create may be redirected to HTTP/SSE. */
 function viableCompleteCodexHttpBody(init: RequestInit): boolean {
   if (typeof init.body !== "string") return false;
@@ -310,7 +321,9 @@ export async function codexWsUpstreamFetch(
       let account: PoolAccountRoute | undefined;
       try { account = cooldown.account?.(); } catch { account = undefined; }
       if (account && typeof account.id === "string" && account.id.trim().length > 0) {
+        const window = codexWsConversationWindow(headers);
         const key = codexWsCooldownKey({
+          ...(window !== undefined ? { window } : {}),
           account: account.id,
           destination: url,
           egress: JSON.stringify([dial.url, dial.proxy ?? null]),

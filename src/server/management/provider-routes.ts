@@ -1197,7 +1197,6 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     const submittedModelDisplayNames = Object.hasOwn(prov, "modelDisplayNames");
     const submittedRequestPacing = Object.hasOwn(prov, "requestPacing");
     const submittedUpstreamWebsocket = Object.hasOwn(prov, "upstreamWebsocket");
-    const submittedUpstreamWebsocketCooldown = Object.hasOwn(prov, "upstreamWebsocketCooldown");
     const submittedFastEnabled = Object.hasOwn(prov, "fastEnabled");
     // Same trap, one more field: DeepSeek carries a registry default of `true` for
     // annotateEmptyToolOutputs, so enrichment cannot distinguish "the client omitted it"
@@ -1277,9 +1276,6 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     // keeps an operator's explicit false from being treated as absent.
     if (!submittedUpstreamWebsocket && existing?.upstreamWebsocket !== undefined) {
       prov.upstreamWebsocket = existing.upstreamWebsocket;
-    }
-    if (!submittedUpstreamWebsocketCooldown && existing?.upstreamWebsocketCooldown !== undefined) {
-      prov.upstreamWebsocketCooldown = existing.upstreamWebsocketCooldown;
     }
     // The Models-page Fast switch is PATCH-owned and the provider form never sends it, so an
     // unrelated full save must not silently turn an opted-in Anthropic Fast lane back off.
