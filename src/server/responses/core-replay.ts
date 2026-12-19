@@ -1,6 +1,11 @@
 import { bindAnthropicRejectionPolicy } from "../../adapters/anthropic-rejection-memo";
-import { decodeReasoningEnvelope } from "../../responses/reasoning-envelope";
-import { getReasoningReplayOpaqueBlobRejection, reasoningCiphertextFingerprint } from "../../responses/reasoning-replay-cache";
+import { decodeReasoningEnvelope, isReasoningDisplayCopy } from "../../responses/reasoning-envelope";
+import {
+  getReasoningReplayOpaqueBlobRejection,
+  reasoningCiphertextFingerprint,
+  rememberReasoningDisplayCopyForSend,
+  wasReasoningDisplayCopyStrippedForSend,
+} from "../../responses/reasoning-replay-cache";
 import type {
   OcxProviderContinuationOwner,
   OcxProviderContinuationState,
@@ -279,13 +284,15 @@ export function compactReplayBodyHasReadableContinuation(
     if (options.ignoreReasoningItems) return false;
     const envelope = typeof record.encrypted_content === "string"
       ? decodeReasoningEnvelope(record.encrypted_content) : null;
-    // A bridge envelope marked rawSummary carries the raw reasoning text twice: in the
-    // display summary and in txt. The serializer restores it to the raw channel and blanks
-    // that channel when this destination does not preserve raw reasoning content.
-    const displayOnlySummary = envelope?.rawSummary === true && envelope.txt !== undefined;
+    // A bridge display copy restores the raw reasoning text to the raw channel, which the
+    // serializer blanks on a destination that does not preserve it. A selective memo may
+    // already have removed the envelope and its item id during route binding.
+    const displayOnlySummary = isReasoningDisplayCopy(record, envelope)
+      || wasReasoningDisplayCopyStrippedForSend(record);
     const readableSummary = hasText(record.summary) && !(options.ignoreReasoningContent && displayOnlySummary);
     return (!options.stripReasoningCiphertext
-        && typeof record.encrypted_content === "string" && record.encrypted_content.length > 0)
+        && typeof record.encrypted_content === "string" && record.encrypted_content.length > 0
+        && !(options.ignoreReasoningContent && displayOnlySummary))
       || readableSummary
       || (!options.ignoreReasoningContent && hasText(record.content));
   });
@@ -367,6 +374,9 @@ function stripNativeReasoningBlobs(parsed: OcxParsedRequest, rejected: (blob: st
         // Expansion owns the array but shares prefix items with resident response history.
         // Filter this send without changing what a later continuation can replay.
         const copy = { ...item };
+        if (isReasoningDisplayCopy(item, decodeReasoningEnvelope(item.encrypted_content))) {
+          rememberReasoningDisplayCopyForSend(copy);
+        }
         delete copy.encrypted_content;
         delete copy.id;
         input[i] = copy;

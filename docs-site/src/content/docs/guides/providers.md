@@ -149,7 +149,8 @@ thread, destination, model and account, it omits matching items and their IDs wh
 still valid. xAI does not identify which ciphertext failed, so a valid ciphertext that accompanied
 the refused one can also be omitted. The memo keeps up to 256 distinct fingerprints for five
 minutes from when the refusal is recorded. If adding a refusal would exceed that limit, it keeps
-the previous selection unchanged, so the same error may recur.
+the previous selection unchanged, so the same error may recur. A later qualifying refusal can add
+fingerprints but never moves the five-minute deadline of an entry that already existed.
 The same memo applies to `/v1/responses/compact`: an independent follow-up in the same thread and
 serving route omits matching ciphertexts and their IDs before compaction. If only unreadable
 reasoning remains, the proxy returns `context_length_exceeded` advising you to resume on the

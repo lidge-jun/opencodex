@@ -622,6 +622,84 @@ describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
     expect(sent).toHaveLength(2);
   });
 
+  test("routed guard rejects leftover legacy bridge text the selective memo itself stripped", async () => {
+    const settings = config({ native: false });
+    const rawText = "selective legacy bridge raw reasoning only";
+    const bridgeItem = {
+      type: "reasoning", id: UNRELATED_ID, summary: [{ type: "summary_text", text: rawText }],
+      encrypted_content: encodeReasoningEnvelope({ txt: rawText }),
+    };
+    handler = (_url, body) => JSON.stringify(body).includes(FOREIGN_BLOB) ? vetoed()() : routedCompactReply()();
+    const first = await sendCompact(compactRequest([
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      bridgeItem,
+    ]), settings);
+    expect(first.status).toBe(400);
+    expect(sent).toHaveLength(1);
+    await expectContextUnavailable(await sendCompact(compactRequest([
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      bridgeItem,
+    ]), settings));
+    expect(sent).toHaveLength(1);
+  });
+
+  test("routed guard rejects the legacy single-copy bridge summary after a blanket memo", async () => {
+    const settings = config({ native: false });
+    const rawText = "legacy bridge raw reasoning only";
+    const bridgeItem = {
+      type: "reasoning", id: UNRELATED_ID, summary: [{ type: "summary_text", text: rawText }],
+      encrypted_content: encodeReasoningEnvelope({ txt: rawText }),
+    };
+    answers.push(seedBlanketMemo(), responseOk());
+    expect((await sendResponses(responsesRequest(history()), settings)).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    await expectContextUnavailable(await sendCompact(compactRequest([bridgeItem]), settings));
+    expect(sent).toHaveLength(2);
+  });
+
+  test("routed guard keeps a signed legacy envelope's provider summary readable", async () => {
+    const settings = config({ native: false });
+    const summaryText = "signed provider summary";
+    const bridgeItem = {
+      type: "reasoning", id: UNRELATED_ID, summary: [{ type: "summary_text", text: summaryText }],
+      encrypted_content: encodeReasoningEnvelope({ sig: "provider-signature", txt: summaryText }),
+    };
+    answers.push(seedBlanketMemo(), responseOk(), routedCompactReply());
+    expect((await sendResponses(responsesRequest(history()), settings)).status).toBe(200);
+    expect((await sendCompact(compactRequest([bridgeItem]), settings)).status).toBe(200);
+    expect(sent).toHaveLength(3);
+    expect(reasoningItems(sent[2]!.body)[0]).toMatchObject({
+      summary: [{ type: "summary_text", text: summaryText }],
+    });
+  });
+
+  test("a later veto does not extend an older selective memo's expiry", async () => {
+    let clock = 1_000;
+    clearReasoningReplayCacheForTests(() => clock);
+    const scope = {
+      clientThreadId: THREAD,
+      current: {
+        clientPrincipalId: null,
+        providerName: PROVIDER,
+        providerDestinationDurableIdentity: "xai-compact-destination",
+        adapterName: "openai-responses",
+        modelId: "grok-4.7",
+        credentialDurableIdentity: "xai-compact-credential",
+      },
+    } as Record<string, unknown>;
+    const { rememberReasoningReplayOpaqueBlobRejection, getReasoningReplayOpaqueBlobRejection } =
+      await import("../../src/responses/reasoning-replay-cache");
+    rememberReasoningReplayOpaqueBlobRejection(scope as never, new Set(["a".repeat(64)]), "veto");
+    clock += 200_000;
+    rememberReasoningReplayOpaqueBlobRejection(scope as never, new Set(["b".repeat(64)]), "veto");
+    expect(getReasoningReplayOpaqueBlobRejection(scope as never)).toEqual({
+      mode: "selective", fingerprints: new Set(["a".repeat(64), "b".repeat(64)]),
+    });
+    clock = 1_000 + 300_000;
+    expect(getReasoningReplayOpaqueBlobRejection(scope as never)).toBeUndefined();
+    clearReasoningReplayCacheForTests();
+  });
+
   test("routed guard retains bridge text when the resolved destination preserves raw reasoning", async () => {
     const settings = config({ native: false, preserveReasoningContent: true });
     const rawText = "bridge raw reasoning preserved";

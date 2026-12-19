@@ -69,7 +69,8 @@ original 400. The passthrough remembers up to 256 distinct reasoning digests for
 thread and serving identity. Because xAI does not name the failing ciphertext, the observation
 fingerprints every reasoning `encrypted_content` in the rejected outbound request. A client-initiated
 follow-up omits matching items and their item IDs, which can include a valid ciphertext that accompanied the refused one. If the observation or its union with a live selection cannot fit, the entire observation
-is skipped. Existing entries keep their expiry. A veto cannot create or renew a blanket rejection.
+is skipped. A veto cannot extend the deadline of an existing selection or create or renew a
+blanket rejection.
 An opaque compaction-blob decode refusal, another status or another wording records nothing. Custom gateway native compact and
 routed compact use the same memo: native compact records it from the untouched buffered refusal
 using the send's own outbound body and bound scope, then applies the selective reader after final
