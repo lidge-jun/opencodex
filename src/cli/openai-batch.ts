@@ -1,4 +1,5 @@
 import type { OcxConfig } from "../types";
+import { createHash } from "node:crypto";
 import { isatty } from "node:tty";
 import { readConfigDiagnostics } from "../config/diagnostics";
 import { isDeniedModel } from "../lib/denied-models";
@@ -7,7 +8,7 @@ import { crossProviderRedirectTarget } from "../router";
 import { normalizedBaseUrl } from "../providers/openai-forward-destination";
 import { resolveProviderApiKeyPassively, keychainReferenceBelongsToProvider } from "../providers/api-key-resolve";
 import { prepareBatch, batchId, isBatchProject } from "./openai-batch-input";
-import { BatchCreationUnconfirmedError, createBatchClient } from "./openai-batch-wire";
+import { batchCreationParameters, BatchCreationUnconfirmedError, createBatchClient } from "./openai-batch-wire";
 import { CliUsageError, printData, runCliAction } from "./runtime-api";
 import { agentDrivenMarkers, isAgentDriven } from "./agent-driven";
 import { resolveProviderEgress } from "../lib/provider-egress";
@@ -17,7 +18,7 @@ import { interactiveConfirm } from "./interactive-confirm";
 import { readBatchReview } from "./openai-batch-review";
 
 const providerName = "openai-apikey";
-const usage = "ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run] | review --input FILE --project ID | approve --input FILE --receipt FILE --project ID [--dry-run] | list [--after BATCH_ID] [--project ID] | status BATCH_ID [--project ID] | results BATCH_ID [--project ID] [--json]";
+const usage = "ocx batch submit --model MODEL (--prompt TEXT | --prompt=TEXT) [--file FILE ...] [--dry-run [--output FILE]] | review --input FILE --project ID | approve --input FILE --receipt FILE --project ID [--dry-run] | list [--after BATCH_ID] [--project ID] | status BATCH_ID [--project ID] | results BATCH_ID [--project ID] [--json]";
 function bad(): never { throw new CliUsageError(usage); }
 const batchUrl = new URL("https://api.openai.com/v1/batches");
 const directOnly = 'Batch sends the API key only over a direct connection to api.openai.com. Set the openai-apikey provider\'s proxy to "direct", or list api.openai.com in its noProxy.';
@@ -100,6 +101,7 @@ export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig =
   return runCliAction(async () => {
     const [verb, ...args] = argv;
     let json = false, dry = false, model: string | undefined, prompt: string | undefined, after: string | undefined;
+    let output: string | undefined;
     let input: string | undefined, receiptPath: string | undefined, project: string | undefined;
     const handoff = verb === "review" || verb === "approve";
     const files: string[] = [], operands: string[] = [];
@@ -120,15 +122,17 @@ export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig =
       else if (verb === "submit" && a.startsWith("--prompt=") && prompt === undefined) {
         prompt = a.slice("--prompt=".length); if (!prompt) bad();
       }
-      else if ((verb === "submit" && ["--model", "--prompt", "--file"].includes(a)) || (verb === "list" && a === "--after")) {
+      else if ((verb === "submit" && ["--model", "--prompt", "--file", "--output"].includes(a)) || (verb === "list" && a === "--after")) {
         const value = args[++i]; if (!value || value.startsWith("--")) bad();
         if (a === "--file") files.push(value);
+        else if (a === "--output" && output === undefined) output = value;
         else if (a === "--model" && model === undefined) model = value;
         else if (a === "--prompt" && prompt === undefined) prompt = value;
         else if (a === "--after" && after === undefined) after = value;
         else bad();
       } else if (!a.startsWith("-")) operands.push(a); else bad();
     }
+    if (output !== undefined && !dry) throw new CliUsageError("--output requires --dry-run.");
     const client = (selectedModel = model) => createBatchClient(batchCredential(load(), selectedModel, undefined, env), fetcher, project);
     if (handoff) {
       if (!input || !project || operands.length || (verb === "approve" && !receiptPath)) bad();
@@ -144,7 +148,14 @@ export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig =
     if (verb === "submit" && model && prompt && !operands.length) {
       const prepared = prepareBatch(model, prompt, files);
       const { summary } = prepared;
-      if (dry) return printData({ submitted: false, ...summary }, json, ["Preview only: " + summary.count + " request(s), " + summary.bytes + " bytes, model " + model + ". Nothing uploaded.", ...summary.items.map(v => v.custom_id)]);
+      if (dry) {
+        const sha256 = createHash("sha256").update(prepared.jsonl, "utf8").digest("hex");
+        const path = output === undefined ? undefined : await (await import("./openai-batch-export")).exportBatchFile(output, prepared.jsonl);
+        return printData({ submitted: false, ...summary, sha256, creation: batchCreationParameters, output: path }, json, [
+          "Preview only: " + summary.count + " request(s), " + summary.bytes + " bytes, model " + model + ". Nothing uploaded.",
+          "SHA-256: " + sha256, ...(path ? ["JSONL file: " + path] : []), ...summary.items.map(v => v.custom_id),
+        ]);
+      }
       // A coding agent cannot consent to spending the user's API credit; ask before any config read.
       if (isAgentDriven(env)) throw new Error("Paid Batch submission refuses agent-driven runs (" + agentDrivenMarkers(env).join(", ") + "). Preview with --dry-run, then run the same command yourself in a terminal.");
       return submitPrepared(prepared.jsonl, summary, client(), json);
