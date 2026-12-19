@@ -43,7 +43,7 @@ Some adapters share another adapter's routed-tool semantics while retaining inde
   own Claude Code sign-in, and the turn neither requires nor injects an API key. The proxy-safety
   controls are set per invocation, through CLI arguments and the child environment, and
   `tests/providers/claude-cli-adapter.test.ts` pins them: `--tools ""`, `--strict-mcp-config`,
-  `--setting-sources ""`, `--no-session-persistence`, no permission bypass, a folded prompt staged
+  `--setting-sources ""`, `--no-session-persistence` for stateless replay, no permission bypass, a folded prompt staged
   in a 0600 per-turn file and passed as `--system-prompt-file` rather than as a world-readable
   argument, and a child environment that carries no inherited `ANTHROPIC_*` value.
   Its registry row is `authKind: "key"` with `keyOptional: true`, NOT `local`: the turn leaves the

@@ -19,7 +19,9 @@ import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import { checkClaudeUsageAdmission, containsClaudeResetClock, recordClaudeUsageRefusal, type ClaudeAdmission } from "./usage-admission";
 import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stableClaudeToolBridge } from "./stable-replay";
 import { parseValidAutoCompactWindow } from "./stream-control";
-import { runPersistentClaudeTurn, type ClaudePersistentDeps } from "./sdk-session";
+import { prepareClaudeReplay, refuseLossyClaudeReplay, runPersistentClaudeTurn, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
+import { claudeTranscriptCapacity, type TranscriptAdmission, waitForTranscriptCapacity } from "./transcript-capacity";
+import { getClaudeReplayHistories } from "./session-pool";
 export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
@@ -35,6 +37,7 @@ const TOOL_BRIDGE_SYSTEM_PROMPT = [
 
 export type { SpawnFn } from "../coding-agent/turn";
 export type ClaudeCliAdapterDeps = ClaudePersistentDeps & {
+  transcriptCapacity?: () => Promise<TranscriptAdmission>;
   /** Subscription preflight; defaults to the cached local quota read. */
   usageAdmission?: (model: string) => Promise<ClaudeAdmission>;
   /** Records a limit the CLI itself reported; defaults to the shared admission cache. */
@@ -162,7 +165,7 @@ export function buildChildEnv(
  * any caller system/developer prompt and isolated tool catalog. A caller with no prompt still
  * receives the fixed replay instructions. This explicit replacement keeps the CLI preset out.
  *
- * `--no-session-persistence` keeps every turn stateless. The client replays its own conversation
+ * On a stateless turn, `--no-session-persistence` leaves replay to the client
  * and `buildStableClaudeConversationInput` projects it into the single stream-json user frame the CLI accepts.
  *
  * There is deliberately no `--max-turns` here: this adapter bounds tool captures in the shared
@@ -373,9 +376,18 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
       };
 
       const owner = parsed._acpResumeOwner;
-      if (owner && !owner.signal.aborted) {
+      // A stateless checkpoint and a resumable session can cover different branches.
+      const beforeCheck = owner && getClaudeReplayHistories(owner);
+      const storage = owner && !owner.signal.aborted
+        && await waitForTranscriptCapacity(deps.transcriptCapacity ?? claudeTranscriptCapacity, incoming.abortSignal);
+      if (incoming.abortSignal?.aborted || owner?.signal.aborted) {
+        emit({ type: "error", message: "Coding-agent turn was aborted before start.", retryable: false });
+        return;
+      }
+      let replay: ReturnType<typeof prepareClaudeReplay> | undefined;
+      if (owner) {
         const autoCompactWindow = parseValidAutoCompactWindow(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
-        await runPersistentClaudeTurn({
+        const turn: PersistentClaudeTurnInput = {
           provider,
           parsed,
           incoming,
@@ -392,8 +404,20 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           classifyFailure: classifyClaudeFailure,
           onCliOutputError,
           deps: { ...deps, which: deps.which ?? findClaudeCliBinary },
-        });
-        return;
+        };
+        try {
+          replay = prepareClaudeReplay(turn, beforeCheck, storage === true);
+        } catch {
+          emit({ type: "error", status: 502, errorType: "upstream_error", message: "Claude replay could not be prepared.", retryable: false });
+          return;
+        }
+        if (replay.matched && refuseLossyClaudeReplay(turn, storage === "busy")) {
+          return;
+        }
+        if (storage === true) {
+          await runPersistentClaudeTurn(turn);
+          return;
+        }
       }
 
       // argv is world-readable via process listing, so the folded system+developer prompt is staged
@@ -424,7 +448,10 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           provider,
           parsed,
           incoming,
-          emit: withClaudeLoginHint(emit),
+          emit: withClaudeLoginHint(event => {
+            replay?.observe?.(event);
+            emit(event);
+          }),
           classifyFailure: classifyClaudeFailure,
           onCliOutputError,
           ...(toolBridge ? { toolBridge } : {}),
