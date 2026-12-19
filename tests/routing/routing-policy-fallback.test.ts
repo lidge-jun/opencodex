@@ -30,6 +30,9 @@ import {
   rankPolicyFallbackCandidates,
   type PolicyFallbackDeps,
 } from "../../src/server/responses/policy-fallback";
+import { applyFinalRouteRequestNormalization } from "../../src/server/responses/core-normalize";
+import { parseRequest } from "../../src/responses/parser";
+import { routeModel } from "../../src/router";
 
 function fixtureConfig(): OcxConfig {
   return {
@@ -1235,5 +1238,45 @@ describe("policy candidate fallback", () => {
     });
     expect(response).toBe(failure);
     expect(calls).toBe(1);
+  });
+
+  test("policy fallback clears the failed candidate's configured contextWindow when the next candidate has none", async () => {
+    const config = fixtureConfig();
+    config.providers["provider-a"]!.modelContextWindows = { "model-a": 200_000 };
+    const trace = policyTrace();
+    const logCtx = { requestedModel: "policy/daily", routeDecision: trace, attempts: [] } as unknown as RequestLogContext;
+    const req = new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "policy/daily", input: "hello", stream: false }),
+    });
+    let step = 0;
+    const windowsSeen: Array<number | undefined> = [];
+    const response = await handleResponsesWithPolicyFallback(req, config, logCtx, {}, {
+      runCore: async (attempt, cfg, ctx, options) => {
+        step += 1;
+        const body = await attempt.json() as { model: string };
+        options.onRequestBodyParsed?.(body);
+        const target = step === 1 ? "provider-a/model-a" : "provider-b/model-b";
+        const route = routeModel(cfg, target);
+        await applyFinalRouteRequestNormalization({
+          parsed: parseRequest(body),
+          route,
+          config: cfg,
+          req: attempt,
+          logCtx: ctx,
+          inboundWire: "responses",
+        });
+        windowsSeen.push(ctx.contextWindow);
+        ctx.routeDecision = trace;
+        seedAttempt(ctx, route.providerName, route.modelId);
+        return step === 1
+          ? Response.json({ error: { type: "rate_limit_error" } }, { status: 429 })
+          : Response.json({ status: "completed" });
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(windowsSeen).toEqual([200_000, undefined]);
+    expect(logCtx.contextWindow).toBeUndefined();
   });
 });
