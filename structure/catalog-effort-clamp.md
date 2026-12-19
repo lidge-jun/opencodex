@@ -27,8 +27,10 @@ replacement is persisted. Discovery includes native npm vendors and the app-serv
 `current` links; release directories are added only for full discovery and limited to the three
 newest per root even if those executables fail to probe. Under full discovery, a configured runtime
 that no longer runs, pinned or not, hands over to the newest working candidate; a priority-only
-resolve may first select an earlier valid candidate such as a PATH CLI. The catalog gate passes
-the version observed with the rejected ladder to recovery. Hub and Link connect use the same
+resolve may first select an earlier valid candidate such as a PATH CLI. Connected sync and
+readiness probe the runtime without saving the selection, so a temporary override cannot
+overwrite a pin before recovery takes its snapshot. The catalog gate passes the version
+observed with the rejected ladder to recovery. Hub and Link connect use the same
 read-only observation in `src/cli/connect.ts`, even before a selection exists. After recovery,
 readiness resolves the current CLI again. Any replacement must be strictly newer
 than that version, even when limited discovery finds a compatible installation first. With no

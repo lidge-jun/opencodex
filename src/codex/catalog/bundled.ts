@@ -43,6 +43,7 @@ import { isPlainObject } from "../../lib/plain-data";
 import {
   parsePersistedCodexRuntime,
   peekCodexRuntimeProcessCache,
+  resolveCodexRuntime,
   resolveAndPersistCodexRuntime,
   resolveAndPersistCodexRuntimeAsync,
   codexRuntimeSelectionIdentity,
@@ -442,9 +443,12 @@ export function loadBundledCodexCatalog(deps: BundledCatalogDeps = {}): Readonly
   return loadBundledCatalogObservation(deps).observedCatalog;
 }
 
-export function loadBundledCatalogObservation(deps: BundledCatalogDeps = {}): BundledCatalogObservation {
+export function loadBundledCatalogObservation(
+  deps: BundledCatalogDeps & { persistSelection?: boolean } = {},
+): BundledCatalogObservation {
   const useCache = !deps.commandCandidates && !deps.execFileSync && !deps.execFile && !deps.configDir && !deps.env;
-  const resolved = deps.commandCandidates ? null : resolveAndPersistCodexRuntime(bundledRuntimeDeps(deps));
+  const resolve = deps.persistSelection === false ? resolveCodexRuntime : resolveAndPersistCodexRuntime;
+  const resolved = deps.commandCandidates ? null : resolve(bundledRuntimeDeps(deps));
   const inputs = codexRuntimeSelectionIdentity(bundledRuntimeDeps(deps));
   const candidates = unique(bundledCatalogCandidates(deps, resolved));
   const version = candidates.length === 1 ? (resolved?.runtime ?? deps.selectedRuntime)?.version ?? null : null;

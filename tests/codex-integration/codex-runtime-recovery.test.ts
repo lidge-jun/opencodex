@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { assertClientCatalogCompatible, ClientCatalogIncompatibleError } from "../../src/client/catalog-compatibility";
+import { assertClientCatalogCompatible, ClientCatalogIncompatibleError, inspectClientCatalogReadiness } from "../../src/client/catalog-compatibility";
 
 const body = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [{ effort: "persistent" }] }] });
 
@@ -67,6 +67,40 @@ test("a valid environment override leaves the pin untouched", () => {
   expect(result.kind).toBe("environment-override");
   expect(probed).toEqual([]);
   expect(readFileSync(join(f.configDir, "codex-runtime.json"), "utf8")).toBe(before);
+});
+
+test("connected sync refuses an incompatible override without replacing the saved pin", async () => {
+  const f = fixture();
+  const path = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(path, "utf8");
+  const bundled = await import("../../src/codex/catalog/bundled");
+  const recovery = await import("../../src/codex/runtime-recovery");
+  const observe = bundled.loadBundledCatalogObservation, recover = recovery.recoverCodexRuntimeForCatalog;
+  const env = { ...f.deps.env, CODEX_CLI_PATH: f.newer };
+  const probes: string[] = [];
+  const observation = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
+    ...f.deps, ...opts, env,
+    execFileSync(file, args) {
+      if (args[0] !== "debug") return f.deps.execFileSync(file);
+      probes.push(file);
+      return JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
+        supported_reasoning_levels: [{ effort: "high" }] }] });
+    },
+  }));
+  const handover = spyOn(recovery, "recoverCodexRuntimeForCatalog")
+    .mockImplementation((accepts, opts) => recover(accepts, { ...f.deps, ...opts, env }));
+  try {
+    const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [{ effort: "max" }] }] });
+    expect(() => assertClientCatalogCompatible(catalog)).toThrow(ClientCatalogIncompatibleError);
+    expect(probes).toEqual([f.newer]);
+    expect(handover.mock.calls[0]?.[1]?.incumbentVersion).toBe("0.178.0");
+    expect(readFileSync(path, "utf8")).toBe(before);
+    expect(inspectClientCatalogReadiness("present", catalog).kind).toBe("incompatible");
+    expect(readFileSync(path, "utf8")).toBe(before);
+    expect(resolveCodexRuntime(f.deps).runtime.command).toBe(f.old);
+  } finally {
+    handover.mockRestore(); observation.mockRestore();
+  }
 });
 
 test("recovery restricts both discovery and confirmation to the pin and trusted installs", () => {

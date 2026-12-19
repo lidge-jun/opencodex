@@ -85,7 +85,9 @@ export function assessClientCatalogCompatibility(
 ): ClientCatalogCompatibility {
   const models = parseModels(body);
   if (!models) return { kind: "unverified", reason: "the downloaded catalog could not be read" };
-  const supported = (deps.supportedEfforts ?? (() => codexSupportedReasoningEfforts()))();
+  const supported = deps.supportedEfforts
+    ? deps.supportedEfforts()
+    : codexSupportedReasoningEfforts(loadBundledCatalogObservation({ persistSelection: false }));
   if (!supported) {
     return {
       kind: "unverified",
@@ -130,12 +132,12 @@ export class ClientCatalogIncompatibleError extends Error {
 
 /** Fail closed: refuse an incompatible catalog before anything is written. */
 export function assertClientCatalogCompatible(body: string, deps: CatalogCompatibilityDeps = {}): void {
-  // Keep the version paired with the rejected ladder. Recovery cannot safely re-probe a
-  // PATH command or shim, and the initial resolve may have failed to persist its choice.
+  // Keep the version paired with the rejected ladder. The probe must not replace a pin
+  // before recovery snapshots it, and recovery cannot safely re-probe PATH or a shim.
   let incumbentVersion: string | null = null;
   const assessment = assessClientCatalogCompatibility(body, {
     supportedEfforts: deps.supportedEfforts ?? (() => {
-      const observation = loadBundledCatalogObservation();
+      const observation = loadBundledCatalogObservation({ persistSelection: false });
       incumbentVersion = observation.observedVersion;
       return codexSupportedReasoningEfforts(observation);
     }),
