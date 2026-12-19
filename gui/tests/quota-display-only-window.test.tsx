@@ -82,3 +82,17 @@ test("a routed Fable row shows its share without the inactive marker", async () 
   expect(fable?.querySelector(".quota-window-share")?.textContent).toBe("Up to 50% of your weekly limit");
   expect(fable?.querySelector(".quota-window-inactive")).toBeNull();
 });
+
+test("unknown budget rows retain identity when a different window disappears", async () => {
+  const api = { label: "API budget" };
+  const vibe = { label: "Vibe budget" };
+  const host = await mount({ unknownBudgetWindows: [api, vibe] }, "stacked");
+  const previous = host.querySelectorAll(".quota-stacked-row")[1];
+  expect(previous?.textContent).toContain("Vibe budget");
+  await act(async () => {
+    root!.render(<LanguageProvider>
+      <QuotaBars quota={{ unknownBudgetWindows: [vibe], updatedAt: Date.now() }} threshold={80} t={t} layout="stacked" />
+    </LanguageProvider>);
+  });
+  expect(host.querySelector(".quota-stacked-row")).toBe(previous!);
+});
