@@ -174,16 +174,21 @@ pub fn discard_through_newline<R: BufRead>(reader: &mut R) -> io::Result<u64> {
     }
 }
 
-/// Give a `usage.jsonl` that does not end in a newline its missing delimiter before the
-/// writer appends. A complete final record stays restorable, and a truncated tail
-/// becomes its own (skipped) line instead of absorbing the next record. Returns whether
-/// a newline was added; a missing or empty file needs none.
-pub fn terminate_unterminated_tail(path: &Path) -> io::Result<bool> {
-    let mut file = match OpenOptions::new().read(true).append(true).open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(err) => return Err(err),
-    };
+/// Open `usage.jsonl` for reading and appending, creating it if missing.
+pub fn open_usage_log(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)
+}
+
+/// Give a log that does not end in a newline its missing delimiter, through the same
+/// handle the caller then appends with, so the check and the append see one file. A
+/// complete final record stays restorable, and a truncated tail becomes its own
+/// (skipped) line instead of absorbing the next record. Returns whether a newline was
+/// added; an empty file needs none.
+pub fn terminate_unterminated_tail(file: &mut File) -> io::Result<bool> {
     if file.metadata()?.len() == 0 {
         return Ok(false);
     }

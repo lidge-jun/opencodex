@@ -153,19 +153,15 @@ impl UsageLogWriter {
                 dir_created = true;
             }
             let path = home_dir.join("usage.jsonl");
-            // Frame an unterminated tail before every append: a partial earlier write or a
-            // replaced file can leave one at any time. If framing fails nothing is
-            // appended, so a record never joins a truncated line.
-            crate::usage_store::terminate_unterminated_tail(&path).map_err(|err| {
+            let mut file = crate::usage_store::open_usage_log(&path).map_err(|err| {
+                format!("failed to open usage.jsonl for request_id={request_id}: {err}")
+            })?;
+            // Frame an unterminated tail before every append, through the handle that
+            // appends: a partial earlier write or a replaced file can leave one at any
+            // time. If framing fails nothing is appended.
+            crate::usage_store::terminate_unterminated_tail(&mut file).map_err(|err| {
                 format!("failed to frame usage.jsonl tail for request_id={request_id}: {err}")
             })?;
-            let mut file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-                .map_err(|err| {
-                    format!("failed to open usage.jsonl for request_id={request_id}: {err}")
-                })?;
             writeln!(file, "{line}").map_err(|err| {
                 format!("failed to write usage.jsonl for request_id={request_id}: {err}")
             })
