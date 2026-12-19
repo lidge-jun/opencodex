@@ -21,7 +21,7 @@ import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stable
 import { parseValidAutoCompactWindow } from "./stream-control";
 import { prepareClaudeReplay, refuseLossyClaudeReplay, runPersistentClaudeTurn, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
 import { claudeTranscriptCapacity, type TranscriptAdmission, waitForTranscriptCapacity } from "./transcript-capacity";
-import { getClaudeContinuityHistory, getClaudeSessionHistory, keepClaudeFallbackHistory } from "./session-pool";
+import { getClaudeReplayHistories, keepClaudeFallbackHistory } from "./session-pool";
 export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
@@ -377,7 +377,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
 
       const owner = parsed._acpResumeOwner;
       // A stateless checkpoint and a resumable session can cover different branches.
-      const beforeCheck = owner && [getClaudeContinuityHistory(owner), getClaudeSessionHistory(owner)];
+      const beforeCheck = owner && getClaudeReplayHistories(owner);
       const storage = owner && !owner.signal.aborted
         && await waitForTranscriptCapacity(deps.transcriptCapacity ?? claudeTranscriptCapacity, incoming.abortSignal);
       if (incoming.abortSignal?.aborted || owner?.signal.aborted) {

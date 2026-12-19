@@ -42,8 +42,10 @@ Owner revocation during the wait stops the turn even when the HTTP request remai
 stateless turn, including the first, records its fingerprint and canonical hashes through
 the assistant reply for 30 minutes (up to 64 owners). Concurrent stateless requests for
 the same owner share one record. The last successful completion replaces earlier branches
-unless a new persistent session took over during that turn. A refusal restores a prefix lost
-during the check only if no record remains. This record cannot resume a session.
+unless a new persistent session took over during that turn. If a session disappears during
+inspection, a refusal saves its prefix for retries. An existing stateless record can hold one
+additional refused prefix without replacing its successful branch or extending its timer.
+Neither prefix can resume a session.
 It expires on owner abort, replacement by a persistent session, eviction or shutdown.
 A failed reap or cold resume also preserves the
 claimed prefix for retries. If the session disappears during a check or cannot resume, fresh

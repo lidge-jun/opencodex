@@ -39,8 +39,7 @@ import type { CodeBuddyToolBridge } from "../codebuddy/tool-bridge";
 import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import {
   claimClaudeSession,
-  getClaudeContinuityHistory,
-  getClaudeSessionHistory,
+  getClaudeReplayHistories,
   keepClaudeFallbackHistory,
   matchesClaudeSession,
   keepClaudeSession,
@@ -808,9 +807,10 @@ export function prepareClaudeReplay(
   canPersist = false,
 ): { matched?: ClaudeSessionHistory; observe?: (event: AdapterEvent) => void } {
   const { provider, parsed, owner, deps } = input;
-  const observedSession = getClaudeSessionHistory(owner);
+  const current = getClaudeReplayHistories(owner);
+  const [, observedSession] = current;
   const resumable = canPersist ? observedSession : undefined;
-  const candidates = new Set([getClaudeContinuityHistory(owner), observedSession, ...beforeCheck]);
+  const candidates = new Set([...current, ...beforeCheck]);
   candidates.delete(undefined);
   candidates.delete(resumable);
   // Leave the ordinary persistent path to claimClaudeSession's single prefix check.

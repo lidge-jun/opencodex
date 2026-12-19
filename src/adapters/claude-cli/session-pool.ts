@@ -89,7 +89,10 @@ export interface KeepClaudeSessionInput<TLive extends LiveClaudeHandle = LiveCla
 const keptSessions = new Map<string, KeptClaudeSession>();
 // A stateless success may outlive the original session. Retain only its immutable
 // prefix for loss checks, never a session ID, workspace, child or authority to resume.
-const fallbackHistories = new Map<string, Pick<KeptClaudeSession, "lifetime" | "history" | "timer" | "clearTimeoutFn">>();
+type ReplayCheckpoint = Pick<KeptClaudeSession, "lifetime" | "history" | "timer" | "clearTimeoutFn"> & {
+  refused?: ClaudeSessionHistory;
+};
+const fallbackHistories = new Map<string, ReplayCheckpoint>();
 const pendingRetirements = new Set<Promise<void>>();
 const observedLifetimes = new WeakSet<AbortSignal>();
 
@@ -174,10 +177,17 @@ export function getClaudeSessionHistory(owner: ClaudeResumeOwner): ClaudeSession
   return !owner.signal.aborted && session?.lifetime === owner.signal ? session.history : undefined;
 }
 
-export function getClaudeContinuityHistory(owner: ClaudeResumeOwner): ClaudeSessionHistory | undefined {
+/** Only the middle entry belongs to a resumable session. The others protect replay. */
+export function getClaudeReplayHistories(owner: ClaudeResumeOwner) {
   const fallback = fallbackHistories.get(owner.key);
+  const checkpoint = !owner.signal.aborted && fallback?.lifetime === owner.signal ? fallback : undefined;
+  return [checkpoint?.history, getClaudeSessionHistory(owner), checkpoint?.refused] as const;
+}
+
+export function getClaudeContinuityHistory(owner: ClaudeResumeOwner): ClaudeSessionHistory | undefined {
   // A successful stateless continuation can be newer than the resumable session.
-  return !owner.signal.aborted && fallback?.lifetime === owner.signal ? fallback.history : getClaudeSessionHistory(owner);
+  const [checkpoint, session] = getClaudeReplayHistories(owner);
+  return checkpoint ?? session;
 }
 
 function forgetFallback(key: string): void {
@@ -213,10 +223,16 @@ export function keepClaudeFallbackHistory(
   const { key, signal } = owner;
   if (signal.aborted || didRunOptionalShutdownHooks()) return;
   const fallback = fallbackHistories.get(key);
-  if (fallback && (!completion || fallback.lifetime !== signal)) return;
+  if (fallback && fallback.lifetime !== signal) return;
   // Concurrent stateless starts may replace each other, but never shadow a newer real session.
   const session = keptSessions.get(key);
   if (session && (session.lifetime !== signal || session.history !== completion?.observedSession)) return;
+  if (fallback && !completion) {
+    // A session can expire while capacity is checked. Preserve its matching prefix for
+    // retries alongside the last stateless success, without extending the timer.
+    if (fallback.history !== history) fallback.refused ??= history;
+    return;
+  }
   observeSessionLifetime(signal);
   forgetFallback(key);
   const limit = Math.max(1, options.maxKeptSessions ?? CLAUDE_MAX_KEPT_SESSIONS);

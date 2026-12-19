@@ -351,8 +351,7 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
       state.check = async () => {
         if (capacity === true) {
           state.check = async () => true;
-          const other = makeParsed({ _acpResumeOwner: makeOwner("other").owner });
-          expect((await runTurn(adapter, other)).at(-1)?.type).toBe("done");
+          expect((await runTurn(adapter, makeParsed({ _acpResumeOwner: makeOwner("other").owner }))).at(-1)?.type).toBe("done");
         }
         return capacity;
       };
@@ -360,6 +359,7 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
       expect(getClaudeContinuityHistory(owner)).toBe(fallback);
       if (capacity === true) {
         expect(getClaudeCliSessionPoolSnapshotForTests().entries.map(e => e.ownerKey)).toEqual(["other"]);
+        expect((await runTurn(adapter, follow)).at(-1)).toMatchObject({ type: "error", status: 413 });
       } else {
         expect(state.sends).toBe(2);
         state.check = async () => true;
