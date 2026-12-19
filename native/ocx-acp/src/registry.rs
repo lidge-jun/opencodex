@@ -15,19 +15,47 @@ const MAX_RETIRED_SESSIONS: usize = 256;
 /// Neutral one-shot clarification prepended on the first resumed turn after planned idle reclaim.
 pub const AGY_IDLE_RESUME_CLARIFICATION: &str = "[Runtime note: OpenCodex cleanly stopped and resumed this idle Antigravity process to save memory. The proxy did not restart or crash; any generic \"server restart\" notice at the start of this turn is a false alarm from that planned recycle and applies only to this resume.]";
 
-/// Scoped owner key (for example, an API key identity). Keyless callers pass `None` and
-/// never look up or retain pooled sessions.
+/// ECMAScript `String.prototype.trim` (WhiteSpace + LineTerminator): unlike `str::trim`
+/// it strips U+FEFF and keeps U+0085, so a thread TS treats as blank is blank here too.
+fn trim_es(s: &str) -> &str {
+    s.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\u{0009}'..='\u{000D}'
+                | '\u{0020}'
+                | '\u{00A0}'
+                | '\u{1680}'
+                | '\u{2000}'..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+        )
+    })
+}
+
+/// Retention scope for keyed reuse. Keyless callers pass `None` and never look up or
+/// retain pooled sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionOwnerKey(String);
 
 impl SessionOwnerKey {
-    pub fn new(raw: impl Into<String>) -> Option<Self> {
-        let trimmed = raw.into().trim().to_string();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(Self(trimmed))
+    /// HTTP retention scope (#9826, `httpAcpResumeOwner` in
+    /// `src/server/responses/replay-owner.ts`): a current admission principal AND a
+    /// nonblank `thread-id` together name the conversation. A missing principal, or a
+    /// missing or blank thread, returns `None`, so the turn starts a fresh session. The
+    /// key is `responseReplayOwnerKey(principal, JSON.stringify(["http", thread.trim()]))`.
+    pub fn http(principal: &str, thread_id: Option<&str>) -> Option<Self> {
+        if principal.is_empty() {
+            return None;
         }
+        let thread = thread_id.map(trim_es).filter(|t| !t.is_empty())?;
+        let own_thread = serde_json::to_string(&json!(["http", thread])).ok()?;
+        let material =
+            serde_json::to_string(&json!(["ocx-response-owner-v1", principal, own_thread])).ok()?;
+        Some(Self(sha256_hex(&material)))
     }
 
     pub fn as_str(&self) -> &str {

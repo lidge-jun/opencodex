@@ -38,10 +38,13 @@ interface GateState {
   waiters: Set<(released: boolean) => void>;
 }
 
+type StubGateName = "r01_completion" | "r07c_rst";
+const STUB_GATE_NAMES: readonly StubGateName[] = ["r01_completion", "r07c_rst"];
+
 interface EpochState {
   scenario: ScenarioId;
   dispatches: UpstreamDispatchRecord[];
-  r01Gate: GateState;
+  gates: Record<StubGateName, GateState>;
   activeAborts: Set<AbortController>;
   activeResponses: Set<ServerResponse>;
   resetting: boolean;
@@ -51,7 +54,10 @@ function createEpoch(scenario: ScenarioId): EpochState {
   return {
     scenario,
     dispatches: [],
-    r01Gate: { waiting: false, released: false, waiters: new Set() },
+    gates: {
+      r01_completion: { waiting: false, released: false, waiters: new Set() },
+      r07c_rst: { waiting: false, released: false, waiters: new Set() },
+    },
     activeAborts: new Set(),
     activeResponses: new Set(),
     resetting: false,
@@ -73,10 +79,12 @@ function destroyResponseHard(res: ServerResponse, req?: IncomingMessage): void {
 
 function teardownEpoch(ep: EpochState): void {
   ep.resetting = true;
-  const waiters = Array.from(ep.r01Gate.waiters);
-  ep.r01Gate.waiters.clear();
-  ep.r01Gate.waiting = false;
-  for (const settle of waiters) settle(false);
+  for (const gate of Object.values(ep.gates)) {
+    const waiters = Array.from(gate.waiters);
+    gate.waiters.clear();
+    gate.waiting = false;
+    for (const settle of waiters) settle(false);
+  }
   for (const controller of ep.activeAborts) {
     if (!controller.signal.aborted) controller.abort();
   }
@@ -94,33 +102,35 @@ function resetState(scenario: ScenarioId): void {
   activeEpoch = createEpoch(scenario);
 }
 
-function releaseR01Gate(ep: EpochState): { released: boolean; wasWaiting: boolean } {
-  const wasWaiting = ep.r01Gate.waiters.size > 0;
-  ep.r01Gate.released = true;
-  ep.r01Gate.waiting = false;
-  const waiters = Array.from(ep.r01Gate.waiters);
-  ep.r01Gate.waiters.clear();
+function releaseGate(ep: EpochState, name: StubGateName): { released: boolean; wasWaiting: boolean } {
+  const gate = ep.gates[name];
+  const wasWaiting = gate.waiters.size > 0;
+  gate.released = true;
+  gate.waiting = false;
+  const waiters = Array.from(gate.waiters);
+  gate.waiters.clear();
   for (const settle of waiters) settle(true);
   return { released: true, wasWaiting };
 }
 
-function waitForR01Gate(ep: EpochState, signal: AbortSignal): Promise<boolean> {
+function waitForGate(ep: EpochState, name: StubGateName, signal: AbortSignal): Promise<boolean> {
+  const gate = ep.gates[name];
   if (ep.resetting || signal.aborted) return Promise.resolve(false);
-  if (ep.r01Gate.released) return Promise.resolve(true);
-  ep.r01Gate.waiting = true;
+  if (gate.released) return Promise.resolve(true);
+  gate.waiting = true;
   return new Promise<boolean>((resolve) => {
     let settled = false;
     const finish = (released: boolean) => {
       if (settled) return;
       settled = true;
       signal.removeEventListener("abort", onAbort);
-      ep.r01Gate.waiters.delete(onSettle);
-      ep.r01Gate.waiting = ep.r01Gate.waiters.size > 0;
+      gate.waiters.delete(onSettle);
+      gate.waiting = gate.waiters.size > 0;
       resolve(released);
     };
     const onSettle = (released: boolean) => finish(released);
     const onAbort = () => finish(false);
-    ep.r01Gate.waiters.add(onSettle);
+    gate.waiters.add(onSettle);
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }
@@ -471,7 +481,7 @@ async function handleUpstreamPost(
       }),
     );
 
-    const released = await waitForR01Gate(ep, abortController.signal);
+    const released = await waitForGate(ep, "r01_completion", abortController.signal);
     if (!released || ep.resetting || abortController.signal.aborted || res.destroyed) {
       return;
     }
@@ -924,8 +934,9 @@ async function handleUpstreamPost(
         delta: "before-rst",
       }),
     );
-    const stillAlive = await sleepAbortable(25, abortController.signal);
-    if (!stillAlive || ep.resetting || res.destroyed) return;
+    // RST only after the client has the pre-RST delta (same contract as upstream/server.ts).
+    const released = await waitForGate(ep, "r07c_rst", abortController.signal);
+    if (!released || ep.resetting || res.destroyed) return;
     if (!req.socket || req.socket.destroyed || typeof req.socket.resetAndDestroy !== "function") {
       throw new Error("R07C requires an active socket with resetAndDestroy() to inject true TCP RST");
     }
@@ -1054,7 +1065,8 @@ const server = http.createServer(async (req, res) => {
       }
       const hasGate = "gate" in parsed.value;
       const gateName = hasGate ? parsed.value.gate : "r01_completion";
-      if (gateName !== "r01_completion") {
+      const knownGate = STUB_GATE_NAMES.find((name) => name === gateName);
+      if (knownGate === undefined) {
         sendJson(res, 400, { ok: false, error: "unknown_gate" });
         return;
       }
@@ -1062,7 +1074,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 409, { ok: false, error: "release_crossed_reset" });
         return;
       }
-      const result = releaseR01Gate(targetEpoch);
+      const result = releaseGate(targetEpoch, knownGate);
       sendJson(res, 200, { ok: true, ...result });
       return;
     }
@@ -1076,8 +1088,12 @@ const server = http.createServer(async (req, res) => {
         dispatchesByTarget: { p1, p2 },
         gates: {
           r01_completion: {
-            waiting: activeEpoch.r01Gate.waiting,
-            released: activeEpoch.r01Gate.released,
+            waiting: activeEpoch.gates.r01_completion.waiting,
+            released: activeEpoch.gates.r01_completion.released,
+          },
+          r07c_rst: {
+            waiting: activeEpoch.gates.r07c_rst.waiting,
+            released: activeEpoch.gates.r07c_rst.released,
           },
         },
       });

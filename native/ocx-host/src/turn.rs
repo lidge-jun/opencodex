@@ -2,11 +2,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bytes::Bytes;
+use hyper::header::{HeaderValue, RETRY_AFTER};
 use hyper::{HeaderMap, Response, StatusCode};
 use ocx_protocol::{DispatchIntent, SendClass, SseDecoder, TerminalBoundary, is_body_replay_veto};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::combo_cooldown::{combo_unavailable_response, cool_failed_target};
 use crate::management::RespBody;
 use crate::preflight::{PreflightOutcome, preflight_sse_stream};
 use crate::relay::start_sse_response;
@@ -20,6 +22,9 @@ use crate::turn_guard::{
     max_attempts_for_target, policy_rejected_attempt, record_non_stream_final, rewrite_model_field,
 };
 use crate::upstream_http::{UpstreamError, post_responses};
+
+/// Status, content type, forwardable headers, body and error code of the latest failure.
+type LastErrorResponse = (StatusCode, String, Option<HeaderMap>, Bytes, Option<String>);
 
 pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Response<RespBody> {
     let request_id = state.next_request_id();
@@ -48,7 +53,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         }
     };
 
-    let plan = match state.config.resolve_model(requested_model) {
+    let mut plan = match state.config.resolve_model(requested_model) {
         Ok(p) => p,
         Err(msg) => {
             return error_with_request_id(
@@ -59,6 +64,15 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             );
         }
     };
+
+    // Aside X1: a combo turn skips targets still cooling from an earlier pre-output failure.
+    if let Some(combo_id) = plan.combo_id.clone()
+        && let Err(wait) = state
+            .combo_cooldowns()
+            .filter_plan(&combo_id, &mut plan, Instant::now())
+    {
+        return combo_unavailable_response(wait, &request_id);
+    }
 
     let expect_stream = payload_val
         .get("stream")
@@ -88,7 +102,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
     let mut coord = build_coordinator(&plan);
     let mut ordinal = 0usize;
     // CR#18: Track upstream Content-Type and safe headers alongside status/body so budget exhaustion preserves them.
-    let mut last_error_response: Option<(StatusCode, String, Option<HeaderMap>, Bytes, Option<String>)> = None;
+    let mut last_error_response: Option<LastErrorResponse> = None;
 
     for (target_idx, target) in plan.targets.iter().enumerate() {
         if ordinal > 0 && !coord.can_replay() {
@@ -110,6 +124,10 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             configured_attempts
         };
 
+        let mut attempted = false;
+        // Retry-After of this target's latest failed attempt; feeds only the cooldown and is
+        // never forwarded on a fallback response.
+        let mut cooldown_retry_after: Option<HeaderValue> = None;
         for local_try in 0..max_target_attempts {
             let has_more_local_retries = local_try + 1 < max_target_attempts;
             let send_class = if ordinal == 0 {
@@ -131,6 +149,8 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             }
 
             ordinal += 1;
+            attempted = true;
+            cooldown_retry_after = None;
             let attempt_start = Instant::now();
             guard.in_flight = Some(InFlightAttempt {
                 ordinal,
@@ -263,6 +283,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             if !upstream.status.is_success() {
                 let content_type = header_content_type(&upstream);
                 let upstream_headers = upstream.headers.clone();
+                cooldown_retry_after = upstream_headers.get(RETRY_AFTER).cloned();
                 let body_bytes = match upstream.collect_bytes(&cancel).await {
                     Ok(b) => b,
                     Err(UpstreamError::Cancelled) => {
@@ -314,6 +335,9 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     break;
                 }
 
+                if is_retryable_http_status(http_status) {
+                    cool_failed_target(&state, &plan, target, cooldown_retry_after.as_ref());
+                }
                 let (_turn_guard, attempts) = guard.disarm();
                 record_non_stream_final(
                     &state,
@@ -432,6 +456,8 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
 
             // HTTP 200 SSE stream: preflight ONLY when failover targets remain.
             if has_more_targets && coord.can_replay() {
+                // Preflight consumes `upstream`; keep its Retry-After for a cooldown.
+                let sse_retry_after = upstream.headers.get(RETRY_AFTER).cloned();
                 match preflight_sse_stream(upstream, &mut coord, &cancel, state.sse_idle_timeout())
                     .await
                 {
@@ -441,6 +467,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                         stream_aborted,
                     } => {
                         guard.in_flight = None;
+                        cooldown_retry_after = sse_retry_after;
                         guard.attempts.push(failed_attempt(
                             ordinal,
                             target,
@@ -535,6 +562,10 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     cancel,
                 );
             }
+        }
+        // The target was abandoned after a pre-output failure: cool it for later turns.
+        if attempted {
+            cool_failed_target(&state, &plan, target, cooldown_retry_after.as_ref());
         }
     }
 

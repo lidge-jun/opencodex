@@ -2,6 +2,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { dispatchScenario } from "./scenarios";
 import {
+  isGateName,
   isScenarioId,
   type ControlInspectResponse,
   type ControlReleaseResponse,
@@ -41,6 +42,7 @@ function createEpoch(scenario: ScenarioId): EpochState {
     dispatchesByTarget: { p1: 0, p2: 0 },
     gates: {
       r01_completion: { released: false, waiters: new Set() },
+      r07c_rst: { released: false, waiters: new Set() },
     },
     activeAborts: new Set(),
     activeResponses: new Set(),
@@ -371,6 +373,10 @@ export async function startUpstreamServer(options?: {
             waiting: epoch.gates.r01_completion.waiters.size > 0,
             released: epoch.gates.r01_completion.released,
           },
+          r07c_rst: {
+            waiting: epoch.gates.r07c_rst.waiters.size > 0,
+            released: epoch.gates.r07c_rst.released,
+          },
         },
       };
       sendJson(res, 200, payload);
@@ -415,7 +421,7 @@ export async function startUpstreamServer(options?: {
       }
       const hasGate = "gate" in parsed.value;
       const gateName = hasGate ? parsed.value.gate : "r01_completion";
-      if (gateName !== "r01_completion") {
+      if (!isGateName(gateName)) {
         sendJson(res, 400, { ok: false, error: "unknown gate" });
         return;
       }
@@ -423,7 +429,7 @@ export async function startUpstreamServer(options?: {
         sendJson(res, 409, { ok: false, error: "release crossed reset epoch" });
         return;
       }
-      const gate = targetEpoch.gates.r01_completion;
+      const gate = targetEpoch.gates[gateName];
       const wasWaiting = gate.waiters.size > 0;
       gate.released = true;
       const waiters = Array.from(gate.waiters);

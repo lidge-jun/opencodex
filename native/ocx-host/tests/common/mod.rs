@@ -190,6 +190,7 @@ pub fn make_host_config(p1_port: u16, p2_port: u16) -> HostConfig {
         retry_on_reset: None,
         providers,
         combos,
+        dashboard_trusted_proxy: None,
     }
 }
 
@@ -231,7 +232,12 @@ pub async fn send_http(
     let resp = sender.send_request(req).await.expect("send req");
     let status = resp.status();
     let headers = resp.headers().clone();
-    let bytes = resp.into_body().collect().await.expect("collect").to_bytes();
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .expect("collect")
+        .to_bytes();
     (status, headers, bytes)
 }
 

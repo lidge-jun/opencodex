@@ -868,8 +868,11 @@ async function runR07C(ctx: ScenarioContext): Promise<void> {
     delta: "before-rst",
   }, abortSignal))) return;
 
-  const stillAlive = await delayAbortable(20, abortSignal);
-  if (!stillAlive) return;
+  // Inject the RST only after the client has received the pre-RST delta through the engine.
+  // A fixed delay raced the engine's socket read: on macOS loopback an RST discards bytes the
+  // peer has not read yet, so "before-rst" could vanish before the engine ever saw it.
+  const released = await ctx.waitForGate("r07c_rst", abortSignal);
+  if (!released || isWritableClosed(res, abortSignal)) return;
 
   const socket = req.socket ?? res.socket;
   if (!socket || socket.destroyed || typeof socket.resetAndDestroy !== "function") {
