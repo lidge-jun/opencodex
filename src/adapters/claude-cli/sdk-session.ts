@@ -935,11 +935,8 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
   ): Promise<{ retryResume?: true; retryFresh?: true }> => {
     let workspace: ClaudeSessionWorkspace;
     if (mode.kind === "fresh") {
-      // A failed reap or --resume consumed the claim. Protect retries as well as this replay.
-      if (claimed) {
-        keepClaudeFallbackHistory(owner, { fingerprint, expectedHashes: claimed.prefixHashes }, deps);
-        if (refuseLossyClaudeReplay(input)) return {};
-      }
+      // Claiming the session retained its original prefix and deadline for retries.
+      if (claimed && refuseLossyClaudeReplay(input)) return {};
       const staged = await createSessionWorkspace(stagedSystemPrompt, toolBridge, writeToolBridgeFile);
       if (!staged.ok) {
         emit(staged.error);

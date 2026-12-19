@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { claudeTranscriptCapacity, createTranscriptAdmission, projectHasTranscriptCapacity } from "../../src/adapters/claude-cli/transcript-capacity";
+import {
+  clearClaudeCliSessionsForTests, getClaudeContinuityHistory, getClaudeSessionHistory, keepClaudeSession,
+} from "../../src/adapters/claude-cli/session-pool";
 import { Readable, Writable } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -432,6 +435,43 @@ describe("claude-cli runTurn fails closed before any spawn", () => {
 });
 
 describe("claude-cli transcript storage", () => {
+  test("an evicted prefix keeps the original deadline and never acquires a second timer", async () => {
+    const owner = { key: "original", signal: new AbortController().signal };
+    const other = { key: "replacement", signal: new AbortController().signal };
+    const timers = new Map<object, () => void>();
+    const options = {
+      maxKeptSessions: 1,
+      setTimeout: ((fire: () => void) => {
+        const ticket = {};
+        timers.set(ticket, fire);
+        return ticket;
+      }) as unknown as typeof setTimeout,
+      clearTimeout: ((ticket: object) => timers.delete(ticket)) as unknown as typeof clearTimeout,
+    };
+    const session = {
+      sessionId: "test",
+      fingerprint: { modelId: "test", effort: "", thinkingKey: "", systemKey: "", toolsKey: "", envKey: "" },
+      expectedHashes: ["prefix"],
+      workspace: { dir: "unused", promptFile: "unused", remove: async () => {} },
+    };
+    try {
+      keepClaudeSession(owner, session, options);
+      const original = getClaudeSessionHistory(owner);
+      const [timer, expire] = [...timers][0]!;
+      keepClaudeSession(other, session, options);
+      expect(getClaudeSessionHistory(owner)).toBeUndefined();
+      expect(getClaudeContinuityHistory(owner)).toBe(original);
+      expect(timers.size).toBe(2);
+      expect(timers.delete(timer)).toBe(true);
+      expire();
+      expect(getClaudeContinuityHistory(owner)).toBeUndefined();
+      expect(getClaudeSessionHistory(other)).toBeDefined();
+    } finally {
+      await clearClaudeCliSessionsForTests();
+    }
+    expect(timers.size).toBe(0);
+  });
+
   test("a busy inventory keeps timed-out slots until drain and admits a later retry", async () => {
     let release!: (value: boolean) => void;
     const stalled = new Promise<boolean>(resolve => { release = resolve; });

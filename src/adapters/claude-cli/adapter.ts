@@ -21,7 +21,7 @@ import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stable
 import { parseValidAutoCompactWindow } from "./stream-control";
 import { prepareClaudeReplay, refuseLossyClaudeReplay, runPersistentClaudeTurn, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
 import { claudeTranscriptCapacity, type TranscriptAdmission, waitForTranscriptCapacity } from "./transcript-capacity";
-import { getClaudeReplayHistories, keepClaudeFallbackHistory } from "./session-pool";
+import { getClaudeReplayHistories } from "./session-pool";
 export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
@@ -412,7 +412,6 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           return;
         }
         if (replay.matched && refuseLossyClaudeReplay(turn, storage === "busy")) {
-          keepClaudeFallbackHistory(owner, replay.matched, deps);
           return;
         }
         if (storage === true) {

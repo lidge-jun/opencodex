@@ -281,6 +281,9 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
   for (const capacity of [true, false, "busy"] as const) {
     test(`eviction during transcript check (${capacity}) refuses lossy replay before dispatch`, async () => {
       const { adapter, follow, state } = await startSession();
+      const peer = makeOwner("unrelated").owner;
+      const history = getClaudeContinuityHistory(follow._acpResumeOwner!)!;
+      keepClaudeFallbackHistory(peer, history, { maxKeptSessions: 1 }, { observedSession: undefined });
       const other = makeParsed({ _acpResumeOwner: makeOwner("other").owner });
       state.check = async () => {
         // Let another owner fill the one-entry pool while this check is pending.
@@ -292,10 +295,9 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
       expect(await runTurn(adapter, follow)).toEqual([expect.objectContaining(capacity === "busy"
         ? { type: "error", status: 503, code: "claude_transcript_check_busy", retryable: true }
         : { type: "error", status: 413, code: "context_length_exceeded", retryable: false })]);
-      // The check consumed the last persistent snapshot. A retry must not truncate silently.
+      expect(getClaudeContinuityHistory(peer)).toBe(history);
       expect((await runTurn(adapter, follow)).at(-1)).toMatchObject({ type: "error", status: 413 });
-      expect(state.sends).toBe(2);
-      expect(state.spawns).toBe(2);
+      expect([state.sends, state.spawns]).toEqual([2, 2]);
     });
   }
 
@@ -387,7 +389,7 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
     expect(getClaudeContinuityHistory(follow._acpResumeOwner!)?.expectedHashes).toHaveLength(6);
   });
 
-  test("a late stateless completion or refusal cannot shadow a newer persistent session", async () => {
+  test("a late stateless completion cannot shadow a newer persistent session", async () => {
     const { adapter, follow } = await startSession("small");
     const owner = follow._acpResumeOwner!;
     const old = getClaudeContinuityHistory(owner)!;
@@ -395,8 +397,6 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
     const latest = getClaudeContinuityHistory(owner)!;
     expect(latest.expectedHashes).toHaveLength(4);
     keepClaudeFallbackHistory(owner, old, {}, { observedSession: old });
-    expect(getClaudeContinuityHistory(owner)).toBe(latest);
-    keepClaudeFallbackHistory(owner, old, {});
     expect(getClaudeContinuityHistory(owner)).toBe(latest);
   });
 

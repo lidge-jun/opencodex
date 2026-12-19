@@ -47,6 +47,7 @@ export interface ClaudeSessionHistory {
 
 interface KeptClaudeSession<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
   ownerKey: string;
+  historyLimit: number;
   lifetime: AbortSignal;
   sessionId: string;
   history: ClaudeSessionHistory;
@@ -89,10 +90,11 @@ export interface KeepClaudeSessionInput<TLive extends LiveClaudeHandle = LiveCla
 const keptSessions = new Map<string, KeptClaudeSession>();
 // A stateless success may outlive the original session. Retain only its immutable
 // prefix for loss checks, never a session ID, workspace, child or authority to resume.
-type ReplayCheckpoint = Pick<KeptClaudeSession, "lifetime" | "history" | "timer" | "clearTimeoutFn"> & {
-  refused?: ClaudeSessionHistory;
-};
+type ReplayCheckpoint = Pick<KeptClaudeSession, "lifetime" | "history" | "timer" | "clearTimeoutFn">;
 const fallbackHistories = new Map<string, ReplayCheckpoint>();
+// A claimed or capacity-evicted session leaves only its hashes and original deadline.
+// These entries never compete with completed stateless turns.
+const detachedHistories = new Map<string, ReplayCheckpoint>();
 const pendingRetirements = new Set<Promise<void>>();
 const observedLifetimes = new WeakSet<AbortSignal>();
 
@@ -146,7 +148,7 @@ function dropLive(entry: KeptClaudeSession): { reaping: Promise<void>; live?: Li
 }
 
 function retireKept(entry: KeptClaudeSession, removeWorkspace = true): Promise<void> {
-  entry.clearTimeoutFn(entry.timer);
+  if (detachedHistories.get(entry.ownerKey)?.timer !== entry.timer) entry.clearTimeoutFn(entry.timer);
   if (entry.liveTimer !== undefined) {
     entry.clearTimeoutFn(entry.liveTimer);
     entry.liveTimer = undefined;
@@ -179,22 +181,46 @@ export function getClaudeSessionHistory(owner: ClaudeResumeOwner): ClaudeSession
 
 /** Only the middle entry belongs to a resumable session. The others protect replay. */
 export function getClaudeReplayHistories(owner: ClaudeResumeOwner) {
-  const fallback = fallbackHistories.get(owner.key);
-  const checkpoint = !owner.signal.aborted && fallback?.lifetime === owner.signal ? fallback : undefined;
-  return [checkpoint?.history, getClaudeSessionHistory(owner), checkpoint?.refused] as const;
+  function prefix(pool: Map<string, ReplayCheckpoint>) {
+    const record = pool.get(owner.key);
+    return !owner.signal.aborted && record?.lifetime === owner.signal ? record.history : undefined;
+  }
+  return [prefix(fallbackHistories), getClaudeSessionHistory(owner), prefix(detachedHistories)] as const;
 }
 
 export function getClaudeContinuityHistory(owner: ClaudeResumeOwner): ClaudeSessionHistory | undefined {
   // A successful stateless continuation can be newer than the resumable session.
-  const [checkpoint, session] = getClaudeReplayHistories(owner);
-  return checkpoint ?? session;
+  const [checkpoint, session, detached] = getClaudeReplayHistories(owner);
+  return checkpoint ?? session ?? detached;
 }
 
-function forgetFallback(key: string): void {
-  const entry = fallbackHistories.get(key);
+function forgetCheckpoint(pool: Map<string, ReplayCheckpoint>, key: string): void {
+  const entry = pool.get(key);
   if (!entry) return;
   entry.clearTimeoutFn(entry.timer);
-  fallbackHistories.delete(key);
+  pool.delete(key);
+}
+
+function detachHistory(entry: KeptClaudeSession): void {
+  const { ownerKey, lifetime, history, timer, clearTimeoutFn, historyLimit } = entry;
+  forgetCheckpoint(detachedHistories, ownerKey);
+  while (detachedHistories.size >= historyLimit) {
+    forgetCheckpoint(detachedHistories, detachedHistories.keys().next().value!);
+  }
+  detachedHistories.set(ownerKey, { lifetime, history, timer, clearTimeoutFn });
+}
+
+// Capture only the key and timer so detached history cannot keep a workspace or child alive.
+function scheduleExpiry(key: string, ttl: number, schedule: typeof setTimeout) {
+  const timer = schedule(() => {
+    if (detachedHistories.get(key)?.timer === timer) detachedHistories.delete(key);
+    const current = keptSessions.get(key);
+    if (current?.timer !== timer) return;
+    keptSessions.delete(key);
+    void retireKept(current);
+  }, ttl);
+  (timer as { unref?: () => void }).unref?.();
+  return timer;
 }
 
 function observeSessionLifetime(lifetime: AbortSignal): void {
@@ -202,8 +228,8 @@ function observeSessionLifetime(lifetime: AbortSignal): void {
   if (observedLifetimes.has(lifetime)) return;
   observedLifetimes.add(lifetime);
   lifetime.addEventListener("abort", () => {
-    for (const [key, entry] of fallbackHistories) {
-      if (entry.lifetime === lifetime) forgetFallback(key);
+    for (const pool of [fallbackHistories, detachedHistories]) {
+      for (const [key, entry] of pool) if (entry.lifetime === lifetime) forgetCheckpoint(pool, key);
     }
     for (const [key, entry] of keptSessions) {
       if (entry.lifetime !== lifetime) continue;
@@ -213,12 +239,12 @@ function observeSessionLifetime(lifetime: AbortSignal): void {
   }, { once: true });
 }
 
-/** One stateless prefix per owner, in completion order. A refusal only restores a lost snapshot. */
+/** Only a completed stateless turn can allocate or replace a stateless checkpoint. */
 export function keepClaudeFallbackHistory(
   owner: ClaudeResumeOwner,
   history: ClaudeSessionHistory,
   options: ClaudeSessionPoolOptions,
-  completion?: { observedSession: ClaudeSessionHistory | undefined },
+  completion: { observedSession: ClaudeSessionHistory | undefined },
 ): void {
   const { key, signal } = owner;
   if (signal.aborted || didRunOptionalShutdownHooks()) return;
@@ -226,17 +252,11 @@ export function keepClaudeFallbackHistory(
   if (fallback && fallback.lifetime !== signal) return;
   // Concurrent stateless starts may replace each other, but never shadow a newer real session.
   const session = keptSessions.get(key);
-  if (session && (session.lifetime !== signal || session.history !== completion?.observedSession)) return;
-  if (fallback && !completion) {
-    // A session can expire while capacity is checked. Preserve its matching prefix for
-    // retries alongside the last stateless success, without extending the timer.
-    if (fallback.history !== history) fallback.refused ??= history;
-    return;
-  }
+  if (session && (session.lifetime !== signal || session.history !== completion.observedSession)) return;
   observeSessionLifetime(signal);
-  forgetFallback(key);
+  forgetCheckpoint(fallbackHistories, key);
   const limit = Math.max(1, options.maxKeptSessions ?? CLAUDE_MAX_KEPT_SESSIONS);
-  while (fallbackHistories.size >= limit) forgetFallback(fallbackHistories.keys().next().value!);
+  while (fallbackHistories.size >= limit) forgetCheckpoint(fallbackHistories, fallbackHistories.keys().next().value!);
   const timer = (options.setTimeout ?? setTimeout)(() => {
     if (fallbackHistories.get(key)?.timer === timer) fallbackHistories.delete(key);
   }, Math.max(1, options.resumeTtlMs ?? CLAUDE_RESUME_TTL_MS));
@@ -281,7 +301,7 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
 
   const prefixMatches = matchesClaudeSession(owner, fingerprint, nonDeveloperMessages, entry.history);
   keptSessions.delete(owner.key);
-  entry.clearTimeoutFn(entry.timer);
+  if (prefixMatches) detachHistory(entry);
   if (entry.liveTimer !== undefined) {
     entry.clearTimeoutFn(entry.liveTimer);
     entry.liveTimer = undefined;
@@ -363,7 +383,8 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
   }
 
   observeSessionLifetime(owner.signal);
-  forgetFallback(owner.key);
+  forgetCheckpoint(fallbackHistories, owner.key);
+  forgetCheckpoint(detachedHistories, owner.key);
   const existing = keptSessions.get(owner.key);
   if (existing) {
     keptSessions.delete(owner.key);
@@ -375,19 +396,15 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
     if (oldestKey === undefined) break;
     const oldest = keptSessions.get(oldestKey);
     keptSessions.delete(oldestKey);
-    if (oldest) void retireKept(oldest);
+    if (oldest) {
+      detachHistory(oldest);
+      void retireKept(oldest);
+    }
   }
-
-  const timer = setTimeoutFn(() => {
-    const current = keptSessions.get(owner.key);
-    if (current !== entry) return;
-    keptSessions.delete(owner.key);
-    void retireKept(current);
-  }, resumeTtlMs);
-  (timer as { unref?: () => void }).unref?.();
 
   const entry: KeptClaudeSession = {
     ownerKey: owner.key,
+    historyLimit: maxKeptSessions,
     lifetime: owner.signal,
     sessionId: session.sessionId,
     history: Object.freeze({
@@ -395,7 +412,7 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
       expectedHashes: Object.freeze([...session.expectedHashes]),
     }),
     workspace: session.workspace,
-    timer,
+    timer: scheduleExpiry(owner.key, resumeTtlMs, setTimeoutFn),
     clearTimeoutFn,
   };
 
@@ -439,7 +456,9 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
 
 /** Retire every kept persistent session and await all in-flight retirements. */
 export async function retireAllClaudeSessions(): Promise<void> {
-  for (const key of fallbackHistories.keys()) forgetFallback(key);
+  for (const pool of [fallbackHistories, detachedHistories]) {
+    for (const key of pool.keys()) forgetCheckpoint(pool, key);
+  }
   while (keptSessions.size > 0 || pendingRetirements.size > 0) {
     const entries = [...keptSessions.values()];
     keptSessions.clear();
