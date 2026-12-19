@@ -22,14 +22,17 @@ same pinned command preserves its origin. See `tests/codex-integration/codex-run
 Client catalog writes that prove the selected CLI incompatible may select a strictly newer
 installed CLI only after observing a compatible ladder. A nonblank `CODEX_CLI_PATH` precludes automatic recovery;
 otherwise the selected runtime's incompatibility is re-proven after the selection bytes and override
-are captured, and they must still match under the (process-local) selection gate before the
+are captured, and they must still match under both selection locks before the
 replacement is persisted. Discovery includes native npm vendors and the app-server-daemon/standalone
 `current` links; release directories are added only for full discovery and limited to the three
 newest per root even if those executables fail to probe. Under full discovery, a configured runtime
 that no longer runs, pinned or not, hands over to the newest working candidate; a priority-only
 resolve may first select an earlier valid candidate such as a PATH CLI. Connected sync and
 readiness probe the runtime without saving the selection, so a temporary override cannot
-overwrite a pin before recovery takes its snapshot. The catalog gate passes the version
+overwrite a pin before recovery takes its snapshot. On a compatible catalog, the default
+connected sync gate saves a different absolute environment command as a discovery for
+other consumers. It preserves a matching pin and rejects a relative command or a changed
+selection. Readiness never commits a selection. The catalog gate passes the version
 observed with the rejected ladder to recovery. Hub and Link connect use the same
 read-only observation in `src/cli/connect.ts`, even before a selection exists. After recovery,
 readiness resolves the current CLI again. Any replacement must be strictly newer
@@ -44,10 +47,12 @@ npm roots and the bare fallback are excluded. On Windows, discovery reads `LOCAL
 discovery in memory. The proposed command and version must still verify, and the effective
 runtime must accept the catalog. If an existing install could supersede the proposed discovery
 but fails ownership verification, recovery refuses confirmation without probing that install.
-Before authorizing the catalog, recovery rechecks the saved command, version and effective ladder
-under the process-local gate after a replacement. On failure it refuses the catalog and restores
-the previous selection or absence only if the file still matches the bytes it wrote. A different
-writer's observed change survives. The gate does not cover external installers or the later catalog write.
+Runtime selection writes take the process-local CLI update gate and a nonblocking advisory
+file lock on `codex-runtime.json`. Pin, clear and conditional replacement share that lock
+across cooperating processes. Recovery holds both from the selection comparison through
+confirmation of the effective CLI and any rollback. It restores the previous selection or
+absence only if the file still matches the bytes it wrote. A nonparticipating editor can
+still race a final filesystem operation. Neither lock covers the later catalog write.
 The recovery and race cases are covered by `tests/codex-integration/codex-runtime-recovery.test.ts`.
 
 Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the

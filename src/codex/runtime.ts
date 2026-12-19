@@ -19,6 +19,7 @@ import {
   CodexCliSelectionMutationBusyError,
 } from "./cli-update-selection-gate";
 import { resolveCodexHomeDir } from "./home";
+import { withConfigWriteLock } from "./config-write-lock";
 import { decodeOverlayState } from "./shim-state-file";
 import { redactSecretString, redactUserPath } from "../lib/redact";
 import { SUBPROCESS_KILL_GRACE_MS, waitForSubprocessExit } from "../lib/bounded-subprocess";
@@ -427,6 +428,11 @@ export function persistCodexRuntime(
   deps: ResolveCodexRuntimeDeps = {},
   origin: CodexRuntimePinOrigin = "pinned",
 ): void {
+  withSelectionWrite(deps, () => writeCodexRuntimeSelection(runtimeSelectionBytes(runtime, deps, origin), deps));
+}
+
+/** The worker gate and the advisory file lock protect different sets of writers. */
+function withSelectionWrite<T>(deps: ResolveCodexRuntimeDeps, commit: () => T, onMissingParent?: () => T): T {
   // A cli-update worker holds the shared selection gate from its final process
   // scan through its installer spawn; this write must not slip into that
   // window, so a held gate is an immediate busy rather than a wait. Checked
@@ -435,7 +441,13 @@ export function persistCodexRuntime(
   const selectionWrite = beginCodexCliSelectionParentWrite(deps.configDir);
   if (!selectionWrite.entered) throw new CodexCliSelectionMutationBusyError();
   try {
-    writeCodexRuntimeSelection(runtimeSelectionBytes(runtime, deps, origin), deps);
+    const dir = deps.configDir ?? getConfigDir();
+    if (!onMissingParent) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const result = withConfigWriteLock(codexRuntimeStatePath(dir), commit);
+    if (result.ok) return result.value;
+    if (result.error === "locked") throw new CodexCliSelectionMutationBusyError();
+    if (onMissingParent && result.error === "missing-parent") return onMissingParent();
+    throw new Error("Cannot lock the Codex runtime selection file.");
   } finally {
     selectionWrite.exit();
   }
@@ -455,7 +467,6 @@ function runtimeSelectionBytes(runtime: ResolvedCodexRuntime, deps: ResolveCodex
 
 function writeCodexRuntimeSelection(bytes: string | null, deps: ResolveCodexRuntimeDeps): void {
   const configDir = deps.configDir ?? getConfigDir();
-  if (bytes !== null) mkdirSync(configDir, { recursive: true, mode: 0o700 });
   // Invalidate process authority before the persisted replacement is visible.
   clearCodexRuntimeResolveCache();
   if (bytes === null) unlinkSync(codexRuntimeStatePath(configDir));
@@ -478,16 +489,14 @@ export function observeCodexRuntimeSelection(deps: ResolveCodexRuntimeDeps = {})
 
 export function persistCodexRuntimeIfUnchanged(runtime: ResolvedCodexRuntime, observed: CodexRuntimeSelectionStamp,
   deps: ResolveCodexRuntimeDeps = {}, origin: CodexRuntimePinOrigin = "pinned", confirmSaved?: () => boolean): boolean {
-  const selectionWrite = beginCodexCliSelectionParentWrite(deps.configDir);
-  if (!selectionWrite.entered) throw new CodexCliSelectionMutationBusyError();
-  try {
+  return withSelectionWrite(deps, () => {
     const bytes = runtimeSelectionBytes(runtime, deps, origin);
     const current = observeCodexRuntimeSelection(deps);
     if (current.bytes !== observed.bytes || current.envPath !== observed.envPath) return false;
     writeCodexRuntimeSelection(bytes, deps);
     if (!confirmSaved) return true;
-    // Hold the process-local gate through the final probe. A different process can still
-    // change the selection, so only undo our own exact write on rejection or exception.
+    // Keep both locks through confirmation and rollback. A non-cooperating writer can
+    // still change the selection, so undo only our exact write on rejection or exception.
     let accepted = false;
     try {
       const saved = observeCodexRuntimeSelection(deps);
@@ -501,7 +510,7 @@ export function persistCodexRuntimeIfUnchanged(runtime: ResolvedCodexRuntime, ob
       }
     }
     return accepted;
-  } finally { selectionWrite.exit(); }
+  });
 }
 
 /**
@@ -515,9 +524,7 @@ export function clearPersistedCodexRuntime(deps: ResolveCodexRuntimeDeps = {}): 
   // Same gate as persistCodexRuntime, checked before the cache invalidation
   // and outside the swallowing catch: a busy refusal must stay an error, not
   // become a silent "already removed".
-  const selectionWrite = beginCodexCliSelectionParentWrite(deps.configDir);
-  if (!selectionWrite.entered) throw new CodexCliSelectionMutationBusyError();
-  try {
+  withSelectionWrite(deps, () => {
     const configDir = deps.configDir ?? getConfigDir();
     clearCodexRuntimeResolveCache();
     try {
@@ -533,9 +540,7 @@ export function clearPersistedCodexRuntime(deps: ResolveCodexRuntimeDeps = {}): 
         + ` (${code ?? "unknown error"}). It will be re-probed until the file is removed.`,
       );
     }
-  } finally {
-    selectionWrite.exit();
-  }
+  }, clearCodexRuntimeResolveCache);
 }
 
 export async function persistCodexRuntimeAsync(runtime: ResolvedCodexRuntime, deps: ResolveCodexRuntimeDeps = {},

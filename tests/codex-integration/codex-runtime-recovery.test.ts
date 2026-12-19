@@ -103,6 +103,86 @@ test("connected sync refuses an incompatible override without replacing the save
   }
 });
 
+test("connected sync makes a compatible override available to consumers without the override", async () => {
+  const f = fixture();
+  const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
+  const bundled = await import("../../src/codex/catalog/bundled");
+  const observe = bundled.loadBundledCatalogObservation;
+  const env: NodeJS.ProcessEnv = { ...f.deps.env, CODEX_CLI_PATH: f.newer };
+  const probes: string[] = [];
+  const observation = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
+    ...f.deps, ...opts, env,
+    execFileSync(file, args) {
+      probes.push(file);
+      if (args[0] !== "debug") return f.deps.execFileSync(file);
+      return JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
+        default_reasoning_level: file === f.newer ? "max" : "high" }] });
+    },
+  }));
+  try {
+    expect(inspectClientCatalogReadiness("present", catalog).kind).toBe("ready");
+    expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.old);
+    probes.length = 0;
+    assertClientCatalogCompatible(catalog);
+    expect(probes).toEqual([f.newer, f.newer]);
+    expect(loadPersistedCodexRuntime(f.deps)).toMatchObject({
+      command: f.newer, selectedVersion: "0.178.0", origin: "discovered",
+    });
+    delete env.CODEX_CLI_PATH;
+    expect(inspectClientCatalogReadiness("present", catalog).kind).toBe("ready");
+  } finally {
+    observation.mockRestore();
+  }
+});
+
+test("connected sync preserves a matching pin and refuses to share a PATH-dependent override", async () => {
+  const f = fixture();
+  const path = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(path, "utf8");
+  const bundled = await import("../../src/codex/catalog/bundled");
+  const observe = bundled.loadBundledCatalogObservation;
+  const env = { ...f.deps.env, CODEX_CLI_PATH: f.old };
+  const observation = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
+    ...f.deps, ...opts, env,
+    execFileSync(file, args) {
+      if (args[0] !== "debug") return file === "codex" ? "codex-cli 0.178.0" : f.deps.execFileSync(file);
+      return JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
+        default_reasoning_level: "persistent" }] });
+    },
+  }));
+  try {
+    assertClientCatalogCompatible(body);
+    expect(readFileSync(path, "utf8")).toBe(before);
+    env.CODEX_CLI_PATH = "codex";
+    expect(() => assertClientCatalogCompatible(body)).toThrow("absolute CODEX_CLI_PATH");
+    expect(readFileSync(path, "utf8")).toBe(before);
+  } finally {
+    observation.mockRestore();
+  }
+});
+
+test("connected sync refuses a compatible override when the saved selection changes during its probe", async () => {
+  const f = fixture();
+  const bundled = await import("../../src/codex/catalog/bundled");
+  const observe = bundled.loadBundledCatalogObservation;
+  const other = join(f.root, "other", "codex");
+  const observation = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
+    ...f.deps, ...opts, env: { ...f.deps.env, CODEX_CLI_PATH: f.newer },
+    execFileSync(file, args) {
+      if (args[0] !== "debug") return f.deps.execFileSync(file);
+      persistCodexRuntime({ command: other, version: "0.179.0", source: "configured" }, f.deps);
+      return JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
+        default_reasoning_level: "persistent" }] });
+    },
+  }));
+  try {
+    expect(() => assertClientCatalogCompatible(body)).toThrow("Codex runtime selection changed");
+    expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(other);
+  } finally {
+    observation.mockRestore();
+  }
+});
+
 test("recovery restricts both discovery and confirmation to the pin and trusted installs", () => {
   const f = fixture();
   const pathDir = join(f.root, "other", "bin");
@@ -122,6 +202,61 @@ test("recovery restricts both discovery and confirmation to the pin and trusted 
   for (const path of [vendor, shim, join(pathDir, "codex"), "codex"]) expect(checked.has(path)).toBe(false);
   expect(probed).toEqual(new Set([f.old, f.newer]));
 });
+
+test("priority-only resolution after recovery skips newer PATH launchers and PATH-only npm vendors", () => {
+  const f = fixture("discovered");
+  const bin = join(f.root, "path", "bin");
+  const launcher = join(bin, "codex");
+  const vendor = join(bin, "../lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex");
+  for (const path of [launcher, vendor]) {
+    mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "fixture"); chmodSync(path, 0o755);
+  }
+  const probed = new Set<string>();
+  const deps = {
+    ...f.deps, env: { ...f.deps.env, PATH: bin },
+    execFileSync(file: string) {
+      probed.add(file);
+      return file === launcher || file === vendor ? "codex-cli 0.190.0" : f.deps.execFileSync(file);
+    },
+  };
+  expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps).kind).toBe("repinned");
+  expect(loadPersistedCodexRuntime(deps)?.origin).toBe("discovered");
+  expect(resolveCodexRuntime({ ...deps, discoverAlternatives: false }).runtime.command).toBe(f.newer);
+  expect(probed).toEqual(new Set([f.old, f.newer]));
+  // Positive control: both incompatible binaries are visible to full discovery.
+  expect(resolveCodexRuntime({ ...deps, discoverAlternatives: true }).runtime.version).toBe("0.190.0");
+  expect(probed.has(launcher)).toBe(true);
+  expect(probed.has(vendor)).toBe(true);
+});
+
+test("another CLI cannot pin, clear or replace a tentative selection before rollback", async () => {
+  const f = fixture();
+  const runtime = await import("../../src/codex/runtime");
+  const before = runtime.observeCodexRuntimeSelection(f.deps);
+  const chosen = { command: f.newer, version: "0.178.0", source: "installed" as const };
+  const accepted = runtime.persistCodexRuntimeIfUnchanged(chosen, before, f.deps, "discovered", () => {
+    const child = Bun.spawnSync([process.execPath, "-e", `
+      import * as api from ${JSON.stringify(import.meta.resolve("../../src/codex/runtime.ts"))};
+      const d = { configDir: ${JSON.stringify(f.configDir)} };
+      const other = { command: "another-cli", version: "0.180.0", source: "configured" };
+      const actions = [
+        () => api.persistCodexRuntime(other, d),
+        () => api.clearPersistedCodexRuntime(d),
+        () => api.persistCodexRuntimeIfUnchanged(other, api.observeCodexRuntimeSelection(d), d),
+      ];
+      for (const write of actions) {
+        try { write(); process.exit(2); }
+        catch (e) { if (e.name !== "CodexCliSelectionMutationBusyError") throw e; }
+      }
+    `], { timeout: 10000, stdout: "pipe", stderr: "pipe" });
+    expect(child.exitCode).toBe(0);
+    return false;
+  });
+  expect(accepted).toBe(false);
+  expect(runtime.observeCodexRuntimeSelection(f.deps)).toEqual(before);
+  persistCodexRuntime(chosen, f.deps);
+  expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.newer);
+}, 15000);
 
 test("no verified selection leaves the catalog and saved discovery alone", () => {
   const f = fixture("discovered");

@@ -135,13 +135,17 @@ export function assertClientCatalogCompatible(body: string, deps: CatalogCompati
   // Keep the version paired with the rejected ladder. The probe must not replace a pin
   // before recovery snapshots it, and recovery cannot safely re-probe PATH or a shim.
   let incumbentVersion: string | null = null;
+  let persistOverride: (() => void) | undefined;
   const assessment = assessClientCatalogCompatibility(body, {
     supportedEfforts: deps.supportedEfforts ?? (() => {
-      const observation = loadBundledCatalogObservation({ persistSelection: false });
+      const observation = loadBundledCatalogObservation({ persistSelection: "defer-override" });
       incumbentVersion = observation.observedVersion;
+      persistOverride = observation.persistOverride;
       return codexSupportedReasoningEfforts(observation);
     }),
   });
+  // Other consumers of the shared file may not inherit this invocation's CODEX_CLI_PATH.
+  if (assessment.kind === "compatible") persistOverride?.();
   if (assessment.kind !== "incompatible") return;
   const recover = deps.recoverRuntime ?? (deps.supportedEfforts ? undefined :
     (accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, { incumbentVersion }))));

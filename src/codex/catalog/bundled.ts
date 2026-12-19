@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
 import { CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, readRootTomlString, resolveCodexConfigPath } from "../paths";
 import { clearModelCache, DEFAULT_MODEL_CACHE_TTL_MS, getFreshCached, getStaleCached, isModelsFetchCoolingDown, markModelsFetchFailure, setCached } from "../model-cache";
@@ -41,8 +41,10 @@ import { validatedCodexExecInvocation, validatedCodexExecInvocationAsync } from 
 import { macCodexAppCommands } from "../mac-app-bundle";
 import { isPlainObject } from "../../lib/plain-data";
 import {
+  observeCodexRuntimeSelection,
   parsePersistedCodexRuntime,
   peekCodexRuntimeProcessCache,
+  persistCodexRuntimeIfUnchanged,
   resolveCodexRuntime,
   resolveAndPersistCodexRuntime,
   resolveAndPersistCodexRuntimeAsync,
@@ -444,17 +446,22 @@ export function loadBundledCodexCatalog(deps: BundledCatalogDeps = {}): Readonly
 }
 
 export function loadBundledCatalogObservation(
-  deps: BundledCatalogDeps & { persistSelection?: boolean } = {},
-): BundledCatalogObservation {
+  deps: BundledCatalogDeps & { persistSelection?: boolean | "defer-override" } = {},
+): BundledCatalogObservation & { persistOverride?: () => void } {
   const useCache = !deps.commandCandidates && !deps.execFileSync && !deps.execFile && !deps.configDir && !deps.env;
-  const resolve = deps.persistSelection === false ? resolveCodexRuntime : resolveAndPersistCodexRuntime;
-  const resolved = deps.commandCandidates ? null : resolve(bundledRuntimeDeps(deps));
-  const inputs = codexRuntimeSelectionIdentity(bundledRuntimeDeps(deps));
+  const runtimeDeps = bundledRuntimeDeps(deps);
+  const stamp = deps.persistSelection === "defer-override" && !deps.commandCandidates
+    && (deps.env ?? process.env).CODEX_CLI_PATH?.trim() ? observeCodexRuntimeSelection(runtimeDeps) : null;
+  const resolve = deps.persistSelection === false || deps.persistSelection === "defer-override"
+    ? resolveCodexRuntime : resolveAndPersistCodexRuntime;
+  const resolved = deps.commandCandidates ? null : resolve(runtimeDeps);
+  const inputs = codexRuntimeSelectionIdentity(runtimeDeps);
+  const current = () => inputs === codexRuntimeSelectionIdentity(runtimeDeps);
   const candidates = unique(bundledCatalogCandidates(deps, resolved));
   const version = candidates.length === 1 ? (resolved?.runtime ?? deps.selectedRuntime)?.version ?? null : null;
   const steps = bundledCatalogSteps(candidates,
     useCache ? bundledRuntimeKey(resolved!.runtime) : null, version,
-    () => inputs === codexRuntimeSelectionIdentity(bundledRuntimeDeps(deps)));
+    current);
   let step = steps.next();
   while (!step.done) {
     let output: string | null = null;
@@ -462,7 +469,20 @@ export function loadBundledCatalogObservation(
     catch { /* try next candidate */ }
     step = steps.next(output);
   }
-  return { observedCatalog: step.value, observedVersion: step.value ? version : null };
+  const observation = { observedCatalog: step.value, observedVersion: step.value ? version : null };
+  const runtime = resolved?.runtime;
+  if (!stamp || runtime?.source !== "environment") return observation;
+  // A changed selection invalidates even a null observation: the probe may have
+  // stopped early, which would otherwise let sync publish an unverified catalog.
+  const changed = "Codex runtime selection changed during catalog sync. Retry sync.";
+  const after = observeCodexRuntimeSelection(runtimeDeps);
+  if (after.bytes !== stamp.bytes || after.envPath !== stamp.envPath) throw new Error(changed);
+  return { ...observation, persistOverride() {
+    // Bare commands and relative paths can select different binaries in another process.
+    if (!isAbsolute(runtime.command)) throw new Error("Use an absolute CODEX_CLI_PATH for catalog sync.");
+    if (stamp.bytes && parsePersistedCodexRuntime(stamp.bytes)?.command === runtime.command) return;
+    if (!persistCodexRuntimeIfUnchanged(runtime, stamp, runtimeDeps, "discovered")) throw new Error(changed);
+  } };
 }
 
 /** Same candidate/parser authority, with version and bundled-model execs off the event loop. */
