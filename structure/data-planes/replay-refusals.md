@@ -189,8 +189,9 @@ A vetoed opaque-state refusal is never rebuilt or resent. For xAI's exact HTTP 4
 decrypt refusal, `rememberVetoedReasoningCiphertextRejection` in
 `src/server/responses/core-opaque-recovery.ts` records digests of the reasoning ciphertext that
 request sent, keyed to the thread and serving identity for five minutes, and the original failure
-is returned unchanged. A later request from the client omits only those fragments and their item
-ids. Other statuses and wordings record nothing. See
+is returned unchanged. A later request from the client omits only the recorded fragments and their
+IDs. An observation that cannot be stored selectively leaves any prior entry and its expiry unchanged.
+Other statuses and wordings record nothing. See
 [xAI ciphertext refusals](../providers/xai-grok.md#reasoning-ciphertext-refusal).
 
 When an emergency compaction attempt carries a replay veto, compaction recovery publishes a

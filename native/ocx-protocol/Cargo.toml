@@ -1,0 +1,14 @@
+[package]
+name = "ocx-protocol"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[profile.dev]
+debug = false
+incremental = false
+
+[lints.rust]
+unsafe_code = "forbid"

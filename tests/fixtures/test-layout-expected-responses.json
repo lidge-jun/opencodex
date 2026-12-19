@@ -284,6 +284,7 @@
   "responses-reasoning-effort-diagnostics.test.ts": "responses",
   "responses-reasoning-effort-downgrade.test.ts": "responses",
   "responses-reasoning-summary-passthrough.test.ts": "responses",
+  "responses-relay-suffixed-opaque-recovery.test.ts": "responses",
   "responses-repeated-tool-outputs.test.ts": "responses",
   "responses-replay-metadata-principal.test.ts": "responses",
   "responses-replay-owner-storage.test.ts": "responses",

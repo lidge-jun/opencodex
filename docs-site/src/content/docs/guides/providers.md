@@ -142,6 +142,13 @@ For xAI Responses requests, OpenCodex removes the unsupported `output.encrypted_
 from `include`, including on the [US regional endpoint](https://docs.x.ai/developers/advanced-api-usage/regions).
 Other include entries are preserved; an empty result omits the field. Other providers are unaffected.
 
+If xAI returns HTTP 400 because it cannot decrypt earlier reasoning and disallows a retry,
+OpenCodex returns the error without resending. On your next request in the same thread to the
+same destination, model and account, it omits only matching reasoning fragments and their IDs.
+It remembers up to 256 distinct fingerprints for five minutes. If adding a refusal would exceed
+that limit, it keeps the previous selection unchanged, so the same error may recur.
+Compaction errors do not create these entries.
+
 ## Auth modes
 
 Provider configs accept three `authMode` values (`key` is the default). The built-in registry also
