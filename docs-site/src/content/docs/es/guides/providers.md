@@ -83,6 +83,10 @@ el reintento, OpenCodex devuelve el error sin repetir la solicitud. En tu siguie
 del mismo hilo, con el mismo destino, modelo y cuenta, omite solo los fragmentos coincidentes
 y sus identificadores. Conserva hasta 256 huellas distintas durante cinco minutos. Si el nuevo
 rechazo supera ese límite, mantiene la selección anterior y el error puede repetirse.
+La misma memoria se aplica a `/v1/responses/compact`: una siguiente compactación independiente en
+el mismo hilo y ruta de servicio omite los fragmentos rechazados y sus ID antes de compactar. Si
+solo queda razonamiento ilegible, el proxy devuelve `context_length_exceeded` y aconseja reanudar
+en el proveedor original o empezar desde un resumen legible.
 Los errores de compactación no generan estas entradas.
 
 <a id="auth-modes"></a>

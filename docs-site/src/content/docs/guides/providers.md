@@ -147,7 +147,10 @@ OpenCodex returns the error without resending. On your next request in the same 
 same destination, model and account, it omits only matching reasoning fragments and their IDs.
 It remembers up to 256 distinct fingerprints for five minutes. If adding a refusal would exceed
 that limit, it keeps the previous selection unchanged, so the same error may recur.
-Compaction errors do not create these entries.
+The same memo applies to `/v1/responses/compact`: an independent follow-up in the same thread and
+serving route omits the refused fragments and their IDs before compaction. If only unreadable
+reasoning remains, the proxy returns `context_length_exceeded` advising you to resume on the
+original provider or start from a readable summary. Compaction errors do not create these entries.
 
 ## Auth modes
 

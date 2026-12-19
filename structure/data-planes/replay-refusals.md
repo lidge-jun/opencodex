@@ -191,7 +191,13 @@ decrypt refusal, `rememberVetoedReasoningCiphertextRejection` in
 request sent, keyed to the thread and serving identity for five minutes, and the original failure
 is returned unchanged. A later request from the client omits only the recorded fragments and their
 IDs. An observation that cannot be stored selectively leaves any prior entry and its expiry unchanged.
-Other statuses and wordings record nothing. See
+Other statuses and wordings record nothing. Gateway native compact classifies the same veto from
+its untouched buffered response against the send's own serialized attempt record and applies the
+rejection memo per attempt before serialization; routed compact records the same veto in
+`src/server/responses/adapter-dispatch.ts` before the vetoed loop exits. If applying a rejection
+memo leaves no readable continuation, compact returns HTTP 400 `context_length_exceeded` with
+advice to resume on the original provider or start from a readable summary; routed compaction's
+synthetic prompt is not counted as readable conversation history. See
 [xAI ciphertext refusals](../providers/xai-grok.md#reasoning-ciphertext-refusal).
 
 When an emergency compaction attempt carries a replay veto, compaction recovery publishes a
