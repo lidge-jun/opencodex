@@ -172,7 +172,7 @@ describe("observed ocx PATH selection", () => {
     const status = readFileSync(repoPath("src", "cli", "status.ts"), "utf8");
     expect(status).toContain("cliCommand: CliPathDiagnostics;"); expect(status).toContain("      cliCommand,");
     expect(status).toContain("formatCliStatusHealthLabel(health.label, cliCommand, remoteHub.connected)");
-    const doctor = readFileSync(repoPath("src", "cli", "doctor.ts"), "utf8");
+    const doctor = readFileSync(repoPath("src", "cli", "doctor-command.ts"), "utf8");
     expect(doctor).toContain('console.log("\\nocx command selection")'); expect(doctor).toContain('if (check.level === "FAIL") recordDoctorFailure()');
     expect(doctor.indexOf('console.log("Paths")')).toBeLessThan(doctor.indexOf('console.log("\\nocx command selection")'));
     expect(doctor.indexOf('console.log("\\nocx command selection")')).toBeLessThan(doctor.indexOf('console.log("\\nResponse-state temp files")'));
