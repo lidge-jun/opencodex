@@ -110,7 +110,11 @@ describe("Sessions page", () => {
     await click("한국어");
     const localized = status === 501 ? ko["sessions.clearUnsupported"] : expected;
     expect(host.textContent).toContain(localized);
-    if (status === 501) expect(host.textContent).not.toContain(expected);
+    if (status === 501) {
+      expect(host.textContent).not.toContain(expected);
+      expect(host.textContent).toContain("session-inspector/sessions");
+      expect(host.textContent).toContain("x64");
+    }
     await click(ko["sessions.clearAll"]);
     expect(clears).toBe(2);
     expect(host.textContent).not.toContain(localized);
