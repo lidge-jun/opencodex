@@ -16,6 +16,7 @@
  * projection (the client would then silently disagree with hub truth) and terminate running
  * Codex processes. Both are ruled out by the issue.
  */
+import { loadBundledCatalogObservation } from "../codex/catalog/bundled";
 import { catalogEffortCompatibility, codexSupportedReasoningEfforts } from "../codex/catalog/effort";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import type { RawEntry } from "../codex/catalog/parsing";
@@ -129,10 +130,19 @@ export class ClientCatalogIncompatibleError extends Error {
 
 /** Fail closed: refuse an incompatible catalog before anything is written. */
 export function assertClientCatalogCompatible(body: string, deps: CatalogCompatibilityDeps = {}): void {
-  const assessment = assessClientCatalogCompatibility(body, deps);
+  // Keep the version paired with the rejected ladder. Recovery cannot safely re-probe a
+  // PATH command or shim, and the initial resolve may have failed to persist its choice.
+  let incumbentVersion: string | null = null;
+  const assessment = assessClientCatalogCompatibility(body, {
+    supportedEfforts: deps.supportedEfforts ?? (() => {
+      const observation = loadBundledCatalogObservation();
+      incumbentVersion = observation.observedVersion;
+      return codexSupportedReasoningEfforts(observation);
+    }),
+  });
   if (assessment.kind !== "incompatible") return;
   const recover = deps.recoverRuntime ?? (deps.supportedEfforts ? undefined :
-    (accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts))));
+    (accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, { incumbentVersion }))));
   const models = parseModels(body);
   if (models && recover?.(supported => catalogEffortCompatibility(models, supported).compatible)) return;
   throw new ClientCatalogIncompatibleError(assessment.unsupportedEfforts, assessment.affectedModels);

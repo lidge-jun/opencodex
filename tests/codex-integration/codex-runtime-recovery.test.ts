@@ -121,9 +121,10 @@ test("an unverified saved discovery cannot be downgraded to an older trusted CLI
   });
   expect(unknownVersion).toEqual({ kind: "none", reason: "selection_unverified" });
   expect(readFileSync(state, "utf8")).toBe(before);
-  // A removed executable, unlike an unverified one, no longer sets an upgrade floor.
+  // Once removed, the saved 0.177.3 no longer sets the floor. The gate observed 0.169.0 instead.
   rmSync(f.old);
-  expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps).kind).toBe("already-compatible");
+  expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), { ...deps, incumbentVersion: "0.169.0" }).kind)
+    .toBe("already-compatible");
   expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
 });
 
@@ -195,7 +196,7 @@ test("failed confirmation of a compatible discovery neither creates a selection 
     const before = selection();
     let checks = 0;
     const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
-      ...f.deps, trustedInstall: file => file === f.newer && ++checks === 1,
+      ...f.deps, incumbentVersion: "0.170.0", trustedInstall: file => file === f.newer && ++checks === 1,
     });
     expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
     expect(selection()).toBe(before);
@@ -212,7 +213,7 @@ test("removal at commit blocks catalog authorization and restores the pin or abs
     expect(() => assertClientCatalogCompatible(body, {
       supportedEfforts: () => new Set(["high"]),
       recoverRuntime: accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, {
-        ...f.deps,
+        ...f.deps, incumbentVersion: "0.177.3",
         now() { rmSync(f.newer); return Date.now(); },
       })),
     })).toThrow(ClientCatalogIncompatibleError);
@@ -287,6 +288,45 @@ test("a broken pinned runtime resolves to the newest working candidate, not an o
   expect(result.runtime.command).toBe(f.newer);
 });
 
+test("a compatible install cannot downgrade or tie an excluded PATH incumbent on first connection", () => {
+  const f = fixture();
+  const state = join(f.configDir, "codex-runtime.json");
+  rmSync(state);
+  const pathDir = join(f.root, "bin"), onPath = join(pathDir, "codex");
+  mkdirSync(pathDir); writeFileSync(onPath, "binary"); chmodSync(onPath, 0o755);
+  const probes: string[] = [];
+  const deps = { ...f.deps, env: { ...f.deps.env, PATH: pathDir },
+    supportedEfforts: (runtime: { command: string }) => new Set(runtime.command === f.newer ? ["max"] : ["high"]),
+    execFileSync(file: string) {
+      probes.push(file);
+      return file === onPath ? "codex-cli 0.179.0" : f.deps.execFileSync(file);
+    },
+  };
+  const incumbent = resolveCodexRuntime({ ...deps, discoverAlternatives: false }).runtime;
+  expect(incumbent.command).toBe(onPath);
+  expect(deps.supportedEfforts(incumbent).has("max")).toBe(false);
+  probes.length = 0;
+  for (const incumbentVersion of [incumbent.version, "0.178.0", null, undefined]) {
+    const recovery = { ...deps, incumbentVersion };
+    const result = recoverCodexRuntimeForCatalog(s => s.has("max"), recovery);
+    expect(result).toEqual({ kind: "none", reason: incumbentVersion ? "no_compatible_newer_runtime" : "selection_unverified" });
+    expect(existsSync(state)).toBe(false);
+  }
+  expect(probes).not.toContain(onPath);
+});
+
+test("the candidate loop respects both the observed version and a still-valid pin", () => {
+  const f = fixture();
+  const state = join(f.configDir, "codex-runtime.json");
+  const before = readFileSync(state, "utf8");
+  // 0.178.0 beats the 0.177.3 pin but would downgrade the CLI observed at the gate.
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
+    ...f.deps, incumbentVersion: "0.179.0",
+  });
+  expect(result).toEqual({ kind: "none", reason: "no_compatible_newer_runtime" });
+  expect(readFileSync(state, "utf8")).toBe(before);
+});
+
 test("a compatible replacement chosen by full discovery is persisted for priority-only resolves", () => {
   const f = fixture();
   const pathDir = join(f.root, "bin"); const onPath = join(pathDir, "codex");
@@ -295,8 +335,9 @@ test("a compatible replacement chosen by full discovery is persisted for priorit
   const deps = { ...f.deps, env: { ...f.deps.env, PATH: pathDir },
     execFileSync: (file: string) => file === onPath ? "codex-cli 0.170.0" : f.deps.execFileSync(file) };
   // Before recovery the priority-only resolver (catalog gate, readiness) still lands on the older PATH CLI.
-  expect(resolveCodexRuntime({ ...deps, discoverAlternatives: false }).runtime.command).toBe(onPath);
-  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps);
+  const incumbent = resolveCodexRuntime({ ...deps, discoverAlternatives: false }).runtime;
+  expect(incumbent.command).toBe(onPath);
+  const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), { ...deps, incumbentVersion: incumbent.version });
   expect(result.kind).toBe("already-compatible");
   expect(loadPersistedCodexRuntime(deps)?.command).toBe(f.newer);
   expect(resolveCodexRuntime({ ...deps, discoverAlternatives: false }).runtime.command).toBe(f.newer);

@@ -5,6 +5,8 @@ import { compareCodexVersions, discoverCodexRuntimeCandidates, displayCodexRunti
   type ResolvedCodexRuntime } from "./runtime";
 
 export interface RuntimeRecoveryDeps extends ResolveCodexRuntimeDeps {
+  /** Version observed by the catalog gate, including an incumbent excluded from recovery probes. */
+  incumbentVersion?: string | null;
   trustedInstall?: (command: string) => boolean;
   supportedEfforts?: (runtime: ResolvedCodexRuntime) => ReadonlySet<string> | null;
 }
@@ -29,11 +31,14 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
   const ladder = (runtime: ResolvedCodexRuntime) => deps.supportedEfforts
     ? deps.supportedEfforts(runtime)
     : codexSupportedReasoningEfforts({ commandCandidates: () => [runtime.command], selectedRuntime: runtime });
-  // The runtime this selection actually resolves to: a still-valid configured record, otherwise what the
-  // resolver picked instead of a broken one. Its incompatibility is re-proven AFTER the stamp, so a
-  // selection that changed before the stamp is never replaced on another selection's verdict.
-  const judged = valid.find(candidate => candidate.source === "configured") ?? result.runtime;
-  const from = valid.find(candidate => candidate.source === "configured") ?? result.replacedConfigured?.from ?? result.runtime;
+  // A verified install found by limited discovery need not be the CLI that rejected the
+  // catalog. Without a runnable record or an observed version we cannot prove an upgrade.
+  const configured = valid.find(candidate => candidate.source === "configured");
+  if (!configured && !deps.incumbentVersion) return { kind: "none", reason: "selection_unverified" };
+  const upgradesIncumbent = (candidate: ResolvedCodexRuntime) =>
+    !deps.incumbentVersion || compareCodexVersions(candidate.version, deps.incumbentVersion) > 0;
+  const judged = configured ?? result.runtime;
+  const from = configured ?? result.replacedConfigured?.from ?? result.runtime;
   const judgedLadder = ladder(judged);
   // Success must leave the runtime the priority-only resolver (catalog gate, readiness, Codex sync) will
   // actually use accepting the catalog: an unpinned "discovered" record can still be superseded there by a
@@ -73,13 +78,14 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
     return null;
   };
   if (!judgedLadder) return { kind: "none", reason: "selection_unverified" };
-  if (accepts(judgedLadder)) {
+  if (accepts(judgedLadder) && (configured || upgradesIncumbent(judged))) {
     // Full discovery may have chosen a different runtime than the priority-only resolver the catalog
     // gate and readiness use (a broken pin with an older PATH CLI in front of a newer install). Record
     // it, under the same compare-and-swap, so the next priority-only resolve selects it too.
     return confirmAndPersist(judged) ?? { kind: "already-compatible", runtime: judged };
   }
   const candidates = valid.filter(candidate => candidate.command !== judged.command && candidate.version !== null
+    && upgradesIncumbent(candidate)
     && (judged.version === null || compareCodexVersions(candidate.version, judged.version) > 0))
     .sort((a, b) => compareCodexVersions(b.version, a.version));
   for (const candidate of candidates) {

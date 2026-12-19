@@ -27,8 +27,11 @@ replacement is persisted. Discovery includes native npm vendors and the app-serv
 `current` links; release directories are added only for full discovery and limited to the three
 newest per root even if those executables fail to probe. Under full discovery, a configured runtime
 that no longer runs, pinned or not, hands over to the newest working candidate; a priority-only
-resolve may first select an earlier valid candidate (an older PATH CLI), and catalog recovery then
-records the newer one. For recovery, `src/codex/runtime-recovery.ts` limits both discovery and
+resolve may first select an earlier valid candidate such as a PATH CLI. The catalog gate passes
+the version observed with the rejected ladder to recovery. Any replacement must be strictly newer
+than that version, even when limited discovery finds a compatible installation first. With no
+runnable configured selection and no observed version, recovery refuses the handover.
+For recovery, `src/codex/runtime-recovery.ts` limits both discovery and
 confirmation to absolute paths. Explicit pins are retained as operator choices. Other candidates
 require a verified ownership chain before probing. A saved discovery whose ownership or version
 cannot be verified blocks recovery unless its absolute path is missing. Shim records, PATH launchers, PATH-derived
