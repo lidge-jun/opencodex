@@ -73,6 +73,14 @@ if ($Scenario -eq "Predicate") {
     [PSCustomObject]@{ Name = "wrongPortClient"; Json = '{"service":"opencodex","role":"client","pid":4343,"port":10100}'; Port = 10101; TargetPid = 4343 }
     [PSCustomObject]@{ Name = "staleTargetPidHome"; Json = '{"status":"ok","service":"opencodex","pid":4242,"port":10100}'; Port = 10100; TargetPid = 9999 }
     [PSCustomObject]@{ Name = "staleTargetPidClient"; Json = '{"service":"opencodex","role":"client","pid":4343,"port":10100}'; Port = 10100; TargetPid = 9999 }
+    [PSCustomObject]@{ Name = "malformedPortHome"; Json = '{"status":"ok","service":"opencodex","pid":4242,"port":"abc"}'; Port = 10100; TargetPid = 4242 }
+    [PSCustomObject]@{ Name = "malformedPortClient"; Json = '{"service":"opencodex","role":"client","pid":4343,"port":"abc"}'; Port = 10100; TargetPid = 4343 }
+    [PSCustomObject]@{ Name = "malformedPidHome"; Json = '{"status":"ok","service":"opencodex","pid":"abc","port":10100}'; Port = 10100; TargetPid = 4242 }
+    [PSCustomObject]@{ Name = "malformedPidClient"; Json = '{"service":"opencodex","role":"client","pid":"abc","port":10100}'; Port = 10100; TargetPid = 4343 }
+    [PSCustomObject]@{ Name = "malformedPidNoTargetPid"; Json = '{"status":"ok","service":"opencodex","pid":"abc","port":10100}'; Port = 10100; TargetPid = $null }
+    [PSCustomObject]@{ Name = "malformedTargetPid"; Json = '{"service":"opencodex","role":"client","pid":4343,"port":10100}'; Port = 10100; TargetPid = "abc" }
+    [PSCustomObject]@{ Name = "oversizedPort"; Json = '{"status":"ok","service":"opencodex","pid":4242,"port":2147483648}'; Port = 10100; TargetPid = 4242 }
+    [PSCustomObject]@{ Name = "missingPidNoTargetPid"; Json = '{"status":"ok","service":"opencodex","port":10100}'; Port = 10100; TargetPid = $null }
   )
   $results = [ordered]@{}
   foreach ($case in $cases) {

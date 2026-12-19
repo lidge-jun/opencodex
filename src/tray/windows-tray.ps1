@@ -566,8 +566,14 @@ function Test-TrayHealthOnline($Health, [int]$Port, $TargetPid) {
   if ($null -eq $Health) { return $false }
   if ($Health.service -isnot [string]) { return $false }
   if ($Health.service -ne "opencodex") { return $false }
-  if ([int]$Health.port -ne $Port) { return $false }
-  if ($null -ne $TargetPid -and [int]$TargetPid -ne [int]$Health.pid) { return $false }
+  $healthPort = 0
+  if (-not [int]::TryParse([string]$Health.port, [ref]$healthPort) -or $healthPort -ne $Port) { return $false }
+  $healthPid = 0
+  if (-not [int]::TryParse([string]$Health.pid, [ref]$healthPid)) { return $false }
+  if ($null -ne $TargetPid) {
+    $targetPidValue = 0
+    if (-not [int]::TryParse([string]$TargetPid, [ref]$targetPidValue) -or $healthPid -ne $targetPidValue) { return $false }
+  }
   $statusProperty = $Health.PSObject.Properties["status"]
   if ($null -ne $statusProperty) {
     if ($statusProperty.Value -isnot [string]) { return $false }

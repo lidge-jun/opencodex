@@ -484,6 +484,11 @@ describe("Windows tray packaging and command safety", () => {
     const cameOnlineBlock = tick.slice(cameOnlineIdx, tick.indexOf("$script:wasOnline = $script:online", cameOnlineIdx));
     expect(cameOnlineBlock).toContain("Stop-StartupHealthProbe");
     expect(tick).not.toContain("$health.status -eq");
+    expect(source).toContain("[int]::TryParse([string]$Health.port, [ref]$healthPort)");
+    expect(source).toContain("[int]::TryParse([string]$Health.pid, [ref]$healthPid)");
+    const lifecycleDriver = readFileSync(helperPath("windows-tray-probe-lifecycle-driver.ps1"), "utf8");
+    expect(lifecycleDriver).toContain('"Test-TrayHealthOnline"');
+    expect(lifecycleDriver).toContain('"Invoke-StartupHealthProbe"');
     expect(tray).toMatch(/function sourceTrayScriptPath\(\): string \{\s*return join\(import\.meta\.dir, "windows-tray\.ps1"\);/);
     expect(tray).toContain("const sourceScript = sourceTrayScriptPath();");
     expect(tray).toContain("replaceWindowsTrayOwnedFile(entry.script, readFileSync(sourceScript));");
@@ -1198,6 +1203,14 @@ describe("Windows tray packaging and command safety", () => {
       wrongPortClient: false,
       staleTargetPidHome: false,
       staleTargetPidClient: false,
+      malformedPortHome: false,
+      malformedPortClient: false,
+      malformedPidHome: false,
+      malformedPidClient: false,
+      malformedPidNoTargetPid: false,
+      malformedTargetPid: false,
+      oversizedPort: false,
+      missingPidNoTargetPid: false,
     });
   }, { timeout: SPAWN_BUDGET_MS });
 

@@ -1450,6 +1450,7 @@ proxy controls. `start` and `stop` control the icon only; use its menu to contro
 Deprecated: the OpenCodex desktop app provides the tray on Windows, macOS, and Linux; `ocx tray`
 remains for installs without the desktop app.
 When a newer package version is known, the tray adds a blue dot to its online, warning, or offline icon and shows **Update available**. The tray checks its local cached badge about once a minute; stale or unavailable results remove the dot. The menu item opens the dashboard, where you can start the package update. It does not install automatically.
+A healthy connected Remote Link client appears online in the tray even when its restart-safety diagnostic is unavailable, which keeps the online controls enabled with a warning icon. Tracked **Stop** and **Restart** actions wait for the CLI command to exit and report its result, subject to bounded watchdogs; a watchdog expiry reports failure once without terminating the CLI.
 
 ## Dashboard
 
