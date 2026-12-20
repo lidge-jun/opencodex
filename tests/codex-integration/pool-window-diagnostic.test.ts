@@ -197,6 +197,24 @@ describe("read-only pool-window diagnostic planner (#7206)", () => {
     expect(result.hypothetical.suggestedAdjacentGapMinutes).toBeNull();
   });
 
+  test("sliding-like zero-usage movement is rejected while small jitter remains corroborated", () => {
+    const latestAt = NOW - M;
+    const earlierAt = latestAt - 121_000;
+    const reset = NOW + 2 * H;
+    const sliding = account("pool-a", [
+      sample(earlierAt, [short(0, reset - 120_000), weekly(5)], 1),
+      sample(latestAt, [short(0, reset), weekly(5)], 1),
+    ]);
+    const jitter = account("pool-b", [
+      sample(earlierAt, [short(0, reset - 1_000), weekly(5)], 1),
+      sample(latestAt, [short(0, reset), weekly(5)], 1),
+    ]);
+    const result = diagnosePoolWindows({ now: NOW, accounts: [sliding, jitter] });
+    expect(result.rows.find(row => row.accountId === "pool-a")).toMatchObject({ status: "window_unknown", reason: "sliding_reset" });
+    expect(result.rows.find(row => row.accountId === "pool-b")).toMatchObject({ status: "comparable", observed: { usedPercent: 0 } });
+    expect(result.coverage).toMatchObject({ comparable: 1, windowUnknown: 1 });
+  });
+
   test("a genuine rollover is not classified as a sliding reset", () => {
     const at = (hour: number, minute: number) => Date.UTC(2026, 11, 20, hour, minute);
     const rollover = account("pool-a", [

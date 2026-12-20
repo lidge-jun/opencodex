@@ -190,7 +190,11 @@ function isSlidingReset(points: readonly ShortPoint[], latest: ShortPoint & { re
     if (earlier.resetAtMs <= latest.observedAt) continue;
     const observedDelta = latest.observedAt - earlier.observedAt;
     const resetDelta = latest.resetAtMs - earlier.resetAtMs;
-    if (observedDelta > 0 && resetDelta > RESET_STABILITY_TOLERANCE_MS
+    // A reset whose movement tracks the observation interval is sliding. When the span is only
+    // slightly longer than the jitter tolerance, a reset that still moved more than half the span
+    // cannot be distinguished from tracking movement and must stay unknown; small jitter stays stable.
+    if (observedDelta > RESET_STABILITY_TOLERANCE_MS
+      && resetDelta > observedDelta - resetDelta
       && Math.abs(resetDelta - observedDelta) <= RESET_STABILITY_TOLERANCE_MS) return true;
   }
   return false;
