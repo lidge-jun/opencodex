@@ -1231,7 +1231,7 @@ desktop composer or promise to fix client-side quota gating.
 Reads or sets one pool account's selection order: **higher is used earlier**, the default is
 `0`, and the range is `-100` through `100`. The `openai` Codex pool and the Anthropic OAuth pools
 (`anthropic`, `anthropic2`) are ordered; other providers exit 1. The paragraphs below describe the
-Codex pool. For an Anthropic pool the command takes an account id or alias, and the order applies
+Codex pool. For an Anthropic pool the command takes an account id or alias, and, while the pool is enabled, the order applies
 to new sessions and recovery picks: a session already bound to an account, a manual selection, and
 a strict model route are unaffected, and no pin is released. `main` targets the Codex Desktop login, which is ordered like any other pool
 account. `ocx account priority openai main last` lowers only that entry; use

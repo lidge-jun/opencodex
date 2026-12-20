@@ -356,7 +356,7 @@ async function readCallerMainUsage(
       undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null, { data: usage, dispatchSequence: sequence });
     // Only a measurement supersedes earlier reads; a topology-only answer must not fence them out.
     if (!quota) return false;
-    publishQuotaDispatch(sequence);
+    if (hasMainUsageObservation(quota)) publishQuotaDispatch(sequence);
     usable = true;
     return hasMainUsageObservation(policyQuota);
   } finally {

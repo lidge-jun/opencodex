@@ -79,6 +79,7 @@ import { UpstreamRetryEvidenceError } from "../lib/upstream-retry";
 import { CODEX_MAIN_DUPLICATE_ACTION, codexCollisionIdentityMatchesAny, configuredCodexMainDuplicate, type CodexCollisionIdentity } from "./collision-identity";
 import { AgentAssertionUnsupportedError, authorizationCredential, hasAgentAssertionAuthorization } from "../lib/authorization-scheme";
 import { selectedCodexToken } from "./selected-codex-token";
+import { hasMainUsageObservation } from "./auth-api/main-usage-read-flight";
 
 /**
  * One conversation tree keys as ONE cohort (#4780).
@@ -625,7 +626,7 @@ async function authorizeReserveCredential(
         setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, parsed, writerGeneration,
           capturedWriter, parseMainPolicyUsageQuota(data), undefined, false, false, isValidWhamHistoryObservation(data) ? parsed : null, { data, dispatchSequence: sequence });
         // Only a measurement supersedes earlier reads; a topology-only answer must not fence them out.
-        if (parsed) publishQuotaDispatch(sequence);
+        if (hasMainUsageObservation(parsed)) publishQuotaDispatch(sequence);
       },
     });
   // The capability read also publishes ordinary quota. A new 99% reading or cooldown wins.

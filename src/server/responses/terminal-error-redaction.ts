@@ -1,5 +1,5 @@
 import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString, redactSecrets } from "../../lib/redact";
-import { isResolvedProviderHeaderSecret } from "../../providers/provider-header-resolve";
+import { isResolvedProviderHeaderSecret, resolvedProviderHeaderSecretsWithin } from "../../providers/provider-header-resolve";
 import {
   CREDENTIAL_SUBSTRING_MIN_LENGTH,
   SENT_VALUE_GUARD_SCAN_CHARS,
@@ -112,8 +112,11 @@ export function createOutboundCredentialMask(
         .filter(part => part.length >= CREDENTIAL_SUBSTRING_MIN_LENGTH && !PROTOCOL_WORD.test(part))]);
       return [...parts].flatMap(withEscapedSpelling);
     });
+  // A resolved environment value stays a secret after a merge joins it with other values
+  // (for example a configured anthropic-beta combined with caller betas).
+  const embedded = Object.values(outboundHeaders).flatMap(resolvedProviderHeaderSecretsWithin).flatMap(withEscapedSpelling);
   // Indexed once per request: masking each string of a frame is then linear in that string alone.
-  const index = new SecretIndex(secrets);
+  const index = new SecretIndex([...secrets, ...embedded]);
   return (text) => maskSecretSpans(text, REDACTED_SECRET, index);
 }
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from "bun:test";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
 import { readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
 import { captureMainQuotaWriter, observeMainQuotaIdentity } from "../../src/codex/main-account-cache";
@@ -15,9 +15,13 @@ const HOUR = 3_600_000;
 let home: TempHome;
 let config: OcxConfig;
 let now: number;
+let clock: Mock<() => number>;
 beforeEach(() => {
   home = createTempHome("ocx-preserve-long-quota-");
-  now = Date.now() + 1000;
+  // Publication stamps Date.now(); freeze it at the selection clock so host speed cannot date a
+  // proof after the time the picker evaluates it. Elapsed-time cases advance `now` explicitly.
+  now = Date.now();
+  clock = spyOn(Date, "now").mockReturnValue(now);
   clearAccountQuota();
   clearThreadAccountMap();
   clearCodexUpstreamHealth();
@@ -33,6 +37,7 @@ beforeEach(() => {
   } as OcxConfig;
 });
 afterEach(() => {
+  clock.mockRestore();
   clearAccountQuota(); clearThreadAccountMap(); clearCodexUpstreamHealth(); clearPoolRotationState();
   home.remove();
 });

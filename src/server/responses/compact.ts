@@ -260,10 +260,15 @@ import { compactHandoffRoute, forgetCompactHandoffRoute, rememberCompactHandoffR
 import { runInTurnReplayIngress } from "../../lib/turn-replay-gate";
 import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
 
-/** Every compact send carries the configured headers; the selected credential stays authoritative. */
+/**
+ * Every compact send carries the configured headers. Headers the selected credential owns (bearer,
+ * account id, installation and turn metadata, attestation and the rest of the forwarded set) stay
+ * with the selection: a configured default never replaces or restores them.
+ */
+const SELECTION_OWNED_HEADERS = new Set(FORWARD_HEADERS.map(name => name.toLowerCase()));
 function applyConfiguredCompactHeaders(headers: Headers, provider: Pick<OcxProviderConfig, "headers">): void {
   for (const [name, value] of Object.entries(resolveProviderHeaders(provider.headers))) {
-    if (!/^(?:authorization|chatgpt-account-id)$/i.test(name)) headers.set(name, value);
+    if (!SELECTION_OWNED_HEADERS.has(name.toLowerCase())) headers.set(name, value);
   }
 }
 

@@ -28,6 +28,13 @@ export function isResolvedProviderHeaderSecret(value: string): boolean {
   return resolvedSecrets.has(value);
 }
 
+/** Resolved values carried inside a header value, for example after a merge joins it with others. */
+export function resolvedProviderHeaderSecretsWithin(value: string): string[] {
+  const found: string[] = [];
+  for (const secret of resolvedSecrets) if (secret && value.includes(secret)) found.push(secret);
+  return found;
+}
+
 export function resolveProviderHeaders(headers: Readonly<Record<string, string>> | undefined): Record<string, string> {
   const resolved: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers ?? {})) {

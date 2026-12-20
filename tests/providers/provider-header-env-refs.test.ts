@@ -237,6 +237,13 @@ describe("provider header environment references", () => {
     expect(mask("echo padded-resolved-0123456789")).toBe("echo [REDACTED]");
   });
 
+  test("a resolved value stays masked after a merge joins it with other header values", () => {
+    process.env[ENV_NAME] = "merged-beta-secret-0123456789";
+    const resolved = resolveProviderHeaders({ "anthropic-beta": `$${ENV_NAME}` })["anthropic-beta"]!;
+    const mask = createOutboundCredentialMask({ "anthropic-beta": `caller-beta-2026,${resolved}` });
+    expect(mask("rejected merged-beta-secret-0123456789")).toBe("rejected [REDACTED]");
+  });
+
   test("the Responses credential mask covers a resolved vendor subscription-key header", () => {
     const mask = createOutboundCredentialMask({ "ocp-apim-subscription-key": "apim-resolved-0123456789" });
     expect(mask("denied apim-resolved-0123456789")).toBe("denied [REDACTED]");

@@ -683,10 +683,7 @@ export async function cmdClearCooldown(args: string[], deps: AccountDeps): Promi
   const name = args.shift();
   const requestedId = args.shift();
   if (!name || !requestedId || args.length) return usage();
-  // On a Remote Link Child the pools live on the Home, so classify against its providers.
-  const classification = await accountClassificationConfig(deps, deps.loadConfigImpl?.() ?? loadConfig());
-  if ("error" in classification) return usage(`Error: ${classification.error}`);
-  const classified = classifyAccount(classification.config, name);
+  const classified = configAndType(deps, name);
   if ("error" in classified) return usage(`Error: ${classified.error}`);
   if (classified.type !== "codex" && !(classified.type === "oauth" && isAnthropicOAuthInstance(name))) {
     return usage(`Error: ${name} has no operator-clearable account cooldown`);
@@ -767,7 +764,10 @@ export async function cmdPriority(args: string[], deps: AccountDeps): Promise<nu
   const requestedId = args.shift();
   const requestedPriority = args.shift();
   if (!name || !requestedId || args.length) return usage();
-  const classified = configAndType(deps, name);
+  // On a Remote Link Child the pools live on the Home, so classify against its providers.
+  const classification = await accountClassificationConfig(deps, deps.loadConfigImpl?.() ?? loadConfig());
+  if ("error" in classification) return usage(`Error: ${classification.error}`);
+  const classified = classifyAccount(classification.config, name);
   if ("error" in classified) return usage(`Error: ${classified.error}`);
   const anthropicPool = classified.type === "oauth" && isAnthropicOAuthInstance(name);
   if (classified.type !== "codex" && !anthropicPool) {
