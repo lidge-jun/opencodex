@@ -13,6 +13,11 @@ describe("code-mode goal helper recovery", () => {
       expect(normalizeDeclaredToolName(`default.${name}`, CODE_MODE)).toBe("exec");
       expect(normalizeDeclaredToolName(`default.${name}`, new Set([name]))).toBe(name);
       expect(normalizeDeclaredToolName(`default.${name}`, new Set())).toBe(`default.${name}`);
+      expect(normalizeDeclaredToolName(`goals.${name}`, CODE_MODE)).toBe("exec");
+      expect(normalizeDeclaredToolName(`goals__${name}`, CODE_MODE)).toBe("exec");
+      expect(normalizeDeclaredToolName(`default.goals__${name}`, CODE_MODE)).toBe("exec");
+      expect(normalizeDeclaredToolName(`goals__${name}`, new Set(["exec", `goals__${name}`]))).toBe(`goals__${name}`);
+      expect(normalizeDeclaredToolName(`goals.${name}`, new Set(["exec", `goals__${name}`]))).toBe(`goals.${name}`);
     }
   });
 
@@ -24,7 +29,7 @@ describe("code-mode goal helper recovery", () => {
     ] as const;
     for (const [name, args] of cases) {
       expect(compileCodeModeHelperInput(JSON.stringify(args), name)).toBe(
-        `const result = await tools.${name}(${JSON.stringify(args)});\ntext(result);`,
+        `const __ocxGoal = tools.goals__${name} ?? tools.${name};\nconst result = await __ocxGoal(${JSON.stringify(args)});\ntext(result);`,
       );
     }
   });
@@ -49,7 +54,7 @@ describe("code-mode goal helper recovery", () => {
       type: "custom_tool_call",
       name: "exec",
       call_id: "call_goal",
-      input: 'const result = await tools.update_goal({"status":"complete"});\ntext(result);',
+      input: 'const __ocxGoal = tools.goals__update_goal ?? tools.update_goal;\nconst result = await __ocxGoal({"status":"complete"});\ntext(result);',
     }]);
     expect(undeclaredToolCallNameInResponse(restored, CODE_MODE)).toBeUndefined();
     // The original, unrestored wire name must also pass the guard when exec is declared:

@@ -87,6 +87,32 @@ const CODE_MODE_HELPER_TOOL_NAMES = [
   "update_goal",
 ] as const;
 
+const GOAL_HELPER_NAMES = ["create_goal", "get_goal", "update_goal"] as const;
+
+/**
+ * Bare goal helper, or the same helper under Codex's goals namespace.
+ *
+ * Codex 0.173 registers get_goal, create_goal, and update_goal at the root.
+ * Codex 0.179 puts them in the goals namespace, so code mode exposes
+ * tools.goals__get_goal, and the dotted wire spelling is goals.get_goal.
+ * Routed models echo either form instead of the declared exec.
+ */
+export function codeModeGoalHelperBase(name: string): (typeof GOAL_HELPER_NAMES)[number] | undefined {
+  const bare = name.startsWith("default.") ? name.slice("default.".length) : name;
+  if ((GOAL_HELPER_NAMES as readonly string[]).includes(bare)) {
+    return bare as (typeof GOAL_HELPER_NAMES)[number];
+  }
+  const namespaced = bare.startsWith("goals.")
+    ? bare.slice("goals.".length)
+    : bare.startsWith("goals__")
+      ? bare.slice("goals__".length)
+      : undefined;
+  if (namespaced !== undefined && (GOAL_HELPER_NAMES as readonly string[]).includes(namespaced)) {
+    return namespaced as (typeof GOAL_HELPER_NAMES)[number];
+  }
+  return undefined;
+}
+
 /**
  * The one declared name that turns nested-helper normalization on. Declaring it is not just a
  * name: it also decides whether an emitted helper name is accepted as that shell tool, so callers
@@ -202,6 +228,7 @@ export function normalizeDeclaredToolName(
       bare.length > 0
       && declared.has(CODE_MODE_EXEC_TOOL_NAME)
       && ((CODE_MODE_HELPER_TOOL_NAMES as readonly string[]).includes(bare)
+        || codeModeGoalHelperBase(bare) !== undefined
         || (declaredCustom?.has(CODE_MODE_EXEC_TOOL_NAME) && isCodeModeMcpDirectName(bare)))
       && !declared.has("default." + bare)
       && !declared.has("default__" + bare)
@@ -218,7 +245,10 @@ export function normalizeDeclaredToolName(
   if ((LEGACY_SHELL_BRIDGE_TOOL_NAMES as readonly string[]).some(legacy => declared.has(legacy))) {
     return candidate;
   }
-  if ((CODE_MODE_HELPER_TOOL_NAMES as readonly string[]).includes(candidate)) {
+  if ((CODE_MODE_HELPER_TOOL_NAMES as readonly string[]).includes(candidate)
+    || (codeModeGoalHelperBase(candidate) !== undefined
+      && !declared.has("goals__" + codeModeGoalHelperBase(candidate))
+      && !declared.has("goals." + codeModeGoalHelperBase(candidate)))) {
     return CODE_MODE_EXEC_TOOL_NAME;
   }
   // A direct `mcp__<server>__<tool>` call names a nested host tool the code-mode catalog
