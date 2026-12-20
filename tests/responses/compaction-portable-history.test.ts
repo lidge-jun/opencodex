@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { CHECKPOINT_CONTINUATION_NOTE, COMPACT_PROMPT, SUMMARY_PREFIX, decodeCompactionSummary, encodeCompactionSummary } from "../../src/responses/compaction";
-import { frameCompactionHistory, HISTORICAL_REQUEST_END, HISTORICAL_REQUEST_START } from "../../src/responses/compaction-history-framing";
+import { frameCompactionHistory, HISTORICAL_REQUEST_END, HISTORICAL_REQUEST_END_SHORT, HISTORICAL_REQUEST_START, HISTORICAL_REQUEST_START_SHORT } from "../../src/responses/compaction-history-framing";
 import { parseRequest } from "../../src/responses/parser";
 import { encodeRetainedCompaction } from "../../src/responses/retained-compaction";
 import { handleResponses } from "../../src/server/responses";
@@ -177,8 +177,10 @@ describe("retained external task input", () => {
     for (const statelessResponses of [false, true]) {
       const outbound = wire([orphan, old, checkpoint], keyProviderConfig({ statelessResponses }).providers.gw!);
       expect(outbound.input[0]).toEqual(statelessResponses ? { ...item, content: [
-        { type: "input_text", text: HISTORICAL_REQUEST_START }, ...item.content, { type: "input_text", text: HISTORICAL_REQUEST_END },
+        { type: "input_text", text: HISTORICAL_REQUEST_START_SHORT }, ...item.content, { type: "input_text", text: HISTORICAL_REQUEST_END_SHORT },
       ] } : item);
+      // The retained delivery is the last item before the checkpoint and keeps the full guidance once.
+      expect(JSON.stringify(outbound.input).split(HISTORICAL_REQUEST_END)).toHaveLength(2);
     }
   });
 });
