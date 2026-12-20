@@ -98,6 +98,7 @@ import {
 } from "../../oauth/generic-account-failover";
 import {
   attemptOpaqueBlobRecovery,
+  rememberVetoedReasoningCiphertextRejection,
   consoleGoUploadRejectionBody,
   CONSOLE_GO_UPLOAD_RETRY_DELAY_MS,
   refusedReasoningEffortDowngrade,
@@ -1006,6 +1007,11 @@ export async function prepareAdapterExchange(
         && !isReplayRefusalResponse(upstreamResponse) && transportState.genericFailoverAccountId) {
         rotateGenericOAuthAccountOn429(config, route.providerName, transportState.genericFailoverAccountId,
           upstreamResponse.headers.get("retry-after"), Date.now(), route.modelId, false);
+      }
+      if (upstreamResponse.status === 400 && isAutomaticReplayBlocked(upstreamResponse)) {
+        await rememberVetoedReasoningCiphertextRejection({
+          response: upstreamResponse, outboundBody: transportState.sameTargetRequest?.body, parsed, signal: upstream.signal,
+        });
       }
       if (isNonReplayableResponse(upstreamResponse)) {
         try {
