@@ -261,11 +261,19 @@ test('a planner failure on deeply nested items falls back to a full frame and dr
 
 class RecordingSocket extends EventTarget {
   static all: RecordingSocket[] = [];
+  static maxMessageBytes?: string;
   readyState = 0;
   frames: any[] = [];
   constructor(readonly url: string, readonly options: unknown) {
     super(); RecordingSocket.all.push(this);
-    queueMicrotask(() => { this.readyState = 1; this.dispatchEvent(new Event('open')); });
+    queueMicrotask(() => {
+      if (RecordingSocket.maxMessageBytes !== undefined) {
+        this.dispatchEvent(new MessageEvent('handshake', { data: { statusCode: 101,
+          rawHeaders: ['x-codex-websocket-max-message-bytes', RecordingSocket.maxMessageBytes] } }));
+      }
+      this.readyState = 1;
+      this.dispatchEvent(new Event('open'));
+    });
   }
   send(text: string) {
     this.frames.push(JSON.parse(text));
@@ -289,6 +297,7 @@ async function withRecordingSockets(run: () => Promise<void>): Promise<void> {
   globalThis.WebSocket = RecordingSocket as unknown as typeof WebSocket;
   try { await run(); } finally {
     codexWsPool.dispose(); globalThis.WebSocket = original; RecordingSocket.all = [];
+    RecordingSocket.maxMessageBytes = undefined;
     for (const key of keys) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; }
   }
 }
@@ -378,15 +387,39 @@ test('a second admitted caller on one credential, account and thread gets a full
   });
 });
 
-test('a cold oversized create goes to SSE without dialing a socket', async () => {
+test('a larger handshake limit admits a cold full create and seeds the next delta', async () => {
   await withRecordingSockets(async () => {
+    RecordingSocket.maxMessageBytes = String(256 * 1024 * 1024);
+    const first = message('user', 'A'.repeat(17 * 1024 * 1024));
+    const next = message('user', 'next');
+    const provider = { adapter: 'openai-responses', baseUrl: CODEX_URL,
+      fetch: (async () => { throw new Error('unexpected HTTP fallback'); }) as typeof fetch } as const;
+    const send = providerFetch(provider, '1.4.4', { providerName: 'openai', codexWsCaller: ALICE });
+    for (const [i, input] of [[first], [first, answer, next]].entries()) {
+      const response = await send(CODEX_URL, wsInit(input, `large-${i}`));
+      expect(await response.text()).toContain('response.completed');
+    }
+    expect(RecordingSocket.all).toHaveLength(1);
+    const frames = RecordingSocket.all[0]!.frames;
+    expect(frames).toHaveLength(2);
+    expect(frames[0].input).toEqual([first]);
+    expect(frames[1].previous_response_id).toBe('response-1');
+    expect(frames[1].input).toEqual([next]);
+  });
+});
+
+test('a cold oversized create without a usable advertisement falls back before sending', async () => {
+  await withRecordingSockets(async () => {
+    RecordingSocket.maxMessageBytes = 'invalid';
     let fallbackCalls = 0;
     const fallback = (async () => { fallbackCalls++; return new Response('sse'); }) as unknown as typeof fetch;
     const big = message('user', 'A'.repeat(17 * 1024 * 1024));
     const response = await codexWsUpstreamFetch(CODEX_URL, wsInit([big], 'request-cold'), fallback, '1.4.4');
     expect(await response.text()).toBe('sse');
     expect(fallbackCalls).toBe(1);
-    expect(RecordingSocket.all).toHaveLength(0);
+    expect(RecordingSocket.all).toHaveLength(1);
+    expect(RecordingSocket.all[0]!.frames).toHaveLength(0);
+    expect(RecordingSocket.all[0]!.readyState).toBe(3);
   });
 });
 

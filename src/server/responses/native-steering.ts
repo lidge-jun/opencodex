@@ -2,7 +2,7 @@ import { isSteeringMutableSetting, validSteeringSettings } from "./native-steeri
 import type { NativeSteeringReplayObserver } from "./native-steering-replay";
 import { createHash } from "node:crypto";
 import { CODEX_WS_ID_MAX_BYTES, CodexWsCorrelation } from "./codex-ws-correlation";
-import { codexWsCreateFrameExceedsLimit } from "./codex-ws-wire";
+import { codexWsFrameExceedsMessageLimit } from "./codex-ws-wire";
 import { checkOutboundBodySize } from "./outbound-body-guard";
 import { steeringOutputType } from "../../responses/client-tool-items";
 
@@ -236,10 +236,15 @@ export class NativeSteeringChannel {
     }, Math.max(0, deadline - performance.now()));
     this.timer.unref?.();
   }
+  private transportMessageLimit?: number;
+  setTransportMessageLimit(bytes: number | undefined): void { this.transportMessageLimit = bytes; }
+
   /** Check the live owner and byte limit before journaling and sending one control. */
   private liveSend(frame: Frame): void {
     if (!this.send || this.finished) throw new NativeSteeringError("steering_not_supported", "No active native WebSocket steering transport; this route may be disabled or using HTTP fallback.");
-    if (codexWsCreateFrameExceedsLimit(JSON.stringify(frame))) throw new NativeSteeringError("invalid_input", "Native steering frame exceeds the upstream byte limit.");
+    if (codexWsFrameExceedsMessageLimit(JSON.stringify(frame), this.transportMessageLimit)) {
+      throw new NativeSteeringError("invalid_input", "Native steering frame exceeds the upstream byte limit.");
+    }
     const rollback = this.replay?.submitted(frame);
     try { this.send(frame); } catch (error) { rollback?.(); throw error; }
   }

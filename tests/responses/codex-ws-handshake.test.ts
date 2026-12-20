@@ -234,7 +234,7 @@ describe("advertisement parsing", () => {
     expect(readCodexWsAdvertisedMessageLimit(handshake([[HEADER, "000064"]]))).toBe(64);
     expect(readCodexWsAdvertisedMessageLimit(handshake([[HEADER, "00000000000000000000"]]))).toBe(0);
     expect(readCodexWsAdvertisedMessageLimit(handshake([[HEADER, "0000000000000000000000064"]]))).toBe(64);
-    // Larger than any frame this process can build: it limits nothing.
+    // An unsafe integer cannot replace the fallback.
     expect(readCodexWsAdvertisedMessageLimit(handshake([[HEADER, "99999999999999999999"]]))).toBeUndefined();
   });
 
@@ -267,6 +267,7 @@ async function withAdvertisingServer(
       return new Response(null, { status: 400 });
     },
     websocket: {
+      maxPayloadLength: 20 * 1024 * 1024,
       message(ws, message) {
         frames.push(String(message));
         for (const waiter of waiters.splice(0)) {
@@ -397,6 +398,24 @@ describe("fresh and retained connections", () => {
 });
 
 describe("stateful paths", () => {
+  test("a delta cache miss can recover at an advertised ceiling above 16 MiB", async () => {
+    const input = [{ role: "user", content: "x".repeat(17 * 1024 * 1024) }];
+    const full = sizedRequest(input).prepared.frameText;
+    const delta = sizedRequest([{ role: "user", content: "d" }]).prepared.frameText;
+    await withAdvertisingServer(String(bytes(full)), index => index === 0 ? "cache-miss" : "complete", async ({ session, frames }) => {
+      const counters = fresh();
+      const plan: IncrementalPlan = {
+        session, caller: "fixture-caller", frameText: delta, fullFrameText: full, fullBytes: bytes(full),
+        sentBytes: bytes(delta), delta: true, envelope: "fixture-envelope", items: [], retainable: false,
+      };
+      const { response } = await exchange(session, input, counters, { incrementalPlan: plan });
+      expect(await response.text()).toContain("response.completed");
+      expect(frames.map(bytes)).toEqual([bytes(delta), bytes(full)]);
+      expect(counters.fallbacks).toBe(0);
+      expect(counters.physical).toBe(2);
+    });
+  });
+
   test("a fitting delta whose full recovery exceeds the limit falls back once without a second frame", async () => {
     const full = sizedRequest([{ role: "user", content: "x".repeat(400) }]).prepared.frameText;
     const delta = sizedRequest([{ role: "user", content: "d" }]).prepared.frameText;
