@@ -990,7 +990,11 @@ rather than a 502 failure. Non-streaming native JSON is the exception: that body
 so its `incomplete` body, empty or not, is returned to you unchanged. A reasonless final snapshot
 that already contains output items is also kept. The rate-limit and
 response-metadata frames that a native Codex (ChatGPT account) target sends over its WebSocket are
-not output, so an overload error that follows them with no output still moves to the next target.
+not output, so a retryable zero-output error that follows them while the preflight hold is still open
+moves to the next target (they still start the 1-second prelude hold timer on combo SSE preflight).
+Minimal single-field JSON `{"type":"keepalive"}` relay heartbeats (with no extra fields and an absent
+or matching `event: keepalive` SSE name) are likewise non-output, and additionally do not start the
+1-second prelude hold timer (while preserving any deadline already started by an earlier prelude event).
 Once any output event begins or the reasoning hold deadline is reached, the target is committed: a later stream failure is
 returned to the client and is never replayed on another provider, which prevents duplicate text and tool
 execution. If the pre-output buffer reaches its safety cap without a terminal or output boundary,
