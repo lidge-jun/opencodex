@@ -27,6 +27,8 @@ For prompt text that literally starts with `--`, use the inline `--prompt=TEXT` 
 ocx batch submit --model gpt-4.1-mini --prompt="-- Summarize in three lines" --file one.txt --dry-run
 ```
 
+Without `--dry-run`, check the model, request count, byte count and SHA-256 digest in your terminal. Choose **Yes** to charge the project associated with the active API key. The default is **No**. Standard input and standard error must both be terminals, even with `--json`. You can redirect the JSON result on standard output. To pin a project, use `batch review` and `batch approve`.
+
 Save the submission output. It names the batch ID, its status and the input file ID. Add `--json > batch-receipt.json` to keep a JSON receipt containing `job.id` and `job.input_file_id`.
 
 Each submitted item appears in the OpenCodex usage log as an `ocx-batch` request on `openai-apikey` with unreported usage. OpenAI reports token counts only when the job completes, so check the final cost on the API project's usage page.

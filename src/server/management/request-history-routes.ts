@@ -114,6 +114,7 @@ export async function handleRequestHistoryRoutes(ctx: ManagementContext): Promis
         index: {
           schemaVersion: page.meta.schemaVersion,
           indexedRows: page.meta.indexedRows,
+          indexedOffset: page.meta.indexedOffset,
           sourceSize: page.meta.sourceSize,
           sourceMtimeMs: page.meta.sourceMtimeMs,
           builtAtMs: page.meta.builtAtMs,

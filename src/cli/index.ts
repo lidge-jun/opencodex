@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import "./agy-delegation-env";
 import "../lib/process-holder-native";
 import { serviceStayOutExitCode } from "../service/windows-wrapper-exit";
 import { isSupervisedServiceChild, serviceChildOwnershipDecisionForClassifiedChild } from "../service/service-child-ownership";
@@ -812,11 +813,8 @@ async function handleStart(options: { block?: boolean } = {}) {
 
 function detachedStartEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = withoutSupervisorMarkers(withoutSiblingMarker(process.env));
-  // Only a real service wrapper may claim supervision. A detached ensure/tray child is an
-  // ordinary owner, never a sibling: while live it maintains routing, and on exit restores it.
-  // The supervisor markers ride along whenever this runs inside a service child's
-  // environment, so they must leave with OCX_SERVICE — otherwise the child would
-  // answer the ownership gate as a managed job it is not.
+  // Detached ensure/tray children own routing and restore it on exit. Drop OCX_SERVICE
+  // and the supervisor markers together so only the service wrapper claims supervision.
   delete env.OCX_SERVICE;
   return withProcessRuntimeProvenance(env);
 }
