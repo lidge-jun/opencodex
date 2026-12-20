@@ -1,3 +1,4 @@
+import { visibleAccountReplacementNatives, restoreAccountHiddenBareNatives } from "../codex/catalog/account-replacement-visibility";
 import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omission";
 import { slugEquivalenceKey } from "../providers/slug-codec";
 import { isRoutedCatalogEntry } from "../codex/catalog/auto-review";
@@ -96,7 +97,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const selectors = shouldIncludeAccountBoundNativeOpenAi(config) ? visibleCodexAccountSelectors(config) : [];
   const eligibleSelectors = new Set(selectors);
   const disabledProviders = new Set(disabledProviderNames(config));
-  const existing = (catalog.models ?? []).flatMap(entry => {
+  const retained = (catalog.models ?? []).flatMap(entry => {
     const slug = String(entry.slug);
     const native = trustedAccountBoundNativeCatalogSlug(entry);
     const owner = slug.split("/", 1)[0]!;
@@ -109,8 +110,12 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   });
   // Converged rows already carry runtime clamps, account policy and user presentation.
   // Fill gaps only: discovery must never replace those finalized rows.
-  const occupied = new Set(existing.map(entry => String(entry.slug)));
   const suppressed = desktopAllowlistSuppressedNativeSlugs(config);
+  const visibilityExclusions = new Set([...(config.disabledModels ?? []), ...suppressed]);
+  const existing = selectors.length === 0 && shouldIncludeNativeOpenAi(config)
+    ? restoreAccountHiddenBareNatives(retained, visibleAccountReplacementNatives(catalog.models ?? [], visibilityExclusions), visibilityExclusions)
+    : retained;
+  const occupied = new Set(existing.map(entry => String(entry.slug)));
   const slugs = shouldIncludeNativeOpenAi(config)
     ? discoveredNativeOpenAiModels().filter(slug => upstreamNativeEntry(slug) !== null).sort() : [];
   if (slugs.length === 0) return { ...catalog, models: omitDisabledNativeCatalogEntries(existing, config) };

@@ -1,8 +1,8 @@
 import { readConfigDiagnostics } from "../../config";
 import { getCodexHome } from "../paths";
 import { readCatalog, readCatalogBackup, readCodexCatalogPath } from "./parsing";
-import type { RawEntry } from "./parsing";
-import { RETIRED_NATIVE_OPENAI_MODELS, SUPPORTED_NATIVE_OPENAI_SLUGS } from "./metadata";
+import { visibleAccountReplacementNatives, restoreAccountHiddenBareNatives } from "./account-replacement-visibility";
+import { RETIRED_NATIVE_OPENAI_MODELS } from "./metadata";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
 import {
   withCatalogWriteSerialization,
@@ -12,43 +12,6 @@ import {
 import { replaceActiveCodexCatalog } from "../internal/catalog-writer";
 import { FOREIGN_CODEX_HOME_OWNER_MESSAGE, UNKNOWN_CODEX_HOME_OWNER_MESSAGE } from "./routed-removal";
 import { notifyCatalogPublication } from "./publication-observer";
-
-function visibleAccountReplacementNatives(
-  models: readonly RawEntry[],
-  disabledModels: ReadonlySet<string> | null,
-): Map<string, boolean> {
-  const replacements = new Map<string, boolean>();
-  for (const entry of models) {
-    const nativeSlug = trustedAccountBoundNativeCatalogSlug(entry);
-    if (nativeSlug === undefined || !SUPPORTED_NATIVE_OPENAI_SLUGS.has(nativeSlug)) continue;
-    const exactSlug = typeof entry.slug === "string" ? entry.slug : "";
-    const visible = entry.visibility === "list"
-      || (disabledModels !== null
-        && (disabledModels.has(nativeSlug) || disabledModels.has(exactSlug)));
-    replacements.set(nativeSlug, (replacements.get(nativeSlug) ?? true) && visible);
-  }
-  return replacements;
-}
-
-function restoreAccountHiddenBareNatives(
-  entries: readonly RawEntry[],
-  replacementVisibility: ReadonlyMap<string, boolean>,
-  disabledModels: ReadonlySet<string> | null,
-): RawEntry[] {
-  return entries.map(entry => {
-    const slug = typeof entry.slug === "string" ? entry.slug : "";
-    if (
-      entry.visibility !== "hide"
-      || !SUPPORTED_NATIVE_OPENAI_SLUGS.has(slug)
-      || replacementVisibility.get(slug) !== true
-      || disabledModels === null
-      || disabledModels.has(slug)
-    ) {
-      return entry;
-    }
-    return { ...entry, visibility: "list" };
-  });
-}
 
 function currentDisabledModelsForRestore(): Set<string> | null {
   try {

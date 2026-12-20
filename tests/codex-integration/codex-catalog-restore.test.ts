@@ -128,6 +128,9 @@ describe("Codex catalog restore", () => {
       `);
       expect(omitted.status).toBe(0);
       expect(JSON.parse(omitted.stdout).models.map((row: { slug: string }) => row.slug)).not.toContain(native.slug);
+      const hidden = { slug: "gpt-6-astra", visibility: "hide", priority: 7 };
+      const replacement = { slug: "work/gpt-6-astra", visibility: "list", opencodex_catalog_kind: "account-selector-v1" };
+      writeFileSync(catalogPath, JSON.stringify({ models: [...models, hidden, replacement, native] }));
       const changed = runScript(codexHome, opencodexHome, `
         import { loadConfig } from "./src/config";
         import { serializePersistedCatalog, catalogProjectionKey } from "./src/server/catalog-download";
@@ -137,11 +140,12 @@ describe("Codex catalog restore", () => {
         console.log(JSON.stringify([
           catalogProjectionKey(before) !== catalogProjectionKey({ ...before, omitDisabledNativeModels: true }),
           catalogProjectionKey(before) !== catalogProjectionKey({ ...before, providers: after.providers }),
-          JSON.parse((await serializePersistedCatalog(after)).body).models
+          JSON.parse((await serializePersistedCatalog(after)).body).models,
+          JSON.parse((await serializePersistedCatalog({ ...after, disabledModels: ["gpt-6-astra"] })).body).models
         ]));
       `);
       expect(changed.status).toBe(0);
-      expect(JSON.parse(changed.stdout)).toEqual([true, true, [models[0]]]);
+      expect(JSON.parse(changed.stdout)).toEqual([true, true, [models[0], { ...hidden, visibility: "list" }], [models[0], hidden]]);
       writeFileSync(catalogPath, JSON.stringify({ models }));
 
       const binding = join(codexHome, "custom.json");
