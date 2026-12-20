@@ -1571,6 +1571,7 @@ export const pt: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "Nenhuma contagem positiva de tokens de saída foi informada.",
   "logs.detail.reason.invalid_duration": "A duração da requisição não é válida.",
   "logs.detail.reason.price_unmatched": "Nenhum preço correspondente foi encontrado.",
+  "logs.detail.reason.pricing_inputs_missing": "O total informado não tem detalhamento de tokens de entrada e saída, necessário para estimar um custo.",
   "logs.detail.reason.invalid_cache_breakdown": "Os detalhes de tokens de cache conflitam com o total de tokens de entrada.",
   "logs.detail.reason.invalid_usage": "O uso contém um valor de token inválido.",
   "logs.detail.reason.combo_attempt_unavailable": "Não foi possível calcular o custo de pelo menos uma tentativa no provedor.",

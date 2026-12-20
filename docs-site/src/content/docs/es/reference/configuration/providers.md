@@ -1052,7 +1052,7 @@ Establezca `nativeLocalExec` en `providers.cursor`, no en el nivel superior. En 
 Para una búsqueda de directorio nativa de `grep` habilitada, `glob` filtra los nombres de archivo:
 `*.ts` coincide a cualquier profundidad y `src/**/*.ts` se interpreta respecto al directorio elegido;
 `./` es opcional. Usa `/` como separador en todas las plataformas. Se admiten clases de caracteres
-y alternativas entre llaves; Bun 1.4.4 también admite extglobs como `**/!(*.test).ts` y rangos como
+y alternativas entre llaves; Bun 1.5.0 también admite extglobs como `**/!(*.test).ts` y rangos como
 `part-{1..3}.ts`. Los filtros no cambian el directorio elegido ni habilitan la ejecución nativa.
 
 Las solicitudes en primer plano de `shellArgs` y `shellStreamArgs` se rechazan antes de crear el proceso en Windows, macOS y Linux, incluso con `nativeLocalExec: "on"`. Requieren un propietario descendiente respaldado por el kernel que esta implementación no proporciona; use en su lugar la herramienta de shell del cliente. La forma de streaming sigue devolviendo el inicio, una salida abortada, un fallo tipado y el cierre del flujo para que el turno de Cursor pueda terminar. No recopila stdout/stderr y no tiene ninguna asignación activa de bytes de salida. Esta restricción no cambia la ejecución de shell en segundo plano ni las demás opciones explícitas de ejecutor.
