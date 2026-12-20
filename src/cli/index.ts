@@ -79,6 +79,7 @@ import {
   isPendingTeardownAbandoned,
   listPendingTeardowns,
   pendingTeardownPathFor,
+  pendingTeardownOutstanding,
   pendingTeardownsAreExactly,
   quarantinePendingTeardown,
 } from "../config/pending-teardown";
@@ -1524,6 +1525,7 @@ async function handleStopUnlocked(snapshot: GuardedStopSnapshot | undefined, onF
     historyDeferred: historyDeferredNonces !== null,
     exitCode: Number(process.exitCode ?? 0),
   };
+  if (record.settlementEvidence) record.teardownObligationsRemain = pendingTeardownOutstanding();
   const summary = summarizeStopRun(record, signals);
   if (snapshot && !stopFailed) {
     return guardFinalStopSummary(record, () => observeGuardedStopped(snapshot.manager),

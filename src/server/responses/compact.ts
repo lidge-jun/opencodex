@@ -258,6 +258,23 @@ import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display
 import { warnEagerCodexToolCatalog } from "./codex-tool-catalog";
 import { compactHandoffRoute, forgetCompactHandoffRoute, rememberCompactHandoffRoute } from "./compact-handoff-route";
 import { runInTurnReplayIngress } from "../../lib/turn-replay-gate";
+import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
+
+/**
+ * Every compact send carries the configured headers. When a Codex selection supplied the forwarded
+ * set (bearer, account id, installation and turn metadata, attestation and the rest), those headers
+ * stay with the selection: a configured default never replaces or restores them. An API-key send has
+ * no selection, so every configured header applies except the ChatGPT credential identity, which
+ * never belongs on an API-key request (the key sets authorization).
+ */
+const SELECTION_OWNED_HEADERS = new Set(FORWARD_HEADERS.map(name => name.toLowerCase()));
+const CREDENTIAL_IDENTITY_HEADERS = new Set(["authorization", "chatgpt-account-id"]);
+function applyConfiguredCompactHeaders(headers: Headers, provider: Pick<OcxProviderConfig, "headers">, selectionOwned = true): void {
+  for (const [name, value] of Object.entries(resolveProviderHeaders(provider.headers))) {
+    const owned = selectionOwned ? SELECTION_OWNED_HEADERS : CREDENTIAL_IDENTITY_HEADERS;
+    if (!owned.has(name.toLowerCase())) headers.set(name, value);
+  }
+}
 
 export { bufferCompactResponse, COMPACT_RESPONSE_MAX_BYTES, compactResponseTooLargeError } from "./compact-response-body";
 export {
@@ -322,6 +339,7 @@ async function refreshNativeMainCompactContext(args: {
       codexAccountMode,
     );
     const headers = new Headers({ "content-type": "application/json" });
+    applyConfiguredCompactHeaders(headers, refreshedProvider);
     const selected = await materializeCodexUpstreamAuthAsync(req.headers, refreshedAuthCtx, {
       admission: args.admission,
       config,
@@ -417,6 +435,7 @@ async function refreshPoolCompactContext(args: {
       codexAccountMode,
     );
     const headers = new Headers({ "content-type": "application/json" });
+    applyConfiguredCompactHeaders(headers, refreshedProvider);
     const selected = await materializeCodexUpstreamAuthAsync(req.headers, refreshedAuthCtx, {
       admission: args.admission,
       config,
@@ -502,6 +521,7 @@ async function resolveAlternateCompactContext(args: {
     if (authCtx.accountId === excludeAccountId) return null;
     const provider = applyCodexAuthContextToProvider(route.provider, authCtx, route.codexAccountMode);
     const headers = new Headers({ "content-type": "application/json" });
+    applyConfiguredCompactHeaders(headers, provider);
     const selected = headersForCodexAuthContext(req.headers, authCtx, config, selectedModelId, args.admission);
     for (const name of FORWARD_HEADERS) {
       const value = selected.get(name);
@@ -855,6 +875,7 @@ async function handleResponsesCompactInTurn(
         stampApiKeyAccountLabel(logCtx, route.providerName, compactProvider);
       }
     }
+    applyConfiguredCompactHeaders(headers, compactProvider, Boolean(compactAccountMode || customReserveForward));
     if (compactProvider.authMode !== "forward" && isProviderApiKeyPaused(compactProvider)) {
       return formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message);
     }
@@ -1163,7 +1184,9 @@ async function handleResponsesCompactInTurn(
                 current = projectCapturedCustomToolPolicy(current, route.staticPolicy);
                 const rebuilt = new Headers(sendHeaders);
                 for (const name of Object.keys(sendProvider.headers ?? {})) rebuilt.delete(name);
-                for (const [name, value] of Object.entries(current.headers ?? {})) rebuilt.set(name, value);
+                // An unset Content-Type reference must fall back to JSON instead of dropping it.
+                if (!rebuilt.has("content-type")) rebuilt.set("content-type", "application/json");
+                applyConfiguredCompactHeaders(rebuilt, current, false);
                 rebuilt.set("authorization", `Bearer ${resolveProviderApiKey(current.apiKey)}`);
                 const currentGateway = gatewayTransport
                   ? buildResponsesTransport(

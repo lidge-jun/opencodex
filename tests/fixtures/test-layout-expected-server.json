@@ -305,6 +305,7 @@
   "server-images-codex-headers.test.ts": "server",
   "server-images-pool-admission.test.ts": "server",
   "server-images-xai-relay.test.ts": "server",
+  "server-images-usage.test.ts": "server",
   "server-images.test.ts": "server",
   "server-jev-admission-snapshot.test.ts": "server",
   "server-jev-combo-e2e.test.ts": "server",
@@ -389,5 +390,6 @@
   "upstream-http-version.test.ts": "server",
   "v1-hub-state.test.ts": "server",
   "v2-agent-message-failfast.test.ts": "server",
-  "video-handle.test.ts": "server"
+  "video-handle.test.ts": "server",
+  "api-key-usage-projection.test.ts": "server"
 }

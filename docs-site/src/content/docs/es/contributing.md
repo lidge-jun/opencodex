@@ -46,7 +46,7 @@ bun run prepare:package           # refresh package launchers/assets
 `typecheck` usa el comprobador nativo de Bun con el `tsconfig.json` raíz, conservando su alcance en `src/` y las opciones estrictas del compilador sin emitir archivos. `--no-script` mantiene la ejecución en el comprobador de tipos aunque más adelante se añada un script de paquete llamado `check`. La dependencia Bun instalada proporciona el comprobador; `typecheck:tsc` conserva el compilador de TypeScript para comparaciones y como alternativa. CI y las comprobaciones previas a una versión siguen invocando `tsc` directamente, y la GUI mantiene su propia comprobación de tipos durante la compilación.
 El hook `prepublishOnly` también usa `typecheck:tsc`, entre la auditoría y la compilación de la GUI; un fallo de auditoría o del compilador detiene los pasos restantes.
 
-La suite usa Bun 1.4.4, declarado en `testRunnerBun` de `package.json`; el entorno de ejecución distribuido es 1.4.4. `scripts/test.ts` busca Bun 1.4.4 en PATH o `~/.bun/bin`, o utiliza `OCX_TEST_RUNNER_BUN`. Si falta esa versión, instálala localmente: el selector no la descarga.
+La suite usa Bun 1.5.0, declarado en `testRunnerBun` de `package.json`; el entorno de ejecución distribuido es 1.5.0. `scripts/test.ts` busca Bun 1.5.0 en PATH o `~/.bun/bin`, o utiliza `OCX_TEST_RUNNER_BUN`. Si falta esa versión, instálala localmente: el selector no la descarga.
 
 El ejecutor de pruebas y el entorno de ejecución distribuido se comprueban por separado aunque usen la misma versión de Bun. Una promoción requiere una ejecución multiplataforma completa con `lane=all`, exitosa para el commit candidato exacto.
 

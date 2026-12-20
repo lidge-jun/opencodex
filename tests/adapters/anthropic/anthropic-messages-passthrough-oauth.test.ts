@@ -150,6 +150,21 @@ describe("buildAnthropicMessagesPassthroughRequest with OAuth", () => {
     expect(SOURCE.system).toBe("fixture system");
   });
 
+  test("an unset provider header reference falls back to the captured client identity", () => {
+    const name = "OCX_TEST_UNSET_X_APP_REFERENCE";
+    delete process.env[name];
+    const clientIdentity = captureAnthropicClientIdentity(new Headers({
+      "User-Agent": "claude-cli/2.1.288 (external, sdk-cli)",
+      "X-App": "cli",
+      "X-Claude-Code-Session-Id": "11111111-1111-4111-8111-111111111111",
+      "X-Stainless-Lang": "js",
+      "X-Stainless-Runtime": "node",
+    }));
+    const built = buildAnthropicMessagesPassthroughRequest(oauthProvider({ headers: { "User-Agent": `$${name}` } }),
+      "claude-wire", { ...DEFERRED_SOURCE }, undefined, { clientIdentity });
+    expect(built.headers["User-Agent"]).toBe("claude-cli/2.1.288 (external, sdk-cli)");
+  });
+
   test("an identity block already present is not repeated", () => {
     const system = [{ type: "text", text: CLAUDE_CODE_SYSTEM_INSTRUCTION }, { type: "text", text: "more" }];
     expect(anthropicOAuthWireBody({ system, messages: [] }).body.system).toBe(system);

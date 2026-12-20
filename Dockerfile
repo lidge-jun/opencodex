@@ -1,14 +1,15 @@
 # syntax=docker/dockerfile:1
 
 # Keep the runtime aligned with package.json and pin the multi-platform image index.
-# Runtime 1.4.4 keeps 1.4.2's #6684 Windows Bun.fetch streaming fix and ships NSS
-# 3.131.1 roots without the compromised eMudhra CAs. Runtime and test-runner
-# defaults are both 1.4.4; keep package.json's testRunnerBun pin and
+# Runtime 1.5.0 carries forward 1.4.2's #6684 Windows Bun.fetch streaming fix and
+# ships NSS 3.131.1 roots without the compromised eMudhra CAs. Its TLS root set is
+# identical to 1.4.4: 118 roots with the same fingerprints, verified 2026-12-20.
+# Runtime and test-runner defaults are both 1.5.0; keep package.json's testRunnerBun pin and
 # setup-project-bun's role input independently validated. Promotion requires
 # an exact-head cross-platform lane=all dispatch, including multi-file --isolate:
 # historical 1.4.2 preload crashes (#4821; #6713 run 37631558263) and 1.4.0
 # spawnSync exit loss (#4956, oven-sh/bun#44581) remain regression risks.
-ARG BUN_IMAGE=oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d
+ARG BUN_IMAGE=oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8
 
 FROM ${BUN_IMAGE} AS manifest
 WORKDIR /home/bun/app
