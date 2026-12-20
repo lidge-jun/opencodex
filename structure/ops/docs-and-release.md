@@ -416,6 +416,7 @@ Docs publishing is separate. Dispatch inputs are `tag` (`latest` or `preview`), 
 (default `true`), `expected-sha`, `version` and `resume-after-npm-publish`; `scripts/release.ts`
 dispatches ordinary runs only, so a resume is dispatched by hand.
 
+Each Darwin standalone executable is a thin Mach-O whose sole LC_UUID is rewritten by `scripts/build-standalone.ts` from the product, package version and target architecture before signing. Desktop sidecar preparation consumes these outputs before universal assembly; malformed or missing UUID commands fail the build. This gives each release slice its own stable identity for macOS Local Network privacy.
 The `package-standalone` job in `.github/workflows/release.yml` also builds Bun compiled
 `ocx` archives for Linux, macOS, and Windows, bundles `gui/dist`, smoke-tests `/healthz`, and
 publishes SHA-256 sidecars for the attach job. The compiler receives the bundled worker table as a virtual module; successful and failed builds preserve the source checkout's worker placeholder. Each archive also carries the target-matching
