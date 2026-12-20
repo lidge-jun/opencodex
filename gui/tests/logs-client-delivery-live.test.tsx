@@ -206,6 +206,18 @@ test("upstream generation labels unmeasured output time separately from zero out
   });
   expect(container.textContent).toContain("clientDelivery.upstreamNoOutput");
   await act(async () => { root.unmount(); });
+
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <LanguageProvider>
+        <UpstreamGenerationPanel generation={{ genStartMs: 50 }} elapsedMs={2000} t={t} />
+      </LanguageProvider>,
+    );
+  });
+  expect(container.textContent).toContain("clientDelivery.notMeasured");
+  expect(container.textContent).not.toContain("clientDelivery.upstreamNoOutput");
+  await act(async () => { root.unmount(); });
   container.remove();
 });
 

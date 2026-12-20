@@ -92,6 +92,9 @@ const responsesJsonFetch = (async () => Response.json(completedResponsesJson)) a
 const responsesPlainJsonFetch = (async () => new Response(JSON.stringify(completedResponsesJson), {
   headers: { "content-type": "text/plain" },
 })) as unknown as typeof fetch;
+const responsesMalformedPlainFetch = (async () => new Response("not-json", {
+  headers: { "content-type": "text/plain" },
+})) as unknown as typeof fetch;
 const responsesFailedFetch = (async () => Response.json({
   id: "resp_1", object: "response", status: "failed", model: "g", error: { message: "fixture refusal" }, output: [],
 })) as unknown as typeof fetch;
@@ -144,6 +147,18 @@ describe("Claude Messages client delivery (#9692)", () => {
     const row = await send(config(responsesPlainJsonFetch, "openai-responses"), true);
     expect(row.status).toBe(200);
     expect(row.clientDelivery).toEqual({ stream: "true", mode: "buffered_sse" });
+  });
+
+  test("a malformed buffered body with a non-JSON content type leaves delivery mode absent", async () => {
+    for (const stream of [true, false] as const) {
+      let status = 0;
+      const row = await send(config(responsesMalformedPlainFetch, "openai-responses"), stream, async response => {
+        status = response.status;
+        await response.text();
+      });
+      expect(status).toBe(502);
+      expect(row.clientDelivery).toEqual({ stream: stream ? "true" : "false" });
+    }
   });
 
   test("a failed buffered JSON answer does not record a delivery mode the client never received", async () => {
@@ -239,6 +254,49 @@ describe("Claude Messages client delivery (#9692)", () => {
     controller.close();
     await bodyPromise;
     for (let i = 0; i < 100 && getRequestLogEntries().some(row => row.requestId === requestId) === false; i++) await Bun.sleep(5);
+    expect(getRequestLogEntries().filter(row => row.requestId === requestId)).toHaveLength(1);
+    expect(listClientDeliveryLiveSnapshots({ requestId })).toEqual([]);
+  });
+
+  test("a direct-wire Messages stream stays in the live registry until its final row", async () => {
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const upstream = (async () => new Response(new ReadableStream<Uint8Array>({
+      start(value) { controller = value; },
+    }), { headers: { "content-type": "text/event-stream" } })) as unknown as typeof fetch;
+    const cfg = {
+      port: 0, defaultProvider: "anth",
+      claudeCode: { nativePassthrough: false },
+      webSearchSidecar: { enabled: false },
+      protocols: { rollout: { directEncoders: true } },
+      providers: {
+        anth: {
+          adapter: "anthropic", baseUrl: "https://anth.invalid", authMode: "key", apiKey: "sk-ant-fixture",
+          models: ["claude-test"], fetch: upstream,
+        },
+      },
+    } as unknown as OcxConfig;
+    saveConfig(cfg);
+    const requestId = `client-delivery-direct-${crypto.randomUUID()}`;
+    const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "anth/claude-test", max_tokens: 64, stream: true, messages: [{ role: "user", content: "hi" }] }),
+    }), cfg, { model: "", provider: "" }, { requestId, start: Date.now() });
+    expect(response.status).toBe(200);
+    expect(listClientDeliveryLiveSnapshots({ requestId })).toHaveLength(1);
+    const bodyPromise = response.text();
+    const frames = [
+      { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "claude-test", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ];
+    controller.enqueue(encoder.encode(frames.map(frame => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join("")));
+    controller.close();
+    await bodyPromise;
+    for (let i = 0; i < 50 && !getRequestLogEntries().some(row => row.requestId === requestId); i++) await Bun.sleep(5);
     expect(getRequestLogEntries().filter(row => row.requestId === requestId)).toHaveLength(1);
     expect(listClientDeliveryLiveSnapshots({ requestId })).toEqual([]);
   });

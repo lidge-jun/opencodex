@@ -111,7 +111,7 @@ export function UpstreamGenerationPanel({
         <span className="mono">
           {lastOutputAge !== undefined
             ? t("clientDelivery.elapsedAgo", { value: formatClientDeliveryDuration(lastOutputAge) })
-            : generation && (generation.semanticBytes ?? 0) <= 0
+            : generation?.semanticBytes !== undefined && generation.semanticBytes <= 0
               ? t("clientDelivery.upstreamNoOutput")
               : t("clientDelivery.notMeasured")}
         </span>

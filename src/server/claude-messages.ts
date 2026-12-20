@@ -1506,20 +1506,15 @@ async function handleClaudeMessagesWithBudget(
   });
   const directMessagesWire = clientWireOf(upstream) === "messages";
   // Native combo children report through gated callbacks, not the Responses log inspector.
-  if (directMessagesWire && upstream.ok && settledRoute?.combo) {
-    endClientDeliveryLive(logIds?.requestId);
-    return upstream;
-  }
+  if (directMessagesWire && upstream.ok && settledRoute?.combo) return upstream;
   // The non-SSE branch parses the collected body as JSON and synthesizes SSE when stream:true.
-  // Hold the application/json branch's final row until it knows whether it produced an answer so
-  // a discarded failure body does not claim buffered_sse. A non-JSON media type is marked before
-  // the relay wraps it and keeps the relay's immediate finalization for interruption retention;
-  // an outer owner that already intercepts always keeps the row.
+  // Hold its final row until the branch knows whether it produced an answer: the wrapper can
+  // finalize a non-JSON body before mode is decided, while a discarded or unparseable failure
+  // body must not claim buffered_sse/json. An outer owner that already intercepts keeps the row.
   const bufferedContentType = upstream.headers.get("content-type") ?? "";
   const bufferedResponse = !directMessagesWire && upstream.ok && !!upstream.body
     && !bufferedContentType.includes("text/event-stream");
-  const ownsBufferedFinalLog = bufferedResponse && bufferedContentType.includes("application/json")
-    && !!logIds && !hasFinalRequestLogInterceptor(logCtx);
+  const ownsBufferedFinalLog = bufferedResponse && !!logIds && !hasFinalRequestLogInterceptor(logCtx);
   const settleBufferedLog = ownsBufferedFinalLog && logIds
     ? deferFinalRequestLogUntilTranslated(logIds, logCtx)
     : undefined;
@@ -1528,11 +1523,9 @@ async function handleClaudeMessagesWithBudget(
     else markClientJsonDelivery(logCtx);
   }
   const response = logIds ? responseWithDeferredRequestLog(upstream, logIds.requestId, logIds.start, logCtx) : upstream;
-  // Already in the Messages wire (direct encoder): no conversion.
-  if (directMessagesWire) {
-    endClientDeliveryLive(logIds?.requestId);
-    return response;
-  }
+  // Already in the Messages wire (direct encoder): no conversion. The final-row writer ends
+  // live tracking, so the active snapshot remains visible while the stream is in flight.
+  if (directMessagesWire) return response;
 
   if (!response.ok) {
     // Read the shared provenance verdict before consuming and re-wrapping the body. A refusal
