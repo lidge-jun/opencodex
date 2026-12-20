@@ -102,14 +102,21 @@ impl LogStore {
         (total, Some(first_day * DAY_MS))
     }
 
-    /// Read `usage.jsonl` back. Returns the store and the number of lines skipped as
-    /// unreadable; a missing file is an empty store.
-    pub(crate) fn load_jsonl(path: &Path, now_ms: i64) -> (Self, u64) {
+    /// Read `usage.jsonl` back: the store, the number of lines skipped as unreadable, and
+    /// an I/O error that stopped the read. A missing file is an empty history, not an
+    /// error; any other open or read failure is reported, so a caller holding a known
+    /// history can keep it instead of replacing it with what little was read.
+    pub(crate) fn load_jsonl(path: &Path, now_ms: i64) -> LoadedHistory {
         let mut store = Self::default();
-        let Ok(file) = File::open(path) else {
-            return (store, 0);
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return LoadedHistory { store, skipped: 0, read_error: None };
+            }
+            Err(err) => return LoadedHistory { store, skipped: 0, read_error: Some(err) },
         };
         let mut skipped = 0u64;
+        let mut read_error = None;
         let mut reader = BufReader::new(file);
         let mut line = Vec::new();
         loop {
@@ -121,8 +128,9 @@ impl LogStore {
             {
                 Ok(0) => break,
                 Ok(_) => {}
-                Err(_) => {
+                Err(err) => {
                     skipped += 1;
+                    read_error = Some(err);
                     break;
                 }
             }
@@ -143,8 +151,15 @@ impl LogStore {
                 Err(_) => skipped += 1,
             }
         }
-        (store, skipped)
+        LoadedHistory { store, skipped, read_error }
     }
+}
+
+/// What `LogStore::load_jsonl` read back.
+pub(crate) struct LoadedHistory {
+    pub store: LogStore,
+    pub skipped: u64,
+    pub read_error: Option<io::Error>,
 }
 
 /// Consume input through the next newline (or EOF) without collecting it, holding at
@@ -207,11 +222,10 @@ fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {
     summary.attempt_count = summary
         .attempt_count
         .saturating_add(entry.attempts.len() as u64);
-    summary.sends = summary.sends.saturating_add(entry.spend.sends);
-    summary.settled_sends = summary.settled_sends.saturating_add(entry.spend.settled);
-    summary.unresolved_sends = summary
-        .unresolved_sends
-        .saturating_add(entry.spend.unresolved);
+    let spend = entry.spend.clone().unwrap_or_default();
+    summary.sends = summary.sends.saturating_add(spend.sends);
+    summary.settled_sends = summary.settled_sends.saturating_add(spend.settled);
+    summary.unresolved_sends = summary.unresolved_sends.saturating_add(spend.unresolved);
     if entry.usage_status == "reported" {
         summary.reported_requests = summary.reported_requests.saturating_add(1);
         summary.measured_requests = summary.measured_requests.saturating_add(1);
