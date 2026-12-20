@@ -968,7 +968,7 @@ export async function prepareAdapterExchange(
         // The rebind can strip refused reasoning for the new key; the rebuilt body must still be readable.
         if (compactGuard && routedCompactLacksReadableHistory({
           parsed, provider: route.provider, adapterName: transportState.activeAdapter.name, beforeInput: compactBefore,
-        })) return jsonProviderContextOverflowResponse(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE);
+        })) { cleanupUpstreamAbort(); upstream.abort(); return jsonProviderContextOverflowResponse(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE); }
         if (billingHop) sendBudgetState.pendingHopPermit = billingHop.permit;
         const result = await rebuildAndRefetch(recovery,
           billingHop ? () => { if (billingHop.permit?.use() === false) throw new SendBudgetExhaustedError(); } : undefined,
