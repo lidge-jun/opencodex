@@ -78,6 +78,7 @@ launch refuses an already running app; it never quits an app or installs a watch
 Activation reads the final non-empty JSON line after trimming a BOM or preceding warnings. Invalid output and executor failures remain unverified, without automatic relaunch retries.
 The process probe and activation each use a fixed PowerShell script. They decode package inputs
 from base64-encoded UTF-8 JSON in the child environment.
+The process probe resolves current-user ownership by limited-query process-token SID with creation-time PID binding and keeps `GetOwner` only as the unreadable-token fallback; its output format and probe budget are unchanged.
 `tests/clients/desktop-compatibility-launch.test.ts` covers restart integration and the
 real Windows parser/COM service without launching the user's app.
 

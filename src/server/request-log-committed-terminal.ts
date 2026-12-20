@@ -11,6 +11,8 @@ export interface CommittedComboLogFields {
   comboTarget?: { provider: string; model: string };
   /** Resolved provider of a failed child, retained when its response wins on exhaustion. */
   comboFailureProvider?: string;
+  /** Route selector of a failed child, retained for route-scoped policy without exposing it as an alias. */
+  comboFailureRoute?: string;
   comboWriterGeneration?: number;
   comboTargetOutputCeiling?: number | null;
   comboQuotaOnlyFallback?: boolean;
