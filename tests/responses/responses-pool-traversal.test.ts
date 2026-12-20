@@ -11,7 +11,7 @@ import { recordCodexModelDenialEvidence, resetCodexModelEntitlementCacheForTests
 import { markResponseNonReplayable } from "../../src/lib/upstream-retry";
 import { setAccountHealth } from "../../src/codex/routing/health-store";
 import { createRequestExecutionBudget, CODEX_TEXT_GUARDED_BUDGET_POLICY } from "../../src/lib/request-execution-budget";
-import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY } from "../../src/lib/spend-reservation-ledger";
+import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY, parseSpendJournalRecord } from "../../src/lib/spend-reservation-ledger";
 import { createRequestSpendTracker } from "../../src/server/responses/request-spend";
 import { codexQuotaRotationScope } from "../../src/codex/quota-rejection";
 import { handleResponses } from "../../src/server/responses";
@@ -247,6 +247,38 @@ test("cancellation after B's refusal cannot send to C", async () => {
   } });
   await call(config(), model, { abortSignal: controller.signal });
   expect(harness.sends).toEqual(["Bearer access-a", "Bearer access-b"]);
+});
+
+test("a failed Combo send after a pool rotation settles only the replacement", async () => {
+  const lines: string[] = [];
+  const ledger = createSpendReservationLedger({
+    journal: { read: () => [...lines], append: line => { lines.push(line); }, rewrite: next => { lines.splice(0, lines.length, ...next); } },
+    policy: { ...DEFAULT_SPEND_RESERVATION_POLICY, root: { maxTokens: 1_500 } },
+  });
+  const logCtx = { model, provider: "openai", spendInputEstimateTokens: 100, spendOutputCeilingTokens: 400 };
+  const tracker = createRequestSpendTracker(logCtx, "fixture-root", ledger);
+  const budget = createRequestExecutionBudget({ ...CODEX_TEXT_GUARDED_BUDGET_POLICY, accountRejectionTraversal: true }, undefined, tracker);
+  const harness = installHarness({ responseForSend(auth) {
+    if (auth === "Bearer access-a") return quotaDenial();
+    const response = { id: "resp_b", object: "response", model, output: [], status: "failed",
+      error: { code: "upstream_server_error", message: "failed" },
+      usage: { input_tokens: 7, output_tokens: 0, total_tokens: 7 } };
+    const type = "response.failed";
+    return new Response(`event: ${type}\ndata: ${JSON.stringify({ type, response })}\n\n`,
+      { headers: { "content-type": "text/event-stream" } });
+  } });
+  try {
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, input: "synthetic fixture", stream: true }),
+    }), config(), logCtx as RequestLogContext, { sendBudget: budget, comboAttempt: true });
+    expect(await response.text()).toContain("resp_b");
+    expect(harness.sends).toEqual(["Bearer access-a", "Bearer access-b"]);
+  } finally { tracker.settle(undefined); }
+  const records = lines.map(parseSpendJournalRecord);
+  const [first, second] = records.filter(record => record?.kind === "dispatch");
+  expect(records.find(record => record?.kind === "settle")).toMatchObject({ send: second.send, tokens: 7 });
+  expect(records.find(record => record?.kind === "lost")).toMatchObject({ send: first.send });
 });
 
 test("ingress accounts every physical send within its shared spend allowance", async () => {

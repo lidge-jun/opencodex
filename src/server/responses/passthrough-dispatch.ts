@@ -803,14 +803,14 @@ export async function preparePassthroughExchange(
       parsed,
       currentRequest: () => request,
     });
-    // Native Codex sends Blue on a concrete model without going through alias selection.
-    // Arm response observation only after admission, using the serialized request for this send.
-    const recordDaybreakSend = (sent: AdapterRequest) =>
+    // Native Codex skips alias selection for Blue, so inspect the serialized request after admission.
+    const observePhysicalSend = (sent: AdapterRequest) => {
+      if (options.comboAttempt) recordComboSpend = captureCurrentPhysicalSendUsage();
       beginDaybreakObservation(logCtx, sent.outboundDaybreakBlue === true && isCanonicalOpenAiForwardProvider(route.provider));
+    };
     const recordPhysicalSend = (next?: () => void) => replayGuard.sendHandler(() => {
       next?.();
-      if (options.comboAttempt) recordComboSpend = captureCurrentPhysicalSendUsage();
-      recordDaybreakSend(request);
+      observePhysicalSend(request);
     });
     const onWireSend = createPacingDispatchObserver(config, route, admissionState, parsed, () => request);
     const dispatchGuard = () => isCanonicalOpenAiForwardProvider(route.provider)
@@ -1698,7 +1698,7 @@ export async function preparePassthroughExchange(
       onPhysicalSend: (retryRequest, body) => {
         sendBudgetState.noteTargetSends(1);
         replayGuard.record(retryRequest, body);
-        recordDaybreakSend(retryRequest);
+        observePhysicalSend(retryRequest);
       },
       onResponse: (response, retryAuthCtx, retryRequest) => {
         adoptCodexWsStage(response, logCtx);
