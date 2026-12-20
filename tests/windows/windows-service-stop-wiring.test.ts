@@ -341,4 +341,22 @@ describe("ocx-stop/1 additive fields", () => {
     expect(approvalChanged("x", "unbound-wrapper").summary).toMatchObject({ outcome: "approval-changed", serviceStopReason: "unbound-wrapper" });
     expect("serviceStopReason" in approvalChanged("x").summary).toBe(false);
   });
+
+  test("settlement distinguishes certified teardown, manager, endpoint and ownership", () => {
+    const evidence = { ownership: "verified" as const, manager: "settled" as const, endpoint: "dead" as const };
+    const certified = summarizeStopRun(record({
+      service: "stopped", proxy: "stopped", sharedTeardown: "restored", settlementEvidence: evidence,
+    }), { failed: false, historyOnly: false, historyDeferred: false, exitCode: 0 });
+    expect(certified.settlement).toEqual({ version: 1, ownership: "verified", manager: "settled", teardown: "certified", endpoint: "dead" });
+    const outstanding = summarizeStopRun(record({
+      settlementEvidence: evidence, sharedTeardown: "skipped", inheritedTeardownBlocks: true,
+    }), signals);
+    expect(outstanding.settlement).toEqual({ version: 1, ownership: "verified", manager: "settled", teardown: "outstanding", endpoint: "dead" });
+    const unknown = summarizeStopRun(record({
+      sharedTeardown: "skipped",
+      settlementEvidence: { ownership: "unknown", manager: "unsettled", endpoint: "unknown" },
+    }), signals);
+    expect(unknown.settlement).toEqual({ version: 1, ownership: "unknown", manager: "unsettled", teardown: "unknown", endpoint: "unknown" });
+    expect("settlement" in summarizeStopRun(record({}), signals)).toBe(false);
+  });
 });
