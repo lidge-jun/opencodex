@@ -9,7 +9,7 @@ import {
   formatClientDeliveryBytes,
   formatClientDeliveryRate,
 } from "../src/client-delivery-live-format";
-import { UpstreamGenerationPanel } from "../src/components/protocols/ActiveRequestProgress";
+import { LIVE_REQUEST_TIMEOUT_MS, UpstreamGenerationPanel } from "../src/components/protocols/ActiveRequestProgress";
 import type { TFn } from "../src/i18n/shared";
 
 const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT", "ResizeObserver"] as const;
@@ -353,6 +353,64 @@ test("live detail marks failed polls stale and ignores a completed row for anoth
   await act(async () => { jest.advanceTimersByTime(1000); });
   await flushMicrotasks();
   expect(document.querySelector("dialog")?.textContent).toContain("Request finished");
+  await act(async () => { root.unmount(); });
+});
+
+test("a stalled live poll times out and marks the snapshot stale", async () => {
+  let hang = true;
+  globalThis.fetch = (async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/settings") return jsonResponse({ timeZone: "UTC" });
+    if (url.pathname !== "/api/logs") return new Response(null, { status: 404 });
+    if (!url.searchParams.has("requestId")) {
+      return jsonResponse({
+        generatedAt: 1_700_000_001_000,
+        timeZone: "UTC",
+        total: 0,
+        logs: [],
+        active: [liveSnapshot],
+        cursor: "cursor",
+        reset: false,
+      });
+    }
+    if (hang) {
+      return await new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal?.aborted) {
+          reject(new DOMException("Aborted", "AbortError"));
+          return;
+        }
+        signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      });
+    }
+    return jsonResponse({
+      generatedAt: 1_700_000_003_000,
+      timeZone: "UTC",
+      total: 0,
+      logs: [],
+      active: [advancedSnapshot],
+      cursor: "cursor",
+      reset: false,
+    });
+  }) as typeof fetch;
+
+  const { root, container } = await mountLogs();
+  await flushMicrotasks();
+  const liveButton = container.querySelector<HTMLButtonElement>('button[aria-label*="ocx-live-1"]');
+  expect(liveButton).not.toBeNull();
+  await act(async () => { liveButton!.click(); });
+  await flushMicrotasks();
+  expect(document.querySelector("dialog .modal-head .badge")?.textContent).toBe("Live");
+
+  await act(async () => { jest.advanceTimersByTime(LIVE_REQUEST_TIMEOUT_MS); });
+  await flushMicrotasks();
+  expect(document.querySelector("dialog .modal-head .badge")?.textContent).toBe("Stale");
+  expect(document.querySelector("dialog")?.textContent).toContain("The latest live update failed; these counters may be stale.");
+
+  hang = false;
+  await act(async () => { jest.advanceTimersByTime(1000); });
+  await flushMicrotasks();
+  expect(document.querySelector("dialog .modal-head .badge")?.textContent).toBe("Live");
   await act(async () => { root.unmount(); });
 });
 

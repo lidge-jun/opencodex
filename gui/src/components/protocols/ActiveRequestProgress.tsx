@@ -17,6 +17,7 @@ import {
 import { ClientDeliveryPanel } from "./ClientDeliveryPanel";
 
 export const LIVE_REQUEST_POLL_MS = 1000;
+export const LIVE_REQUEST_TIMEOUT_MS = 5000;
 
 function factsOf(snapshot: ClientDeliveryLiveSnapshot): ClientDeliveryFacts | undefined {
   return snapshot.clientDelivery;
@@ -167,8 +168,10 @@ export function ActiveRequestDetailDialog({
     let controller: AbortController | undefined;
     const poll = async () => {
       controller = new AbortController();
+      const currentController = controller;
+      const timeout = setTimeout(() => currentController.abort(), LIVE_REQUEST_TIMEOUT_MS);
       try {
-        const response = await fetch(clientDeliveryLiveRequestUrl(apiBase, requestId), { signal: controller.signal });
+        const response = await fetch(clientDeliveryLiveRequestUrl(apiBase, requestId), { signal: currentController.signal });
         if (!response.ok) throw new Error(`${response.status}`);
         const body = await response.json() as { active?: unknown; logs?: unknown };
         if (cancelled) return;
@@ -199,6 +202,7 @@ export function ActiveRequestDetailDialog({
         // A failed poll keeps the last observed snapshot and marks it stale.
         if (!cancelled) setPollStale(true);
       } finally {
+        clearTimeout(timeout);
         if (!cancelled && !stopped) timer = setTimeout(poll, LIVE_REQUEST_POLL_MS);
       }
     };
