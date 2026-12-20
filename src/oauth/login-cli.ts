@@ -17,6 +17,7 @@ import { KEY_LOGIN_PROVIDERS, isKeyLoginProvider, validateApiKey, type KeyLoginP
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import { configuredAdminToken } from "../lib/admin-secrets";
 import { codexAccountNamespaceProviderCollisionError } from "../codex/account-namespace-match";
+import { getProviderRegistryEntry, providerMatchesRegistryTransport } from "../providers/registry";
 import { assertAnthropicInstanceLoginConfig } from "./store-anthropic-instance";
 import { reportOAuthLoginError } from "./login-cli-errors";
 import { terminalSafeText } from "../lib/terminal-safe-text";
@@ -324,6 +325,23 @@ export function providerConfigFromKeyLoginProvider(def: KeyLoginProvider, key: s
 }
 
 /**
+ * Refuse to replace a saved provider row that owns a different destination under a
+ * newly promoted key-login id. `preserveCustomDestination` keeps routing bound to
+ * that custom row, but key login would otherwise overwrite the row itself with the
+ * built-in preset destination.
+ */
+export function keyLoginDestinationConflict(
+  name: string,
+  existing: OcxProviderConfig | undefined,
+): string | undefined {
+  if (!existing) return undefined;
+  const entry = getProviderRegistryEntry(name);
+  if (entry?.preserveCustomDestination !== true) return undefined;
+  if (providerMatchesRegistryTransport(name, existing)) return undefined;
+  return `provider "${name}" is already configured with a different destination; refusing to replace it. Remove or rename the existing provider before logging in`;
+}
+
+/**
  * Merge a freshly built key-login provider row with a previously saved row,
  * carrying operator-owned fields the key-provider preset cannot know about.
  * Currently that is the user-configured modelCosts overlay: rotating the API
@@ -381,6 +399,11 @@ export async function handleKeyLogin(name: string, deps: LoginCliDeps = {}): Pro
     console.error(`Error: ${namespaceCollision}.`);
     process.exit(1);
   }
+  const preflightDestinationConflict = keyLoginDestinationConflict(name, preflightConfig.providers[name]);
+  if (preflightDestinationConflict) {
+    console.error(`Error: ${preflightDestinationConflict}.`);
+    process.exit(1);
+  }
   console.log(`\n🔑 ${def.label} — opening ${def.dashboardUrl} so you can create/copy an API key...`);
   const browser = createBrowserLaunchReport(deps.warn);
   browser.track(launch(def.dashboardUrl));
@@ -417,6 +440,11 @@ export async function handleKeyLogin(name: string, deps: LoginCliDeps = {}): Pro
   const commitCollision = codexAccountNamespaceProviderCollisionError(config.codexAccountNamespaces, name);
   if (commitCollision) {
     console.error(`Error: ${commitCollision}.`);
+    process.exit(1);
+  }
+  const commitDestinationConflict = keyLoginDestinationConflict(name, config.providers[name]);
+  if (commitDestinationConflict) {
+    console.error(`Error: ${commitDestinationConflict}.`);
     process.exit(1);
   }
   let reload: LocalProviderReloadResult | null = null;

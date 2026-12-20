@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { saveConfig } from "../../src/config";
+import { loadConfig, saveConfig } from "../../src/config";
 import { handleKeyLogin, handleOAuthLogin, type LoginCliDeps } from "../../src/oauth/login-cli";
 import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
 import { listOAuthProviders } from "../../src/oauth";
@@ -331,6 +331,77 @@ describe("CLI key login reports the dashboard launch (#5261)", () => {
 
     expect(events).toEqual(["warn", "ask"]);
     expect(errors).toContain("No key entered.");
+  });
+});
+
+describe("CLI key login preserves a custom destination under a promoted id", () => {
+  const relay = {
+    adapter: "openai-chat",
+    baseUrl: "https://relay.example.test/v1",
+    apiKey: "sk-relay",
+    authMode: "key",
+  } as const;
+
+  function customSubqConfig(): OcxConfig {
+    return {
+      port: 0,
+      hostname: "127.0.0.1",
+      defaultProvider: "subq",
+      providers: { subq: { ...relay, liveModels: false } },
+    } as OcxConfig;
+  }
+
+  test("refuses before prompting when the saved subq row points at another destination", async () => {
+    saveConfig(customSubqConfig());
+    const errors: string[] = [];
+    const events: string[] = [];
+    const errorSpy = spyOn(console, "error").mockImplementation((...parts: unknown[]) => {
+      errors.push(parts.join(" "));
+    });
+    const exitSpy = spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`process.exit:${code}`);
+    }) as never);
+    const fetchSpy = spyOn(globalThis, "fetch");
+    try {
+      await expect(handleKeyLogin("subq", {
+        openUrl: async () => { events.push("open"); return { status: "started" }; },
+        ask: async () => { events.push("ask"); return "sk-new"; },
+      })).rejects.toThrow("process.exit:1");
+    } finally {
+      errorSpy.mockRestore();
+      exitSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
+    expect(events).toEqual([]);
+    expect(errors.join("\n")).toContain("already configured with a different destination");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(loadConfig().providers.subq).toMatchObject(relay);
+  });
+
+  test("refuses at commit when a custom subq row appears while the prompt is open", async () => {
+    const errors: string[] = [];
+    const errorSpy = spyOn(console, "error").mockImplementation((...parts: unknown[]) => {
+      errors.push(parts.join(" "));
+    });
+    const exitSpy = spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`process.exit:${code}`);
+    }) as never);
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 503 }));
+    try {
+      await expect(handleKeyLogin("subq", {
+        openUrl: async () => ({ status: "started" }),
+        ask: async () => {
+          saveConfig(customSubqConfig());
+          return "sk-new";
+        },
+      })).rejects.toThrow("process.exit:1");
+    } finally {
+      errorSpy.mockRestore();
+      exitSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
+    expect(errors.join("\n")).toContain("already configured with a different destination");
+    expect(loadConfig().providers.subq).toMatchObject(relay);
   });
 });
 
