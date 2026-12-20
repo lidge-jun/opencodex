@@ -38,6 +38,12 @@ export async function readDisplaySafeErrorText(
 export interface NormalizedUpstreamErrorText {
   safeText: string;
   message?: string;
+  /**
+   * The canonical message without the 500-char display cut: the structured `error.message`
+   * when the body carries one, otherwise the whole plain-text body. Classification evidence
+   * only; never a display string. Unrelated JSON fields never count as the message.
+   */
+  completeMessage?: string;
   type?: string;
   code?: string;
   cyberPolicy: boolean;
@@ -52,6 +58,7 @@ export interface NormalizedUpstreamErrorText {
 export function normalizeUpstreamErrorText(text: string, fallback: string): NormalizedUpstreamErrorText {
   const safeText = redactSecretString(text).slice(0, 500).trim() || fallback;
   let message: string | undefined;
+  let completeMessage: string | undefined;
   let type: string | undefined;
   let code: string | undefined;
   try {
@@ -63,21 +70,46 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
     const source = candidates.find((candidate): candidate is Record<string, unknown> => {
       if (candidate === null || typeof candidate !== "object" || Array.isArray(candidate)) return false;
       const record = candidate as Record<string, unknown>;
-      return [record.message, record.type, record.code].some(value => typeof value === "string");
+      if ([record.message, record.type, record.code].some(value => typeof value === "string")) return true;
+      const metadata = record.metadata;
+      if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) return false;
+      const reason = (metadata as Record<string, unknown>).reason;
+      return typeof reason === "string"
+        && reason.trim().toLowerCase().replaceAll("-", "_") === "weight_exceeds_budget";
     });
     if (!source) return { safeText, cyberPolicy: isCyberPolicyMessage(safeText) };
     if (typeof source.message === "string" && source.message.trim()) {
       message = redactSecretString(source.message.trim()).slice(0, 500);
+      completeMessage = redactSecretString(source.message.trim());
     }
     if (typeof source.type === "string" && source.type.trim()) type = source.type.trim();
+    // A record chosen only for its budget metadata carries no identity of its own, so a root
+    // billing type must survive; otherwise the budget exception would hide a spent account.
+    const metadataOnly = ![source.message, source.type, source.code].some(value => typeof value === "string");
+    if (!type && metadataOnly && source !== parsed && typeof parsed.type === "string" && parsed.type.trim()) {
+      type = parsed.type.trim();
+    }
     if (typeof source.code === "string" && source.code.trim()) {
       code = source.code.trim();
     }
+    if (!code) {
+      // OpenRouter carries its classification in metadata.reason beside a numeric code;
+      // without this the combo classifiers see no structured code at all.
+      const metadata = source.metadata;
+      if (metadata !== null && typeof metadata === "object" && !Array.isArray(metadata)) {
+        const reason = (metadata as Record<string, unknown>).reason;
+        // Only the OpenRouter budget reason is promoted. A descriptive reason must not become
+        // the structured code, where replay and policy classifiers would treat it as a verdict.
+        if (typeof reason === "string"
+          && reason.trim().toLowerCase().replaceAll("-", "_") === "weight_exceeds_budget") code = reason.trim();
+      }
+    }
   } catch {
-    /* non-JSON upstream body — retain the bounded display-safe text */
+    /* non-JSON upstream body — retain the bounded display-safe text; the whole body is the message */
+    completeMessage = redactSecretString(text).trim() || undefined;
   }
   const cyberPolicy = isCyberPolicyCode(code) || isCyberPolicyMessage(message ?? safeText);
-  return { safeText, message, type, code, cyberPolicy };
+  return { safeText, message, ...(completeMessage !== undefined ? { completeMessage } : {}), type, code, cyberPolicy };
 }
 
 
