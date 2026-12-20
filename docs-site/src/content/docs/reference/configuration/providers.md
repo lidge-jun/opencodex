@@ -1561,7 +1561,7 @@ are controlled separately by `mcpServers` and `desktopExecutor`.
 For an enabled native `grep` directory search, `glob` filters file names: `*.ts` matches at any
 depth, while `src/**/*.ts` matches paths relative to the selected search directory (`./` is optional). Use `/` for
 pattern separators on every platform. Character classes and brace alternatives are supported;
-Bun 1.4.4 also supports extglobs such as `**/!(*.test).ts` and ranges such as `part-{1..3}.ts`.
+Bun 1.5.0 also supports extglobs such as `**/!(*.test).ts` and ranges such as `part-{1..3}.ts`.
 These filters do not change the selected directory or enable native execution.
 
 Foreground `shellArgs` and `shellStreamArgs` requests are rejected before process creation on
