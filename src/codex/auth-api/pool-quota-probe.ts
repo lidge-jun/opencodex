@@ -71,6 +71,10 @@ let quotaDispatchSequence = 0;
 // Shared native-main ownership permits concurrent usage readers. Only a later
 // successfully published response advances this fence; failed reads do not win.
 let mainQuotaPublishedSequence = 0;
+// Credits balances are ordered separately: every parsed ordinary main reading (usage or credits)
+// advances this fence, so a credits-only answer supersedes an older balance lookup without fencing
+// out an older Reserve or hard-lock usage measurement.
+let mainCreditsPublishedSequence = 0;
 
 export function nextQuotaDispatchSequence(): number {
   return ++quotaDispatchSequence;
@@ -86,6 +90,14 @@ export function isQuotaDispatchCurrent(sequence: number): boolean {
 
 export function publishQuotaDispatch(sequence: number): void {
   if (sequence > mainQuotaPublishedSequence) mainQuotaPublishedSequence = sequence;
+}
+
+export function isMainCreditsDispatchCurrent(sequence: number): boolean {
+  return sequence >= mainCreditsPublishedSequence;
+}
+
+export function publishMainCreditsDispatch(sequence: number): void {
+  if (sequence > mainCreditsPublishedSequence) mainCreditsPublishedSequence = sequence;
 }
 
 export interface PoolQuotaProbeEvidence {
@@ -358,7 +370,7 @@ export async function commitPoolQuotaResponse(
     resolveWorkspaceBalance?: (usage: WhamUsageResponse) => Promise<WhamUsageResponse>;
   },
 ): Promise<PoolQuotaResult> {
-  const { accountId, existing, configuredPlan, generation, writerGeneration } = ctx;
+  const { accountId, configuredPlan, generation, writerGeneration } = ctx;
   const data = (await resp.json()) as WhamUsageResponse;
   const observedAt = Date.now();
   if (ctx.mayPublish?.() === false) {
@@ -379,21 +391,21 @@ export async function commitPoolQuotaResponse(
   }
   const quota = parseObservedUsageQuota(usage, observedAt);
   const freshResetCredits = quota?.resetCredits;
-  if (!quota) {
-    return {
-      quota: isCodexAccountGenerationLive(accountId, generation) ? existing ?? null : getAccountQuota(accountId),
-      needsReauth: false,
-      credentialGeneration: generation,
-      ...(freshPlan !== undefined ? { freshPlan, freshCredentialGeneration: generation } : {}),
-    };
-  }
   if (!isCodexAccountGenerationLive(accountId, generation)) {
     return { quota: null, needsReauth: false, credentialGeneration: generation };
   }
   const validPolicyObservation = isValidWhamHistoryObservation(usage);
   setAccountQuotaFromParsed(accountId, quota, writerGeneration, undefined, poolWhamPolicyObservation(usage, quota),
-    ctx.poolWriter && validPolicyObservation ? { writer: ctx.poolWriter, observedAt, source: "wham", raw: quota } : undefined,
-    true);
+    ctx.poolWriter && validPolicyObservation && quota ? { writer: ctx.poolWriter, observedAt, source: "wham", raw: quota } : undefined,
+    true, true, null, { data: usage, poolWriter: ctx.poolWriter });
+  if (!quota) {
+    return {
+      quota: getAccountQuota(accountId),
+      needsReauth: false,
+      credentialGeneration: generation,
+      ...(freshPlan !== undefined ? { freshPlan, freshCredentialGeneration: generation } : {}),
+    };
+  }
   return {
     quota: getAccountQuota(accountId),
     needsReauth: false,
