@@ -56,7 +56,9 @@ test("standalone Darwin rewrite precedes signing and desktop universal assembly"
     return index;
   };
   const call = at(build, 'rewriteMachOUuidFile(executable, "opencodex", version, arch)');
-  expect(build).toContain('if (target.startsWith("bun-darwin-"))');
+  const guard = at(build, 'if (target.startsWith("bun-darwin-"))');
+  expect(call).toBeGreaterThan(guard);
+  expect(call).toBeLessThan(at(build.slice(guard), "\n}\n") + guard);
   expect(call).toBeGreaterThan(at(build, "await Bun.build("));
   expect(call).toBeLessThan(at(build, '"codesign"'));
   expect(sidecar).toContain('"build:standalone"');
