@@ -17,11 +17,11 @@ export interface UsageSummaryTotals {
   throughputTokensPerSec?: number;
   throughputSamples?: number;
   requests: number;
-  measuredRequests: number;
-  reportedRequests: number;
-  unreportedRequests: number;
-  unsupportedRequests: number;
-  estimatedRequests: number;
+  measuredRequests?: number;
+  reportedRequests?: number;
+  unreportedRequests?: number;
+  unsupportedRequests?: number;
+  estimatedRequests?: number;
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens: number;
@@ -29,7 +29,7 @@ export interface UsageSummaryTotals {
   cacheCreationInputTokens?: number;
   reasoningOutputTokens: number;
   totalTokens: number;
-  coverageRatio: number;
+  coverageRatio?: number;
   estimatedCostUsd?: number;
   pricedRequests?: number;
   unpricedRequests?: number;
@@ -51,8 +51,8 @@ export interface UsageDayModel {
 export interface UsageDay {
   date: string;
   requests: number;
-  measuredRequests: number;
-  reportedRequests: number;
+  measuredRequests?: number;
+  reportedRequests?: number;
   totalTokens: number;
   /** Newer proxies price each day; older ones omit it. */
   estimatedCostUsd?: number;
@@ -67,9 +67,9 @@ export interface UsageModel {
   attemptCount?: number;
   measuredAttempts?: number;
   measuredTotalTokens?: number;
-  measuredRequests: number;
-  reportedRequests: number;
-  estimatedRequests: number;
+  measuredRequests?: number;
+  reportedRequests?: number;
+  estimatedRequests?: number;
   totalTokens: number;
   inputTokens: number;
   outputTokens: number;
@@ -95,9 +95,9 @@ export interface UsageProvider {
   requests: number;
   attemptCount?: number;
   measuredAttempts?: number;
-  measuredRequests: number;
-  reportedRequests: number;
-  estimatedRequests: number;
+  measuredRequests?: number;
+  reportedRequests?: number;
+  estimatedRequests?: number;
   totalTokens: number;
   throughputTokensPerSec?: number;
   throughputSamples?: number;
@@ -117,7 +117,7 @@ export interface UsageApp {
   /** For rows written before client tracking: the wire they arrived on. */
   legacyWire?: UsageLegacyWire;
   requests: number;
-  measuredRequests: number;
+  measuredRequests?: number;
   totalTokens: number;
   estimatedCostUsd?: number;
   pricedRequests: number;
@@ -150,6 +150,15 @@ export interface UsageResponse extends UsageReadMetadata {
   snapshotWindowStart?: number | null;
   snapshotWindowEnd?: number | null;
   error?: string;
+}
+
+export function tokenTotalOrUnknown(row: { requests: number; totalTokens: number; attemptCount?: number; measuredRequests?: number; reportedRequests?: number; measuredAttempts?: number; measuredTotalTokens?: number; coverageRatio?: number }): number | undefined {
+  if (row.requests > 0 && row.totalTokens === 0 && row.measuredRequests === undefined && row.reportedRequests === undefined && row.measuredAttempts === undefined && row.measuredTotalTokens === undefined && row.coverageRatio === undefined) return undefined;
+  return row.totalTokens;
+}
+
+export function coverageOrUnknown(row: { coverageRatio?: number }): number | undefined {
+  return row.coverageRatio;
 }
 
 export function formatPct(ratio: number): string {
@@ -264,8 +273,8 @@ export function lastDays(days: UsageDay[], count: number): UsageDay[] {
     out.push({
       date: iso,
       requests: d?.requests ?? 0,
-      measuredRequests: d?.measuredRequests ?? 0,
-      reportedRequests: d?.reportedRequests ?? 0,
+      measuredRequests: d ? d.measuredRequests : 0,
+      reportedRequests: d ? d.reportedRequests : 0,
       totalTokens: d?.totalTokens ?? 0,
       ...(d?.estimatedCostUsd !== undefined ? { estimatedCostUsd: d.estimatedCostUsd } : {}),
       models: d?.models ?? [],
@@ -279,11 +288,11 @@ export function formatCalendarDate(date: string, locale: Locale): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(`${date}T12:00:00`));
 }
 
-export function dayDetail(day: Pick<UsageDay, "date" | "requests" | "totalTokens">, locale: Locale, t: TFn): string {
+export function dayDetail(day: Pick<UsageDay, "date" | "requests" | "totalTokens" | "measuredRequests" | "reportedRequests">, locale: Locale, t: TFn): string {
   return t("usage.chart.dayDetail", {
     date: formatCalendarDate(day.date, locale),
     requests: day.requests,
-    tokens: formatTokens(day.totalTokens, locale),
+    tokens: formatOptionalTokens(tokenTotalOrUnknown(day), locale, t("usageV2.dayModelUnavailable")),
   });
 }
 
@@ -336,6 +345,8 @@ export interface HeatmapCell {
   date: string;
   requests: number;
   totalTokens: number;
+  measuredRequests?: number;
+  reportedRequests?: number;
   level: 0 | 1 | 2 | 3 | 4;
   dayOfWeek: number;
 }
@@ -378,7 +389,7 @@ export function buildHeatmap(days: UsageDay[], customWindow = false): Heatmap {
         lastMonthCol = weeks.length;
       }
       pad(weekday);
-      week.push({ date: day.date, requests: day.requests, totalTokens: day.totalTokens,
+      week.push({ date: day.date, requests: day.requests, totalTokens: day.totalTokens, measuredRequests: day.measuredRequests, reportedRequests: day.reportedRequests,
         level: bucketLevel(day.totalTokens, buckets), dayOfWeek: weekday });
     }
     if (week.length > 0) { pad(7); weeks.push(week); }
@@ -412,6 +423,7 @@ export function buildHeatmap(days: UsageDay[], customWindow = false): Heatmap {
       date: iso,
       requests: d?.requests ?? 0,
       totalTokens: d?.totalTokens ?? 0,
+      measuredRequests: d ? d.measuredRequests : 0, reportedRequests: d ? d.reportedRequests : 0,
       level: d ? bucketLevel(d.totalTokens, buckets) : 0,
       dayOfWeek: cursor.getDay(),
     });

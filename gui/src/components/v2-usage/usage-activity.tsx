@@ -6,7 +6,7 @@ import { formatTokens } from "../../format-tokens";
 import { SegmentedControl } from "@/components/ui-v2/segmented-control";
 import { cn } from "@/lib/utils";
 import {
-  chartTipPosition, dayDetail, dayModelDisplayTokens, dayModelTokenCoverage, formatCalendarDate, niceCeiling,
+  formatOptionalTokens, tokenTotalOrUnknown, chartTipPosition, dayDetail, dayModelDisplayTokens, dayModelTokenCoverage, formatCalendarDate, niceCeiling,
   type Heatmap, type HeatmapCell, type UsageDay,
 } from "./usage-model";
 
@@ -61,7 +61,7 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
     if (coverage.kind === "partial") {
       return name + " " + (known === undefined ? t("usageV2.dayModelUnavailable") : formatTokens(known, locale)) + " " + t("usageV2.dayModelPartial") + " " + t("usageV2.dayModelCoverage", { measured: coverage.measured, total: coverage.total });
     }
-    return name + " " + formatTokens(known ?? model.totalTokens, locale);
+    return name + " " + formatOptionalTokens(tokenTotalOrUnknown(model), locale, t("usageV2.dayModelUnavailable"));
   }).join(". ");
 
   return (
@@ -156,7 +156,7 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
           <div className="daybar-tip-date">{formatCalendarDate(activeDay.date, locale)}</div>
           <div className="daybar-tip-row">
             <span>{t("usage.heatmap.tooltipRequests", { requests: activeDay.requests })}</span>
-            <span className="daybar-tip-val">{t("usage.heatmap.tooltipTokens", { tokens: formatTokens(activeDay.totalTokens, locale) })}</span>
+            <span className="daybar-tip-val">{t("usage.heatmap.tooltipTokens", { tokens: formatOptionalTokens(tokenTotalOrUnknown(activeDay), locale, t("usageV2.dayModelUnavailable")) })}</span>
           </div>
           {activeDay.models.slice(0, 8).map(model => {
             const coverage = dayModelTokenCoverage(model);
@@ -186,7 +186,7 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
                       <span className="text-fg-subtle" aria-hidden="true">{t("usageV2.dayModelPartial")}</span>
                       <span className="sr-only">{coverageLabel}</span>
                     </>
-                  ) : formatTokens(known ?? model.totalTokens, locale)}
+                  ) : formatOptionalTokens(tokenTotalOrUnknown(model), locale, t("usageV2.dayModelUnavailable"))}
                 </span>
               </div>
             );
@@ -299,7 +299,7 @@ function CalendarHeatmap({ heatmap, locale, t }: { heatmap: Heatmap; locale: Loc
         return (
           <UsageChartOverlay className="heatmap-tip" anchor={tip.anchor}>
             <div className="heatmap-tip-date">{formatCalendarDate(cell.date, locale)}</div>
-            <div className="heatmap-tip-val">{t("usage.heatmap.tooltipTokens", { tokens: formatTokens(cell.totalTokens, locale) })}</div>
+            <div className="heatmap-tip-val">{t("usage.heatmap.tooltipTokens", { tokens: formatOptionalTokens(tokenTotalOrUnknown(cell), locale, t("usageV2.dayModelUnavailable")) })}</div>
             <div className="heatmap-tip-req muted">{t("usage.heatmap.tooltipRequests", { requests: cell.requests })}</div>
           </UsageChartOverlay>
         );
@@ -317,14 +317,14 @@ export function UsageHeatmapPanel({
   defaultView,
   heatmap,
   bars,
-  totalTokens,
+  summary,
   locale,
   t,
 }: {
   defaultView: ActivityView;
   heatmap: Heatmap;
   bars: UsageDay[];
-  totalTokens: number;
+  summary: import("./usage-model").UsageSummaryTotals;
   locale: Locale;
   t: TFn;
 }) {
@@ -335,7 +335,7 @@ export function UsageHeatmapPanel({
         <div className="flex min-w-0 flex-col gap-0.5">
           <h3 id="usage-heatmap-title" className="m-0 text-[15px] font-semibold text-fg">{t("usage.section.heatmap")}</h3>
           <span className="text-[13px] text-fg-muted tabular-nums">
-            {t("usageV2.chartCaption", { tokens: formatTokens(totalTokens, locale) })}
+            {t("usageV2.chartCaption", { tokens: formatOptionalTokens(tokenTotalOrUnknown(summary), locale, t("usageV2.dayModelUnavailable")) })}
           </span>
         </div>
         <SegmentedControl

@@ -266,3 +266,33 @@ test("translated partial marker and accessible count survive a narrow tooltip vi
   expect(css).toMatch(/\.daybar-tip \.daybar-tip-row \{[^}]*min-width: 0/);
   expect(css).toMatch(/\.daybar-tip \.daybar-tip-val \{[^}]*white-space: nowrap/);
 });
+
+test("legacy zero daily model is unavailable while measured zero remains zero", async () => {
+  const models = [{ provider: "openai", model: "legacy-zero", requests: 3, totalTokens: 0 }, MODELS[1]!];
+  globalThis.fetch = (async () => Response.json(payload(models))) as typeof fetch;
+  const container = await mount(<Usage apiBase="http://usage-legacy-zero" />);
+  await waitFor(() => container.querySelectorAll(".daybar").length === 30);
+  const bars = container.querySelectorAll<HTMLElement>(".daybar");
+  await act(async () => { bars[bars.length - 1]!.focus(); });
+  const rows = Array.from(document.querySelectorAll<HTMLElement>(".daybar-tip-row"));
+  const value = (name: string) => rows.find(row => row.querySelector(".daybar-tip-name")?.textContent === name)?.querySelector(".daybar-tip-val")?.textContent;
+  expect(value("legacy-zero")).toBe("Unavailable");
+  expect(value("zero-image")).toBe("0");
+});
+
+test("legacy report without coverage fields renders unavailable coverage", async () => {
+  const legacy = payload([]);
+  for (const row of [legacy.summary, ...legacy.days]) {
+    for (const key of ["measuredRequests", "reportedRequests", "unreportedRequests", "unsupportedRequests", "estimatedRequests", "coverageRatio"]) Reflect.deleteProperty(row, key);
+  }
+  legacy.models = [{ provider: "openai", model: "legacy", requests: 3, totalTokens: 0, inputTokens: 0, outputTokens: 0, shareRatio: 0 }] as never;
+  legacy.providers = [{ provider: "openai", requests: 3, totalTokens: 0, shareRatio: 0 }] as never;
+  Object.assign(legacy, { apps: [{ client: "codex", requests: 3, totalTokens: 0, pricedRequests: 0, unpricedRequests: 3, shareRatio: 0 }] });
+  expect(isUsageReport(legacy)).toBe(true);
+  expect(isUsageReport({ ...legacy, summary: { ...legacy.summary, measuredRequests: -1 } })).toBe(false);
+  globalThis.fetch = (async () => Response.json(legacy)) as typeof fetch;
+  const container = await mount(<Usage apiBase="http://usage-legacy-report" />);
+  await waitFor(() => container.querySelectorAll(".daybar").length === 30);
+  expect(container.textContent).toContain("Unavailable");
+  expect(container.textContent).not.toContain("NaN");
+});
