@@ -749,6 +749,12 @@ describe("ollama-native — transport security", () => {
     }
   });
 
+  test("remote http with an environment reference under any header name is refused", () => {
+    expect(() => createOllamaNativeAdapter(
+      headered({ "x-custom": "${OCX_TEST_OLLAMA_HEADER_SECRET}" }, { baseUrl: "http://api.example.test", apiKey: undefined }),
+    ).buildRequest(parsedWith([{ role: "user", content: "hi" }]))).toThrow(/credential headers: x-custom/);
+  });
+
   test("loopback targets never receive credential headers, even from a copied provider row", () => {
     const adapter = createOllamaNativeAdapter(headered(
       { Authorization: "Bearer x", "x-api-key": "v", "api-key": "v2", "X-Custom": "keep" },

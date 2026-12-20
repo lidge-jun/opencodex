@@ -258,6 +258,14 @@ import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display
 import { warnEagerCodexToolCatalog } from "./codex-tool-catalog";
 import { compactHandoffRoute, forgetCompactHandoffRoute, rememberCompactHandoffRoute } from "./compact-handoff-route";
 import { runInTurnReplayIngress } from "../../lib/turn-replay-gate";
+import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
+
+/** Every compact send carries the configured headers; the selected credential stays authoritative. */
+function applyConfiguredCompactHeaders(headers: Headers, provider: Pick<OcxProviderConfig, "headers">): void {
+  for (const [name, value] of Object.entries(resolveProviderHeaders(provider.headers))) {
+    if (!/^(?:authorization|chatgpt-account-id)$/i.test(name)) headers.set(name, value);
+  }
+}
 
 export { bufferCompactResponse, COMPACT_RESPONSE_MAX_BYTES, compactResponseTooLargeError } from "./compact-response-body";
 export {
@@ -322,6 +330,7 @@ async function refreshNativeMainCompactContext(args: {
       codexAccountMode,
     );
     const headers = new Headers({ "content-type": "application/json" });
+    applyConfiguredCompactHeaders(headers, refreshedProvider);
     const selected = await materializeCodexUpstreamAuthAsync(req.headers, refreshedAuthCtx, {
       admission: args.admission,
       config,
@@ -417,6 +426,7 @@ async function refreshPoolCompactContext(args: {
       codexAccountMode,
     );
     const headers = new Headers({ "content-type": "application/json" });
+    applyConfiguredCompactHeaders(headers, refreshedProvider);
     const selected = await materializeCodexUpstreamAuthAsync(req.headers, refreshedAuthCtx, {
       admission: args.admission,
       config,
@@ -502,6 +512,7 @@ async function resolveAlternateCompactContext(args: {
     if (authCtx.accountId === excludeAccountId) return null;
     const provider = applyCodexAuthContextToProvider(route.provider, authCtx, route.codexAccountMode);
     const headers = new Headers({ "content-type": "application/json" });
+    applyConfiguredCompactHeaders(headers, provider);
     const selected = headersForCodexAuthContext(req.headers, authCtx, config, selectedModelId, args.admission);
     for (const name of FORWARD_HEADERS) {
       const value = selected.get(name);
@@ -855,6 +866,7 @@ async function handleResponsesCompactInTurn(
         stampApiKeyAccountLabel(logCtx, route.providerName, compactProvider);
       }
     }
+    applyConfiguredCompactHeaders(headers, compactProvider);
     if (compactProvider.authMode !== "forward" && isProviderApiKeyPaused(compactProvider)) {
       return formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message);
     }
@@ -1163,7 +1175,9 @@ async function handleResponsesCompactInTurn(
                 current = projectCapturedCustomToolPolicy(current, route.staticPolicy);
                 const rebuilt = new Headers(sendHeaders);
                 for (const name of Object.keys(sendProvider.headers ?? {})) rebuilt.delete(name);
-                for (const [name, value] of Object.entries(current.headers ?? {})) rebuilt.set(name, value);
+                // An unset Content-Type reference must fall back to JSON instead of dropping it.
+                if (!rebuilt.has("content-type")) rebuilt.set("content-type", "application/json");
+                applyConfiguredCompactHeaders(rebuilt, current);
                 rebuilt.set("authorization", `Bearer ${resolveProviderApiKey(current.apiKey)}`);
                 const currentGateway = gatewayTransport
                   ? buildResponsesTransport(

@@ -31,6 +31,7 @@ import {
   type TranslatorBudget,
 } from "../lib/translator-budget";
 import { redactSecretString, SENSITIVE_KEY_PATTERN } from "../lib/redact";
+import { isProviderHeaderReference, resolveProviderHeaders } from "../providers/provider-header-resolve";
 import { parseDataUrl } from "./image";
 import { jsonStringPartsUtf8Bytes, jsonUtf8Bytes } from "../lib/json-byte-size";
 import {
@@ -900,9 +901,10 @@ function buildHeaders(
   // A copied provider row can carry credential headers even when apiKey is empty, and a
   // key-optional custom row would otherwise ship them to a plaintext remote. Detect them with
   // the shared credential-bearing name authority instead of a narrower local list.
-  const credentialHeaders = Object.keys(provider.headers ?? {}).filter(key =>
-    SENSITIVE_KEY_PATTERN.test(key.trim()),
-  );
+  // An environment reference carries a secret under any header name.
+  const credentialHeaders = Object.entries(provider.headers ?? {}).filter(([key, value]) =>
+    SENSITIVE_KEY_PATTERN.test(key.trim()) || isProviderHeaderReference(value),
+  ).map(([key]) => key);
   if (plaintextRemote && (hasApiKey || credentialHeaders.length > 0)) {
     throw new Error(
       "ollama-native refuses to send credentials over plaintext non-loopback HTTP"
@@ -920,7 +922,7 @@ function buildHeaders(
   // handling is case-insensitive and leaves exactly ONE effective credential spelling on the wire.
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (!local && hasCredential) headers.Authorization = `Bearer ${provider.apiKey!.trim()}`;
-  for (const [key, value] of Object.entries(provider.headers ?? {})) {
+  for (const [key, value] of Object.entries(resolveProviderHeaders(provider.headers))) {
     // Loopback/local targets get no credentials at all — not even ones the row already carried —
     // so a shared provider object cannot leak a shared credential to a local endpoint.
     if (local && SENSITIVE_KEY_PATTERN.test(key.trim())) continue;

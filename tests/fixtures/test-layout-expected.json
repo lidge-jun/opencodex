@@ -1361,5 +1361,6 @@
   "zz-ci-storage-policy-isolation.test.ts": "ci-workflows",
   "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows",
   "cli-agy-task.test.ts": "cli",
-  "agy-delegation-config.test.ts": "config"
+  "agy-delegation-config.test.ts": "config",
+  "provider-header-env-refs.test.ts": "providers"
 }
