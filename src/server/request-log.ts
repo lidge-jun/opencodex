@@ -241,6 +241,8 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   /** Internal: client-facing selector written into response.model; never an upstream observation. */
   responseModelEcho?: string;
   usage?: OcxUsage;
+  /** Wire-observed total token count with no input/output breakdown. */
+  usageTotalOnlyTokens?: number;
   usageLogInputTokens?: number;
   /**
    * The output ceiling this request may actually spend, for the durable spend reservation
@@ -1454,8 +1456,9 @@ function writeFinalRequestLog(
     ? aggregateAttemptUsage(attempts)
     : null;
   const loggedUsage = aggregate?.usage ?? existing.usage;
-  const usageStatus = aggregate?.status ?? existing.status;
-  const totalTokens = aggregate?.totalTokens ?? existing.totalTokens;
+  const totalOnlyTokens = loggedUsage ? undefined : logCtx.usageTotalOnlyTokens;
+  const usageStatus = aggregate?.status ?? (totalOnlyTokens !== undefined ? "reported" : existing.status);
+  const totalTokens = aggregate?.totalTokens ?? (totalOnlyTokens !== undefined ? totalOnlyTokens : existing.totalTokens);
   const spend = requestSpendRecord(logCtx, attempts);
   const durationMs = Date.now() - start;
   logCtx.requestMetricsRecorder?.recordFinalRequest({

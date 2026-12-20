@@ -1533,6 +1533,7 @@ export const ru: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "Положительное число выходных токенов не было сообщено.",
   "logs.detail.reason.invalid_duration": "Длительность запроса некорректна.",
   "logs.detail.reason.price_unmatched": "Подходящая цена не найдена.",
+  "logs.detail.reason.pricing_inputs_missing": "В указанном итоге нет разбивки на входные и выходные токены, необходимой для оценки стоимости.",
   "logs.detail.reason.invalid_cache_breakdown": "Детализация кэш-токенов противоречит общему числу входных токенов.",
   "logs.detail.reason.invalid_usage": "В данных использования есть некорректное значение токенов.",
   "logs.detail.reason.combo_attempt_unavailable": "Не удалось рассчитать стоимость как минимум одной попытки обращения к провайдеру.",
