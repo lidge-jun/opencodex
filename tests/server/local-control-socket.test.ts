@@ -137,9 +137,12 @@ const CHILD_SCRIPT = [
   "    publicPort: Number(process.env.OCX_CHILD_PORT),",
   "    dispatch: async () => Response.json({ owner: process.env.OCX_CHILD_OWNER }),",
   "  });",
-  "  fs.writeFileSync(process.env.OCX_CHILD_RESULT, JSON.stringify({",
+  "  const result = process.env.OCX_CHILD_RESULT;",
+  "  const tmp = result + '.' + process.pid + '.tmp';",
+  "  fs.writeFileSync(tmp, JSON.stringify({",
   "    pid: process.pid, owner: process.env.OCX_CHILD_OWNER, socketPath: listener.socketPath(),",
   "  }));",
+  "  fs.renameSync(tmp, result);",
   "  if (!listener.socketPath()) process.exit(0);",
   "})().catch(error => { process.stderr.write(String((error && error.stack) || error)); process.exit(1); });",
 ].join("\n");
