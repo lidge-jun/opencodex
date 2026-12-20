@@ -1,4 +1,5 @@
 import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString, redactSecrets } from "../../lib/redact";
+import { isResolvedProviderHeaderSecret } from "../../providers/provider-header-resolve";
 import {
   CREDENTIAL_SUBSTRING_MIN_LENGTH,
   SENT_VALUE_GUARD_SCAN_CHARS,
@@ -100,8 +101,8 @@ export function createOutboundCredentialMask(
   options: { includeAllValues?: boolean } = {},
 ): (text: string) => string {
   const secrets = Object.entries(outboundHeaders)
-    .filter(([name]) => (options.includeAllValues === true && !PROTOCOL_HEADER.test(name))
-      || SENSITIVE_KEY_PATTERN.test(name) || CREDENTIAL_HEADER_SEGMENT.test(name))
+    .filter(([name, value]) => (options.includeAllValues === true && !PROTOCOL_HEADER.test(name))
+      || SENSITIVE_KEY_PATTERN.test(name) || CREDENTIAL_HEADER_SEGMENT.test(name) || isResolvedProviderHeaderSecret(value))
     .flatMap(([name, value]) => {
       const credential = /^(?:authorization|proxy-authorization)$/i.test(name)
         ? value.replace(/^\S+\s+/, "")

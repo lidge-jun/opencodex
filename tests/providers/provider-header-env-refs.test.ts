@@ -218,6 +218,15 @@ describe("provider header environment references", () => {
     expect(mask("denied apim-resolved-0123456789")).toBe("denied [REDACTED]");
   });
 
+  test("the Responses credential mask covers a resolved value under any header name", () => {
+    process.env[ENV_NAME] = "custom-name-resolved-0123456789";
+    const headers = resolveProviderHeaders({ "x-custom": `\${${ENV_NAME}}`, "content-type": `\${${ENV_NAME}}` });
+    const mask = createOutboundCredentialMask(headers);
+    expect(mask("upstream echoed custom-name-resolved-0123456789")).toBe("upstream echoed [REDACTED]");
+    expect(createOutboundCredentialMask({ "x-custom": "literal-configured-value" })("literal-configured-value"))
+      .toBe("literal-configured-value");
+  });
+
   test("masking every sidecar value leaves protocol header vocabulary readable", () => {
     const mask = createOutboundCredentialMask(
       { "Content-Type": "application/json", "x-custom": "custom-resolved-0123456789" }, { includeAllValues: true });
