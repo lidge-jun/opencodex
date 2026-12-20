@@ -1,5 +1,7 @@
 # Remote Link
 
+The Child data listener admits only canonical request targets.
+
 The Link data-plane route allowlist in `src/link/routes.ts` includes POST
 `/v1/memories/trace_summarize`. The listener revalidates the admitting Link key before dispatch.
 `src/server/memories.ts` checks access to the native OpenAI provider before account selection and
