@@ -26,6 +26,7 @@ test("rewrites only the UUID payload deterministically per version and architect
   const uuid = rewrite(changed);
   expect(uuid).toMatch(/^[0-9A-F]{8}-[0-9A-F]{4}-5[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$/);
   expect(changed.subarray(0, 40)).toEqual(original.subarray(0, 40));
+  expect(changed.subarray(40, 56)).toEqual(Buffer.from(uuid.replaceAll("-", ""), "hex"));
   expect(changed.subarray(56)).toEqual(original.subarray(56));
   expect(rewrite(fixture())).toBe(uuid);
   expect(rewrite(fixture(), "1.0.1")).not.toBe(uuid);
@@ -49,10 +50,15 @@ test("standalone Darwin rewrite precedes signing and desktop universal assembly"
   const build = readFileSync(repoPath("scripts", "build-standalone.ts"), "utf8");
   const sidecar = readFileSync(repoPath("desktop", "scripts", "prepare-sidecar.ts"), "utf8");
   const release = readFileSync(repoPath(".github", "workflows", "release.yml"), "utf8");
-  const call = build.indexOf('rewriteMachOUuidFile(executable, "opencodex", version, arch)');
+  const at = (text: string, marker: string) => {
+    const index = text.indexOf(marker);
+    expect(index, marker).toBeGreaterThanOrEqual(0);
+    return index;
+  };
+  const call = at(build, 'rewriteMachOUuidFile(executable, "opencodex", version, arch)');
   expect(build).toContain('if (target.startsWith("bun-darwin-"))');
-  expect(call).toBeGreaterThan(build.indexOf("await Bun.build("));
-  expect(call).toBeLessThan(build.indexOf('"codesign"'));
+  expect(call).toBeGreaterThan(at(build, "await Bun.build("));
+  expect(call).toBeLessThan(at(build, '"codesign"'));
   expect(sidecar).toContain('"build:standalone"');
-  expect(release.indexOf("lipo -create")).toBeGreaterThan(release.indexOf("prepare-sidecar.ts --target x86_64-apple-darwin"));
+  expect(at(release, "lipo -create")).toBeGreaterThan(at(release, "prepare-sidecar.ts --target x86_64-apple-darwin"));
 });
