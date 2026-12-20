@@ -11,7 +11,7 @@ which does not ship in this release.
 | #9885 | ocx-child Windows CLI pipes and shutdown | P1 | Shipped Windows binary. The CLI's detached child no longer holds the caller's pipes open, and parity shutdown stops waiting through backoff. |
 | #9883 | ocx-child Windows WebSocket close | P2 | Code sits behind the link WebSocket feature, which is off in normal builds. |
 | #9877 | ocx-host usage log bounds | P2 | Engine does not ship, and the change is 1,070 lines. |
-| #9879 | ocx-acp Windows tree cleanup | P2 | Engine does not ship. 5 commits behind dev. |
+| #9879 | ocx-acp Windows tree cleanup | P2 | Engine does not ship in this release. |
 | #9875 | ocx-e2e credential isolation | P2 | Test harness only. Land only if green, current and trivially correct. |
 
 P1 path: update the branch from dev, run a Terra review (security focus for #9882, at most two rounds),
