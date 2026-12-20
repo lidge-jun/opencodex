@@ -1,7 +1,7 @@
 import { getConfigDir } from "../config/paths";
 import { notifyMainRosterChanged, type MainDecisionRow } from "../lib/decision-quota-sink";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { codexCredentialMutationEpoch } from "./credential-mutation-epoch";
+import { codexCredentialMutationEpoch, mainCredentialChangedSince } from "./credential-mutation-epoch";
 import type { StoredAccountQuota } from "./quota-types";
 import { truncateRetainedUtf8 } from "../lib/admission";
 import { observeMainHardLockOverrideIdentity } from "./main-account-hard-lock-override";
@@ -143,6 +143,13 @@ export function captureMainQuotaDispatch(
   const writer = captureMainQuotaWriter(accountId);
   return writer ? { writer, credentialGeneration: mainQuotaCredentialGeneration,
     credentialMutationEpoch: codexCredentialMutationEpoch(), configGeneration } : undefined;
+}
+
+/** Account health follows the dispatched main login across unrelated stored-account writes. */
+export function isMainHealthDispatchLive(dispatch: MainQuotaDispatch): boolean {
+  return isMainQuotaWriterLive(dispatch.writer)
+    && dispatch.credentialGeneration === mainQuotaCredentialGeneration
+    && !mainCredentialChangedSince(dispatch.credentialMutationEpoch);
 }
 
 export function isMainQuotaDispatchLive(dispatch: MainQuotaDispatch): boolean {

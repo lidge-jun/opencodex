@@ -7,7 +7,7 @@ import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { observeMainQuotaCredential } from "../../src/codex/main-account-cache";
 import { isAccountNeedsReauth, clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
-import { clearCodexUpstreamHealth, clearThreadAccountMap, resetCodexRoutingForManualSelection } from "../../src/codex/routing";
+import { getCodexUpstreamHealth, clearCodexUpstreamHealth, clearThreadAccountMap, resetCodexRoutingForManualSelection } from "../../src/codex/routing";
 import { saveConfig } from "../../src/config";
 import { flushConfigDirHardeningAndReaps } from "../../src/config/paths";
 import { handleImages } from "../../src/server/images";
@@ -255,4 +255,25 @@ test("late main-pool search rejection cannot quarantine a replacement login", as
   expect(dispatches).toBe(1);
   expect(result.status).toBe(401);
   expect(isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)).toBe(false);
+});
+
+test("main search rejection still records after an unrelated pool credential update", async () => {
+  globalThis.fetch = (async () => {
+    saveCodexAccountCredential("sidecar-b", {
+      accessToken: "rotated-pool-token", refreshToken: "fixture-refresh",
+      expiresAt: Date.now() + 3_600_000, chatgptAccountId: "canonical-sidecar-b",
+    });
+    return Response.json({ error: "expired" }, { status: 401 });
+  }) as typeof fetch;
+  await call("search", config("main-pool", false), false, false, 401);
+  expect(isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)).toBe(true);
+});
+
+test("late main search quota refusal cannot cool down a replacement login", async () => {
+  globalThis.fetch = (async () => {
+    observeMainQuotaCredential("replacement-fixture-token", "stored-main-account");
+    return Response.json({ error: { type: "usage_limit_reached" } }, { status: 429 });
+  }) as typeof fetch;
+  await call("search", config("main-pool", false), false, false, 429);
+  expect(getCodexUpstreamHealth(MAIN_CODEX_ACCOUNT_ID)?.cooldownUntil ?? 0).toBe(0);
 });

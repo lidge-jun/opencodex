@@ -204,7 +204,7 @@ function persist(store: CodexAccountStore): void {
 
 function persistCredentialMutation(store: CodexAccountStore): void {
   persist(store);
-  advanceCodexCredentialMutationEpoch();
+  advanceCodexCredentialMutationEpoch("pool");
 }
 
 /**
