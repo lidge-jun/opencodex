@@ -89,7 +89,7 @@ export {
 };
 import { constants as sqliteConstants, Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, statSync, utimesSync } from "node:fs";
+import { chmodSync, existsSync } from "node:fs";
 import { getConfigDir } from "../config";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import {
@@ -1514,16 +1514,6 @@ export async function readUsageFilterCandidatesPassive(
 ): Promise<UsageFilterCandidateRead | null> {
   const path = indexPathForCurrentHome();
   if (!existsSync(path)) return null;
-  const preservedTimes = [path, `${path}-wal`, `${path}-shm`].flatMap(filePath => {
-    if (!existsSync(filePath)) return [];
-    const stat = statSync(filePath);
-    return [{ filePath, atimeMs: stat.atimeMs, mtimeMs: stat.mtimeMs }];
-  });
-  const restoreTimes = (): void => {
-    for (const file of preservedTimes) {
-      try { utimesSync(file.filePath, file.atimeMs / 1000, file.mtimeMs / 1000); } catch { /* best effort */ }
-    }
-  };
   let db: Database;
   try {
     db = new Database(path, { readonly: true });
@@ -1576,7 +1566,6 @@ export async function readUsageFilterCandidatesPassive(
         nextPage: () => pager.nextPage(),
         close: () => {
           db.close();
-          restoreTimes();
         },
       };
     } catch (error) {
@@ -1586,7 +1575,6 @@ export async function readUsageFilterCandidatesPassive(
   } catch {
     try { db.exec("ROLLBACK"); } catch { /* transaction may not have started */ }
     db.close();
-    restoreTimes();
     return null;
   }
 }

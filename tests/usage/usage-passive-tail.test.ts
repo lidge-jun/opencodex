@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   unlinkSync,
@@ -120,12 +122,12 @@ function fileSignature(path: string): FileSignature {
   return { exists: true, size: stat.size, mtimeMs: stat.mtimeMs };
 }
 
-function indexSignatures(): Record<string, FileSignature> {
+function indexSignatures() {
   const path = usageFilterIndexPath(testDir);
   return {
     index: fileSignature(path),
+    indexHash: existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null,
     wal: fileSignature(`${path}-wal`),
-    shm: fileSignature(`${path}-shm`),
   };
 }
 
@@ -155,6 +157,9 @@ describe("passive usage tail retention", () => {
     resetUsageAggregateCacheForTests();
     const beforeAppend = statSync(ledgerPath()).size;
     const beforeIndex = indexSignatures();
+    const beforeFiles = readdirSync(testDir).sort();
+    const shmPath = `${usageFilterIndexPath(testDir)}-shm`;
+    const hadShm = existsSync(shmPath);
 
     const firstAppended = [syntheticRow(100, "key-a"), syntheticRow(101, "key-a")];
     const firstBytes = appendRows(firstAppended);
@@ -162,6 +167,9 @@ describe("passive usage tail retention", () => {
     expect(first.scans).toEqual([{ start: beforeAppend, bytes: firstBytes }]);
     await expectOracle(first.result, { apiKeyId: "key-a" });
     expect(indexSignatures()).toEqual(beforeIndex);
+    // SQLite coordinates its WAL index through the shared-memory file, changing its mtime on reads.
+    if (!hadShm) expect(existsSync(shmPath)).toBe(false);
+    expect(readdirSync(testDir).sort()).toEqual(beforeFiles);
 
     const beforeSecondAppend = statSync(ledgerPath()).size;
     const secondAppended = [syntheticRow(102, "key-a")];
@@ -170,6 +178,8 @@ describe("passive usage tail retention", () => {
     expect(second.scans).toEqual([{ start: beforeSecondAppend, bytes: secondBytes }]);
     await expectOracle(second.result, { apiKeyId: "key-a" });
     expect(indexSignatures()).toEqual(beforeIndex);
+    if (!hadShm) expect(existsSync(shmPath)).toBe(false);
+    expect(readdirSync(testDir).sort()).toEqual(beforeFiles);
   });
 
   test("(b2): passive streaming state extends from its retained boundary without an index", async () => {
