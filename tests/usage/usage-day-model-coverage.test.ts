@@ -266,6 +266,76 @@ describe("daily model token coverage", () => {
     expect(summary.accounts[0]?.estimatedCostUsd).toBeUndefined();
   });
 
+  test("classifies mixed total-only attempts as unpriced and invalid totals as unmetered", () => {
+    const attempt = (
+      ordinal: number,
+      overrides: Partial<NonNullable<PersistedUsageEntry["attempts"]>[number]> = {},
+    ) => ({
+      ordinal,
+      provider: "openai",
+      model: "image_gen",
+      adapter: "openai-responses",
+      status: 200,
+      durationMs: 10,
+      sendCount: 1,
+      recoveryKinds: [],
+      usageStatus: "reported" as const,
+      ...overrides,
+    });
+    const mixed = summarizeUsage([
+      entry({
+        ts: NOW,
+        requestId: "mixed-total-only-attempt",
+        usageStatus: "unreported",
+        attempts: [
+          attempt(1, { totalTokens: 10 }),
+          attempt(2, { status: 503, usageStatus: "unreported" }),
+        ],
+      }),
+    ], "today", NOW);
+    expect(mixed.models[0]).toMatchObject({
+      requests: 1,
+      attemptCount: 2,
+      measuredRequests: 1,
+      measuredAttempts: 1,
+      measuredTotalTokens: 10,
+      totalTokens: 10,
+    });
+    expect(mixed.summary).toMatchObject({
+      requests: 1,
+      attemptCount: 2,
+      pricedRequests: 0,
+      unpricedRequests: 1,
+      unmeteredRequests: 0,
+    });
+    expect(mixed.apps[0]).toMatchObject({
+      requests: 1,
+      measuredRequests: 0,
+      pricedRequests: 0,
+      unpricedRequests: 1,
+    });
+
+    const malformed = summarizeUsage([
+      entry({
+        ts: NOW,
+        requestId: "mixed-invalid-total-attempt",
+        usageStatus: "unreported",
+        attempts: [
+          attempt(1, { totalTokens: -1 }),
+          attempt(2, { status: 503, usageStatus: "unreported" }),
+        ],
+      }),
+    ], "today", NOW);
+    expect(malformed.summary).toMatchObject({
+      requests: 1,
+      attemptCount: 2,
+      measuredRequests: 0,
+      pricedRequests: 0,
+      unpricedRequests: 0,
+      unmeteredRequests: 1,
+    });
+  });
+
   test("counts estimated totals and skips a measured status with no defined total", () => {
     const summary = summarizeUsage([
       entry({
