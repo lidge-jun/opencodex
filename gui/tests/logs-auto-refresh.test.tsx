@@ -1,3 +1,4 @@
+import { useWindowFakeTimers } from "./helpers/window-fake-timers";
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
@@ -85,6 +86,7 @@ function installLayoutStubs(win: Window): void {
 beforeEach(() => {
   previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
   testWindow = new Window({ url: "http://localhost/#logs" });
+  useWindowFakeTimers(testWindow);
   Object.defineProperties(globalThis, {
     document: { configurable: true, value: testWindow.document },
     window: { configurable: true, value: testWindow },

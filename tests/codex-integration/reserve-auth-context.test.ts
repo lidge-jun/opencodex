@@ -11,7 +11,8 @@ import {
 import { NATIVE_RESERVE_MODEL } from "../../src/codex/catalog/native-models";
 import { reconcileMainCodexAccountRuntimeState, resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
-import { clearAccountQuota, getMainPolicyQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import { fetchMainAccountInfo } from "../../src/codex/auth-api";
+import { clearAccountQuota, getAccountQuota, getMainPolicyQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearAccountNeedsReauth, isAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexUpstreamHealth, recordCodexUpstreamOutcome } from "../../src/codex/routing";
 import * as mainAccount from "../../src/codex/main-account";
@@ -26,6 +27,7 @@ import type { WhamUsageResponse } from "../../src/codex/quota-types";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import * as sweeper from "../../src/lib/state-store-sweeper";
 
 const MAIN = mainAccount.MAIN_CODEX_ACCOUNT_ID;
 const accountId = "reserve-workspace-fixture";
@@ -35,7 +37,18 @@ let oldCodexHome: string | undefined;
 let accessToken: string;
 let usage: WhamUsageResponse;
 let requests: Request[];
-let duringUsageRead: (() => void) | undefined;
+let duringUsageRead: (() => void | Promise<void>) | undefined;
+
+function holdNextUsageRead() {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  duringUsageRead = () => {
+    duringUsageRead = undefined;
+    started.resolve();
+    return release.promise;
+  };
+  return { started: started.promise, release: release.resolve };
+}
 
 function token(user = "reserve-user-a"): string {
   const payload = Buffer.from(JSON.stringify({ exp: 4_000_000_000,
@@ -124,8 +137,9 @@ beforeEach(() => {
     const request = input instanceof Request ? input : new Request(input, init);
     requests.push(request);
     if (request.url === "https://chatgpt.com/backend-api/wham/usage") {
-      duringUsageRead?.();
-      return Response.json(usage);
+      const response = Response.json(usage);
+      await duringUsageRead?.();
+      return response;
     }
     if (request.url.endsWith("/responses/compact")) {
       return Response.json({ id: "cmp_reserve_fixture", object: "response.compaction", output: [] });
@@ -263,6 +277,65 @@ describe("Reserve owned auth admission", () => {
     expect(requests).toHaveLength(0);
   });
 
+  test.each(["contradiction", "quota", "empty"])("Reserve %s orders publication against an older main read", async kind => {
+    usage = { rate_limit: { allowed: true, primary_window: { used_percent: 20, limit_window_seconds: 18_000 },
+      secondary_window: null, tertiary_window: null } };
+    await fetchMainAccountInfo(true, config());
+    expect(getAccountQuota(MAIN)?.shortOnlyObservedAt).toBeNumber();
+    usage.rate_limit!.primary_window!.used_percent = 30;
+    const gate = holdNextUsageRead();
+    const older = fetchMainAccountInfo(true, config());
+    try {
+      await gate.started;
+      if (kind === "contradiction") {
+        usage.rate_limit!.primary_window = { used_percent: "abc" as unknown as number, limit_window_seconds: 604_800 };
+      } else if (kind === "quota") usage.rate_limit!.primary_window!.used_percent = 45;
+      else usage = {};
+      await expect(resolveCodexAuthContext(caller(), config(), "direct", reserveOptions))
+        .rejects.toBeInstanceOf(CodexReserveUnavailableError);
+      if (kind === "contradiction") expect(getAccountQuota(MAIN)?.shortOnlyObservedAt).toBeUndefined();
+    } finally {
+      gate.release();
+      await older;
+    }
+    if (kind === "contradiction") expect(getAccountQuota(MAIN)?.shortOnlyObservedAt).toBeUndefined();
+    // A topology-only contradiction withdraws short-only proof but does not fence out the older
+    // measurement: that reading still reaches admission. A newer measurement does fence it out.
+    expect(getMainPolicyQuota()?.shortPercent).toBe(kind === "quota" ? 45 : 30);
+  });
+
+  test("an older Reserve grant cannot overwrite a newer main quota", async () => {
+    const gate = holdNextUsageRead();
+    const older = resolveCodexAuthContext(caller(), config(), "direct", reserveOptions);
+    try {
+      await gate.started;
+      usage = { rate_limit: { primary_window: { used_percent: 55, limit_window_seconds: 18_000 } } };
+      await fetchMainAccountInfo(true, config());
+      expect(getMainPolicyQuota()?.shortPercent).toBe(55);
+    } finally {
+      gate.release();
+    }
+    expect((await older).kind).toBe("main");
+    expect(getMainPolicyQuota()?.shortPercent).toBe(55);
+  });
+
+  test("a newer credits-only main read does not fence out an older Reserve measurement", async () => {
+    const { rate_limit: _, ...base } = usage;
+    usage = { ...base, rate_limit: { allowed: false, primary_window: { used_percent: 35, limit_window_seconds: 18_000 } } };
+    const gate = holdNextUsageRead();
+    const older = resolveCodexAuthContext(caller(), config(), "direct", reserveOptions);
+    try {
+      await gate.started;
+      usage = { ...base, rate_limit: { allowed: false },
+        credits: { has_credits: true, balance: "12", overage_limit_reached: false } } as WhamUsageResponse;
+      await fetchMainAccountInfo(true, config());
+    } finally {
+      gate.release();
+    }
+    expect((await older).kind).toBe("main");
+    expect(getMainPolicyQuota()?.shortPercent).toBe(35);
+  });
+
   test("a granting WHAM response that observes99 still refuses Reserve", async () => {
     usage.rate_limit!.primary_window!.used_percent = 99;
     await expect(resolveCodexAuthContext(new Headers(), config(), "pool", reserveOptions))
@@ -270,6 +343,15 @@ describe("Reserve owned auth admission", () => {
     expect(requests).toHaveLength(1);
     expect(getMainPolicyQuota()?.shortPercent).toBe(99);
     expect(isAccountNeedsReauth(MAIN)).toBe(false);
+  });
+
+  test("a live Reserve writer publishes quota after an unrelated config generation change", async () => {
+    usage.rate_limit!.primary_window!.used_percent = 99;
+    const generation = sweeper.captureConfigGeneration();
+    duringUsageRead = () => { spyOn(sweeper, "captureConfigGeneration").mockReturnValue(generation + 1); };
+    await expect(resolveCodexAuthContext(new Headers(), config(), "pool", reserveOptions))
+      .rejects.toBeInstanceOf(CodexMainAccountHardLockError);
+    expect(getMainPolicyQuota()?.shortPercent).toBe(99);
   });
 
   test("malformed negative WHAM cannot release99 observed while the permission read was pending", async () => {

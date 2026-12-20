@@ -9,6 +9,7 @@ import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../co
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { formatCodexProviderForLog } from "../codex/routing";
 import { listOpenAiForwardSidecarCandidates } from "../providers/openai-sidecar";
+import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers-destination";
 import { clearableDeadline, type ClearableDeadline } from "../lib/abort";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
@@ -80,7 +81,7 @@ async function relay(
     }
     if (!isCodexAuthContextUsable(context, config)) throw new CodexPoolAuthenticationError("Selected Codex account is unavailable");
     logCtx.provider = formatCodexProviderForLog(candidate.providerName, codexLogAccountId(context), config);
-    headers = mergeCodexSelectedHeaders(candidate.provider.headers, materializeCodexUpstreamAuth(req.headers, context, {
+    headers = mergeCodexSelectedHeaders(resolveProviderHeaders(candidate.provider.headers), materializeCodexUpstreamAuth(req.headers, context, {
       config, modelId: "memories", admission, substituteMainCredential,
     }));
     if (context.kind === "pool") body = isolateCodexPoolClientMetadata(body, context.chatgptAccountId);

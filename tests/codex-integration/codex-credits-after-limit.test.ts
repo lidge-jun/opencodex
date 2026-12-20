@@ -130,7 +130,7 @@ describe("codex credits after the usage limit", () => {
     expect(codexAccountBlockReason(config, "spender", Date.now())).toBe("credits_off");
   });
 
-  test.each(["fill-first", "round-robin", "reset-first", "quota"] as const)(
+  test.each(["fill-first", "round-robin", "reset-first", "preserve-long-quota", "quota"] as const)(
     "credits last crosses the billing boundary between turns under %s",
     accountPoolStrategy => {
       const now = Date.now() + 1_000;
