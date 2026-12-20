@@ -55,7 +55,10 @@ Even a cold create waits for the selected socket's handshake before the size dec
 The [connection's message limit](responses-wire-shapes.md) applies to the frame about to
 leave. A fitting delta can omit a much larger full create. A cache miss checks that full
 create separately before dispatch. Ordinary creates that exceed the limit use HTTP/SSE
-without first uploading the oversized frame.
+without first uploading the oversized frame. Native steering checks a continuation
+after restoring pinned settings and omitting the client-only `stream` field. The
+exchange validates that wire text before the channel reserves replay space and sends
+the same text after pacing. A size refusal leaves the continuation slot available.
 
 Integration points: `src/server/responses/ws-upstream.ts` builds delta frames
 and estimates the prepared full create when recovery invokes its

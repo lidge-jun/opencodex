@@ -15,7 +15,12 @@ export interface NativeResponseControl {
   configureToolAuthorization?: (active: boolean, names: ReadonlySet<string>, bareNames: ReadonlySet<string>, namelessCallTypes: ReadonlySet<string>, providerExecuted: ReadonlySet<ProviderExecutedCallType>) => void;
   readonly attached: boolean;
   readonly ended: boolean;
-  attach(send: (frame: Record<string, unknown>) => void, fail: (error: Error) => void): () => void;
+  attach(
+    send: (frame: Record<string, unknown>) => void,
+    fail: (error: Error) => void,
+    /** Validate the rebuilt steering continuation before reserving replay space. */
+    prepareContinuation?: (frame: Record<string, unknown>) => () => void,
+  ): () => void;
   observe(frame: Record<string, unknown>): boolean;
   steer(frame: Record<string, unknown>): void;
   inject?(frame: Record<string, unknown>): void;

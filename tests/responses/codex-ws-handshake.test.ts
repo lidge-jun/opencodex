@@ -4,7 +4,7 @@ import type { IncrementalPlan } from "../../src/server/responses/codex-ws-increm
 import { readCodexWsAdvertisedMessageLimit } from "../../src/server/responses/codex-ws-metadata";
 import { codexWsUpstreamFetch } from "../../src/server/responses/ws-upstream";
 import type { NativeResponseControl } from "../../src/server/responses/native-response-control";
-import { NativeSteeringError } from "../../src/server/responses/native-steering";
+import { NativeSteeringChannel, NativeSteeringError } from "../../src/server/responses/native-steering";
 import { NativeInjectionChannel } from "../../src/server/responses/native-injection";
 import { codexWsExchange } from "../../src/server/responses/codex-ws-exchange";
 import { CodexWsSession } from "../../src/server/responses/codex-ws-session";
@@ -456,6 +456,41 @@ describe("stateful paths", () => {
       await received(2);
       expect(frames).toHaveLength(2);
       expect(JSON.parse(frames[1]!).input[0].output).toBe("ok");
+    });
+  });
+
+  test("steering sizes the rebuilt continuation before journaling and accepts an exact-fit retry", async () => {
+    const parent = "response-1";
+    const result = { type: "function_call_output", call_id: "c", output: "saved ✓" };
+    const wire = { type: "response.create", model: "fixture-model", previous_response_id: parent, input: [result] };
+    const limit = bytes(JSON.stringify(wire));
+    await withAdvertisingServer(String(limit), () => "created", async ({ session, frames, received }) => {
+      const channel = new NativeSteeringChannel({ model: wire.model });
+      const journal: unknown[] = [];
+      channel.replayFactory = () => ({
+        submitted(frame) { journal.push(frame.type); return () => {}; },
+        observe() {}, dispose() {},
+      });
+      const { response } = await exchange(session, [], fresh(), { nativeControl: channel });
+      expect(response.status).toBe(200);
+      expect(JSON.parse(frames[0]!)).not.toHaveProperty("stream");
+      channel.steer({ type: "response.steer", previous_response_id: parent, input: "keep going" });
+      await received(2);
+      channel.observe({ type: "response.steer.accepted", steer: { id: "s", previous_response_id: parent } });
+      channel.observe({ type: "response.completed", response: { id: parent, output: [
+        { type: "function_call", call_id: "c", name: "fixture", arguments: "{}" },
+      ] } });
+      // The client can omit the pinned model, but the upstream frame still includes it.
+      const over = { type: wire.type, previous_response_id: parent, input: [{ ...result, output: result.output + "!" }] };
+      expect(bytes(JSON.stringify(over))).toBeLessThan(limit);
+      expect(() => channel.continue(over)).toThrow(NativeSteeringError);
+      expect(journal).toEqual(["response.steer"]);
+      // WebSocket streaming is implicit. The extra client field never goes on the wire.
+      expect(channel.continue({ ...wire, stream: true })).toBe(true);
+      await received(3);
+      expect(journal).toEqual(["response.steer", "response.create"]);
+      expect(bytes(frames[2]!)).toBe(limit);
+      expect(JSON.parse(frames[2]!)).toEqual(wire);
     });
   });
 
