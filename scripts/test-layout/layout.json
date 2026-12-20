@@ -246,6 +246,7 @@
     "api-codex-log-guard.test.ts": "server",
     "api-debug.test.ts": "server",
     "api-key-attribution.test.ts": "server",
+    "api-key-usage-projection.test.ts": "server",
     "api-key-catalog-authority.test.ts": "providers",
     "api-key-model-scope.test.ts": "server",
     "api-key-scope-alpha-search.test.ts": "server",
