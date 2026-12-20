@@ -419,7 +419,7 @@ function captureTerminalHttpStatus(
     }),
   ));
   const ordinaryIncompleteReason = typeof responseDetails?.reason === "string"
-    && ["max_output_tokens", "content_filter", "steered", "upstream_stall_timeout", "adapter_eof"].includes(responseDetails.reason);
+    && ["max_output_tokens", "content_filter", "steered", "structured_output_not_conforming", "upstream_stall_timeout", "adapter_eof"].includes(responseDetails.reason);
   if (type === "response.incomplete" && !structuredRefusal && (quotaTag(responseDetails?.reason) || candidates.some(candidate =>
     quotaTag(candidate?.code)
     || quotaTag(candidate?.type) || candidate?.type === "rate_limit_error"

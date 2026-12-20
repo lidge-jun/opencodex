@@ -45,6 +45,7 @@ export function messagesTerminalReplay(
   const refusalCode = isReplayRefusalCode(code) ? code : undefined;
   const identityStatus = httpStatusFromTerminalError({ code, type: typeof error.type === "string" ? error.type : undefined });
   const classified = ownedPresentation || code === "context_length_exceeded" || code === UNDECLARED_TOOL_CALL_ERROR_CODE
+    || code === "structured_output_schema_invalid"
     || isTerminalRefusalCode(code) || identityStatus === 401 || identityStatus === 403;
   const withhold = explicitVeto && !refusalCode && !classified;
   const status = refusalCode ? replayRefusedStatus(refusalCode, explicitVeto)

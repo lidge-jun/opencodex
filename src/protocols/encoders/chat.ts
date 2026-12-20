@@ -256,8 +256,13 @@ function createChatCompletionWriter(sink: ClientFrameSink, model: string, failur
         if ("finishReason" in outcome) {
           finish(outcome.finishReason, terminal.usageOnWire ? responsesUsage(terminal.usage) : null);
         } else {
-          fail(outcome.originalFailMessage, { contract: "stream_incomplete",
-            proxyAuthored: isProxyError(terminal) }, terminal.usageOnWire ? responsesUsage(terminal.usage) : null);
+          fail(outcome.originalFailMessage, {
+            contract: outcome.contract ?? "stream_incomplete",
+            ...(outcome.code ? { code: outcome.code } : {}),
+            ...(outcome.type ? { type: outcome.type } : {}),
+            ...(outcome.status ? { status: outcome.status } : {}),
+            proxyAuthored: isProxyError(terminal),
+          }, terminal.usageOnWire ? responsesUsage(terminal.usage) : null);
         }
         return;
       }
