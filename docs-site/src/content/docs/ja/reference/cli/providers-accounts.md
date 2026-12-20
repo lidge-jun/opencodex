@@ -111,7 +111,7 @@ current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
 refresh <provider>  Force-refresh Codex or provider quota reports.
-auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.
+auto-switch <provider> <on|off|status|threshold N>  Control the pool auto-switch threshold.
 alias <provider> <id|alias> <display-name|->  Set or clear an account's display name; '-' clears it.
 pause <provider> <id|alias|main>  Hold an account out of automatic selection.
 resume <provider> <id|alias|main>  Return a paused account to automatic selection.
@@ -223,11 +223,13 @@ OAuth プロバイダーと API キー プロバイダーの場合、これに�
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
 
-`openai` Codex プールのしきい値を制御するか、汎用 OAuth プールのしきい値を保存します。`on` は 80%、`off` は 0%、`threshold <n>` は 0–100 を保存します。汎用プールのしきい値は `pool.kernel` が有効で `strategy: "fill-first"` の場合にのみ選択へ反映されます。フラグが無効なら、保存してもしきい値による切り替えは有効になりません。いずれの場合もプロバイダーの有効化設定と 429 エラー時のローテーションは変更されません。汎用プールの照会と変更の結果はサーバーの確認値を使用します。汎用プールの `poolEnabled` は保存された設定で、`null` は未指定です。継承後の実効状態ではありません。`inert: true` は保存済みで未適用、`inert: false` はプールが適用中であることを示します。`inert` が無い場合は機能が不明であり、その場合も `enabled: true` とは表示しません。API キープロバイダー、不正な値は拒否されます。
+`openai` Codex プールのしきい値を制御するか、汎用 OAuth プールのしきい値を保存します。`on` は 80%、`off` は 0%、`threshold <n>` は 0–100 を保存します。汎用プールに保存したしきい値は、`pool.kernel` や `oauthAccountFailover.enabled` を必要とせず `quota`、`round-robin`、`reset-first`、`fill-first` の選択へ反映されます。プロバイダーの明示的な `enabled: false` は引き続き事前選択を拒否します。プロバイダーの有効化設定や 429 時のローテーションは変更されません。汎用プールの照会と変更結果はサーバーの確認値を使用します。`poolEnabled` は保存された設定で、`null` は未指定です。CLI の `inert` はサーバーの `autoSwitchThresholdInert`（古いサーバーでは `inert`）を反映するため、`inert: true` は保存済みで未適用、`inert: false` は適用中、欠落は機能不明で `enabled: true` とは表示しません。API キープロバイダーと不正な値は拒否されます。
+
 
 ### `ocx account auto-switch anthropic … --account <id>`
 
-Anthropic OAuth では `ocx account auto-switch anthropic threshold 90 --account <id>` でアカウント別の整数 0–100 を保存します。`off --account <id>` は 0、`on --account <id>` は 80、`inherit --account <id>` は継承へ戻し、`status --account <id>` は読み取り専用です。`--json` も使えます。カードにも同じカスタム設定があります。未設定/null は `anthropicAccountPool.autoSwitchThreshold`（既定 80）を継承し、0 はそのアカウントの使用量による切り替えのみ無効にします。再起動・再ログインで保持され、削除時に消えます。手動選択、affinity、使用量不明・全候補消耗時のフォールバック、モデルルート制限は維持されます。プール無効時は適用されず、一時停止と 429 復旧は引き続き有効です。
+Anthropic OAuth または任意の汎用 OAuth プロバイダーでは、`ocx account auto-switch <provider> threshold 90 --account <id>`（整数 0–100）、`off --account <id>`（0）、`on --account <id>`（80）、`inherit --account <id>`（リセット）、`status --account <id>`（読み取り専用）を使い、`--json` で構造化出力を得られます。未設定/null はプロバイダー既定値（Anthropic インスタンスは `anthropicAccountPool.autoSwitchThreshold`、汎用 OAuth は `providers.<name>.oauthAccountFailover.autoSwitchThreshold`、いずれも既定 80）を継承します。`0` はそのアカウントの使用量による切り替えのみ無効にし、一時停止や 429 復旧は維持します。上書きは再起動・再ログインで保持され、アカウント削除時に消えます。Anthropic ではカードにも同じ設定があり、プール有効時は quota と fill-first が選択した期間で各候補を自身のしきい値と比較します。汎用 OAuth では明示的なプロバイダーしきい値またはアカウント別上書きにより kernel や戦略なしで上限が有効になり、Google Antigravity は要求モデルの Gem/Cla ファミリー期間を評価します。モデルルートの許可リストは引き続きすべての候補を制限します。
+
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }

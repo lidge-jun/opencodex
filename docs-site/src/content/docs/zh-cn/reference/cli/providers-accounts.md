@@ -123,7 +123,7 @@ current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
 refresh <provider>  Force-refresh Codex or provider quota reports.
-auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.
+auto-switch <provider> <on|off|status|threshold N>  Control the pool auto-switch threshold.
 alias <provider> <id|alias> <display-name|->  Set or clear an account's display name; '-' clears it.
 pause <provider> <id|alias|main>  Hold an account out of automatic selection.
 resume <provider> <id|alias|main>  Return a paused account to automatic selection.
@@ -247,11 +247,13 @@ token，也不是简单重读账号列表。`--json` 返回
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
 
-控制 `openai` Codex 账户池阈值，或保存通用 OAuth 账户池阈值。`on` 保存 80%，`off` 保存 0%，`threshold <n>` 接受 0–100。通用池的阈值只有在 `pool.kernel` 打开且 `strategy: "fill-first"` 时才参与选择；标志关闭时，保存阈值不会启用阈值切换。两种情况下都不会改变提供方启用设置或禁用 429 错误后的轮换。通用池的查询和修改结果使用服务器确认值。通用池的 `poolEnabled` 是已保存的提供方设置，`null` 表示未指定，并不代表继承后的实际状态。`inert: true` 表示阈值已保存但未应用，`inert: false` 表示账户池正在应用它。没有 `inert` 字段表示能力未知，此时同样不会报告 `enabled: true`。API 密钥提供方和无效值会被拒绝。
+控制 `openai` Codex 账户池阈值，或为通用 OAuth 池保存阈值。`on` 保存 80%，`off` 保存 0%，`threshold <n>` 接受 0–100。通用池保存的阈值会在不要求 `pool.kernel` 或 `oauthAccountFailover.enabled` 的情况下影响 `quota`、`round-robin`、`reset-first` 和 `fill-first` 选择；提供方显式 `enabled: false` 仍拒绝主动优先。它不会改变提供方启用设置，也不会禁用 429 后的轮换。通用池查询和修改结果使用服务器确认值。`poolEnabled` 是已保存的提供方设置（`null` 表示未指定），并非继承后的实际状态；CLI 的 `inert` 反映服务器的 `autoSwitchThresholdInert`（旧服务器为 `inert`），所以 `inert: true` 表示阈值已保存但未应用，`inert: false` 表示池正在应用，缺失表示能力未知且不会报告 `enabled: true`。API 密钥提供方和无效值会被拒绝。
+
 
 ### `ocx account auto-switch anthropic … --account <id>`
 
-Anthropic OAuth 使用 `ocx account auto-switch anthropic threshold 90 --account <id>` 保存账户专属整数 0–100。`off --account <id>` 设为 0，`on --account <id>` 设为 80，`inherit --account <id>` 恢复继承，`status --account <id>` 只读查询；可加 `--json`。账户卡片提供相同控制。未设置/null 继承 `anthropicAccountPool.autoSwitchThreshold`（默认 80）；0 只禁用该账户按用量切换。设置在重启和重新登录后保留，删除账户时移除。手动选择、affinity、未知或全部耗尽时的后备行为与模型路由限制不变。池禁用时不应用阈值；暂停与 429 恢复仍有效。
+对于 Anthropic OAuth 或任意通用 OAuth 提供方，使用 `ocx account auto-switch <provider> threshold 90 --account <id>`（0–100 整数）、`off --account <id>`（0）、`on --account <id>`（80）、`inherit --account <id>`（恢复继承）或 `status --account <id>`（只读）；可加 `--json` 输出结构化结果。未设置/null 继承提供方默认值：Anthropic 实例为 `anthropicAccountPool.autoSwitchThreshold`（默认 80），通用 OAuth 池为 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（默认 80）。`0` 只禁用该账户按用量切换，不影响暂停或 429 恢复。覆盖值在重启和重新登录后保留，删除账户时移除。Anthropic 账户卡片提供相同控制；池启用时 quota 和 fill-first 在所选窗口中将每个来源/候选用其自身阈值比较。对于通用 OAuth 池，显式提供方阈值或任意账户覆盖值无需 kernel 或策略即可启用上限，Google Antigravity 按请求模型的 Gem/Cla 家族窗口判断。模型路由白名单仍约束所有候选。
+
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }

@@ -25,6 +25,16 @@ beyond it. The paid-call switch sits below the preview status and starts off for
 Use **Subscriptions only** when creating a preset to remove both API targets.
 Send requests to the saved `combo/openai-first` or `combo/claude-first` to use the route.
 
+Before a target is sent, Combo selection also skips a provider whose account pool has reached its
+configured `auto-switch` usage cap: Codex Pool, Anthropic OAuth pools, and generic OAuth pools
+including Google Antigravity. Every usable account must be measured at or over its own effective
+threshold (per-account override, else provider/global default) for the requested model or quota
+family; unknown usage and a `0` threshold count as headroom, and paused, reauth or model-omitting
+accounts do not count. The target is reported as `quota exhausted` without recording a cooldown and
+becomes eligible again when its reading drops below the cap, so an ordered Combo moves to its next
+configured provider before an upstream `429` or `402` refusal. Configure caps with
+`ocx account auto-switch <provider> threshold <n>` and per-account overrides with `--account <id>`.
+
 **Switch only when quota runs out** (`quotaOnlyFallback`) follows the declared order after confirmed
 quota or billing exhaustion. When the attempted target fails with a temporary limit, an
 unknown quota state, an invalid credential or an incompatible request, the chain stops there. A target

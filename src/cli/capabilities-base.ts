@@ -485,10 +485,10 @@ export const CAPABILITIES: readonly Capability[] = [
     command: ["account","auto-switch"],
     summary: "Show or set the usage percentage at which a pool moves to another account.",
     routes: [{"method":"GET","path":"/api/codex-auth/active"},{"method":"PUT","path":"/api/codex-auth/auto-switch"},{"method":"GET","path":"/api/oauth/accounts/pool"},{"method":"PUT","path":"/api/oauth/accounts/pool"},{"method":"GET","path":"/api/oauth/accounts"},{"method":"PUT","path":"/api/oauth/accounts/auto-switch"},{"method":"GET","path":"/api/codex-auth/accounts"}],
-    flags: [{"name":"--json","value":"boolean","summary":"Emit the stored threshold and whether it is applied."},{"name":"--account","value":"string","summary":"Per-account scope for openai or anthropic; openai resolves main/exact ID/unambiguous alias from the selected runtime."}],
+    flags: [{"name":"--json","value":"boolean","summary":"Emit the stored threshold and whether it is applied."},{"name":"--account","value":"string","summary":"Per-account scope for openai, anthropic, or a generic OAuth provider; openai resolves main/exact ID/unambiguous alias from the selected runtime."}],
     mutates: true,
     json: "envelope",
-    details: ["Without --account the existing pool-wide operation remains. OpenAI per-account status reads override plus effective threshold; on writes80, off0, inherit null, threshold a validated0–100 integer.","New OpenAI policy writes require successful unambiguous roster evidence and never fall back to a raw unresolved selector. These are routing thresholds, not pool enablement or paid-credit permission."],
+    details: ["Without --account the existing pool-wide operation remains. OpenAI per-account status reads override plus effective threshold; on writes80, off0, inherit null, threshold a validated0–100 integer.","Generic OAuth provider thresholds apply across strategies without requiring pool.kernel; per-account overrides inherit the provider threshold and are validated 0–100.","New OpenAI policy writes require successful unambiguous roster evidence and never fall back to a raw unresolved selector. These are routing thresholds, not pool enablement or paid-credit permission."],
     usage: "ocx account auto-switch <provider> <status|on|off|threshold <0-100>|inherit> [--account <id>] [--json]",
   },
   {

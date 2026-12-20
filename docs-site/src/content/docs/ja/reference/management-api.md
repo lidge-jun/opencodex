@@ -382,7 +382,7 @@ account の selector binding は残るため、欠落中の exact route は fail
 
 `PUT /api/oauth/accounts/auto-switch`
 
-Anthropic OAuth のみ。`{ provider: "anthropic", accountId, threshold }`: 整数 0–100、null は継承、欠落はエラー。再起動後も保持され、アカウント削除時に消えます。
+Anthropic OAuth インスタンスと Google Antigravity を含む汎用 OAuth プロバイダー。`{ provider, accountId, threshold }` は整数 0–100 または継承の null を受け付けます。しきい値の欠落は無効で、API キーおよび未対応プロバイダーは 400 で拒否されます。保存した上書きは再起動・再ログイン後も保持され、アカウント削除時に消えます。汎用プールは `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（既定 80）を継承し、Anthropic インスタンスは `anthropicAccountPool.autoSwitchThreshold`（既定 80）を継承します。汎用プールでは、明示的な正のプロバイダーしきい値またはアカウント別上書きにより `pool.kernel` や戦略を必要とせず上限が有効になります。プロバイダーの明示的な `enabled: false` は引き続き事前選択を拒否します。
 
 DTO は `autoSwitchThresholdOverride`（整数/null）、`autoSwitchThreshold`（プール既定値）、`effectiveAutoSwitchThreshold` を含みます。0 は使用量による切り替えのみ無効にし、一時停止と 429 復旧は維持します。
 

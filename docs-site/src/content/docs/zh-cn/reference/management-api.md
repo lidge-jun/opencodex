@@ -371,7 +371,7 @@ OpenAI 也遵循此规则：开关不会选择特殊的 922k 模式。有效上�
 
 `PUT /api/oauth/accounts/auto-switch`
 
-仅 Anthropic OAuth。`{ provider: "anthropic", accountId, threshold }`：整数 0–100 或 null 继承；缺少字段无效。重启后保留，随账户删除。
+Anthropic OAuth 实例和通用 OAuth 提供方（包括 Google Antigravity）；`{ provider, accountId, threshold }` 接受 0–100 整数或 null 以继承。缺少阈值无效；API 密钥提供方和不支持的提供方返回 400。保存的覆盖值在重启和重新登录后保留，并随账户删除。通用池继承 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（默认 80）；Anthropic 实例继承其 `anthropicAccountPool.autoSwitchThreshold`（默认 80）。对于通用池，显式正数提供方阈值或任意账户覆盖值会在不要求 `pool.kernel` 或策略的情况下启用上限；提供方显式 `enabled: false` 仍拒绝主动优先。
 
 DTO 包含 `autoSwitchThresholdOverride`（整数/null）、`autoSwitchThreshold`（池默认值）、`effectiveAutoSwitchThreshold`。0 只禁用按用量切换；暂停和 429 恢复不变。
 

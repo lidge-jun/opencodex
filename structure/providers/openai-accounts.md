@@ -498,7 +498,7 @@ including after an awaited entitlement read. This uses memory-only identity evid
 callers and explicit Direct retain their existing policy, and an independent model's cooldown does
 not block another quota scope. Cache-affinity preservation across model detours still retires shared
 state at genuine 100% exhaustion, including with a zero account override; below exhaustion the
-threshold remains disabled.
+threshold remains disabled. `codexPoolAtAutoSwitchCap` in `src/codex/routing/selection.ts` projects the same effective `hasCodexQuotaHeadroom` predicate for combo target selection: every usable pool account must lack headroom under its own threshold (unknown usage and threshold zero count as headroom), while an empty pool is not capped; `src/routing/provider-usage-cap.ts` applies it only to canonical `openai` Pool-mode shared-quota routes (`tests/routing/combo-usage-cap.test.ts`).
 
 Refusal detection accepts the HTTP `detail` envelope and the WebSocket refused-create projection's
 `error.message` envelope. Both require HTTP 400 and the complete model-specific refusal sentence;

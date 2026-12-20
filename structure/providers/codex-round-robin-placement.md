@@ -17,7 +17,9 @@ peek alike, so `previewCodexAccountForRequest` names the account the next placem
 eligible account passes, the ring receives the full eligible list, so the threshold is a placement
 preference and never eligibility.
 
-`hasCodexQuotaHeadroom` is the score fill-first, reset-first and the priority-tier filter already use:
+The same `hasCodexQuotaHeadroom` predicate backs `codexPoolAtAutoSwitchCap`, which
+`src/routing/provider-usage-cap.ts` uses to skip a combo target when every usable account lacks
+headroom. `hasCodexQuotaHeadroom` is the score fill-first, reset-first and the priority-tier filter already use:
 `computeCodexUsageScore` (the hottest known weekly or 30-day window, refined by an unexpired short
 window) against `getEffectiveCodexAutoSwitchThreshold`. Usage at or over the threshold has no
 headroom; a threshold of 0 and unknown usage count as headroom.

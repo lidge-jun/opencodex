@@ -61,6 +61,20 @@ resolves to after model redirects. For the canonical Codex pool it is the pool's
 limits. Selection in the Combo loop, a Combo the router collapses to one pick and a pinned tool
 continuation all read this destination quota.
 
+Ordinary Combo target selection also treats an account pool at its configured usage cap as
+`quota exhausted`. `providerUsageCapReached` in `src/routing/provider-usage-cap.ts` consults
+`codexPoolAtAutoSwitchCap` in `src/codex/routing/selection.ts` for shared-scope Codex Pool targets,
+`isAnthropicPoolAtAutoSwitchThreshold` in `src/oauth/anthropic-routing.ts` for enabled Anthropic
+pools, and `genericProviderAtUsageCap` in `src/oauth/generic-account-usage-cap.ts` for generic OAuth
+pools including Google Antigravity. Every usable account must be measured at or over its own
+effective threshold (per-account override, else provider/global default; threshold 0 or unknown usage
+counts as headroom) for the requested model or quota family; paused, reauth and model-omitting
+accounts are not counted, and an empty pool is not capped. `providerExclusionReason` in
+`src/combos/resolve.ts` and `comboDestinationQuotaExhausted` in `src/router.ts` both apply that check.
+The skipped target records no cooldown and becomes eligible again when its reading drops below cap;
+the proactive hop trigger, fallback policy, consent and quota-only ordering still apply. Coverage:
+`tests/routing/combo-usage-cap.test.ts`.
+
 The cooldown evidence is bound to the single key and route used for the send, including its model
 redirects, aliases, adapters, send paths and Vertex project and location. A one-entry key pool
 counts as a single key. The binding is private to the process. Replaced credentials,

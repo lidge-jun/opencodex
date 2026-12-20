@@ -258,7 +258,7 @@ Aside 프로필 변경은 이때도 한 가지를 저장합니다. 확인을 보
 | `POST /api/oauth/logout` | 선택된 provider 자격 증명을 제거합니다 | 400 알 수 없는 provider; `oauth_mutation_busy` |
 | `GET, DELETE /api/oauth/accounts` | 마스킹된 계정을 나열하거나 계정 하나를 제거합니다 Kiro 행에는 자동 선택 가능 여부인 `autoSelectable`과 제외 시 닫힌 집합의 `skipReason`이 포함됩니다. 활성 단일 계정은 여전히 요청을 보낼 수 있고 quota 조회는 선택 사항입니다. | 400 잘못된 provider/id; 404 계정 없음; `oauth_mutation_busy` |
 | `PUT /api/oauth/accounts/active` | 활성 OAuth 계정을 선택합니다 | 400 잘못된 provider/account; `oauth_mutation_busy`; 503 `affinity_reset_not_persisted` (Anthropic: `selectionCommitted: true`, `retryable: true`; 계정 선택은 저장됨; 이미 활성 상태여도 동일 요청을 재전송) |
-| `GET, PUT, PATCH /api/pool/settings` | 모든 pool 종류(codex, anthropic, generic)의 policy를 읽거나 업데이트합니다. 세 종류 모두 같은 키로 응답하고, 해당 종류가 실제로 적용하는 필드는 `supported`에 나옵니다. `inert`는 generic pool에서 `pool.kernel`이 꺼져 있어 저장된 `strategy`, `stickyLimit`, `autoSwitchThreshold`가 적용되지 않을 때 true입니다. codex와 anthropic에서는 항상 false이며 `enabled`를 뜻하지 않습니다 | 400 알 수 없는 provider, 해당 종류가 지원하지 않는 필드, 잘못된 값 |
+| `GET, PUT, PATCH /api/pool/settings` | 모든 pool 종류(codex, anthropic, generic)의 policy를 읽거나 업데이트합니다. 세 종류 모두 같은 키로 응답하고, 해당 종류가 실제로 적용하는 필드는 `supported`에 나옵니다. `inert`는 generic pool에서 `pool.kernel`이 꺼져 있어 저장된 `strategy`와 `stickyLimit`이 소비되지 않을 때 true입니다. codex와 anthropic에서는 항상 false이며 `enabled`를 뜻하지 않습니다. `autoSwitchThresholdInert`는 `autoSwitchThreshold`가 `pool.kernel`과 무관하게 소비되므로 모든 종류에서 false입니다 | 400 알 수 없는 provider, 해당 종류가 지원하지 않는 필드, 잘못된 값 |
 | `GET, PUT, PATCH /api/oauth/accounts/pool` | Anthropic과 일반 OAuth provider의 기존 pool policy입니다. `/api/pool/settings`로 대체되었고 기존 클라이언트를 위해 유지합니다 | 400 codex 또는 API 키 provider, 잘못된 policy |
 | `POST /api/oauth/accounts/clear-cooldown` | OAuth 계정 하나의 런타임 cooldown을 지웁니다 | 400 잘못된 provider/account |
 | `PUT /api/oauth/accounts/alias` | OAuth 계정 alias를 설정하거나 지웁니다 | 400 잘못된 provider/account/alias |
@@ -403,7 +403,7 @@ account의 selector binding은 남아 있어 계정이 없을 때 exact route가
 
 `PUT /api/oauth/accounts/auto-switch`
 
-Anthropic OAuth 전용. `{ provider: "anthropic", accountId, threshold }`: 정수 0–100, null은 상속, 누락은 오류. 재시작 후 유지되고 계정 삭제 시 제거됩니다.
+Anthropic OAuth 인스턴스와 Google Antigravity를 포함한 일반 OAuth 제공자. `{ provider, accountId, threshold }`는 0–100 정수 또는 상속을 위한 null을 받습니다. 임계값 누락은 오류이며 API 키 및 지원되지 않는 제공자는 400으로 거부됩니다. 저장된 재정의는 재시작과 재로그인 후에도 유지되고 계정 삭제 시 제거됩니다. 일반 풀은 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`(기본 80)를 상속하고 Anthropic 인스턴스는 `anthropicAccountPool.autoSwitchThreshold`(기본 80)를 상속합니다. 일반 풀에서는 명시적인 양수 제공자 임계값이나 계정별 재정의가 있으면 `pool.kernel`이나 전략 없이도 상한이 활성화됩니다. 제공자의 명시적 `enabled: false`는 계속해서 사전 선택을 거부합니다.
 
 계정 DTO는 `autoSwitchThresholdOverride`(정수/null), `autoSwitchThreshold`(풀 기본값), `effectiveAutoSwitchThreshold`를 포함합니다. 0은 사용량 전환만 끄며 pause·429 복구는 유지합니다.
 
