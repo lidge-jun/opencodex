@@ -673,3 +673,27 @@ test("historical unreported rows show unavailable coverage and survive cache rel
     await server.stop(true);
   }
 });
+
+for (const [contentType, reported] of [
+  ["text/plain", false],
+  ["application/json; charset=utf-8", true],
+  ["Application/Vnd.X+Json; charset=utf-8", true],
+] as const) {
+  test(`image usage respects upstream content type ${contentType}`, async () => {
+    const raw = new TextEncoder().encode('{"usage":{"total_tokens":12}}');
+    const upstream = startRawUpstream({ body: raw, headers: { "content-type": contentType } });
+    saveConfig(imagesConfig(upstream.baseUrl));
+    const server = startServer(0);
+    try {
+      const response = await postImage(server, "generations");
+      expect(response.status).toBe(200);
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(raw);
+      const entry = readUsageEntries()[0];
+      expect(entry?.usageStatus).toBe(reported ? "reported" : "unreported");
+      expect(entry?.totalTokens).toBe(reported ? 12 : undefined);
+    } finally {
+      await server.stop(true);
+      await upstream.server.stop(true);
+    }
+  });
+}

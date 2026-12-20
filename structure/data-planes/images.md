@@ -241,7 +241,7 @@ then forwards the decoded JSON without rewriting Codex's edit schema. Each paid 
 one upstream attempt; client cancellation aborts the upstream and pool-only failures update the
 existing account-health state. Unknown Images subpaths still reach the JSON `/v1/*` 404 guard.
 A successful relay response keeps its exact bytes, status, content type and bounded image request
-ID. Image usage is read best-effort from those bounded bytes only when the 2xx response is JSON
+ID. Image usage is read best-effort from those bounded bytes only when the 2xx response Content-Type is `application/json` or `*/*+json` (case-insensitive, ignoring parameters)
 within the shared response-log inspection bound; a complete input/output or prompt/completion pair
 is read as detailed usage, and a valid lone `total_tokens` safe non-negative integer is recorded as a
 reported total-only observation without fabricated input/output or cost. Explicit zero is preserved,

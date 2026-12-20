@@ -1059,7 +1059,8 @@ export async function handleImages(
     // Usage is captured from the already bounded bytes only for complete successful JSON.
     // The response below still relays those bytes untouched; extraction is best-effort and
     // must never turn a successful generation into an error.
-    if (upstreamResponse.status >= 200 && upstreamResponse.status < 300
+    if (/^(?:application\/json|[^/\s]+\/[^/\s]+\+json)$/i.test(contentType?.split(";")[0]?.trim() ?? "")
+      && upstreamResponse.status >= 200 && upstreamResponse.status < 300
       && upstreamResponse.body !== null && !req.signal.aborted && !linkedSignal.signal.aborted) {
       const observation = imageResponseUsageObservationFromBytes(observed.bytes);
       if (observation) {
