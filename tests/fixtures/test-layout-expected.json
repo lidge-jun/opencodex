@@ -432,6 +432,7 @@
   "codex-role-capability-pages.test.ts": "routing",
   "codex-role-capability-redirects.test.ts": "routing",
   "codex-role-measured-ties.test.ts": "routing",
+  "codex-preserve-long-quota.test.ts": "codex-integration",
   "codex-role-sizing.test.ts": "routing",
   "codex-set-prompt.test.ts": "gui",
   "codex-ws-live-bind.test.ts": "config",
