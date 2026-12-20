@@ -17,7 +17,10 @@ import { isReplayRefusalCode } from "../../lib/upstream-retry";
  * A custom header carries a credential when a credential word is a whole segment of its name
  * (x-auth-token, x-proxy-secret), so a name that merely contains one (x-author) is not swept in.
  */
-const CREDENTIAL_HEADER_SEGMENT = /(?:^|[-_])(?:api[-_]?key|secret|passwd|password|credentials?|auth|token)(?:$|[-_])/i;
+// `key` alone covers vendor names such as Azure APIM's `ocp-apim-subscription-key`.
+const CREDENTIAL_HEADER_SEGMENT = /(?:^|[-_])(?:api[-_]?key|key|secret|passwd|password|credentials?|auth|token)(?:$|[-_])/i;
+// Protocol headers carry fixed vocabulary, never a credential, even when every value is masked.
+const PROTOCOL_HEADER = /^(?:content-type|accept|accept-encoding|user-agent)$/i;
 /** A split-out part made only of letters, dots and underscores reads as protocol vocabulary (response, type). */
 const PROTOCOL_WORD = /^[A-Za-z._]+$/;
 /** An SSE event line naming a protocol event, which masking never rewrites. */
@@ -92,9 +95,13 @@ function keepPolicyEvidence(original: unknown, masked: unknown): unknown {
  * to occur in copy by chance and is not a protocol word. The full credential is masked at any
  * length. Spans are merged before replacement, so overlapping credentials leave nothing between them.
  */
-export function createOutboundCredentialMask(outboundHeaders: Record<string, string>): (text: string) => string {
+export function createOutboundCredentialMask(
+  outboundHeaders: Record<string, string>,
+  options: { includeAllValues?: boolean } = {},
+): (text: string) => string {
   const secrets = Object.entries(outboundHeaders)
-    .filter(([name]) => SENSITIVE_KEY_PATTERN.test(name) || CREDENTIAL_HEADER_SEGMENT.test(name))
+    .filter(([name]) => (options.includeAllValues === true && !PROTOCOL_HEADER.test(name))
+      || SENSITIVE_KEY_PATTERN.test(name) || CREDENTIAL_HEADER_SEGMENT.test(name))
     .flatMap(([name, value]) => {
       const credential = /^(?:authorization|proxy-authorization)$/i.test(name)
         ? value.replace(/^\S+\s+/, "")
