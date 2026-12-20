@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { forwardLinkRequestHeaders, forwardLinkUpgradeHeaders } from "../../src/client/link-relay";
 import { classifyUsageClient, normalizeRecordedClient, usageClientLogContext, usageClientName } from "../../src/usage/client";
-import { MAX_PARTITION_APP_KEYS, MAX_USAGE_APP_NAMES, usageAppIdentity } from "../../src/usage/app-breakdown";
+import { MAX_PARTITION_APP_KEYS, MAX_USAGE_APP_NAMES, usageApp, projectUsageApps, usageAppIdentity } from "../../src/usage/app-breakdown";
 import { normalizePersistedUsageRow, readUsageEntries, resetUsageReadCacheForTests, usageLogPath } from "../../src/usage/log";
 import { createUsageSummaryAccumulator, projectUsageSummary, summarizeUsage } from "../../src/usage/summary";
 import { parseUsageSource } from "../../src/usage/source-filter";
@@ -14,6 +15,60 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath, repoRoot } from "../helpers/repo-root";
 
 describe("usage client attribution", () => {
+  test.each([
+    ["T3 Code", "T3 Code/0.178.0 (Mac OS 27.0.0; arm64) dumb (T3 Code; 2.0.0)", "t3code"],
+    ["T3 Code", "T3 Code/0.178.0 (Mac OS 27.0.0; arm64) dumb (codex_exec; 0.178.0)", "t3code"],
+    ["T3 Code", "T3 Code/0.178.0 (Mac OS 27.0.0; arm64) dumb (GOAT; 0.1.0)", "goat"],
+    ["codex_exec", "codex_exec/0.178.0 (Mac OS 27.0.0; arm64) dumb (codex_exec; 0.178.0)", "codex_cli"],
+    ["t3 code", "", "unknown"],
+    ["codex_cli_rs", "codex_cli_rs/0.178.0 dumb (GOAT; 0.1.0)", "codex_cli"],
+    ["T3 Code", "T3 Code/0.178.0 dumb (GOAT; )", "t3code"],
+    ["T3 Code", "T3 Code/0.178.0 dumb (GOAT; 0.1.0) trailing", "t3code"],
+    ["T3 Code", "claude-code/1.0", "unknown"],
+    ["", "", "unknown"],
+  ])("classifies captured client headers %s %s", (originator, userAgent, expected) => {
+    expect(classifyUsageClient(new Headers({ originator, "user-agent": userAgent }))).toBe(expected);
+  });
+
+  test("bounds headers at 1024 characters", () => {
+    const prefix = "T3 Code/1 ";
+    expect(classifyUsageClient(new Headers({ "user-agent": prefix + "x".repeat(1024 - prefix.length) }))).toBe("t3code");
+    expect(classifyUsageClient(new Headers({ "user-agent": prefix + "x".repeat(1025 - prefix.length) }))).toBe("unknown");
+  });
+
+  const relayForwarders = [
+    ["HTTP", (h: Headers) => forwardLinkRequestHeaders(h, "link-key", "/v1/responses")],
+    ["WebSocket upgrade", (h: Headers) => forwardLinkUpgradeHeaders(h, "link-key")!],
+  ] as const;
+  const goatHeaders = () => new Headers({ originator: "T3 Code", "user-agent": "T3 Code/0.178.0 (Mac OS 27.0.0; arm64) dumb (GOAT; 0.1.0)" });
+
+  test.each(relayForwarders)("a Remote Link %s relay keeps the identity the Home classifies as GOAT", (_name, forward) => {
+    const source = goatHeaders();
+    const result = forward(source);
+    expect(result.get("originator")).toBe(source.get("originator"));
+    expect(result.get("user-agent")).toBe(source.get("user-agent"));
+    expect(classifyUsageClient(result)).toBe("goat");
+  });
+
+  test.each(relayForwarders)("a Remote Link %s relay drops identity headers the caller nominated in Connection", (_name, forward) => {
+    const nominated = goatHeaders();
+    nominated.set("connection", "originator, user-agent");
+    const dropped = forward(nominated);
+    expect(dropped.get("originator")).toBeNull();
+    expect(dropped.get("user-agent")).toBeNull();
+    expect(classifyUsageClient(dropped)).toBe("unknown");
+  });
+
+  test.each(["goat", "t3code"])("preserves and filters %s attribution", (client) => {
+    expect(normalizeRecordedClient(client)).toBe(client);
+    expect(usageApp(client)).toBe(client);
+    expect(parseUsageSource(new URLSearchParams({ client, device: "all" }))).toEqual({
+      kind: "filtered", filter: { client, device: { kind: "all" } },
+    });
+    const report = { apps: [{ client, requests: 1, measuredRequests: 1, totalTokens: 1, pricedRequests: 0, unpricedRequests: 1, shareRatio: 1 }] } as Parameters<typeof projectUsageApps>[0];
+    expect(projectUsageApps(report, "application/json")).not.toHaveProperty("apps");
+  });
+
   test("report groups accepted usage by bounded app and preserves legacy absence", () => {
     const now = Date.now();
     const base = { timestamp: now, provider: "openai", model: "gpt-test", status: 200,
@@ -200,8 +255,10 @@ describe("usage client attribution", () => {
       const measured = expected === "reported" || expected === "estimated" ? 1 : 0;
       expect(result.summary[`${expected}Requests`]).toBe(1);
       expect(result.apps[0]?.measuredRequests).toBe(measured);
-      expect(result.models[0]?.measuredRequests).toBe(measured);
-      expect(result.providers[0]?.measuredRequests).toBe(measured);
+      // Model and provider rows count attempt coverage (#9907): one measured attempt meters the row.
+      const attemptMeasured = attempts.some(attempt => attempt.usageStatus === "reported" || attempt.usageStatus === "estimated") ? 1 : 0;
+      expect(result.models[0]?.measuredRequests).toBe(attemptMeasured);
+      expect(result.providers[0]?.measuredRequests).toBe(attemptMeasured);
     }
   });
 

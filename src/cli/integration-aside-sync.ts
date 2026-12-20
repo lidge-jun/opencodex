@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { redactUserPath } from "../lib/redact";
-import type { RefusalReason } from "../integrations/mutation-plan";
 import { ASIDE_SYNC_EMPTY_LINES } from "./aside-profile-recovery";
 import { refreshAsideProfilesThroughServer } from "./aside-profiles";
 import { runCatalogAction } from "./catalog-command-result";
@@ -8,6 +7,8 @@ import { CliUsageError, RuntimeApiError, printData, takeFlag, takeOption, type R
 import { linkChildIntegrationGuidance, readLinkChildContext } from "./link-child";
 
 const USAGE = "Usage: ocx integration client sync --client aside [--json]";
+const asideRefusalReason = z.enum(["not_installed", "conflict", "unsafe", "non_loopback", "superseded_store",
+  "drift_requires_confirm", "snapshot_expired", "write_failed"]);
 const refusalText = {
   not_installed: "Aside is not installed for this profile.",
   conflict: "Profile configuration conflicts with the managed integration.",
@@ -17,7 +18,7 @@ const refusalText = {
   drift_requires_confirm: "Profile configuration changed; inspect it before an explicit restore.",
   snapshot_expired: "The recovery snapshot has expired.",
   write_failed: "The profile write failed. Inspect its state before retrying.",
-} satisfies Record<RefusalReason, string>;
+} satisfies Record<z.infer<typeof asideRefusalReason>, string>;
 const profileId = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const text = z.string().max(32768);
 const resultSchema = z.discriminatedUnion("ok", [
@@ -29,7 +30,7 @@ const resultSchema = z.discriminatedUnion("ok", [
   }),
   z.object({ client: z.literal("aside"), profileId, ok: z.literal(false),
     state: z.enum(["absent", "current", "stale", "conflict", "unsafe"]),
-    refusalReason: z.enum(["not_installed", "conflict", "unsafe", "non_loopback", "superseded_store", "drift_requires_confirm", "snapshot_expired", "write_failed"]),
+    refusalReason: asideRefusalReason,
     reason: text.optional(), residual: z.boolean().optional(),
     snapshotPath: text.min(1).transform(redactUserPath).optional(),
   }).transform(row => ({ ...row, reason: refusalText[row.refusalReason] })),

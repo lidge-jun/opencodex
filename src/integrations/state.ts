@@ -9,8 +9,9 @@
  * Design of record: devlog/_fin/260802_client_toggle_api/021 §3.
  */
 import { createClineIO } from "./cline-io";
+import { createGithubCopilotAppIO } from "./github-copilot-app-io";
 import { parseClineDocument } from "./cline-document";
-import { ClientPathError, EXPORT_CLIENTS, opencodeProxyBaseUrl, droidDefaultsFromOwnedRows, type ExportModel, type ManagedContribution } from "../clients/config-export";
+import { ClientPathError, EXPORT_CLIENTS, opencodeProxyBaseUrl, droidDefaultsFromOwnedRows, type ExportContext, type ExportModel, type ManagedContribution } from "../clients/config-export";
 import { qoderLegacyCatalogCollision } from "../clients/config-export/qoder";
 import { resolveModelNames, type ExportModelNames } from "../clients/config-export/model-names";
 import { namedExportContext } from "../clients/config-export/alias-selectors";
@@ -552,11 +553,14 @@ export function buildIntegrationContribution(
   effective: IntegrationTarget,
   parsed: unknown,
   record: OwnershipRecord | null,
+  io?: IntegrationIO,
 ): ManagedContribution {
   // The parsed target travels with the context: a client whose reader picks
   // between two document roots (Command Code) must see the bytes on disk, and
   // routing it through this one builder keeps classify, plan and write agreeing.
-  const context = exportContextOf({ ...input, document: parsed });
+  const context: ExportContext = exportContextOf({ ...input, document: parsed });
+  const activeModels = io?.readActiveModels?.();
+  if (activeModels && activeModels.length > 0) context.activeSessionModels = activeModels;
   const mode = resolveModelNames(input.clientId, input.modelNames,
     record?.configPath === effective.configPath ? record.modelNames : undefined);
   context.models = namedExportContext(input.clientId, { ...context, modelNames: mode }).models;
@@ -680,6 +684,10 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
   }
 
   const configPath = effective.configPath;
+  if (input.clientId === "github-copilot-app") {
+    io = createGithubCopilotAppIO(io, configPath);
+    installed = io.statKind(configPath) === "file";
+  }
   if (effective.pathError) return {
     clientId: input.clientId, state: "unsafe", installed, configPath,
     reason: "unresolvable-path",
@@ -717,7 +725,7 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
     : parseConfig(loaded.before, effective.format, EXPORT_CLIENTS[input.clientId].jsonc ? { jsonc: true } : undefined);
   let contribution: ManagedContribution;
   try {
-    contribution = buildIntegrationContribution(input, effective, parsed, record);
+    contribution = buildIntegrationContribution(input, effective, parsed, record, io);
   } catch (error) {
     // One catalog row can make this client's ownership unaddressable. Keep its
     // refusal visible without hiding every other client in a collection read.

@@ -545,7 +545,7 @@ describe("explicit OAuth account quota readers", () => {
         }
         if (fixture.provider === "cursor") return Response.json({ planUsage: { totalPercentUsed: amount } });
         if (fixture.provider === "kimi") return Response.json({ usage: { limit: 100, used: amount } });
-        if (url.endsWith("/alpha/whoami")) return Response.json({ org: { id: `org-${label}` } });
+        if (url.endsWith("/v1/whoami")) return Response.json({ org: { id: `org-${label}` } });
         expect(new URL(url).searchParams.get("orgId")).toBe(`org-${label}`);
         if (url.includes("subscriptions")) return Response.json({ currentPeriodStart: "2026-09-01T00:00:00Z" });
         if (url.includes("usage/summary")) return Response.json({ totalCost: amount });

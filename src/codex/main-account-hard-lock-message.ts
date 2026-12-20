@@ -1,3 +1,5 @@
+import { isValidDateTimestampMs } from "./quota-types";
+
 export interface MainHardLockRefusalDetails {
   windows: Array<{ kind: "short" | "long"; period: "short" | "weekly" | "monthly"; percent?: number; threshold: number; resetAt?: number }>;
   mode: "pool" | "direct";
@@ -10,7 +12,7 @@ export function formatMainHardLockMessage(details: MainHardLockRefusalDetails, n
   const windows = details.windows.map(window => {
     const name = window.period === "short" ? "5-hour" : window.period;
     const reading = window.percent === undefined ? "has unknown usage" : `is at ${bounded(window.percent)}%`;
-    const reset = window.resetAt !== undefined && Number.isFinite(window.resetAt) && window.resetAt > now
+    const reset = isValidDateTimestampMs(window.resetAt) && window.resetAt > now
       ? `resets at ${new Date(window.resetAt).toISOString().replace(".000Z", "Z")}` : "reset time unknown";
     return `the ${name} window ${reading} (protection threshold ${bounded(window.threshold)}%), ${reset}`;
   });

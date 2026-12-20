@@ -10,6 +10,7 @@
  */
 
 import { jsonResponse } from "../auth-cors";
+import { hasHumanDashboardSession } from "./consent-session";
 import type { ManagementContext } from "./context";
 import { ConfigMutationLockError } from "../../config/mutation-lock";
 import { isCodexResetCreditOperationId } from "../../codex/reset-credit-recovery";
@@ -131,6 +132,10 @@ export async function handleGrokCouponRoutes(ctx: ManagementContext): Promise<Re
   if (pathname === "/api/grok/reset-coupons/consume") {
     if (req.method !== "POST") {
       return jsonResponse({ error: "Method not allowed" }, 405, req, config);
+    }
+
+    if (!hasHumanDashboardSession(ctx)) {
+      return jsonResponse({ error: { code: "session_required", message: "Spending a reset requires a dashboard session." } }, 403, req, config);
     }
 
     let body: GrokConsumeCouponRequestBody;

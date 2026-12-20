@@ -10,7 +10,7 @@ import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-const GENERATE_URL = "https://api.commandcode.ai/alpha/generate";
+const GENERATE_URL = "https://api.commandcode.ai/v1/generate";
 const CREDIT_MESSAGE = "You have insufficient credits to make this request. Please purchase more credits to continue using the service.";
 const COMPLETED = [
   JSON.stringify({ type: "text-delta", text: "OK" }),

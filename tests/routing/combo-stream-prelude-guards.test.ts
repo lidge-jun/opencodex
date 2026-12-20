@@ -1,5 +1,5 @@
 import { describe, expect, jest, test } from "bun:test";
-import { preflightComboStreamResponse } from "../../src/server/responses/combo-stream-preflight";
+import { comboStreamPayloadCommitsOutput, preflightComboStreamResponse } from "../../src/server/responses/combo-stream-preflight";
 import { rememberPausedTurn } from "../../src/lib/client-error-body";
 import type { RequestLogContext } from "../../src/server/request-log";
 
@@ -374,6 +374,187 @@ describe("degenerate completion prelude", () => {
       abort.abort();
       await pending.catch(() => {});
       jest.useRealTimers();
+    }
+  });
+});
+
+describe("minimal JSON keepalive heartbeat in combo preflight (#9927)", () => {
+  const namedFrame = (name: string, payload: unknown) => `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
+  const retryableFailed = {
+    type: "response.failed",
+    response: {
+      id: "resp_mock",
+      object: "response",
+      model: "gpt-6.3-astra",
+      status: "failed",
+      output: [],
+      error: { code: "upstream_server_error", message: "mock failure" },
+    },
+  };
+
+  test("only the exact single-field {\"type\":\"keepalive\"} shape is non-committing", () => {
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive" })).toBe(false);
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive", extra: 1 })).toBe(true);
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive", sequence_number: 1 })).toBe(true);
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive", replayUnsafe: false })).toBe(true);
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive", replayUnsafe: true })).toBe(true);
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive", response: {} })).toBe(true);
+    expect(comboStreamPayloadCommitsOutput({ type: "keepalive", output: [] })).toBe(true);
+  });
+
+  test("minimal JSON keepalive before retryable response.failed stays replayable, with or without event: keepalive", async () => {
+    for (const prefix of [
+      namedFrame("keepalive", { type: "keepalive" }),
+      frame({ type: "keepalive" }),
+    ]) {
+      const body = `${prefix}${namedFrame("response.failed", retryableFailed)}`;
+      const result = await preflightComboStreamResponse(
+        new Response(body, { headers }),
+        logContext(),
+        undefined,
+        { degeneratePrelude: true },
+      );
+      expect(result.kind).toBe("failed");
+      expect(result.response.status).toBe(502);
+    }
+  });
+
+  test("keepalive with extra fields, mismatched SSE event name, replay veto, or subsequent output still commits", async () => {
+    const committingBodies = [
+      // Extra field on keepalive payload
+      `${namedFrame("keepalive", { type: "keepalive", extra: true })}${namedFrame("response.failed", retryableFailed)}`,
+      // Conflicting SSE event name
+      `${namedFrame("other", { type: "keepalive" })}${namedFrame("response.failed", retryableFailed)}`,
+      // Empty-data named keepalive frame (ambiguousSseFrame fails closed)
+      `event: keepalive\n\n${namedFrame("response.failed", retryableFailed)}`,
+      // Explicit replay veto on the terminal
+      `${namedFrame("keepalive", { type: "keepalive" })}${namedFrame("response.failed", {
+        ...retryableFailed,
+        response: { ...retryableFailed.response, retryable: false },
+      })}`,
+      // Client-visible text delta after keepalive
+      `${namedFrame("keepalive", { type: "keepalive" })}${frame({ type: "response.output_text.delta", delta: "hi" })}${namedFrame("response.failed", retryableFailed)}`,
+      // Tool call after keepalive
+      `${namedFrame("keepalive", { type: "keepalive" })}${frame({ type: "response.output_item.added", item: { type: "function_call", name: "bash" } })}${namedFrame("response.failed", retryableFailed)}`,
+    ];
+    for (const body of committingBodies) {
+      const result = await preflightComboStreamResponse(
+        new Response(body, { headers }),
+        logContext(),
+        undefined,
+        { degeneratePrelude: true },
+      );
+      expect(result.kind).toBe("accepted");
+      expect(await result.response.text()).toBe(body);
+    }
+  });
+
+  test("minimal JSON keepalive does not start the 1s prelude hold timer, so delayed failure still fails over", async () => {
+    jest.useFakeTimers();
+    const abort = new AbortController();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const keepaliveChunk = encoder.encode(namedFrame("keepalive", { type: "keepalive" }));
+    const failedChunk = encoder.encode(namedFrame("response.failed", retryableFailed));
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        source = controller;
+        controller.enqueue(keepaliveChunk);
+      },
+    }), { headers });
+
+    const pending = preflightComboStreamResponse(response, logContext(), undefined, {
+      degeneratePrelude: true,
+      signal: abort.signal,
+    });
+    let result: Awaited<typeof pending> | undefined;
+    void pending.then(value => { result = value; }, () => undefined);
+
+    try {
+      await flushMicrotasks();
+      expect(result).toBeUndefined();
+
+      // Well past COMBO_STREAM_PRELUDE_HOLD_MS (1,000 ms): keepalive must NOT have armed the hold timer.
+      jest.advanceTimersByTime(3_900);
+      await flushMicrotasks();
+      expect(result).toBeUndefined();
+
+      source.enqueue(failedChunk);
+      source.close();
+      await flushMicrotasks();
+      expect(result?.kind).toBe("failed");
+      expect(result?.response.status).toBe(502);
+    } finally {
+      abort.abort();
+      await pending.catch(() => undefined);
+      jest.useRealTimers();
+    }
+  });
+
+  test("minimal JSON keepalive preserves an already-running prelude hold deadline", async () => {
+    jest.useFakeTimers();
+    const abort = new AbortController();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const createdChunk = encoder.encode(frame(created));
+    const keepaliveChunk = encoder.encode(namedFrame("keepalive", { type: "keepalive" }));
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        source = controller;
+        controller.enqueue(createdChunk);
+      },
+    }), { headers });
+
+    const pending = preflightComboStreamResponse(response, logContext(), undefined, {
+      degeneratePrelude: true,
+      signal: abort.signal,
+    });
+    let result: Awaited<typeof pending> | undefined;
+    void pending.then(value => { result = value; }, () => undefined);
+
+    try {
+      await flushMicrotasks();
+      jest.advanceTimersByTime(600);
+      source.enqueue(keepaliveChunk);
+      await flushMicrotasks();
+      jest.advanceTimersByTime(399);
+      await flushMicrotasks();
+      expect(result).toBeUndefined();
+
+      // Original 1,000 ms deadline from response.created expires on schedule (600 + 399 + 1).
+      jest.advanceTimersByTime(1);
+      await flushMicrotasks();
+      expect(result?.kind).toBe("accepted");
+
+      const reader = result!.response.body!.getReader();
+      expect((await reader.read()).value).toEqual(createdChunk);
+      expect((await reader.read()).value).toEqual(keepaliveChunk);
+      source.close();
+    } finally {
+      abort.abort();
+      await pending.catch(() => undefined);
+      jest.useRealTimers();
+    }
+  });
+
+  test("read error after minimal JSON keepalive alone keeps stage at headers-only", async () => {
+    const readError = new Error("synthetic post-keepalive reset");
+    let pushed = false;
+    const response = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!pushed) {
+          pushed = true;
+          controller.enqueue(encoder.encode(namedFrame("keepalive", { type: "keepalive" })));
+          return;
+        }
+        controller.error(readError);
+      },
+    }), { headers });
+
+    const result = await preflightComboStreamResponse(response, logContext(), () => false, {
+      replayReadErrors: true,
+    });
+    expect(result.kind).toBe("read-error");
+    if (result.kind === "read-error") {
+      expect(result.stage).toBe("headers-only");
     }
   });
 });

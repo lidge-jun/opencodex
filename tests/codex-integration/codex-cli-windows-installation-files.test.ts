@@ -7,7 +7,10 @@ import { join } from "node:path";
 import {
   inspectWindowsInstallationFiles,
   ntCreateFileRefusal,
+  retryWindowsSharingViolations,
   setWindowsInstallationFilesOpenedForTests,
+  WINDOWS_SHARING_VIOLATION_RETRY_DELAYS_MS,
+  type WindowsInstallationFilesAttempt,
 } from "../../src/codex/windows-installation-files";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { MAX_NATIVE_BACKING_BYTES } from "../../src/codex/cli-installation-limits";
@@ -24,8 +27,36 @@ describe("explicit Windows installation file snapshot", () => {
   test("only missing-object NTSTATUS values permit another candidate", () => {
     expect(ntCreateFileRefusal(0xc0000034 | 0)).toBe("not-found");
     expect(ntCreateFileRefusal(0xc000003a | 0)).toBe("not-found");
-    for (const status of [0xc0000022, 0xc0000043, 0xc000050b]) {
+    for (const status of [0xc0000022, 0xc000050b]) {
       expect(ntCreateFileRefusal(status | 0)).toBe("open-refused");
+    }
+    // #9365: a conflicting opener is named apart so it can be retried, never treated as absence.
+    expect(ntCreateFileRefusal(0xc0000043 | 0)).toBe("sharing-violation");
+  });
+
+  test("a sharing violation before finalize is observed again from scratch, a bounded number of times", async () => {
+    const refused = (reason: "sharing-violation" | "open-refused" | "identity-changed", finalizeStarted = false):
+      WindowsInstallationFilesAttempt => ({ result: { kind: "refused", reason }, finalizeStarted });
+    const observed: WindowsInstallationFilesAttempt = { result: { kind: "observed", files: [] }, finalizeStarted: true };
+    const run = async (attempts: WindowsInstallationFilesAttempt[]) => {
+      const waits: number[] = []; let calls = 0;
+      const result = await retryWindowsSharingViolations(async () => attempts[Math.min(calls++, attempts.length - 1)]!,
+        WINDOWS_SHARING_VIOLATION_RETRY_DELAYS_MS, async milliseconds => { waits.push(milliseconds); });
+      return { result, waits, calls };
+    };
+    // A conflict that clears is observed on the next attempt.
+    expect(await run([refused("sharing-violation"), observed])).toEqual({ result: observed.result, waits: [25], calls: 2 });
+    // A conflict that outlasts every wait still refuses, after exactly one attempt per wait plus the first.
+    expect(await run([refused("sharing-violation")])).toEqual({
+      result: { kind: "refused", reason: "sharing-violation" }, waits: [25, 75, 200], calls: 4,
+    });
+    // Once finalize has run, nothing is repeated: a finalize callback never runs twice.
+    expect(await run([refused("sharing-violation", true), observed])).toEqual({
+      result: { kind: "refused", reason: "sharing-violation" }, waits: [], calls: 1,
+    });
+    // Every other refusal stays immediate.
+    for (const reason of ["open-refused", "identity-changed"] as const) {
+      expect(await run([refused(reason), observed])).toEqual({ result: { kind: "refused", reason }, waits: [], calls: 1 });
     }
   });
 
@@ -107,8 +138,9 @@ describe("explicit Windows installation file snapshot", () => {
     writeFileSync(path, "original");
     const writer = openSync(path, "r+");
     try {
+      // A writer held past the bounded retries still refuses.
       expect(await inspectWindowsInstallationFiles([{ path, maxBytes: 1024 }]))
-        .toEqual({ kind: "refused", reason: "open-refused" });
+        .toEqual({ kind: "refused", reason: "sharing-violation" });
     } finally { closeSync(writer); }
     expect((await inspectWindowsInstallationFiles([{ path, maxBytes: 1024 }])).kind).toBe("observed");
   });

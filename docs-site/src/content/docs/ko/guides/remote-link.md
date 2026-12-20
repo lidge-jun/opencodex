@@ -81,7 +81,7 @@ Home에서 Child의 연결 해제 명령을 실행할 수 없으면 **Remove her
 ocx disconnect   # 경량 모듈 Child인 경우 ~/.cache/opencodex/bin/ocx-child detach
 ```
 
-자식 연결을 끊으려면 자식에서 `ocx disconnect`를 실행합니다. 이 명령은 클라이언트 터널을 끊고 SSH를 통해 홈에서 링크를 폐기합니다. 홈에서 폐기하지 못하면 다음 문구를 출력합니다: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+자식 연결을 끊으려면 자식에서 `ocx disconnect`를 실행합니다. 이 명령은 클라이언트 터널을 끊고 SSH를 통해 홈에서 링크를 폐기합니다. 홈에서 폐기하지 못하면 다음 문구를 출력합니다: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` 이 폐기에는 자식의 `client-link.json`이 필요합니다. 이 파일이 없거나 다른 링크를 가리키면 폐기가 실행되지 않고 그에 대한 메시지도 출력되지 않으므로, 다시 연결하기 전에 홈에서 `ocx link revoke --link-id <linkId>`를 실행하십시오.
 
 ## 기기별 Route to
 

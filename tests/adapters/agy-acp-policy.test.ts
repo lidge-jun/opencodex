@@ -1,6 +1,11 @@
 /** Antigravity ACP use policy, the request-peer scope and the pipeline preflight (plan 080). */
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { agyAcpPolicyRefusal } from "../../src/adapters/agy-acp/policy";
+import { AGY_ACP_DELEGATION, agyDisabledTools } from "../../src/adapters/agy-acp/acp";
+import { repoPath } from "../helpers/repo-root";
 import { classifyRequestPeer, currentRequestIsLocal, runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { agyAcpPreflightResponse } from "../../src/server/responses/agy-acp-preflight";
 import { isPolicyCandidateRefusal } from "../../src/server/responses/policy-request-scope";
@@ -104,6 +109,22 @@ describe("use policy", () => {
     expect(frame(meta("manual"))).toBeUndefined();
   });
 
+  test("an automatic compaction refusal tells the user how to compact instead", () => {
+    const meta = JSON.stringify({ request_kind: "compaction", compaction: { trigger: "auto", implementation: "responses" } });
+    const viaHeader = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, local: true });
+    const viaFrame = agyAcpPolicyRefusal({ headers: new Headers(), inboundTransport: "websocket", local: true,
+      body: { client_metadata: { "x-codex-turn-metadata": meta } } });
+    for (const refusal of [viaHeader, viaFrame]) {
+      expect(refusal?.code).toBe("agy_acp_interactive_only");
+      expect(refusal?.message).toContain("Run /compact");
+      expect(refusal?.message).toContain("compactionRouting with \"auto\" in its triggers");
+    }
+    const memory = agyAcpPolicyRefusal({ headers: new Headers({ "x-openai-subagent": "memory_consolidation" }), body: {}, local: true });
+    expect(memory?.message).not.toContain("/compact");
+    const delegated = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, comboAttempt: true, local: true });
+    expect(delegated?.message).not.toContain("/compact");
+  });
+
   test("a refused combo candidate can hop before any ACP send", () => {
     const response = runWithRequestPeer({ local: true }, () => agyAcpPreflightResponse({
       adapterName: "agy-acp", requestHeaders: new Headers(), forwardHeaders: new Headers(), body: {},
@@ -162,5 +183,187 @@ describe("use policy", () => {
     }));
     expect(refused?.status).toBe(403);
     expect(await refused?.json()).toMatchObject({ error: { code: "agy_acp_interactive_only" } });
+  });
+});
+
+describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
+  test("the CLI reserves the inherited choice before dispatching commands", () => {
+    const entry = readFileSync(repoPath("src/cli/index.ts"), "utf8");
+    expect(entry).toMatch(/^#![^\n]+\nimport "\.\/agy-delegation-env";/);
+  });
+
+  test.each([
+    [undefined, "1", false],
+    ["0", "1", false],
+    ["1", "0", true],
+    ["01", "1", false],
+  ] as const)("direct startup with parent %s and project %s keeps the same choice for children", (parent, project, expected) => {
+    const cwd = mkdtempSync(join(tmpdir(), "ocx-agy-start-"));
+    try {
+      const env = { ...process.env };
+      for (const key of Object.keys(env)) {
+        if (["OCX_AGY_ACP_DELEGATION", "OCX_FIXTURE_SETTING"].includes(key.toUpperCase())) delete env[key];
+      }
+      if (parent !== undefined) env.OCX_AGY_ACP_DELEGATION = parent;
+      writeFileSync(join(cwd, ".env"), `OCX_AGY_ACP_DELEGATION=${project}\nOCX_FIXTURE_SETTING=project\n`);
+      const script = `
+        await import(${JSON.stringify(repoPath("src/cli/agy-delegation-env.ts"))});
+        const { AGY_ACP_DELEGATION } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/acp.ts"))});
+        console.log(JSON.stringify([AGY_ACP_DELEGATION, process.env.OCX_AGY_ACP_DELEGATION, process.env.OCX_FIXTURE_SETTING]));`;
+      const result = Bun.spawnSync([process.execPath, "-e", script], { cwd, env, timeout: 10000 });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      expect(JSON.parse(result.stdout.toString())).toEqual([expected, expected ? "1" : "0", "project"]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  // The flag is read once at module load, so each case runs in a fresh process with its own config home,
+  // which the parent creates and removes.
+  const script = `
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { agyAcpPolicyRefusal } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/policy.ts"))});
+    const { vibeAcpPolicyRefusal } = await import(${JSON.stringify(repoPath("src/adapters/vibe-acp/policy.ts"))});
+    const { agyAcpPreflightResponse } = await import(${JSON.stringify(repoPath("src/server/responses/agy-acp-preflight.ts"))});
+    const { agyAcpConfigIssues } = await import(${JSON.stringify(repoPath("src/config/schema/agy-acp-references.ts"))});
+    const { sanitizeAgyAcpForLoad } = await import(${JSON.stringify(repoPath("src/config/load-degrade.ts"))});
+    const { getConfigPath, getDefaultConfig, loadConfig, validateConfigCandidate } = await import(${JSON.stringify(repoPath("src/config.ts"))});
+    const { sessionNewFrame, sessionResumeFrame } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/acp.ts"))});
+    const { parsed: parsedRequest, run: runAdapter, script: agentScript } = await import(${JSON.stringify(repoPath("tests/fixtures/agy-acp/harness.ts"))});
+    const { createTurnWorkspace } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/process.ts"))});
+    // Whether each routed-provider session frame, without and with a staged client tool catalog, disables agy's
+    // local built-ins. The first and third are the adapter's own session/new and cold session/resume for turns
+    // without client tools: a plain reply whose child then exits, followed by a follow-up turn.
+    const mcp = [{ name: "opencodex", command: "bun", args: [], env: [] }];
+    const blocksBuiltins = (frame) => frame.params._meta.antigravity.disabledTools.includes("run_command");
+    const workspaces = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-ws-"));
+    const deps = { createWorkspace: () => createTurnWorkspace(workspaces) };
+    const firstTurn = await runAdapter(agentScript((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
+      api.reply(frame.id, { stopReason: "end_turn" });
+      setTimeout(() => api.exit(0), 10);
+      return true;
+    }, { resume: true }), { deps });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const followUp = parsedRequest();
+    followUp.context.messages = [{ role: "user", content: "hi there" }, { role: "assistant", content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "and then?" }];
+    const secondTurn = await runAdapter(agentScript(undefined, { resume: true }), { parsed: followUp, deps });
+    rmSync(workspaces, { recursive: true, force: true });
+    const adapterNew = firstTurn.sent.find(frame => frame.method === "session/new");
+    const adapterResume = secondTurn.sent.find(frame => frame.method === "session/resume");
+    if (!adapterNew || !adapterResume || adapterResume.params.mcpServers.length !== 0) throw new Error("adapter session frames not captured");
+    const frames = [adapterNew, sessionNewFrame(1, "/tmp/w", "", mcp, "session", "1.5.30"),
+      adapterResume, sessionResumeFrame(2, "s", "/tmp/w", mcp, "1.5.30")].map(blocksBuiltins);
+    // Explicit agy-task delegation (src/agy-delegation/runner.ts) builds this exact frame and needs agy's own tools.
+    const taskFrame = blocksBuiltins(sessionNewFrame(1, "/tmp/w", undefined, [], "session", "1.5.30"));
+    const meta = (value) => ({ "x-codex-turn-metadata": JSON.stringify(value) });
+    const parent = { "x-codex-parent-thread-id": "p" };
+    const vibe = [{}, { local: false }, { headers: new Headers(parent) }, { comboAttempt: true },
+      { subagentFallback: true }, { internalDecisionCall: true }, { unattendedHttpTurn: true }, { policyRoute: true }]
+      .map(signals => vibeAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals })?.code ?? null);
+    const refusal = (signals) => agyAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals })?.code ?? null;
+    const runtime = [
+      refusal({ headers: new Headers(parent) }),
+      refusal({ headers: new Headers({ "x-openai-subagent": "collab_spawn" }), inboundTransport: "websocket" }),
+      refusal({ headers: new Headers(meta({ request_kind: "memory" })) }),
+      refusal({ body: { client_metadata: meta({ request_kind: "compaction", compaction: { trigger: "auto" } }) }, inboundTransport: "websocket" }),
+      refusal({ comboAttempt: true }), refusal({ internalDecisionCall: true }), refusal({ subagentFallback: true }),
+      refusal({ unattendedHttpTurn: true }),
+      // A subagent arriving through a Hub link or from the LAN is both delegated and remote.
+      refusal({ headers: new Headers(parent), local: false }),
+      refusal({ local: false }), refusal({ local: undefined }),
+      agyAcpPreflightResponse({ adapterName: "agy-acp", requestHeaders: new Headers(parent),
+        forwardHeaders: new Headers(), body: {}, comboAttempt: false, internalDecisionCall: false, subagentFallback: false, logCtx: {} })?.status ?? null,
+    ];
+    const acpRow = "antigravity-acp/gemini-3.8-flash";
+    const config = () => ({
+      ...getDefaultConfig(), defaultProvider: "google",
+      providers: {
+        google: { adapter: "google", baseUrl: "https://generativelanguage.googleapis.com", apiKey: "\${keychain:ocx-test-google}", models: ["gemini-4-argon"] },
+        "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] },
+      },
+      combos: {
+        mix: { targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
+        judge: { strategy: "jev", decisionModel: acpRow, targets: [{ provider: "google", model: "gemini-4-argon" }] },
+        plain: { targets: [{ provider: "google", model: "gemini-4-argon" }] },
+      },
+      subagentModelFallback: [acpRow],
+      memoryModels: { extract: { model: acpRow } },
+      compactionRouting: { model: acpRow, triggers: ["auto"] },
+      syncCodexSubagentDefaults: true, injectionModel: acpRow,
+      shadowCallIntercept: { enabled: true, model: acpRow },
+    });
+    const issues = agyAcpConfigIssues(config()).map(issue => issue.path.join("."));
+    const repaired = config();
+    sanitizeAgyAcpForLoad(repaired, () => {});
+    const write = validateConfigCandidate(config());
+    writeFileSync(getConfigPath(), JSON.stringify(config()));
+    console.error = () => {};
+    const loaded = loadConfig();
+    console.log(JSON.stringify({ runtime, vibe, frames, taskFrame, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
+  const run = (value?: string) => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-"));
+    try {
+      const env = { ...process.env, OPENCODEX_HOME: join(root, "home"), CODEX_HOME: join(root, "codex") };
+      mkdirSync(env.OPENCODEX_HOME);
+      mkdirSync(env.CODEX_HOME);
+      if (value === undefined) delete env.OCX_AGY_ACP_DELEGATION; else env.OCX_AGY_ACP_DELEGATION = value;
+      const result = Bun.spawnSync([process.execPath, "-e", script], { env });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      return JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!) as {
+        vibe: (string | null)[];
+        runtime: (string | number | null)[]; frames: boolean[]; taskFrame: boolean; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; loadedCombos: string[];
+      };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const stock = run();
+
+  test("set to 1, every admitted Antigravity request passes while Vibe stays local and interactive", () => {
+    const enabled = run("1");
+    expect(enabled.runtime).toEqual(Array(stock.runtime.length).fill(null));
+    expect(stock.vibe).toEqual([null, "vibe_acp_local_only", ...Array(6).fill("vibe_acp_interactive_only")]);
+    expect(enabled.vibe).toEqual(stock.vibe);
+  });
+
+  test("absent or any other value keeps the stock refusals", () => {
+    const interactive = "agy_acp_interactive_only";
+    const expected = [...Array(9).fill(interactive), "agy_acp_local_only", "agy_acp_local_only", 403];
+    expect(stock.runtime).toEqual(expected);
+    expect(run("true").runtime).toEqual(expected);
+    expect(stock.frames).toEqual([false, true, false, true]);
+  });
+
+  test("set to 1, new and resumed sessions disable agy's local built-ins even without client tools", () => {
+    expect(run("1").frames).toEqual([true, true, true, true]);
+  });
+
+  test("explicit agy-task delegation keeps agy's built-in tools in both modes", () => {
+    expect(stock.taskFrame).toBe(false);
+    expect(run("1").taskFrame).toBe(false);
+  });
+
+  test("the test preload clears an inherited opt-in before modules load", () => {
+    expect(process.env.OCX_AGY_ACP_DELEGATION).toBeUndefined();
+    expect(AGY_ACP_DELEGATION).toBe(false);
+    expect(agyDisabledTools("1.5.30")).toEqual(["schedule"]);
+  });
+
+  test("config selector rules are identical in both modes: combos and automation selectors stay rejected and repaired", () => {
+    expect(stock.issues).toEqual(expect.arrayContaining(["combos.mix.targets.0.provider", "combos.judge.decisionModel",
+      "subagentModelFallback.0", "injectionModel", "compactionRouting.model", "memoryModels.extract.model", "shadowCallIntercept.model"]));
+    expect(stock.writeOk).toBe(false);
+    // A hand-edited combo that names the provider is dropped whole on load; the rest of the config survives.
+    expect(stock.loadedCombos).toEqual(["plain"]);
+    expect(stock.repaired).toMatchObject({ subagentModelFallback: [], syncCodexSubagentDefaults: false, shadowCallIntercept: { enabled: false } });
+    expect(stock.repaired.memoryModels).toEqual({});
+    expect(stock.repaired.compactionRouting).toBeUndefined();
+    const on = run("1");
+    expect({ ...on, runtime: [], frames: [], taskFrame: false }).toEqual({ ...stock, runtime: [], frames: [], taskFrame: false });
   });
 });

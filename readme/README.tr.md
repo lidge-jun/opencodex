@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">AI kodlama araçlarınız ve modelleriniz için tek bir yerel ağ geçidi.</h3>
-<p align="center"><b>Seçtiğiniz modelleri Codex, Claude Code, Claude Desktop ve Grok Build ile kullanın;<br>OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code ve diğerlerini yönetilen yapılandırmalarla bağlayın.</b><br>
+<p align="center"><b>Seçtiğiniz modelleri Codex, Claude Code, Claude Desktop ve Grok Build ile kullanın;<br>OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App ve diğerlerini yönetilen yapılandırmalarla bağlayın.</b><br>
 <a href="https://opencodex.me/tr/reference/client-support/">Desteklenen tüm araçları görün →</a></p>
 <p align="center">GOAT'un bir parçası: kodlama ajanlarınızı herhangi bir modelde, herhangi bir makinede çalıştırın → <a href="https://trygoat.ai">trygoat.ai</a></p>
 

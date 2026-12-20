@@ -73,6 +73,17 @@ describe("new system settings use exact fields and observed results", () => {
     expect(json().verification).toBe("unverified"); expect(json().unverifiedFields).toEqual(["ultraFastTier"]);
     expect(f.calls).toHaveLength(2); expect(output.mock.calls.flat().join(" ")).not.toContain("fixture-private-value");
   });
+  test.each([["all", null], ["none", []], ["__main__,pool-b", ["__main__", "pool-b"]]] as const)("account selection %s is written and verified", async (argument, value) => {
+    const f = fixture(call => call.method === "PUT" ? { ok: true, catalogRefreshPending: false } : { ultraFastAccountIds: value });
+    expect(await handleSystemCommand(["settings", "--ultra-fast-accounts", argument, "--json"], f.deps)).toBe(0);
+    expect(f.calls[0]?.body).toEqual({ ultraFastAccountIds: value });
+    expect(json().settings.ultraFastAccountIds).toEqual(value);
+  });
+  test("account selection mismatch remains unverified", async () => {
+    const f = fixture(call => call.method === "PUT" ? { ok: true, catalogRefreshPending: false } : { ultraFastAccountIds: [] });
+    expect(await handleSystemCommand(["settings", "--ultra-fast-accounts", "all", "--json"], f.deps)).toBe(1);
+    expect(json().unverifiedFields).toEqual(["ultraFastAccountIds"]);
+  });
   test("pending and missing pending are not successful application", async () => {
     for (const pending of [true, undefined]) {
       output.mockClear();

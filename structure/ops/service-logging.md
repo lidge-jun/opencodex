@@ -35,8 +35,11 @@ end, including main's recovery without a stale target cooldown (#8880).
 The combo's request outcome and its child's [sealed upstream refusal](../usage-client-attribution.md#credential-recovery-attempts)
 can have different statuses. Child finalization preserves the refusal's physical attempt.
 
-When ladder exhaustion returns a child response, the combo's logical row takes diagnostics from that
-child. A synthetic exhaustion response can retain child diagnostics. For example, the quota-cooldown
+When ladder exhaustion returns a child response, `adoptComboFailureLog` in
+`src/server/responses/core-combo-failure.ts` finalizes that child's active attempt before copying its
+diagnostics to the combo's logical row. The request context retains its resolved provider in `comboFailureProvider` and its failed child's route selector in `comboFailureRoute` for pre-turn
+compaction policy checks. Both fields stay internal and the route trace keeps the initial pick.
+A synthetic exhaustion response can retain child diagnostics. For example, the quota-cooldown
 snapshot exit can adopt the last failed child's diagnostics before returning a synthetic 503 with
 quota cooldown advice. Only HTTP 402 and 429 qualify as retained quota responses, and the replay
 refusal marker excludes those refusals from quota retention. An HTTP 504 from a

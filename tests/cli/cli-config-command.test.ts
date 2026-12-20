@@ -321,6 +321,35 @@ test("config import cannot add a plaintext model entry without the dedicated tra
   } finally { removeTreeWithRetry(dir); }
 });
 
+test("Auto speed rejects invalid set and import candidates without overwriting the saved settings", () => {
+  const dir = freshConfig();
+  try {
+    const env = { OPENCODEX_HOME: dir };
+    const path = join(dir, "config.json");
+    const settings = { enabled: true, defaultSpeed: "auto", quotaReservePercent: 5 };
+    const config = { ...JSON.parse(readFileSync(path, "utf8")), autoSpeed: settings };
+    const before = JSON.stringify(config);
+    writeFileSync(path, before);
+    const restore = join(dir, "restore.json");
+    writeFileSync(restore, JSON.stringify({ ...config, autoSpeed: { ...settings, quotaReservePercent: -1 } }));
+    for (const args of [
+      ["set", "autoSpeed.quotaReservePercent", "100"],
+      ["set", "autoSpeed", JSON.stringify({ ...settings, defaultSpeed: "fast" })],
+      ["import", restore, "--yes"],
+    ]) {
+      const refused = runCli(["config", ...args, "--json"], env);
+      expect(refused.status).not.toBe(0);
+      expect(refused.stdout + refused.stderr).toContain("schema_invalid: autoSpeed.");
+      expect(readFileSync(path, "utf8")).toBe(before);
+    }
+    for (const value of [0, 99]) {
+      const saved = runCli(["config", "set", "autoSpeed.quotaReservePercent", String(value), "--json"], env);
+      expect(saved.status).toBe(0);
+      expect(JSON.parse(readFileSync(path, "utf8")).autoSpeed).toEqual({ ...settings, quotaReservePercent: value });
+    }
+  } finally { removeTreeWithRetry(dir); }
+});
+
 test("ocx config validates, stores and displays the subscription reserve policy", () => {
   const dir = freshConfig();
   try {

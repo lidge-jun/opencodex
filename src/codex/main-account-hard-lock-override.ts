@@ -1,3 +1,5 @@
+import { validResetAtToMs } from "./quota-types";
+
 /**
  * Window-scoped unlock of the main-account hard lock ("use until 100% for this window").
  *
@@ -49,8 +51,8 @@ const overrides = new Map<string, StoredOverride>();
 
 /** Seconds below 1e10, otherwise milliseconds; the same rule the lock uses for reset times. */
 export function mainHardLockResetMs(value: number | undefined): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
-  return value < 10_000_000_000 ? value * 1000 : value;
+  const milliseconds = validResetAtToMs(value);
+  return milliseconds !== undefined && milliseconds > 0 ? milliseconds : undefined;
 }
 
 /**
@@ -232,4 +234,3 @@ export function buildMainHardLockOverrides(
 export function resetMainHardLockOverridesForTests(): void {
   overrides.clear();
 }
-

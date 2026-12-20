@@ -1,6 +1,6 @@
 # Recipes
 
-OpenAI Batch spends the user's API credit and stays off unless `openaiBatch.enabled` is true. For an explicit request, prepare `ocx batch submit --model MODEL --prompt "instruction" --file first.txt --file second.txt --dry-run` and show the preview. Never submit a paid job yourself: the CLI refuses agent-driven submissions. Give the user the same command without `--dry-run` to run in their own terminal. With the batch ID they report, read `ocx batch status BATCH_ID --json` or `ocx batch results BATCH_ID --json`; `ocx batch list --json` recovers recent IDs in the same API project. Never resubmit a job to check it.
+OpenAI Batch spends the user's API credit and live commands require `openaiBatch.enabled`. For existing text-only Responses JSONL, prepare `ocx batch review --input FILE --project PROJECT --json` offline and save the receipt. Run `ocx batch approve --input FILE --receipt RECEIPT --project PROJECT --dry-run --json` to check the handoff. For separate UTF-8 text files, preview with `ocx batch submit --model MODEL --prompt "instruction" --file first.txt --file second.txt --dry-run`. The user runs paid commands in their own terminal. Approval uses the active official `openai-apikey` credential from the user's local OpenCodex configuration and requires the user to choose Yes at the default-No prompt. Keep that configuration and key in the operator's separate OS account or environment. With authorized read credentials, use `ocx batch status BATCH_ID --project PROJECT --json` or `ocx batch results BATCH_ID --project PROJECT --json`. Use `ocx batch list --project PROJECT --json` and `--after BATCH_ID` to reconcile an uncertain creation in that project before considering a new submission.
 
 For a short task/target/read-back map, start with [Choose a workflow](../SKILL.md#choose-a-workflow).
 
@@ -718,7 +718,9 @@ separately; the pool policy read does not report which account a bound conversat
 will use. Do not add `--quota --refresh` merely to verify a policy setting.
 OpenAI has no pool `--enabled` or `--quota-window` writer. `reset-first` is for OpenAI
 and generic OAuth pools. `reset-near-weighted` is for Codex and Anthropic pools and
-weights new assignments toward the nearest qualifying weekly reset. `least-loaded` is Kiro-only. Anthropic pool windows are
+weights new assignments toward the nearest qualifying weekly reset. Codex-only
+`preserve-long-quota` favors confirmed short-only accounts, then weekly, then monthly
+for new shared-quota assignments. `least-loaded` is Kiro-only. Anthropic pool windows are
 `five-hour`, `weekly`, `max-utilization`. For a requested supported policy edit:
 
 ```bash

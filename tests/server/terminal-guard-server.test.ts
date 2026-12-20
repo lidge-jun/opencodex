@@ -146,6 +146,69 @@ describe("server terminal guard integration", () => {
     expect(messages.at(-1)?.content?.[0]?.text).toContain("你刚才只描述了计划");
   });
 
+  for (const stream of [true, false]) {
+    for (const inline of [false, true]) {
+      test(`Browser Use ends in commentary and one ${inline ? "inline" : "recovered"} answer (stream=${stream})`, async () => {
+        takeInheritedSpendHome();
+        const marker = '::browser-complete{title="Checked the preview"}';
+        const answer = "La page affiche le bon prix.";
+        globalThis.fetch = (async (_input, init) => {
+          calls += 1;
+          requestBodies.push(JSON.parse(String(init?.body)));
+          const text = calls > 1 ? answer : inline ? marker + "\n\n" + answer : marker;
+          if (!stream) return Response.json({
+            type: "message", role: "assistant", content: [{ type: "text", text }], stop_reason: "end_turn",
+            usage: { input_tokens: 10, output_tokens: 2 },
+          });
+          const deltas = [text.slice(0, 7), text.slice(7)].map(chunk => ({
+            type: "content_block_delta", index: 0, delta: { type: "text_delta", text: chunk },
+          }));
+          return anthropicSse([
+            { type: "message_start", message: { usage: { input_tokens: 10, output_tokens: 1 } } },
+            { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+            ...deltas, { type: "content_block_stop", index: 0 },
+            { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } },
+            { type: "message_stop" },
+          ].map(frame => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join(""));
+        }) as typeof fetch;
+        const log: RequestLogContext = { model: "", provider: "" };
+        const response = await handleResponses(new Request("http://localhost/v1/responses", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            model: "claude-opus-5-5", stream,
+            input: [
+              { role: "user", content: "Quel prix est affiché ?" },
+              { type: "function_call", namespace: "mcp__cua_repl", name: "js", call_id: "call_1", arguments: "{}" },
+              { type: "function_call_output", call_id: "call_1", output: "OK" },
+            ],
+            tools: [{ type: "namespace", name: "mcp__cua_repl", tools: [
+              { type: "function", name: "js", description: "Use the browser", parameters: { type: "object" } },
+            ] }],
+          }),
+        }), config, log);
+        const body = await response.text();
+        expect(response.status).toBe(200);
+        const completed = stream
+          ? body.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)))
+              .filter(frame => frame.type === "response.completed").map(frame => frame.response)
+          : [JSON.parse(body)];
+        expect(completed).toHaveLength(1);
+        expect(completed[0].output).toMatchObject([
+          { type: "message", phase: "commentary", content: [{ text: marker }] },
+          { type: "message", phase: "final_answer", content: [{ text: answer }] },
+        ]);
+        expect(calls).toBe(inline ? 1 : 2);
+        expect(log.usage?.inputTokens).toBe(10 * calls);
+        expect(completed[0].usage.input_tokens).toBe(10);
+        if (!inline) {
+          const messages = requestBodies[1]!.messages as Array<{ content: Array<{ text?: string }> }>;
+          expect(messages.at(-2)?.content[0]?.text).toBe(marker);
+          expect(messages.at(-1)?.content[0]?.text).toContain("browser");
+        }
+      });
+    }
+  }
+
   // #8877: both legs re-send the whole conversation. The client sizes its context window from the
   // terminal usage, so it gets the final leg's; the request log still meters both legs (10 + 20).
   for (const stream of [true, false]) {
@@ -184,6 +247,73 @@ describe("server terminal guard integration", () => {
       expect(log.usage).toMatchObject({ inputTokens: 30, outputTokens: 5 });
     });
   }
+
+  test.each([
+    { metering: "complete", inputTokens: 30, outputTokens: 5, charge: 30 },
+    { metering: "missing first usage", inputTokens: 20, outputTokens: 3 },
+    { metering: "retry HTTP failure", inputTokens: 10, outputTokens: 2, failed: true },
+    { metering: "retry fetch rejection", inputTokens: 10, outputTokens: 2, failed: true },
+    { metering: "retry cancelled", inputTokens: 10, outputTokens: 2, failed: true },
+  ])("the request log requires a charge from every sent continuation ($metering)", async ({
+    metering, inputTokens, outputTokens, charge, failed,
+  }) => {
+    takeInheritedSpendHome();
+    const abort = new AbortController();
+    if (failed) {
+      globalThis.fetch = (async () => {
+        if (++calls === 1) return anthropicSse(firstTurn);
+        if (metering === "retry HTTP failure") return new Response("refused", { status: 500 });
+        if (metering === "retry cancelled") abort.abort(new Error("fixture cancelled the retry"));
+        throw new Error("fixture rejected before response headers");
+      }) as typeof fetch;
+    }
+    const originalResolve = resolver.resolveAdapter;
+    const adapterSpy = spyOn(resolver, "resolveAdapter").mockImplementation((...args) => {
+      const adapter = originalResolve(...args);
+      const parseStream = adapter.parseStream.bind(adapter);
+      return {
+        ...adapter,
+        async *parseStream(...params) {
+          for await (const event of parseStream(...params)) {
+            if (event.type !== "done" || !event.usage) {
+              yield event;
+              continue;
+            }
+            const { inputTokens } = event.usage;
+            const usage = metering === "missing first usage" && inputTokens === 10
+              ? undefined
+              : { ...event.usage, providerCost: { input: inputTokens, output: 0, cacheRead: 0, cacheWrite: 0 } };
+            yield { ...event, usage };
+          }
+        },
+      };
+    });
+    try {
+      const log: RequestLogContext = { model: "", provider: "" };
+      const requestId = crypto.randomUUID();
+      const start = Date.now();
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "se-claude-opus-4.8", input: "请检查这个问题并修复代码", stream: true,
+          tools: [{ type: "function", name: "exec_command", description: "run a command", parameters: { type: "object" } }],
+        }),
+      }), config, log, { abortSignal: abort.signal });
+      const logged = responseWithDeferredRequestLog(response, requestId, start, log);
+      expect(await logged.text()).toContain(failed ? "response.failed" : "response.completed");
+      expect(calls).toBe(2);
+      expect(log.usage).toMatchObject({ inputTokens, outputTokens });
+      const expectedCharge = charge === undefined ? undefined : { input: charge, output: 0, cacheRead: 0, cacheWrite: 0 };
+      expect(log.usage?.providerCost).toEqual(expectedCharge);
+      const row = readUsageEntries().find(entry => entry.requestId === requestId);
+      expect(row?.usage).toMatchObject({ inputTokens, outputTokens });
+      expect(row?.usage?.providerCost).toEqual(expectedCharge);
+      expect(row?.attempts?.[0]?.usage?.providerCost).toEqual(expectedCharge);
+    } finally {
+      adapterSpy.mockRestore();
+    }
+  });
 
   test("Chat Completions usage reports the final leg's prompt tokens; the log meters both legs", async () => {
     takeInheritedSpendHome();
@@ -240,22 +370,31 @@ describe("server terminal guard integration", () => {
 
   /**
    * Account A announces work, its re-ask is rate-limited, and account B answers the re-ask. The
-   * first leg reports usage unless `firstUsageless`; `credits` adds that credit reading to every
-   * usage the parser reports, as a credit-billed provider would.
+   * first leg reports usage unless `firstUsageless`; `credits` adds that credit reading and an
+   * equal USD charge to every usage the parser reports. `unsentReask` refuses the re-ask while
+   * its request is being built, before anything is sent.
    */
-  async function oauthRotation(opts: { reported: boolean; firstUsageless?: boolean; credits?: number; inconclusive?: boolean; parsedRefusal?: boolean }) {
+  async function oauthRotation(opts: { reported: boolean; firstUsageless?: boolean; credits?: number; inconclusive?: boolean; parsedRefusal?: boolean; unsentReask?: boolean }) {
     const previousHome = process.env.OPENCODEX_HOME;
     const home = mkdtempSync(join(tmpdir(), "ocx-terminal-guard-oauth-usage-"));
     process.env.OPENCODEX_HOME = home;
     const originalResolve = resolver.resolveAdapter;
     const withCredits = (event: AdapterEvent): AdapterEvent => opts.credits !== undefined && "usage" in event && event.usage
-      ? { ...event, usage: { ...event.usage, providerCredits: opts.credits } } as AdapterEvent : event;
+      ? { ...event, usage: { ...event.usage, providerCredits: opts.credits,
+          providerCost: { input: opts.credits, output: 0, cacheRead: 0, cacheWrite: 0 } } } as AdapterEvent : event;
     const adapterSpy = spyOn(resolver, "resolveAdapter").mockImplementation((...args) => {
       const adapter = originalResolve(...args);
       const parseResponse = adapter.parseResponse?.bind(adapter);
-      return parseResponse ? { ...adapter, parseResponse: async (...params: Parameters<typeof parseResponse>) =>
-        (await parseResponse(...params)).map(withCredits) } : adapter;
+      const buildRequest = adapter.buildRequest.bind(adapter);
+      return parseResponse ? { ...adapter,
+        buildRequest: (...params: Parameters<typeof buildRequest>) => {
+          if (opts.unsentReask && auth.length === 1) throw new Error("fixture refused the re-ask before sending");
+          return buildRequest(...params);
+        },
+        parseResponse: async (...params: Parameters<typeof parseResponse>) =>
+          (await parseResponse(...params)).map(withCredits) } : adapter;
     });
+    const auth: string[] = [];
     try {
       takeInheritedSpendHome();
       clearAnthropicAccountPoolState();
@@ -270,7 +409,6 @@ describe("server terminal guard integration", () => {
         anthropic: { ...deriveOAuthProviderConfig("anthropic")!, models: [model] },
       }, anthropicAccountPool: { enabled: true } };
       saveConfig(oauthConfig);
-      const auth: string[] = [];
       globalThis.fetch = (async (input, init) => {
         expect(String(input)).toBe("https://api.anthropic.com/v1/messages");
         auth.push(new Headers(init?.headers).get("authorization") ?? "");
@@ -364,6 +502,16 @@ describe("server terminal guard integration", () => {
     expect(status).toBe(200);
     expect(row?.attempts?.map(attempt => attempt.usage?.providerCredits)).toEqual([undefined, 3]);
     expect(row?.usage?.providerCredits).toBe(-1);
+  });
+
+  test("an OAuth re-ask refused before it sends keeps the first leg's charge", async () => {
+    const { auth, row } = await oauthRotation({ reported: true, credits: 3, unsentReask: true });
+    expect(auth).toEqual(["Bearer fixture-access-a"]);
+    const charged = { inputTokens: 10, outputTokens: 2, providerCredits: 3,
+      providerCost: { input: 3, output: 0, cacheRead: 0, cacheWrite: 0 } };
+    expect(row?.usage).toMatchObject(charged);
+    expect(row?.attempts).toHaveLength(1);
+    expect(row?.attempts?.[0]).toMatchObject({ sendCount: 1, usage: charged });
   });
 
   // #8877, empty-completion retry path: the retry runs its own terminal guard, and a re-ask

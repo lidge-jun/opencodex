@@ -253,6 +253,7 @@ export function deriveComboCatalogModel(
       ? { parallelToolCalls: true }
       : {}),
     ...comboSpeedCapabilities(combo, members, decisionOwnsEffort),
+    ...(members.some(member => member.webSearchToolType === "text") ? { webSearchToolType: "text" as const } : {}),
     ...(members.some(member => member.supportsReasoningSummaries === false) ? { supportsReasoningSummaries: false } : {}),
     // A combo is only as capable as its least capable member. One member that cannot honour
     // text.verbosity is enough to make the control a no-op for the whole combo, so the

@@ -22,6 +22,7 @@ import {
 import { codexWsExchange } from "../../src/server/responses/codex-ws-exchange";
 import { CodexWsSession } from "../../src/server/responses/codex-ws-session";
 import { prepareCodexWsRequest } from "../../src/server/responses/codex-ws-request";
+import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 
 /**
  * #4191: a long Codex thread died only through the proxy, and every variant of
@@ -625,4 +626,53 @@ describe("native-control exchanges leave the terminal kind unrecorded (#6740)", 
       expect(stage?.terminalErrorStatus).toBeNull();
     } finally { session.dispose(); }
   });
+});
+
+describe("#9434 attempt wire record of a Codex WebSocket send", () => {
+  const created = JSON.stringify({ type: "response.created", response: { id: "r1" } });
+
+  test("a committed exchange is WSS, with the frame that left, its reuse and its time to the first event", async () => {
+    installFake(ws => { ws.emit("open", {}); ws.emit("message", { data: created }); });
+    const init = streamingInit();
+    const prepared = prepareCodexWsRequest(CODEX_URL, init)!;
+    const session = new CodexWsSession("wss://chatgpt.com/backend-api/codex/responses", prepared.headers, true);
+    Object.defineProperty(session, "reused", { get: () => true });
+    const delta = JSON.stringify({ type: "response.create", previous_response_id: "r0", input: [] });
+    const incrementalPlan = { session, caller: "caller", frameText: delta, fullFrameText: prepared.frameText,
+      fullBytes: Buffer.byteLength(prepared.frameText), sentBytes: Buffer.byteLength(delta), delta: true,
+      envelope: "", items: [], retainable: false };
+    try {
+      expect(session.reserve()).toBe(true);
+      const response = await codexWsExchange({ session, url: CODEX_URL, init, prepared: { ...prepared, frameText: delta },
+        incrementalPlan, sseFallback: noFallback as unknown as typeof fetch });
+      expect(FakeWebSocket.instances.at(-1)!.sent).toEqual([delta]);
+      expect(readAttemptWire(response)).toMatchObject({ transport: "wss", wsReused: true, wsFrame: "incremental",
+        requestBytes: Buffer.byteLength(delta) });
+      expect(readAttemptWire(response)!.firstEventMs).toBe(readCodexWsStage(response)!.firstResponseMs!);
+      expect(readAttemptWire(response)).not.toHaveProperty("responseHeadersMs");
+    } finally { session.dispose(); }
+  });
+
+  test("a plain create on a fresh socket counts the UTF-8 bytes of the frame, not null", async () => {
+    installFake(ws => { ws.emit("open", {}); ws.emit("message", { data: created }); });
+    const response = await codexWsUpstreamFetch(CODEX_URL, streamingInit(), noFallback as unknown as typeof fetch, BOUNDED_WS_RUNTIME);
+    const frame = FakeWebSocket.instances[0]!.sent[0]!;
+    expect(readAttemptWire(response)).toMatchObject({ transport: "wss", wsReused: false, wsFrame: "create",
+      requestBytes: Buffer.byteLength(frame, "utf8") });
+    expect(readCodexWsStage(response)?.requestBytes).toBeNull();
+  });
+
+  for (const [reason, script] of [
+    ["upgrade-refused", (ws: FakeWebSocket) => ws.emit("close", { code: 1006 })],
+    ["socket-error", (ws: FakeWebSocket) => ws.emit("error", {})],
+  ] as const) {
+    test("a socket that ends with " + reason + " before the turn is served over HTTPS and says why", async () => {
+      installFake(script);
+      let fallbacks = 0;
+      const fallback = (async () => { fallbacks++; return new Response("data: {}\n\n", { status: 200 }); }) as unknown as typeof fetch;
+      const response = await codexWsUpstreamFetch(CODEX_URL, streamingInit(), fallback, BOUNDED_WS_RUNTIME);
+      expect(fallbacks).toBe(1);
+      expect(readAttemptWire(response)).toEqual({ transport: "https", wsFallback: reason });
+    });
+  }
 });

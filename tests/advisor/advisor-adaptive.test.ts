@@ -128,7 +128,7 @@ test("a refused task budget removes only the runtime worker notice", async () =>
   const result = await step.consultCall(parsed, { id: "refused-advice", name: "advisor", question: "q" });
   expect(result.outcome.blocked).toBe("budget");
   expect(step.exhausted()).toBe(true);
-  expect(JSON.stringify(parsed.context.messages)).not.toContain(ADVISOR_RUNTIME_NOTICE_START);
+  expect(parsed.context.systemPrompt?.some(block => block.includes(ADVISOR_RUNTIME_NOTICE_START)) ?? false).toBe(false);
   expect(parsed.context.messages).toContain(applicationNotice);
   expect(calls).toHaveLength(0);
 });
@@ -263,7 +263,7 @@ for (const path of ["normal", "web-search"] as const) {
     expect(requests).toHaveLength(2);
     expect(calls).toHaveLength(1);
     const continued = requests[1]!;
-    expect(JSON.stringify(continued.context.messages).includes(ADVISOR_RUNTIME_NOTICE_START)).toBe(scenario.available);
+    expect(continued.context.systemPrompt?.some(block => block.includes(ADVISOR_RUNTIME_NOTICE_START)) ?? false).toBe(scenario.available);
     expect(continued.context.messages).toContainEqual(applicationNotice);
     expect(continued.context.tools!.some(tool => tool.advisor)).toBe(scenario.available);
     expect(continued.options.toolChoice).toEqual({ allowedTools: scenario.available ? ["advisor", "write", "web_search"] : ["write", "web_search"], mode: "auto" });
@@ -316,9 +316,11 @@ for (const path of ["normal", "web-search"] as const) {
     expect(output).toContain("Worker finished");
     expect(requests).toHaveLength(4);
     expect(calls).toHaveLength(1);
-    // Every send after the signed turn keeps the notice and the declared tool that produced it.
+    // Every send after the signed turn keeps the original system prompt and tool catalog.
+    const systemPrompt = requests[0]!.context.systemPrompt;
+    expect(systemPrompt?.some(block => block.includes(ADVISOR_RUNTIME_NOTICE_START))).toBe(true);
     for (const continued of requests.slice(1)) {
-      expect(JSON.stringify(continued.context.messages)).toContain(ADVISOR_RUNTIME_NOTICE_START);
+      expect(continued.context.systemPrompt).toEqual(systemPrompt);
       expect(continued.context.tools!.some(tool => tool.advisor)).toBe(true);
       expect(continued.options.toolChoice).toEqual({ allowedTools: ["advisor", "write", "web_search"], mode: "auto" });
     }

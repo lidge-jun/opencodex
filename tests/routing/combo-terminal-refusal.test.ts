@@ -33,6 +33,13 @@ function bridged(events: AdapterEvent[]): Response {
 }
 
 describe("combo: terminal upstream refusal", () => {
+  test("structured strong-session refusal stops a 403 combo hop", async () => {
+    const body = JSON.stringify({ error: { code: "daybreak_red_strong_session_required" } });
+    const failure = await consumeComboFailure(new Response(body, { status: 403, headers: { "content-type": "application/json" } }));
+    expect(comboFailureDecision(failure.response.status, failure.classificationText, { code: failure.upstreamCode })).toBe("stop");
+    expect(failure.response.status).toBe(403);
+    expect(failure.upstreamCode).toBe("daybreak_red_strong_session_required");
+  });
   test("hardening: a zero-output policy refusal keeps its terminal verdict in the HTTP 400", async () => {
     const logCtx = {} as RequestLogContext;
     const preflight = await preflightComboStreamResponse(bridged([REFUSAL]), logCtx);

@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">一個本機閘道，連接你的 AI 程式開發工具與模型。</h3>
-<p align="center"><b>在 Codex、Claude Code、Claude Desktop 和 Grok Build 中使用你選擇的模型，<br>並透過受管理的設定連接 OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code 等工具。</b><br>
+<p align="center"><b>在 Codex、Claude Code、Claude Desktop 和 Grok Build 中使用你選擇的模型，<br>並透過受管理的設定連接 OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code、GitHub Copilot Desktop App 等工具。</b><br>
 <a href="https://opencodex.me/zh-tw/reference/client-support/">查看所有支援的工具 →</a></p>
 <p align="center">GOAT 的一部分：在任意模型、任意機器上執行你的程式碼代理 → <a href="https://trygoat.ai">trygoat.ai</a></p>
 

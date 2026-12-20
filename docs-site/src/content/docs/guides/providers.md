@@ -142,6 +142,22 @@ For xAI Responses requests, OpenCodex removes the unsupported `output.encrypted_
 from `include`, including on the [US regional endpoint](https://docs.x.ai/developers/advanced-api-usage/regions).
 Other include entries are preserved; an empty result omits the field. Other providers are unaffected.
 
+If xAI returns HTTP 400 because it cannot decrypt earlier reasoning and disallows a retry,
+OpenCodex returns the error without resending. When it receives that refusal, it fingerprints
+every reasoning ciphertext sent in the rejected outbound request. On a later request in the same
+thread, destination, model and account, it omits matching items and their IDs while the memo is
+still valid. xAI does not identify which ciphertext failed, so a valid ciphertext that accompanied
+the refused one can also be omitted. The memo keeps up to 256 distinct fingerprints for five
+minutes from when the refusal is recorded. If adding a refusal would exceed that limit, it keeps
+the previous selection unchanged, so the same error may recur. A fitting later refusal extends the
+shared five-minute deadline for its combined selection.
+The same memo applies to `/v1/responses/compact`: an independent follow-up in the same thread and
+serving route omits matching ciphertexts and their IDs before compaction. If only unreadable
+reasoning or an opaque compaction checkpoint that this destination cannot decode remains, the proxy
+returns `context_length_exceeded` advising you to resume on the original provider or start from a
+readable summary. This reasoning-decryption refusal records the same memo on
+`/v1/responses/compact` too. Errors decoding an opaque compaction item do not create these entries.
+
 ## Auth modes
 
 Provider configs accept three `authMode` values (`key` is the default). The built-in registry also
@@ -196,7 +212,7 @@ model's list omits it, and requests clamp those to the highest listed rung:
 
 | Model | Efforts |
 |---|---|
-| `zai-glm-5-3`, `zai-glm-5-3-flash` | `low`, `high`, `max` |
+| `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` | `low`, `high`, `max` |
 | `mistral-large-4`, `mistral-large-4-0` | `low`, `medium`, `high` |
 | `deepseek-v4-1-flash-1017` | `low`, `high`, `xhigh`, `max` |
 
@@ -204,6 +220,17 @@ The GLM and Large 4 rows follow [Mistral's reasoning guide](https://docs.mistral
 Mistral documents no values for DeepSeek V4.1 Flash 1017, so its row is the set measured to
 answer HTTP 200 in November 2026 and may change. A `modelReasoningEfforts` entry of your own
 for a model replaces its row.
+
+On canonical Mistral Chat (`https://api.mistral.ai/v1`), some models listed by `/v1/models` (such as
+`zai-glm-5-4`) can return HTTP `403` with Mistral's recognized `APIKeyScope` model-scope refusal
+format (`Model <id> is not available for API key with scope APIKeyScope.<scope>`, for example
+`APIKeyScope.vibe`). Because that key still works for models inside its scope, the proxy never
+auto-pauses or globally cools it. When `mistral` has multiple keys in `apiKeyPool` (for example a
+Vibe key plus a standard Mistral API key), the proxy tries the remaining eligible enabled keys
+(subject to key cooldowns and the request send limit) for that request only while keeping the saved
+active key unchanged; if no eligible key in the pool can serve the model, the proxy returns HTTP
+`403` explaining that the key scope does not include that model and a standard Mistral API key is
+required.
 
 On native Chat Completions, for a model with reasoning enabled, a caller's `ultra` is sent as `max`, or as the model's highest
 declared rung below `max` (`high` on Large 4). This applies to every `openai-chat` provider
@@ -675,6 +702,8 @@ so recovery can be detected without flooding the provider. Reset-derived native-
 keep shared native quota (including GPT-5.6 Terra/Luna) separate from `gpt-reserve`.
 Models in the shared group still protect one another; an ordinary success cannot clear a Reserve cooldown.
 Explicit `Retry-After` and default cooldowns always remain account-wide.
+Codex web search has its own rate limit: a search `429` cools the account down only when the
+response names a usage limit.
 
 **Session affinity.** Codex thread→account affinity is process-local (in-memory only; not persisted
 across proxy restarts). On credential failures (`401` / `403`) the account is quarantined for
@@ -854,6 +883,8 @@ Point opencodex at a local OpenAI-compatible server — usually with a blank key
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (Responses API, the preset turns on message phase inference) |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## Any OpenAI-compatible endpoint
 
@@ -930,10 +961,15 @@ no per-model override, leaving a valid provider-wide target as fallback. Whateve
 keep the root selector, or upstream behavior when that is unset. Removing the root selector leaves
 provider stamps alone, and removing a provider selector clears only that provider's stamps.
 
-Provider fields are available through configuration, `PATCH /api/providers?name=<provider>`, and
-the dashboard raw JSON provider editor; dedicated provider form controls are not present. The
-global override is available in Model settings. The canonical `openai` provider rejects provider
-reviewer fields. Field-by-field rules live in the
+Provider fields are available through configuration, `PATCH /api/providers?name=<provider>`, the
+dashboard raw JSON provider editor, and the **Auto-review model** panel in a provider's
+**Settings** tab. The panel sets the provider reviewer and a reviewer per model, and shows each
+model's effective reviewer with the setting that supplies it: a model override, the provider
+reviewer, the global override, Codex's `config.toml`, the catalog's own value, or native Codex
+reviewer selection. Clearing the provider reviewer keeps the per-model choices, and clearing one
+model keeps the others. The panel reads `GET /api/auto-review-settings/effective`, which runs the
+same resolution as the catalog sync. The global override is available in Model settings. The
+canonical `openai` provider rejects provider reviewer fields and has no panel. Field-by-field rules live in the
 [provider configuration reference](/reference/configuration/providers/#auto-review-approval-model-selection).
 
 ## Rate limits in the providers overview
@@ -945,8 +981,8 @@ provider-specific) is already consumed.
 
 Providers with a live probe: OpenAI/Codex, Anthropic, xAI, Cursor, Kimi,
 Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax,
-Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code, and any a6api-backed
-or Abliteration custom provider.
+Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code, and any a6api-backed,
+Abliteration, or bf16.ai custom provider.
 
 **Venice balances.** Any provider alias using the canonical `https://api.venice.ai/api/v1` endpoint can show separate DIEM and USD balance windows. The DIEM window also shows epoch usage when available. The probe reads `/billing/balance` first and falls back to `/api_keys/rate_limits` if billing fails or does not return a usable balance.
 
@@ -975,6 +1011,14 @@ windows remain separate, and an absent monthly window is not shown as 0%.
 follow redirects. `total_credits` minus `total_usage` is the remaining USD balance, shown as a
 credits bar of consumed spend. An account with no credits shows no bar. A rejected key clears the
 row; `503 credit_balance_unavailable`, 408, and 429 keep the last reading.
+
+**bf16.ai balance and concurrency.** A provider of any name whose `baseUrl` is
+`https://api.bf16.ai` or `https://api.bf16.ai/v1` reads `GET https://api.bf16.ai/v1/me` with its
+active key as a Bearer token and does not follow redirects. `balance.available_usd` renders as a
+USD balance window. When available, `concurrency.in_use` and `concurrency.limit` show the number
+of active requests and the limit. Both windows are for display only. They do not change provider
+or key selection or configured concurrency limits. A 4xx response clears the row except for 408
+and 429. Those two statuses, 5xx errors and replies without a valid balance keep the last reading.
 
 **OpenCode Go quota.** The canonical `opencode-go` preset reads
 `GET https://opencode.ai/zen/go/v1/usage` with the configured key as a Bearer token and

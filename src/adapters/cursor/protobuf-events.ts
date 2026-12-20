@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { OcxUsage } from "../../types";
 import type { AgentServerMessage, McpArgs, ToolCall } from "./gen/agent_pb";
 import { decodeCursorArgsMap } from "./arg-codec";
@@ -201,8 +202,6 @@ export interface CursorProtobufEventState {
   bufferedTextToolCalls?: Array<DrainedTextToolCall & { callId: string }>;
   /** True once this turn carries any real client-tool frame, including an incomplete one. */
   sawRealClientToolCall?: boolean;
-  /** Monotonic id suffix for tool calls promoted from text markers. */
-  textToolCallSeq?: number;
   /** Wire model id used to record checkpoint `maxTokens` for the next turn. */
   wireModelId?: string;
   /** Normalized Cursor identity scope that owns the observed checkpoint ceiling. */
@@ -1100,7 +1099,7 @@ export function translateStructuredEditCall(
 
 export function mapSyntheticMcpExecToToolEvents(
   args: McpArgs,
-  fallbackCallId = "cursor_mcp_exec",
+  fallbackCallId?: string,
   options: { allowEmptyArgs?: boolean; state?: CursorProtobufEventState } = {},
 ): CursorServerMessage[] {
   if (args.providerIdentifier !== OCX_RESPONSES_TOOL_PROVIDER) return [];
@@ -1112,7 +1111,9 @@ export function mapSyntheticMcpExecToToolEvents(
   if (options.allowEmptyArgs !== true && !hasMcpArgBytes(args)) return [];
   const cursorWireName = mcpWireNameFromArgs(args);
   if (!cursorWireName) return [{ type: "error", message: "Cursor requested a Responses tool without a tool name" }];
-  const callId = args.toolCallId || fallbackCallId;
+  // Explicit server toolCallIds and caller-supplied protocol fallback identities (exec_<id>,
+  // shared with held-run matching) are relayed verbatim; only a generated default is minted fresh.
+  const callId = args.toolCallId || fallbackCallId || `cursor_mcp_exec_${randomUUID().replace(/-/g, "")}`;
   if (options.state?.completedToolCalls.has(callId)) return [];
   if (options.state) {
     // Native-exec delivers the whole client tool call at once. Record it (no-op if already opened by
@@ -1347,8 +1348,10 @@ export function mapCursorProtobufServerMessage(
           || (state.bufferedTextToolCalls?.length ?? 0) >= state.maxClientToolCalls
         ) continue;
         const args = normalizeJsonText(call.args, advertised, state);
-        state.textToolCallSeq = (state.textToolCallSeq ?? 0) + 1;
-        const callId = `textcall_${state.textToolCallSeq}`;
+        // Fresh per-turn event state must not recycle fallback IDs: a replayed client result for
+        // an earlier fallback would otherwise match a newer call with the same client-facing ID.
+        // Explicit server toolCallIds and protocol frame callIds are relayed unchanged elsewhere.
+        const callId = `textcall_${randomUUID().replace(/-/g, "")}`;
         state.translatorBudget?.openCall(callId);
         try {
           const reservation = state.translatorBudget?.reserveTransient(

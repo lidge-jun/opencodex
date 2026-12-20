@@ -16,6 +16,7 @@ import { retainPacedRetryResponse } from "../../src/lib/upstream-retry";
 import { providerFetch } from "../../src/server/responses/fetch-helpers";
 import { fetchWithHeaderTimeout } from "../../src/server/responses/fetch-helpers";
 import { requestPacingOverloadResponse } from "../../src/server/responses/pacing-overload";
+import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 import type { OcxProviderConfig } from "../../src/types";
 
 afterEach(() => resetProviderRequestPacingForTest());
@@ -194,6 +195,36 @@ describe("requestPacingIntervalMs", () => {
     const configured = provider({ enabled: true, models: { slow: { minIntervalMs: 900 } } });
     expect(requestPacingIntervalMs(configured, "slow")).toBe(900);
     expect(requestPacingIntervalMs(configured, "other")).toBe(0);
+  });
+});
+
+describe("#9434 pacing wait on the send's wire record", () => {
+  test("each send's response carries the queue time of the slot it held, beside the HTTP send it measured", async () => {
+    const clock = fakePacingClock();
+    setProviderRequestPacingRuntimeForTest(clock.runtime);
+    const fetchImpl = Object.assign(async () => new Response("ok"), { preconnect() {} }) as typeof globalThis.fetch;
+    const configured = { ...provider({ enabled: true, minIntervalMs: 100 }), fetch: fetchImpl } as OcxProviderConfig & { fetch: typeof globalThis.fetch };
+    const send = providerFetch(configured, undefined, { providerName: "wire-wait", modelId: "model-a" });
+    const dispatch = () => fetchWithHeaderTimeout("https://example.test/v1/chat/completions",
+      { method: "POST", body: "{\"é\":1}" }, new AbortController().signal, 5000, false, send);
+    const first = await dispatch();
+    const pending = dispatch();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    clock.advanceBy(100);
+    const second = await pending;
+    expect(readAttemptWire(first)).toMatchObject({ transport: "https", pacingWaitMs: 0, requestBytes: 8, bodyEncoding: "identity" });
+    expect(readAttemptWire(second)).toMatchObject({ transport: "https", pacingWaitMs: 100 });
+    expect(readAttemptWire(second)!.responseHeadersMs).toBeGreaterThanOrEqual(0);
+  });
+
+  test("an unpaced provider's send has no pacing wait, so it reads as unavailable rather than zero", async () => {
+    const fetchImpl = Object.assign(async () => new Response("ok"), { preconnect() {} }) as typeof globalThis.fetch;
+    const configured = { ...provider(undefined), fetch: fetchImpl } as OcxProviderConfig & { fetch: typeof globalThis.fetch };
+    const send = providerFetch(configured, undefined, { providerName: "wire-unpaced" });
+    const response = await fetchWithHeaderTimeout("https://example.test/v1/chat/completions", { method: "POST", body: "{}" },
+      new AbortController().signal, 5000, false, send);
+    expect(readAttemptWire(response)?.transport).toBe("https");
+    expect(readAttemptWire(response)).not.toHaveProperty("pacingWaitMs");
   });
 });
 

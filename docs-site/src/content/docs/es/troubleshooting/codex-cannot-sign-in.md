@@ -82,7 +82,17 @@ Las fallas al agregar cuentas al grupo, o las cuentas agregadas que no aparecen,
 ocx account login openai --device
 ```
 
+Un inicio de sesión nativo válido con clave API en `$CODEX_HOME/auth.json` (`"auth_mode": "apikey"` tal como lo escribe Codex CLI, `"api_key"`, o `auth_mode` omitido, con `tokens` nulo o ausente y un `OPENAI_API_KEY` no vacío ni compuesto solo de espacios) no tiene identidad ChatGPT con la cual colisionar, por lo que no bloquea la verificación de colisiones OAuth del Pool ni la pausa y reanudación solo del Pool. Un inicio de sesión ChatGPT válido sigue participando normalmente en las comprobaciones de colisión y en la pausa/reanudación vinculada, mientras que los archivos de autenticación ilegibles o malformados y los sobres que carecen tanto de `tokens.access_token` como de una estructura válida solo de clave API (como `"chatgpt"` sin `access_token`) fallan en modo cerrado con un rechazo reintentable.
+
+Una vez completado OAuth, el calentamiento de la cuenta normalmente prueba primero `gpt-5.6-luna` y vuelve a intentar con `gpt-5.5` y luego `gpt-6-luna` ante respuestas HTTP `400` o `404` (por ejemplo, rechazos de aprovisionamiento de modelos en espacios de trabajo que retiraron los modelos 5.x). Los fallos de autenticación (`401`/`403`), los límites de velocidad (`429`) y los tiempos de espera agotados detienen el respaldo de inmediato en lugar de reintentar otros modelos. Cuando la consulta de uso autenticada confirma una cuota agotada, el inicio de sesión guarda la cuenta como **Validación pendiente** sin enviar una solicitud de modelo de calentamiento, dejándola no disponible para enrutamiento hasta que sea validada (consulte [Codex calentamiento de la cuenta](/es/guides/codex-integration/#codex-account-warmup)).
+
 Consulte [Codex Integración](/es/guides/codex-integration/) para conocer qué escribe la inyección y cómo se elige el enrutamiento.
+
+### El inicio de sesión nativo está ocupado o no se puede leer
+
+Este error de registro en el pool puede aparecer después de que la autorización en el navegador o por dispositivo se complete. El proxy comprueba el inicio de sesión principal nativo antes de guardar la nueva entrada del pool. Una reclamación temporal del inicio de sesión nativo, un archivo ilegible o una evidencia de identidad incoherente detienen el registro; no se eliminan las cuentas existentes.
+
+La comprobación de colisiones del pool admite un ID token conservado que nombra un espacio de trabajo anterior solo cuando ambos tokens coinciden en el ID de usuario de ChatGPT, el sujeto y el correo, y el espacio de trabajo del access token actual coincide con el ID de cuenta explícito del archivo de inicio de sesión. Exige un plan no vacío en el access token actual y busca duplicados con ese espacio de trabajo y plan actuales sin reescribir el inicio de sesión nativo. La falta de evidencia de plan o de usuario y las reclamaciones de identidad en conflicto siguen siendo rechazos. No elimine `auth.json` para quitar este mensaje. Para que una corrección de validación del inicio de sesión surta efecto debe estar en ejecución un proxy actualizado; recargar el panel no actualiza el código del backend.
 
 <a id="oauth-refresh-capacity-reached"></a>
 

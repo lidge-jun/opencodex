@@ -501,6 +501,12 @@ export function comboConfigIssues(
     if (!model) {
       issues.push({ path: ["targets", i, "model"], message: `targets[${i}].model is required` });
     }
+    if (provider && model && providers[provider]?.embeddingModels?.includes(model)) {
+      issues.push({
+        path: ["targets", i, "model"],
+        message: `targets[${i}].model is an embedding model and cannot be a combo target`,
+      });
+    }
     if (target.weight !== undefined
       && (typeof target.weight !== "number" || !Number.isInteger(target.weight)
         || target.weight < 1

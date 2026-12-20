@@ -9,6 +9,8 @@ import {
   responseStateMetrics, sweepExpiredResponseStates,
 } from "../../src/responses/state";
 import { startServer } from "../../src/server";
+import { getActiveTurnCount } from "../../src/server/lifecycle";
+import { observeRequestLogsForTests, type RequestLogEntry } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { OPENAI_PROVIDER_TIER_VERSION } from "../../src/types";
 import { DEFAULT_SUBAGENT_MODELS, SUBAGENT_MODELS_VERSION } from "../../src/config/subagent-models";
@@ -200,6 +202,43 @@ function expectBounded(): void {
   expect(metrics.releaseMisses).toBe(0);
 }
 
+test("response.cancel aborts the active upstream turn and permits a later turn", async () => {
+  const logs: RequestLogEntry[] = [];
+  const unobserve = observeRequestLogsForTests(row => logs.push(row));
+  try {
+  const client = await connect();
+  const baseline = getActiveTurnCount();
+  await exchange(client, { input: "hold-fixture-stream" }, "response.created");
+  expect(getActiveTurnCount()).toBe(baseline + 1);
+  client.socket.send(JSON.stringify({ type: "response.cancel" }));
+  await until(() => heldUpstreamSignal?.aborted === true, "upstream turn aborted", 1000);
+  await until(() => getActiveTurnCount() === baseline && logs.some(row => row.status === 499), "cancelled turn finalized");
+  expect(logs.filter(row => row.status === 499)).toHaveLength(1);
+  expect(logs.find(row => row.status === 499)?.closeReason).toBe("client_cancel");
+  const afterCancel = client.frames.length;
+  await exchange(client, { input: "new turn" });
+  expect(upstreamRequests).toBe(2);
+  expect(client.frames.slice(afterCancel).some(frame => frame.type === "error")).toBe(false);
+  } finally { unobserve(); }
+});
+
+test("warmup empty id is not sent on a follow-up", async () => {
+  const logs: RequestLogEntry[] = [];
+  const unobserve = observeRequestLogsForTests(row => logs.push(row));
+  try {
+    const client = await connect();
+    const warmup = await exchange(client, { generate: false });
+    expect(warmup.response.id).toBe("");
+    expect(upstreamRequests).toBe(0);
+    expect(logs).toHaveLength(0);
+    await exchange(client, { previous_response_id: warmup.response.id });
+    expect(upstreamBodies[0]!.previous_response_id).toBeUndefined();
+    const missing = await exchange(client, { previous_response_id: "resp_unknown_fixture" }, "error");
+    expect(missing).toMatchObject({ status: 400, error: { code: "previous_response_not_found" } });
+    expect(upstreamRequests).toBe(1);
+  } finally { unobserve(); }
+});
+
 test.each([0, 20])("the 129th handshake reclaims the least recently used idle socket and reconnects cleanly; close delay=%s", async delay => {
   closeReleaseDelayMs = delay;
   const opened = await fill();
@@ -371,6 +410,7 @@ test.each([
   const first = await exchange(original, { input: "private owner history", store: false });
   await until(() => responseStateMetrics().count === 1, "owner response is retained");
   const intruder = await connect(headers);
+  await exchange(intruder, { generate: false });
   const denied = await exchange(intruder, {
     previous_response_id: first.response.id, input: "untrusted delta",
     "thread-id": "owned-thread", "x-opencodex-api-key": REPLAY_API_KEY,

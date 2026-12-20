@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { FORWARD_HEADERS, createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
 import { headersForCodexAuthContext } from "../../src/codex/auth-context";
+import { buildResponsesTransport } from "../../src/adapters/openai-responses/transport";
 import {
   deriveCodexAccountInstallationId,
   isolateCodexPoolAccountHeaders,
@@ -39,6 +40,31 @@ function minimalParsed(): OcxParsedRequest {
 }
 
 describe("Codex metadata integrity", () => {
+  test("native Responses preserves context, delivery and client metadata", () => {
+    const adapter = createResponsesPassthroughAdapter({ adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex" });
+    for (const context of ["auto", "current_turn", "all_turns"]) {
+      const body = { model: "test-native-model", input: [], reasoning: { context },
+        stream_options: { reasoning_summary_delivery: "sequential_cutoff" },
+        client_metadata: { originator: "client", ws_request_header_oai_client_session: "session" },
+        access_programs: { cyber: "daybreak_blue" } };
+      const request = adapter.buildRequest({ ...minimalParsed(), modelId: body.model, _rawBody: body }, { headers: new Headers() });
+      const wire = JSON.parse(request.body);
+      expect(wire.reasoning.context).toBe(context);
+      expect(wire.stream_options.reasoning_summary_delivery).toBe("sequential_cutoff");
+      expect(wire.client_metadata).toEqual(body.client_metadata);
+      expect(wire.access_programs).toEqual(body.access_programs);
+    }
+  });
+  test("routing override follows the caller credential only", () => {
+    const incoming = new Headers({ authorization: "Bearer caller", "x-openai-account-routing-override": "workspace" });
+    const base = { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex",
+      headers: { "X-Openai-Account-Routing-Override": "configured" }, forwardClientHeaders: ["x-openai-account-routing-override"] } as OcxProviderConfig;
+    for (const kind of [undefined, "pool", "main-pool"] as const) {
+      const provider = kind ? { ...base, _codexAccountOverride: { ...accountA, kind } } : base;
+      const headers = new Headers(buildResponsesTransport(provider, { headers: incoming }).headers);
+      expect(headers.get("x-openai-account-routing-override")).toBe(kind ? null : "workspace");
+    }
+  });
   test("FORWARD_HEADERS includes client metadata allowlist entries", () => {
     for (const name of [
       "originator",
@@ -47,6 +73,8 @@ describe("Codex metadata integrity", () => {
       "thread-id",
       "chatgpt-account-id",
       "x-codex-parent-thread-id",
+      "x-codex-root-turn-id", "x-codex-cyber-access-program", "x-openai-memgen-request",
+      "x-codex-image-turn-id", "traceparent", "tracestate",
     ]) {
       expect(FORWARD_HEADERS).toContain(name);
     }
@@ -563,6 +591,8 @@ describe("Codex request transport metadata", () => {
     applyCodexRoutingHint(headers, { model: "m".repeat(256), service_tier: "t".repeat(64) });
     expect(headers.get(hintHeader)).toBe(`model=${"m".repeat(256)};tier=${"t".repeat(64)}`);
     applyCodexRoutingHint(headers, { model: "gpt-5.6-luna" });
+    expect(headers.get(hintHeader)).toBe("model=gpt-5.6-luna");
+    applyCodexRoutingHint(headers, { model: "gpt-5.6-luna", service_tier: "default" });
     expect(headers.get(hintHeader)).toBe("model=gpt-5.6-luna");
   });
 });

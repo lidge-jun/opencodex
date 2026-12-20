@@ -174,3 +174,12 @@ test("a recorded CLI claim is service ownership only when a service is installed
   expect(classifyPlanRuntimeOwner(identity, owner, { kind: "unknown", reason: "fixture", desktopSeen: false }, true)).toMatchObject({ runtimeOwner: "unknown", permits: false });
   expect(classifyPlanRuntimeOwner({ kind: "unknown" }, { kind: "none", revision: 1 }, { kind: "none" }, false)).toMatchObject({ runtimeOwner: "unknown", permits: false });
 });
+
+test("MSI executable pair identifies desktop ownership; a lone executable does not", async () => {
+  const { classifyOrchestratedInstall } = await import("../../src/update/orchestrated-entry");
+  const input = { installer: "standalone" as const, path: "C:\\Program Files\\OpenCodex\\ocx.exe" };
+  const { windowsDesktopInstall } = await import("../../src/desktop-update/install");
+  const probe = (exists: boolean) => () => !!windowsDesktopInstall({ platform: "win32", standalone: true, execPath: input.path, exists: () => exists });
+  expect(classifyOrchestratedInstall(input, { windowsDesktop: probe(true) }).desktopPath).toBe(true);
+  expect(classifyOrchestratedInstall(input, { windowsDesktop: probe(false) }).desktopPath).toBe(false);
+});

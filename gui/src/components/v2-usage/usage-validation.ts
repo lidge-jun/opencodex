@@ -16,7 +16,7 @@ function validApps(value: unknown): boolean {
     if (!record(row) || typeof row.client !== "string" || !appClients.has(row.client) || seen.has(usageAppKey(row as UsageAppIdentity))
       || !(row.name === undefined || (typeof row.name === "string" && /^[a-z0-9][a-z0-9._-]{0,39}$/.test(row.name)))
       || !(row.legacyWire === undefined || (USAGE_LEGACY_WIRES as readonly unknown[]).includes(row.legacyWire))
-      || !numeric(row, ["requests", "measuredRequests", "pricedRequests", "unpricedRequests"])
+      || !numeric(row, ["requests", "pricedRequests", "unpricedRequests"]) || !optional(row, ["measuredRequests"], integer)
       || !finite(row.totalTokens) || !finite(row.shareRatio) || (row.shareRatio as number) > 1
       || !(row.estimatedCostUsd === undefined && row.pricedRequests === 0 || finite(row.estimatedCostUsd))) return false;
     seen.add(usageAppKey(row as UsageAppIdentity));
@@ -41,22 +41,27 @@ export function isUsageReport(value: unknown): value is UsageResponse {
     || (value.usageIncomplete !== undefined && typeof value.usageIncomplete !== "boolean")
     || (value.usageIncompleteReason !== undefined && (value.usageIncomplete !== true || value.usageIncompleteReason !== "oversized_rows"))) return false;
   const summary = value.summary;
-  if (!numeric(summary, ["requests", "measuredRequests", "reportedRequests", "unreportedRequests", "unsupportedRequests", "estimatedRequests"])
+  if (!numeric(summary, ["requests"]) || !optional(summary, ["measuredRequests", "reportedRequests", "unreportedRequests", "unsupportedRequests", "estimatedRequests"], integer)
     || !["inputTokens", "outputTokens", "cachedInputTokens", "reasoningOutputTokens", "totalTokens"].every(name => finite(summary[name]))
-    || !finite(summary.coverageRatio) || (summary.coverageRatio as number) > 1
+    || !optional(summary, ["coverageRatio"], v => finite(v) && (v as number) <= 1)
     || !optional(summary, ["cacheReadInputTokens", "cacheCreationInputTokens", "cacheObservedInputTokens", "throughputOutputTokens", "throughputDurationMs"], finite)
     || !optional(summary, ["pricedRequests", "unpricedRequests", "unmeteredRequests", "throughputSamples", "attemptCount", "sends", "settledSends", "unresolvedSends", "spendRequests", "cacheObservedRequests", "cacheSynthesizedRequests", "cacheUnknownRequests"], integer)
     || !optional(summary, ["estimatedCostUsd", "throughputTokensPerSec"], finite)
     || !optional(value, ["legacyUnclassifiedRequests"], integer)) return false;
   if (!value.days.every(day => record(day) && typeof day.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day.date)
-    && numeric(day, ["requests", "measuredRequests", "reportedRequests"]) && finite(day.totalTokens) && optional(day, ["estimatedCostUsd"], finite)
-    && Array.isArray(day.models) && day.models.every((model: unknown) => record(model) && typeof model.model === "string" && typeof model.provider === "string" && numeric(model, ["requests"]) && finite(model.totalTokens) && optional(model, ["attemptCount"], integer) && optional(model, ["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "cacheObservedInputTokens"], finite)))) return false;
+    && numeric(day, ["requests"]) && optional(day, ["measuredRequests", "reportedRequests"], integer) && finite(day.totalTokens) && optional(day, ["estimatedCostUsd"], finite)
+    && Array.isArray(day.models) && day.models.every((model: unknown) => record(model) && typeof model.model === "string" && typeof model.provider === "string" && numeric(model, ["requests"]) && finite(model.totalTokens) && optional(model, ["attemptCount", "measuredAttempts"], integer) && (model.measuredAttempts === undefined || (integer(model.attemptCount) && (model.measuredAttempts as number) <= (model.attemptCount as number))) && optional(model, ["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "cacheObservedInputTokens", "measuredTotalTokens"], finite) && (model.measuredTotalTokens === undefined || (integer(model.measuredAttempts) && (model.measuredTotalTokens as number) <= (model.totalTokens as number) && ((model.measuredAttempts as number) > 0 || model.measuredTotalTokens === 0)))))) return false;
   const validRow = (row: unknown, model: boolean) => record(row) && typeof row.provider === "string" && (!model || typeof row.model === "string")
-    && numeric(row, ["requests", "measuredRequests", "reportedRequests", "estimatedRequests"]) && finite(row.totalTokens)
+    && numeric(row, ["requests"]) && optional(row, ["measuredRequests", "reportedRequests", "estimatedRequests"], integer) && finite(row.totalTokens)
     && (!model || (finite(row.inputTokens) && finite(row.outputTokens)))
     && finite(row.shareRatio)
     && optional(row, ["inputTokens", "outputTokens", "cachedInputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "cacheObservedInputTokens"], finite)
-    && optional(row, ["pricedRequests", "unpricedRequests", "unmeteredRequests", "throughputSamples", "attemptCount"], integer)
+    && optional(row, ["pricedRequests", "unpricedRequests", "unmeteredRequests", "throughputSamples", "attemptCount", "measuredAttempts"], integer)
+    && (row.measuredAttempts === undefined || (integer(row.attemptCount) && (row.measuredAttempts as number) <= (row.attemptCount as number)))
+    && optional(row, ["measuredTotalTokens"], finite)
+    && (row.measuredTotalTokens === undefined || (integer(row.measuredAttempts) && integer(row.totalTokens)
+      && (row.measuredTotalTokens as number) <= (row.totalTokens as number)
+      && (typeof row.measuredAttempts === "number" && row.measuredAttempts > 0 || row.measuredTotalTokens === 0)))
     && optional(row, ["estimatedCostUsd", "throughputTokensPerSec"], finite)
     && (row.cacheHitRate === undefined || row.cacheHitRate === null || finite(row.cacheHitRate))
     && (row.resolvedModel === undefined || typeof row.resolvedModel === "string");

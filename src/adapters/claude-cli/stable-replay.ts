@@ -1,4 +1,5 @@
-import type { OcxMessage, OcxParsedRequest } from "../../types";
+import { createHash } from "node:crypto";
+import { namespacedToolName, type OcxContentPart, type OcxMessage, type OcxParsedRequest } from "../../types";
 import type { CodeBuddyToolBridge } from "../codebuddy/tool-bridge";
 import { formatMessageForHistory, imagePart, MAX_PROJECTED_HISTORY_CHARS } from "../coding-agent/protocol";
 
@@ -115,14 +116,24 @@ export function buildStableClaudeConversationInput(
   }
   const content: Array<Record<string, unknown>> = [];
   if (omitted) content.push({ type: "text", text: TRUNCATION_NOTICE });
-  for (let index = omitted; index < blocks.length; index++) {
+  appendStableMessageBlocks(content, messages.slice(omitted), blocks.slice(omitted), options.vendorNameByWire);
+  return [JSON.stringify({ type: "user", message: { role: "user", content } })];
+}
+
+function appendStableMessageBlocks(
+  content: Array<Record<string, unknown>>,
+  messages: readonly OcxMessage[],
+  blocks: readonly string[],
+  vendorNameByWire?: ReadonlyMap<string, string>,
+): void {
+  for (let index = 0; index < blocks.length; index++) {
     const message = messages[index];
     if (!message || (message.role !== "user" && message.role !== "toolResult")
       || typeof message.content === "string" || !message.content.some(part => part.type === "image")) {
       content.push({ type: "text", text: blocks[index] });
       continue;
     }
-    let text = stableMessageText({ ...message, content: "" }, options.vendorNameByWire);
+    let text = stableMessageText({ ...message, content: "" }, vendorNameByWire);
     let previousText = false;
     for (const part of message.content) {
       if (part.type === "image") {
@@ -140,5 +151,100 @@ export function buildStableClaudeConversationInput(
     }
     if (text) content.push({ type: "text", text });
   }
-  return [JSON.stringify({ type: "user", message: { role: "user", content } })];
+}
+
+/**
+ * Format ONLY the newly appended delta turn (user and/or toolResult messages) for a live or
+ * `--resume=<session_id>` persistent Claude SDK session, preserving Anthropic's upstream prompt
+ * cache prefix without re-flattening earlier history.
+ */
+export function buildStableClaudeDeltaInput(
+  deltaMessages: readonly OcxMessage[],
+  options: { vendorNameByWire?: ReadonlyMap<string, string>; sessionId?: string; uuid?: string } = {},
+): string[] {
+  const filtered = deltaMessages.filter(message => message.role !== "developer");
+  const blocks = filtered.map(message => stableMessageText(message, options.vendorNameByWire));
+  if (blocks.length === 0) blocks.push("");
+  const content: Array<Record<string, unknown>> = [];
+  appendStableMessageBlocks(content, filtered, blocks, options.vendorNameByWire);
+  const frame: Record<string, unknown> = {
+    type: "user",
+    message: { role: "user", content },
+    parent_tool_use_id: null,
+  };
+  if (options.sessionId) frame.session_id = options.sessionId;
+  if (options.uuid) frame.uuid = options.uuid;
+  return [JSON.stringify(frame)];
+}
+
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function canonicalContentParts(content: string | readonly OcxContentPart[]): unknown {
+  if (typeof content === "string") return content;
+  return content.map(part => {
+    switch (part.type) {
+      case "text":
+        return { type: "text", text: part.text };
+      case "image":
+        return { type: "image", digest: sha256Hex(part.imageUrl), detail: part.detail ?? null };
+      case "document":
+        return { type: "document", text: part.text, mediaType: part.mediaType, filename: part.filename ?? null, digest: sha256Hex(part.data) };
+      case "audio":
+        return { type: "audio", text: part.text, format: part.format, digest: sha256Hex(part.data) };
+      case "video":
+        return { type: "video", digest: sha256Hex(part.videoUrl), processing: part.processing ?? null };
+    }
+  });
+}
+
+/**
+ * Deterministic SHA-256 digest of a single non-developer conversation message for strict
+ * persistent-session prefix validation. Covers user content, assistant text + tool calls
+ * (including call ID, canonical wire name, and key-sorted arguments), and tool results
+ * (including `toolCallId`, `isError`, and content). Thinking blocks are excluded so optional
+ * client thinking stripping never falsely invalidates a valid continuation.
+ */
+export function hashCanonicalClaudeMessage(message: OcxMessage): string {
+  let payload: unknown;
+  if (message.role === "user" || message.role === "developer") {
+    payload = { role: message.role, content: canonicalContentParts(message.content) };
+  } else if (message.role === "toolResult") {
+    payload = {
+      role: "toolResult",
+      toolCallId: message.toolCallId,
+      toolName: namespacedToolName(message.toolNamespace, message.toolName),
+      isError: Boolean(message.isError),
+      content: canonicalContentParts(message.content),
+    };
+  } else {
+    const blocks: Array<Record<string, unknown>> = [];
+    let pendingText = "";
+    const flushText = (): void => {
+      if (pendingText.length > 0) {
+        blocks.push({ type: "text", text: pendingText });
+        pendingText = "";
+      }
+    };
+    for (const part of message.content) {
+      if (part.type === "text") {
+        if (part.text.length > 0) pendingText += part.text;
+      } else if (part.type === "toolCall") {
+        flushText();
+        blocks.push({
+          type: "toolCall",
+          id: part.id,
+          name: namespacedToolName(part.namespace, part.name),
+          arguments: canonicalClaudeJson(part.arguments ?? {}),
+        });
+      }
+    }
+    flushText();
+    payload = {
+      role: "assistant",
+      blocks,
+    };
+  }
+  return sha256Hex(JSON.stringify(payload));
 }

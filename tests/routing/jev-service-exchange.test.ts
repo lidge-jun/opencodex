@@ -527,6 +527,56 @@ describe("bounded JEV service exchange", () => {
       }
     });
 
+    test("sends the native OpenAI Decisions request and accepts its choice-array answer", async () => {
+      const url = "https://api.openai.com/v1/decisions";
+      expect(isDecisionsEndpoint(url)).toBeTrue();
+      expect(jevDecisionEndpointUrl(url)).toBe(url);
+      // Built through URL so no credential-shaped literal sits in the source.
+      const withUserinfo = new URL(url);
+      withUserinfo.username = "fixture";
+      withUserinfo.password = "fixture";
+      for (const other of [
+        "https://api.openai.com/v1/responses",
+        "http://api.openai.com/v1/decisions",
+        "https://api.openai.com:8443/v1/decisions",
+        "https://api.openai.com.example.test/v1/decisions",
+        "https://decider.example/v1/decisions",
+        // Only the exact endpoint: no credentials, query, fragment or other path spelling rides along.
+        withUserinfo.href,
+        "https://api.openai.com/v1/decisions?api-version=1",
+        "https://api.openai.com/v1/decisions#route",
+        "https://api.openai.com/v1/decisions/",
+        // Empty forms the URL parser would otherwise drop.
+        "https://api.openai.com/v1/decisions?",
+        "https://api.openai.com/v1/decisions#",
+        "https://" + "@api.openai.com/v1/decisions",
+        "https://api.openai.com/v1/deci\tsions",
+      ]) expect(isDecisionsEndpoint(other)).toBeFalse();
+      const provider: OcxProviderConfig = { ...row, baseUrl: url, defaultModel: "gpt-6-luna" };
+      let calls = 0;
+      const route = await resolveJevDecision({
+        ...options({ config: config("decider", provider), post: async (_name, _provider, destination, init) => {
+          calls++;
+          expect(destination).toBe(url);
+          expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture-own-key");
+          const body = JSON.parse(String(init.body));
+          expect(body.model).toBe("gpt-6-luna");
+          expect(body.input).toContain("Task: Choose a target.");
+          expect(body).not.toHaveProperty("state");
+          expect(body.questions[0]).toMatchObject({ name: "route", type: "choice" });
+          const choices = body.questions[0].choices as Array<{value: string; description: string}>;
+          expect(choices.some(c => c.value === "a/m2:low")).toBeTrue();
+          expect(choices.every(c => typeof c.description === "string")).toBeTrue();
+          return Response.json({ answers: [{ name: "route", type: "choice", choice: "a/m2:low", confidence: 0.94,
+            probabilities: choices.map(c => ({ value: c.value, probability: c.value === "a/m2:low" ? 1 : 0 })) }],
+            usage: { input_tokens: 140, output_tokens: 0 } });
+        } }), body: { input: "Choose a target." }, candidates, fallback,
+      });
+      expect(calls).toBe(1);
+      expect(route).toMatchObject({ gate: "apply", targetKey: "a/m2", effort: "low", confidence: 0.94,
+        usage: { input_tokens: 140, output_tokens: 0 } });
+    });
+
     test("the request body does not depend on the endpoint path", async () => {
       const bodies = new Set<string>();
       for (const baseUrl of ["https://decider.example/v1/decisions/", "https://decider.example/v1/systemone/"]) {

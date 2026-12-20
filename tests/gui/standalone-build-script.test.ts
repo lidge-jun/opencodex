@@ -40,7 +40,12 @@ test("standalone compilation embeds a working worker without touching the checko
   try {
     put("scripts/build-standalone.ts", script);
     put("scripts/standalone-targets.ts", targets);
+    put("scripts/lib/macho-uuid.ts", readFileSync(repoPath("scripts", "lib", "macho-uuid.ts"), "utf8"));
+    put("package.json", JSON.stringify({ version: "1.0.0" }));
     put("scripts/standalone-keyring.ts", "export function stageStandaloneKeyringAddon() {}");
+    put("src/routing/compatibility/version.ts", "export function parseEmbeddedManifest(value) { return value; }");
+    put("src/generated/compatibility-version.json", JSON.stringify({ marker: "embedded-at-build" }));
+    put("src/generated/compatibility-embedded.gen.ts", "export const EMBEDDED_COMPATIBILITY_MANIFEST = null;\n");
     put("gui/dist/index.html", "fixture");
     const original = "export const WORKER_BUNDLES = {}; // local edits survive the build\n";
     const generated = put("src/generated/worker-bundles.gen.ts", original);
@@ -51,9 +56,10 @@ test("standalone compilation embeds a working worker without touching the checko
     copyFileSync(repoPath("src", "lib", "worker-embed.ts"), join(root, "src", "lib", "worker-embed.ts"));
     const main = put("src/cli/index.ts", `
       import { spawnWorker } from "../lib/worker-embed";
+      import { EMBEDDED_COMPATIBILITY_MANIFEST } from "../generated/compatibility-embedded.gen";
       const guard = setTimeout(() => process.exit(2), 5000);
       const worker = spawnWorker("missing://source-must-not-be-used", "policy-worker");
-      worker.onmessage = event => { console.log(event.data); clearTimeout(guard); worker.terminate(); };
+      worker.onmessage = event => { console.log(event.data, JSON.stringify(EMBEDDED_COMPATIBILITY_MANIFEST)); clearTimeout(guard); worker.terminate(); };
     `);
     const built = build("success");
     expect(built.exitCode, built.stderr.toString().slice(-2000)).toBe(0);
@@ -62,7 +68,8 @@ test("standalone compilation embeds a working worker without touching the checko
     const binary = join(root, "success", name);
     const result = Bun.spawnSync([binary], { cwd: root, timeout: 10000 });
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString().trim()).toBe("storage/policy-worker");
+    // The production build must inline the validated compatibility manifest (#9950).
+    expect(result.stdout.toString().trim()).toBe('storage/policy-worker {"marker":"embedded-at-build"}');
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(binary)) hash.update(chunk);
     expect(readFileSync(join(root, "success", "SHA256SUMS"), "utf8")).toBe(`${hash.digest("hex")}  ${name}\n`);

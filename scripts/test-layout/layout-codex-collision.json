@@ -54,5 +54,7 @@
   "codex-profile-preservation.test.ts": "codex-integration",
   "codex-quota-weekly-rollover.test.ts": "codex-integration",
   "catalog-routed-defaults.test.ts": "codex-integration",
-  "codex-auth-device-only.test.ts": "codex-integration"
+  "codex-auth-device-only.test.ts": "codex-integration",
+  "native-chat-persistent-effort.test.ts": "codex-integration",
+  "catalog-persistent-routed.test.ts": "codex-integration"
 }

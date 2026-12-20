@@ -18,6 +18,8 @@ export const LINK_MANAGEMENT_PREFIX = "/v1/link-management";
 export const LINK_CODEX_SETTINGS_PATH = `${LINK_MANAGEMENT_PREFIX}/codex-settings`;
 export const LINK_ROUTE_INTENT_PATH = `${LINK_MANAGEMENT_PREFIX}/route-intent`;
 export const LINK_ROUTE_CATALOG_PATH = `${LINK_MANAGEMENT_PREFIX}/route-catalog`;
+/** The Codex routing this link's own record asks for (src/link/codex-routing.ts), bound to the admitting link key. */
+export const LINK_CODEX_ROUTING_PATH = `${LINK_MANAGEMENT_PREFIX}/codex-routing`;
 
 export const LINK_MANAGEMENT_READ_PATHS: readonly string[] = [
   "/api/system/health",
@@ -42,14 +44,24 @@ export const LINK_MANAGEMENT_READ_PATHS: readonly string[] = [
   "/api/system/memory",
   "/api/provider-presets",
   "/api/provider-context-caps",
+  // The Providers and Models pages (#9865). `/api/config` is the secret-stripped dashboard DTO;
+  // a passive read also omits the Vertex credential proof and the web-search bridge URL's query.
+  "/api/config",
+  "/api/models",
+  "/api/selected-models",
 ];
 const READ_PATHS = new Set(LINK_MANAGEMENT_READ_PATHS);
 /**
  * Query keys that make a read trigger upstream work on the Home: forced refreshes and the
  * per-account quota probes `?quota=1` starts on the OAuth-account and key-pool reads.
- * `/api/models`, `/api/model-presets`, `/api/subagent-models` and `/api/subagent-model-fallback`
- * are absent for the same reason: they run live provider discovery and may persist initial model
- * selection. The preset preview exists only to decide a write a Child cannot make.
+ * `/api/model-presets`, `/api/subagent-models` and `/api/subagent-model-fallback` are absent for
+ * the same reason: they run live provider discovery and may persist initial model selection. The
+ * preset preview exists only to decide a write a Child cannot make. `/api/models` and
+ * `/api/selected-models` are listed because a passive read skips discovery, the entitlement
+ * refresh and the price-catalog refresh (#9865). `/api/models` then lists the native and custom
+ * rows plus each provider's configured ids (`configuredProviderRoster`: default seed, `models`,
+ * `retainModels`); ids only discovery would find are absent. `/api/selected-models` answers the
+ * stored selections, with an empty `available` map.
  */
 const REFRESH_KEYS = ["refresh", "reload", "force", "quota"];
 
@@ -73,7 +85,8 @@ export function linkManagementTarget(url: URL): URL | null {
 /** Home side: may the hub-link listener dispatch this request to the link management handler? */
 export function linkManagementRouteAllowed(url: URL, req: Request): boolean {
   if (req.headers.has("upgrade")) return false;
-  if (url.pathname === LINK_CODEX_SETTINGS_PATH || url.pathname === LINK_ROUTE_INTENT_PATH || url.pathname === LINK_ROUTE_CATALOG_PATH) return req.method === "GET" && url.search === "";
+  if (url.pathname === LINK_CODEX_SETTINGS_PATH || url.pathname === LINK_ROUTE_INTENT_PATH || url.pathname === LINK_ROUTE_CATALOG_PATH
+    || url.pathname === LINK_CODEX_ROUTING_PATH) return req.method === "GET" && url.search === "";
   const target = linkManagementTarget(url);
   return target !== null && linkManagementReadAllowed(req.method, target.pathname, target.searchParams);
 }

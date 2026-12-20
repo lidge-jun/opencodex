@@ -657,6 +657,8 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
             ...RESERVE_CAPABILITY_KEYS,
             // The CLI can enable recovery while the server still has no recovery section.
             "compactionRecovery",
+            // The CLI can opt in to Antigravity task delegation while the server still has no agyDelegation section.
+            "agyDelegation",
           ]);
           for (const key of Object.keys(persistedDiagnostics.config as unknown as Record<string, unknown>)) {
             if (!rebaseableKeys.has(key)) skipped.add(key);

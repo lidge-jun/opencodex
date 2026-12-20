@@ -170,7 +170,10 @@ in one Task Scheduler COM session. It passes the registered XML and the helper's
 base64 UTF-8 to preserve Unicode through the console. The live adapter checks the recognized task
 shape, the exact launcher, and the single run-as principal through `src/service/windows-taskxml.ts`.
 The logon scope and every recovery-trigger scope must match the expected account. Only the
-recognized legacy shape without recovery triggers may omit the logon scope. The stop proof accepts a disabled task with the same
+recognized legacy shape without recovery triggers may omit the logon scope. A headless (S4U,
+at-startup) task has no trigger scope; its `S4U` run-as principal must match the expected account
+exactly instead, under the headless shape rules in
+[service-and-sidecars.md](service-and-sidecars.md). The stop proof accepts a disabled task with the same
 ownership evidence. Installation health still requires an enabled task.
 Each `EnginePID` requires the native identity proof described above when available.
 The CIM fallback re-reads process creation time after checking the owner SID. After approval the
@@ -191,8 +194,10 @@ objects. The final manager-state probe treats both running and queued tasks as a
 [Task Scheduler permissions](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)
 [Instance stop protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tsch/b3572584-8727-441f-83e6-9b02101ea7f4)
 
-The task's running state is read from `schtasks /query /fo CSV`. The status words observed from shipped
-zh-CN, zh-TW, ko-KR, and ja-JP resources are recognized there, because a cold `Get-ScheduledTask` takes
+The task's running state is read from `schtasks /query /fo CSV`. For es-ES (#9728), `Listo` and
+`Deshabilitado` mean inactive. `En ejecución`, `En ejecucion` and `En cola` count as active.
+The parser also recognizes English and status words from shipped zh-CN, zh-TW, ko-KR and ja-JP
+resources. It uses this fast path because a cold `Get-ScheduledTask` takes
 1.6 s to 4.9 s (#8863) and cannot finish inside the 1 s cap. Any other localized word (French `Prêt`, for example) falls back to the numeric `TASK_STATE` read through the `Schedule.Service` COM object, which needs no module import (about 0.3 s including PowerShell startup on the reporting host): 2 and 4 (queued, running) are active, 1 and 3 (disabled, ready) are stopped, and a failed, timed-out or other value stays unknown.
 The instance stop maps an access-denied HRESULT to `denied`. A running WinSW service is only this home's manager
 when `sc qc` shows a `BINARY_PATH_NAME` naming this installation's WinSW executable, the same
@@ -217,12 +222,21 @@ read as another program holding the port.
 admission, a reused bind snapshot, the updater's authorizer, a hard cap for the route),
 `confirmWindowsServiceStop` (Part B), the mapping onto `ServiceStopOutcome` (absent, stopped;
 survived, denied and unverified-budget are failed; unknown is state-unknown), the additive
-`serviceStopReason` and the receipt record. The deadline lives in
+`serviceStopReason` and the receipt record. It also records the additive `ocx-stop/1` `settlement`
+evidence (`src/cli/stop-windows-checked.ts`): a refused Part A reports unknown ownership and an
+unsettled manager; Part B reports manager settled and endpoint `dead` only for `freed`, manager
+settled and endpoint `foreign` for a foreign listener, and fails closed on survived or unknown
+outcomes; a survivor reads endpoint `live` only when Part B identified this installation's listener,
+and `unknown` when only a late wrapper was found (`partBSettlementEvidence`). `src/cli/stop-report.ts`
+certifies teardown only when shared restoration completed with no inherited or unremoved receipt and
+no teardown obligation, quarantined receipts included, is left in the home after the stop; it omits
+the field when Windows evidence was not recorded.
+The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
 60 s, or 75 s (`WINDOWS_UPDATE_STOP_DEADLINE_MS`) for the stop child a package update marks with
 `OCX_WINDOWS_UPDATE_STOP=1` (the npm launcher and the Bun updater; the dashboard worker's update
-timeout grew by the same 15 s, #9270), measured from the command's own start: that is the operator's budget, and
+timeout counts it in full ahead of the install, #9273), measured from the command's own start: that is the operator's budget, and
 `performance.now()` counting from `performance.timeOrigin` makes it an absolute value on the Part
 A clock. Every other caller starts the default 60 s when its stop phase begins, because it
 reaches the stop after work it cannot charge to the stop — the scheduler registration and the UAC
@@ -271,6 +285,13 @@ stop instead of sliding forward.
   the manager commands and terminates are gated off once the cap has passed, including after
   asynchronous authorization. A completed late result retains known mutation and termination
   records while reporting the cap refusal instead of success.
+- `ocx service restart` on Task Scheduler writes that record too (#9270): each of its receipt-backed
+  stops (`stopProxyForServiceRestart`, `windowsPartA`) rechecks Desktop supervision, service
+  ownership and the registration, then runs Part A under a full stop deadline of its own
+  (`OCX_STOP_DEADLINE_MS` or 60 s from that stop, no Part B or orphan discovery in its budget, since the
+  restart verifies the respawn window itself), so a slow host no longer meets the route's 6 s cap.
+  A Part A that failed having changed nothing keeps the record-less receipt, and the route's own
+  capped Part A decides as before; one that changed the service and failed sends no stop.
 - `ocx service stop` (`src/service/cli-windows-stop.ts`) refuses on a Part A other than stopped or
   absent, claims a teardown receipt before the deferred tracked-proxy stop when this home owns the
   shared teardown (a failed claim sends no child stop), runs Part B, and clears the receipt only
@@ -342,7 +363,7 @@ this home's service wrapper") by checking the bind snapshot's ancestry of the cu
 callers opt out on purpose: `/api/stop` runs inside the wrapped proxy, and the updater's worker
 descends from the service-run proxy; both exist to end that wrapper, and ending an ancestor never
 ends the stopper. Every interactive caller (`ocx stop`, `ocx uninstall`, `ocx service`
-commands, install and switch) refuses.
+commands including the Task Scheduler restart's own Part A, install and switch) refuses.
 
 ## ARM64
 

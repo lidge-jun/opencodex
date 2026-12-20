@@ -88,7 +88,12 @@ function formatLog(row: LogEntry): string {
   const requestId = typeof row.requestId === "string" && row.requestId.length > 0
     && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(row.requestId)
     ? `id=${row.requestId}` : "";
-  return [time, String(status), route, duration, account, conversation, requestId].filter(Boolean).join("  ");
+  // The inference provider a gateway such as OpenRouter names in its response: the only record of
+  // which backend answered when the gateway picked one. Rows without it print nothing.
+  const via = typeof row.inferenceProvider === "string" && row.inferenceProvider.length > 0
+    && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(row.inferenceProvider)
+    ? `via=${row.inferenceProvider}` : "";
+  return [time, String(status), route, duration, via, account, conversation, requestId].filter(Boolean).join("  ");
 }
 
 /** Read or follow request logs while preserving raw JSON and JSONL output. */

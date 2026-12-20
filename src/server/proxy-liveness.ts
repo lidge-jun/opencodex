@@ -633,11 +633,9 @@ export async function observeStartupEndpoint(port: number, opts: { hostname: str
 
 /**
  * Where a bind can prove a loopback port vacant: Windows, and WSL with mirrored networking (#9416).
- * Mirrored WSL shares one port space with Windows, so a Windows listener also fails the Linux bind;
- * the only documented exception is a port listed in `[experimental] ignoredPorts`, so the proof
- * also needs `.wslconfig` to be readable and clear of this port. NAT WSL has a separate port space a
- * Windows proxy can hide behind, so it stays refusal-only, as do other Linux hosts, macOS, and a WSL
- * whose mode or `ignoredPorts` cannot be read.
+ * Mirrored WSL exempts DNS and configured ignoredPorts from host port reservations.
+ * NAT WSL has its own port space and stays refusal-only. An unknown mode or unclear config
+ * also leaves the endpoint unverified.
  */
 async function loopbackBindProofApplies(
   io: Pick<LivenessIo, "platform" | "wslRuntimeFn" | "wslNetworkingModeFn" | "wslIgnoredPortsFn">,
@@ -647,6 +645,8 @@ async function loopbackBindProofApplies(
   const platform = io.platform ?? process.platform;
   if (platform === "win32") return true;
   if (platform !== "linux" || !(io.wslRuntimeFn ?? (() => isWslRuntime({ platform })))()) return false;
+  // WSL's GuestNetworkService always adds DNS to its ignored ports, even with no .wslconfig.
+  if (port === 53) return false;
   try {
     if (await (io.wslNetworkingModeFn ?? wslNetworkingMode)(remainingMs()) !== "mirrored") return false;
     return await (io.wslIgnoredPortsFn ?? wslIgnoredPortsState)(port, remainingMs()) === "clear";
