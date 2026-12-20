@@ -115,6 +115,8 @@ import {
   pickAlternateCodexAccount,
   pickIncludedUsageReplacement,
   pickLowerUsageAccount,
+  pickPreserveLongQuotaCodexAccount,
+  codexSelectionUsage,
   pickLowestUsageAmong,
   pickLowestUsageCodexAccount,
   pickPriorityPreemption,
@@ -576,7 +578,7 @@ function previewReusableAffinityAccount(
   if (modelReplacement) return modelReplacement;
   const included = pickIncludedUsageReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
   if (included) return included;
-  if (accountPoolStrategyForScope(config, quotaScope) === "reset-first") {
+  if (["reset-first", "preserve-long-quota"].includes(accountPoolStrategyForScope(config, quotaScope))) {
     return resetFirstAffinityReplacement(entry, config, now, quotaScope, selectionOptions) ?? entry.accountId;
   }
   const recovered = pickAffinityPriorityFailback(config, entry.accountId, now, quotaScope, selectionOptions);
@@ -619,24 +621,19 @@ function resetFirstAffinityReplacement(
 ): string | null {
   const threshold = getEffectiveCodexAutoSwitchThreshold(config, entry.accountId);
   if (threshold <= 0) return null;
-  const usage = computeCodexUsageScore(getAccountQuota(entry.accountId), getPoolAccountPlanForSelection(config, entry.accountId, selectionOptions), now, codexAccountUsesCreditsAfterLimit(config, entry.accountId));
+  const strategy = accountPoolStrategyForScope(config, quotaScope);
+  const usage = codexSelectionUsage(config, entry.accountId, selectionOptions, now, strategy);
   if (!mayRebindAffinityForQuota(config, entry.accountId, usage, threshold, selectionOptions)) return null;
   const candidates = getEligiblePoolAccounts(config, entry.accountId, now, quotaScope, selectionOptions, true,
-    { includedOnly: !codexPoolAccountNeedsCredits(config, entry.accountId, now, selectionOptions) })
-    // Headroom alone answers true for an UNMEASURED account, which is the right default for an
-    // unbound request and the wrong bet for a bound one. The quota strategy already excludes
-    // those through the strictly-cooler compare; reset ordering has no such compare, so it has
-    // to say it. Moving a warm conversation onto an account nobody has a reading for is a
-    // guess, not an improvement.
-    .filter(id => {
-      if (!hasCodexQuotaHeadroom(config, id, selectionOptions, now)) return false;
-      return !isUnknownUsage(computeCodexUsageScore(
-        getAccountQuota(id),
-        getPoolAccountPlanForSelection(config, id, selectionOptions),
-        now, codexAccountUsesCreditsAfterLimit(config, id),
-      ));
-    });
-  return pickResetFirstCodexAccount(config, candidates, now, selectionOptions);
+    { includedOnly: !codexPoolAccountNeedsCredits(config, entry.accountId, now, selectionOptions) });
+  if (strategy === "preserve-long-quota") {
+    return pickPreserveLongQuotaCodexAccount(config, candidates, now, selectionOptions, usage);
+  }
+  // Reset-first has no strictly-cooler comparison. Headroom alone admits unmeasured accounts,
+  // which are fine for new work but not a reason to discard a warm binding.
+  const measured = candidates.filter(id => hasCodexQuotaHeadroom(config, id, selectionOptions, now)
+    && !isUnknownUsage(codexSelectionUsage(config, id, selectionOptions, now)));
+  return pickResetFirstCodexAccount(config, measured, now, selectionOptions);
 }
 
 /**
@@ -702,7 +699,7 @@ function reevaluateAffinityQuota(
   const included = pickIncludedUsageReplacement(config, entry.accountId, now, quotaScope, selectionOptions);
   if (included) return included;
   const strategy = accountPoolStrategyForScope(config, quotaScope);
-  if (strategy === "reset-first") {
+  if (strategy === "reset-first" || strategy === "preserve-long-quota") {
     const replacement = resetFirstAffinityReplacement(entry, config, now, quotaScope, selectionOptions);
     if (replacement || now - entry.lastReevalAt >= CODEX_THREAD_AFFINITY_REEVAL_INTERVAL_MS) entry.lastReevalAt = now;
     return replacement;

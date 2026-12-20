@@ -347,7 +347,7 @@ throw before the run message exists is the only `refused`/`preparation_failed` p
 code provably ran. Ledger completion writes keep their existing bounded retry.
 
 Entry installation is limited to `Bun.isMainThread === false`; importing either entry or its
-test fixture in the main realm must not replace that realm's message handler. Bun 1.4.4 does not
+test fixture in the main realm must not replace that realm's message handler. Bun 1.5.0 does not
 provide `self.close()`: terminal completion removes the worker's message handler and lets referenced work
 drain naturally, without `process.exit()` or parent termination. A real Bun-subprocess regression
 keeps the worker alive after handler removal until that exact child exits. This establishes the

@@ -124,6 +124,57 @@ impl Proxy {
     }
 }
 
+/// A bounded, UI-safe category for a stop that did not complete.
+///
+/// The stop summary can carry free-form CLI text and additive reason fields. Only this closed set
+/// may reach the Desktop updater's tray and update-page projection: raw stderr, paths, host names,
+/// unknown service reasons and unknown text stay in the local diagnostic log.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StopFailureCategory {
+    AccessDenied,
+    UnverifiedBudget,
+    UnboundWrapper,
+    EvidenceUnreadable,
+    ForeignPortHolder,
+    #[default]
+    Unknown,
+}
+
+impl StopFailureCategory {
+    fn from_service_reason(reason: &str) -> Option<Self> {
+        match reason {
+            "access-denied" => Some(Self::AccessDenied),
+            "unverified-budget" => Some(Self::UnverifiedBudget),
+            "unbound-wrapper" => Some(Self::UnboundWrapper),
+            "evidence-unreadable" => Some(Self::EvidenceUnreadable),
+            _ => None,
+        }
+    }
+
+    /// The one fixed sentence the update page and tray may show for this category.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::AccessDenied => {
+                "Windows denied stopping the service; run `ocx stop` from an elevated terminal"
+            }
+            Self::UnverifiedBudget => {
+                "the stop did not have enough time to finish safely, so nothing was changed; \
+                 retry with `ocx stop` from a terminal"
+            }
+            Self::UnboundWrapper => {
+                "a service wrapper started outside the service is still running and can restart \
+                 the runtime; end it, then stop again"
+            }
+            Self::EvidenceUnreadable => {
+                "the state of the service's processes could not be read, so the stop could not be \
+                 confirmed"
+            }
+            Self::ForeignPortHolder => "another program is holding the runtime's port",
+            Self::Unknown => "the runtime did not stop",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StopSummary {
@@ -138,8 +189,9 @@ pub struct StopSummary {
     pub message: String,
     /// Why the Windows service stop did not succeed, when the CLI knows: `access-denied`,
     /// `evidence-unreadable`, `unbound-wrapper` or `unverified-budget`. Additive within
-    /// `ocx-stop/1`, so an older CLI leaves it out; a reason this shell does not know is kept and
-    /// shown as it is, and no reason changes how the outcome is read.
+    /// `ocx-stop/1`, so an older CLI leaves it out; an unknown reason stays in the local diagnostic
+    /// and maps to the bounded `StopFailureCategory::Unknown` UI category, and no reason changes
+    /// how the outcome is read.
     #[serde(default)]
     pub service_stop_reason: Option<String>,
     /// The CLI's own processes are gone but another program holds the runtime's port. Additive
@@ -149,34 +201,34 @@ pub struct StopSummary {
 }
 
 impl StopSummary {
-    /// What the additive fields add to the CLI's message, in words a person can act on.
+    /// The bounded category this summary supports for the updater's tray and page. A recognized
+    /// service reason wins; otherwise a proven foreign port holder names it, else `Unknown`.
+    pub fn failure_category(&self) -> StopFailureCategory {
+        match self
+            .service_stop_reason
+            .as_deref()
+            .and_then(StopFailureCategory::from_service_reason)
+        {
+            Some(category) => category,
+            None if self.port_held_by_foreign == Some(true) => {
+                StopFailureCategory::ForeignPortHolder
+            }
+            None => StopFailureCategory::Unknown,
+        }
+    }
+
+    /// What the additive fields add to the local diagnostic message, in words a person can act on.
     pub fn notes(&self) -> Option<String> {
         let mut notes = Vec::new();
         match self.service_stop_reason.as_deref() {
             None => {}
-            Some("access-denied") => notes.push(
-                "Windows denied stopping the service; run `ocx stop` from an elevated terminal"
-                    .to_owned(),
-            ),
-            Some("unverified-budget") => notes.push(
-                "the stop did not have enough time to finish safely, so nothing was changed; \
-                 retry with `ocx stop` from a terminal"
-                    .to_owned(),
-            ),
-            Some("unbound-wrapper") => notes.push(
-                "a service wrapper started outside the service is still running and can restart \
-                 the runtime; end it, then stop again"
-                    .to_owned(),
-            ),
-            Some("evidence-unreadable") => notes.push(
-                "the state of the service's processes could not be read, so the stop could not be \
-                 confirmed"
-                    .to_owned(),
-            ),
-            Some(other) => notes.push(format!("service stop reason: {other}")),
+            Some(reason) => match StopFailureCategory::from_service_reason(reason) {
+                Some(category) => notes.push(category.describe().to_owned()),
+                None => notes.push(format!("service stop reason: {reason}")),
+            },
         }
         if self.port_held_by_foreign == Some(true) {
-            notes.push("another program is holding the runtime's port".to_owned());
+            notes.push(StopFailureCategory::ForeignPortHolder.describe().to_owned());
         }
         (!notes.is_empty()).then(|| notes.join("; "))
     }
@@ -190,16 +242,39 @@ impl StopSummary {
     }
 }
 
+/// The local diagnostic for a stop that did not succeed, with its bounded UI category.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StopFailure {
+    detail: String,
+    category: StopFailureCategory,
+}
+
+impl StopFailure {
+    fn new(detail: String, category: StopFailureCategory) -> Self {
+        Self { detail, category }
+    }
+
+    pub fn unknown(detail: impl Into<String>) -> Self {
+        Self::new(detail.into(), StopFailureCategory::Unknown)
+    }
+}
+
+impl std::fmt::Display for StopFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
 /// What the shell concluded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StopResult {
     /// The CLI reported a clean stop and a runtime that is down.
     Stopped(Box<StopSummary>),
-    ApprovalChanged(String),
-    ManagerStillActive(String),
-    HistoryIncomplete(String),
+    ApprovalChanged(StopFailure),
+    ManagerStillActive(StopFailure),
+    HistoryIncomplete(StopFailure),
     /// It reported anything else, or the run could not be read at all.
-    Failed(String),
+    Failed(StopFailure),
 }
 
 impl StopResult {
@@ -216,13 +291,24 @@ impl StopResult {
             || matches!(self, Self::HistoryIncomplete(_))
     }
 
+    /// The bounded category for the updater's tray and page; raw detail stays in `describe`.
+    pub fn failure_category(&self) -> Option<StopFailureCategory> {
+        match self {
+            Self::Stopped(_) => None,
+            Self::ApprovalChanged(failure)
+            | Self::ManagerStillActive(failure)
+            | Self::HistoryIncomplete(failure)
+            | Self::Failed(failure) => Some(failure.category),
+        }
+    }
+
     pub fn describe(&self) -> String {
         match self {
             Self::Stopped(summary) => summary.described(),
-            Self::ApprovalChanged(reason) => reason.clone(),
-            Self::ManagerStillActive(reason) => reason.clone(),
-            Self::HistoryIncomplete(reason) => reason.clone(),
-            Self::Failed(reason) => reason.clone(),
+            Self::ApprovalChanged(failure)
+            | Self::ManagerStillActive(failure)
+            | Self::HistoryIncomplete(failure)
+            | Self::Failed(failure) => failure.detail.clone(),
         }
     }
 }
@@ -254,24 +340,30 @@ pub fn read(exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> StopResult 
             let code = exit_code
                 .map(|code| code.to_string())
                 .unwrap_or_else(|| "no exit code".to_owned());
-            return StopResult::Failed(if detail.is_empty() {
+            return StopResult::Failed(StopFailure::unknown(if detail.is_empty() {
                 format!("the bundled CLI's stop output could not be read (exit {code}: {error})")
             } else {
                 format!("the bundled CLI's stop output could not be read (exit {code}): {detail}")
-            });
+            }));
         }
     };
     if summary.schema != SCHEMA {
-        return StopResult::Failed(format!(
+        return StopResult::Failed(StopFailure::unknown(format!(
             "the bundled CLI answered with schema {} and this app understands {SCHEMA}",
             summary.schema
-        ));
+        )));
     }
     if summary.outcome == Outcome::ApprovalChanged {
-        return StopResult::ApprovalChanged(summary.described());
+        return StopResult::ApprovalChanged(StopFailure::new(
+            summary.described(),
+            summary.failure_category(),
+        ));
     }
     if summary.outcome == Outcome::ManagerStillActive {
-        return StopResult::ManagerStillActive(summary.described());
+        return StopResult::ManagerStillActive(StopFailure::new(
+            summary.described(),
+            summary.failure_category(),
+        ));
     }
     if summary.outcome == Outcome::HistoryIncomplete
         && exit_code == Some(HISTORY_INCOMPLETE_EXIT_CODE)
@@ -280,10 +372,13 @@ pub fn read(exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> StopResult 
         && summary.runtime_down
         && matches!(summary.proxy, Proxy::Stopped | Proxy::StoppedOrphan)
     {
-        return StopResult::HistoryIncomplete(format!(
-            "{} (outcome {})",
-            summary.described(),
-            summary.outcome.as_str()
+        return StopResult::HistoryIncomplete(StopFailure::new(
+            format!(
+                "{} (outcome {})",
+                summary.described(),
+                summary.outcome.as_str()
+            ),
+            summary.failure_category(),
         ));
     }
     let agrees = matches!(
@@ -298,15 +393,18 @@ pub fn read(exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> StopResult 
         || !summary.runtime_down
         || !agrees
     {
-        return StopResult::Failed(format!(
-            "{} (outcome {}, proxy {}, exit {}, process exit {})",
-            summary.described(),
-            summary.outcome.as_str(),
-            summary.proxy.as_str(),
-            summary.exit_code,
-            exit_code
-                .map(|code| code.to_string())
-                .unwrap_or_else(|| "none".to_owned())
+        return StopResult::Failed(StopFailure::new(
+            format!(
+                "{} (outcome {}, proxy {}, exit {}, process exit {})",
+                summary.described(),
+                summary.outcome.as_str(),
+                summary.proxy.as_str(),
+                summary.exit_code,
+                exit_code
+                    .map(|code| code.to_string())
+                    .unwrap_or_else(|| "none".to_owned())
+            ),
+            summary.failure_category(),
         ));
     }
     StopResult::Stopped(Box::new(summary))
@@ -334,10 +432,14 @@ pub async fn run_approved(
         approved.liveness.port,
         &approved.takeover,
     ) else {
-        return StopResult::Failed("the approved runtime could not be identified".to_owned());
+        return StopResult::Failed(StopFailure::unknown(
+            "the approved runtime could not be identified",
+        ));
     };
     if pid == 0 || port == 0 {
-        return StopResult::Failed("the approved runtime could not be identified".to_owned());
+        return StopResult::Failed(StopFailure::unknown(
+            "the approved runtime could not be identified",
+        ));
     }
     let argv = vec![
         "stop".to_owned(),
@@ -367,7 +469,9 @@ async fn run_with_args(
     let mut command = match app.shell().sidecar("ocx") {
         Ok(command) => command.args(argv),
         Err(error) => {
-            return StopResult::Failed(format!("the bundled CLI could not be started ({error})"))
+            return StopResult::Failed(StopFailure::unknown(format!(
+                "the bundled CLI could not be started ({error})"
+            )))
         }
     };
     // Measured immediately before the spawn, so the CLI's clock and this one start together.
@@ -382,18 +486,20 @@ async fn run_with_args(
     .await
     {
         Ok(Ok(output)) => read(output.status.code(), &output.stdout, &output.stderr),
-        Ok(Err(error)) => StopResult::Failed(format!("the bundled CLI could not be run ({error})")),
-        Err(_) => {
-            StopResult::Failed("the bundled CLI did not finish stopping before the deadline".into())
-        }
+        Ok(Err(error)) => StopResult::Failed(StopFailure::unknown(format!(
+            "the bundled CLI could not be run ({error})"
+        ))),
+        Err(_) => StopResult::Failed(StopFailure::unknown(
+            "the bundled CLI did not finish stopping before the deadline",
+        )),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        deadline_env_value, drain_deadline_for, read, Outcome, Proxy, StopResult, DEADLINE,
-        DRAIN_MARGIN, SCHEMA, TAKEOVER_MARGIN,
+        deadline_env_value, drain_deadline_for, read, Outcome, Proxy, StopFailure,
+        StopFailureCategory, StopResult, DEADLINE, DRAIN_MARGIN, SCHEMA, TAKEOVER_MARGIN,
     };
     use std::time::Duration;
 
@@ -427,7 +533,7 @@ mod tests {
         let refused = document(false, "manager-still-active", 1, false, "unknown");
         assert_eq!(
             read(Some(1), refused.as_bytes(), b""),
-            StopResult::ManagerStillActive("a message".to_owned())
+            StopResult::ManagerStillActive(StopFailure::unknown("a message"))
         );
     }
 
@@ -480,6 +586,102 @@ mod tests {
             read(Some(1), refused.as_bytes(), b""),
             StopResult::ManagerStillActive(_)
         ));
+    }
+
+    #[test]
+    fn stop_failures_map_to_bounded_ui_categories() {
+        let failed = document(false, "failed", 1, false, "unknown");
+        for (fields, expected, action) in [
+            (
+                r#""serviceStopReason":"access-denied""#,
+                StopFailureCategory::AccessDenied,
+                "elevated terminal",
+            ),
+            (
+                r#""serviceStopReason":"unverified-budget""#,
+                StopFailureCategory::UnverifiedBudget,
+                "from a terminal",
+            ),
+            (
+                r#""serviceStopReason":"unbound-wrapper""#,
+                StopFailureCategory::UnboundWrapper,
+                "started outside the service",
+            ),
+            (
+                r#""serviceStopReason":"evidence-unreadable""#,
+                StopFailureCategory::EvidenceUnreadable,
+                "could not be read",
+            ),
+            (
+                r#""portHeldByForeign":true"#,
+                StopFailureCategory::ForeignPortHolder,
+                "another program",
+            ),
+        ] {
+            let result = read(Some(1), with_fields(&failed, fields).as_bytes(), b"");
+            assert_eq!(result.failure_category(), Some(expected), "{fields}");
+            assert!(expected.describe().contains(action), "{fields}");
+        }
+        // A clean stop has no failure category; an unknown reason or unreadable output is generic.
+        let clean = read(
+            Some(0),
+            document(true, "stopped", 0, true, "stopped").as_bytes(),
+            b"",
+        );
+        assert_eq!(clean.failure_category(), None);
+        let unknown = read(
+            Some(1),
+            with_fields(&failed, r#""serviceStopReason":"something-newer""#).as_bytes(),
+            b"",
+        );
+        assert_eq!(
+            unknown.failure_category(),
+            Some(StopFailureCategory::Unknown)
+        );
+        assert_eq!(
+            StopFailureCategory::Unknown.describe(),
+            "the runtime did not stop"
+        );
+        // A bounded foreign-port fact still describes a newer service reason beside it.
+        let foreign = read(
+            Some(1),
+            with_fields(
+                &failed,
+                r#""serviceStopReason":"something-newer","portHeldByForeign":true"#,
+            )
+            .as_bytes(),
+            b"",
+        );
+        assert_eq!(
+            foreign.failure_category(),
+            Some(StopFailureCategory::ForeignPortHolder)
+        );
+        let unreadable = read(Some(1), b"not json", b"raw");
+        assert_eq!(
+            unreadable.failure_category(),
+            Some(StopFailureCategory::Unknown)
+        );
+    }
+
+    #[test]
+    fn bounded_stop_categories_never_carry_raw_output() {
+        let private = "credential token at host.example for C:/Users/private";
+        let failed = with_fields(
+            &document(false, "failed", 1, false, "unknown"),
+            &format!(r#""serviceStopReason":"{private}""#),
+        );
+        let result = read(Some(1), failed.as_bytes(), b"");
+        assert_eq!(
+            result.failure_category(),
+            Some(StopFailureCategory::Unknown)
+        );
+        let category = result.failure_category().expect("failed stop category");
+        assert_eq!(category.describe(), "the runtime did not stop");
+        assert!(!category.describe().contains(private));
+        let raw = read(Some(1), b"not json", b"host.example credential");
+        let category = raw.failure_category().expect("unreadable stop category");
+        assert_eq!(category, StopFailureCategory::Unknown);
+        assert_eq!(category.describe(), "the runtime did not stop");
     }
 
     #[test]
