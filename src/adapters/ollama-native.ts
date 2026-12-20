@@ -31,7 +31,7 @@ import {
   type TranslatorBudget,
 } from "../lib/translator-budget";
 import { redactSecretString, SENSITIVE_KEY_PATTERN } from "../lib/redact";
-import { isProviderHeaderReference, resolveProviderHeaders } from "../providers/provider-header-resolve";
+import { isProviderHeaderReference, resolveProviderHeaderValue } from "../providers/provider-header-resolve";
 import { parseDataUrl } from "./image";
 import { jsonStringPartsUtf8Bytes, jsonUtf8Bytes } from "../lib/json-byte-size";
 import {
@@ -922,10 +922,13 @@ function buildHeaders(
   // handling is case-insensitive and leaves exactly ONE effective credential spelling on the wire.
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (!local && hasCredential) headers.Authorization = `Bearer ${provider.apiKey!.trim()}`;
-  for (const [key, value] of Object.entries(resolveProviderHeaders(provider.headers))) {
+  for (const [key, configured] of Object.entries(provider.headers ?? {})) {
     // Loopback/local targets get no credentials at all — not even ones the row already carried —
     // so a shared provider object cannot leak a shared credential to a local endpoint.
-    if (local && SENSITIVE_KEY_PATTERN.test(key.trim())) continue;
+    // An environment reference is a credential whatever its header name.
+    if (local && (SENSITIVE_KEY_PATTERN.test(key.trim()) || isProviderHeaderReference(configured))) continue;
+    const value = resolveProviderHeaderValue(configured);
+    if (value === undefined) continue;
     const lower = key.toLowerCase();
     for (const existing of Object.keys(headers)) {
       if (existing.toLowerCase() === lower && existing !== key) delete headers[existing];
