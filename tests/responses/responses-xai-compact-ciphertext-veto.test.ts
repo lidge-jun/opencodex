@@ -737,4 +737,94 @@ describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
     expect(sent).toHaveLength(3);
     expect(JSON.stringify(sent[2]!.body)).toContain(rawText);
   });
+
+  test.each([
+    { label: "native", settings: config() },
+    { label: "routed", settings: config({ native: false }) },
+  ])("memo with removed reasoning and only an opaque compaction checkpoint returns context error: $label", async row => {
+    const input = [
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      OPAQUE_COMPACTION,
+    ];
+    answers.push(vetoed());
+    expect((await sendCompact(compactRequest(input), row.settings)).status).toBe(400);
+    expect(sent).toHaveLength(1);
+    await expectContextUnavailable(await sendCompact(compactRequest(input), row.settings));
+    expect(sent).toHaveLength(1);
+  });
+
+  test.each([
+    { label: "native", settings: config() },
+    { label: "routed", settings: config({ native: false }) },
+  ])("blanket memo with removed reasoning and only an opaque compaction checkpoint returns context error: $label", async row => {
+    answers.push(seedBlanketMemo(), responseOk());
+    expect((await sendResponses(responsesRequest(), row.settings)).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    const input = [
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      OPAQUE_COMPACTION,
+    ];
+    await expectContextUnavailable(await sendCompact(compactRequest(input), row.settings));
+    expect(sent).toHaveLength(2);
+  });
+
+  test.each([
+    { label: "native", settings: config() },
+    { label: "routed", settings: config({ native: false }) },
+  ])("memo keeps a readable compaction checkpoint after removing reasoning: $label", async row => {
+    const portableSummary = "portable compacted summary";
+    const input = [
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      { type: "compaction", encrypted_content: "ocx1:" + Buffer.from(portableSummary).toString("base64") },
+    ];
+    handler = (url, body) => JSON.stringify(body).includes(FOREIGN_BLOB)
+      ? vetoed()()
+      : url.endsWith("/responses/compact") ? compactOk()() : routedCompactReply()();
+    expect((await sendCompact(compactRequest(input), row.settings)).status).toBe(400);
+    expect(sent).toHaveLength(1);
+    expect((await sendCompact(compactRequest(input), row.settings)).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_ID);
+    expect(JSON.stringify(sent[1]!.body)).toContain(portableSummary);
+  });
+
+  test.each([
+    { label: "native", settings: config({ decodes: true }) },
+    { label: "routed", settings: config({ native: false, decodes: true }) },
+  ])("memo keeps an opaque native checkpoint readable when the destination decodes it: $label", async row => {
+    const input = [
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      OPAQUE_COMPACTION,
+    ];
+    handler = (url, body) => JSON.stringify(body).includes(FOREIGN_BLOB)
+      ? vetoed()()
+      : url.endsWith("/responses/compact") ? compactOk()() : routedCompactReply()();
+    expect((await sendCompact(compactRequest(input), row.settings)).status).toBe(400);
+    expect(sent).toHaveLength(1);
+    expect((await sendCompact(compactRequest(input), row.settings)).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_BLOB);
+    expect(JSON.stringify(sent[1]!.body)).not.toContain(FOREIGN_ID);
+    expect(sent[1]!.body.input).toContainEqual(OPAQUE_COMPACTION);
+  });
+
+  test.each([
+    { label: "native", settings: config() },
+    { label: "routed", settings: config({ native: false }) },
+  ])("memo still allows compact when unrelated readable history remains beside an opaque checkpoint: $label", async row => {
+    const input = [
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      OPAQUE_COMPACTION,
+      { type: "message", role: "user", content: [{ type: "input_text", text: "Keep this history." }] },
+    ];
+    handler = (url, body) => JSON.stringify(body).includes(FOREIGN_BLOB)
+      ? vetoed()()
+      : url.endsWith("/responses/compact") ? compactOk()() : routedCompactReply()();
+    expect((await sendCompact(compactRequest(input), row.settings)).status).toBe(400);
+    expect(sent).toHaveLength(1);
+    expect((await sendCompact(compactRequest(input), row.settings)).status).toBe(200);
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent[1]!.body)).toContain("Keep this history.");
+  });
 });

@@ -76,13 +76,16 @@ routed compact use the same memo: native compact records it from the untouched b
 using the send's own outbound body and bound scope, then applies the selective reader after final
 route binding to a fresh per-attempt body copy; routed compact records it in
 `src/server/responses/adapter-dispatch.ts`. If applying a rejection memo leaves no readable
-continuation, including a blanket memo or a routed compact whose only client history was the
-refused item, compaction returns HTTP 400 `context_length_exceeded` with advice to resume on the
-original provider or start from a readable summary. Routed compaction guards before serialization:
-empty messages, `compaction_trigger`, `additional_tools`, and `configuration_update` do not count
-as readable history, and reasoning `content` counts only when the resolved destination preserves it
-while reasoning items are not dropped. It then sends its synthetic prompt without counting it as
-readable conversation history. Coverage comes from `tests/responses/responses-xai-ciphertext-veto-memo.test.ts` and
+continuation, including a blanket memo or a compact whose only remaining history was a refused item
+and an opaque compaction checkpoint, compaction returns HTTP 400 `context_length_exceeded` with
+advice to resume on the original provider or start from a readable summary. Both native and routed
+compaction apply the resolved destination policy: empty messages, `compaction_trigger`,
+`additional_tools`, and `configuration_update` do not count as readable history; reasoning
+`content` counts only when the resolved destination preserves it while reasoning items are not
+dropped; and a compaction checkpoint counts only when it decodes to readable summary text or the
+destination decodes the native blob without a serving-identity strip. An opaque checkpoint that
+projects to `OPAQUE_COMPACTION_NOTE` never counts as history. Routed compaction then sends its
+synthetic prompt without counting it as readable conversation history. Coverage comes from `tests/responses/responses-xai-ciphertext-veto-memo.test.ts` and
 `tests/responses/responses-xai-compact-ciphertext-veto.test.ts`.
 
 ### Reasoning-model sampling parameters

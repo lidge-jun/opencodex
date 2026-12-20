@@ -38,6 +38,9 @@ import {
   COMPACT_CONTEXT_UNAVAILABLE_MESSAGE,
 } from "./core-replay";
 import { jsonProviderContextOverflowResponse } from "./context-overflow";
+import { destinationDecodesNativeCompactionBlob } from "../../providers/openai-tiers-destination";
+import { requiresPlaintextReasoningReplay } from "../../adapters/openai-responses/passthrough";
+import { resolvedAdapterWire } from "../../responses/continuation-ownership";
 
 /** Compose request phases while retaining the original admission-finally ownership. */
 export async function handleResponsesInner(
@@ -73,11 +76,13 @@ export async function handleResponsesInner(
     const transportState = await prepareResponsesTransport(requestContext, admissionState, requestState);
     if (transportState instanceof Response) return markProxyError(transportState);
     const routedCompactProvider = transportState.initialAdapterProvider;
-    const routedResponsesAdapter = transportState.adapter.name === "openai-responses";
+    const routedResponsesAdapter = resolvedAdapterWire(transportState.adapter.name) === "openai-responses";
     // Every Responses serializer uses the same destination-preserve gate; translated adapters
     // rebuild reasoning from parsed context and never consume the raw content channel this way.
     const routedPreservesReasoningContent = !routedResponsesAdapter
       || routedCompactProvider.preserveResponsesReasoningContent === true;
+    const routedStripNativeCompaction = requestState.parsed._stripNativeCompactionEncryptedContent === true
+      || requestState.parsed._stripReasoningEncryptedContent === true;
     if (routedCompactReplayGuard
       && compactReplayRejectionMemoApplied({
         beforeInput: compactReplayInputBefore,
@@ -85,9 +90,13 @@ export async function handleResponsesInner(
         scope: requestState.parsed._reasoningReplayScope,
       })
       && !compactReplayBodyHasReadableContinuation(requestState.parsed._rawBody, {
-        stripReasoningCiphertext: requestState.parsed._stripReasoningEncryptedContent === true,
+        stripReasoningCiphertext: requestState.parsed._stripReasoningEncryptedContent === true
+          || (routedResponsesAdapter && requiresPlaintextReasoningReplay(routedCompactProvider)),
         ignoreReasoningContent: !routedPreservesReasoningContent,
         ignoreReasoningItems: routedResponsesAdapter && routedCompactProvider.dropResponsesReasoningItems === true,
+        destinationDecodesNativeCompactionBlob: routedResponsesAdapter
+          && destinationDecodesNativeCompactionBlob(routedCompactProvider),
+        stripNativeCompactionEncryptedContent: routedStripNativeCompaction,
       })) {
       return jsonProviderContextOverflowResponse(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE);
     }

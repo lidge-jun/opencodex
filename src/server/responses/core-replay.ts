@@ -1,4 +1,5 @@
 import { bindAnthropicRejectionPolicy } from "../../adapters/anthropic-rejection-memo";
+import { decodeCompactionSummary, isCompactionItemType } from "../../responses/compaction";
 import { decodeReasoningEnvelope, isReasoningDisplayCopy, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
 import {
   getReasoningReplayOpaqueBlobRejection,
@@ -252,9 +253,12 @@ function messageHasUsableContent(content: unknown): boolean {
 }
 
 /**
- * Whether any input item remains readable after compact replay memo handling. Native compact calls
- * this on the serialized body. Routed compact calls it before serialization and therefore tells it
- * which reasoning fields that destination preserves; control items never count as history.
+ * Whether any input item remains readable after destination projection and compact replay memo
+ * handling. Both compact paths supply the resolved destination's policy rather than the raw input
+ * shape: reasoning fields that destination strips or blanks never count, and a compaction checkpoint
+ * counts only when it projects to readable summary text (`ocx1:`/retained decoding) or stays a
+ * native blob this destination decodes. An opaque checkpoint that projection turns into
+ * `OPAQUE_COMPACTION_NOTE` is not readable history. Control items never count as history.
  */
 export function compactReplayBodyHasReadableContinuation(
   body: unknown,
@@ -262,6 +266,8 @@ export function compactReplayBodyHasReadableContinuation(
     stripReasoningCiphertext?: boolean;
     ignoreReasoningContent?: boolean;
     ignoreReasoningItems?: boolean;
+    destinationDecodesNativeCompactionBlob?: boolean;
+    stripNativeCompactionEncryptedContent?: boolean;
   } = {},
 ): boolean {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
@@ -278,7 +284,13 @@ export function compactReplayBodyHasReadableContinuation(
     const type = typeof record.type === "string"
       ? record.type : typeof record.role === "string" ? "message" : undefined;
     if (!type || COMPACT_CONTROL_INPUT_TYPES.has(type)) return false;
-    if (type === "context_compaction") return nonBlankString(record.encrypted_content);
+    if (isCompactionItemType(type)) {
+      const encrypted = nonBlankString(record.encrypted_content) ? record.encrypted_content : undefined;
+      if (!encrypted) return false;
+      return decodeCompactionSummary(encrypted) !== null
+        || (options.destinationDecodesNativeCompactionBlob === true
+          && options.stripNativeCompactionEncryptedContent !== true);
+    }
     if (type === "message") return messageHasUsableContent(record.content);
     if (type !== "reasoning") return true;
     if (options.ignoreReasoningItems) return false;

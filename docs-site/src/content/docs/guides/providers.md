@@ -153,10 +153,10 @@ the previous selection unchanged, so the same error may recur. A fitting later r
 shared five-minute deadline for its combined selection.
 The same memo applies to `/v1/responses/compact`: an independent follow-up in the same thread and
 serving route omits matching ciphertexts and their IDs before compaction. If only unreadable
-reasoning remains, the proxy returns `context_length_exceeded` advising you to resume on the
-original provider or start from a readable summary. This reasoning-decryption refusal records the
-same memo on `/v1/responses/compact` too. Errors decoding an opaque compaction item do not create
-these entries.
+reasoning or an opaque compaction checkpoint that this destination cannot decode remains, the proxy
+returns `context_length_exceeded` advising you to resume on the original provider or start from a
+readable summary. This reasoning-decryption refusal records the same memo on
+`/v1/responses/compact` too. Errors decoding an opaque compaction item do not create these entries.
 
 ## Auth modes
 

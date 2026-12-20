@@ -89,8 +89,9 @@ Si el nuevo rechazo supera ese límite, mantiene la selección anterior y el err
 Un rechazo posterior que quepa amplía el plazo compartido de cinco minutos para toda la selección.
 La misma memoria se aplica a `/v1/responses/compact`: una siguiente compactación independiente en
 el mismo hilo y ruta de servicio omite los textos cifrados coincidentes y sus ID antes de compactar. Si
-solo queda razonamiento ilegible, el proxy devuelve `context_length_exceeded` y aconseja reanudar
-en el proveedor original o empezar desde un resumen legible.
+solo quedan razonamiento ilegible o un punto de control de compactación opaco que este destino no
+puede decodificar, el proxy devuelve `context_length_exceeded` y aconseja reanudar en el proveedor
+original o empezar desde un resumen legible.
 Este rechazo de descifrado de razonamiento también crea la misma memoria en `/v1/responses/compact`.
 Los errores al decodificar un elemento de compactación opaco no generan estas entradas.
 

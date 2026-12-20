@@ -199,10 +199,14 @@ its untouched buffered response against the send's own serialized attempt record
 rejection memo per attempt before serialization; routed compact records the same veto in
 `src/server/responses/adapter-dispatch.ts` before the vetoed loop exits. If applying a rejection
 memo leaves no readable continuation, compact returns HTTP 400 `context_length_exceeded` with
-advice to resume on the original provider or start from a readable summary. Native compact checks
-the serialized body. Routed compact checks the bound request body before adapter serialization and
-uses the same resolved-destination policy for reasoning `content` (preserved only when
-`preserveResponsesReasoningContent` permits it) and reasoning-item drops. Empty messages,
+advice to resume on the original provider or start from a readable summary. Both compact paths
+evaluate the projected continuation with the resolved destination policy: reasoning `content`
+counts only when `preserveResponsesReasoningContent` permits it and reasoning items are not
+dropped, stripped ciphertext never counts, and a compaction checkpoint counts only when its proxy
+envelope decodes to readable summary text or the destination decodes the native blob without a
+serving-identity strip. An opaque checkpoint projected to `OPAQUE_COMPACTION_NOTE` is not readable
+history. Native compact checks the sanitized gateway body before compaction-item scrub; routed
+compact checks the bound request body before adapter serialization. Empty messages,
 `compaction_trigger`, `additional_tools`, and `configuration_update` never count as readable
 history; routed compaction's synthetic prompt is also excluded. See
 [xAI ciphertext refusals](../providers/xai-grok.md#reasoning-ciphertext-refusal).
