@@ -131,6 +131,19 @@ ocx logout <provider>
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | Экспериментальный провайдер с приоритетом импорта, повторно использующий аккаунт установленного и авторизованного DeepSeek Harness (DSH) Desktop. Считывает учётные данные строго в режиме только для чтения из `~/.dsh/.credentials.yaml` при явном импорте. Полностью независим от тарификации API-ключей DeepSeek. |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | Экспериментально. Device flow GitHub + обмен `copilot_internal` (OAuth-клиент VS Code). Требуется активная подписка Copilot; это не официальный сторонний API. |
 
+
+### GitHub Copilot в GitHub Enterprise Cloud с резидентностью данных
+
+Стандартный вход через `github.com` не меняется. Для арендатора GitHub Enterprise Cloud с резидентностью данных, например `octocorp.ghe.com`, укажите его имя хоста без схемы в провайдере `github-copilot` перед входом:
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+Допускаются `github.com`, отсутствие значения или один `<tenant>.ghe.com`; GitHub Enterprise Server и произвольные хосты отклоняются. Вход и обновление токенов используют `https://<tenant>.ghe.com`, учётная запись и обмен токенов — `https://api.<tenant>.ghe.com`, а обнаружение моделей и вывод — только `copilot-api.<tenant>.ghe.com` (или `copilot-proxy.<tenant>.ghe.com`). Конечная точка вне арендатора отклоняется вместо перехода на публичный хост Copilot, и каждые сохранённые учётные данные сохраняют свой хост. `--github-copilot-host -` очищает настройку.
+
 Проверки квот аккаунтов и провайдера Google Antigravity используют фиксированные адреса Google, включая резервный запрос списка моделей. Для этих адресов поддерживается прозрачный Fake-IP DNS с сохранением проверки TLS, запрета перенаправлений и проверки частных адресов. Пользовательский base URL меняет только запросы моделей; `NO_PROXY` сохраняет политику прямого подключения.
 
 ### Диагностика потерь схем инструментов Google

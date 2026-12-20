@@ -8,6 +8,7 @@ import { handleResponses as dispatchResponses } from "../../../src/server/respon
 import { saveConfig } from "../../../src/config";
 import { setActiveProviderApiKey } from "../../../src/providers/api-keys";
 import { clearCopilotAutoModelsForTests } from "../../../src/providers/github-copilot-auto";
+import { resolveCopilotCredentialApiBaseUrl } from "../../../src/oauth/github-copilot";
 import type { OcxConfig } from "../../../src/types";
 import { removeTreeWithRetry } from "../../helpers/remove-tree";
 import { acquireOwnedSpendHome } from "../../helpers/owned-spend-home";
@@ -295,6 +296,61 @@ beforeEach(() => {
 });
 
 afterEach(async () => { await currentCase?.close(); });
+
+describe("GitHub Copilot enterprise host association", () => {
+  const TENANT = "octocorp.ghe.com";
+  const TENANT_API = `https://copilot-api.${TENANT}`;
+
+  test("stored credential host survives normalization and drops an off-tenant origin", async () => {
+    await saveCredential("github-copilot", {
+      access: "copilot-enterprise-token",
+      refresh: "gho-enterprise",
+      expires: Date.now() + 3_600_000,
+      accountId: `${TENANT}:501`,
+      apiBaseUrl: "https://api.githubcopilot.com",
+      githubCopilotHost: TENANT,
+      source: "oauth",
+    });
+    const credential = getAccountSet("github-copilot")?.accounts.find(row => row.credential.accountId === `${TENANT}:501`)?.credential;
+    expect(credential?.githubCopilotHost).toBe(TENANT);
+    expect(credential?.apiBaseUrl).toBeUndefined();
+    expect(resolveCopilotCredentialApiBaseUrl(credential)).toBe(TENANT_API);
+  });
+
+  test("inference and discovery use the tenant origin and never the public Copilot host", async () => {
+    await saveCredential("github-copilot", {
+      access: "copilot-enterprise-token",
+      refresh: "gho-enterprise",
+      expires: Date.now() + 3_600_000,
+      accountId: `${TENANT}:501`,
+      apiBaseUrl: TENANT_API,
+      githubCopilotHost: TENANT,
+      source: "oauth",
+    });
+    const seen: string[] = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const parsed = new URL(url);
+      if (parsed.pathname === "/models") {
+        seen.push(url);
+        return Response.json({ data: [{ id: "gpt-4o", model_picker_enabled: true }] });
+      }
+      if (parsed.origin === TENANT_API) {
+        seen.push(url);
+        expect(new Headers(init?.headers).get("authorization")).toBe(bearer("copilot-enterprise-token"));
+        return successResponse("chat");
+      }
+      throw new Error(`unexpected upstream ${parsed.origin}`);
+    }) as typeof fetch;
+    const providerConfig = config("chat") as OcxConfig;
+    providerConfig.providers["github-copilot"]!.githubCopilotHost = TENANT;
+    const response = await handleResponses(request("chat"), providerConfig, { model: "", provider: "" });
+    await responseText(response);
+    expect(response.status).toBe(200);
+    expect(seen).toContain(`${TENANT_API}/models`);
+    expect(seen.some(url => url.includes("githubcopilot.com"))).toBe(false);
+  });
+});
 
 describe("GitHub Copilot bearer/origin snapshot atomicity", () => {
   test.each(["locked", "reject"] as const)("teardown attempts all bodies and retains the fence after %s cancellation", async mode => {

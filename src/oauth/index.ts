@@ -48,7 +48,7 @@ import { loginCursor, refreshCursorToken } from "./cursor";
 import { loginZed, refreshZedToken } from "./zed";
 import { assertDevinCliAdoptionOwnership, loginDevin, refreshDevinToken } from "./devin";
 import { validateDevinApiBaseUrl } from "./devin/api-base";
-import { loginGithubCopilot, refreshGithubCopilotToken, validateCopilotApiBaseUrl } from "./github-copilot";
+import { loginGithubCopilot, refreshGithubCopilotToken, resolveCopilotCredentialApiBaseUrl } from "./github-copilot";
 import { loginM365Copilot, refreshM365CopilotToken } from "./m365-copilot";
 import { M365BrowserUnavailableError } from "./m365-copilot-browser";
 import { loginCommandCode, refreshCommandCodeToken } from "./command-code";
@@ -388,8 +388,8 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
     defaultRefreshPolicy: "disabled",
   },
   "github-copilot": {
-    login: (ctrl) => loginGithubCopilot(ctrl),
-    refresh: (rt, signal) => refreshGithubCopilotToken(rt, signal),
+    login: (ctrl, _opts, providerConfig) => loginGithubCopilot(ctrl, providerConfig),
+    refresh: (rt, signal, credential) => refreshGithubCopilotToken(rt, signal, credential),
     providerConfig: oauthConfig("github-copilot"),
     defaultModel: oauthDefaultModel("github-copilot"),
     // Unofficial Copilot bridge — keep proactive traffic lazy-only (no background guardian spam).
@@ -463,9 +463,10 @@ export function getOAuthCredentialProjectId(provider: string): string | undefine
   return getCredential(provider)?.projectId;
 }
 
-/** Allowlisted Copilot API origin from the active credential, if still valid. */
+/** Allowlisted Copilot API origin resolved from the active credential's host. */
 export function getOAuthCredentialApiBaseUrl(provider: string): string | undefined {
-  return validateCopilotApiBaseUrl(getCredential(provider)?.apiBaseUrl);
+  const credential = getCredential(provider);
+  return credential ? resolveCopilotCredentialApiBaseUrl(credential) : undefined;
 }
 
 /** Provider ids that support real OAuth login (drives the GUI's "Log in with …" buttons). */
@@ -534,7 +535,7 @@ function accessSnapshot(provider: string, accountId: string, cred: OAuthCredenti
   // The host rides on the OAuth definition the snapshot was resolved through, not the routed
   // slot name: a custom provider reusing the Devin definition keeps its stored tenant URL.
   const accountApiBaseUrl = oauthProvider === "github-copilot"
-    ? validateCopilotApiBaseUrl(cred.apiBaseUrl)
+    ? resolveCopilotCredentialApiBaseUrl(cred)
     : oauthProvider === "devin" || oauthProvider === "devin-cli"
       ? validateDevinApiBaseUrl(cred.apiBaseUrl)
       : undefined;
@@ -587,7 +588,7 @@ export function observeActiveOAuthAccessToken(
   if (account.credential.expires <= now + REFRESH_SKEW_MS) return { kind: "near-expiry" };
 
   const apiBaseUrl = provider === "github-copilot"
-    ? validateCopilotApiBaseUrl(account.credential.apiBaseUrl)
+    ? resolveCopilotCredentialApiBaseUrl(account.credential)
     : undefined;
   return {
     kind: "available",
@@ -825,6 +826,7 @@ function merged(fresh: OAuthCredentials, previous: OAuthCredentials): OAuthCrede
       : previous.source === "local-cli" ? "oauth" : fresh.source ?? previous.source ?? "oauth",
     ...(fresh.projectId === undefined && previous.projectId ? { projectId: previous.projectId } : {}),
     ...(fresh.apiBaseUrl === undefined && previous.apiBaseUrl ? { apiBaseUrl: previous.apiBaseUrl } : {}),
+    ...(fresh.githubCopilotHost === undefined && previous.githubCopilotHost ? { githubCopilotHost: previous.githubCopilotHost } : {}),
     ...(fresh.email === undefined && previous.email ? { email: previous.email } : {}),
     ...(fresh.accountId === undefined && previous.accountId ? { accountId: previous.accountId } : {}),
     ...(fresh.kiro === undefined && previous.kiro ? { kiro: previous.kiro } : {}),

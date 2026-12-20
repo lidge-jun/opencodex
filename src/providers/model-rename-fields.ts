@@ -74,6 +74,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   inferContextWindow: "none",
   modelContextWindows: "record",
   modelContextTiers: "record",
+  githubCopilotHost: "none",
   modelInputModalities: "record",
   inputModalities: "none",
   modelCapabilities: "record",

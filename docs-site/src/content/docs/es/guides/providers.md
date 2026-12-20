@@ -257,6 +257,19 @@ ocx logout <provider>
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | Proveedor experimental de cuentas de importación primero que reutiliza una cuenta de escritorio DeepSeek Harness (DSH) instalada y registrada. Lee las credenciales estrictamente de solo lectura desde `~/.dsh/.credentials.yaml` después de la importación explícita. Independiente de la facturación de claves DeepSeek API. |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | Experimental. GitHub flujo de dispositivos + intercambio `copilot_internal` (cliente VS Code OAuth). Requiere una suscripción activa de Copiloto; no un tercero oficial API. |
 
+
+### GitHub Copilot en GitHub Enterprise Cloud con residencia de datos
+
+El inicio de sesión predeterminado de `github.com` no cambia. Para un inquilino de GitHub Enterprise Cloud con residencia de datos como `octocorp.ghe.com`, configura su nombre de host sin esquema en el proveedor `github-copilot` antes de iniciar sesión:
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+Los valores aceptados son `github.com`, omitido o un solo `<inquilino>.ghe.com`; GitHub Enterprise Server y hosts arbitrarios se rechazan. El inicio de sesión y la actualización de tokens usan `https://<inquilino>.ghe.com`, la cuenta y el intercambio de tokens usan `https://api.<inquilino>.ghe.com`, y el descubrimiento y la inferencia usan solo `copilot-api.<inquilino>.ghe.com` (o `copilot-proxy.<inquilino>.ghe.com`). Un punto final fuera del inquilino se rechaza en lugar de volver al host público de Copilot, y cada credencial guardada conserva su host. `--github-copilot-host -` borra el ajuste.
+
 Google Antigravity agrupa las variantes completas `low` / `medium` / `high` de un modelo en una entrada con un selector de esfuerzo. Esto incluye Claude Opus y Sonnet 5.5 y futuras versiones descubiertas durante la actualización automática. Los conjuntos parciales permanecen separados. Las opciones existentes activadas/deshabilitadas se incluyen en la entrada agrupada; los modelos genuinamente nuevos aún siguen su política de Nuevo modelo. Los ID de sufijo guardados continúan solicitando su nivel original. El enrutamiento de esfuerzo agrupado sobrevive a un reinicio proxy cuando el descubrimiento del modelo no está disponible temporalmente. Una sesión Codex en ejecución puede necesitar volver a cargar su lista de modelos después de actualizar el catálogo. Grupos de uso conocidos como Claude Sonnet y Opus 5.5 bajo su modelo base, incluyendo registros históricos de nivel. Sus costos mostrados se derivan de Anthropic estimaciones de referencia, no Antigravity cargos de suscripción.
 
 Google Antigravity Las sondas de cuotas de cuenta y proveedor utilizan Google puntos finales de contabilidad fijos, incluidos los modelos alternativos. Soportan DNS de IP falsa transparente para esos destinos al tiempo que retienen la verificación TLS, el rechazo de redireccionamiento y las verificaciones de direcciones privadas. Un URL base de proveedor personalizado cambia las solicitudes de modelo, no los destinos de cuota; `NO_PROXY` continúa seleccionando la política de ruta directa.

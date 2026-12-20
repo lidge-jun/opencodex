@@ -76,6 +76,36 @@ describe("provider edit settings", () => {
     expect(f.resolutions()).toBe(0);
   });
 
+  test("provider edit sends a validated GitHub Copilot enterprise host and clears it", async () => {
+    const set = fixture();
+    expect(await handleProviderRuntimeCommand("edit", [
+      "github-copilot", "--github-copilot-host", "OctoCorp.GHE.com", "--json",
+    ], set.deps)).toBe(0);
+    expect(set.calls).toEqual([{
+      url: "http://127.0.0.1:14001/api/providers?name=github-copilot",
+      method: "PATCH",
+      body: { githubCopilotHost: "octocorp.ghe.com" },
+    }]);
+    const clear = fixture();
+    expect(await handleProviderRuntimeCommand("edit", [
+      "github-copilot", "--github-copilot-host", "-", "--json",
+    ], clear.deps)).toBe(0);
+    expect(clear.calls[0]?.body).toEqual({ githubCopilotHost: null });
+  });
+
+  test("provider edit rejects invalid or non-Copilot host flags without a request", async () => {
+    for (const args of [
+      ["github-copilot", "--github-copilot-host", "https://octocorp.ghe.com"],
+      ["github-copilot", "--github-copilot-host", "a.b.ghe.com"],
+      ["openai", "--github-copilot-host", "octocorp.ghe.com"],
+      ["github-copilot", "--github-copilot-host"],
+    ]) {
+      const f = fixture();
+      expect(await handleProviderRuntimeCommand("edit", args, f.deps)).toBe(2);
+      expect(f.calls).toEqual([]);
+    }
+  });
+
   test("preserves unrelated options and exact null/false fields", () => {
     const args = ["--note", "kept", "--upstream-http-version", "-", "--fast", "off", "--context-window=-", "--json"];
     expect(takeProviderEditSettings(args)).toEqual({ upstreamHttpVersion: null, fastEnabled: false, contextWindow: null });

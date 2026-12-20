@@ -146,6 +146,7 @@ import {
   xaiResponsesOptInState,
 } from "../../providers/xai-responses-opt-in";
 import { ZAI_PROVIDER_ID } from "../../providers/zai-responses-migration";
+import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../../oauth/github-copilot-host";
 import { dropProviderCustomModels } from "../../providers/provider-id-rewrite";
 
 import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchAllModels } from "./shared";
@@ -310,6 +311,8 @@ function providerEditorCandidate(
     else provider.autoReviewModelOverrides = normalized.autoReviewModelOverrides;
     if (normalized.modelCapabilities === undefined) delete provider.modelCapabilities;
     else provider.modelCapabilities = normalized.modelCapabilities;
+    if (normalized.githubCopilotHost === undefined) delete provider.githubCopilotHost;
+    else provider.githubCopilotHost = normalized.githubCopilotHost;
   }
   return { ok: true, config: candidate, removedProviders };
 }
@@ -528,6 +531,18 @@ function applyProviderPatchFields(
     if (error) return { error };
     if (rawBody.modelContextTiers === null) delete next.modelContextTiers;
     else next.modelContextTiers = Object.assign(Object.create(null), next.modelContextTiers ?? {}, rawBody.modelContextTiers);
+    touched = true;
+  }
+  if (Object.hasOwn(rawBody, "githubCopilotHost")) {
+    if (name !== "github-copilot") return { error: "githubCopilotHost is valid only for provider github-copilot" };
+    const value = rawBody.githubCopilotHost;
+    if (value === null || value === "") {
+      delete next.githubCopilotHost;
+    } else {
+      const error = githubCopilotHostConfigError(value);
+      if (error) return { error };
+      next.githubCopilotHost = normalizeGithubCopilotHost(value)!;
+    }
     touched = true;
   }
   if (Object.hasOwn(rawBody, "modelContextWindows")) {
@@ -893,7 +908,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       requestPacing: p.requestPacing,
       models: p.models ?? [],
       contextWindow: p.contextWindow, inferContextWindow: p.inferContextWindow,
-      modelContextWindows: p.modelContextWindows, modelContextTiers: p.modelContextTiers,
+      modelContextWindows: p.modelContextWindows, modelContextTiers: p.modelContextTiers, githubCopilotHost: p.githubCopilotHost,
       modelCapabilities: p.modelCapabilities, modelCapabilityProbes: p.modelCapabilityProbes,
       pinnedReasoningEffort: p.pinnedReasoningEffort, modelPinnedReasoningEfforts: p.modelPinnedReasoningEfforts,
       modelAutoCompactTokenLimits: p.modelAutoCompactTokenLimits, modelSupportsServiceTier: p.modelSupportsServiceTier,

@@ -48,7 +48,7 @@ import {
   captureConfigGeneration,
   type GenerationContext,
 } from "../lib/state-store-sweeper";
-import { validateCopilotApiBaseUrl } from "./github-copilot";
+import { GITHUB_COPILOT_DEFAULT_HOST, normalizeGithubCopilotHost, validateCopilotApiBaseUrl } from "./github-copilot-host";
 import { validateDevinApiBaseUrl } from "./devin/api-base";
 import { REFRESH_SKEW_MS } from "./refresh-policy";
 import { parseAnthropicAccountThreshold } from "./anthropic-account-threshold";
@@ -363,7 +363,7 @@ export function clearOAuthRefreshIntent(provider: string, accountId: string, gen
   });
 }
 export function credentialGeneration(cred: OAuthCredentials): string {
-  return createHash("sha256").update(JSON.stringify([cred.refresh, cred.access, cred.expires, ...(cred.workbuddy ? [cred.workbuddy] : []), ...(cred.m365 ? [cred.m365] : [])])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([cred.refresh, cred.access, cred.expires, ...(cred.workbuddy ? [cred.workbuddy] : []), ...(cred.m365 ? [cred.m365] : []), ...(cred.githubCopilotHost ? [cred.githubCopilotHost] : [])])).digest("hex");
 }
 
 function anthropicCredentialFingerprint(account: ProviderAccount): string {
@@ -601,13 +601,18 @@ function normalizeCredential(cred: unknown): OAuthCredentials | null {
   }
   if (isCredentialSource(candidate.source)) normalized.source = candidate.source;
   if (typeof candidate.projectId === "string" && candidate.projectId.length > 0) normalized.projectId = candidate.projectId;
+  const copilotHost = candidate.githubCopilotHost === undefined
+    ? undefined
+    : normalizeGithubCopilotHost(candidate.githubCopilotHost);
+  if (copilotHost) normalized.githubCopilotHost = copilotHost;
   if (typeof candidate.apiBaseUrl === "string" && candidate.apiBaseUrl.length > 0) {
     // Persist only allowlisted origins; drop anything else so auth.json cannot
     // become an SSRF springboard across reloads. Copilot and Devin are the two
     // providers whose host comes back from the network, and each owns its own
     // allowlist.
     const validated =
-      validateCopilotApiBaseUrl(candidate.apiBaseUrl) ?? validateDevinApiBaseUrl(candidate.apiBaseUrl);
+      validateCopilotApiBaseUrl(candidate.apiBaseUrl, copilotHost ?? GITHUB_COPILOT_DEFAULT_HOST)
+      ?? validateDevinApiBaseUrl(candidate.apiBaseUrl);
     if (validated) normalized.apiBaseUrl = validated;
   }
   if (candidate.kiro && typeof candidate.kiro === "object") {

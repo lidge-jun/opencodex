@@ -5,17 +5,31 @@
  * This is an unofficial bridge — GitHub may tighten or revoke access. See registry note.
  */
 import type { OAuthController, OAuthCredentials } from "./types";
+import {
+  GITHUB_COPILOT_DEFAULT_HOST,
+  githubCopilotEndpoints,
+  githubCopilotHostFromApiBase,
+  normalizeGithubCopilotHost,
+  resolveCopilotApiBaseUrl,
+} from "./github-copilot-host";
+
+export {
+  GITHUB_COPILOT_DEFAULT_API_BASE,
+  GITHUB_COPILOT_DEFAULT_HOST,
+  githubCopilotCredentialHost,
+  githubCopilotEndpoints,
+  githubCopilotHostConfigError,
+  githubCopilotHostFromApiBase,
+  normalizeGithubCopilotHost,
+  resolveCopilotApiBaseUrl,
+  resolveCopilotCredentialApiBaseUrl,
+  validateCopilotApiBaseUrl,
+} from "./github-copilot-host";
 
 /** VS Code's public GitHub OAuth app — required for copilot_internal/v2/token to succeed. */
 export const GITHUB_COPILOT_OAUTH_CLIENT_ID = "Iv1.b507a08c87ecfe98";
-export const GITHUB_COPILOT_DEFAULT_API_BASE = "https://api.githubcopilot.com";
 export const GITHUB_DEVICE_VERIFY_ORIGIN = "https://github.com";
 export const GITHUB_DEVICE_VERIFY_PATH = "/login/device";
-
-const DEVICE_CODE_URL = "https://github.com/login/device/code";
-const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
-const COPILOT_TOKEN_URL = "https://api.github.com/copilot_internal/v2/token";
-const GITHUB_USER_URL = "https://api.github.com/user";
 
 const OAUTH_SCOPE = "read:user";
 const DEFAULT_POLL_INTERVAL_MS = 5000;
@@ -85,24 +99,32 @@ export function githubCopilotHttpError(action: string, status: number): Error {
   return new Error(`GitHub Copilot ${action} failed (${status})`);
 }
 
-export function buildGithubDeviceVerifyUrl(userCode: string): string {
+export function buildGithubDeviceVerifyUrl(
+  userCode: string,
+  host: string = GITHUB_COPILOT_DEFAULT_HOST,
+): string {
   const code = userCode.trim();
   if (!code || !/^[A-Z0-9-]+$/i.test(code)) {
     throw new Error("GitHub Copilot device flow returned an invalid user code");
   }
-  return `${GITHUB_DEVICE_VERIFY_ORIGIN}${GITHUB_DEVICE_VERIFY_PATH}?user_code=${encodeURIComponent(code)}`;
+  return `${githubCopilotEndpoints(host).signInOrigin}${GITHUB_DEVICE_VERIFY_PATH}?user_code=${encodeURIComponent(code)}`;
 }
 
 /**
  * Allowlist for browser-open URLs. Prefer {@link buildGithubDeviceVerifyUrl}; this rejects
  * phishing redirects if a caller still passes a server-supplied verification URI.
  */
-export function isAllowedGithubDeviceVerifyUrl(url: string): boolean {
+export function isAllowedGithubDeviceVerifyUrl(
+  url: string,
+  host: string = GITHUB_COPILOT_DEFAULT_HOST,
+): boolean {
   try {
+    const normalizedHost = normalizeGithubCopilotHost(host);
+    if (!normalizedHost) return false;
     const parsed = new URL(url);
     if (parsed.protocol !== "https:") return false;
     if (parsed.username || parsed.password) return false;
-    if (parsed.hostname.toLowerCase() !== "github.com") return false;
+    if (parsed.hostname.toLowerCase() !== normalizedHost) return false;
     if (parsed.port && parsed.port !== "443") return false;
     const path = parsed.pathname.replace(/\/+$/, "") || "/";
     return path === GITHUB_DEVICE_VERIFY_PATH;
@@ -111,45 +133,15 @@ export function isAllowedGithubDeviceVerifyUrl(url: string): boolean {
   }
 }
 
-/**
- * Tight allowlist for Copilot API hosts from token `endpoints.api`.
- * Rejects IPs, localhost, non-HTTPS, userinfo, and non-default ports.
- */
-export function validateCopilotApiBaseUrl(raw: string | undefined | null): string | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  const trimmed = String(raw).trim();
-  if (!trimmed) return undefined;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return undefined;
-  }
-  if (parsed.protocol !== "https:") return undefined;
-  if (parsed.username || parsed.password) return undefined;
-  if (parsed.port && parsed.port !== "443") return undefined;
-  const host = parsed.hostname.toLowerCase();
-  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost")) {
-    return undefined;
-  }
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":")) return undefined;
-  if (host !== "api.githubcopilot.com" && !host.endsWith(".githubcopilot.com")) return undefined;
-  // Normalize to origin only (no path/query from the network).
-  return `https://${host}`;
-}
-
-export function resolveCopilotApiBaseUrl(raw: string | undefined | null): string {
-  return validateCopilotApiBaseUrl(raw) ?? GITHUB_COPILOT_DEFAULT_API_BASE;
-}
-
-async function requestDeviceAuthorization(signal?: AbortSignal): Promise<{
+async function requestDeviceAuthorization(host: string, signal?: AbortSignal): Promise<{
   userCode: string;
   deviceCode: string;
   verifyUrl: string;
   expiresInMs: number;
   intervalMs: number;
 }> {
-  const response = await fetch(DEVICE_CODE_URL, {
+  const endpoints = githubCopilotEndpoints(host);
+  const response = await fetch(endpoints.deviceCodeUrl, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -168,7 +160,7 @@ async function requestDeviceAuthorization(signal?: AbortSignal): Promise<{
     throw new Error("GitHub Copilot device authorization response missing required fields");
   }
   // Construct verify URL ourselves — never trust verification_uri_complete for openUrl.
-  const verifyUrl = buildGithubDeviceVerifyUrl(payload.user_code);
+  const verifyUrl = buildGithubDeviceVerifyUrl(payload.user_code, host);
   return {
     userCode: payload.user_code,
     deviceCode: payload.device_code,
@@ -181,11 +173,13 @@ async function requestDeviceAuthorization(signal?: AbortSignal): Promise<{
 }
 
 async function pollGithubDeviceToken(
+  host: string,
   deviceCode: string,
   intervalMs: number,
   expiresInMs: number,
   signal?: AbortSignal,
 ): Promise<{ access: string; refresh?: string }> {
+  const endpoints = githubCopilotEndpoints(host);
   const deadline = Date.now() + expiresInMs;
   let waitMs = Math.max(MIN_POLL_MS, intervalMs);
   while (Date.now() < deadline) {
@@ -194,7 +188,7 @@ async function pollGithubDeviceToken(
     // cadence violation GitHub may answer with slow_down.
     await sleep(waitMs, signal);
     if (Date.now() >= deadline) break;
-    const response = await fetch(ACCESS_TOKEN_URL, {
+    const response = await fetch(endpoints.accessTokenUrl, {
       method: "POST",
       headers: {
         Accept: "application/json",
@@ -244,8 +238,13 @@ async function pollGithubDeviceToken(
   throw new Error("GitHub Copilot device flow timed out");
 }
 
-async function refreshGithubAccessToken(refreshToken: string, signal?: AbortSignal): Promise<{ access: string; refresh: string }> {
-  const response = await fetch(ACCESS_TOKEN_URL, {
+async function refreshGithubAccessToken(
+  host: string,
+  refreshToken: string,
+  signal?: AbortSignal,
+): Promise<{ access: string; refresh: string }> {
+  const endpoints = githubCopilotEndpoints(host);
+  const response = await fetch(endpoints.accessTokenUrl, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -278,12 +277,13 @@ async function refreshGithubAccessToken(refreshToken: string, signal?: AbortSign
   };
 }
 
-async function exchangeCopilotToken(githubAccessToken: string, signal?: AbortSignal): Promise<{
+async function exchangeCopilotToken(host: string, githubAccessToken: string, signal?: AbortSignal): Promise<{
   access: string;
   expires: number;
   apiBaseUrl: string;
 }> {
-  const response = await fetch(COPILOT_TOKEN_URL, {
+  const endpoints = githubCopilotEndpoints(host);
+  const response = await fetch(endpoints.copilotTokenUrl, {
     method: "GET",
     headers: {
       ...GITHUB_COPILOT_EDITOR_HEADERS,
@@ -308,15 +308,16 @@ async function exchangeCopilotToken(githubAccessToken: string, signal?: AbortSig
   return {
     access: payload.token,
     expires,
-    apiBaseUrl: resolveCopilotApiBaseUrl(payload.endpoints?.api),
+    apiBaseUrl: resolveCopilotApiBaseUrl(payload.endpoints?.api, host),
   };
 }
 
-async function fetchGithubIdentityOnce(githubAccessToken: string, signal?: AbortSignal): Promise<{
+async function fetchGithubIdentityOnce(host: string, githubAccessToken: string, signal?: AbortSignal): Promise<{
   email?: string;
   accountId?: string;
 }> {
-  const response = await fetch(GITHUB_USER_URL, {
+  const endpoints = githubCopilotEndpoints(host);
+  const response = await fetch(endpoints.userUrl, {
     headers: {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${githubAccessToken}`,
@@ -329,9 +330,14 @@ async function fetchGithubIdentityOnce(githubAccessToken: string, signal?: Abort
   const user = (await response.json()) as GithubUserResponse;
   // Prefer numeric id for multiauth stability. Only persist email when GitHub returns one —
   // do not fabricate noreply addresses (privacy-scan + PII hygiene).
-  const accountId = typeof user.id === "number"
+  const rawAccountId = typeof user.id === "number"
     ? String(user.id)
     : (typeof user.login === "string" && user.login ? user.login : undefined);
+  // Scope enterprise accounts by their tenant so the same numeric id on github.com or
+  // another tenant cannot merge into one stored account slot.
+  const accountId = rawAccountId && host !== GITHUB_COPILOT_DEFAULT_HOST
+    ? `${host}:${rawAccountId}`
+    : rawAccountId;
   const email = typeof user.email === "string" && user.email.includes("@") ? user.email : undefined;
   return {
     ...(email ? { email } : {}),
@@ -345,16 +351,16 @@ async function fetchGithubIdentityOnce(githubAccessToken: string, signal?: Abort
  * retry covers transient /user failures; a persistent failure fails the login rather
  * than persisting an anonymous credential.
  */
-async function fetchGithubIdentity(githubAccessToken: string, signal?: AbortSignal): Promise<{
+async function fetchGithubIdentity(host: string, githubAccessToken: string, signal?: AbortSignal): Promise<{
   email?: string;
   accountId?: string;
 }> {
   try {
-    const identity = await fetchGithubIdentityOnce(githubAccessToken, signal);
+    const identity = await fetchGithubIdentityOnce(host, githubAccessToken, signal);
     if (identity.accountId) return identity;
   } catch { /* retry once below */ }
   await sleep(IDENTITY_RETRY_DELAY_MS, signal);
-  const identity = await fetchGithubIdentityOnce(githubAccessToken, signal);
+  const identity = await fetchGithubIdentityOnce(host, githubAccessToken, signal);
   if (!identity.accountId) {
     throw new Error("Could not verify GitHub account identity — retry the login");
   }
@@ -368,28 +374,36 @@ async function fetchGithubIdentity(githubAccessToken: string, signal?: AbortSign
  * The `access` field always holds the short-lived Copilot API token.
  */
 async function credentialsFromGithubAccess(
+  host: string,
   githubAccess: string,
   durableGrant: string,
   signal?: AbortSignal,
 ): Promise<OAuthCredentials> {
   const [copilot, identity] = await Promise.all([
-    exchangeCopilotToken(githubAccess, signal),
-    fetchGithubIdentity(githubAccess, signal),
+    exchangeCopilotToken(host, githubAccess, signal),
+    fetchGithubIdentity(host, githubAccess, signal),
   ]);
   return {
     access: copilot.access,
     refresh: durableGrant,
     expires: copilot.expires,
     apiBaseUrl: copilot.apiBaseUrl,
+    githubCopilotHost: host,
     source: "oauth",
     ...(identity.email ? { email: identity.email } : {}),
     ...(identity.accountId ? { accountId: identity.accountId } : {}),
   };
 }
 
-export async function loginGithubCopilot(ctrl: OAuthController): Promise<OAuthCredentials> {
-  const device = await requestDeviceAuthorization(ctrl.signal);
-  if (!isAllowedGithubDeviceVerifyUrl(device.verifyUrl)) {
+export async function loginGithubCopilot(
+  ctrl: OAuthController,
+  providerConfig?: { githubCopilotHost?: string },
+): Promise<OAuthCredentials> {
+  const rawHost = providerConfig?.githubCopilotHost;
+  const host = rawHost === undefined ? GITHUB_COPILOT_DEFAULT_HOST : normalizeGithubCopilotHost(rawHost);
+  if (!host) throw new Error("GitHub Copilot host configuration is invalid");
+  const device = await requestDeviceAuthorization(host, ctrl.signal);
+  if (!isAllowedGithubDeviceVerifyUrl(device.verifyUrl, host)) {
     throw new Error("GitHub Copilot refused to open a non-allowlisted verification URL");
   }
   ctrl.onAuth?.({
@@ -399,6 +413,7 @@ export async function loginGithubCopilot(ctrl: OAuthController): Promise<OAuthCr
   });
   ctrl.onProgress?.("Waiting for GitHub device authorization…");
   const github = await pollGithubDeviceToken(
+    host,
     device.deviceCode,
     device.intervalMs,
     device.expiresInMs,
@@ -407,7 +422,7 @@ export async function loginGithubCopilot(ctrl: OAuthController): Promise<OAuthCr
   ctrl.onProgress?.("Exchanging GitHub token for Copilot access…");
   // Access-only responses (classic gho_ tokens) store the access token itself as the
   // durable grant; expiring-token apps store the ghr_ refresh token.
-  return credentialsFromGithubAccess(github.access, github.refresh ?? github.access, ctrl.signal);
+  return credentialsFromGithubAccess(host, github.access, github.refresh ?? github.access, ctrl.signal);
 }
 
 /**
@@ -419,10 +434,19 @@ export async function loginGithubCopilot(ctrl: OAuthController): Promise<OAuthCr
 export async function refreshGithubCopilotToken(
   refreshToken: string,
   signal?: AbortSignal,
+  credential?: { githubCopilotHost?: string; apiBaseUrl?: string },
 ): Promise<OAuthCredentials> {
-  if (refreshToken.startsWith("ghr_")) {
-    const github = await refreshGithubAccessToken(refreshToken, signal);
-    return credentialsFromGithubAccess(github.access, github.refresh, signal);
+  let host: string | undefined;
+  if (credential?.githubCopilotHost !== undefined) {
+    host = normalizeGithubCopilotHost(credential.githubCopilotHost);
+    if (!host) throw new Error("GitHub Copilot stored host is invalid");
+  } else {
+    host = githubCopilotHostFromApiBase(credential?.apiBaseUrl);
   }
-  return credentialsFromGithubAccess(refreshToken, refreshToken, signal);
+  const resolvedHost = host ?? GITHUB_COPILOT_DEFAULT_HOST;
+  if (refreshToken.startsWith("ghr_")) {
+    const github = await refreshGithubAccessToken(resolvedHost, refreshToken, signal);
+    return credentialsFromGithubAccess(resolvedHost, github.access, github.refresh, signal);
+  }
+  return credentialsFromGithubAccess(resolvedHost, refreshToken, refreshToken, signal);
 }

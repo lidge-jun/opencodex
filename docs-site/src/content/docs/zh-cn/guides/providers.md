@@ -115,6 +115,19 @@ ocx logout <provider>
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | 实验性优先导入账户提供商，复用已安装并登录的 DeepSeek Harness (DSH) Desktop 账户。在用户显式导入时严格以只读方式读取 `~/.dsh/.credentials.yaml` 中的凭据。独立于 DeepSeek API Key 计费。 |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | 实验性。GitHub 设备流 + `copilot_internal` 交换（VS Code OAuth 客户端）。需要有效的 Copilot 订阅；不是官方第三方 API。 |
 
+
+### 数据驻留版 GitHub Enterprise Cloud 上的 GitHub Copilot
+
+默认 `github.com` 登录流程保持不变。对于 `octocorp.ghe.com` 等数据驻留租户，请在登录前于 `github-copilot` 提供方上配置不含协议的主机名：
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+仅接受 `github.com`、留空或单个 `<tenant>.ghe.com` 主机名；GitHub Enterprise Server 和任意主机都会被拒绝。登录和令牌刷新使用 `https://<tenant>.ghe.com`，账户和令牌交换使用 `https://api.<tenant>.ghe.com`，模型发现和推理仅使用租户的 `copilot-api.<tenant>.ghe.com`（或 `copilot-proxy.<tenant>.ghe.com`）。租户外的端点会被拒绝，不会回退到公共 Copilot 主机；每条已保存凭据保留其签发时绑定的主机。`--github-copilot-host -` 可清除该设置。
+
 Google Antigravity 账户和提供方的配额查询（包括模型列表回退）使用固定的 Google 计量端点。这些目标支持透明 Fake-IP DNS，同时保留 TLS 验证、重定向拒绝和私有地址检查。自定义 base URL 仅改变模型请求，不改变配额目标；`NO_PROXY` 仍使用直连策略。
 
 ### Google 工具架构损失诊断

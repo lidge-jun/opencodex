@@ -26,4 +26,8 @@ export function preserveOmittedLiveProviderFields(
   }
   const livePrice = live?.creditPriceUsd;
   if (!Object.hasOwn(submitted, "creditPriceUsd") && livePrice !== undefined) candidate.creditPriceUsd = livePrice;
+  if (!Object.hasOwn(submitted, "githubCopilotHost")) {
+    if (live?.githubCopilotHost === undefined) delete candidate.githubCopilotHost;
+    else candidate.githubCopilotHost = live.githubCopilotHost;
+  }
 }
