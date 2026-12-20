@@ -12,6 +12,7 @@ import {
   isConfirmedComboExhaustion,
   isMalformedResponseFormatRequest,
   isOpenRouterWeightExceedsBudget,
+  isStructuredExhaustionIdentity,
   isOpenRouterOpaque400Envelope,
   isUnofferedToolCallRefusal,
   isProviderModerationRefusal,
@@ -288,7 +289,7 @@ export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResul
   if (!quotaBinding || isProxyQuotaExhaustion(failure.response)) return;
   // A request-local budget refusal says nothing about the target's quota. Recording it would
   // cool the target for later smaller requests that this provider could still serve.
-  if (isCanonicalOpenRouterTarget(route.provider.baseUrl)
+  if (isCanonicalOpenRouterTarget(route.provider.baseUrl) && !budgetIdentityConflicts(failure)
     && (failure.openRouterWeightExceedsBudget
       || isOpenRouterWeightExceedsBudget(failure.response.status, budgetEvidenceMessage(failure), failure.upstreamCode ?? failure.upstreamType))) return;
   coolComboTarget(pick.comboId, pick.target, {
@@ -307,6 +308,16 @@ function budgetEvidenceMessage(failure: ConsumedComboFailure): string {
   return failure.upstreamCompleteMessage ?? failure.upstreamMessage ?? failure.classificationText;
 }
 
+/**
+ * A root or type identity naming billing or account exhaustion keeps the spent verdict. The
+ * normalizer may promote the budget metadata reason to the code, so code alone would hide it.
+ */
+function budgetIdentityConflicts(failure: ConsumedComboFailure): boolean {
+  return isStructuredExhaustionIdentity(failure.upstreamRootCode)
+    || isStructuredExhaustionIdentity(failure.upstreamType)
+    || isStructuredExhaustionIdentity(failure.upstreamCode);
+}
+
 /** The bounded message the former spent classification read, never the complete canonical text. */
 function spentEvidenceMessage(failure: ConsumedComboFailure): string {
   if (failure.upstreamCompleteMessage === null) return "";
@@ -318,7 +329,7 @@ export function confirmedComboExhaustion(
   options?: { openRouterBudgetAllowed?: boolean },
 ): boolean {
   const { response, upstreamCode, upstreamType } = failure;
-  const budgetAllowed = options?.openRouterBudgetAllowed !== false;
+  const budgetAllowed = options?.openRouterBudgetAllowed !== false && !budgetIdentityConflicts(failure);
   // A root hard stop keeps a 402 envelope terminal. The budget verdict is request-local
   // evidence from the nested record and must not override that root verdict.
   const rootStopsBudget = response.status === 402 && failure.upstreamRootCode !== undefined
@@ -327,7 +338,8 @@ export function confirmedComboExhaustion(
     // The whole-body budget verdict counts under the same guards: neither truncated text
     // field can carry an OpenRouter refusal that sits past the display cut.
     !isProxyError(response) && !rootStopsBudget && ((budgetAllowed && failure.openRouterWeightExceedsBudget === true)
-      || isConfirmedComboExhaustion(response.status, spentEvidenceMessage(failure), upstreamCode, upstreamType, { allowOpenRouterBudget: budgetAllowed }))
+      || isConfirmedComboExhaustion(response.status, spentEvidenceMessage(failure), upstreamCode, upstreamType, { allowOpenRouterBudget: budgetAllowed })
+      || (isStructuredExhaustionIdentity(upstreamType) && isConfirmedComboExhaustion(response.status, spentEvidenceMessage(failure), undefined, upstreamType)))
   ));
 }
 
@@ -403,9 +415,9 @@ export async function readQuotaRefusal(response: Response, signal?: AbortSignal)
       // Plain text keeps the bounded diagnostic as its message.
     }
   }
-  const budgetRefusal = isOpenRouterWeightExceedsBudget(
-    response.status, budgetMessage, refusal.code ?? refusal.type,
-  );
+  const rootCode = upstreamEnvelopeRootCode(peeked.text);
+  const budgetRefusal = !isStructuredExhaustionIdentity(rootCode) && !isStructuredExhaustionIdentity(refusal.type)
+    && isOpenRouterWeightExceedsBudget(response.status, budgetMessage, refusal.code ?? refusal.type);
   return {
     response: peeked.response,
     at: peeked.at,
@@ -571,7 +583,9 @@ export async function consumeComboFailure(
         // A root hard stop keeps the envelope terminal, and the type carries the same budget
         // identity the confirmed-exhaustion fallback accepts, so both decisions read one verdict.
         const rootStatesVerdict = upstreamRootCode !== undefined && rootCodeStatesVerdict(upstreamRootCode);
-        openRouterWeightExceedsBudget = (!rootStatesVerdict && isOpenRouterWeightExceedsBudget(
+        const identityConflict = isStructuredExhaustionIdentity(upstreamRootCode)
+          || isStructuredExhaustionIdentity(normalized.type);
+        openRouterWeightExceedsBudget = (!rootStatesVerdict && !identityConflict && isOpenRouterWeightExceedsBudget(
           response.status, normalized.completeMessage ?? normalized.message ?? "", normalized.code ?? normalized.type,
         )) || undefined;
       }

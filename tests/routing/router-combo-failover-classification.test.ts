@@ -867,6 +867,38 @@ describe("combo failure hop/stop verdicts", () => {
     expect(confirmedComboExhaustion(failure)).toBe(true);
   });
 
+  test("a root billing code keeps the spent verdict over nested budget prose", async () => {
+    const failure = await consumeComboFailure(new Response(JSON.stringify({
+      code: "insufficient_balance",
+      error: { code: 402, message: "maximum cost exceeds your available credits" },
+    }), { status: 402 }));
+    expect(failure.openRouterWeightExceedsBudget).toBeUndefined();
+    expect(comboFailureCooldownScope(402, failure.classificationText, {
+      code: failure.upstreamCode, openRouterWeightExceedsBudget: failure.openRouterWeightExceedsBudget,
+      budgetVerdictAuthoritative: true,
+    })).not.toBe("none");
+    expect(confirmedComboExhaustion(failure)).toBe(false);
+  });
+
+  test("a nested billing type keeps the spent verdict over promoted budget metadata", async () => {
+    const body = JSON.stringify({ error: {
+      code: 402, type: "insufficient_balance", message: "refused",
+      metadata: { reason: "weight_exceeds_budget" },
+    } });
+    const failure = await consumeComboFailure(new Response(body, { status: 402 }));
+    expect(failure.openRouterWeightExceedsBudget).toBeUndefined();
+    expect(confirmedComboExhaustion(failure)).toBe(true);
+    const config = comboConfig();
+    config.combos.free = { strategy: "failover", quotaOnlyFallback: true, allowMeteredTargets: true, targets: config.combos.free!.targets };
+    config.providers.a = { ...config.providers.a!, baseUrl: "https://openrouter.ai/api/v1" };
+    const now = 20_000;
+    const pick = pickComboTarget(config, "free", { now })!;
+    rememberPinnedComboExhaustion(pick, routeConcreteModel(config, "a/m1"), failure);
+    expect(isComboTargetInCooldown("free", first, now)).toBe(true);
+    const peeked = await readQuotaRefusal(new Response(body, { status: 402 }));
+    expect(peeked.quotaExhausted).toBe(true);
+  });
+
   test("readQuotaRefusal keeps the former bounded spent evidence for a long 429", async () => {
     const body = JSON.stringify({ error: {
       message: "x".repeat(600) + " Your usage limit has been reached.",
