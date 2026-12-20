@@ -334,14 +334,7 @@ pub fn run_bin(
     args: &[&str],
     stdin_bytes: Option<&[u8]>,
 ) -> (i32, String, String) {
-    let exe = env!("CARGO_BIN_EXE_ocx-child");
-    let mut cmd = Command::new(exe);
-    cmd.args(args)
-        .env("OPENCODEX_HOME", ocx_home)
-        .env("CODEX_HOME", codex_home)
-        .env("OCX_CHILD_LISTEN_PORT", listen_port.to_string())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut cmd = child_command(ocx_home, codex_home, listen_port, args);
     if stdin_bytes.is_some() {
         cmd.stdin(Stdio::piped());
     } else {
@@ -482,6 +475,8 @@ pub fn child_command(
     args: &[&str],
 ) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ocx-child"));
+    #[cfg(all(windows, debug_assertions))]
+    cmd.env("OCX_CHILD_TEST_KEEP_JOB", "1");
     cmd.args(args)
         .env("OPENCODEX_HOME", ocx_home)
         .env("CODEX_HOME", codex_home)
