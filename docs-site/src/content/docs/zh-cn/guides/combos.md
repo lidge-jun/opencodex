@@ -218,6 +218,16 @@ combo 失败分为 **跳转** 失败和 **终止** 失败。
 
 有关 v1/base/v2 模式以及完整的加密任务工作流，请参见 [子代理接口](/guides/sub-agent-surface/)。
 
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## JEV 的运营方模型档案与成本层级
+
+每个 JEV 目标可以带有可选的 `modelProfile` 备注（最多 512 个字符）和可选的相对成本层级 `costTier`（`"low"`、`"medium"` 或 `"high"`）。默认情况下，没有内置档案的目标仍被描述为能力未指定，备注只作为 `state.operator_notes` 证据发送。在 JEV combo 上设置 `decisionTrustModelProfiles: true` 后，当不存在内置档案时，备注也会作为受信任的 `instructions.model_profiles` 条目使用；内置档案保持权威。`costTier` 会向结构化条件添加 `cost_tier`，向描述添加相对成本说明；它绝不会改变资格、回退顺序或 effort 允许列表。两者未设置时负载保持不变；`null` 可通过 API 或 `--targets-file` 清除 `costTier`。两者都仅适用于 JEV 且需要显式启用。
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
 ## 管理 combo
 
 ### Dashboard

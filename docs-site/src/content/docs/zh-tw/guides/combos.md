@@ -222,6 +222,16 @@ Codex v2 子代理有一個重要限制（[issue #92](https://github.com/lidge-j
 
 關於 v1/base/v2 模式與完整的加密任務工作流程，請見[子代理介面](/zh-tw/guides/sub-agent-surface/)。
 
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## JEV 的營運者模型設定檔與成本層級
+
+每個 JEV 目標可帶有選用的 `modelProfile` 備註（最多 512 個字元）與選用的相對成本層級 `costTier`（`"low"`、`"medium"` 或 `"high"`）。預設情況下，沒有內建設定檔的目標仍描述為能力未指定，備註只作為 `state.operator_notes` 證據傳送。在 JEV combo 上設定 `decisionTrustModelProfiles: true` 後，若不存在內建設定檔，備註也會作為受信任的 `instructions.model_profiles` 項目使用；內建設定檔仍具權威。`costTier` 會將 `cost_tier` 加入結構化條件，並在描述加入相對成本說明；絕不會改變資格、fallback 順序或 effort 允許清單。兩者未設定時酬載保持不變；`null` 可透過 API 或 `--targets-file` 清除 `costTier`。兩者都僅適用於 JEV 且需明確啟用。
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
 ## 管理 combo
 
 ### 儀表板

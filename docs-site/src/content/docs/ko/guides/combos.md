@@ -200,6 +200,16 @@ Codex v2 서브에이전트에는 중요한 제한이 하나 있습니다([issue
 
 v1/base/v2 모드와 암호화된 작업의 전체 흐름은 [Sub-agent Surface](/guides/sub-agent-surface/)를 보십시오.
 
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## JEV 운영자 모델 프로필과 비용 등급
+
+각 JEV 대상은 선택적 `modelProfile` 노트(최대 512자)와 선택적 상대 비용 등급 `costTier`(`"low"`, `"medium"`, `"high"`)를 가질 수 있습니다. 기본적으로 내장 프로필이 없는 대상은 기능 미지정으로 설명되며 노트는 `state.operator_notes` 증거로만 전송됩니다. JEV 콤보에 `decisionTrustModelProfiles: true`를 설정하면 내장 프로필이 없을 때 노트를 신뢰할 수 있는 `instructions.model_profiles` 항목으로도 사용합니다. 내장 프로필이 계속 우선합니다. `costTier`는 구조화 기준에 `cost_tier`를 추가하고 설명에 상대 비용 조항을 추가하며 적격성, fallback 순서, effort 허용 목록을 변경하지 않습니다. 둘 다 생략하면 페이로드가 그대로이며 `null`은 API 또는 `--targets-file`에서 `costTier`를 지웁니다. 모두 JEV 전용 opt-in입니다.
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
 ## 콤보 관리
 
 ### 대시보드

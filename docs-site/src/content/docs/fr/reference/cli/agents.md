@@ -90,6 +90,11 @@ Les itinéraires OpenAI qualifiés par le compte restent distincts, tandis que l
 Lisez le contrat de sécurité et de visibilité dans le guide avant d'activer le couple de compatibilité.
 
 Voir [Combos](/fr/guides/combos/) pour le comportement de routage et les conseils de configuration.
+`ocx combo set <id> --decision-trust-model-profiles on|off|-` (JEV uniquement) contrôle la confiance
+accordée aux notes `modelProfile` comme entrées `instructions.model_profiles` lorsqu’aucun profil
+intégré n’existe ; les profils intégrés restent prioritaires. Un fichier `--targets-file` accepte
+aussi `costTier` (`"low"`, `"medium"`, `"high"` ou `null` pour l’effacer). Voir
+[profils de modèle de l’opérateur et niveaux de coût](/fr/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev).
 
 ## Observabilité et débogage
 

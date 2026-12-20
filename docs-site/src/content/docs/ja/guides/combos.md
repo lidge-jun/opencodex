@@ -188,6 +188,16 @@ Codex v2 サブエージェントには重要な制限が 1 つあります ([�
 
 v1/base/v2 モードと完全な暗号化タスクのワークフローについては、[サブエージェントサーフェス](/guides/sub-agent-surface/) を参照してください。
 
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## JEV のオペレーター モデル プロファイルとコスト ティア
+
+各 JEV ターゲットは任意の `modelProfile` メモ (最大 512 文字) と任意の相対コスト ティア `costTier` (`"low"`、`"medium"`、`"high"`) を持てます。既定では、組み込みプロファイルのないターゲットは機能未指定のまま説明され、メモは `state.operator_notes` の証拠としてのみ送信されます。JEV コンボで `decisionTrustModelProfiles: true` を設定すると、組み込みプロファイルがない場合にメモを信頼された `instructions.model_profiles` エントリとしても使用します。組み込みプロファイルは引き続き優先されます。`costTier` は構造化基準に `cost_tier` を、説明に相対コスト条項を追加し、適格性、フォールバック順、effort 許可リストを変更しません。省略時は両フィールドともペイロードを変更せず、`null` は API または `--targets-file` で `costTier` を消去します。どちらも JEV 専用の opt-in です。
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
 ## コンボを管理する
 
 ### ダッシュボード

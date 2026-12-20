@@ -307,6 +307,16 @@ Dört kurtarma seçeneğiniz vardır:
 v1/base/v2 modları ve tam şifrelenmiş görev iş akışı için [Alt Ajan
 Arayüzü](/tr/guides/sub-agent-surface/) sayfasına bakın.
 
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## JEV için operatör model profilleri ve maliyet katmanları
+
+Her JEV hedefi isteğe bağlı bir `modelProfile` notu (en fazla 512 karakter) ve isteğe bağlı göreli maliyet katmanı `costTier` (`"low"`, `"medium"` veya `"high"`) taşıyabilir. Varsayılan olarak yerleşik profili olmayan bir hedef yetenekleri belirtilmemiş olarak tanımlanır ve not yalnızca `state.operator_notes` kanıtı olarak gönderilir. JEV kombosunda `decisionTrustModelProfiles: true` ayarlandığında, yerleşik profil yoksa not güvenilir `instructions.model_profiles` girdisi olarak da kullanılır; yerleşik profiller yetkili kalır. `costTier`, yapılandırılmış ölçütlere `cost_tier` ve açıklamalara göreli maliyet ifadesi ekler; uygunluğu, yedekleme sırasını veya effort izin listelerini değiştirmez. İkisi de atlandığında yük değişmeden kalır; `null`, API veya `--targets-file` ile `costTier` değerini temizler. Her ikisi de yalnızca JEV içindir ve isteğe bağlıdır.
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
 ## Komboları yönetme
 
 ### Kontrol Paneli

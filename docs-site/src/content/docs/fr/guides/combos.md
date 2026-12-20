@@ -314,6 +314,16 @@ Vous disposez de quatre options de récupération :
 Voir [Surface sous-agent](/fr/guides/sub-agent-surface/) pour les modes v1/base/v2 et le chiffrement complet
 flux de travail des tâches.
 
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## Profils de modèle de l’opérateur et niveaux de coût pour JEV
+
+Chaque cible JEV accepte une note facultative `modelProfile` (512 caractères maximum) et un niveau de coût relatif facultatif `costTier` (`"low"`, `"medium"` ou `"high"`). Par défaut, une cible sans profil intégré reste décrite comme ayant des capacités non spécifiées et la note n’est envoyée que comme preuve `state.operator_notes`. Définissez `decisionTrustModelProfiles: true` sur un combo JEV pour utiliser aussi la note comme entrée fiable `instructions.model_profiles` lorsque aucun profil intégré n’existe ; les profils intégrés restent prioritaires. `costTier` ajoute `cost_tier` aux critères structurés et une clause de coût relatif aux descriptions d’options ; il ne change jamais l’éligibilité, l’ordre de repli ni les listes d’effort. Omis, les deux champs laissent la charge utile inchangée ; `null` efface `costTier` via l’API ou `--targets-file`. Les deux sont réservés à JEV et opt-in.
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
 ## Gérer les combos
 
 ### Tableau de bord

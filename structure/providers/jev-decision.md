@@ -79,7 +79,7 @@ When routing to a Decisions endpoint (`isDecisionsEndpoint`), `formatDecisionsIn
 a formatted plain-text `input` string: `Task:` with user task text, `Signals:` (`has_image`, `tool_history`
 when present), `Recent Assistant:` prior assistant text, and `Recent Tool Call:` / `Tool Output:` from step
 history. Route choices are sent in `questions` as `{ value, description }` entries, joining target criterion
-descriptions with operator `modelProfile` notes when configured.
+descriptions (including optional relative cost-tier clauses) with operator `modelProfile` notes when configured.
 
 Answer selection and probability validation (`parseJevDecision` in `src/combos/jev.ts`):
 The parser accepts answers as an object (`payload.answers.route`) or an array (`payload.answers`),
@@ -283,6 +283,17 @@ JEV decision, keyed by target; built-in `instructions.model_profiles` and the
 target/effort allowlist stay authoritative. The note reaches TypeSafe with each
 applicable decision, so operators must keep secrets and private paths out of it.
 An absent note leaves the prior decision payload shape intact.
+`decisionTrustModelProfiles: true` is the JEV-only opt-in that also uses a target's
+trimmed note as its `instructions.model_profiles` entry when no built-in profile
+applies; built-in profiles still win, and the model backend appends the resolved profile
+to each option description only when enabled. Absent or false keeps the payload
+unchanged. The optional `targets[].costTier` (`"low"`, `"medium"` or `"high"`) is
+validated at the same input boundary and stored sparsely; `null` clears management
+input. When present it projects as `cost_tier` on structured criteria, adds a relative
+cost clause to descriptive criteria and option descriptions, and adds cost guidance to
+the question, Decisions and model-backend instructions. No cost tier leaves every
+payload byte unchanged. Neither field alters eligibility, fallback order, effort
+allowlists, or the 64 KiB request cap behavior.
 
 `src/server/responses/core-combo.ts` computes current eligibility and asks JEV once for the initial pick.
 Candidate enumeration carries the initial pick's request-scoped cooldown reservation and cannot

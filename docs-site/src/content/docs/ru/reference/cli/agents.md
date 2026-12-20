@@ -74,6 +74,7 @@ ocx route combo set reliable --targets ark/model-a:2,openai/gpt-5.5
 ```
 
 О поведении маршрутизации и рекомендациях по конфигурации см. [Combos](/guides/combos/).
+`ocx combo set <id> --decision-trust-model-profiles on|off|-` (только JEV) управляет тем, использовать ли заметку `modelProfile` как доверенную запись `instructions.model_profiles`, когда встроенного профиля нет; встроенные профили остаются приоритетными. `--targets-file` также принимает `costTier` (`"low"`, `"medium"`, `"high"` или `null` для очистки). См. [профили моделей оператора и уровни стоимости](/ru/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev).
 
 ## Observability и debug
 
