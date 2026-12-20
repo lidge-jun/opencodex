@@ -75,7 +75,8 @@ const LINK_MANAGEMENT_READ_PATHS: &[&str] = &[
 const FORBIDDEN_MANAGEMENT_QUERY_KEYS: &[&str] = &["refresh", "reload", "force", "quota"];
 
 fn canonical_path(path: &str) -> bool {
-    if path.contains("//")
+    if path.ends_with('/')
+        || path.contains("//")
         || path
             .bytes()
             .any(|b| b == b'\\' || b == b'#' || b.is_ascii_control())
@@ -88,7 +89,13 @@ fn canonical_path(path: &str) -> bool {
         let mut i = 0;
         let mut only_dots = true;
         while i < bytes.len() {
-            if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if bytes[i] == b'%' {
+                if i + 2 >= bytes.len()
+                    || !bytes[i + 1].is_ascii_hexdigit()
+                    || !bytes[i + 2].is_ascii_hexdigit()
+                {
+                    return false;
+                }
                 let code = [
                     bytes[i + 1].to_ascii_lowercase(),
                     bytes[i + 2].to_ascii_lowercase(),
@@ -330,6 +337,13 @@ fn providers_and_models_page_reads_relay() {
 #[test]
 fn rejects_noncanonical_paths_before_classification() {
     for path in [
+        "/v1/opencodex/artifacts/",
+        "/v1/opencodex/artifacts/a/",
+        "/v1/opencodex/artifacts/%2%2f",
+        "/v1/opencodex/artifacts/%",
+        "/v1/opencodex/artifacts/%2",
+        "/v1/opencodex/artifacts/%zz",
+        "/v1/opencodex/artifacts/%%2f",
         "/v1/opencodex/artifacts/../x",
         "/v1/opencodex/artifacts/./x",
         "/v1/opencodex/artifacts/%2e%2E/x",

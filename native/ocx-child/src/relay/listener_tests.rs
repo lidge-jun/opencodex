@@ -137,6 +137,13 @@ fn noncanonical_data_targets_never_contact_home() {
     accepted.join().unwrap();
     let unknown_response = request("/unknown");
     for path in [
+        "/v1/opencodex/artifacts/",
+        "/v1/opencodex/artifacts/a/",
+        "/v1/opencodex/artifacts/%2%2f",
+        "/v1/opencodex/artifacts/%",
+        "/v1/opencodex/artifacts/%2",
+        "/v1/opencodex/artifacts/%zz",
+        "/v1/opencodex/artifacts/%%2f",
         "/v1/opencodex/artifacts/../../link-management/api/providers",
         "/v1/opencodex/artifacts/./x",
         "/v1/opencodex/artifacts/%2e%2E/x",
