@@ -343,8 +343,9 @@ If a service wrapper started outside the service, end it first. Then, in a sessi
 choose **Stop proxy** in the tray menu and select **Install update** again; a plain retry can meet
 the runtime the app has already brought back. Without a tray icon, there is no tray Stop control:
 use the terminal update command described below to finish the update without the app window. If it
-exits 0, quit and reopen the Desktop app to load the updated version. If it exits 2, run the restart
-command it prints, then check the running version with `ocx status`.
+exits 0, complete any Windows restart it requests, then quit and reopen the Desktop app to load the
+updated version. If it exits 2, follow the recovery action it reports, then check the running version
+with `ocx status`; once recovery succeeds, quit and reopen the Desktop app.
 AppImage installations have no `ocx update --desktop` path; use the app's own updater only.
 The app also brings back the proxy it stopped for
 the install, so a failed update does not leave Codex without one. This page also works on Linux when the
