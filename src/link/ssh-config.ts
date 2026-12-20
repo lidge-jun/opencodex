@@ -142,7 +142,7 @@ function normalizeIncludeGlob(pattern: string): string {
       // Keep a malformed suffix intact: generated quoting must not close its class.
       return normalized + pattern.slice(i);
     }
-    // Character classes work on both Bun versions, without enabling 1.4.4's extglobs.
+    // Character classes work on the pinned Bun runtime, without enabling its extglobs.
     normalized += char === "(" ? "[(]" : char === "{" ? "[{]" : char;
   }
   return normalized;
