@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { isCanonicalCodexResponsesUrl } from "../server/responses/request-compression";
+import { isCanonicalCodexResponsesUrl } from "./canonical-codex-url";
 import { socks5Fetch } from "./socks5-fetch";
 
 // The runtime fetch this process started with. Injected or mocked transports replace
