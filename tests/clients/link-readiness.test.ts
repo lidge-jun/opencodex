@@ -56,6 +56,8 @@ test("a Child-initiated link is ready only while its tunnel is connected and the
     [tunnel({ kind: "connected", since: 1 }, "home_not_ready"), { ready: true }],
     [tunnel({ kind: "connected", since: 1 }, "home_unreachable"), { ready: false, reason: "home_unreachable" }],
     [tunnel({ kind: "connected", since: 1 }, "unauthorized"), { ready: false, reason: "home_unauthorized" }],
+    [tunnel({ kind: "connecting", since: 1 }, "unauthorized"), { ready: false, reason: "home_unauthorized" }],
+    [tunnel({ kind: "connecting", since: 1 }, "home_unreachable"), { ready: false, reason: "tunnel_connecting" }],
     [tunnel({ kind: "connecting", since: 1 }), { ready: false, reason: "tunnel_connecting" }],
     [tunnel({ kind: "reconnecting", since: 1, attempt: 2, retryAt: 9, inFlight: false }), { ready: false, reason: "tunnel_connecting" }],
     [tunnel({ kind: "failed", since: 1, reason: "forward", retryAt: 9, inFlight: true }), { ready: false, reason: "tunnel_connecting" }],

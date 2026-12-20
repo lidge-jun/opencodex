@@ -52,9 +52,9 @@ export function clientInitiatedLinkReadiness(status: ClientLinkSupervisorStatus)
   if (status.kind === "failed") return notReady("sidecar_invalid");
   if (status.kind === "stopped") return notReady("tunnel_idle");
   const { state, probe } = status;
+  if ((state.kind === "connecting" || state.kind === "connected") && probe === "unauthorized") return notReady("home_unauthorized");
   if (state.kind === "connected") {
     if (probe === "home_unreachable") return notReady("home_unreachable");
-    if (probe === "unauthorized") return notReady("home_unauthorized");
     return READY;
   }
   if (state.kind === "connecting" || state.kind === "reconnecting") return notReady("tunnel_connecting");
