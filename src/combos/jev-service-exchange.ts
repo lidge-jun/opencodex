@@ -38,6 +38,21 @@ const JEV_OUTBOUND_DEPENDENCIES = {
 /** Every non-applied outcome of one exchange: a local refusal, a transport failure or an invalid answer. */
 export type JevDecisionFailureGate = Exclude<JevDecision["gate"], "apply">;
 
+/** Gates a local question builder may return before the exchange sends anything. */
+export type JevDecisionPreparationGate = Extract<JevDecisionFailureGate, "no_choices" | "no_state" | "invalid">;
+
+/**
+ * Internal origin of a failed exchange. Public decision gates stay unchanged; this separates
+ * row configuration, destination denial, local question refusal and remote answer failures for
+ * callers that must decide whether another backend may be tried.
+ */
+export type JevDecisionFailureKind = "configuration" | "authorization" | "preparation" | "answer" | "transport";
+
+export interface JevDecisionFailure {
+  gate: JevDecisionFailureGate;
+  kind: JevDecisionFailureKind;
+}
+
 /**
  * Transport options shared with the route resolver. `signal` is the caller's cancellation and always
  * rejects with its own reason; `timeoutMs` is the separate decision deadline that yields a `timeout` gate.
@@ -165,17 +180,19 @@ function jevDecisionEndpoint(
 
 /** Run the question builder: a refusal keeps its gate; a throw or an over-cap body is `invalid`. */
 function prepareRequestBody(
-  prepare: (endpoint: JevDecisionEndpointShape) => { body: string } | JevDecisionFailureGate,
+  prepare: (endpoint: JevDecisionEndpointShape) => { body: string } | JevDecisionPreparationGate,
   shape: JevDecisionEndpointShape,
-): { body: string } | { gate: JevDecisionFailureGate } {
+): { body: string } | JevDecisionFailure {
   try {
     const prepared = prepare(shape);
-    if (typeof prepared === "string") return { gate: prepared };
+    if (typeof prepared === "string") return { gate: prepared, kind: "preparation" };
     const body = prepared.body;
-    if (new TextEncoder().encode(body).byteLength > JEV_MAX_REQUEST_BYTES) return { gate: "invalid" };
+    if (new TextEncoder().encode(body).byteLength > JEV_MAX_REQUEST_BYTES) {
+      return { gate: "invalid", kind: "preparation" };
+    }
     return { body };
   } catch {
-    return { gate: "invalid" };
+    return { gate: "invalid", kind: "preparation" };
   }
 }
 
@@ -193,9 +210,9 @@ function prepareRequestBody(
  */
 export async function exchangeJevDecision<T>(
   options: JevServiceExchangeOptions,
-  prepare: (endpoint: JevDecisionEndpointShape) => { body: string } | JevDecisionFailureGate,
+  prepare: (endpoint: JevDecisionEndpointShape) => { body: string } | JevDecisionPreparationGate,
   parse: (payload: unknown) => T,
-): Promise<{ value: T } | { gate: JevDecisionFailureGate }> {
+): Promise<{ value: T } | JevDecisionFailure> {
   if (options.signal?.aborted) throw options.signal.reason;
 
   let endpoint: JevDecisionEndpoint | undefined | null;
@@ -207,8 +224,8 @@ export async function exchangeJevDecision<T>(
     throw error;
   }
   if (options.signal?.aborted) throw options.signal.reason;
-  if (endpoint === null) return { gate: "invalid" };
-  if (!endpoint) return { gate: "missing_key" };
+  if (endpoint === null) return { gate: "invalid", kind: "authorization" };
+  if (!endpoint) return { gate: "missing_key", kind: "configuration" };
 
   const request = prepareRequestBody(prepare, { model: endpoint.model, descriptiveCriteria: endpoint.descriptiveCriteria, ...(isDecisionsEndpoint(endpoint.url) ? { url: endpoint.url } : {}) });
   if (options.signal?.aborted) throw options.signal.reason;
@@ -241,11 +258,11 @@ export async function exchangeJevDecision<T>(
 
     const redirectError = await providerRedirectError(response, endpoint.url);
     if (options.signal?.aborted) throw options.signal.reason;
-    if (redirectError) return { gate: "redirect" };
+    if (redirectError) return { gate: "redirect", kind: "transport" };
     if (!response.ok) {
       try { void response.body?.cancel().catch(() => undefined); } catch { /* best effort */ }
       if (options.signal?.aborted) throw options.signal.reason;
-      return { gate: "http" };
+      return { gate: "http", kind: "transport" };
     }
 
     const bounded = await readBoundedResponseBytes(response, {
@@ -253,14 +270,14 @@ export async function exchangeJevDecision<T>(
       signal,
     });
     if (options.signal?.aborted) throw options.signal.reason;
-    if (bounded.oversized) return { gate: "malformed" };
+    if (bounded.oversized) return { gate: "malformed", kind: "answer" };
 
     let payload: unknown;
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bounded.bytes);
       payload = JSON.parse(text);
     } catch {
-      return { gate: "malformed" };
+      return { gate: "malformed", kind: "answer" };
     }
 
     let parsed: T;
@@ -268,7 +285,7 @@ export async function exchangeJevDecision<T>(
       parsed = parse(payload);
     } catch {
       if (options.signal?.aborted) throw options.signal.reason;
-      return { gate: "invalid" };
+      return { gate: "invalid", kind: "answer" };
     }
     if (options.signal?.aborted) throw options.signal.reason;
     return { value: parsed };
@@ -276,8 +293,8 @@ export async function exchangeJevDecision<T>(
     if (options.signal?.aborted) throw options.signal.reason;
     if (timeoutSignal.aborted
       || (error instanceof DOMException && error.name === "TimeoutError")) {
-      return { gate: "timeout" };
+      return { gate: "timeout", kind: "transport" };
     }
-    return { gate: "network" };
+    return { gate: "network", kind: "transport" };
   }
 }
