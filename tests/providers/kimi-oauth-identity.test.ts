@@ -6,7 +6,7 @@ import { clearModelCache } from "../../src/codex/model-cache";
 import { identityFromKimiTokens, refreshKimiToken } from "../../src/oauth/kimi";
 import { getAccountSet, getCredential, listAccounts, markAccountNeedsReauth, saveCredential, setActiveAccount } from "../../src/oauth/store";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
-import { knownModelIdsForProvider } from "../../src/router";
+import { knownModelIdsForProvider, routedCatalogAuthority } from "../../src/router";
 import { refreshProviderDiscovery } from "../../src/server/management/model-rows";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -646,5 +646,18 @@ describe("Kimi account-scoped live catalog isolation", () => {
       authHeader("synthetic-kimi-access-reauth-a"),
       authHeader("synthetic-kimi-access-reauth-a"),
     ]);
+  });
+
+  test("provisional refresh authority treats a needsReauth credential inside the refresh window as unresolved", async () => {
+    await saveCredential("kimi", {
+      access: "synthetic-kimi-access-skew",
+      refresh: "synthetic-kimi-refresh-skew",
+      expires: Date.now() + 30_000,
+      accountId: "synthetic-kimi-user-skew",
+    });
+    const id = getAccountSet("kimi")!.activeAccountId;
+    await markAccountNeedsReauth("kimi", id, true);
+    const provider = kimiProvider((async () => new Response("unexpected", { status: 500 })) as typeof globalThis.fetch);
+    expect(routedCatalogAuthority("kimi", provider, { includeNeedsReauth: true })).toBeUndefined();
   });
 });

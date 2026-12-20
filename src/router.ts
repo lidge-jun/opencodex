@@ -2,6 +2,7 @@ import { isBareOpenAiFamilyModel } from "./codex/control-plane-models";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "./types";
 import { createHash } from "node:crypto";
 import { credentialGeneration, peekAuthStore } from "./oauth/store";
+import { REFRESH_SKEW_MS } from "./oauth/refresh-policy";
 import { oauthCredentialSlot } from "./oauth/credential-siblings";
 import { kimiCatalogAuthority } from "./providers/kimi-catalog-authority";
 import { resolveDevinApiBaseUrl, validateDevinApiBaseUrl } from "./oauth/devin/api-base";
@@ -173,9 +174,13 @@ export function routedCatalogAuthority(
   if (routed.authMode === "oauth") {
     const set = peekAuthStore()[oauthCredentialSlot(provName)];
     const account = set?.accounts.find(row => row.id === set.activeAccountId);
+    const now = Date.now();
     if (!account || !Number.isFinite(account.credential.expires)
-      || account.credential.expires <= Date.now()
-      || (account.needsReauth && !options.includeNeedsReauth)) return undefined;
+      || account.credential.expires <= now) return undefined;
+    if (account.needsReauth
+      && (!options.includeNeedsReauth || account.credential.expires <= now + REFRESH_SKEW_MS)) {
+      return undefined;
+    }
     key = account.credential.access;
     oauthAccountId = account.id;
     oauthGeneration = credentialGeneration(account.credential);
