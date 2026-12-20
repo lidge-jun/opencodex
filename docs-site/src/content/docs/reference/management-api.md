@@ -293,6 +293,11 @@ See [Codex prompt layers](/guides/codex-prompt/) for the layer model and the key
 
 ### Logs, usage, and storage
 
+In `GET /api/request-history` and `ocx logs history --json`, compare `index.indexedOffset`
+with `index.sourceSize` to check how many bytes of the ledger snapshot the index processed.
+An unterminated final line leaves the offset below the snapshot size. Equal values mean the
+index reached the end of the snapshot. Invalid rows may still have been skipped.
+
 Request logs retain `servedModel` when the upstream identifies the model that answered, and
 `wireModel` when the model sent upstream differs from the client-facing model. The dashboard
 shows `wire → served` when those identities differ; its tooltip preserves both values. Missing
@@ -1394,6 +1399,16 @@ Anthropic OAuth only; `{ provider: "anthropic", accountId, threshold }` accepts 
 Account-list DTOs include `autoSwitchThresholdOverride` (integer/null), `autoSwitchThreshold` (pool default), and `effectiveAutoSwitchThreshold`. 0 disables usage-driven switching only; it never disables pause or 429 recovery.
 
 HTTP: 400 invalid/unsupported; 404 missing account; `oauth_mutation_busy` on lock contention.
+
+## Anthropic account selection order
+
+`PUT /api/oauth/accounts/priority`
+
+Anthropic OAuth only; `{ provider: "anthropic", accountId, priority }` accepts an integer -100–100 (higher is used earlier) or null to reset to the default 0. It is the same value contract as `PUT /api/codex-auth/accounts/priority`. The response is `{ ok, provider, accountId, priority }` with the stored value. The order survives restart and is removed with the account.
+
+Account-list DTOs include the normalized `priority`. A new session or a recovery pick uses the highest order tier that still has an account under its usage threshold; the pool strategy chooses inside that tier. Sessions already bound to an account, a manual selection, a strict model route, and a disabled pool are unaffected.
+
+HTTP: 400 invalid/unsupported; 404 missing account.
 
 ### Forced Claude Code subagent model
 

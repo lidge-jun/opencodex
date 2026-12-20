@@ -1,4 +1,5 @@
 import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString, redactSecrets } from "../../lib/redact";
+import { isResolvedProviderHeaderSecret, resolvedProviderHeaderSecretsWithin } from "../../providers/provider-header-resolve";
 import {
   CREDENTIAL_SUBSTRING_MIN_LENGTH,
   SENT_VALUE_GUARD_SCAN_CHARS,
@@ -17,7 +18,10 @@ import { isReplayRefusalCode } from "../../lib/upstream-retry";
  * A custom header carries a credential when a credential word is a whole segment of its name
  * (x-auth-token, x-proxy-secret), so a name that merely contains one (x-author) is not swept in.
  */
-const CREDENTIAL_HEADER_SEGMENT = /(?:^|[-_])(?:api[-_]?key|secret|passwd|password|credentials?|auth|token)(?:$|[-_])/i;
+// `key` alone covers vendor names such as Azure APIM's `ocp-apim-subscription-key`.
+const CREDENTIAL_HEADER_SEGMENT = /(?:^|[-_])(?:api[-_]?key|key|secret|passwd|password|credentials?|auth|token)(?:$|[-_])/i;
+// Protocol headers carry fixed vocabulary, never a credential, even when every value is masked.
+const PROTOCOL_HEADER = /^(?:content-type|accept|accept-encoding|user-agent)$/i;
 /** A split-out part made only of letters, dots and underscores reads as protocol vocabulary (response, type). */
 const PROTOCOL_WORD = /^[A-Za-z._]+$/;
 /** An SSE event line naming a protocol event, which masking never rewrites. */
@@ -92,9 +96,13 @@ function keepPolicyEvidence(original: unknown, masked: unknown): unknown {
  * to occur in copy by chance and is not a protocol word. The full credential is masked at any
  * length. Spans are merged before replacement, so overlapping credentials leave nothing between them.
  */
-export function createOutboundCredentialMask(outboundHeaders: Record<string, string>): (text: string) => string {
+export function createOutboundCredentialMask(
+  outboundHeaders: Record<string, string>,
+  options: { includeAllValues?: boolean } = {},
+): (text: string) => string {
   const secrets = Object.entries(outboundHeaders)
-    .filter(([name]) => SENSITIVE_KEY_PATTERN.test(name) || CREDENTIAL_HEADER_SEGMENT.test(name))
+    .filter(([name, value]) => (options.includeAllValues === true && !PROTOCOL_HEADER.test(name))
+      || SENSITIVE_KEY_PATTERN.test(name) || CREDENTIAL_HEADER_SEGMENT.test(name) || isResolvedProviderHeaderSecret(value))
     .flatMap(([name, value]) => {
       const credential = /^(?:authorization|proxy-authorization)$/i.test(name)
         ? value.replace(/^\S+\s+/, "")
@@ -104,8 +112,11 @@ export function createOutboundCredentialMask(outboundHeaders: Record<string, str
         .filter(part => part.length >= CREDENTIAL_SUBSTRING_MIN_LENGTH && !PROTOCOL_WORD.test(part))]);
       return [...parts].flatMap(withEscapedSpelling);
     });
+  // A resolved environment value stays a secret after a merge joins it with other values
+  // (for example a configured anthropic-beta combined with caller betas).
+  const embedded = Object.values(outboundHeaders).flatMap(resolvedProviderHeaderSecretsWithin).flatMap(withEscapedSpelling);
   // Indexed once per request: masking each string of a frame is then linear in that string alone.
-  const index = new SecretIndex(secrets);
+  const index = new SecretIndex([...secrets, ...embedded]);
   return (text) => maskSecretSpans(text, REDACTED_SECRET, index);
 }
 

@@ -20,7 +20,7 @@ function page(overrides: Record<string, unknown> = {}): Record<string, unknown> 
     ],
     hasMore: true,
     nextCursor: "cursor-2",
-    index: { indexedRows: 9, schemaVersion: 1 },
+    index: { indexedRows: 9, schemaVersion: 1, indexedOffset: 1024, sourceSize: 1040 },
     ...overrides,
   };
 }
@@ -98,6 +98,7 @@ describe("ocx logs history", () => {
     const parsed = JSON.parse(json.out) as { nextCursor: string; entries: unknown[] };
     expect(parsed.nextCursor).toBe("cursor-2");
     expect(parsed.entries).toHaveLength(1);
+    expect(parsed).toMatchObject({ index: page().index });
 
     const jsonl = await run(["logs", "history", "--jsonl"], page());
     expect(jsonl.code).toBe(0);

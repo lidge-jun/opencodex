@@ -302,9 +302,14 @@ export async function stopWindowsServiceChecked(
         // fits before the time reserved for every later step. The stop binds to that second read
         // alone; a second failure of any kind refuses as before, with nothing changed.
         const unreadable = (!snapshot.ok && !snapshot.timedOut && !snapshot.denied) || (snapshot.ok && snapshot.value === null);
-        if (unreadable && options.admission?.preUpdate && bindDeadline !== undefined && bindCap() >= C.enumeration) {
-          bindMs = bindCap();
-          snapshot = await runCapped(clock, bindMs, deps.enumerate);
+        if (unreadable && options.admission?.preUpdate && bindDeadline !== undefined) {
+          // Sample once: the same remaining budget must both admit a whole enumeration cap and
+          // dispatch it, so a clock tick between the guard and the call cannot shorten the reread.
+          const rereadMs = bindCap();
+          if (rereadMs >= C.enumeration) {
+            bindMs = rereadMs;
+            snapshot = await runCapped(clock, bindMs, deps.enumerate);
+          }
         }
         if (!snapshot.ok || snapshot.value === null) {
           if (!snapshot.ok && snapshot.denied) return finish("denied", "access-denied", "Windows denied access to the process list");
