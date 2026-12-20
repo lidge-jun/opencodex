@@ -241,7 +241,9 @@ describe("Claude CLI Responses structured output over HTTP", () => {
           max_tokens: 16,
           stream: false,
           messages: [{ role: "user", content: "return a record" }],
-          output_config: { format: { type: "json_schema", schema: strictSchema } },
+          output_config: { format: { type: "json_schema", schema: {
+            type: "object", properties: { id: { type: "string", format: "email" } }, required: ["id"],
+          } } },
         }),
       }), config(), { model: "", provider: "" });
       expect(messages.status).toBe(400);

@@ -1551,13 +1551,13 @@ async function executeTurnOnProcess(ctx: {
               deferredResultDone?.usage ?? state.partialUsage,
               diagnostics,
             );
-            emitOnce({
+            const delivered = emitOnce({
               type: "done",
               stopReason: "tool_use",
               endTurn: false,
               ...(terminalUsage ? { usage: terminalUsage } : {}),
             });
-            finishTurn("tool_use_parked");
+            finishTurn(delivered?.type === "done" ? "tool_use_parked" : "incomplete");
             return;
           }
         } catch (err) {

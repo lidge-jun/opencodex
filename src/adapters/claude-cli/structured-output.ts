@@ -361,7 +361,7 @@ export function prepareClaudeStructuredOutput(parsed: OcxParsedRequest): ClaudeS
   }
   const schema = format.schema;
   validateSchemaStructure(schema);
-  const strict = format.strict === true || parsed._structuredOutputConformance === true;
+  const strict = format.strict === true;
   if (strict && !satisfiesOpenAiStrictSchema(schema)) {
     throw new ClaudeStructuredOutputSchemaError(
       "Claude Code CLI does not support this structured output schema: strict mode requires every object to declare properties, required and additionalProperties: false.",

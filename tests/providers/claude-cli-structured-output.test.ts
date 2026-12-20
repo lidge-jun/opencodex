@@ -126,11 +126,21 @@ describe("Claude CLI structured output admission", () => {
     });
   });
 
-  test("a Messages json_schema conformance flag applies strict admission", () => {
-    expect(() => prepareClaudeStructuredOutput(parsed({
-      options: { textFormat: { type: "json_schema", name: "fixture", schema: { type: "object", properties: { optional: { type: "string" } } } } },
+  test("a Messages json_schema conformance flag keeps optional properties non-strict", () => {
+    const schema = {
+      type: "object",
+      properties: { answer: { type: "string" }, note: { type: "string" } },
+      required: ["answer"],
+      additionalProperties: false,
+    };
+    const spec = prepareClaudeStructuredOutput(parsed({
+      options: { textFormat: { type: "json_schema", name: "fixture", schema } },
       _structuredOutputConformance: true,
-    }))).toThrow("strict mode");
+    }))!;
+    expect(spec.strict).toBe(false);
+    expect(spec.validateFinalText('{"answer":"ok"}')).toEqual({ ok: true });
+    expect(spec.validateFinalText('{"answer":"ok","note":"optional"}')).toEqual({ ok: true });
+    expect(spec.validateFinalText('{"answer":"ok","extra":true}')).toMatchObject({ ok: false });
   });
 
   test("a strict certifiable Core schema is accepted and its guidance uses the normalized schema", () => {
@@ -362,12 +372,9 @@ describe("Claude CLI structured output integration", () => {
 
   test("schema cancellation terminates the CLI and drops buffered text", async () => {
     const abort = new AbortController();
-    let textBuffered!: () => void;
-    const buffered = new Promise<void>(resolve => { textBuffered = resolve; });
     async function* stdoutFrames(): AsyncGenerator<Uint8Array> {
       yield systemInit;
       yield textDelta('{"answer":"partial"}');
-      textBuffered();
       await new Promise<void>(resolve => {
         if (abort.signal.aborted) resolve();
         else abort.signal.addEventListener("abort", () => resolve(), { once: true });
@@ -387,14 +394,18 @@ describe("Claude CLI structured output integration", () => {
       killGraceMs: 20,
     });
     const events: AdapterEvent[] = [];
+    const heartbeat = Promise.withResolvers<void>();
     const request = parsed({ options: { textFormat: { type: "json_schema", name: "answer", schema: {
       type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false,
     } } } });
-    const turn = adapter.runTurn!(request, incoming(abort.signal), event => events.push(event));
+    const turn = adapter.runTurn!(request, incoming(abort.signal), event => {
+      events.push(event);
+      if (event.type === "heartbeat") heartbeat.resolve();
+    });
     await spawnSeen;
-    await buffered;
+    await heartbeat.promise;
     expect(child.killed).toBe(false);
-    expect(events).toEqual([]);
+    expect(events.some(event => event.type === "text_delta" || event.type === "done")).toBe(false);
     abort.abort();
     await turn;
     expect(child.killed).toBe(true);
