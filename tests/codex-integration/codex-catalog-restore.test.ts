@@ -85,7 +85,7 @@ describe("Codex catalog restore", () => {
       const stopped = runScript(codexHome, opencodexHome, `
         import { loadConfig, saveConfig } from "./src/config";
         import { restoreNativeCodex, restoreNativeCodexAsync } from "./src/codex/inject";
-        saveConfig({ ...loadConfig(), runtimeRole: "hub" });
+        saveConfig({ ...loadConfig(), runtimeRole: "hub", codexAccountNamespaces: { work: "@main" } });
         const options = { stopping: true };
         const result = ${mode === "sync" ? "restoreNativeCodex(options)" : "await restoreNativeCodexAsync(options)"};
         console.log(JSON.stringify(result.artifacts.catalog));
@@ -128,6 +128,20 @@ describe("Codex catalog restore", () => {
       `);
       expect(omitted.status).toBe(0);
       expect(JSON.parse(omitted.stdout).models.map((row: { slug: string }) => row.slug)).not.toContain(native.slug);
+      const changed = runScript(codexHome, opencodexHome, `
+        import { loadConfig } from "./src/config";
+        import { serializePersistedCatalog, catalogProjectionKey } from "./src/server/catalog-download";
+        const config = loadConfig();
+        const before = { ...config, disabledModels: ["work/gpt-5"] };
+        const after = { ...before, codexAccountPickerEnabled: false, providers: { ...config.providers, mock: { disabled: true } } };
+        console.log(JSON.stringify([
+          catalogProjectionKey(before) !== catalogProjectionKey({ ...before, omitDisabledNativeModels: true }),
+          catalogProjectionKey(before) !== catalogProjectionKey({ ...before, providers: after.providers }),
+          JSON.parse((await serializePersistedCatalog(after)).body).models
+        ]));
+      `);
+      expect(changed.status).toBe(0);
+      expect(JSON.parse(changed.stdout)).toEqual([true, true, [models[0]]]);
       writeFileSync(catalogPath, JSON.stringify({ models }));
 
       const binding = join(codexHome, "custom.json");

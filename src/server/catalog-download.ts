@@ -27,11 +27,16 @@ import { resolveMultiAgentMode } from "../config/multi-agent-surface";
 import { trustedAccountBoundNativeCatalogSlug, visibleCodexAccountSelectors } from "../codex/catalog/account-models";
 import { discoveredNativeModelsGeneration } from "../codex/catalog/discovered-natives";
 
+function disabledProviderNames(config: OcxConfig): string[] {
+  return Object.keys(config.providers).filter(name => config.providers[name]?.disabled === true).sort();
+}
+
 /** In-memory cache identity: only public projection policy, never credentials or full model rows. */
 export function catalogProjectionKey(config: OcxConfig): string {
   if (config.runtimeRole !== "hub") return "persisted";
   return JSON.stringify(["hub", discoveredNativeModelsGeneration(), nativeContextLimits(config),
-    config.disabledModels, [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
+    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config),
+    [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
     config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
 }
@@ -88,19 +93,24 @@ export async function serializePersistedCatalog(config?: OcxConfig): Promise<Ser
 export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxConfig): RawCatalog | null {
   if (!catalog) return null;
   const disabled = new Set((config.disabledModels ?? []).map(slugEquivalenceKey));
+  const selectors = shouldIncludeAccountBoundNativeOpenAi(config) ? visibleCodexAccountSelectors(config) : [];
+  const eligibleSelectors = new Set(selectors);
+  const disabledProviders = new Set(disabledProviderNames(config));
   const existing = (catalog.models ?? []).flatMap(entry => {
     const slug = String(entry.slug);
     const native = trustedAccountBoundNativeCatalogSlug(entry);
+    const owner = slug.split("/", 1)[0]!;
+    if (native !== undefined && !eligibleSelectors.has(owner)) return [];
     if (native !== undefined && (disabled.has(slugEquivalenceKey(native)) || disabled.has(slugEquivalenceKey(slug)))) {
       return [{ ...entry, visibility: "hide" }];
     }
-    return native === undefined && isRoutedCatalogEntry(entry) && disabled.has(slugEquivalenceKey(slug)) ? [] : [entry];
+    return native === undefined && isRoutedCatalogEntry(entry) && (disabled.has(slugEquivalenceKey(slug))
+      || (slug.includes("/") && disabledProviders.has(owner))) ? [] : [entry];
   });
   // Converged rows already carry runtime clamps, account policy and user presentation.
   // Fill gaps only: discovery must never replace those finalized rows.
   const occupied = new Set(existing.map(entry => String(entry.slug)));
   const suppressed = desktopAllowlistSuppressedNativeSlugs(config);
-  const selectors = shouldIncludeAccountBoundNativeOpenAi(config) ? visibleCodexAccountSelectors(config) : [];
   const slugs = shouldIncludeNativeOpenAi(config)
     ? discoveredNativeOpenAiModels().filter(slug => upstreamNativeEntry(slug) !== null).sort() : [];
   if (slugs.length === 0) return { ...catalog, models: omitDisabledNativeCatalogEntries(existing, config) };
