@@ -129,13 +129,14 @@ impl Proxy {
 /// The stop summary can carry free-form CLI text and additive reason fields. Only this closed set
 /// may reach the Desktop updater's tray and update-page projection: raw stderr, paths, host names,
 /// unknown service reasons and unknown text stay in the local diagnostic log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StopFailureCategory {
     AccessDenied,
     UnverifiedBudget,
     UnboundWrapper,
     EvidenceUnreadable,
     ForeignPortHolder,
+    #[default]
     Unknown,
 }
 
@@ -171,12 +172,6 @@ impl StopFailureCategory {
             Self::ForeignPortHolder => "another program is holding the runtime's port",
             Self::Unknown => "the runtime did not stop",
         }
-    }
-}
-
-impl Default for StopFailureCategory {
-    fn default() -> Self {
-        Self::Unknown
     }
 }
 
