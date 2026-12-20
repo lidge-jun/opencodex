@@ -159,7 +159,11 @@ const MODEL_PROVIDER_PATTERNS: Array<{ providerNames: string[]; prefixes: string
  * and auth. Selector decoding and management's refresh gate both use it so a scoped cooldown
  * is compared against the same identity.
  */
-export function routedCatalogAuthority(provName: string, prov: OcxProviderConfig): string | undefined {
+export function routedCatalogAuthority(
+  provName: string,
+  prov: OcxProviderConfig,
+  options: { includeNeedsReauth?: boolean } = {},
+): string | undefined {
   const routed = routedProviderConfig(provName, prov);
   if (routed.adapter === "agy-acp") return agyCatalogSelection()?.authority;
   let key = routed.apiKey;
@@ -169,8 +173,9 @@ export function routedCatalogAuthority(provName: string, prov: OcxProviderConfig
   if (routed.authMode === "oauth") {
     const set = peekAuthStore()[oauthCredentialSlot(provName)];
     const account = set?.accounts.find(row => row.id === set.activeAccountId);
-    if (!account || account.needsReauth || !Number.isFinite(account.credential.expires)
-      || account.credential.expires <= Date.now()) return undefined;
+    if (!account || !Number.isFinite(account.credential.expires)
+      || account.credential.expires <= Date.now()
+      || (account.needsReauth && !options.includeNeedsReauth)) return undefined;
     key = account.credential.access;
     oauthAccountId = account.id;
     oauthGeneration = credentialGeneration(account.credential);

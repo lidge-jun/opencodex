@@ -612,4 +612,39 @@ describe("Kimi account-scoped live catalog isolation", () => {
       authHeader("synthetic-kimi-access-unresolved-b"),
     ]);
   });
+
+  test("manual refresh preserves a matching cooldown when the active Kimi account requires reauth", async () => {
+    const expires = Date.now() + 60 * 60_000;
+    await saveCredential("kimi", {
+      access: "synthetic-kimi-access-reauth-a",
+      refresh: "synthetic-kimi-refresh-reauth-a",
+      expires,
+      accountId: "synthetic-kimi-user-reauth-a",
+    });
+    const idA = getAccountSet("kimi")!.activeAccountId;
+    let failA = false;
+    const calls: string[] = [];
+    const provider = kimiProvider((async (_input, init) => {
+      const authorization = new Headers(init?.headers).get("authorization") ?? "";
+      calls.push(authorization);
+      if (authorization !== authHeader("synthetic-kimi-access-reauth-a")) {
+        throw new Error(`unexpected authorization: ${authorization}`);
+      }
+      if (failA) return new Response("unavailable", { status: 503 });
+      return Response.json({ data: [{ id: "account-a-reauth-model" }] });
+    }) as typeof globalThis.fetch);
+
+    await fetchProviderModels("kimi", provider, 60_000);
+    failA = true;
+    await fetchProviderModels("kimi", provider, 0);
+    await markAccountNeedsReauth("kimi", idA, true);
+
+    const config = { providers: { kimi: provider } } as OcxConfig;
+    const discovery = await refreshProviderDiscovery(config, "kimi");
+    expect(discovery).toMatchObject({ status: "failed", reason: "http", httpStatus: 503 });
+    expect(calls).toEqual([
+      authHeader("synthetic-kimi-access-reauth-a"),
+      authHeader("synthetic-kimi-access-reauth-a"),
+    ]);
+  });
 });

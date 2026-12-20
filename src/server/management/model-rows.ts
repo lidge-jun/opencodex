@@ -11,7 +11,7 @@
 import { modelCapabilitySourceResolver, type ModelCapabilitySourceFields } from "./model-capability-sources";
 import type { CatalogModel } from "../../codex/catalog";
 import { antigravityFamilyDisabled } from "../../providers/antigravity-effort-families";
-import { expireModelCache, getProviderDiscoveryStatus, observeModelCacheRevision } from "../../codex/model-cache";
+import { expireModelCache, getProviderDiscoveryStatus, isModelsFetchCoolingDown, observeModelCacheRevision } from "../../codex/model-cache";
 import { isPassiveRead } from "../../lib/passive-read";
 import {
   captureExportConfigAdmission,
@@ -76,10 +76,20 @@ export async function refreshProviderDiscovery(config: OcxConfig, name: string) 
   let authority = provider.adapter === "agy-acp" ? agyCatalogSelection()?.authority : undefined;
   if (authority === undefined && kimiCoding) {
     // Compare scoped cooldowns against the current Kimi identity, not provider scope.
-    try { authority = routedCatalogAuthority(name, provider); } catch { authority = undefined; }
+    try {
+      authority = routedCatalogAuthority(name, provider);
+      if (authority === undefined) {
+        // A needsReauth account with an unexpired credential resolves through the gather
+        // with the same identity, so preserve any matching scoped cooldown.
+        const provisional = routedCatalogAuthority(name, provider, { includeNeedsReauth: true });
+        if (provisional !== undefined && isModelsFetchCoolingDown(name, undefined, undefined, provisional)) {
+          authority = provisional;
+        }
+      }
+    } catch { authority = undefined; }
   }
-  // An unresolved Kimi identity (expired or reauth-required account) must not match a stored
-  // scoped failure; keep the gather path so it can refresh the credential.
+  // An unresolved Kimi identity (expired or reauth-required account) must not match another
+  // authority's stored failure; keep the gather path so it can refresh the credential.
   if (!expireModelCache(name, authority, kimiCoding && authority === undefined)) {
     return getProviderDiscoveryStatus(name);
   }
