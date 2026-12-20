@@ -1,6 +1,6 @@
 import { namespacedToolName, type AdapterEvent, type OcxParsedRequest, type OcxProviderConfig, type OcxUsage, type TierDecision } from "../../types";
 import { catalogModelSupportsReasoningSummaries, nativeEffortClamp } from "../../codex/catalog";
-import { decodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
+import { decodeReasoningEnvelope, isReasoningDisplayCopy, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import { configuredReasoningEfforts, isPersistentReasoningEffort, mapReasoningEffort, modelRecordValue } from "../../reasoning-effort";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-forward-destination";
@@ -29,13 +29,7 @@ function restoreRawReasoningChannel(rec: Record<string, unknown>, budget?: Trans
   if (typeof rec.encrypted_content !== "string" || !rec.encrypted_content.startsWith(OCX_REASONING_PREFIX)
     || !Array.isArray(rec.summary) || rec.summary.length === 0) return rec;
   const envelope = decodeReasoningEnvelope(rec.encrypted_content, budget);
-  if (envelope?.txt === undefined) return rec;
-  // Older bridge output used a txt-only envelope and a single verbatim display part.
-  const [part] = rec.summary;
-  const legacyDisplayCopy = rec.summary.length === 1 && isPlainObject(part)
-    && part.type === "summary_text" && part.text === envelope.txt
-    && Object.keys(envelope).length === 1;
-  if (envelope.rawSummary !== true && !legacyDisplayCopy) return rec;
+  if (envelope?.txt === undefined || !isReasoningDisplayCopy(rec, envelope)) return rec;
   const content = hasPlaintextReasoningContent(rec.content)
     ? rec.content : [{ type: "reasoning_text", text: envelope.txt }];
   return { ...rec, summary: [], content };

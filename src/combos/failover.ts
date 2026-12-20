@@ -13,6 +13,11 @@ import { PersistedCooldownMap } from "./cooldown-store";
 import { MAX_COOLDOWN_MS, MAX_SERVER_DELAY_MS, parseRetryAfterMs } from "./retry-after-delay";
 import { registerOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
 import { isDefiniteContextOverflow } from "../lib/context-overflow-verdict";
+import {
+  ACCOUNT_EXHAUSTION_CODES, BILLING_EXHAUSTION_CODES, hasAccountExhaustionCode, isOpenRouterWeightExceedsBudget,
+  isStructuredExhaustionIdentity, normalizedFailureCode,
+} from "./budget-exhaustion";
+export { isOpenRouterWeightExceedsBudget, isStructuredExhaustionIdentity } from "./budget-exhaustion";
 
 // The verdict lives in a dependency-free leaf so the presentation classifier can share it.
 export { isDefiniteContextOverflow };
@@ -387,14 +392,9 @@ export function clearComboTargetCooldowns(comboId?: string, targetKeys?: Iterabl
 export type ComboFailureDecision = "hop" | "stop";
 export type ComboFailureCooldownScope = "none" | "target" | "provider";
 
-function normalizedFailureCode(code?: string | number | null): string {
-  if (typeof code === "number") return Number.isFinite(code) ? String(code) : "";
-  return code?.trim().toLowerCase().replaceAll("-", "_") ?? "";
-}
-
 /** Parse one bounded error body or single SSE data frame into its root record. */
-function parseErrorEnvelope(message: string): Record<string, unknown> | undefined {
-  if (message.length > 16_384) return undefined;
+function parseErrorEnvelope(message: string, maxLength = 16_384): Record<string, unknown> | undefined {
+  if (message.length > maxLength) return undefined;
   let text = message.trim();
   const proxyPrefix = /^Provider error \d{3}: /.exec(text);
   if (proxyPrefix) text = text.slice(proxyPrefix[0].length).trim();
@@ -456,7 +456,9 @@ export function envelopeRecordCode(record: Record<string, unknown> | undefined):
  * normalizes them. An absent, empty or whitespace-only code is no verdict at all.
  */
 export function upstreamEnvelopeRootCode(message: string): string | undefined {
-  return envelopeRecordCode(parseErrorEnvelope(message));
+  // The failure reader accepts complete bodies up to 65,536 bytes. A root verdict past the
+  // smaller classification limit must not vanish merely because a padding field is long.
+  return envelopeRecordCode(parseErrorEnvelope(message, 65_536));
 }
 
 /** Check whether a parsed error record or raw diagnostic text represents a malformed response_format. */
@@ -524,7 +526,7 @@ const ROOT_VERDICT_CODES = new Set([
 ]);
 
 /** A root code that is itself a hard stop or terminal request verdict; blank means "no verdict". */
-function rootCodeStatesVerdict(code: string): boolean {
+export function rootCodeStatesVerdict(code: string): boolean {
   const normalized = normalizedFailureCode(code);
   return ROOT_VERDICT_CODES.has(normalized)
     || isTerminalRefusalCode(normalized)
@@ -726,11 +728,6 @@ function isExactInvalidReasoningEffortRefusal(status: number, message: string, c
  * what to black out, so `isProviderScopedQuotaCap` and the scope/decision paths stay untouched
  * and a Codex 502 still resolves `target` scope and `hop` through `status >= 500`.
  */
-// `1308` is the vendor code for a spent five-hour window and carries no prose of its own when the
-// upstream reports it bare, so it belongs here too. The rest of QUOTA_LIMIT_CODES stays out: those
-// are quota-limit codes whose window length this gateway has no evidence for, and guessing long on
-// them would hold a target that may clear sooner.
-const ACCOUNT_EXHAUSTION_CODES = new Set(["usage_limit_exceeded", "usage_limit_reached", "1308"]);
 // Token-plan windows (Alibaba's DeepSeek/Qwen plans) report "Your token-plan 1-week quota has been
 // exhausted" (#5494). The match is anchored to that phrasing: a looser "quota ... exhausted" would
 // also catch per-minute limits, and this arm outranks the transient rate-limit duration.
@@ -785,22 +782,12 @@ function isProviderScopedQuotaCap(
     || (text.includes("free tier") && text.includes("single request"));
 }
 
-/** A structured account-window exhaustion code; prose never qualifies (a request can echo it). */
-function hasAccountExhaustionCode(code?: string | null): boolean {
-  const normalized = normalizedFailureCode(code);
-  return ACCOUNT_EXHAUSTION_CODES.has(normalized) || normalized === "insufficient_quota";
-}
-
-const BILLING_EXHAUSTION_CODES = new Set([
-  "credit_balance_exhausted", "credit_balance_too_low", "insufficient_balance", "billing_hard_limit_reached",
-  "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded",
-]);
-
 /** Use structured budget evidence or a recognized quota refusal, never a bare 429. */
-export function isConfirmedComboExhaustion(status: number, message: string, code?: string, type?: string): boolean {
+export function isConfirmedComboExhaustion(status: number, message: string, code?: string, type?: string, options?: { allowOpenRouterBudget?: boolean }): boolean {
   if (isAnthropicBillingFailure(status, message, code ?? type) || isAnthropicExtraUsageFailure(status, message, code ?? type)) return true;
   const identity = code ?? type;
   const normalized = normalizedFailureCode(identity);
+  if (options?.allowOpenRouterBudget !== false && isOpenRouterWeightExceedsBudget(status, message, identity)) return true;
   // A structured exhaustion code is authoritative on a request, quota or upstream failure status.
   const structuredStatus = status === 400 || status === 402 || status === 422 || status === 429 || (status >= 500 && status < 600);
   if (structuredStatus && (hasAccountExhaustionCode(identity) || BILLING_EXHAUSTION_CODES.has(normalized))) return true;
@@ -1549,6 +1536,10 @@ export function comboFailureCooldownScope(
     undeclaredToolCallRefusal?: boolean;
     /** Whole-body moderation verdict from a reader that saw the complete bounded body. */
     providerModerationRefusal?: boolean;
+    /** Whole-body OpenRouter request-budget verdict from a reader that saw the complete bounded body. */
+    openRouterWeightExceedsBudget?: boolean;
+    /** The caller judged the budget verdict from the canonical message, so serialized JSON fields must not reopen it. */
+    budgetVerdictAuthoritative?: boolean;
   },
 ): ComboFailureCooldownScope {
   const rawCode = typeof options?.code === "number" ? String(options.code) : options?.code;
@@ -1562,6 +1553,8 @@ export function comboFailureCooldownScope(
     status === 413
     || REQUEST_SHAPE_FAILURE_CODES.has(code)
     || isRequestLocalFreePromptCap(status, message, rawCode)
+    || (options?.budgetVerdictAuthoritative !== true && isOpenRouterWeightExceedsBudget(status, message, rawCode))
+    || options?.openRouterWeightExceedsBudget === true
     || isProviderTargetContextOverflow(status, message, rawCode)
     || isDefiniteContextOverflow(status, message)
     || isRequestLocalTargetIncompatibility(status, message, rawCode)

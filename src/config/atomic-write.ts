@@ -101,6 +101,8 @@ export interface AtomicWriteIO {
 }
 
 export interface AtomicWriteHooks {
+  /** Flush the private file before a locked replacement and attempt directory sync afterwards. */
+  syncBeforeRename?: boolean;
   afterTempWrite?: (tempPath: string, targetPath: string) => void;
   beforeRename?: (tempPath: string, targetPath: string) => void;
   validateBeforeRename?: (targetPath: string) => void;
@@ -333,6 +335,10 @@ function atomicWriteFileToTarget(
   recordOwnership = true,
   exclusive = false,
 ): void {
+  if (hooks.syncBeforeRename && io) throw new Error("Durable writes require the private descriptor writer");
+  const payload = hooks.syncBeforeRename && typeof content === "string"
+    ? (fd: number) => writeFileSync(fd, content, "utf8")
+    : content;
   if (recordOwnership) recordOwnedConfigPath(getConfigDir(), path);
   assertResolvedTargetAllowed(path, target);
   const tmp = `${target}.ocx.${process.pid}.${nextAtomicTempSequence()}.tmp`;
@@ -377,8 +383,8 @@ function atomicWriteFileToTarget(
     // A streaming writer bypasses the string form of `write` and nothing else. Every later
     // step -- harden, the pre-rename hooks, the rename and the whole residual-cleanup path,
     // which still scrubs through `effective.write(tmp, "")` -- is shared with the string form.
-    if (typeof content === "function") writePrivateTempFileWith(tmp, content, path, created, exclusive);
-    else effective.write(tmp, content);
+    if (typeof payload === "function") writePrivateTempFileWith(tmp, payload, path, created, exclusive);
+    else effective.write(tmp, payload);
     hooks.afterTempWrite?.(tmp, target);
     if (exclusive) assertIdentity(tmp);
     effective.harden(tmp);
@@ -399,17 +405,13 @@ function atomicWriteFileToTarget(
       if (repair) publishWithReadOnlyRepair(() => effective.rename(tmp, target), target, repair);
       else effective.rename(tmp, target);
     }
-    hooks.afterRename?.(target);
-    if (exclusive) { assertIdentity(tmp); effective.unlink(tmp); }
-    // The rename is only as durable as the directory entry recording it. Fsyncing the temp's
-    // CONTENT and then losing the entry in a power cut leaves the old file in place, or the
-    // directory in an indeterminate state, while the caller was told the replacement landed.
-    //
-    // Only the streaming form does this. It is the one that makes a durability claim -- a
-    // replacement is not an append, and losing it can lose the rows it was meant to keep -- and
-    // adding a directory sync to the string form would charge every config write for a promise
-    // its callers have never been given.
-    if (typeof content === "function") syncParentDirectory(target);
+    try {
+      hooks.afterRename?.(target);
+      if (exclusive) { assertIdentity(tmp); effective.unlink(tmp); }
+    } finally {
+      // The directory entry already changed even when a post-publication receipt throws.
+      if (typeof payload === "function") syncParentDirectory(target);
+    }
     forgetEphemeralSecretPath(tmp);
   } catch (cause) {
     if (!ownsTemp) throw cause;

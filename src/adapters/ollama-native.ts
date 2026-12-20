@@ -31,6 +31,7 @@ import {
   type TranslatorBudget,
 } from "../lib/translator-budget";
 import { redactSecretString, SENSITIVE_KEY_PATTERN } from "../lib/redact";
+import { stripBracketedModelSuffix } from "../lib/model-suffix";
 import { isProviderHeaderReference, resolveProviderHeaderValue } from "../providers/provider-header-resolve";
 import { parseDataUrl } from "./image";
 import { jsonStringPartsUtf8Bytes, jsonUtf8Bytes } from "../lib/json-byte-size";
@@ -232,11 +233,7 @@ function translationBudgetEvent(usage?: OcxUsage): Extract<AdapterEvent, { type:
 }
 
 function wireModelId(provider: OcxProviderConfig, modelId: string): string {
-  if (!provider.modelSuffixBracketStrip) return modelId;
-  const end = modelId.trimEnd();
-  if (!end.endsWith("]")) return modelId;
-  const start = end.lastIndexOf("[");
-  return start > 0 ? end.slice(0, start) : modelId;
+  return provider.modelSuffixBracketStrip ? stripBracketedModelSuffix(modelId) : modelId;
 }
 
 function assertObjectArguments(value: unknown, label: string): Record<string, unknown> {
