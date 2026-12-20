@@ -121,10 +121,10 @@ describe("synthetic max suppression", () => {
     const declared = entries.find(entry => entry.slug === "relay/declared-max")!;
     const native = entries.find(entry => entry.slug === "gpt-5.5")!;
 
-    expect(efforts(ordinary)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
-    expect(efforts(suppressed)).toEqual(["low", "medium", "high", "xhigh", "ultra"]);
+    expect(efforts(ordinary)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
+    expect(efforts(suppressed)).toEqual(["low", "medium", "high", "xhigh", "ultra", "persistent"]);
     expect(suppressed.default_reasoning_level).toBe("xhigh");
-    expect(efforts(declared)).toEqual(["low", "high", "max", "ultra"]);
+    expect(efforts(declared)).toEqual(["low", "high", "max", "ultra", "persistent"]);
     expect(declared.default_reasoning_level).toBe("max");
     expect(efforts(native)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
   });

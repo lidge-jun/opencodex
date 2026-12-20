@@ -188,7 +188,9 @@ export function deriveEntry(
       }
       if (model) applyCatalogMetadata(e, model.provider, model.id, model.contextCap);
       applyCatalogModelMetadata(e, model, preserveExact);
-      if (model?.configuredPersistentReasoning && model.provider !== COMBO_NAMESPACE && !codexForwardNativeCapabilityAlias) applyRoutedPersistentLevel(e, model.id);
+      if (model && model.provider !== COMBO_NAMESPACE && !codexForwardNativeCapabilityAlias && !preserveExactReasoning && !preservePinnedNativeCustomReasoning(model)) {
+        applyRoutedPersistentLevel(e, model.id);
+      }
       if (model?.catalogKind) e.opencodex_catalog_kind = model.catalogKind;
       // Additive only. `visibility` is untouched: an inactive row must still be OFFERED, which is
       // the whole point of #1711 — operator disable is what removes rows, and it stays a separate
@@ -244,7 +246,9 @@ export function deriveEntry(
   }
   if (model && isRouted) applyCatalogMetadata(entry, model.provider, model.id, model.contextCap);
   applyCatalogModelMetadata(entry, model, preserveExact);
-  if (model?.configuredPersistentReasoning && model.provider !== COMBO_NAMESPACE && !model.codexForwardNativeCapabilityAlias) applyRoutedPersistentLevel(entry, model.id);
+  if (model && model.provider !== COMBO_NAMESPACE && !model.codexForwardNativeCapabilityAlias && !preserveExactReasoning && !preservePinnedNativeCustomReasoning(model)) {
+    applyRoutedPersistentLevel(entry, model.id);
+  }
   if (model?.catalogKind) entry.opencodex_catalog_kind = model.catalogKind;
   // Same additive stamp as the templated path above. A routed row that reaches the no-template
   // fallback is still a served row, so omitting it here would make the field depend on whether a
