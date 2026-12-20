@@ -141,11 +141,13 @@ describe("Codex catalog restore", () => {
           catalogProjectionKey(before) !== catalogProjectionKey({ ...before, omitDisabledNativeModels: true }),
           catalogProjectionKey(before) !== catalogProjectionKey({ ...before, providers: after.providers }),
           JSON.parse((await serializePersistedCatalog(after)).body).models,
-          JSON.parse((await serializePersistedCatalog({ ...after, disabledModels: ["gpt-6-astra"] })).body).models
+          JSON.parse((await serializePersistedCatalog({ ...after, disabledModels: ["gpt-6-astra"] })).body).models,
+          JSON.parse((await serializePersistedCatalog({ ...config, codexAccountNamespaces: { personal: "@main" } })).body).models.find(row => row.slug === "gpt-6-astra").visibility,
+          JSON.parse((await serializePersistedCatalog(config)).body).models.find(row => row.slug === "gpt-6-astra").visibility
         ]));
       `);
       expect(changed.status).toBe(0);
-      expect(JSON.parse(changed.stdout)).toEqual([true, true, [models[0], { ...hidden, visibility: "list" }], [models[0], hidden]]);
+      expect(JSON.parse(changed.stdout)).toEqual([true, true, [models[0], { ...hidden, visibility: "list" }], [models[0], hidden], "list", "hide"]);
       writeFileSync(catalogPath, JSON.stringify({ models }));
 
       const binding = join(codexHome, "custom.json");
