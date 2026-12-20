@@ -131,7 +131,7 @@ import {
 } from "../claude-messages";
 import { handleChatCompletions } from "../chat-completions";
 import { anthropicErrorResponse } from "../../claude/outbound";
-import { desktopSnapshotBusyResponse, renderAnthropicModelListing } from "./anthropic-model-listing";
+import { desktopSnapshotBusyResponse, renderAnthropicModelListing, scopeAnthropicDiscoveryInputs } from "./anthropic-model-listing";
 import { buildDesktopDiscoveryInputs } from "../../claude/desktop-discovery-inputs";
 import { observeModelCacheRevision } from "../../codex/model-cache";
 import { handleImages } from "../images";
@@ -1036,6 +1036,16 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           desktopNativeCandidates: desktopVisibleNativeSlugs(config),
         });
         const goOrdered = desktopInputs.routedModels;
+        // What a scoped key may see (both listing branches), filtered by the same predicate
+        // that refuses it on the data plane, so catalog and send path cannot disagree.
+        // A convenience, never the boundary: hiding a row only stops a
+        // client that reads the catalog first, which is why the refusal lives on
+        // the request path and this filter reuses it rather than replacing it.
+        // Filtering happens where the resolved provider and model are still in
+        // hand -- a published id is a selector; re-resolving would re-run combo selection.
+        const listScope = resolveAdmissionModelScope(config, admission);
+        const listAllows = (providerName: string, modelId: string): boolean =>
+          routeAllowedByScope(listScope, { providerName, modelId });
         // Claude Code / Claude Desktop gateway model discovery (GET /v1/models with
         // Anthropic-style headers; 003 G1-G8 + devlog 131). Entries use the official
         // ModelInfo shape incl. capabilities (effort ladder / thinking) — Desktop 3P can
@@ -1070,7 +1080,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
 
         if (wantsAnthropicList && !url.searchParams.has("client_version")) {
           return renderAnthropicModelListing({
-            req, url, policy, config, desktopInputs, wantsDesktopConfig, canInstallAliases,
+            req, url, policy, config, wantsDesktopConfig, canInstallAliases,
+            desktopInputs: scopeAnthropicDiscoveryInputs(config, desktopInputs, listScope),
             fastEligible: model => model.provider === "native"
               ? nativeFastEligible(model.id)
               : catalogRowFastEligible(model),
@@ -1144,17 +1155,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             return disabledModels.has(id) ? [] : [{ id, metadataId }];
           })
         );
-        // What a scoped key may see, filtered by the same predicate that refuses
-        // it on the data plane, so the catalog and the send path cannot disagree.
-        // This is a convenience, never the boundary: hiding a row only stops a
-        // client that reads the catalog first, which is why the refusal lives on
-        // the request path and this filter reuses it rather than replacing it.
-        // Filtering happens where the resolved provider and model are still in
-        // hand -- a published id is a selector, and re-resolving one here would
-        // re-run combo selection just to render a list.
-        const listScope = resolveAdmissionModelScope(config, admission);
-        const listAllows = (providerName: string, modelId: string): boolean =>
-          routeAllowedByScope(listScope, { providerName, modelId });
         // The projection is opt-in. Keep the default path free of Cursor install detection,
         // and resolve the bundle table once for the whole list rather than once per row.
         const effortRowsEnabled = config.cursorEffortRows === true;

@@ -737,3 +737,94 @@ test("with no inbound or runtime version, /v1/models still exposes the gated row
     if (server) await server.stop(true);
   }
 });
+
+test("Anthropic discovery filters routed models, combos and natives by API key scope", async () => {
+  const scopedKey = "ocx_data_" + "d".repeat(40);
+  const openKey = "ocx_data_" + "e".repeat(40);
+  const provider = (models: string[]) => ({
+    adapter: "openai-chat" as const,
+    baseUrl: "http://127.0.0.1:1/v1",
+    apiKey: "k",
+    allowPrivateNetwork: true,
+    liveModels: false,
+    models,
+  });
+  const config = {
+    port: 0,
+    // Non-loopback so a presented key is a configured admission rather than loopback trust.
+    hostname: "0.0.0.0",
+    defaultProvider: "allowed",
+    openaiProviderTierVersion: 2,
+    providers: {
+      allowed: provider(["small", "other"]),
+      blocked: provider(["expensive"]),
+      openai: {
+        adapter: "openai-responses",
+        baseUrl: "https://chatgpt.com/backend-api/codex",
+        authMode: "forward",
+        liveModels: false,
+      },
+    },
+    combos: {
+      allowedCombo: {
+        alias: "allowed-combo",
+        strategy: "failover",
+        targets: [{ provider: "allowed", model: "small" }],
+      },
+      partialCombo: {
+        alias: "partial-combo",
+        strategy: "failover",
+        targets: [
+          { provider: "allowed", model: "small" },
+          { provider: "blocked", model: "expensive" },
+        ],
+      },
+      blockedCombo: {
+        alias: "blocked-combo",
+        strategy: "failover",
+        targets: [{ provider: "blocked", model: "expensive" }],
+      },
+    },
+    apiKeys: [
+      {
+        id: "scoped",
+        name: "scoped",
+        key: scopedKey,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        allowedProviders: ["allowed"],
+        allowedModels: ["small"],
+      },
+      { id: "open", name: "open", key: openKey, createdAt: "2026-01-01T00:00:00.000Z" },
+    ],
+  } as OcxConfig;
+  saveConfig(config);
+  const server = await startDiscoveryServer();
+  try {
+    const listIds = async (key: string): Promise<string[]> => {
+      const response = await fetch(new URL("/v1/models?flavor=anthropic&ids=cli", server.url), {
+        headers: { "x-opencodex-api-key": key },
+      });
+      expect(response.status).toBe(200);
+      const json = await response.json() as { data: Array<{ id: string }> };
+      return json.data.map(model => model.id);
+    };
+
+    const scopedIds = await listIds(scopedKey);
+    expect(scopedIds).toContain("ocx-claude-allowed--small");
+    expect(scopedIds).not.toContain("ocx-claude-allowed--other");
+    expect(scopedIds).not.toContain("ocx-claude-blocked--expensive");
+    expect(scopedIds).toContain("ocx-claude-combo--allowedCombo");
+    // A failover combo with one admitted destination stays usable and listed.
+    expect(scopedIds).toContain("ocx-claude-combo--partialCombo");
+    expect(scopedIds).not.toContain("ocx-claude-combo--blockedCombo");
+    expect(scopedIds.some(id => id.startsWith("ocx-claude-native--"))).toBe(false);
+
+    // An unrestricted key still receives the full discovery surface.
+    const openIds = await listIds(openKey);
+    expect(openIds).toContain("ocx-claude-allowed--other");
+    expect(openIds).toContain("ocx-claude-combo--blockedCombo");
+    expect(openIds.some(id => id.startsWith("ocx-claude-native--"))).toBe(true);
+  } finally {
+    await server.stop(true);
+  }
+});

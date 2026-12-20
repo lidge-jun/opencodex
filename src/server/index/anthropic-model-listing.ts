@@ -5,8 +5,48 @@ import {
   resolvableDesktop3pAlias,
 } from "../../claude/desktop-3p";
 import type { DesktopDiscoveryInputs } from "../../claude/desktop-discovery-inputs";
+import { COMBO_NAMESPACE } from "../../combos/identifiers";
+import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { resolvedComboDestination } from "../../router";
 import type { OcxConfig } from "../../types";
+import { routeAllowedByScope, type AdmissionModelScope } from "../admission-model-scope";
 import { jsonResponse, type RequestPolicyView } from "../auth-cors";
+
+/**
+ * Narrow Anthropic/Desktop discovery inputs to the destinations a scoped key may reach.
+ *
+ * A scoped key must not see models its send path refuses, so discovery uses the same
+ * `routeAllowedByScope` predicate as the data plane. Combos have no provider entry of their
+ * own: a combo is listed when at least one resolved target is admitted, matching failover
+ * dispatch which skips scope-denied targets. Unscoped admission (environment, loopback,
+ * unrestricted key) returns the inputs unchanged.
+ */
+export function scopeAnthropicDiscoveryInputs(
+  config: OcxConfig,
+  inputs: DesktopDiscoveryInputs,
+  listScope: AdmissionModelScope | undefined,
+): DesktopDiscoveryInputs {
+  if (!listScope) return inputs;
+  const allows = (providerName: string, modelId: string): boolean =>
+    routeAllowedByScope(listScope, { providerName, modelId });
+  const comboAllows = (comboId: string): boolean => {
+    const combo = config.combos?.[comboId];
+    if (!combo || !Array.isArray(combo.targets) || combo.targets.length === 0) return false;
+    return combo.targets.some(target => {
+      const destination = resolvedComboDestination(config, target);
+      return allows(destination.provider, destination.model);
+    });
+  };
+  return {
+    ...inputs,
+    nativeSlugs: inputs.nativeSlugs.filter(slug => allows(OPENAI_CODEX_PROVIDER_ID, slug)),
+    routedModels: inputs.routedModels.filter(model => (
+      model.provider === COMBO_NAMESPACE
+        ? comboAllows(model.id)
+        : allows(model.provider, model.id)
+    )),
+  };
+}
 
 export function desktopSnapshotBusyResponse(req: Request, policy: RequestPolicyView): Response {
   const response = jsonResponse({ error: {
