@@ -6,7 +6,9 @@ import { isCanonicalCodexResponsesUrl } from "../../lib/canonical-codex-url";
 export { isCanonicalCodexResponsesUrl };
 
 /**
- * Opt-in compression of outbound native ChatGPT Responses HTTP request bodies (#7247).
+ * Opt-in compression of outbound native ChatGPT Responses HTTP request bodies (#7247), plus
+ * automatic gzip for large NanoGPT Chat/Responses bodies that would otherwise trip Vercel's
+ * ~4.5 MB request-body cap.
  *
  * Codex re-sends the whole conversation on every turn. When that turn travels over HTTP the body
  * reaches `chatgpt.com` identity-encoded, which on a metered egress is the dominant cost of
@@ -27,6 +29,19 @@ export type UpstreamRequestCompression = "off" | "gzip" | "zstd";
 export const MIN_COMPRESSIBLE_BODY_BYTES = 1024;
 /** Above this the synchronous compression block is no longer negligible; send identity. */
 export const MAX_COMPRESSIBLE_BODY_BYTES = 16 * 1024 * 1024;
+
+/**
+ * NanoGPT runs behind Vercel, whose request-body ceiling rejects image-heavy histories with HTTP
+ * 413 `FUNCTION_PAYLOAD_TOO_LARGE` well before the model's token window is full. Gzip keeps the
+ * lossless JSON under that wire ceiling; NanoGPT accepts gzip but not zstd.
+ */
+const NANOGPT_CHAT_RESPONSES = /^https:\/\/(?:api\.)?nano-gpt\.com\/api\/v1\/(?:chat\/completions|responses)$/;
+export const NANOGPT_AUTO_COMPRESSION_MIN_BYTES = 4 * 1024 * 1024;
+
+/** True for NanoGPT's Chat and Responses endpoints; their host limits large request bodies. */
+export function isNanoGptChatResponsesUrl(url: string): boolean {
+  return NANOGPT_CHAT_RESPONSES.test(url);
+}
 
 /** Anything other than an explicit codec, including a malformed hand edit, means off. */
 export function resolveUpstreamRequestCompression(value: unknown): UpstreamRequestCompression {
@@ -73,7 +88,8 @@ export interface CompressedUpstreamBody {
 }
 
 /**
- * Compress one final HTTP send body when the operator opted in and the send is eligible.
+ * Compress one final HTTP send body when the operator opted in for the canonical Codex endpoint,
+ * or when a large NanoGPT Chat/Responses body needs gzip to stay under the host's payload cap.
  *
  * Returns null — send unchanged — for any other destination, a non-string body (an already coded
  * buffer or a stream, which also makes nested passes idempotent), a request that already declares
@@ -86,12 +102,18 @@ export function compressUpstreamRequestBody(
   headers: Headers,
   mode: UpstreamRequestCompression = currentUpstreamRequestCompression(),
 ): CompressedUpstreamBody | null {
-  if (mode === "off" || typeof body !== "string" || !isCanonicalCodexResponsesUrl(target)) return null;
+  if (typeof body !== "string") return null;
   if (headers.has("content-encoding")) return null;
   const size = Buffer.byteLength(body, "utf8");
   if (size < MIN_COMPRESSIBLE_BODY_BYTES || size > maxBodyBytes) return null;
+  const canonical = isCanonicalCodexResponsesUrl(target);
+  const nanoGpt = isNanoGptChatResponsesUrl(target);
+  const encoding = canonical
+    ? mode === "off" ? null : mode
+    : nanoGpt && size >= NANOGPT_AUTO_COMPRESSION_MIN_BYTES ? "gzip" : null;
+  if (encoding === null) return null;
   try {
-    return { body: compressor(mode, body), encoding: mode };
+    return { body: compressor(encoding, body), encoding };
   } catch {
     // Deliberately silent: the error could only describe the body, and identity is still correct.
     return null;
