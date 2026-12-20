@@ -230,9 +230,9 @@ Codex v2 子代理有一個重要限制（[issue #92](https://github.com/lidge-j
 
 - TypeSafe 與 System One：若不存在內建設定檔，去除前後空白的備註會填入該目標的 `instructions.model_profiles` 項目。內建設定檔仍具權威，營運者備註只補充而不取代它。
 - Decisions 端點：各選項描述改用解析後的設定檔（內建設定檔，不存在時則為營運者備註）取代原始備註。
-- opencodex 模型：僅在開關啟用時，各選項描述才包含解析後的設定檔。若擴充後的模型酬載或序列化呼叫封套（包含選用 reasoning 欄位）超過 64 KiB，後端會從原始含配額資料的列重試且不定義受信任設定檔擴充，讓模型仍能收到有界狀態備註與可容納的配額指引。
+- opencodex 模型：僅在開關啟用時，各選項描述才包含解析後的設定檔。若擴充後的模型酬載或序列化呼叫封套（包含選用 reasoning 欄位）超過 64 KiB，後端會從原始含配額資料的列重試且不定義受信任設定檔擴充。重建的請求只有在不超過 64 KiB 時才會傳給模型；否則 JEV 不呼叫模型，直接傳回 `invalid` 備援結果。
 
-開關未設定或為 `false` 時，決策酬載保持不變。
+開關未設定或為 `false` 時不會加入受信任設定檔擴充；若成本層級也省略，決策酬載保持不變。
 
 `costTier` 是營運者選用的相對資源成本層級：`"low"`、`"medium"` 或 `"high"`。存在時會作為 `cost_tier` 加入結構化條件，並在描述條件、Decisions 選項描述與模型後端選項描述中加入相對成本說明；絕不會改變資格、fallback 順序、effort 允許清單或供應商計費與配額政策。`decisionTrustModelProfiles` 未設定或為 `false` 且省略 `costTier` 時，決策酬載保持不變；`null` 可透過 API 或 `--targets-file` 清除 `costTier`。兩者都僅適用於 JEV 且需明確啟用。
 

@@ -322,9 +322,9 @@ Chaque cible JEV accepte une note facultative `modelProfile` (512 caractères ma
 
 - TypeSafe et System One : la note recadrée remplit l’entrée `instructions.model_profiles` de cette cible lorsqu’aucun profil intégré n’existe. Les profils intégrés restent prioritaires ; une note d’opérateur les complète sans les remplacer.
 - Points de terminaison Decisions : chaque description de choix utilise le profil résolu (profil intégré, ou note d’opérateur à défaut) au lieu de la note brute.
-- Modèle opencodex : chaque description d’option inclut le profil résolu uniquement lorsque le commutateur est actif. Si la charge utile développée du modèle ou l’enveloppe sérialisée de l’invocateur (y compris l’éventuel champ de raisonnement) dépasse 64 KiB, le backend réessaie depuis les lignes d’origine avec quota et sans expansion des profils fiables pour que le modèle puisse encore décider à partir des notes d’état bornées et du quota qui tient.
+- Modèle opencodex : chaque description d’option inclut le profil résolu uniquement lorsque le commutateur est actif. Si la charge utile développée du modèle ou l’enveloppe sérialisée de l’invocateur (y compris l’éventuel champ de raisonnement) dépasse 64 KiB, le backend réessaie depuis les lignes d’origine avec quota et sans expansion des profils fiables. Le modèle ne reçoit la requête reconstruite que si elle tient dans 64 KiB ; sinon JEV renvoie le repli `invalid` sans invoquer le modèle.
 
-Le commutateur absent ou `false` laisse la charge utile inchangée.
+Le commutateur absent ou `false` n’ajoute aucune expansion de profils fiables ; lorsque les niveaux de coût sont aussi omis, la charge utile de décision est inchangée.
 
 `targets[].costTier` est un niveau relatif facultatif de coût des ressources attribué par l’opérateur : `"low"`, `"medium"` ou `"high"`. Présent, il ajoute `cost_tier` aux critères structurés et une clause de coût relatif aux descriptions de critères, de choix Decisions et d’options du backend modèle. Il ne change jamais l’éligibilité, l’ordre de repli, les listes d’effort ni la politique de facturation ou de quota du fournisseur. Omis, avec `decisionTrustModelProfiles` absent ou `false`, la charge utile reste inchangée ; `null` efface `costTier` via l’API ou `--targets-file`. Les deux sont réservés à JEV et opt-in.
 

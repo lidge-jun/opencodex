@@ -61,7 +61,7 @@ Codex Auth 頁面將此 picker 行為作為選擇加入功能暴露。停用它�
 | `alias?` | `string` | — | 可選的公開模型 id，取代標準 picker slug。 |
 | `nativeAlias?` | `boolean` | `false` | 讓目前支援的裸原生 id 僅對該未限定 id 取得優先。裸 `gpt-5.6-*` id 使用 Codex 池／Direct 憑證。帳號限定路由保持獨立。供應商限定路由（如 `openai-apikey/gpt-5.6-*`）使用其設定的 API-key 路由，且永不會落到原生別名。 |
 | `displayName?` | `string` | — | 僅顯示的目錄標籤，對原生別名為必填且非空。 |
-| `decisionTrustModelProfiles?` | `boolean` | `false` | 僅適用於 JEV。設為 `true` 時，若沒有內建設定檔，會將每個目標的 `modelProfile` 備註用作 TypeSafe 與 System One 的受信任 `instructions.model_profiles` 項目；內建設定檔仍具權威。僅在啟用時，Decisions 以解析後的設定檔取代原始備註產生選擇描述，模型後端則將其附加至選項描述。絕不改變資格或 effort 允許清單，未設定時酬載保持不變。 |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | 僅適用於 JEV。設為 `true` 時，若沒有內建設定檔，會將每個目標的 `modelProfile` 備註用作 TypeSafe 與 System One 的受信任 `instructions.model_profiles` 項目；內建設定檔仍具權威。僅在啟用時，Decisions 以解析後的設定檔取代原始備註產生選擇描述，模型後端則將其附加至選項描述。絕不改變資格或 effort 允許清單；未設定或設為 `false` 時不會加入受信任設定檔擴充，但設定的成本層級仍會影響酬載。 |
 
 ```json
 {

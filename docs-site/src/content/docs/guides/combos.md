@@ -389,9 +389,11 @@ the trusted profile contract by backend:
   enabled. If the expanded model payload or serialized invoker envelope (including optional
   reasoning overhead) exceeds 64 KiB, the backend retries from the original quota-bearing rows
   without trusted profile expansion so the model can still decide from bounded state notes and
-  fitting quota guidance.
+  fitting quota guidance. The model receives the rebuilt request only if it fits within 64 KiB;
+  otherwise JEV returns the invalid fail-open fallback without invoking the model.
 
-The default and explicit `false` leave the decision payload unchanged.
+The default and explicit `false` add no trusted-profile expansion; with cost tiers also omitted,
+the decision payload is unchanged.
 
 `targets[].costTier` is an optional operator-assigned relative resource-cost tier: `"low"`,
 `"medium"`, or `"high"`. When present, it is added as `cost_tier` to structured criteria and as a

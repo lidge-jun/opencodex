@@ -79,7 +79,7 @@ Codex Auth 页面将此 picker 行为作为选择加入项。关闭它会隐藏�
 | `alias?` | `string` | — | 可选的公开 model id，用于替代规范化的选择器 slug。 |
 | `nativeAlias?` | `boolean` | `false` | 仅让当前受支持的裸原生 id 对该不带限定前缀的 id 优先；带账号或提供方限定的 OpenAI 路由仍是独立路由。 |
 | `displayName?` | `string` | — | 仅用于 catalog 展示的标签；native alias 必须提供非空值。 |
-| `decisionTrustModelProfiles?` | `boolean` | `false` | 仅适用于 JEV。设为 `true` 时，在没有内置档案的情况下，将每个目标的 `modelProfile` 备注用作 TypeSafe 和 System One 的受信任 `instructions.model_profiles` 条目；内置档案保持权威。仅在启用时，Decisions 使用解析后的档案代替原始备注来生成选择描述，模型后端则将其追加到选项描述。绝不改变资格或 effort 允许列表，未设置时负载保持不变。 |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | 仅适用于 JEV。设为 `true` 时，在没有内置档案的情况下，将每个目标的 `modelProfile` 备注用作 TypeSafe 和 System One 的受信任 `instructions.model_profiles` 条目；内置档案保持权威。仅在启用时，Decisions 使用解析后的档案代替原始备注来生成选择描述，模型后端则将其追加到选项描述。绝不改变资格或 effort 允许列表；未设置或设为 `false` 时不会添加受信任档案扩展，但配置的成本层级仍会影响负载。 |
 
 ```json
 {

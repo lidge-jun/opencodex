@@ -98,7 +98,7 @@ for (const reasoning of [false, true]) {
   });
 }
 
-test("trusted-profile retry keeps quota guidance that fits without profile expansion", async () => {
+test("trusted-profile overflow keeps quota guidance when profile-only and quota-only each fit", async () => {
   const cfg = config();
   publishDecisionKeyQuota("p", cfg.providers.p!, [{ window: "weekly", percent: 90, observedAt: now }]);
   const fixture = { input: "Fixture task" };
@@ -130,9 +130,14 @@ test("trusted-profile retry keeps quota guidance that fits without profile expan
       model: "p/judge", instructions: JEV_MODEL_INSTRUCTIONS,
       input: buildJevModelPrompt(state, candidates, { decisionTrustModelProfiles: true }),
     }));
+    const trustNoQuotaMediumBytes = bytes(serializeJevModelRequest({
+      model: "p/judge", instructions: JEV_MODEL_INSTRUCTIONS,
+      input: buildJevModelPrompt(state, candidates, { decisionTrustModelProfiles: true }),
+    }, "medium"));
     if (baseBytes <= JEV_MAX_REQUEST_BYTES
       && quotaTrustBytes > JEV_MAX_REQUEST_BYTES
-      && trustNoQuotaBytes > JEV_MAX_REQUEST_BYTES
+      && trustNoQuotaBytes <= JEV_MAX_REQUEST_BYTES
+      && trustNoQuotaMediumBytes <= JEV_MAX_REQUEST_BYTES
       && quotaNoTrustBytes <= JEV_MAX_REQUEST_BYTES) {
       rows = candidates;
       break;

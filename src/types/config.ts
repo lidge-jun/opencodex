@@ -1464,7 +1464,8 @@ export interface OcxComboConfig {
    * JEV-only opt-in: on TypeSafe and System One, use each target's operator
    * `modelProfile` as the trusted `instructions.model_profiles` entry when no built-in
    * profile exists. Decisions and model backends use the resolved profile in descriptions
-   * instead. Built-in profiles remain authoritative. Off/unset leaves request bytes unchanged.
+   * instead. Built-in profiles remain authoritative. Off/unset adds no trusted-profile
+   * expansion; configured cost tiers still affect the payload.
    */
   decisionTrustModelProfiles?: boolean | null;
   /**

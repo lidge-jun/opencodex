@@ -74,7 +74,7 @@ picker catalog の convergence だけが保留中で routing change は失われ
 | `alias?` | `string` | — |正規のピッカー スラグの代わりのオプションのパブリック モデル ID。 |
 | `nativeAlias?` | `boolean` | `false` | 現在サポートされている bare native id に限り、その未修飾 id で優先します。アカウント修飾およびプロバイダー修飾の OpenAI ルートは別のままです。 |
 | `displayName?` | `string` | — | catalog 表示専用ラベル。native alias では空でない値が必須です。 |
-| `decisionTrustModelProfiles?` | `boolean` | `false` | JEV 専用。`true` は組み込みプロファイルがない場合に各ターゲットの `modelProfile` メモを TypeSafe と System One の信頼された `instructions.model_profiles` エントリとして使います。組み込みプロファイルは引き続き優先されます。有効時のみ Decisions は生のメモの代わりに解決済みプロファイルを選択肢説明に使い、モデル バックエンドはオプション説明に追加します。適格性や effort 許可リストは変更せず、未設定ならペイロードは変わりません。 |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | JEV 専用。`true` は組み込みプロファイルがない場合に各ターゲットの `modelProfile` メモを TypeSafe と System One の信頼された `instructions.model_profiles` エントリとして使います。組み込みプロファイルは引き続き優先されます。有効時のみ Decisions は生のメモの代わりに解決済みプロファイルを選択肢説明に使い、モデル バックエンドはオプション説明に追加します。適格性や effort 許可リストは変更しません。未設定または `false` では信頼済みプロファイルの展開は追加されませんが、設定されたコスト ティアは引き続きペイロードに影響します。 |
 
 ```json
 {

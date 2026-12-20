@@ -310,6 +310,62 @@ describe("JEV operator profiles and cost tiers", () => {
     expect(seen[0]!.input).not.toContain("Trusted model profile:");
   });
 
+  test("invoker sizing policy avoids unnecessary profile-free retry", async () => {
+    const encoder = new TextEncoder();
+    const request = (input: string) => ({ model: "qwen-cloud/router", instructions: JEV_MODEL_INSTRUCTIONS, input });
+    const rowsFor = (size: number): JevCandidate[] => Array.from({ length: 21 }, (_, index) => ({
+      key: `p/m-${index}`,
+      provider: "p",
+      model: `${"x".repeat(size)}${index}`,
+      reasoningEfforts: ["low", "medium", "high"],
+      modelProfile: "n".repeat(500),
+    }));
+    const trustedInput = (candidateBody: unknown, rows: JevCandidate[]) =>
+      buildJevModelPrompt(buildJevState(candidateBody, rows), rows, { decisionTrustModelProfiles: true });
+    let nearCapRows: JevCandidate[] | undefined;
+    for (let size = 100; size <= 500; size++) {
+      const rows = rowsFor(size);
+      const fits = encoder.encode(serializeJevModelRequest(request(trustedInput({ input: "Pick a target." }, rows)))).byteLength
+        <= JEV_MAX_REQUEST_BYTES;
+      if (!fits) break;
+      nearCapRows = rows;
+    }
+    if (!nearCapRows) throw new Error("fixture must have a trusted request near the cap");
+    const fixture = (() => {
+      for (let pad = 0; pad < 200; pad++) {
+        const candidateBody = { input: "Pick a target." + "x".repeat(pad) };
+        const trustInput = trustedInput(candidateBody, nearCapRows!);
+        const serialized = request(trustInput);
+        const syntheticMediumOversized = encoder.encode(serializeJevModelRequest(serialized, "medium")).byteLength > JEV_MAX_REQUEST_BYTES;
+        const actualEnvelopeFits = encoder.encode(serializeJevModelRequest(serialized)).byteLength <= JEV_MAX_REQUEST_BYTES;
+        if (syntheticMediumOversized && actualEnvelopeFits) return { body: candidateBody, trustInput };
+      }
+      throw new Error("fixture must straddle synthetic medium and actual envelope");
+    })();
+    const seen: string[] = [];
+    const invokeModel: JevModelInvoke = Object.assign(
+      async (request: Parameters<JevModelInvoke>[0]) => {
+        seen.push(request.input);
+        return { text: JSON.stringify({ choice: `${nearCapRows![0]!.key}:low` }) };
+      },
+      { serializedBytes: (serialized: { model: string; instructions: string; input: string }) =>
+        encoder.encode(serializeJevModelRequest(serialized)).byteLength },
+    );
+    const decision = await resolveJevModelDecision({
+      body: fixture.body,
+      candidates: nearCapRows,
+      fallback: { targetKey: nearCapRows[0]!.key, effort: "low" },
+      config: jevConfig("fixture-key"),
+      decisionModel: "qwen-cloud/router",
+      decisionTrustModelProfiles: true,
+      invokeModel,
+    });
+    expect(decision.gate).toBe("apply");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBe(fixture.trustInput);
+    expect(seen[0]).toContain("Trusted model profile:");
+  });
+
   test("built-in profile lookup ignores inherited object properties", () => {
     for (const model of ["constructor", "__proto__"]) {
       const candidate: JevCandidate = {

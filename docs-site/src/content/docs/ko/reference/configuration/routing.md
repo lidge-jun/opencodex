@@ -73,7 +73,7 @@ Codex Auth 페이지에서 이 picker 동작을 opt-in할 수 있습니다. 비�
 | `alias?` | `string` | — | 정규화된 picker slug 대신 쓰는 선택적 공개 model id입니다. |
 | `nativeAlias?` | `boolean` | `false` | 현재 지원되는 bare native id가 해당 비수식 id에만 우선하도록 합니다. 계정 또는 프로바이더로 수식된 OpenAI route는 별도로 유지됩니다. |
 | `displayName?` | `string` | — | catalog 표시 전용 label이며 native alias에서는 비어 있지 않아야 합니다. |
-| `decisionTrustModelProfiles?` | `boolean` | `false` | JEV 전용. `true`이면 내장 프로필이 없을 때 각 대상의 `modelProfile` 노트를 TypeSafe 및 System One의 신뢰할 수 있는 `instructions.model_profiles` 항목으로 사용합니다. 내장 프로필이 계속 우선합니다. 활성화했을 때만 Decisions는 원본 노트 대신 해석된 프로필을 선택 설명에 사용하고 모델 백엔드는 옵션 설명에 추가합니다. 적격성이나 effort 허용 목록을 변경하지 않으며, 생략하면 페이로드가 그대로입니다. |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | JEV 전용. `true`이면 내장 프로필이 없을 때 각 대상의 `modelProfile` 노트를 TypeSafe 및 System One의 신뢰할 수 있는 `instructions.model_profiles` 항목으로 사용합니다. 내장 프로필이 계속 우선합니다. 활성화했을 때만 Decisions는 원본 노트 대신 해석된 프로필을 선택 설명에 사용하고 모델 백엔드는 옵션 설명에 추가합니다. 적격성이나 effort 허용 목록을 변경하지 않습니다. 생략하거나 `false`로 두면 신뢰 프로필 확장이 추가되지 않지만 설정된 비용 등급은 계속 페이로드에 영향을 줍니다. |
 
 ```json
 {

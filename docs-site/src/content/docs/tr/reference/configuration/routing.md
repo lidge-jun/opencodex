@@ -109,7 +109,7 @@ aileleri kullanamaz.
 | `alias?` | `string` | — | Kurallı seçici slug'ı yerine isteğe bağlı genel model kimliği. |
 | `nativeAlias?` | `boolean` | `false` | Şu anda desteklenen bir yalın yerel kimliğin yalnızca o niteliksiz kimlik için öncelikli olmasına izin verin. Yalın `gpt-5.6-*` kimlikleri Codex Havuz/Direct kimlik bilgilerini kullanır. Hesap nitelikli rotalar ayrı kalır. `openai-apikey/gpt-5.6-*` gibi sağlayıcı nitelikli rotalar yapılandırılmış API anahtarı rotalarını kullanır ve asla yerel takma ada düşmez. |
 | `displayName?` | `string` | — | Yalnızca görüntüleme amaçlı katalog etiketi, yerel bir takma ad için gerekli ve boş olmamalıdır. |
-| `decisionTrustModelProfiles?` | `boolean` | `false` | Yalnızca JEV. `true`, yerleşik profil yoksa her hedefin `modelProfile` notunu TypeSafe ve System One için güvenilir `instructions.model_profiles` girdisi olarak kullanır; yerleşik profiller yetkili kalır. Yalnızca etkinken Decisions ham not yerine çözümlenmiş profili seçim açıklamalarında kullanır ve model arka ucu seçenek açıklamalarına ekler. Uygunluğu veya effort izin listelerini değiştirmez ve atlandığında yük değişmez. |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | Yalnızca JEV. `true`, yerleşik profil yoksa her hedefin `modelProfile` notunu TypeSafe ve System One için güvenilir `instructions.model_profiles` girdisi olarak kullanır; yerleşik profiller yetkili kalır. Yalnızca etkinken Decisions ham not yerine çözümlenmiş profili seçim açıklamalarında kullanır ve model arka ucu seçenek açıklamalarına ekler. Uygunluğu veya effort izin listelerini değiştirmez; atlandığında veya `false` olduğunda güvenilir profil genişletmesi eklenmez, ancak yapılandırılmış maliyet katmanları yükü yine etkiler. |
 
 ```json
 {
