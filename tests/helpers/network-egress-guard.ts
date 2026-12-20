@@ -6,7 +6,7 @@
  * a local connection failure, which is what an offline runner already produces, so the fixture
  * credential never leaves the machine and no test depends on a third party's latency.
  *
- * Three entry points cover every outbound path Bun offers (measured on Bun 1.4.4):
+ * Three entry points cover every outbound path Bun offers (measured on Bun 1.5.0):
  * - globalThis.fetch;
  * - globalThis.WebSocket;
  * - net.Socket.prototype.connect, which Bun's net.connect, tls.connect, http(s).request and
