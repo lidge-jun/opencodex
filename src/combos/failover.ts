@@ -798,6 +798,12 @@ const BILLING_EXHAUSTION_CODES = new Set([
   "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded",
 ]);
 
+/** A structured billing or account exhaustion identity that keeps its spent meaning over budget evidence. */
+export function isStructuredExhaustionIdentity(code?: string | null): boolean {
+  if (!code) return false;
+  return BILLING_EXHAUSTION_CODES.has(normalizedFailureCode(code)) || hasAccountExhaustionCode(code);
+}
+
 /**
  * OpenRouter prices a request before sending it. When the maximum cost of this prompt and its
  * output budget exceeds the remaining credits, it refuses with 402, a numeric code, and
