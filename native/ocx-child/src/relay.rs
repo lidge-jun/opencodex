@@ -825,6 +825,8 @@ impl Drop for ControlSlot {
     }
 }
 
+mod parity_wait;
+
 fn run_parity_loop(shared: Arc<SharedServerState>) {
     let backoffs_ms: [u64; 5] = [2_000, 5_000, 15_000, 30_000, 60_000];
     let mut failures = 0usize;
@@ -832,15 +834,8 @@ fn run_parity_loop(shared: Arc<SharedServerState>) {
     // Immediate initial attempt after short 250ms settle so Home sees parity quickly
     let mut wait_ms = 250u64;
     loop {
-        {
-            let (lock, cv) = &shared.stop_cv;
-            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-            let (guard, _) = cv
-                .wait_timeout(guard, Duration::from_millis(wait_ms))
-                .unwrap_or_else(|e| e.into_inner());
-            if *guard || shared.stop_flag.load(Ordering::SeqCst) {
-                return;
-            }
+        if parity_wait::stopped(&shared.stop_cv, &shared.stop_flag, wait_ms) {
+            return;
         }
         if !shared.committed.load(Ordering::SeqCst) {
             wait_ms = 50;
