@@ -341,10 +341,11 @@ describe("Grok fence lifecycle wiring", () => {
     expect(launcherSource).not.toContain('"pending-teardown.json"');
     expect(launcherSource).toContain("serviceWasInstalled || hasRuntimeState || hasPendingTeardown");
     // Checked AFTER the stop too: a quarantined receipt lets the stop succeed, so a
-    // pre-stop check alone let the retry install over a teardown that never ran.
-    expect(launcherSource).toContain("teardownOutstanding: hasPendingTeardownIn(readdirSync, configDir())");
+    // pre-stop check alone let the retry install over a teardown that never ran. Keep the
+    // result for both the decision and the recovery gate rather than probing twice.
+    expect(launcherSource).toContain("const teardownOutstanding = hasPendingTeardownIn(readdirSync, configDir());");
     const updateSource2 = readFileSync(repoPath("src", "update", "index.ts"), "utf8");
-    expect(updateSource2).toContain("teardownOutstanding: pendingTeardownOutstanding()");
+    expect(updateSource2).toContain("const teardownOutstanding = pendingTeardownOutstanding();");
     const decisionSource = readFileSync(repoPath("src", "update", "stop-decision.mjs"), "utf8");
     // The gate has exactly two exemptions, both the child saying it kept its own receipt on
     // purpose: after the Codex history preflight refused (#4718), and when an update hands

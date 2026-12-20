@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import { approvalChanged, managerStillActive, parseStopApproval } from "../../src/cli/stop-approval";
-import { summarizeStopRun, type StopRunRecord } from "../../src/cli/stop-report";
+import { partBSettlementEvidence, summarizeStopRun, type StopRunRecord } from "../../src/cli/stop-report";
 import { claimPendingTeardown, clearPendingTeardown, pendingTeardownPartA, recordPendingTeardownPartA } from "../../src/config/pending-teardown";
 import { WindowsCheckedStopRefusedError, type WindowsCheckedStopDeps } from "../../src/service/windows-checked-stop";
 import { windowsCheckedStopLiveDeps, windowsStopTerminate } from "../../src/service/windows-checked-stop-live";
@@ -340,5 +340,41 @@ describe("ocx-stop/1 additive fields", () => {
       .toMatchObject({ outcome: "manager-still-active", serviceStopReason: "unverified-budget" });
     expect(approvalChanged("x", "unbound-wrapper").summary).toMatchObject({ outcome: "approval-changed", serviceStopReason: "unbound-wrapper" });
     expect("serviceStopReason" in approvalChanged("x").summary).toBe(false);
+  });
+
+  test("settlement distinguishes certified teardown, manager, endpoint and ownership", () => {
+    const evidence = { ownership: "verified" as const, manager: "settled" as const, endpoint: "dead" as const };
+    const certified = summarizeStopRun(record({
+      service: "stopped", proxy: "stopped", sharedTeardown: "restored", settlementEvidence: evidence,
+    }), { failed: false, historyOnly: false, historyDeferred: false, exitCode: 0 });
+    expect(certified.settlement).toEqual({ version: 1, ownership: "verified", manager: "settled", teardown: "certified", endpoint: "dead" });
+    const outstanding = summarizeStopRun(record({
+      settlementEvidence: evidence, sharedTeardown: "skipped", inheritedTeardownBlocks: true,
+    }), signals);
+    expect(outstanding.settlement).toEqual({ version: 1, ownership: "verified", manager: "settled", teardown: "outstanding", endpoint: "dead" });
+    const unknown = summarizeStopRun(record({
+      sharedTeardown: "skipped",
+      settlementEvidence: { ownership: "unknown", manager: "unsettled", endpoint: "unknown" },
+    }), signals);
+    expect(unknown.settlement).toEqual({ version: 1, ownership: "unknown", manager: "unsettled", teardown: "unknown", endpoint: "unknown" });
+    expect("settlement" in summarizeStopRun(record({}), signals)).toBe(false);
+    // A quarantined receipt left in the home keeps the teardown outstanding even after a restore.
+    const quarantined = summarizeStopRun(record({
+      service: "stopped", proxy: "stopped", sharedTeardown: "restored", settlementEvidence: evidence, teardownObligationsRemain: true,
+    }), { failed: false, historyOnly: false, historyDeferred: false, exitCode: 0 });
+    expect(quarantined.settlement?.teardown).toBe("outstanding");
+  });
+
+  test("Part B evidence reads live only for our identified listener", () => {
+    expect(partBSettlementEvidence({ outcome: "survived", listener: { identity: "ours" } }))
+      .toEqual({ ownership: "verified", manager: "unsettled", endpoint: "live" });
+    // A late wrapper ends Part B before any port sample: the endpoint is not known.
+    expect(partBSettlementEvidence({ outcome: "survived", listener: null }).endpoint).toBe("unknown");
+    expect(partBSettlementEvidence({ outcome: "survived", listener: { identity: "unknown" } }).endpoint).toBe("unknown");
+    expect(partBSettlementEvidence({ outcome: "freed", listener: null }))
+      .toEqual({ ownership: "verified", manager: "settled", endpoint: "dead" });
+    expect(partBSettlementEvidence({ outcome: "port-held-by-foreign", listener: { identity: "foreign" } }).endpoint).toBe("foreign");
+    expect(partBSettlementEvidence({ outcome: "unknown", listener: null }))
+      .toEqual({ ownership: "verified", manager: "unknown", endpoint: "unknown" });
   });
 });

@@ -95,9 +95,9 @@
 }
 .daybar-tip .daybar-tip-date,
 .heatmap-tip .heatmap-tip-date { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--ocx-fg); }
-.daybar-tip .daybar-tip-row { justify-content: space-between; gap: 12px; font-size: 12px; }
-.daybar-tip .daybar-tip-name { color: var(--ocx-fg-muted); }
-.daybar-tip .daybar-tip-val { color: var(--ocx-fg); font-variant-numeric: tabular-nums; }
+.daybar-tip .daybar-tip-row { justify-content: space-between; gap: 12px; min-width: 0; font-size: 12px; }
+.daybar-tip .daybar-tip-name { color: var(--ocx-fg-muted); min-width: 0; }
+.daybar-tip .daybar-tip-val { flex-shrink: 0; color: var(--ocx-fg); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 
 /* ---- calendar heatmap: one neutral ramp, not a second accent colour ------------ */
 .usage-v2-heatmap { --hm-cell: 12px; --hm-gap: 3px; }

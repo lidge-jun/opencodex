@@ -137,6 +137,13 @@ sessions,
 (`stickyLimit`, default `1`); `fill-first` drains the active account until cooldown,
 reauthentication, or threshold, then advances. It is **off by default** and experimental.
 
+Each account row also has a **Selection order** (First, Earlier, Normal, Later, Last). While the pool
+is enabled, new sessions and recovery from the ordinary pool use the earliest order that still has an
+account under its threshold, and the strategy above chooses inside it. Sessions already bound to an
+account stay where they are, a manual account choice is honored for its next dispatch, a model route
+that declares its own account list keeps that list's order, and a disabled pool ignores the order. The
+same setting is available as `ocx account priority anthropic <account-id|alias> <first|earlier|normal|later|last|reset>`.
+
 The dashboard lists the conditions the pool is meant for: subscriptions you own or are authorized
 to use, the genuine Claude Code client, and a person supervising the session. Anthropic has not
 endorsed automated account pooling, accounts in one organization may share a quota (so another
