@@ -188,7 +188,12 @@ describe("Codex catalog restore", () => {
       import { projectHubDiscoveries, catalogProjectionKey } from "./src/server/catalog-download";
       const config = { ...loadConfig(), runtimeRole: "hub", combos: {} };
       const enabled = { ...config, providers: { ...config.providers, combo: { disabled: false } } };
-      const catalog = { models: [{ slug: "combo/test", description: "Routed via opencodex → combo (test)." }] };
+      const catalog = { models: [
+        { slug: "combo/test", description: "Routed via opencodex → combo (test)." },
+        { slug: "fast", opencodex_routed_origin: "combo-v1" },
+        { slug: "old/alias", description: "Routed via opencodex → combo (old)." },
+        { slug: "combo/retired", opencodex_routed_origin: "combo-v1" },
+      ] };
       const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
       console.log(JSON.stringify([rows(enabled), rows({ ...enabled, disabledModels: ["combo/test"] }),
         rows({ ...enabled, providers: { ...enabled.providers, combo: { disabled: true } } }),

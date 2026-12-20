@@ -1,5 +1,5 @@
 import { comboDisabledModelSelectors, comboPublicModelId, preservesPhysicalComboProvider } from "../combos/identifiers";
-import { hasOcxComboAuthorship } from "../codex/catalog/ownership";
+import { hasComboRoutedOriginMarker, hasOcxComboAuthorship } from "../codex/catalog/ownership";
 import { visibleAccountReplacementNatives, restoreAccountHiddenBareNatives } from "../codex/catalog/account-replacement-visibility";
 import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omission";
 import { slugEquivalenceKey } from "../providers/slug-codec";
@@ -110,7 +110,8 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const combos = new Set(enabledComboSlugs(config));
   const retained = (catalog.models ?? []).flatMap(entry => {
     const slug = String(entry.slug);
-    if (isNativeAliasCatalogEntry(entry) || (!physicalCombo && hasOcxComboAuthorship(entry))) {
+    const physicalComboRow = physicalCombo && slug.startsWith("combo/") && !hasComboRoutedOriginMarker(entry);
+    if (isNativeAliasCatalogEntry(entry) || (!physicalComboRow && hasOcxComboAuthorship(entry))) {
       return combos.has(slug) ? [entry] : [];
     }
     const native = trustedAccountBoundNativeCatalogSlug(entry);
