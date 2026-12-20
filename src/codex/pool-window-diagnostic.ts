@@ -34,6 +34,7 @@ export type PoolWindowDiagnosticReason =
   | "stale_evidence"
   | "reset_elapsed"
   | "sliding_reset"
+  | "zero_usage_unconfirmed"
   | "weekly_missing"
   | "weekly_stale"
   | "weekly_reset_elapsed"
@@ -195,6 +196,16 @@ function isSlidingReset(points: readonly ShortPoint[], latest: ShortPoint & { re
   return false;
 }
 
+function hasStableZeroUsageCorroboration(
+  points: readonly ShortPoint[],
+  latest: ShortPoint & { resetAtMs: number; windowSeconds: number },
+): boolean {
+  if (latest.usedPercent !== 0) return true;
+  return points.some(point => point.observedAt < latest.observedAt
+    && isAccountFiveHourShort(point)
+    && Math.abs(point.resetAtMs - latest.resetAtMs) <= RESET_STABILITY_TOLERANCE_MS);
+}
+
 function diagnoseAccount(account: PoolWindowDiagnosticAccount, now: number): PoolWindowDiagnosticRow {
   const base = { accountId: account.accountId, logLabel: account.logLabel };
   if (account.paused) return { ...base, status: "excluded", reason: "paused" };
@@ -263,6 +274,9 @@ function diagnoseAccount(account: PoolWindowDiagnosticAccount, now: number): Poo
   }
   if (isSlidingReset(shortPoints, short)) {
     return { ...base, status: "window_unknown", reason: "sliding_reset", observed: observedShort(short) };
+  }
+  if (!hasStableZeroUsageCorroboration(shortPoints, short)) {
+    return { ...base, status: "window_unknown", reason: "zero_usage_unconfirmed", observed: observedShort(short) };
   }
 
   if (!weekly) {
