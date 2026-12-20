@@ -1081,7 +1081,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   An undeclared loopback relay or SSH port forward can appear local when it passes no recognized forwarding headers.
   Declare the reverse proxy for the public listener or keep this port out of the relay. Keep the other local listeners
   out of relays, since the declared-proxy setting applies only to the public listener.
-- With the npm or pnpm Node launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
+- For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
   and `agy_acp_local_only`), for a single user's own authorized clients. Every request that the proxy's
   authentication and admission accept and whose route resolves to this provider then runs, including Codex subagent
   and spawned-thread turns, memory and automatic compaction turns and requests from a hub link or another remote

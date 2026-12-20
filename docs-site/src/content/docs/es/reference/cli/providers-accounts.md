@@ -29,6 +29,8 @@ Si el texto de la instrucción empieza literalmente por `--`, usa la forma `--pr
 ocx batch submit --model gpt-4.1-mini --prompt="-- Summarize in three lines" --file one.txt --dry-run
 ```
 
+Sin `--dry-run`, comprueba el modelo, el número de solicitudes, el tamaño en bytes y el resumen SHA-256 en la terminal. Elige **Yes** para cobrar el trabajo al proyecto de la clave de API activa. La opción predeterminada es **No**. La entrada estándar y la salida de error deben ser terminales incluso con `--json`. Puedes redirigir la salida estándar para guardar el resultado JSON. Para especificar el proyecto, usa `batch review` y `batch approve`.
+
 Conserva la salida del envío: incluye el identificador del lote, su estado y el identificador del archivo de entrada. Añade `--json > batch-receipt.json` para guardar un comprobante JSON con `job.id` y `job.input_file_id`.
 
 Cada entrada enviada aparece en el registro de uso de OpenCodex como una solicitud `ocx-batch` de `openai-apikey` con uso no informado. OpenAI solo informa de los tokens cuando el lote termina, así que consulta el coste final en la página de uso del proyecto de la API.

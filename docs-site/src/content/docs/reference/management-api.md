@@ -293,6 +293,11 @@ See [Codex prompt layers](/guides/codex-prompt/) for the layer model and the key
 
 ### Logs, usage, and storage
 
+In `GET /api/request-history` and `ocx logs history --json`, compare `index.indexedOffset`
+with `index.sourceSize` to check how many bytes of the ledger snapshot the index processed.
+An unterminated final line leaves the offset below the snapshot size. Equal values mean the
+index reached the end of the snapshot. Invalid rows may still have been skipped.
+
 Request logs retain `servedModel` when the upstream identifies the model that answered, and
 `wireModel` when the model sent upstream differs from the client-facing model. The dashboard
 shows `wire → served` when those identities differ; its tooltip preserves both values. Missing
