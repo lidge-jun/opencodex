@@ -201,6 +201,11 @@ operator's configuration and key in an OS account or environment separate from
 the preparing agent. Do not unset the agent markers or call the Batch API
 directly to work around this boundary.
 
+For direct `submit`, the operator checks the model, request count, byte count and
+input digest in their terminal. Submission requires an explicit Yes and defaults
+to No, including with `--json`. The operator must verify the active key's project
+separately or use the project-bound review workflow.
+
 ### Pending Codex account validation
 
 Completing deferred account validation spends model quota. Only a human's

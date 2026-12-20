@@ -20,6 +20,12 @@ export const LEASE_TTL_MIN_SECONDS = 30;
 export const LEASE_TTL_MAX_SECONDS = 30 * 24 * 60 * 60;
 /** How often the supervisor looks for an expired lease while any lease exists; admission never waits for it. */
 export const LEASE_SWEEP_INTERVAL_MS = 5_000;
+/**
+ * Most unexpired leases one Home holds at once. Each leased Child keeps relay sessions open through whatever bridge
+ * reaches this Home, so the cap bounds that load; a newer generation of a leased instance replaces it and is never
+ * refused by the cap.
+ */
+export const MAX_EPHEMERAL_LEASES = 32;
 
 export interface LinkLease {
   /** The machine this link belongs to; also the record's alias. */
@@ -103,23 +109,28 @@ export function findLeaseRecord(store: LinkStore, instanceId: string): LinkRecor
   return store.links.find(link => link.lease?.instanceId === instanceId);
 }
 
-export type EphemeralIssueRefusal = "generation_stale" | "generation_exists" | "link_exists";
+export type EphemeralIssueRefusal = "generation_stale" | "generation_exists" | "link_exists" | "lease_limit";
 export type EphemeralIssuePlan = { ok: true; prior: LinkRecord | null } | { ok: false; code: EphemeralIssueRefusal };
 
 /**
  * What issuing generation for instanceId does to this store: create, replace its prior record, or refuse. A plain
  * client-initiated link already named instanceId is never replaced. A Home-initiated link of the same alias is another
  * trust path and does not block it, as it does not block ocx link issue.
+ *
+ * The lease cap counts the live leases after the write: every unexpired lease other than this instance's record, plus
+ * the new one. It refuses only when that exceeds {@link MAX_EPHEMERAL_LEASES} and the instance's record was not itself
+ * live, so replacing a live generation never raises the count and is never refused, even on a Home already over the cap.
  */
-export function planEphemeralIssue(store: LinkStore, instanceId: string, generation: number): EphemeralIssuePlan {
+export function planEphemeralIssue(store: LinkStore, instanceId: string, generation: number, now: number): EphemeralIssuePlan {
   const prior = findLeaseRecord(store, instanceId);
   if (prior) {
     if (prior.lease!.generation === generation) return { ok: false, code: "generation_exists" };
     if (prior.lease!.generation > generation) return { ok: false, code: "generation_stale" };
-    return { ok: true, prior };
-  }
-  if (store.links.some(link => link.direction === "client-initiated" && link.alias === instanceId)) return { ok: false, code: "link_exists" };
-  return { ok: true, prior: null };
+  } else if (store.links.some(link => link.direction === "client-initiated" && link.alias === instanceId)) return { ok: false, code: "link_exists" };
+  const priorLive = prior !== undefined && !leaseExpired(prior, now);
+  const liveAfter = store.links.filter(link => link.lease !== undefined && link !== prior && !leaseExpired(link, now)).length + 1;
+  if (!priorLive && liveAfter > MAX_EPHEMERAL_LEASES) return { ok: false, code: "lease_limit" };
+  return { ok: true, prior: prior ?? null };
 }
 
 export interface LeaseSweepDeps {

@@ -1,0 +1,746 @@
+import { createHash } from "node:crypto";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, posix, relative, resolve } from "node:path";
+import { compareTraces, validateScenarioInvariants } from "./comparator";
+import { R09_DECLARED_PROJECTION } from "./wave2-cooldown";
+import {
+  executeScenario,
+  REPO_ROOT,
+  startEngine,
+  startUpstream,
+  validateLoopbackUpstreamUrl,
+  type EngineLaunchOptions,
+  type UpstreamLaunchOptions,
+} from "./engine-runner";
+import {
+  M1_SCENARIOS,
+  type EngineKind,
+  type RunsJsonlRow,
+  type ScenarioId,
+  type ScenarioTrace,
+  type VerdictState,
+} from "./types";
+
+const DEFAULT_UPSTREAM_SCRIPT = "native/ocx-e2e/upstream/server.ts";
+const UPSTREAM_DIR_REL = "native/ocx-e2e/upstream";
+const VERIFIER_DIR_REL = "native/ocx-e2e/verifier";
+const KNOWN_CLI_FLAGS = new Set([
+  "--engine-a",
+  "--engine-b",
+  "--rust-bin",
+  "--allow-stale-rust-bin",
+  "--upstream-script",
+  "--upstream-cmd",
+  "--upstream-url",
+  "--out-jsonl",
+  "--cases",
+  "--run-id",
+  "--help",
+  "-h",
+]);
+
+export interface CliArgs {
+  engineA: EngineKind;
+  engineB: EngineKind;
+  rustBin?: string;
+  allowStaleRustBin: boolean;
+  upstreamScript?: string;
+  upstreamCmd?: string;
+  upstreamUrl?: string;
+  outJsonl?: string;
+  cases: ScenarioId[];
+  runId: string;
+  rawCommand: string;
+}
+
+function quoteShellArg(arg: string): string {
+  if (arg.length > 0 && /^[A-Za-z0-9_./:=,@+-]+$/.test(arg)) return arg;
+  return `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
+function requireOperand(argv: string[], flagIdx: number, flag: string): string {
+  if (flagIdx + 1 >= argv.length) {
+    throw new Error(`${flag} requires a value`);
+  }
+  const value = argv[flagIdx + 1]!;
+  if (value.trim().length === 0) {
+    throw new Error(`${flag} requires a non-empty value`);
+  }
+  if (KNOWN_CLI_FLAGS.has(value)) {
+    throw new Error(`${flag} requires a value, got flag ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+function parseEngineKind(value: string | undefined, flag: string): EngineKind {
+  if (value === "ts" || value === "rust") return value;
+  throw new Error(`Invalid ${flag}: expected "ts" or "rust", got ${JSON.stringify(value)}`);
+}
+
+function parseCases(raw: string): ScenarioId[] {
+  const valid = new Set<string>(M1_SCENARIOS);
+  const out: ScenarioId[] = [];
+  for (const part of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
+    if (!valid.has(part)) {
+      throw new Error(`Unknown scenario in --cases: ${JSON.stringify(part)}`);
+    }
+    if (!out.includes(part as ScenarioId)) {
+      out.push(part as ScenarioId);
+    }
+  }
+  if (out.length === 0) throw new Error("--cases resolved to empty scenario list");
+  return out;
+}
+
+export function parseCliArgs(argv: string[]): CliArgs {
+  let engineA: EngineKind = "ts";
+  let engineB: EngineKind = "ts";
+  let rustBin: string | undefined;
+  let allowStaleRustBin = false;
+  let upstreamScript: string | undefined;
+  let upstreamCmd: string | undefined;
+  let upstreamUrl: string | undefined;
+  let outJsonl: string | undefined;
+  let casesRaw: string | undefined;
+  let runId = `m1-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--engine-a") {
+      engineA = parseEngineKind(requireOperand(argv, i, "--engine-a"), "--engine-a");
+      i++;
+    } else if (arg === "--engine-b") {
+      engineB = parseEngineKind(requireOperand(argv, i, "--engine-b"), "--engine-b");
+      i++;
+    } else if (arg === "--rust-bin") {
+      rustBin = requireOperand(argv, i, "--rust-bin");
+      i++;
+    } else if (arg === "--allow-stale-rust-bin") {
+      allowStaleRustBin = true;
+    } else if (arg === "--upstream-script") {
+      upstreamScript = requireOperand(argv, i, "--upstream-script");
+      i++;
+    } else if (arg === "--upstream-cmd") {
+      upstreamCmd = requireOperand(argv, i, "--upstream-cmd");
+      i++;
+    } else if (arg === "--upstream-url") {
+      upstreamUrl = validateLoopbackUpstreamUrl(requireOperand(argv, i, "--upstream-url"));
+      i++;
+    } else if (arg === "--out-jsonl") {
+      outJsonl = requireOperand(argv, i, "--out-jsonl");
+      i++;
+    } else if (arg === "--cases") {
+      casesRaw = requireOperand(argv, i, "--cases");
+      i++;
+    } else if (arg === "--run-id") {
+      runId = requireOperand(argv, i, "--run-id");
+      i++;
+    } else if (arg === "--help" || arg === "-h") {
+      console.log(
+        "Usage: bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts|rust [--rust-bin <path>] [--upstream-script <path>|--upstream-cmd <cmd>|--upstream-url <url>] [--out-jsonl <path>] [--cases R01,R02,...] [--run-id <id>]",
+      );
+      process.exit(0);
+    } else {
+      throw new Error(`Unknown CLI argument: ${arg}`);
+    }
+  }
+
+  const upstreamCount = Number(Boolean(upstreamScript)) + Number(Boolean(upstreamCmd)) + Number(Boolean(upstreamUrl));
+  if (upstreamCount > 1) {
+    throw new Error(
+      "Conflicting upstream options: specify at most one of --upstream-script, --upstream-cmd, or --upstream-url",
+    );
+  }
+
+  return {
+    engineA,
+    engineB,
+    rustBin,
+    allowStaleRustBin,
+    upstreamScript,
+    upstreamCmd,
+    upstreamUrl,
+    outJsonl,
+    cases: casesRaw !== undefined ? parseCases(casesRaw) : [...M1_SCENARIOS],
+    runId,
+    rawCommand: ["bun", "native/ocx-e2e/verifier/run-m1.ts", ...argv.map(quoteShellArg)].join(" "),
+  };
+}
+
+function getGitHeadSha(): string | null {
+  try {
+    const res = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: REPO_ROOT });
+    if (res.exitCode === 0) {
+      return new TextDecoder().decode(res.stdout).trim() || null;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export function getRustcVersion(): string | null {
+  try {
+    const res = Bun.spawnSync(["rustc", "--version"], { cwd: REPO_ROOT });
+    if (res.exitCode === 0) {
+      return new TextDecoder().decode(res.stdout).trim() || null;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export function computeFileSha256(absPath: string): string | null {
+  if (!existsSync(absPath)) return null;
+  return createHash("sha256").update(readFileSync(absPath)).digest("hex");
+}
+
+function listTsFilesSorted(dirRel: string): string[] {
+  const rootAbs = resolve(REPO_ROOT, dirRel);
+  if (!existsSync(rootAbs)) return [];
+  const results: string[] = [];
+  const walk = (currentAbs: string) => {
+    for (const entry of readdirSync(currentAbs, { withFileTypes: true })) {
+      const childAbs = resolve(currentAbs, entry.name);
+      if (entry.isDirectory()) {
+        walk(childAbs);
+      } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+        const rel = relative(REPO_ROOT, childAbs).split("\\").join(posix.sep);
+        results.push(rel);
+      }
+    }
+  };
+  walk(rootAbs);
+  results.sort();
+  return results;
+}
+
+function hashFiles(relPaths: string[]): string | null {
+  if (relPaths.length === 0) return null;
+  const hash = createHash("sha256");
+  let foundAny = false;
+  for (const rel of relPaths) {
+    const abs = resolve(REPO_ROOT, rel);
+    hash.update(rel);
+    hash.update("\0");
+    if (existsSync(abs)) {
+      foundAny = true;
+      hash.update(readFileSync(abs));
+    }
+    hash.update("\0");
+  }
+  return foundAny ? hash.digest("hex").slice(0, 16) : null;
+}
+
+export function computeHarnessHash(): string {
+  return hashFiles(listTsFilesSorted(VERIFIER_DIR_REL)) ?? createHash("sha256").digest("hex").slice(0, 16);
+}
+
+type ResolvedUpstreamSource =
+  | { kind: "url"; url: string }
+  | { kind: "cmd"; cmd: string }
+  | { kind: "script"; script: string; isUpstreamDirFixture: boolean };
+
+export function resolveUpstreamSource(args: Pick<CliArgs, "upstreamUrl" | "upstreamCmd" | "upstreamScript">): ResolvedUpstreamSource {
+  const specified = Number(Boolean(args.upstreamUrl)) + Number(Boolean(args.upstreamCmd)) + Number(Boolean(args.upstreamScript));
+  if (specified > 1) {
+    throw new Error(
+      "Conflicting upstream options: specify at most one of --upstream-script, --upstream-cmd, or --upstream-url",
+    );
+  }
+  if (args.upstreamUrl) {
+    return { kind: "url", url: validateLoopbackUpstreamUrl(args.upstreamUrl) };
+  }
+  if (args.upstreamCmd) {
+    return { kind: "cmd", cmd: args.upstreamCmd };
+  }
+  const script = args.upstreamScript ?? DEFAULT_UPSTREAM_SCRIPT;
+  const upstreamDirAbs = resolve(REPO_ROOT, UPSTREAM_DIR_REL);
+  const scriptAbs = resolve(REPO_ROOT, script);
+  const isUpstreamDirFixture =
+    scriptAbs === resolve(REPO_ROOT, DEFAULT_UPSTREAM_SCRIPT) ||
+    scriptAbs.startsWith(`${upstreamDirAbs}/`) ||
+    scriptAbs.startsWith(`${upstreamDirAbs}\\`);
+  return { kind: "script", script, isUpstreamDirFixture };
+}
+
+export function computeFixtureHash(source: ResolvedUpstreamSource): string | null {
+  const hash = createHash("sha256");
+  if (source.kind === "url") {
+    hash.update(`url:${source.url}`);
+    return hash.digest("hex").slice(0, 16);
+  }
+  if (source.kind === "cmd") {
+    hash.update(`cmd:${source.cmd}`);
+    return hash.digest("hex").slice(0, 16);
+  }
+  if (source.isUpstreamDirFixture) {
+    return hashFiles(listTsFilesSorted(UPSTREAM_DIR_REL));
+  }
+  const abs = resolve(REPO_ROOT, source.script);
+  if (existsSync(abs)) {
+    hash.update(readFileSync(abs));
+    return hash.digest("hex").slice(0, 16);
+  }
+  hash.update(`missing:${source.script}`);
+  return hash.digest("hex").slice(0, 16);
+}
+
+const GIT_SHA_40_RE = /^[0-9a-f]{40}$/i;
+
+export function evaluateRustProvenance(opts: {
+  buildSha: string | null;
+  buildDirty: boolean | null;
+  candidateSha: string | null;
+  allowStale: boolean;
+}): { stale: boolean; reason: string | null } {
+  const reasons: string[] = [];
+  const validCandidateSha = typeof opts.candidateSha === "string" && GIT_SHA_40_RE.test(opts.candidateSha);
+  if (!validCandidateSha) {
+    reasons.push(`invalid or missing candidate_sha=${JSON.stringify(opts.candidateSha)} (expected 40-hex git SHA)`);
+  }
+  if (!opts.buildSha) {
+    reasons.push("missing buildSha in /healthz");
+  } else if (validCandidateSha && opts.buildSha !== opts.candidateSha) {
+    reasons.push(`buildSha=${opts.buildSha} !== candidate_sha=${opts.candidateSha}`);
+  }
+  if (opts.buildDirty !== false) {
+    reasons.push(`buildDirty=${String(opts.buildDirty)} in /healthz (must be boolean false)`);
+  }
+  if (reasons.length === 0) {
+    return { stale: false, reason: null };
+  }
+  const reason = reasons.join("; ");
+  return { stale: !opts.allowStale, reason };
+}
+
+function osLabel(): string {
+  if (process.platform === "darwin") return "macOS";
+  if (process.platform === "win32") return "Windows";
+  if (process.platform === "linux") return "Linux";
+  return process.platform;
+}
+
+/**
+ * Partition requested scenarios into isolated engine sessions so:
+ * - R06 always runs with zero prior combo cooldown from R05
+ * - R08 always runs in a brand-new OPENCODEX_HOME with empty usage.jsonl & logs
+ * - Non-interfering scenarios share one clean boot (with R04 before R05)
+ */
+function buildIsolatedSessions(cases: ScenarioId[]): ScenarioId[][] {
+  const group1Order: ScenarioId[] = ["R01", "R02", "R03", "R07A", "R07B", "R07C", "R04", "R05"];
+  const requested = new Set(cases);
+  const sessions: ScenarioId[][] = [];
+
+  const g1 = group1Order.filter((id) => requested.has(id));
+  if (g1.length > 0) sessions.push(g1);
+  if (requested.has("R06")) sessions.push(["R06"]);
+  if (requested.has("R08")) sessions.push(["R08"]);
+  // Combo cooldowns and dashboard reads each start from a fresh home.
+  if (requested.has("R09")) sessions.push(["R09"]);
+  if (requested.has("R10")) sessions.push(["R10"]);
+
+  return sessions;
+}
+
+async function runEngineSuite(
+  engineOptions: Omit<EngineLaunchOptions, "upstreamBaseUrl">,
+  upstreamBaseUrl: string,
+  cases: ScenarioId[],
+  provenanceCheck?: { candidateSha: string | null; allowStale: boolean },
+): Promise<{
+  traces: Map<ScenarioId, ScenarioTrace>;
+  buildSha: string | null;
+  buildDirty: boolean | null;
+  staleReason: string | null;
+}> {
+  const traces = new Map<ScenarioId, ScenarioTrace>();
+  const sessions = buildIsolatedSessions(cases);
+  let buildSha: string | null = null;
+  let buildDirty: boolean | null = null;
+
+  for (const sessionCases of sessions) {
+    const engine = await startEngine({
+      ...engineOptions,
+      upstreamBaseUrl,
+      // R10 runs alone and reads back the secret-bearing p3 it adds.
+      ...(sessionCases.includes("R10") ? { configVariant: "r10-dashboard" as const } : {}),
+    });
+    try {
+      if (engineOptions.kind === "rust") {
+        buildSha = engine.buildSha;
+        buildDirty = engine.buildDirty;
+        if (provenanceCheck) {
+          const prov = evaluateRustProvenance({
+            buildSha: engine.buildSha,
+            buildDirty: engine.buildDirty,
+            candidateSha: provenanceCheck.candidateSha,
+            allowStale: provenanceCheck.allowStale,
+          });
+          if (prov.stale) {
+            return { traces, buildSha, buildDirty, staleReason: prov.reason ?? "stale rust binary" };
+          }
+        }
+      }
+      for (const scenario of sessionCases) {
+        const trace = await executeScenario(engine, upstreamBaseUrl, scenario);
+        traces.set(scenario, trace);
+      }
+    } finally {
+      await engine.stop();
+    }
+  }
+
+  return { traces, buildSha, buildDirty, staleReason: null };
+}
+
+function writeJsonlRows(outPath: string, rows: RunsJsonlRow[]): void {
+  const abs = resolve(REPO_ROOT, outPath);
+  mkdirSync(dirname(abs), { recursive: true });
+  const lines = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  appendFileSync(abs, lines, "utf8");
+}
+
+function printSummaryTable(args: CliArgs, rows: RunsJsonlRow[]): void {
+  const header = [
+    "ID".padEnd(6),
+    "TS".padEnd(9),
+    "RUST".padEnd(9),
+    "DIFF".padEnd(9),
+    "VERDICT".padEnd(9),
+    "EVIDENCE",
+  ].join(" | ");
+  const sep = "-".repeat(Math.min(110, header.length + 24));
+  console.log(`\nM1-v1 Run Summary (${args.runId} | ${args.engineA} vs ${args.engineB})`);
+  console.log(sep);
+  console.log(header);
+  console.log(sep);
+  for (const row of rows) {
+    console.log(
+      [
+        row.id.padEnd(6),
+        row.ts.padEnd(9),
+        row.rust.padEnd(9),
+        row.diff.padEnd(9),
+        row.verdict.padEnd(9),
+        row.evidence ?? "",
+      ].join(" | "),
+    );
+  }
+  console.log(sep);
+}
+
+export function computeEngineColumns(
+  engineA: EngineKind,
+  engineB: EngineKind,
+  statusA: VerdictState,
+  statusB: VerdictState,
+): { tsState: VerdictState; rustState: VerdictState } {
+  const tsState: VerdictState =
+    engineA === "ts" && engineB === "ts"
+      ? statusA === "PASS" && statusB === "PASS"
+        ? "PASS"
+        : "FAIL"
+      : engineA === "ts"
+        ? statusA
+        : engineB === "ts"
+          ? statusB
+          : "NOT_RUN";
+
+  const rustState: VerdictState =
+    engineA === "rust" && engineB === "rust"
+      ? statusA === "PASS" && statusB === "PASS"
+        ? "PASS"
+        : "FAIL"
+      : engineA === "rust"
+        ? statusA
+        : engineB === "rust"
+          ? statusB
+          : "NOT_RUN";
+
+  return { tsState, rustState };
+}
+
+export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: RunsJsonlRow[] }> {
+  const upstreamSource = resolveUpstreamSource(args);
+  const headSha = getGitHeadSha();
+  const harnessHash = computeHarnessHash();
+  const fixtureHash = computeFixtureHash(upstreamSource);
+  const os = osLabel();
+  const toolchain = `bun ${Bun.version}`;
+  const rustcVersion = getRustcVersion();
+  const resolvedRust = args.rustBin ? resolve(REPO_ROOT, args.rustBin) : null;
+  const partialRun = M1_SCENARIOS.some((id) => !args.cases.includes(id));
+
+  const needsRust = args.engineA === "rust" || args.engineB === "rust";
+  if (needsRust) {
+    if (!resolvedRust || !existsSync(resolvedRust)) {
+      const reason = resolvedRust
+        ? `rust binary not found at ${resolvedRust}`
+        : "--rust-bin not provided for rust engine run";
+      const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+        run: args.runId,
+        scope: "M1-v1",
+        id,
+        ts_sha: headSha,
+        candidate_sha: null,
+        os,
+        toolchain,
+        rustcVersion,
+        rustBinSha256: null,
+        buildSha: null,
+        buildDirty: null,
+        allowStaleRustBin: args.allowStaleRustBin,
+        partialRun,
+        fixture_hash: fixtureHash,
+        harness_hash: harnessHash,
+        ts: "NOT_RUN",
+        rust: "BLOCKED",
+        diff: "BLOCKED",
+        verdict: "BLOCKED",
+        command: args.rawCommand,
+        evidence: reason,
+      }));
+      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+      printSummaryTable(args, rows);
+      return { exitCode: 2, rows };
+    }
+  }
+
+  // Copy the Rust binary into a private immutable temp path and hash THAT copy so
+  // provenance preflight and all Rust sessions execute the exact binary recorded in rustBinSha256.
+  let stagedRustDir: string | null = null;
+  let stagedRustBin: string | null = null;
+  let rustBinSha256: string | null = null;
+  if (needsRust && resolvedRust) {
+    stagedRustDir = mkdtempSync(join(tmpdir(), "ocx-e2e-rust-bin-"));
+    stagedRustBin = join(stagedRustDir, basename(resolvedRust));
+    copyFileSync(resolvedRust, stagedRustBin);
+    chmodSync(stagedRustBin, 0o755);
+    rustBinSha256 = computeFileSha256(stagedRustBin);
+  } else if (resolvedRust && existsSync(resolvedRust)) {
+    rustBinSha256 = computeFileSha256(resolvedRust);
+  }
+
+  try {
+    const upstreamOpts: UpstreamLaunchOptions = {};
+    if (upstreamSource.kind === "url") {
+      upstreamOpts.upstreamUrl = upstreamSource.url;
+    } else if (upstreamSource.kind === "cmd") {
+      upstreamOpts.upstreamCmd = upstreamSource.cmd;
+    } else {
+      const scriptAbs = resolve(REPO_ROOT, upstreamSource.script);
+      if (!existsSync(scriptAbs)) {
+        throw new Error(
+          `Upstream server script not found at ${scriptAbs}; pass --upstream-script, --upstream-cmd, or --upstream-url`,
+        );
+      }
+      upstreamOpts.upstreamScript = upstreamSource.script;
+    }
+
+    const upstream = await startUpstream(upstreamOpts);
+    try {
+      let rustBuildSha: string | null = null;
+      let rustBuildDirty: boolean | null = null;
+
+      // Fast E1 provenance preflight when Rust is requested: fail immediately with STALE (exit 3)
+      // before burning a full TS run if the binary's /healthz buildSha/buildDirty fails provenance.
+      if (needsRust && stagedRustBin) {
+        const probeEngine = await startEngine({
+          kind: "rust",
+          upstreamBaseUrl: upstream.baseUrl,
+          rustBin: stagedRustBin,
+        });
+        try {
+          rustBuildSha = probeEngine.buildSha;
+          rustBuildDirty = probeEngine.buildDirty;
+        } finally {
+          await probeEngine.stop();
+        }
+        const prov = evaluateRustProvenance({
+          buildSha: rustBuildSha,
+          buildDirty: rustBuildDirty,
+          candidateSha: headSha,
+          allowStale: args.allowStaleRustBin,
+        });
+        if (prov.stale) {
+          const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+            run: args.runId,
+            scope: "M1-v1",
+            id,
+            ts_sha: headSha,
+            candidate_sha: headSha,
+            os,
+            toolchain,
+            rustcVersion,
+            rustBinSha256,
+            buildSha: rustBuildSha,
+            buildDirty: rustBuildDirty,
+            allowStaleRustBin: args.allowStaleRustBin,
+            partialRun,
+            fixture_hash: fixtureHash,
+            harness_hash: harnessHash,
+            ts: "NOT_RUN",
+            rust: "STALE",
+            diff: "STALE",
+            verdict: "STALE",
+            command: args.rawCommand,
+            evidence: `STALE rust binary: ${prov.reason}`,
+          }));
+          if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+          printSummaryTable(args, rows);
+          return { exitCode: 3, rows };
+        }
+      }
+
+      const suiteA = await runEngineSuite(
+        { kind: args.engineA, rustBin: stagedRustBin ?? undefined },
+        upstream.baseUrl,
+        args.cases,
+        { candidateSha: headSha, allowStale: args.allowStaleRustBin },
+      );
+      if (suiteA.staleReason) {
+        const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+          run: args.runId,
+          scope: "M1-v1",
+          id,
+          ts_sha: headSha,
+          candidate_sha: headSha,
+          os,
+          toolchain,
+          rustcVersion,
+          rustBinSha256,
+          buildSha: suiteA.buildSha,
+          buildDirty: suiteA.buildDirty,
+          allowStaleRustBin: args.allowStaleRustBin,
+          partialRun,
+          fixture_hash: fixtureHash,
+          harness_hash: harnessHash,
+          ts: "NOT_RUN",
+          rust: "STALE",
+          diff: "STALE",
+          verdict: "STALE",
+          command: args.rawCommand,
+          evidence: `STALE rust binary: ${suiteA.staleReason}`,
+        }));
+        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+        printSummaryTable(args, rows);
+        return { exitCode: 3, rows };
+      }
+      const suiteB = await runEngineSuite(
+        { kind: args.engineB, rustBin: stagedRustBin ?? undefined },
+        upstream.baseUrl,
+        args.cases,
+        { candidateSha: headSha, allowStale: args.allowStaleRustBin },
+      );
+      if (suiteB.staleReason) {
+        const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+          run: args.runId,
+          scope: "M1-v1",
+          id,
+          ts_sha: headSha,
+          candidate_sha: headSha,
+          os,
+          toolchain,
+          rustcVersion,
+          rustBinSha256,
+          buildSha: suiteB.buildSha,
+          buildDirty: suiteB.buildDirty,
+          allowStaleRustBin: args.allowStaleRustBin,
+          partialRun,
+          fixture_hash: fixtureHash,
+          harness_hash: harnessHash,
+          ts: "NOT_RUN",
+          rust: "STALE",
+          diff: "STALE",
+          verdict: "STALE",
+          command: args.rawCommand,
+          evidence: `STALE rust binary: ${suiteB.staleReason}`,
+        }));
+        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+        printSummaryTable(args, rows);
+        return { exitCode: 3, rows };
+      }
+
+      const tracesA = suiteA.traces;
+      const tracesB = suiteB.traces;
+      if (args.engineB === "rust") {
+        rustBuildSha = suiteB.buildSha ?? rustBuildSha;
+        rustBuildDirty = suiteB.buildDirty ?? rustBuildDirty;
+      } else if (args.engineA === "rust") {
+        rustBuildSha = suiteA.buildSha ?? rustBuildSha;
+        rustBuildDirty = suiteA.buildDirty ?? rustBuildDirty;
+      }
+
+      const rows: RunsJsonlRow[] = [];
+      let anyFail = false;
+
+      for (const id of args.cases) {
+        const traceA = tracesA.get(id)!;
+        const traceB = tracesB.get(id)!;
+        const cmp = compareTraces(traceA, traceB);
+        const errA = validateScenarioInvariants(traceA);
+        const errB = validateScenarioInvariants(traceB);
+
+        const statusA: VerdictState = errA.length === 0 ? "PASS" : "FAIL";
+        const statusB: VerdictState = errB.length === 0 ? "PASS" : "FAIL";
+        const diffState: VerdictState = cmp.ok ? "PASS" : "FAIL";
+        const verdict: VerdictState = cmp.ok ? "PASS" : "FAIL";
+        if (verdict !== "PASS") anyFail = true;
+
+        const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
+
+        const evidence = cmp.ok
+          ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}${id === "R09" ? ` declared-projection: ${R09_DECLARED_PROJECTION}` : ""}`
+          : cmp.mismatches.slice(0, 4).join(" | ");
+
+        rows.push({
+          run: args.runId,
+          scope: "M1-v1",
+          id,
+          ts_sha: headSha,
+          candidate_sha: headSha,
+          os,
+          toolchain,
+          rustcVersion,
+          rustBinSha256,
+          buildSha: rustBuildSha,
+          buildDirty: rustBuildDirty,
+          allowStaleRustBin: args.allowStaleRustBin,
+          partialRun,
+          fixture_hash: fixtureHash,
+          harness_hash: harnessHash,
+          ts: tsState,
+          rust: rustState,
+          diff: diffState,
+          verdict,
+          command: args.rawCommand,
+          evidence,
+        });
+      }
+
+      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+      printSummaryTable(args, rows);
+      return { exitCode: anyFail ? 1 : 0, rows };
+    } finally {
+      await upstream.stop();
+    }
+  } finally {
+    if (stagedRustDir) {
+      rmSync(stagedRustDir, { recursive: true, force: true });
+    }
+  }
+}
+
+if (import.meta.main) {
+  try {
+    const cliArgs = parseCliArgs(process.argv.slice(2));
+    const { exitCode } = await runM1(cliArgs);
+    process.exit(exitCode);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}

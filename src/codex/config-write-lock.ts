@@ -144,6 +144,7 @@ export function assertConfigWriteDestination(configPath: string, held: LockHandl
 export function publishConfigWrite<T>(configPath: string, held: LockHandle, run: (destination: string, hooks: AtomicWriteHooks) => T): T {
   const canonical = assertConfigWriteDestination(configPath, held);
   return run(canonical, {
+    syncBeforeRename: true,
     validateBeforeRename: () => { assertConfigWriteDestination(configPath, held); },
     afterRename: () => {
       const payloadKnown = payloadDigestPending.delete(held);
@@ -368,6 +369,7 @@ export function publishConfigWriteTarget<T>(
     return value;
   }
   return run(current.canonical, {
+    syncBeforeRename: true,
     validateBeforeRename: () => {
       assertConfigWriteDestination(configPath, held);
       const now = destination(path);

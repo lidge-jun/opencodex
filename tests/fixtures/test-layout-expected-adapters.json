@@ -16,6 +16,7 @@
   "agy-acp-error-envelope.test.ts": "adapters",
   "agy-acp-idle-resume.test.ts": "adapters",
   "agy-delegation-runner.test.ts": "adapters",
+  "agy-delegation-workspace.test.ts": "adapters",
   "agy-acp-lifecycle-hardening.test.ts": "adapters",
   "agy-acp-policy.test.ts": "adapters",
   "agy-acp-prompt-budget.test.ts": "adapters",

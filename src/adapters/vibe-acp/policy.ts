@@ -7,7 +7,7 @@
  * module reuses that detection and answers with Vibe's own codes and wording. The pipeline adds one
  * signal of its own: a route a routing profile selected, which is automated routing too.
  */
-import { AGY_ACP_LOCAL_ONLY, agyAcpPolicyRefusal, type AgyAcpPolicySignals } from "../agy-acp/policy";
+import { AGY_ACP_LOCAL_ONLY, localInteractiveAcpRefusal, type AgyAcpPolicySignals } from "../agy-acp/policy";
 
 export const VIBE_ACP_INTERACTIVE_ONLY = "vibe_acp_interactive_only";
 export const VIBE_ACP_LOCAL_ONLY = "vibe_acp_local_only";
@@ -28,7 +28,7 @@ export interface VibeAcpPolicySignals extends AgyAcpPolicySignals {
 }
 
 export function vibeAcpPolicyRefusal(signals: VibeAcpPolicySignals): VibeAcpPolicyRefusal | undefined {
-  const refusal = agyAcpPolicyRefusal(signals);
+  const refusal = localInteractiveAcpRefusal(signals);
   if (!refusal) {
     return signals.policyRoute
       ? { status: 403, errorType: "permission_error", code: VIBE_ACP_INTERACTIVE_ONLY, message: INTERACTIVE_MESSAGE }

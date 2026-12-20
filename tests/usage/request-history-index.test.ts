@@ -556,13 +556,34 @@ describe("request-history index (RI-02)", () => {
       entries: Array<{ requestId?: string }>;
       nextCursor?: string;
       hasMore: boolean;
-      index: { schemaVersion: number; indexedRows: number };
+      index: { schemaVersion: number; indexedRows: number; indexedOffset: number; sourceSize: number };
     };
     expect(body.entries.length).toBe(2);
     expect(body.hasMore).toBe(true);
     expect(typeof body.nextCursor).toBe("string");
     expect(body.index.schemaVersion).toBe(HISTORY_SCHEMA_VERSION);
     expect(body.index.indexedRows).toBe(5);
+    expect(body.index.sourceSize).toBe(statSync(usageLogPath()).size);
+    expect(body.index.indexedOffset).toBe(body.index.sourceSize);
+  });
+
+  test("API index offset stops at the last newline until the tail is terminated", async () => {
+    const prefix = JSON.stringify(entry("first", 1000, "a", "모델")) + "\n";
+    const tail = JSON.stringify(entry("second", 2000));
+    writeFileSync(usageLogPath(), prefix + tail);
+    const partial = await apiGet("/api/request-history");
+    expect(partial.status).toBe(200);
+    expect(await partial.json()).toMatchObject({
+      index: { indexedRows: 1, indexedOffset: Buffer.byteLength(prefix), sourceSize: Buffer.byteLength(prefix + tail) },
+    });
+
+    appendFileSync(usageLogPath(), "\n");
+    const complete = await apiGet("/api/request-history");
+    expect(complete.status).toBe(200);
+    const size = Buffer.byteLength(prefix + tail + "\n");
+    expect(await complete.json()).toMatchObject({
+      index: { indexedRows: 2, indexedOffset: size, sourceSize: size },
+    });
   });
 
   test("invalid cursor returns 400 invalid_cursor; invalid limit returns 400", async () => {

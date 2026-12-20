@@ -434,7 +434,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
   const {
     accountSets, setAccountSets, accountLoadStates, switchingAccounts, pausingAccounts, keyPools, fetchAccountSets, fetchKeyPools, beginAccountLogout,
     refreshAccountRosters, oauthCardProviders, keyCardProviders,
-    switchAccount, pauseAccount, setAccountPoolThreshold, setAccountThreshold, switchApiKey, pauseApiKey, removeApiKey, addApiKeyValue, editCredentialAlias,
+    switchAccount, pauseAccount, setAccountPoolThreshold, setAccountThreshold, setAccountPriority, switchApiKey, pauseApiKey, removeApiKey, addApiKeyValue, editCredentialAlias,
     removeAccount, activeAccountNeedsReauth,
   } = pools;
   const refreshSelection = useCallback((target?: AccountSelectionTarget) => {
@@ -651,6 +651,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     onRetryAffinityReset: pools.retryAffinityReset,
     onAccountPoolThreshold: setAccountPoolThreshold,
     onAccountThreshold: setAccountThreshold,
+    onAccountPriority: setAccountPriority,
     onRemoveAccount: removeAccount,
     onRetryAccounts: async provider => { await fetchAccountSets([provider]); },
     onAddApiKey: addApiKeyValue,

@@ -398,7 +398,7 @@ Mientras la autenticación del navegador está pendiente, el panel de control no
 
 ### Teclado de la tabla de uso y controles táctiles
 
-Los días del mapa de calor de uso tienen un punto de entrada de pestaña. Usa Arriba/Abajo para días adyacentes e Izquierda/Derecha para semanas adyacentes. Las barras semanales exponen los detalles del mismo día en el enfoque del teclado, el puntero o el tacto. Las etiquetas de día incluyen la fecha, el recuento de solicitudes y el recuento de token; las superposiciones de información sobre herramientas permanecen dentro de la ventana.
+Los días del mapa de calor de uso tienen un punto de entrada de pestaña. Usa Arriba/Abajo para días adyacentes e Izquierda/Derecha para semanas adyacentes. Las barras semanales exponen los detalles del mismo día en el enfoque del teclado, el puntero o el tacto. Las etiquetas de día incluyen la fecha, el recuento de solicitudes y el recuento de token, y una barra activa enlaza su información sobre herramientas como descripción accesible para anunciar los recuentos de cobertura al recibir el enfoque; las superposiciones permanecen dentro de la ventana. Las filas diarias de modelos muestran **Unavailable** traducido cuando no se conoce ningún uso de tokens, un total numérico cuando se conoce cada atribución y un subtotal conocido con un marcador visible de no disponible o parcial y un recuento accesible de medidos/total cuando la cobertura no está disponible o es incompleta; un proxy más antiguo sin campos de cobertura conserva su presentación anterior.
 
 ### Claude
 

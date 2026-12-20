@@ -14,6 +14,7 @@ import type { FailureVerdictSink } from "../chat/failure-verdict";
  * that need Responses-only behavior keep the Chat -> Responses -> Chat bridge.
  */
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
+import { copyInternalSessionAffinityHeaders } from "../providers/command-code-session";
 import {
   assertChatCompletionsRoutingBody,
   chatRawReasoningVisible,
@@ -576,9 +577,8 @@ async function handleChatCompletionsWithBudget(
   const agyAcpUnattendedHttpTurn = logIds?.agyAcpUnattendedHttpTurn === true
     || isUnattendedAgyAcpHttpTurn(req.headers, chatBody);
   const headers = new Headers({ "content-type": "application/json" });
-  // Internal bridge metadata; the Go resolver scopes and hashes it before upstream use.
-  const openCodeSession = req.headers.get("x-opencode-session");
-  if (openCodeSession) headers.set("x-opencode-session", openCodeSession);
+  // Internal bridge metadata; adapters/resolvers scope and hash it before upstream use.
+  copyInternalSessionAffinityHeaders(headers, req.headers);
   for (const name of FORWARD_HEADERS) {
     if (routeMayChangeCredentialDomain && (name === "authorization" || name === "chatgpt-account-id")) continue;
     if (name === "authorization" && !callerAuthorizationRoute) continue;

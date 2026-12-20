@@ -110,7 +110,11 @@ export function isUnattendedAgyAcpHttpTurn(headers: Headers, body?: unknown): bo
 
 /** The refusal for a turn this provider must not serve, or undefined when it may run. */
 export function agyAcpPolicyRefusal(signals: AgyAcpPolicySignals): AgyAcpPolicyRefusal | undefined {
-  if (AGY_ACP_DELEGATION) return undefined;
+  return AGY_ACP_DELEGATION ? undefined : localInteractiveAcpRefusal(signals);
+}
+
+/** Shared turn classification. Each provider owns any exception to these restrictions. */
+export function localInteractiveAcpRefusal(signals: AgyAcpPolicySignals): AgyAcpPolicyRefusal | undefined {
   if (signals.headers.has("x-codex-parent-thread-id") || signals.comboAttempt === true || signals.internalDecisionCall === true
     || signals.subagentFallback === true || signals.unattendedHttpTurn === true || isUnattendedCodexTurn(signals)) {
     const delegated = signals.headers.has("x-codex-parent-thread-id") || signals.comboAttempt === true

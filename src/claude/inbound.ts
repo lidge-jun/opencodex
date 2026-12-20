@@ -606,7 +606,7 @@ function applyAnthropicSettings(
   const outputConfigFormat = formatFromOutputConfig(raw.output_config, body.model as string);
   if (outputConfigFormat) body.text = { format: outputConfigFormat };
   let cacheKeySource: ClaudeCacheKeySource = null;
-  if (isRec(raw.metadata) && typeof raw.metadata.user_id === "string") {
+  if (isRec(raw.metadata) && typeof raw.metadata.user_id === "string" && raw.metadata.user_id.trim().length > 0) {
     const userIdHash = createHash("sha256").update(raw.metadata.user_id).digest("hex");
     // OpenAI and Azure reject `user` longer than 64 chars, and Claude Code's metadata.user_id
     // is a JSON blob well past that; send its 64-char hash instead of the raw value.

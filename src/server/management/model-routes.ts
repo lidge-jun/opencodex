@@ -80,6 +80,8 @@ function readDefaultReasoningEffort(raw: unknown, efforts: string[] | undefined)
   return { value: raw };
 }
 import type { CatalogModel } from "../../codex/catalog";
+import { configuredProviderRoster } from "../../codex/catalog/provider-models";
+import { isPassiveRead } from "../../lib/passive-read";
 import { accountBoundNativeOpenAiSlugsBySelector, catalogModelSlug, configuredNativeAliasSlugs, disabledNativeSlugs, invalidateCodexModelsCache, nativeModelRows, shouldIncludeAccountBoundNativeOpenAi, uniqueCatalogModelsForPublicList } from "../../codex/catalog";
 import { CatalogGatherBusyError } from "../../codex/catalog/provider-fetch";
 import { clearModelCache, getProviderLiveModelCount, getStaleCached } from "../../codex/model-cache";
@@ -480,7 +482,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
 
   if (url.pathname === "/api/models" && req.method === "GET") {
     triggerPriceCatalogRefresh();
-    return jsonResponse(await listManagementModelRows(config, { allowSuperseded: true }));
+    // A passive read (a Remote Link Child, #9865) projects the configured roster without discovery.
+    const roster = isPassiveRead() ? { models: configuredProviderRoster(config) } : {};
+    return jsonResponse(await listManagementModelRows(config, { allowSuperseded: true, ...roster }));
   }
 
   const modelCostsMatch = url.pathname.match(/^\/api\/providers\/([^/]+)\/model-costs$/);

@@ -1,0 +1,8 @@
+# Optional, machine-wide kache 2.4.x settings. Merge keys, do not replace user config.
+[cache]
+local_max_size = "30GiB"
+auto_recover_min_free_bytes = "40GiB"
+auto_recover_targets = true
+auto_clean_superseded_executables = 2
+auto_clean_unused_units_days = 3
+auto_clean_orphaned_targets = true

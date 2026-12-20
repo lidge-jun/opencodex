@@ -1,6 +1,8 @@
 {
   "media-data-url.test.ts": "lib",
   "video-input-guard.test.ts": "adapters",
+  "anthropic-account-priority.test.ts": "adapters/anthropic",
+  "cli-anthropic-account-priority.test.ts": "cli",
   "anthropic-oauth-caller-system-shape.test.ts": "adapters/anthropic",
   "anthropic-oauth-internal-system-wire.test.ts": "adapters/anthropic",
   "anthropic-per-message-effort.test.ts": "adapters/anthropic",
@@ -63,6 +65,7 @@
   "agy-acp-recovery.test.ts": "adapters",
   "agy-acp-idle-resume.test.ts": "adapters",
   "agy-delegation-runner.test.ts": "adapters",
+  "agy-delegation-workspace.test.ts": "adapters",
   "agy-acp-config.test.ts": "config",
   "server-agy-acp.test.ts": "server",
   "agy-acp-routing-policy.test.ts": "routing",

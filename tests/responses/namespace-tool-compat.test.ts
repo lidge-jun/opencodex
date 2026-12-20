@@ -482,6 +482,36 @@ describe("Responses namespace tool compatibility", () => {
     expect(body.tool_choice.name).toBe("workspace__read");
   });
 
+  test.each(["multi_agent_v1__spawn_agent", "multi_agent_v1.spawn_agent"])(
+    "restores %s with a null response namespace in JSON and SSE",
+    name => {
+      const tools = [{ type: "namespace", name: "multi_agent_v1", tools: [{ type: "function", name: "spawn_agent" }] }];
+      const { aliases } = rewriteRoutedNamespaceToolsForUpstream({ tools });
+      const call = { type: "function_call", name, namespace: null, call_id: "call_spawn", arguments: '{"message":"test"}' };
+      const expected = { ...call, namespace: "multi_agent_v1", name: "spawn_agent" };
+      const rewrite = createRoutedNamespaceCallRestoreRewrite(aliases);
+      for (const type of ["response.output_item.added", "response.output_item.done"]) {
+        expect(JSON.parse(rewrite(JSON.stringify({ type, item: call })))).toEqual({ type, item: expected });
+      }
+      const response = { output: [call] };
+      expect(JSON.parse(restoreRoutedNamespaceCallsInJson(JSON.stringify(response), aliases)))
+        .toEqual({ output: [expected] });
+      const completed = { type: "response.completed", response };
+      expect(JSON.parse(rewrite(JSON.stringify(completed))))
+        .toEqual({ ...completed, response: { output: [expected] } });
+      for (const namespace of ["other", "", false, 0, {}]) {
+        const conflicting = { ...call, namespace };
+        expect(restoreRoutedNamespaceCalls(conflicting, aliases).value).toBe(conflicting);
+      }
+      for (const tool_choice of ["none", { type: "function", name, namespace: null }]) {
+        const blocked = rewriteRoutedNamespaceToolsForUpstream({ tools, tool_choice });
+        expect(restoreRoutedNamespaceCalls(call, blocked.aliases).value).toBe(call);
+      }
+      const unknown = { ...call, name: "multi_agent_v1__unlisted" };
+      expect(restoreRoutedNamespaceCalls(unknown, aliases).value).toBe(unknown);
+    },
+  );
+
   test("restores only aliases authorized by this request in JSON and SSE payloads", () => {
     const aliases = new Map([
       ["collaboration__spawn_agent", { namespace: "collaboration", name: "spawn_agent", kind: "function" }],
@@ -527,7 +557,7 @@ describe("dotted namespace restoration uses the declaration collision boundary",
   test.each(["mcp.ping", "mcp__ping"])("preserves a custom call whose alias %s declares an ordinary function", name => {
     const { aliases } = rewriteRoutedNamespaceToolsForUpstream({ tools: [ping] });
     expect(aliases.get(name)?.kind).toBe("function");
-    for (const namespace of [undefined, "mcp"]) {
+    for (const namespace of [undefined, null, "mcp"]) {
       const call = { type: "custom_tool_call", name, call_id: "call_ping", input: "raw custom input",
         ...(namespace === undefined ? {} : { namespace }) };
       expect(restoreRoutedNamespaceCalls(call, aliases)).toEqual({ value: call, changed: false });
@@ -552,9 +582,11 @@ describe("dotted namespace restoration uses the declaration collision boundary",
     expect(restoreRoutedCustomCalls({ output: [restored.value] }, downgraded.names).value).toEqual({
       output: [{ type: "custom_tool_call", name: "run", namespace: "mcp", id: "ctc_run", call_id: "call_run", input: "echo ready" }],
     });
-    const nativeCustom = { type: "custom_tool_call", name, input: "raw custom input" };
-    expect(restoreRoutedNamespaceCalls(nativeCustom, namespaced.aliases).value)
-      .toEqual({ ...nativeCustom, name: "run", namespace: "mcp" });
+    for (const extra of [{}, { namespace: null }]) {
+      const nativeCustom = { type: "custom_tool_call", name, input: "raw custom input", ...extra };
+      expect(restoreRoutedNamespaceCalls(nativeCustom, namespaced.aliases).value)
+        .toEqual({ ...nativeCustom, name: "run", namespace: "mcp" });
+    }
   });
 
   test("restores the dotted spelling after canonical tool-choice authorization", () => {
