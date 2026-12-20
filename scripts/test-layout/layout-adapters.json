@@ -1,6 +1,8 @@
 {
   "media-data-url.test.ts": "lib",
   "video-input-guard.test.ts": "adapters",
+  "anthropic-account-priority.test.ts": "adapters/anthropic",
+  "cli-anthropic-account-priority.test.ts": "cli",
   "anthropic-oauth-caller-system-shape.test.ts": "adapters/anthropic",
   "anthropic-oauth-internal-system-wire.test.ts": "adapters/anthropic",
   "anthropic-per-message-effort.test.ts": "adapters/anthropic",

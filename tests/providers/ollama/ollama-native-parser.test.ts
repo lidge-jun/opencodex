@@ -761,6 +761,12 @@ describe("ollama-native — transport security", () => {
     }
   });
 
+  test("remote http with an environment reference under any header name is refused", () => {
+    expect(() => createOllamaNativeAdapter(
+      headered({ "x-custom": "${OCX_TEST_OLLAMA_HEADER_SECRET}" }, { baseUrl: "http://api.example.test", apiKey: undefined }),
+    ).buildRequest(parsedWith([{ role: "user", content: "hi" }]))).toThrow(/credential headers: x-custom/);
+  });
+
   test("loopback targets never receive credential headers, even from a copied provider row", () => {
     const adapter = createOllamaNativeAdapter(headered(
       { Authorization: "Bearer x", "x-api-key": "v", "api-key": "v2", "X-Custom": "keep" },
@@ -773,6 +779,22 @@ describe("ollama-native — transport security", () => {
     expect(headers["api-key"]).toBeUndefined();
     expect(headers["X-Custom"]).toBe("keep");
     expect(JSON.stringify(headers)).not.toContain("Bearer");
+  });
+
+  test("loopback targets never receive an environment-referenced header under any name", () => {
+    const name = "OCX_TEST_OLLAMA_LOCAL_SECRET";
+    const previous = process.env[name];
+    process.env[name] = "cloud-secret-0123456789";
+    try {
+      const built = createOllamaNativeAdapter(headered({ "X-Custom": `$${name}`, "X-Plain": "keep" },
+        { baseUrl: "http://127.0.0.1:11434", apiKey: undefined })).buildRequest(parsedWith([{ role: "user", content: "hi" }]));
+      const headers = built.headers as Record<string, string>;
+      expect(headers["X-Custom"]).toBeUndefined();
+      expect(headers["X-Plain"]).toBe("keep");
+      expect(JSON.stringify(headers)).not.toContain("cloud-secret");
+    } finally {
+      if (previous === undefined) delete process.env[name]; else process.env[name] = previous;
+    }
   });
 
   test("https header precedence matches openAIChatTransport: configured Authorization wins", () => {

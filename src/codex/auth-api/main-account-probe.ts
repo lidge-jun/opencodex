@@ -30,7 +30,7 @@ import { nonEmptyPlan } from "./runtime-config";
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { WHAM_REQUEST_TIMEOUT_MS } from "../quota-recovery-timing";
 import { withNativeMainCredentialClaim, isNativeMainObservationUnavailable } from "./http";
-import { readMainAuthErrorCode, currentQuotaDispatchSequence, nextQuotaDispatchSequence, isQuotaDispatchCurrent, publishQuotaDispatch } from "./pool-quota-probe";
+import { readMainAuthErrorCode, currentQuotaDispatchSequence, nextQuotaDispatchSequence, isQuotaDispatchCurrent, publishQuotaDispatch, isMainCreditsDispatchCurrent, publishMainCreditsDispatch } from "./pool-quota-probe";
 import { hasMainUsageObservation } from "./main-usage-read-flight";
 
 /**
@@ -67,6 +67,11 @@ export function mainResetCreditsForCurrentIdentity(): number | undefined {
 }
 
 export const MAIN_CACHE_TTL = 5 * 60_000;
+
+/** An ordinary read yields to a newer usage measurement and to any newer parsed ordinary reading. */
+function ordinaryDispatchCurrent(sequence: number): boolean {
+  return isQuotaDispatchCurrent(sequence) && isMainCreditsDispatchCurrent(sequence);
+}
 
 function sharedMainQuotaPacingEnabled(config: OcxConfig): boolean {
   const openai = config.providers[OPENAI_CODEX_PROVIDER_ID];
@@ -364,7 +369,7 @@ export async function fetchMainAccountInfoWhileOwned(
         const terminalAuthFailure = authFailure.terminal;
         const retried = await retryMainAccountInfoIfIdentityChanged(requestAccountId, retriesRemaining, nativeMainLease, explicitRefresh, paced, options);
         if (retried) return retried;
-        if (!isQuotaDispatchCurrent(dispatchSequence) || !credentialIsCurrent()) {
+        if (!ordinaryDispatchCurrent(dispatchSequence) || !credentialIsCurrent()) {
           return { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO,
             credentialChecked: true, hasCredential: true };
         }
@@ -397,7 +402,7 @@ export async function fetchMainAccountInfoWhileOwned(
         throw new Error("Invalid WHAM usage object");
       }
       // A newer published response wins over this attempt, including its returned display info.
-      if (!isQuotaDispatchCurrent(dispatchSequence)) {
+      if (!ordinaryDispatchCurrent(dispatchSequence)) {
         return { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO,
           credentialChecked: true, hasCredential: true };
       }
@@ -426,11 +431,11 @@ export async function fetchMainAccountInfoWhileOwned(
         return { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO,
           credentialChecked: true, hasCredential: true };
       }
-      if (credentialIsCurrent() && isQuotaDispatchCurrent(dispatchSequence)) {
+      if (credentialIsCurrent() && ordinaryDispatchCurrent(dispatchSequence)) {
         const resolved = await withWorkspaceCreditBalance(lookupUsage, {
           accessToken: tokens.access_token, chatgptAccountId: tokens.account_id,
         }, codexAccountFetch(null), quotaSignal);
-        if (!isQuotaDispatchCurrent(dispatchSequence) || writerGeneration !== captureConfigGeneration()) {
+        if (!ordinaryDispatchCurrent(dispatchSequence) || writerGeneration !== captureConfigGeneration()) {
           return { info: getMainAccountInfoCache() ?? EMPTY_MAIN_ACCOUNT_INFO,
             credentialChecked: true, hasCredential: true };
         }
@@ -478,11 +483,13 @@ export async function fetchMainAccountInfoWhileOwned(
       // Mirror main quota + plan into the shared stores so the rotation engine can
       // score and auto-switch the main account exactly like a pool account (Option A).
       setMainAccountPlan(result.plan);
-        observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(usage), mainQuotaWriter, writerGeneration);
-      if (result.quota) {
-        setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, result.quota, writerGeneration, mainQuotaWriter, policyQuota, undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null);
-      }
-      publishQuotaDispatch(dispatchSequence);
+      observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(usage), mainQuotaWriter, writerGeneration);
+      setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, result.quota, writerGeneration, mainQuotaWriter, policyQuota, undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null, { data: usage, dispatchSequence });
+      // Any parsed reading supersedes older ordinary reads and balance lookups. Only a measured
+      // window advances the usage fence, so a credits-only or topology-only answer cannot fence
+      // out an older Reserve or hard-lock measurement.
+      if (quota) publishMainCreditsDispatch(dispatchSequence);
+      if (hasMainUsageObservation(quota)) publishQuotaDispatch(dispatchSequence);
       readState.usable = quota !== null;
       return {
         info: result,
