@@ -1244,6 +1244,9 @@ impl Drop for FileLock {
     }
 }
 
+#[cfg(windows)]
+mod windows_serve;
+
 /// Spawn `serve --foreground --lifecycle-start` and write `start_line` to its stdin, which
 /// stays open: the caller later writes the commit line or drops it to make the child exit.
 pub fn spawn_detached_serve(
@@ -1278,17 +1281,13 @@ pub fn spawn_detached_serve(
         }
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-        cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
+    windows_serve::configure(&mut cmd);
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to spawn detached ocx-child serve: {e}"))?;
+    #[cfg(windows)]
+    let spawn_error = windows_serve::spawn_error;
+    #[cfg(not(windows))]
+    let spawn_error = |e| format!("failed to spawn detached ocx-child serve: {e}");
+    let mut child = cmd.spawn().map_err(spawn_error)?;
     let write_result = match child.stdin.as_mut() {
         Some(stdin) => stdin.write_all(start_line).and_then(|()| stdin.flush()),
         None => Err(std::io::Error::other("missing child stdin")),
