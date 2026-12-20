@@ -92,6 +92,10 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
     if (typeof source.code === "string" && source.code.trim()) {
       code = source.code.trim();
     }
+    // The same holds for a root code: an authoritative billing code wins over the promoted reason.
+    if (!code && metadataOnly && source !== parsed && typeof parsed.code === "string" && parsed.code.trim()) {
+      code = parsed.code.trim();
+    }
     if (!code) {
       // OpenRouter carries its classification in metadata.reason beside a numeric code;
       // without this the combo classifiers see no structured code at all.

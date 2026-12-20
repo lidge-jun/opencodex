@@ -318,6 +318,17 @@ describe("OpenRouter budget refusal in combo failover", () => {
     expect(confirmedComboExhaustion(failure)).toBe(true);
   });
 
+  test("a root billing code keeps the spent verdict over a metadata-only budget record", async () => {
+    const body = JSON.stringify({
+      code: "insufficient_balance",
+      error: { code: 402, metadata: { reason: "weight_exceeds_budget" } },
+    });
+    expect(normalizeUpstreamErrorText(body, "x").code).toBe("insufficient_balance");
+    const failure = await consumeComboFailure(new Response(body, { status: 402 }));
+    expect(failure.openRouterWeightExceedsBudget).toBeUndefined();
+    expect(confirmedComboExhaustion(failure)).toBe(true);
+  });
+
   test("readQuotaRefusal keeps the former bounded spent evidence for a long 429", async () => {
     const body = JSON.stringify({ error: {
       message: "x".repeat(600) + " Your usage limit has been reached.",
