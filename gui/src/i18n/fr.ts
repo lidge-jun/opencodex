@@ -1557,6 +1557,7 @@ export const fr: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "Aucun nombre positif de jetons de sortie n’a été communiqué.",
   "logs.detail.reason.invalid_duration": "La durée de la requête n’est pas valide.",
   "logs.detail.reason.price_unmatched": "Aucun tarif correspondant n’a été trouvé.",
+  "logs.detail.reason.pricing_inputs_missing": "Le total communiqué ne comporte pas de ventilation des jetons d’entrée et de sortie, nécessaire pour estimer un coût.",
   "logs.detail.reason.invalid_cache_breakdown": "Le détail des jetons du cache est incompatible avec le nombre total de jetons d’entrée.",
   "logs.detail.reason.invalid_usage": "Les données d’utilisation contiennent une valeur de jetons non valide.",
   "logs.detail.reason.combo_attempt_unavailable": "Le coût d’au moins une tentative en amont n’a pas pu être calculé.",

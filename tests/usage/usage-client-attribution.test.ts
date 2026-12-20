@@ -255,8 +255,10 @@ describe("usage client attribution", () => {
       const measured = expected === "reported" || expected === "estimated" ? 1 : 0;
       expect(result.summary[`${expected}Requests`]).toBe(1);
       expect(result.apps[0]?.measuredRequests).toBe(measured);
-      expect(result.models[0]?.measuredRequests).toBe(measured);
-      expect(result.providers[0]?.measuredRequests).toBe(measured);
+      // Model and provider rows count attempt coverage (#9907): one measured attempt meters the row.
+      const attemptMeasured = attempts.some(attempt => attempt.usageStatus === "reported" || attempt.usageStatus === "estimated") ? 1 : 0;
+      expect(result.models[0]?.measuredRequests).toBe(attemptMeasured);
+      expect(result.providers[0]?.measuredRequests).toBe(attemptMeasured);
     }
   });
 
