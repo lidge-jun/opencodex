@@ -287,9 +287,12 @@ export function compactReplayBodyHasReadableContinuation(
     if (isCompactionItemType(type)) {
       const encrypted = nonBlankString(record.encrypted_content) ? record.encrypted_content : undefined;
       if (!encrypted) return false;
-      return decodeCompactionSummary(encrypted) !== null
-        || (options.destinationDecodesNativeCompactionBlob === true
-          && options.stripNativeCompactionEncryptedContent !== true);
+      // A proxy-owned checkpoint counts only when it decodes to readable text; an empty envelope
+      // would be projected as the opaque notice, so it never falls through to the native allowance.
+      const decoded = decodeCompactionSummary(encrypted);
+      if (decoded !== null) return decoded.trim().length > 0;
+      return options.destinationDecodesNativeCompactionBlob === true
+        && options.stripNativeCompactionEncryptedContent !== true;
     }
     if (type === "message") return messageHasUsableContent(record.content);
     if (type !== "reasoning") return true;

@@ -81,7 +81,8 @@ import { isXaiGrokOAuth } from "../../providers/xai-privacy-mode";
 import { isXaiResponsesDestination, resolveProviderTransport } from "../../providers/xai-transport";
 import { resolveCopilotApiBaseUrl } from "../../oauth/github-copilot";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
-import { bindRouteReasoningReplayScope } from "./core-replay";
+import { bindRouteReasoningReplayScope, COMPACT_CONTEXT_UNAVAILABLE_MESSAGE } from "./core-replay";
+import { compactReplayInputSnapshot, routedCompactLacksReadableHistory } from "./compact-readable-guard";
 import {
   AnthropicAccountCooldownError,
   anthropicRoutingFor,
@@ -109,7 +110,7 @@ import { shouldAttemptImageTierRetry } from "../image-retry";
 import { isTransientConsoleGoUploadRejection } from "../../providers/opencode-zen-rate-limit";
 import { formatAdapterUpstreamFailure, openRouterFreeEndpointUnavailable } from "./adapter-failure-message";
 import { consumeComboFailure, exhaustedAnthropicPoolLimit, readQuotaRefusal, recordGenericAccountRefusal } from "./core-combo-failure";
-import { streamingContextOverflowResponse, jsonContextOverflowResponse, lateAttributionLimitResponse, providerContextOverflowExit } from "./context-overflow";
+import { streamingContextOverflowResponse, jsonContextOverflowResponse, jsonProviderContextOverflowResponse, lateAttributionLimitResponse, providerContextOverflowExit } from "./context-overflow";
 import { OllamaLateAttributionBudgetError } from "../../adapters/ollama-native";
 import { isFixedCodexAccount } from "./core-codex-account";
 import { recordSubagentQuotaFailureForThreadSpawn } from "../../codex/subagent-model-fallback";
@@ -959,9 +960,15 @@ export async function prepareAdapterExchange(
           resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy),
           config.cacheRetention,
         );
+        const compactGuard = requestContext.options.compactionRecoveryKind === "compaction-v1" && parsed._compactionRequest === true;
+        const compactBefore = compactGuard ? compactReplayInputSnapshot(parsed) : undefined;
         bindRouteReasoningReplayScope({
           parsed, providerName: route.providerName, provider: route.provider, adapterName: transportState.activeAdapter.name,
         });
+        // The rebind can strip refused reasoning for the new key; the rebuilt body must still be readable.
+        if (compactGuard && routedCompactLacksReadableHistory({
+          parsed, provider: route.provider, adapterName: transportState.activeAdapter.name, beforeInput: compactBefore,
+        })) return jsonProviderContextOverflowResponse(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE);
         if (billingHop) sendBudgetState.pendingHopPermit = billingHop.permit;
         const result = await rebuildAndRefetch(recovery,
           billingHop ? () => { if (billingHop.permit?.use() === false) throw new SendBudgetExhaustedError(); } : undefined,

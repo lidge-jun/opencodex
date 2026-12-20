@@ -10,6 +10,7 @@ import { clearCompactHandoffRoutesForTests } from "../../src/server/responses/co
 import { COMPACT_PROMPT, OPAQUE_COMPACTION_NOTE } from "../../src/responses/compaction";
 import { encodeReasoningEnvelope } from "../../src/responses/reasoning-envelope";
 import type { OcxConfig } from "../../src/types";
+import { saveConfig } from "../../src/config";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeCompactionFixture } from "../helpers/compaction-routing-fixtures";
 
@@ -826,5 +827,45 @@ describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
     expect((await sendCompact(compactRequest(input), row.settings)).status).toBe(200);
     expect(sent).toHaveLength(2);
     expect(JSON.stringify(sent[1]!.body)).toContain("Keep this history.");
+  });
+
+  test.each([
+    { label: "native", settings: config() },
+    { label: "routed", settings: config({ native: false }) },
+    { label: "native decoding destination", settings: config({ decodes: true }) },
+    { label: "routed decoding destination", settings: config({ native: false, decodes: true }) },
+  ])("memo rejects an empty proxy-owned checkpoint as the only remaining history: $label", async row => {
+    const input = [
+      { type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB },
+      { type: "compaction", encrypted_content: "ocx1:" },
+    ];
+    handler = (url, body) => JSON.stringify(body).includes(FOREIGN_BLOB)
+      ? vetoed()()
+      : url.endsWith("/responses/compact") ? compactOk()() : routedCompactReply()();
+    expect((await sendCompact(compactRequest(input), row.settings)).status).toBe(400);
+    expect(sent).toHaveLength(1);
+    await expectContextUnavailable(await sendCompact(compactRequest(input), row.settings));
+    expect(sent).toHaveLength(1);
+  });
+
+  test("routed compact re-checks readable history after key rotation strips refused reasoning", async () => {
+    const onlyReasoning = [{ type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB }];
+    // Key B refuses the ciphertext once, which records its memo.
+    answers.push(vetoed());
+    expect((await sendCompact(compactRequest(onlyReasoning), config({ native: false, apiKey: "key-b" }))).status).toBe(400);
+    const pool = config({ native: false, apiKey: "key-a" });
+    pool.providers[PROVIDER]!.apiKeyPool = [{ id: "a", key: "key-a", addedAt: 1 }, { id: "b", key: "key-b", addedAt: 2 }];
+    saveConfig(pool);
+    const keys: string[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const key = new Headers(init?.headers).get("authorization")?.replace(/^Bearer /, "") ?? "";
+      keys.push(key);
+      return key === "key-a"
+        ? new Response(JSON.stringify({ error: { message: "rate limited" } }), { status: 429 })
+        : routedCompactReply()();
+    }) as typeof fetch;
+    await expectContextUnavailable(await sendCompact(compactRequest(onlyReasoning), pool));
+    expect(keys).toEqual(["key-a"]);
+    expect(keys).not.toContain("key-b");
   });
 });
