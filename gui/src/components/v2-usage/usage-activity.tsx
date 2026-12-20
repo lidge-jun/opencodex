@@ -18,6 +18,12 @@ import {
 
 export type ActivityView = "bars" | "calendar";
 
+type DayBarOwner = { date: string; anchor: DOMRect };
+
+function dayBarOwner(day: UsageDay, element: HTMLElement): DayBarOwner {
+  return { date: day.date, anchor: element.getBoundingClientRect() };
+}
+
 function UsageChartOverlay({ anchor, className, children, id }: { anchor: DOMRect; className: string; children: ReactNode; id?: string }) {
   return createPortal(
     <div id={id} className={`${className} chart-overlay`} role="tooltip" style={chartTipPosition(anchor)}>{children}</div>,
@@ -26,9 +32,8 @@ function UsageChartOverlay({ anchor, className, children, id }: { anchor: DOMRec
 }
 
 function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn }) {
-  type Owner = { date: string; anchor: DOMRect };
-  const [focused, setFocused] = useState<Owner | null>(null);
-  const [pointer, setPointer] = useState<Owner | null>(null);
+  const [focused, setFocused] = useState<DayBarOwner | null>(null);
+  const [pointer, setPointer] = useState<DayBarOwner | null>(null);
   const tipId = useId();
   const focusedDescriptionId = String(tipId) + String("focused");
   const ceiling = niceCeiling(Math.max(0, ...bars.map(day => day.totalTokens)));
@@ -43,9 +48,6 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
   const coarse = (index: number) => few || (bars.length - 1 - index) % (every * 2) === 0;
   const label = (date: string) => new Intl.DateTimeFormat(locale, few ? { weekday: "short" } : { month: "numeric", day: "numeric" })
     .format(new Date(`${date}T12:00:00`));
-  const owner = (day: UsageDay, element: HTMLElement): Owner => ({
-    date: day.date, anchor: element.getBoundingClientRect(),
-  });
   const modelCoverageText = (day: UsageDay) => day.models.slice(0, 8).map(model => {
     const coverage = dayModelTokenCoverage(model);
     const known = dayModelDisplayTokens(model);
@@ -90,20 +92,20 @@ function DayBars({ bars, locale, t }: { bars: UsageDay[]; locale: Locale; t: TFn
                   aria-label={dayDetail(day, locale, t)}
                   aria-describedby={describedBy}
                   onFocus={event => {
-                    setFocused(owner(day, event.currentTarget));
+                    setFocused(dayBarOwner(day, event.currentTarget));
                   }}
                   onBlur={() => {
                     setFocused(current => current?.date === day.date ? null : current);
                     setPointer(current => current?.date === day.date ? null : current);
                   }}
                   onPointerEnter={event => {
-                    if (event.pointerType !== "touch") setPointer(owner(day, event.currentTarget));
+                    if (event.pointerType !== "touch") setPointer(dayBarOwner(day, event.currentTarget));
                   }}
                   onMouseEnter={event => {
                     // happy-dom and older browsers dispatch mouseenter without pointer events.
-                    if (typeof PointerEvent === "undefined") setPointer(owner(day, event.currentTarget));
+                    if (typeof PointerEvent === "undefined") setPointer(dayBarOwner(day, event.currentTarget));
                   }}
-                  onPointerDown={event => setPointer(owner(day, event.currentTarget))}
+                  onPointerDown={event => setPointer(dayBarOwner(day, event.currentTarget))}
                   onPointerLeave={event => {
                     if (event.pointerType !== "touch" && document.activeElement !== event.currentTarget) {
                       setPointer(current => current?.date === day.date ? null : current);
