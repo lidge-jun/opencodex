@@ -9,3 +9,7 @@ Owner rule (2026-12-20): every assigned item gets a P0/P1/P2 verdict. Landing wo
 | #9651 refactor(usage) filter-index contract split | P2 | No behavior change, 30 behind, overlaps the file wp2 edits | Deferred with a PR comment; it rebases onto dev after wp2 lands. |
 | #9907 fix(usage) missing image usage vs measured zero (#9899) | P1 | A user-visible wrong number (image_gen shows 0 tokens) | Branch updated, fork CI approved, Terra review of the usage parts. GUI parts are reviewed by L3. It lands before or after wp2, whichever is green first; the other rebases. |
 | #9926 client-delivery-live (draft) | P2 | Draft, coordinator-deferred | None. |
+
+## wp1 cycle plan
+
+wp1 closes on recorded verdicts plus the landed P2 PR #9891. #9907 has its own phase (wp4), so its review fix does not hold up wp2. The Terra review of #9907's usage parts returned FIX-FIRST (P1: image usage parsed from non-JSON 2xx bodies, `src/server/images.ts:1064-1072`). A Terra implementer is pushing the content-type gate onto the contributor branch.
