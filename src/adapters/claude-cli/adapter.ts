@@ -378,10 +378,20 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         : "";
       const stagedSystemPrompt = [system, CLAUDE_REPLAY_SYSTEM_PROMPT, structuredOutput?.promptGuidance, ...(toolBridge ? [TOOL_BRIDGE_SYSTEM_PROMPT, toolNames] : [])].filter(Boolean).join("\n\n");
       const emitWithLoginHint = withClaudeLoginHint(emit);
+      let deliveredTerminal: Extract<AdapterEvent, { type: "done" | "incomplete" | "error" }> | undefined;
+      const deliverClientEvent = (event: AdapterEvent): void => {
+        if (event.type === "done" || event.type === "incomplete" || event.type === "error") deliveredTerminal = event;
+        emitWithLoginHint(event);
+      };
       const structuredEmit = structuredOutput
-        ? createClaudeStructuredOutputEmitter(structuredOutput, emitWithLoginHint)
+        ? createClaudeStructuredOutputEmitter(structuredOutput, deliverClientEvent)
         : undefined;
-      const turnEmit = structuredEmit?.emit ?? emitWithLoginHint;
+      const turnEmit = (event: AdapterEvent): AdapterEvent | undefined => {
+        deliveredTerminal = undefined;
+        if (structuredEmit) structuredEmit.emit(event);
+        else deliverClientEvent(event);
+        return deliveredTerminal;
+      };
       const onCliOutputError = (message: string, rateLimitResetAt?: number): void => {
         // The model id is caller input that reaches the CLI verbatim, and the CLI may reflect it
         // inside its own error wording. When the model id itself carries the reset-clock

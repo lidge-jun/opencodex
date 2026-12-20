@@ -312,15 +312,29 @@ describe("Claude CLI structured output integration", () => {
   });
 
   test("schema cancellation terminates the CLI and drops buffered text", async () => {
-    const child = fakeChild([], { emitClose: false });
-    child.stdout = new Readable({ read() {} });
-    child.stdout.push(systemInit);
-    child.stdout.push(textDelta('{"answer":"partial"}'));
     const abort = new AbortController();
+    let textBuffered!: () => void;
+    const buffered = new Promise<void>(resolve => { textBuffered = resolve; });
+    async function* stdoutFrames(): AsyncGenerator<Uint8Array> {
+      yield systemInit;
+      yield textDelta('{"answer":"partial"}');
+      textBuffered();
+      await new Promise<void>(resolve => {
+        if (abort.signal.aborted) resolve();
+        else abort.signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    }
+    const child = fakeChild([], { emitClose: false });
+    child.stdout = Readable.from(stdoutFrames(), { objectMode: false });
+    let spawned!: () => void;
+    const spawnSeen = new Promise<void>(resolve => { spawned = resolve; });
     const adapter = createClaudeCliAdapter(provider(), {
       usageAdmission: async () => ({ state: "unknown" }),
       which: () => "/opt/homebrew/bin/claude",
-      spawn: () => child as unknown as ChildProcess,
+      spawn: () => {
+        spawned();
+        return child as unknown as ChildProcess;
+      },
       killGraceMs: 20,
     });
     const events: AdapterEvent[] = [];
@@ -328,7 +342,10 @@ describe("Claude CLI structured output integration", () => {
       type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false,
     } } } });
     const turn = adapter.runTurn!(request, incoming(abort.signal), event => events.push(event));
-    await new Promise(resolve => setTimeout(resolve, 15));
+    await spawnSeen;
+    await buffered;
+    expect(child.killed).toBe(false);
+    expect(events).toEqual([]);
     abort.abort();
     await turn;
     expect(child.killed).toBe(true);

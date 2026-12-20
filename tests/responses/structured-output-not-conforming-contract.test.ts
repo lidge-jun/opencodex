@@ -53,15 +53,37 @@ function sseFrames(wire: string): Array<{ event?: string; data: unknown }> {
 }
 
 describe("structured_output_not_conforming on Responses", () => {
-  test("SSE and buffered Responses end incomplete with the reason and no output or completion", async () => {
+  test("streaming Responses promotes the refusal to response.failed with a Codex-terminal code", async () => {
+    const budget = createTestTranslatorBudget();
+    const stream = bridgeToResponsesSSE(replay(eventsFor()), "claude-cli/claude-sonnet-5", undefined, undefined, undefined, undefined, 2_000, {
+      translatorBudget: budget,
+      enforceDeclaredToolNames: false,
+      terminalRefusalAsFailed: true,
+    });
+    const frames = sseFrames(await new Response(stream).text());
+    expect(frames.some(frame => (frame.data as { type?: string }).type === "response.completed")).toBe(false);
+    expect(frames.some(frame => (frame.data as { type?: string }).type === "response.incomplete")).toBe(false);
+    const terminal = frames.find(frame => (frame.data as { type?: string }).type === "response.failed");
+    expect(terminal).toBeDefined();
+    const response = (terminal!.data as { response: Record<string, unknown> }).response;
+    expect(response.status).toBe("failed");
+    expect(response.output).toEqual([]);
+    expect(response.error).toEqual(response.last_error);
+    expect(response.error).toMatchObject({
+      type: "invalid_request_error",
+      code: "invalid_prompt",
+      message: MESSAGE,
+    });
+    expect(response.retryable).toBe(false);
+  });
+
+  test("translated streams keep the reason and buffered Responses stays incomplete", async () => {
     const budget = createTestTranslatorBudget();
     const stream = bridgeToResponsesSSE(replay(eventsFor()), "claude-cli/claude-sonnet-5", undefined, undefined, undefined, undefined, 2_000, {
       translatorBudget: budget,
       enforceDeclaredToolNames: false,
     });
-    const wire = await new Response(stream).text();
-    const frames = sseFrames(wire);
-    expect(frames.some(frame => (frame.data as { type?: string }).type === "response.completed")).toBe(false);
+    const frames = sseFrames(await new Response(stream).text());
     const terminal = frames.find(frame => (frame.data as { type?: string }).type === "response.incomplete");
     expect(terminal).toBeDefined();
     const response = (terminal!.data as { response: Record<string, unknown> }).response;

@@ -5,6 +5,7 @@ import { Readable, Writable } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import { createClaudeCliAdapter } from "../../src/adapters/claude-cli/adapter";
 import { CLAUDE_CLI_PROFILE } from "../../src/adapters/claude-cli/profiles";
+import { setClaudeUsagePreflightForTests } from "../../src/adapters/claude-cli/usage-admission";
 import { getAdapterDefinition } from "../../src/adapters/registry";
 import { handleResponses } from "../../src/server/responses";
 import { handleChatCompletions } from "../../src/server/chat-completions";
@@ -51,7 +52,10 @@ function config(): OcxConfig {
 }
 
 const originalCreate = getAdapterDefinition("claude-cli")!.create;
-afterEach(() => { getAdapterDefinition("claude-cli")!.create = originalCreate; });
+afterEach(() => {
+  setClaudeUsagePreflightForTests();
+  getAdapterDefinition("claude-cli")!.create = originalCreate;
+});
 
 function installAdapter(children: FakeChild[]) {
   let spawns = 0;
@@ -177,9 +181,14 @@ describe("Claude CLI Responses structured output over HTTP", () => {
     }
   });
 
-  test("an unsupported strict schema is refused before admission or spawn", async () => {
+  test("an unsupported strict schema is refused before executor preflight, admission or spawn", async () => {
     const releaseSpend = acquireOwnedSpendHome();
     const adapter = installAdapter([]);
+    let preflightChecks = 0;
+    setClaudeUsagePreflightForTests(async () => {
+      preflightChecks++;
+      return { state: "exhausted", checkedAt: Date.now(), resetAt: Date.now() + 60_000, message: "exhausted" };
+    });
     try {
       const response = await handleResponses(new Request("http://localhost/v1/responses", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
@@ -196,6 +205,7 @@ describe("Claude CLI Responses structured output over HTTP", () => {
       expect(body.status).toBe("failed");
       expect(body.error).toMatchObject({ type: "invalid_request_error", code: "structured_output_schema_invalid" });
       expect(body.error.message).toContain("strict mode");
+      expect(preflightChecks).toBe(0);
       expect(adapter.spawns()).toBe(0);
       expect(adapter.admissions()).toBe(0);
     } finally {
@@ -203,10 +213,15 @@ describe("Claude CLI Responses structured output over HTTP", () => {
     }
   });
 
-  test("Chat Completions and Anthropic Messages surface the pre-spawn schema refusal before spawn", async () => {
+  test("Chat Completions and Anthropic Messages surface the pre-spawn schema refusal before executor preflight or spawn", async () => {
     const releaseSpend = acquireOwnedSpendHome();
     const adapter = installAdapter([]);
     const strictSchema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+    let preflightChecks = 0;
+    setClaudeUsagePreflightForTests(async () => {
+      preflightChecks++;
+      return { state: "exhausted", checkedAt: Date.now(), resetAt: Date.now() + 60_000, message: "exhausted" };
+    });
     try {
       const chat = await handleChatCompletions(new Request("http://localhost/v1/chat/completions", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
@@ -234,6 +249,45 @@ describe("Claude CLI Responses structured output over HTTP", () => {
         type: "error",
         error: { type: "invalid_request_error", code: "structured_output_schema_invalid" },
       });
+      expect(preflightChecks).toBe(0);
+      expect(adapter.spawns()).toBe(0);
+      expect(adapter.admissions()).toBe(0);
+    } finally {
+      releaseSpend();
+    }
+  });
+
+  test.each([
+    ["missing schema with compatibility unset", undefined, { type: "json_schema" }],
+    ["unrepresentable schema with compatibility shadow", "shadow", { type: "json_schema", schema: { description: "missing type" } }],
+  ] as const)("a malformed Messages json_schema format is refused (%s) before preflight or spawn", async (_label, compatibility, format) => {
+    const releaseSpend = acquireOwnedSpendHome();
+    const adapter = installAdapter([]);
+    let preflightChecks = 0;
+    setClaudeUsagePreflightForTests(async () => {
+      preflightChecks++;
+      return { state: "available", checkedAt: Date.now() };
+    });
+    const cfg = {
+      ...config(),
+      ...(compatibility === undefined ? {} : { claudeCode: { compatibility } }),
+    } as OcxConfig;
+    try {
+      const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+          model: "claude-cli/claude-sonnet-5-5",
+          max_tokens: 16,
+          stream: false,
+          messages: [{ role: "user", content: "return a record" }],
+          output_config: { format },
+        }),
+      }), cfg, { model: "", provider: "" });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        type: "error",
+        error: { type: "invalid_request_error", code: "structured_output_schema_invalid" },
+      });
+      expect(preflightChecks).toBe(0);
       expect(adapter.spawns()).toBe(0);
       expect(adapter.admissions()).toBe(0);
     } finally {
@@ -320,6 +374,32 @@ describe("Claude CLI Responses structured output over HTTP", () => {
         reason: "structured_output_not_conforming",
         retryable: false,
       });
+      expect(adapter.spawns()).toBe(1);
+    } finally {
+      releaseSpend();
+    }
+  });
+
+  test("streaming Responses delivers a non-conforming final JSON as a Codex-terminal response.failed", async () => {
+    const releaseSpend = acquireOwnedSpendHome();
+    const child = fakeChild([initWithBridge, textDelta('{"id":"demo-1"}'), resultSuccess]);
+    const adapter = installAdapter([child]);
+    try {
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+          model: "claude-cli/claude-sonnet-5-5",
+          stream: true,
+          input: "return a record",
+          text: { format: { type: "json_schema", name: "record_summary", strict: true, schema: recordSchema } },
+        }),
+      }), config(), { model: "", provider: "" });
+      expect(response.status).toBe(200);
+      const wire = await response.text();
+      expect(wire).toContain("event: response.failed");
+      expect(wire).not.toContain("event: response.incomplete");
+      expect(wire).toContain('"code":"invalid_prompt"');
+      expect(wire).toContain('"message":"The provider\'s final output did not conform to the requested structured output format."');
+      expect(wire).not.toContain('"text":"{\\"id\\":\\"demo-1\\"}"');
       expect(adapter.spawns()).toBe(1);
     } finally {
       releaseSpend();

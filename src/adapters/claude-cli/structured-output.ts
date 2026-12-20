@@ -339,7 +339,11 @@ function buildGuidance(format: NonNullable<OcxParsedRequest["options"]["textForm
  * that must happen before usage admission or CLI spawn, and otherwise returns the contract.
  */
 export function prepareClaudeStructuredOutput(parsed: OcxParsedRequest): ClaudeStructuredOutputSpec | undefined {
-  const format = parsed.options.textFormat;
+  const droppedMessagesFormat = !parsed.options.textFormat
+    && parsed._droppedMessagesJsonSchemaFormat?.type === "json_schema"
+    ? parsed._droppedMessagesJsonSchemaFormat
+    : undefined;
+  const format = parsed.options.textFormat ?? droppedMessagesFormat;
   if (!format) return undefined;
   if (format.type === "json_object") {
     return {
@@ -361,6 +365,11 @@ export function prepareClaudeStructuredOutput(parsed: OcxParsedRequest): ClaudeS
   if (strict && !satisfiesOpenAiStrictSchema(schema)) {
     throw new ClaudeStructuredOutputSchemaError(
       "Claude Code CLI does not support this structured output schema: strict mode requires every object to declare properties, required and additionalProperties: false.",
+    );
+  }
+  if (droppedMessagesFormat !== undefined) {
+    throw new ClaudeStructuredOutputSchemaError(
+      "Claude Code CLI does not support this structured output schema: the Messages output_config.format schema is not representable.",
     );
   }
   return {

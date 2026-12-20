@@ -64,6 +64,7 @@ import { orderDevinMessagesOutput } from "../../claude/devin-output-order";
 import { unboundPoolSpendRefusalMessage } from "../workflow-refusal";
 import { claudeUsagePreflight } from "../../adapters/claude-cli/usage-admission";
 import { responsesHasInstructionImage } from "../../adapters/claude-cli/instruction-images";
+import { prepareClaudeStructuredOutput } from "../../adapters/claude-cli/structured-output";
 import { recordSessionInspectorPayload } from "../../session-inspector/request-log-hook";
 
 // LOCAL PATCH (runturn-websearch): top-level fields route binding or the
@@ -199,6 +200,9 @@ export async function executeResponsesRunTurn(
   // Publish the known subscription pause before headers or a CLI turn, preserving its reset
   // across both Responses and translated Chat instead of presenting a retryable generic 502.
   if (transportState.runTurnAdapter.name === "claude-cli") {
+    if (options.droppedMessagesJsonSchemaFormat && !parsed.options.textFormat) {
+      parsed._droppedMessagesJsonSchemaFormat = options.droppedMessagesJsonSchemaFormat;
+    }
     if (options.chatInstructionImage || options.responsesInstructionImage || responsesHasInstructionImage(parsed._rawBody)
       || parsed.context.messages.some(message => message.role === "developer"
         && Array.isArray(message.content) && message.content.some(part => part.type === "image"))) {
@@ -211,28 +215,36 @@ export async function executeResponsesRunTurn(
       markLocalRefusalNonReplayable(refusal);
       return refusal;
     }
-    let usage: Awaited<ReturnType<typeof claudeUsagePreflight>>;
+    let schemaAdmissible = true;
     try {
-      usage = await claudeUsagePreflight(parsed.modelId);
-    } catch (error) {
-      // The outer cleanup does not own the sidecar's probe lease: hand it back before rethrowing.
-      releaseSearchProbeLease();
-      throw error;
+      prepareClaudeStructuredOutput(parsed);
+    } catch {
+      schemaAdmissible = false;
     }
-    if (usage.state === "exhausted") {
-      cancelResponseCompletion();
-      releaseSearchProbeLease();
-      const refusal = new Response(JSON.stringify({ error: {
-        type: "rate_limit_error", code: "claude_subscription_cooldown", param: null,
-        message: usage.message ?? "Claude subscription usage is exhausted.",
-      } }), {
-        status: 429,
-        headers: { "Content-Type": "application/json",
-          ...(usage.resetAt ? { "Retry-After": formatClientRetryAfter(Math.max(1, Math.ceil((usage.resetAt - Date.now()) / 1000)))! } : {}),
-        },
-      });
-      markLocalRefusalNonReplayable(refusal);
-      return refusal;
+    if (schemaAdmissible) {
+      let usage: Awaited<ReturnType<typeof claudeUsagePreflight>>;
+      try {
+        usage = await claudeUsagePreflight(parsed.modelId);
+      } catch (error) {
+        // The outer cleanup does not own the sidecar's probe lease: hand it back before rethrowing.
+        releaseSearchProbeLease();
+        throw error;
+      }
+      if (usage.state === "exhausted") {
+        cancelResponseCompletion();
+        releaseSearchProbeLease();
+        const refusal = new Response(JSON.stringify({ error: {
+          type: "rate_limit_error", code: "claude_subscription_cooldown", param: null,
+          message: usage.message ?? "Claude subscription usage is exhausted.",
+        } }), {
+          status: 429,
+          headers: { "Content-Type": "application/json",
+            ...(usage.resetAt ? { "Retry-After": formatClientRetryAfter(Math.max(1, Math.ceil((usage.resetAt - Date.now()) / 1000)))! } : {}),
+          },
+        });
+        markLocalRefusalNonReplayable(refusal);
+        return refusal;
+      }
     }
   }
   // When Codex declared hosted web_search and a sidecar plan resolves, drive

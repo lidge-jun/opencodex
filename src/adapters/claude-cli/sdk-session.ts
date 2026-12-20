@@ -86,7 +86,8 @@ export interface PersistentClaudeTurnInput {
   provider: OcxProviderConfig;
   parsed: OcxParsedRequest;
   incoming: IncomingMeta;
-  emit: (event: AdapterEvent) => void;
+  /** Returns the effective client-bound terminal after any adapter validation wrapper ran. */
+  emit: (event: AdapterEvent) => AdapterEvent | void;
   owner: ClaudeResumeOwner;
   bridge: CodeBuddyToolBridge;
   toolBridge?: CodingAgentToolBridgeInput;
@@ -1132,7 +1133,8 @@ async function executeTurnOnProcess(ctx: {
   profile: ClaudeCliProfile;
   parsed: OcxParsedRequest;
   incoming: IncomingMeta;
-  emit: (event: AdapterEvent) => void;
+  /** Returns the effective client-bound terminal after any adapter validation wrapper ran. */
+  emit: (event: AdapterEvent) => AdapterEvent | void;
   owner: ClaudeResumeOwner;
   fingerprint: ClaudeSessionFingerprint;
   nonDeveloperMessages: readonly OcxMessage[];
@@ -1188,9 +1190,9 @@ async function executeTurnOnProcess(ctx: {
     ? state.sawAssistantToolUseStop === true
     : state.sawMessageStop === true;
 
-  const emitOnce = (event: AdapterEvent, cliOutputError?: string, rateLimitResetAt?: number): void => {
+  const emitOnce = (event: AdapterEvent, cliOutputError?: string, rateLimitResetAt?: number): AdapterEvent | undefined => {
     if (event.type === "done" || event.type === "error" || event.type === "incomplete") {
-      if (terminalEmitted) return;
+      if (terminalEmitted) return undefined;
       terminalEmitted = true;
     } else if (
       event.type === "text_delta"
@@ -1216,7 +1218,8 @@ async function executeTurnOnProcess(ctx: {
         ctx.onCliOutputError?.(cliOutputError, rateLimitResetAt);
       } catch { /* observer failure must not drop terminal event */ }
     }
-    emit(event);
+    const delivered = emit(event);
+    return delivered ?? undefined;
   };
 
   if (incoming.abortSignal?.aborted) {
@@ -1467,8 +1470,8 @@ async function executeTurnOnProcess(ctx: {
             const resetAt = diagnostics.rateLimitResetAt ?? state.rateLimitResetAt;
             if (rawEvent.type === "done" || rawEvent.type === "incomplete") {
               const usage = attachClaudeUsageDiagnostics(rawEvent.usage, diagnostics);
-              emitOnce({ ...rawEvent, ...(usage ? { usage } : {}) });
-              finishTurn(rawEvent.type === "done" ? "done" : "incomplete");
+              const delivered = emitOnce({ ...rawEvent, ...(usage ? { usage } : {}) });
+              finishTurn(rawEvent.type === "done" && delivered?.type === "done" ? "done" : "incomplete");
               return;
             }
             if (rawEvent.type === "error") {

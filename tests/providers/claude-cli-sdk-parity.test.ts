@@ -1745,3 +1745,67 @@ describe("4. Lifecycle cleanup: optional shutdown hooks, owner abort & process r
     expect(existsSync(slowDir)).toBe(false);
   });
 });
+
+describe("structured-output persistent session retention", () => {
+  const structuredRequest = (owner: ReturnType<typeof makeOwner>["owner"]): OcxParsedRequest => makeParsed({
+    _acpResumeOwner: owner,
+    options: { textFormat: { type: "json_schema", name: "answer", schema: {
+      type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false,
+    } } },
+  });
+
+  function structuredAdapter(
+    ownerKey: string,
+    output: string,
+    children: InteractiveChild[],
+  ): ReturnType<typeof createClaudeCliAdapter> {
+    return createClaudeCliAdapter(
+      makeProvider(),
+      standardDeps((_file, _args) => {
+        const child = createInteractiveChild(frame => {
+          if (frame.type === "control_request" && (frame.request as Record<string, unknown>).subtype === "initialize") {
+            child.emitFrame({
+              type: "control_response",
+              response: { subtype: "success", request_id: frame.request_id, response: {} },
+            });
+            return;
+          }
+          if (frame.type === "user") {
+            child.emitFrame({ type: "system", subtype: "init", session_id: `sess-${ownerKey}` });
+            child.emitFrame({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: output } } });
+            child.emitFrame({
+              type: "result", subtype: "success", is_error: false,
+              session_id: `sess-${ownerKey}`, usage: { input_tokens: 4, output_tokens: 2 },
+            });
+          }
+        });
+        children.push(child);
+        return child as unknown as ChildProcess;
+      }),
+    );
+  }
+
+  test("a non-conforming final answer releases the child and does not keep a session checkpoint", async () => {
+    const { owner } = makeOwner("conv-structured-bad");
+    const children: InteractiveChild[] = [];
+    const adapter = structuredAdapter("conv-structured-bad", '{"answer":42}', children);
+    const events = await runTurn(adapter, structuredRequest(owner));
+
+    expect(events.filter(event => event.type === "text_delta")).toEqual([]);
+    expect(events.at(-1)).toMatchObject({ type: "incomplete", reason: "structured_output_not_conforming", retryable: false });
+    expect(children[0]!.killed).toBe(true);
+    expect(getClaudeCliSessionPoolSnapshotForTests()).toMatchObject({ keptCount: 0, liveCount: 0 });
+  });
+
+  test("a conforming structured completion remains reusable on the same session", async () => {
+    const { owner } = makeOwner("conv-structured-ok");
+    const children: InteractiveChild[] = [];
+    const adapter = structuredAdapter("conv-structured-ok", '{"answer":"ok"}', children);
+    const events = await runTurn(adapter, structuredRequest(owner));
+
+    expect(events.filter(event => event.type === "text_delta")).toEqual([{ type: "text_delta", text: '{"answer":"ok"}' }]);
+    expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "stop" });
+    expect(children[0]!.killed).toBe(false);
+    expect(getClaudeCliSessionPoolSnapshotForTests()).toMatchObject({ keptCount: 1, liveCount: 1 });
+  });
+});

@@ -46,6 +46,7 @@ import { isKnownDesktop3pModelId, resolveDesktop3pAlias } from "../claude/deskto
 import { recoverDesktop3pAliasIfNeeded } from "../claude/desktop-3p-startup";
 import { reportAutoModeReviewUnavailable, requestsAutoModeReview, withAutoModeReviewHeader } from "../claude/auto-mode-review";
 import { resolveAlias, claudeCodeNativeAlias, legacyAliasForNative } from "../claude/alias";
+import { rawMessagesJsonSchemaFormat } from "../claude/inbound-model-options";
 import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationKey, observeWeeklyHeaders, SUBSCRIPTION_PRIORITY_HEADER } from "../claude/subscription-reserve";
 import { recordDesktopRequest } from "../claude/desktop-health";
 import { stripOneMillionMarker } from "../claude/context-windows";
@@ -718,6 +719,19 @@ function translationFailure(err: unknown, logCtx: RequestLogContext, logIds: { r
   const legacy = anthropicErrorBody(status, overflow ? clientMessage : originalMessage, type, code);
   return ownedAnthropicErrorResponse({ status, type, code, evidence: { status, message: originalMessage },
     localError: markProxyError({ message: clientMessage }), overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy);
+}
+
+/** Wrap a defensive Responses-JSON error as an Anthropic Messages error response. */
+export function anthropicJsonFallbackErrorResponse(message: Rec): Response {
+  const error = isRec(message.error) ? message.error : {};
+  const structuredOutput = error.code === "structured_output_not_conforming";
+  return new Response(JSON.stringify(message), {
+    status: structuredOutput ? 502 : 529,
+    headers: {
+      "Content-Type": "application/json",
+      ...(structuredOutput ? {} : { "Retry-After": "2" }),
+    },
+  });
 }
 
 function translatedMessagesReplayRefusal(response: Response, code: ReplayRefusalCode, bodyVeto = false): Response {
@@ -1398,6 +1412,9 @@ async function handleClaudeMessagesWithBudget(
   const claudeBridgePoolSession = resolveClaudeBridgePoolSession({
     ingress: req.headers, replay: headers, metadataSessionId: claudeNativeSessionId, admission: logIds?.admission,
   });
+  const droppedMessagesJsonSchemaFormat = isRec(anthropicBody) && !isRec(internalBody.text)
+    ? rawMessagesJsonSchemaFormat(anthropicBody.output_config)
+    : undefined;
   let internalReq: Request;
   try {
     // The UTF-16 JSON string and the Request's UTF-8 body coexist until dispatch.
@@ -1465,6 +1482,7 @@ async function handleClaudeMessagesWithBudget(
     // Without this the replay would look native and a Responses-scoped wire default
     // would fire, disagreeing with the pre-flight decision above.
     inboundWire: "anthropic",
+    ...(droppedMessagesJsonSchemaFormat ? { droppedMessagesJsonSchemaFormat } : {}),
     // An explicit empty `tools` array is a deny-all declaration the translation drops with
     // the rest of the catalog; carried separately so the undeclared-tool guard can still
     // enforce it while partial and absent catalogs stay deferred.
@@ -1726,10 +1744,7 @@ async function handleClaudeMessagesWithBudget(
     return anthropicErrorResponse(413, "upstream translation buffer exceeded the safe limit", "request_too_large", "translation_buffer_limit");
   }
   if ((message as Rec).type === "error") {
-    return new Response(JSON.stringify(message), {
-      status: 529,
-      headers: { "Content-Type": "application/json", "Retry-After": "2" },
-    });
+    return anthropicJsonFallbackErrorResponse(message);
   }
   if (!stream) {
     return new Response(JSON.stringify(message), { status: 200, headers: { "Content-Type": "application/json" } });

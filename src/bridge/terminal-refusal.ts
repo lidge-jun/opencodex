@@ -1,6 +1,8 @@
 import type { AdapterEvent } from "../types";
 import type { OcxErrorPayload } from "../lib/errors";
+import { CLIENT_ERROR_CONTRACTS } from "../lib/client-error-body";
 import { redactSecretString } from "../lib/redact";
+import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../responses/incomplete-reason";
 
 /**
  * The terminal-refusal code Codex ends a turn on. It is a member of `TERMINAL_REFUSAL_CODES`
@@ -26,13 +28,15 @@ function terminalRefusalMessage(detail: string | undefined): string {
 }
 
 /**
- * An adapter `incomplete` that is a non-retryable upstream refusal: a content filter carrying an
- * explicit `retryable: false` verdict. A filter without the verdict, an output cap, a stall and an
- * adapter EOF do not qualify. The sidecar loops read this too: a refused iteration ends the turn,
- * so a sidecar call it carried is neither run nor answered with another model request.
+ * An adapter `incomplete` that is a non-retryable refusal: a content filter or a validated
+ * structured-output mismatch carrying an explicit `retryable: false` verdict. A filter or mismatch
+ * without the verdict, an output cap, a stall and an adapter EOF do not qualify. The sidecar loops
+ * read this too: a refused iteration ends the turn, so a sidecar call it carried is neither run nor
+ * answered with another model request.
  */
 export function isTerminalRefusalIncomplete(event: AdapterEvent | undefined): boolean {
-  return event?.type === "incomplete" && event.reason === "content_filter" && event.retryable === false;
+  return event?.type === "incomplete" && event.retryable === false
+    && (event.reason === "content_filter" || event.reason === STRUCTURED_OUTPUT_NOT_CONFORMING_REASON);
 }
 
 /**
@@ -53,7 +57,9 @@ export function terminalRefusalFailure(
   const error: OcxErrorPayload = {
     type: "invalid_request_error",
     code: TERMINAL_REFUSAL_FAILED_CODE,
-    message: terminalRefusalMessage(event.message),
+    message: event.reason === STRUCTURED_OUTPUT_NOT_CONFORMING_REASON
+      ? CLIENT_ERROR_CONTRACTS.structured_output_not_conforming
+      : terminalRefusalMessage(event.message),
   };
   return { error, last_error: error, retryable: false };
 }
