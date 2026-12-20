@@ -204,11 +204,21 @@ v1/base/v2 모드와 암호화된 작업의 전체 흐름은 [Sub-agent Surface]
 
 ## JEV 운영자 모델 프로필과 비용 등급
 
-각 JEV 대상은 선택적 `modelProfile` 노트(최대 512자)와 선택적 상대 비용 등급 `costTier`(`"low"`, `"medium"`, `"high"`)를 가질 수 있습니다. 기본적으로 내장 프로필이 없는 대상은 기능 미지정으로 설명되며 노트는 `state.operator_notes` 증거로만 전송됩니다. JEV 콤보에 `decisionTrustModelProfiles: true`를 설정하면 내장 프로필이 없을 때 노트를 신뢰할 수 있는 `instructions.model_profiles` 항목으로도 사용합니다. 내장 프로필이 계속 우선합니다. `costTier`는 구조화 기준에 `cost_tier`를 추가하고 설명에 상대 비용 조항을 추가하며 적격성, fallback 순서, effort 허용 목록을 변경하지 않습니다. 둘 다 생략하면 페이로드가 그대로이며 `null`은 API 또는 `--targets-file`에서 `costTier`를 지웁니다. 모두 JEV 전용 opt-in입니다.
+각 JEV 대상은 선택적 `modelProfile` 노트(최대 512자)와 선택적 상대 비용 등급 `costTier`(`"low"`, `"medium"`, `"high"`)를 가질 수 있습니다. 기본적으로 내장 프로필이 없는 대상은 기능 미지정으로 설명됩니다. TypeSafe, System One, 모델 결정은 노트를 `state.operator_notes` 증거로 받고, Decisions 선택 설명은 원본 노트를 덧붙입니다. JEV 콤보에 `decisionTrustModelProfiles: true`를 설정하면 백엔드별 신뢰 프로필 계약을 적용합니다.
+
+- TypeSafe 및 System One: 내장 프로필이 없을 때 정리된 노트가 해당 대상의 `instructions.model_profiles` 항목을 채웁니다. 내장 프로필이 계속 우선하며 운영자 노트는 대체하지 않고 보완합니다.
+- Decisions 엔드포인트: 원본 노트 대신 해석된 프로필(내장 프로필, 없으면 운영자 노트)을 각 선택 설명에 사용합니다.
+- opencodex 모델: 이 스위치가 활성일 때만 각 옵션 설명에 해석된 프로필을 포함합니다. 반복된 프로필 텍스트만으로 64 KiB를 넘으면 백엔드가 신뢰 프로필 확장 없이 다시 시도하여 제한된 상태 노트로 모델이 결정할 수 있게 합니다.
+
+스위치가 없거나 `false`이면 결정 페이로드가 그대로입니다.
+
+`costTier`는 운영자가 지정하는 선택적 상대 리소스 비용 등급(`"low"`, `"medium"`, `"high"`)입니다. 설정 시 구조화 기준에 `cost_tier`를 추가하고 설명 기준, Decisions 선택 설명, 모델 백엔드 옵션 설명에 상대 비용 조항을 추가합니다. 적격성, fallback 순서, effort 허용 목록, 공급자 청구 및 할당량 정책을 변경하지 않습니다. `decisionTrustModelProfiles`가 없거나 `false`이고 `costTier`를 생략하면 결정 페이로드가 그대로이며, `null`은 API 또는 `--targets-file`에서 `costTier`를 지웁니다. 모두 JEV 전용 opt-in입니다.
 
 ```bash
 ocx combo set jev-auto --decision-trust-model-profiles on --json
 ```
+
+이 명령은 기존 JEV 콤보에 실행하세요.
 
 ## 콤보 관리
 

@@ -5,6 +5,7 @@ import {
   buildJevState,
   JEV_API_URL,
   JEV_COST_INSTRUCTION,
+  JEV_MAX_REQUEST_BYTES,
   resolveJevDecision,
   type JevCandidate,
 } from "../../src/combos/jev";
@@ -168,11 +169,18 @@ describe("JEV operator profiles and cost tiers", () => {
     const plain = JSON.parse(bodies[0]!);
     expect(plain.questions[0].instructions).not.toContain(JEV_COST_INSTRUCTION);
     expect(plain.questions[0].choices[0].description).not.toContain("Relative cost tier");
+    const plainAstra = plain.questions[0].choices.find((choice: { value: string }) => choice.value === `${astraKey}:high`);
+    expect(plainAstra.description).toContain(astraNote);
     const costed = JSON.parse(bodies[1]!);
     expect(costed.questions[0].instructions).toContain(JEV_COST_INSTRUCTION);
     const flashChoice = costed.questions[0].choices.find((choice: { value: string }) => choice.value === `${flashKey}:low`);
     expect(flashChoice.description).toContain("Relative cost tier: low");
     expect(flashChoice.description).toContain(flashNote);
+    const astraChoice = costed.questions[0].choices.find((choice: { value: string }) => choice.value === `${astraKey}:high`);
+    expect(astraChoice.description).toContain("Most capable model");
+    expect(astraChoice.description).not.toContain(astraNote);
+    const solChoice = costed.questions[0].choices.find((choice: { value: string }) => choice.value === `${solKey}:high`);
+    expect(solChoice.description).toContain("Higher-capacity GPT-5.6");
   });
 
   test("model backend keeps defaults unchanged and opt-in carries profiles and cost tiers", async () => {
@@ -209,6 +217,66 @@ describe("JEV operator profiles and cost tiers", () => {
     const untrusted = JSON.parse(requests[0]!.input) as { options: Record<string, string> };
     expect(untrusted.options[`${flashKey}:low`]).not.toContain(flashNote);
     expect(untrusted.options[`${flashKey}:low`]).toContain("Relative cost tier: low");
+  });
+
+  test("model backend drops trusted profile expansion when it alone exceeds the request cap", async () => {
+    const fixture = (() => {
+      const body = { input: "Pick a target." };
+      for (let size = 100; size <= 500; size++) {
+        const rows: JevCandidate[] = Array.from({ length: 21 }, (_, index) => ({
+          key: `p/m-${index}`,
+          provider: "p",
+          model: `${"x".repeat(size)}${index}`,
+          reasoningEfforts: ["low", "medium", "high"],
+          modelProfile: "n".repeat(500),
+        }));
+        const state = buildJevState(body, rows);
+        const baseBytes = new TextEncoder().encode(JEV_MODEL_INSTRUCTIONS + buildJevModelPrompt(state, rows)).byteLength;
+        const trustBytes = new TextEncoder().encode(
+          JEV_MODEL_INSTRUCTIONS + buildJevModelPrompt(state, rows, { decisionTrustModelProfiles: true }),
+        ).byteLength;
+        if (baseBytes <= JEV_MAX_REQUEST_BYTES && trustBytes > JEV_MAX_REQUEST_BYTES) return { body, rows };
+      }
+      throw new Error("fixture must straddle trusted profile expansion");
+    })();
+    const seen: Array<{ instructions: string; input: string }> = [];
+    const decision = await resolveJevModelDecision({
+      body: fixture.body,
+      candidates: fixture.rows,
+      fallback: { targetKey: fixture.rows[0]!.key, effort: "low" },
+      config: jevConfig("fixture-key"),
+      decisionModel: "qwen-cloud/router",
+      decisionTrustModelProfiles: true,
+      invokeModel: async (request) => {
+        seen.push({ instructions: request.instructions, input: request.input });
+        return { text: JSON.stringify({ choice: `${fixture.rows[0]!.key}:low` }) };
+      },
+    });
+    expect(decision.gate).toBe("apply");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.instructions).toBe(JEV_MODEL_INSTRUCTIONS);
+    expect(seen[0]!.input).toBe(buildJevModelPrompt(buildJevState(fixture.body, fixture.rows), fixture.rows));
+    expect(seen[0]!.input).not.toContain("Trusted model profile:");
+  });
+
+  test("built-in profile lookup ignores inherited object properties", () => {
+    for (const model of ["constructor", "__proto__"]) {
+      const candidate: JevCandidate = {
+        key: `p/${model}`,
+        provider: "p",
+        model,
+        reasoningEfforts: ["low"],
+        modelProfile: `Operator note for ${model}.`,
+      };
+      const trusted = buildJevRouteQuestion([candidate], { decisionTrustModelProfiles: true }) as {
+        route: { instructions: { model_profiles: Record<string, string> } };
+      };
+      expect(trusted.route.instructions.model_profiles[candidate.key]).toBe(`Operator note for ${model}.`);
+      const untrusted = buildJevRouteQuestion([candidate]) as {
+        route: { instructions: { model_profiles: Record<string, string> } };
+      };
+      expect(untrusted.route.instructions.model_profiles[candidate.key]).toContain("capability unspecified");
+    }
   });
 
   test("invalid cost tiers fail before any outbound decision", async () => {
@@ -379,6 +447,15 @@ describe("JEV profile and cost management and CLI", () => {
     })).status).toBe(200);
     expect(loadConfig().combos?.saved).not.toHaveProperty("decisionTrustModelProfiles");
     expect(loadConfig().combos?.saved?.targets[0]).toMatchObject({ modelProfile: "Light work", costTier: "high" });
+  });
+
+  test("carries costTier when the stored target identity is padded", async () => {
+    config.combos!.saved!.targets = [{ provider: " fixture ", model: " m ", costTier: "low" }];
+    expect((await put({
+      strategy: "jev",
+      targets: [{ provider: "fixture", model: "m" }],
+    })).status).toBe(200);
+    expect(config.combos?.saved?.targets[0]).toMatchObject({ provider: "fixture", model: "m", costTier: "low" });
   });
 
   test("CLI flag and targets file round-trip both opt-ins and reject malformed input", async () => {

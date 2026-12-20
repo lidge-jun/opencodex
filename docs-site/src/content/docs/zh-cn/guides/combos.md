@@ -222,11 +222,21 @@ combo 失败分为 **跳转** 失败和 **终止** 失败。
 
 ## JEV 的运营方模型档案与成本层级
 
-每个 JEV 目标可以带有可选的 `modelProfile` 备注（最多 512 个字符）和可选的相对成本层级 `costTier`（`"low"`、`"medium"` 或 `"high"`）。默认情况下，没有内置档案的目标仍被描述为能力未指定，备注只作为 `state.operator_notes` 证据发送。在 JEV combo 上设置 `decisionTrustModelProfiles: true` 后，当不存在内置档案时，备注也会作为受信任的 `instructions.model_profiles` 条目使用；内置档案保持权威。`costTier` 会向结构化条件添加 `cost_tier`，向描述添加相对成本说明；它绝不会改变资格、回退顺序或 effort 允许列表。两者未设置时负载保持不变；`null` 可通过 API 或 `--targets-file` 清除 `costTier`。两者都仅适用于 JEV 且需要显式启用。
+每个 JEV 目标可以带有可选的 `modelProfile` 备注（最多 512 个字符）和可选的相对成本层级 `costTier`（`"low"`、`"medium"` 或 `"high"`）。默认情况下，没有内置档案的目标仍被描述为能力未指定。TypeSafe、System One 和模型决策会通过 `state.operator_notes` 收到该备注，而 Decisions 选项描述会追加原始备注。在 JEV combo 上设置 `decisionTrustModelProfiles: true` 后，会按后端应用受信任档案契约：
+
+- TypeSafe 和 System One：当不存在内置档案时，去除首尾空白的备注会填充该目标的 `instructions.model_profiles` 条目。内置档案保持权威，运营方备注只补充而不替换它。
+- Decisions 端点：各选项描述使用解析后的档案（内置档案，若不存在则为运营方备注）代替原始备注。
+- opencodex 模型：仅在该开关启用时，各选项描述才包含解析后的档案。如果仅这些重复档案文本就超过 64 KiB，后端会在不扩展受信任档案的情况下重试，使模型仍能根据有界状态备注作出决策。
+
+开关未设置或为 `false` 时，决策负载保持不变。
+
+`costTier` 是运营方可选的相对资源成本层级：`"low"`、`"medium"` 或 `"high"`。存在时会作为 `cost_tier` 加入结构化条件，并在描述条件、Decisions 选项描述和模型后端选项描述中加入相对成本说明；它绝不会改变资格、回退顺序、effort 允许列表或提供方计费与额度策略。`decisionTrustModelProfiles` 未设置或为 `false` 且省略 `costTier` 时，决策负载保持不变；`null` 可通过 API 或 `--targets-file` 清除 `costTier`。两者都仅适用于 JEV 且需要显式启用。
 
 ```bash
 ocx combo set jev-auto --decision-trust-model-profiles on --json
 ```
+
+请在现有 JEV combo 上运行该命令。
 
 ## 管理 combo
 

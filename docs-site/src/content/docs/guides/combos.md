@@ -375,13 +375,21 @@ quota settings. No new editor controls or background quota work are enabled.
 
 Each JEV target can carry an optional `modelProfile` note (up to 512 characters; see
 [Shared limits, state, and statistics](#shared-limits-state-and-statistics)). By default, a
-target without a built-in profile is still described as capability unspecified, and a note is sent
-only as `state.operator_notes` evidence. Set `decisionTrustModelProfiles: true` on a JEV Combo to
-also use the trimmed note as that target's trusted `instructions.model_profiles` entry when no
-built-in profile exists. Built-in profiles remain authoritative, so an operator note supplements
-rather than replaces them. The model decision method also shows the resolved profile in each
-option description only when this switch is enabled. The default and explicit `false` leave the
-decision payload unchanged.
+target without a built-in profile is still described as capability unspecified. TypeSafe, System
+One and model decisions receive a note as `state.operator_notes` evidence, while Decisions choice
+descriptions append the raw note. Set `decisionTrustModelProfiles: true` on a JEV Combo to apply
+the trusted profile contract by backend:
+
+- TypeSafe and System One: the trimmed note fills that target's `instructions.model_profiles`
+  entry when no built-in profile exists. Built-in profiles remain authoritative, so an operator
+  note supplements rather than replaces them.
+- Decisions endpoints: each choice description uses the resolved profile (the built-in profile,
+  or the operator note when none exists) instead of the raw note.
+- opencodex model: each option description includes the resolved profile only when the switch is
+  enabled. If that repeated profile text alone pushes the request over 64 KiB, the backend retries
+  without trusted profile expansion so the model can still decide from the bounded state notes.
+
+The default and explicit `false` leave the decision payload unchanged.
 
 `targets[].costTier` is an optional operator-assigned relative resource-cost tier: `"low"`,
 `"medium"`, or `"high"`. When present, it is added as `cost_tier` to structured criteria and as a
@@ -389,8 +397,9 @@ relative-cost clause to descriptive criteria, Decisions choice descriptions, and
 option descriptions, with a short preference instruction when any target declares a tier. It gives
 the existing "prefer lower resource use only among adequate options" objective a value to compare.
 It never makes a target ineligible, changes fallback order, widens effort allowlists, or replaces
-provider billing and quota policy. Omit it and the unset payload is unchanged. `null` clears a
-target tier through the API and CLI `--targets-file` input.
+provider billing and quota policy. Omit it, with `decisionTrustModelProfiles` unset or false, and
+the decision payload is unchanged. `null` clears a target tier through the API and CLI
+`--targets-file` input.
 
 ```json
 {
@@ -411,7 +420,8 @@ target tier through the API and CLI `--targets-file` input.
 ocx combo set jev-auto --decision-trust-model-profiles on --json
 ```
 
-Both settings are JEV-only and opt-in. `--decision-trust-model-profiles off` or API `false`
+Run that command on an existing JEV Combo. Both settings are JEV-only and opt-in.
+`--decision-trust-model-profiles off` or API `false`
 disables the profile switch; `-` or API `null` clears it. Omitted settings survive JEV updates,
 target replacement and rename, and switching away from JEV removes the profile switch. Target
 `costTier` metadata stays with the target. Both fields reach the selected decision backend with

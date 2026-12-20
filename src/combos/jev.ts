@@ -531,8 +531,8 @@ export function jevResolvedModelProfile(
   candidate: JevCandidate,
   options: { decisionTrustModelProfiles?: boolean } = {},
 ): string | undefined {
-  const builtin = KNOWN_MODEL_PROFILES[modelNameForProfile(candidate)];
-  if (builtin) return builtin;
+  const model = modelNameForProfile(candidate);
+  if (Object.hasOwn(KNOWN_MODEL_PROFILES, model)) return KNOWN_MODEL_PROFILES[model];
   const note = options.decisionTrustModelProfiles === true ? candidate.modelProfile?.trim() : "";
   return note || undefined;
 }
@@ -795,7 +795,10 @@ export async function resolveJevDecision(options: ResolveJevDecisionOptions): Pr
               choices: [...routeOptions.entries()].map(([choice, opt]) => {
                 const cand = rows.find(r => r.key === opt.targetKey);
                 const desc = criterionDescription(opt.criterion, cand?.quota);
-                const note = cand?.modelProfile?.trim();
+                const profile = cand && options.decisionTrustModelProfiles === true
+                  ? jevResolvedModelProfile(cand, { decisionTrustModelProfiles: true })
+                  : undefined;
+                const note = profile ?? cand?.modelProfile?.trim();
                 return {
                   value: choice,
                   description: note ? `${desc} (${note})` : desc,

@@ -126,17 +126,26 @@ export async function resolveJevModelDecision(
     if (routeOptions.length > JEV_MODEL_MAX_OPTIONS) return failed("invalid");
     const state = buildJevState(options.body, options.candidates);
     if (!hasJevDecisionState(state)) return failed("no_state");
-    const payload = boundedJevQuotaPayload(jevQuotaCandidates(options), rows => {
-      instructions = modelInstructions(rows, true);
-      input = buildJevModelPrompt(state, rows, {
-        decisionTrustModelProfiles: options.decisionTrustModelProfiles,
-      });
-      if (options.decisionQuotaSignals !== true) return instructions + input;
-      const request = { model: options.decisionModel, instructions, input };
-      return serializeJevModelRequest(request);
-    }, JEV_MAX_REQUEST_BYTES);
+    const buildPayload = (sourceRows: readonly JevCandidate[], trustModelProfiles: boolean) =>
+      boundedJevQuotaPayload(sourceRows, rows => {
+        instructions = modelInstructions(rows, true);
+        input = buildJevModelPrompt(state, rows, { decisionTrustModelProfiles: trustModelProfiles });
+        if (options.decisionQuotaSignals !== true) return instructions + input;
+        const request = { model: options.decisionModel, instructions, input };
+        return serializeJevModelRequest(request);
+      }, JEV_MAX_REQUEST_BYTES);
+    const encoder = new TextEncoder();
+    let trustModelProfiles = options.decisionTrustModelProfiles === true;
+    let payload = buildPayload(jevQuotaCandidates(options), trustModelProfiles);
+    // Profile text repeats per offered effort. If that expansion alone pushes a base-sized
+    // configuration over the cap, retry without trusted-profile expansion so the model can
+    // still decide from the bounded operator notes and ordinary option descriptions.
+    if (encoder.encode(payload.body).byteLength > JEV_MAX_REQUEST_BYTES && trustModelProfiles) {
+      trustModelProfiles = false;
+      payload = buildPayload(payload.candidates, false);
+    }
     candidates = payload.candidates;
-    if (new TextEncoder().encode(payload.body).byteLength > JEV_MAX_REQUEST_BYTES) {
+    if (encoder.encode(payload.body).byteLength > JEV_MAX_REQUEST_BYTES) {
       return failed("invalid");
     }
     if (candidates.some(row => row.quota)) {
@@ -144,7 +153,7 @@ export async function resolveJevModelDecision(
       withoutQuota = {
         instructions: modelInstructions(withoutQuotaRows, false),
         input: buildJevModelPrompt(state, withoutQuotaRows, {
-          decisionTrustModelProfiles: options.decisionTrustModelProfiles,
+          decisionTrustModelProfiles: trustModelProfiles,
         }),
       };
     }

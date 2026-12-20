@@ -192,11 +192,21 @@ v1/base/v2 モードと完全な暗号化タスクのワークフローについ
 
 ## JEV のオペレーター モデル プロファイルとコスト ティア
 
-各 JEV ターゲットは任意の `modelProfile` メモ (最大 512 文字) と任意の相対コスト ティア `costTier` (`"low"`、`"medium"`、`"high"`) を持てます。既定では、組み込みプロファイルのないターゲットは機能未指定のまま説明され、メモは `state.operator_notes` の証拠としてのみ送信されます。JEV コンボで `decisionTrustModelProfiles: true` を設定すると、組み込みプロファイルがない場合にメモを信頼された `instructions.model_profiles` エントリとしても使用します。組み込みプロファイルは引き続き優先されます。`costTier` は構造化基準に `cost_tier` を、説明に相対コスト条項を追加し、適格性、フォールバック順、effort 許可リストを変更しません。省略時は両フィールドともペイロードを変更せず、`null` は API または `--targets-file` で `costTier` を消去します。どちらも JEV 専用の opt-in です。
+各 JEV ターゲットは任意の `modelProfile` メモ (最大 512 文字) と任意の相対コスト ティア `costTier` (`"low"`、`"medium"`、`"high"`) を持てます。既定では、組み込みプロファイルのないターゲットは機能未指定のまま説明されます。TypeSafe、System One、モデル判断にはメモが `state.operator_notes` として届き、Decisions の選択肢説明には生のメモが追加されます。JEV コンボで `decisionTrustModelProfiles: true` を設定すると、バックエンドごとに信頼されたプロファイル契約を適用します。
+
+- TypeSafe と System One: 組み込みプロファイルがない場合、トリムしたメモがそのターゲットの `instructions.model_profiles` エントリを埋めます。組み込みプロファイルが引き続き優先され、オペレーター メモは置き換えずに補完します。
+- Decisions エンドポイント: 生のメモの代わりに、解決済みプロファイル (組み込みプロファイル、なければオペレーター メモ) を各選択肢説明に使います。
+- opencodex モデル: このスイッチが有効な場合のみ、解決済みプロファイルを各オプション説明に含めます。その繰り返しテキストだけで 64 KiB を超える場合、バックエンドは信頼済みプロファイル展開なしで再試行し、制限付き状態メモからモデルが判断できるようにします。
+
+スイッチが未設定または `false` の場合、判断ペイロードは変更されません。
+
+`costTier` はオペレーターが割り当てる任意の相対リソース コスト ティア (`"low"`、`"medium"`、`"high"`) です。指定時は構造化基準に `cost_tier` を追加し、説明基準、Decisions の選択肢説明、モデル バックエンドのオプション説明に相対コスト条項を追加します。適格性、フォールバック順、effort 許可リスト、プロバイダーの課金やクォータ ポリシーは変更しません。`decisionTrustModelProfiles` が未設定または `false` で `costTier` を省略すると判断ペイロードは変更されず、`null` は API または `--targets-file` で `costTier` を消去します。どちらも JEV 専用の opt-in です。
 
 ```bash
 ocx combo set jev-auto --decision-trust-model-profiles on --json
 ```
+
+このコマンドは既存の JEV コンボに実行してください。
 
 ## コンボを管理する
 

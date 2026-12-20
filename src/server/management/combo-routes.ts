@@ -425,7 +425,8 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
               const provider = rawProvider.trim();
               const model = rawModel.trim();
               const before = previous.targets.find(
-                candidate => candidate.provider === provider && candidate.model === model,
+                candidate => typeof candidate?.provider === "string" && typeof candidate?.model === "string"
+                  && candidate.provider.trim() === provider && candidate.model.trim() === model,
               );
               // `metered` is carried the same way: dropping it on a GUI round-trip would open a
               // pay-per-use target to every issued key. `costTier` is sparse JEV metadata and

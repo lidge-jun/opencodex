@@ -318,11 +318,21 @@ flux de travail des tâches.
 
 ## Profils de modèle de l’opérateur et niveaux de coût pour JEV
 
-Chaque cible JEV accepte une note facultative `modelProfile` (512 caractères maximum) et un niveau de coût relatif facultatif `costTier` (`"low"`, `"medium"` ou `"high"`). Par défaut, une cible sans profil intégré reste décrite comme ayant des capacités non spécifiées et la note n’est envoyée que comme preuve `state.operator_notes`. Définissez `decisionTrustModelProfiles: true` sur un combo JEV pour utiliser aussi la note comme entrée fiable `instructions.model_profiles` lorsque aucun profil intégré n’existe ; les profils intégrés restent prioritaires. `costTier` ajoute `cost_tier` aux critères structurés et une clause de coût relatif aux descriptions d’options ; il ne change jamais l’éligibilité, l’ordre de repli ni les listes d’effort. Omis, les deux champs laissent la charge utile inchangée ; `null` efface `costTier` via l’API ou `--targets-file`. Les deux sont réservés à JEV et opt-in.
+Chaque cible JEV accepte une note facultative `modelProfile` (512 caractères maximum) et un niveau de coût relatif facultatif `costTier` (`"low"`, `"medium"` ou `"high"`). Par défaut, une cible sans profil intégré reste décrite comme ayant des capacités non spécifiées. Les décisions TypeSafe, System One et modèle reçoivent la note dans `state.operator_notes` ; les descriptions de choix Decisions ajoutent la note brute. Définissez `decisionTrustModelProfiles: true` sur un combo JEV pour appliquer le contrat de profils fiables selon le backend :
+
+- TypeSafe et System One : la note recadrée remplit l’entrée `instructions.model_profiles` de cette cible lorsqu’aucun profil intégré n’existe. Les profils intégrés restent prioritaires ; une note d’opérateur les complète sans les remplacer.
+- Points de terminaison Decisions : chaque description de choix utilise le profil résolu (profil intégré, ou note d’opérateur à défaut) au lieu de la note brute.
+- Modèle opencodex : chaque description d’option inclut le profil résolu uniquement lorsque le commutateur est actif. Si ce texte répété dépasse à lui seul 64 KiB, le backend réessaie sans l’expansion des profils fiables pour que le modèle puisse encore décider à partir des notes d’état bornées.
+
+Le commutateur absent ou `false` laisse la charge utile inchangée.
+
+`targets[].costTier` est un niveau relatif facultatif de coût des ressources attribué par l’opérateur : `"low"`, `"medium"` ou `"high"`. Présent, il ajoute `cost_tier` aux critères structurés et une clause de coût relatif aux descriptions de critères, de choix Decisions et d’options du backend modèle. Il ne change jamais l’éligibilité, l’ordre de repli, les listes d’effort ni la politique de facturation ou de quota du fournisseur. Omis, avec `decisionTrustModelProfiles` absent ou `false`, la charge utile reste inchangée ; `null` efface `costTier` via l’API ou `--targets-file`. Les deux sont réservés à JEV et opt-in.
 
 ```bash
 ocx combo set jev-auto --decision-trust-model-profiles on --json
 ```
+
+Exécutez cette commande sur un combo JEV existant.
 
 ## Gérer les combos
 

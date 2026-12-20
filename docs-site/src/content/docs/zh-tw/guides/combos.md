@@ -226,11 +226,21 @@ Codex v2 子代理有一個重要限制（[issue #92](https://github.com/lidge-j
 
 ## JEV 的營運者模型設定檔與成本層級
 
-每個 JEV 目標可帶有選用的 `modelProfile` 備註（最多 512 個字元）與選用的相對成本層級 `costTier`（`"low"`、`"medium"` 或 `"high"`）。預設情況下，沒有內建設定檔的目標仍描述為能力未指定，備註只作為 `state.operator_notes` 證據傳送。在 JEV combo 上設定 `decisionTrustModelProfiles: true` 後，若不存在內建設定檔，備註也會作為受信任的 `instructions.model_profiles` 項目使用；內建設定檔仍具權威。`costTier` 會將 `cost_tier` 加入結構化條件，並在描述加入相對成本說明；絕不會改變資格、fallback 順序或 effort 允許清單。兩者未設定時酬載保持不變；`null` 可透過 API 或 `--targets-file` 清除 `costTier`。兩者都僅適用於 JEV 且需明確啟用。
+每個 JEV 目標可帶有選用的 `modelProfile` 備註（最多 512 個字元）與選用的相對成本層級 `costTier`（`"low"`、`"medium"` 或 `"high"`）。預設情況下，沒有內建設定檔的目標仍描述為能力未指定。TypeSafe、System One 與模型決策會透過 `state.operator_notes` 收到備註，而 Decisions 選項描述會附加原始備註。在 JEV combo 上設定 `decisionTrustModelProfiles: true` 後，會依後端套用受信任設定檔契約：
+
+- TypeSafe 與 System One：若不存在內建設定檔，去除前後空白的備註會填入該目標的 `instructions.model_profiles` 項目。內建設定檔仍具權威，營運者備註只補充而不取代它。
+- Decisions 端點：各選項描述改用解析後的設定檔（內建設定檔，不存在時則為營運者備註）取代原始備註。
+- opencodex 模型：僅在開關啟用時，各選項描述才包含解析後的設定檔。若僅這些重複設定檔文字就超過 64 KiB，後端會在不定義受信任設定檔擴充的情況下重試，讓模型仍能依有界狀態備註作出決策。
+
+開關未設定或為 `false` 時，決策酬載保持不變。
+
+`costTier` 是營運者選用的相對資源成本層級：`"low"`、`"medium"` 或 `"high"`。存在時會作為 `cost_tier` 加入結構化條件，並在描述條件、Decisions 選項描述與模型後端選項描述中加入相對成本說明；絕不會改變資格、fallback 順序、effort 允許清單或供應商計費與配額政策。`decisionTrustModelProfiles` 未設定或為 `false` 且省略 `costTier` 時，決策酬載保持不變；`null` 可透過 API 或 `--targets-file` 清除 `costTier`。兩者都僅適用於 JEV 且需明確啟用。
 
 ```bash
 ocx combo set jev-auto --decision-trust-model-profiles on --json
 ```
+
+請在現有 JEV combo 上執行此命令。
 
 ## 管理 combo
 

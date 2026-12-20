@@ -53,7 +53,7 @@ Codex Auth 頁面將此 picker 行為作為選擇加入功能暴露。停用它�
 
 | Key | 型別 | 預設值 | 意義 |
 | --- | --- | --- | --- |
-| `targets` | `{ provider: string; model: string; weight?: number; modelProfile?: string; costTier?: "low" \| "medium" \| "high" }[]` | 必填 | 有序的具體路由。`weight` 為 1–10000，預設 `1`。選用的 JEV 中繼資料：`modelProfile` 是最多 512 個字元的驗證備註；`costTier` 是營運者指定的相對資源成本層級（API `null` 清除）。兩者僅作為決策證據。請見 [JEV 的營運者模型設定檔與成本層級](/zh-tw/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev)。 |
+| `targets` | `{ provider: string; model: string; weight?: number; modelProfile?: string; costTier?: "low" \| "medium" \| "high" }[]` | 必填 | 有序的具體路由。`weight` 為 1–10000，預設 `1`。選用的 JEV 中繼資料：`modelProfile` 是最多 512 個字元的驗證備註，在 `decisionTrustModelProfiles: true` 時成為受信任設定檔；`costTier` 是營運者指定的相對資源成本層級（API `null` 清除）。`costTier` 僅作為決策證據。請見 [JEV 的營運者模型設定檔與成本層級](/zh-tw/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev)。 |
 | `strategy?` | `"failover" \| "round-robin" \| "random" \| "least-used" \| "reset-window" \| "jev"` | `"failover"` | 選擇策略。目標順序為 `failover` 優先序；`weight` 塑造 `round-robin` 與 `random` 抽選；`least-used` 依循已記錄的成功次數；`reset-window` 依循最早的配額重設；`jev` 對第一個符合條件的目標與 effort 執行一次有界決策，之後使用一般的順序 fallback。 |
 | `stickyLimit?` | `number` | `1` | 在一個 round-robin 批次中保留的成功請求數。範圍 1–100。 |
 | `defaultEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max" \| "ultra" \| null` | 未設定 | 當 combo 設定非 null 預設值且目標支援清單已知且非空時，`defaultEffort` 會補入省略的 `reasoning.effort`。目標支援設定值時保留該值，否則選擇不高於設定值的最高支援層級；若沒有更低層級，則使用最低支援層級。未知或空清單不會注入預設值。 |
