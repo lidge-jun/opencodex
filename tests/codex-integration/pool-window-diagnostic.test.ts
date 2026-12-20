@@ -225,6 +225,24 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
     removeTreeWithRetry(home);
   });
 
+  test("snapshot reauthentication check preserves account-wide and generation-scoped quarantine", async () => {
+    const { markAccountNeedsReauth, clearAccountNeedsReauth, isAccountNeedsReauthForRecord } = await import("../../src/codex/account-runtime-state");
+    const wide = "snapshot-reauth-wide";
+    const scoped = "snapshot-reauth-scoped";
+    const credential = { accessToken: "a", refreshToken: "r", expiresAt: 1, chatgptAccountId: "c" };
+    try {
+      markAccountNeedsReauth(wide);
+      expect(isAccountNeedsReauthForRecord(wide, null)).toBe(true);
+      markAccountNeedsReauth(scoped, Number.MAX_SAFE_INTEGER, 7);
+      expect(isAccountNeedsReauthForRecord(scoped, { credential, generation: 7 })).toBe(true);
+      expect(isAccountNeedsReauthForRecord(scoped, { credential, generation: 6 })).toBe(false);
+      expect(isAccountNeedsReauthForRecord(scoped, null)).toBe(false);
+    } finally {
+      clearAccountNeedsReauth(wide);
+      clearAccountNeedsReauth(scoped);
+    }
+  });
+
   test("API projects cached pool rows without secrets, upstream calls, refresh or warmup", async () => {
     const { loadConfig, saveConfig } = await import("../../src/config");
     const { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } = await import("../../src/codex/account-store");
@@ -232,6 +250,7 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
     const { handleCodexAuthAPI } = await import("../../src/codex/auth-api/routes");
     const autoRefresh = await import("../../src/codex/quota-auto-refresh");
     const warmup = await import("../../src/codex/warmup");
+    const { markAccountNeedsReauth, clearAccountNeedsReauth } = await import("../../src/codex/account-runtime-state");
     const now = Date.now();
     saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "openai",
       providers: { openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" } },
@@ -239,6 +258,7 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
         { id: "pool-a", email: "a@example.test", isMain: false, plan: "plus" },
         { id: "pool-b", email: "b@example.test", isMain: false, plan: "plus" },
         { id: "pool-paused", email: "paused@example.test", isMain: false, plan: "plus" },
+        { id: "pool-reauth", email: "reauth@example.test", isMain: false, plan: "plus" },
       ],
       pausedCodexAccountIds: ["pool-paused"] } as never);
     const seed = (id: string, resetAt: number) => {
@@ -255,6 +275,8 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
     };
     const seededA = seed("pool-a", now + 60 * M);
     seed("pool-b", now + 210 * M);
+    const seededReauth = seed("pool-reauth", now + 120 * M);
+    markAccountNeedsReauth("pool-reauth", undefined, seededReauth.generation);
     let networkCalls = 0;
     globalThis.fetch = (async () => { networkCalls++; throw new Error("upstream network is forbidden"); }) as unknown as typeof fetch;
     const warmSpy = spyOn(warmup, "warmCodexAccount");
@@ -269,12 +291,13 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
       const response = await handleCodexAuthAPI(request, new URL(request.url), loadConfig());
       expect(response?.status).toBe(200);
       const body = await response!.json() as Awaited<ReturnType<typeof diagnosePoolWindows>>;
-      expect(body.coverage).toMatchObject({ configured: 3, comparable: 2, excluded: 1 });
+      expect(body.coverage).toMatchObject({ configured: 4, comparable: 2, excluded: 2 });
       expect(body.rows.find(row => row.accountId === "pool-a")).toMatchObject({
         status: "comparable",
         observed: { windowStartedAtMs: now + 60 * M - POOL_FIVE_HOUR_WINDOW_MS },
       });
       expect(body.rows.find(row => row.accountId === "pool-paused")).toMatchObject({ status: "excluded", reason: "paused" });
+      expect(body.rows.find(row => row.accountId === "pool-reauth")).toMatchObject({ status: "excluded", reason: "needs_reauth" });
       expect(body.observed.cyclicGapsMinutes).toEqual([150, 150]);
       expect(body.hypothetical).toMatchObject({
         kind: "hypothetical", executes: false, activationSemantics: "unverified",
@@ -317,6 +340,7 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
       expect(storeLoadedNotifications).toBe(0);
     } finally {
       detachSink?.();
+      clearAccountNeedsReauth("pool-reauth");
       warmSpy.mockRestore();
       refreshSpy.mockRestore();
     }

@@ -6,7 +6,7 @@ import {
   peekCodexAccountRecordStore,
   poolQuotaHistoryIdentityOf,
 } from "../account-store";
-import { isAccountNeedsReauth } from "../account-runtime-state";
+import { isAccountNeedsReauthForRecord } from "../account-runtime-state";
 import { diagnosePoolWindows } from "../pool-window-diagnostic";
 import { peekAccountQuotaHistory } from "../quota";
 import { isCodexAccountPlanExcluded } from "../routing";
@@ -41,7 +41,7 @@ export async function handleCodexPoolWindowDiagnosticRoute(
       logLabel: codexAccountLogLabel(account),
       paused: isCodexAccountPaused(runtimeConfig, account.id),
       planExcluded: isCodexAccountPlanExcluded(runtimeConfig, account.id),
-      needsReauth: isAccountNeedsReauth(account.id),
+      needsReauth: isAccountNeedsReauthForRecord(account.id, record),
       credentialGeneration,
       historyIdentity,
       samples: credentialGeneration === undefined ? [] : peekAccountQuotaHistory(account.id, record),
