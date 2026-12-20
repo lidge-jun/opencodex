@@ -57,11 +57,11 @@ export const ACCOUNT_CAPABILITIES: readonly Capability[] = [
     details: ["- clears with an empty string. Codex resolves existing aliases; other families take an ID. Native main cannot be renamed; aliases are at most 80 printable characters. rename is an existing command alias."],
   },
   {
-    command: ["account", "priority"], summary: "Read or change Codex account selection order.",
+    command: ["account", "priority"], summary: "Read or change Codex or Anthropic OAuth account selection order.",
     usage: "ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]",
-    routes: [{ method: "GET", path: "/api/codex-auth/accounts" }, { method: "GET", path: "/api/codex-auth/active" }, { method: "PUT", path: "/api/codex-auth/accounts/priority" }],
+    routes: [{ method: "GET", path: "/api/codex-auth/accounts" }, { method: "GET", path: "/api/codex-auth/active" }, { method: "PUT", path: "/api/codex-auth/accounts/priority" }, { method: "GET", path: "/api/oauth/accounts" }, { method: "PUT", path: "/api/oauth/accounts/priority" }],
     flags: [{ name: "--json", value: "boolean", summary: "Emit the normalized priority and named preset." }], mutates: true, json: "envelope",
-    details: ["Only Codex pools support selection order. Omitting the value reads; reset sends null. Every write releases any manual pin, even if the value is unchanged; running threads retain their account until drained."],
+    details: ["Codex and Anthropic OAuth pools support selection order. Omitting the value reads; reset sends null. Every Codex write releases any manual pin, even if the value is unchanged; running threads retain their account until drained."],
   },
   {
     command: ["account", "clear-cooldown"], summary: "Lift an operator-clearable Codex or Anthropic account cooldown.",

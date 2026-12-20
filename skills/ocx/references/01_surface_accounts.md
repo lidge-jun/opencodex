@@ -492,7 +492,7 @@ State-changing: yes. JSON mode: `envelope`.
 
 Usage: `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 
-Read or change Codex account selection order.
+Read or change Codex or Anthropic OAuth account selection order.
 
 State-changing: yes. JSON mode: `envelope`.
 
@@ -501,12 +501,14 @@ State-changing: yes. JSON mode: `envelope`.
 | GET | `/api/codex-auth/accounts` |
 | GET | `/api/codex-auth/active` |
 | PUT | `/api/codex-auth/accounts/priority` |
+| GET | `/api/oauth/accounts` |
+| PUT | `/api/oauth/accounts/priority` |
 
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit the normalized priority and named preset. |
 
-- Only Codex pools support selection order. Omitting the value reads; reset sends null. Every write releases any manual pin, even if the value is unchanged; running threads retain their account until drained.
+- Codex and Anthropic OAuth pools support selection order. Omitting the value reads; reset sends null. Every Codex write releases any manual pin, even if the value is unchanged; running threads retain their account until drained.
 
 ### `ocx account clear-cooldown`
 
