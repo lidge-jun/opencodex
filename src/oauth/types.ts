@@ -131,7 +131,7 @@ export interface ProviderAccount {
   /** What convicted an automatic pause; a sibling of `pauseDetails`, never present without it. */
   pauseEvidence?: import("../types/account-auto-pause").AccountPauseEvidence;
   pauseRevision?: string;
-  /** Anthropic-only usage-switch override; absent inherits its pool default, zero disables it. */
+  /** Account usage-switch override for OAuth pools; absent inherits the pool default, zero disables it. */
   autoSwitchThresholdOverride?: number;
   /**
    * Why the account needs reauthentication. `verify_account` means the grant is

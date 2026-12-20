@@ -13,8 +13,9 @@ import { readAnthropicModelRoutes } from "./anthropic-model-routes";
  * other OAuth provider the generic failover module admits; its settings persist on
  * `providers.<name>.oauthAccountFailover`.
  *
- * `strategy` and `autoSwitchThreshold` are consumed only when `pool.kernel` is on — that
- * is what `inert` reports. `enabled` is NOT inert: an explicit
+ * `strategy` and `stickyLimit` are consumed only when `pool.kernel` is on — that is what
+ * `inert` reports. `autoSwitchThreshold` applies independently and reports its own
+ * `autoSwitchThresholdInert`. `enabled` is NOT inert: an explicit
  * `true` enables pre-dispatch exhaustion avoidance (`preferredInitialAccount`); absence is off.
  * Healthy manual selections remain authoritative. What the switch can
  * no longer do is refuse reactive 429 rotation, which activates on account presence and is not
@@ -87,15 +88,17 @@ export interface PoolSettingsDto {
   strategy: string | null;
   stickyLimit: number | null;
   autoSwitchThreshold: number | null;
+  /** Whether the stored threshold is currently ignored. Thresholds are live for every kind here. */
+  autoSwitchThresholdInert: boolean;
   quotaWindow: string | null;
   maxConcurrentPerAccount: number | null;
   routes: AnthropicModelRoute[] | null;
   /** Anthropic preference, default true; null for unsupported pool kinds. */
   nativeMessages: boolean | null;
   /**
-   * Same marker as {@link GenericPoolSettingsDto.inert}, with the same scope: it never describes
-   * `enabled`. Only the generic kind gates its selector fields on `pool.kernel`; the Codex and
-   * Anthropic selectors are not gated by it, so those kinds answer false.
+   * Marker for `strategy` and `stickyLimit` only: it never describes `enabled` or
+   * `autoSwitchThreshold` (which has its own marker). Only the generic kind gates its
+   * selector fields on `pool.kernel`; Codex and Anthropic answer false.
    */
   inert: GenericPoolSettingsDto["inert"];
   /** Present only when stored Anthropic routes fail validation on read. */
@@ -115,18 +118,16 @@ export interface GenericPoolSettingsDto {
   /** Present only for Kiro; other generic providers keep their original legacy shape. */
   maxConcurrentPerAccount?: number | null;
   /**
-   * Marker for `strategy`, `autoSwitchThreshold` and `stickyLimit` only: true while they are
-   * persisted but not consumed by the selector, false once `pool.kernel` is on and they
-   * actually choose an account.
-   *
-   * It deliberately does NOT describe `enabled`, which governs the pre-dispatch preference.
-   * Widening it to the whole DTO would tell a dashboard that `enabled` changes nothing, which
-   * has been false since reactive and proactive activation were split.
+   * Marker for `strategy` and `stickyLimit` only: true while they are persisted but not
+   * consumed by the selector, false once `pool.kernel` is on and they actually choose an
+   * account. It deliberately excludes `enabled` and `autoSwitchThreshold`.
    *
    * Computed, never a literal: the flag is reversible, so a DTO that hard-codes either answer
    * would be lying in one of the two states.
    */
   inert: boolean;
+  /** Thresholds are consumed independently of `pool.kernel`; always false for this kind. */
+  autoSwitchThresholdInert: boolean;
 }
 
 export function genericPoolSettingsDto(
@@ -144,6 +145,7 @@ export function genericPoolSettingsDto(
     autoSwitchThreshold: parseGenericAutoSwitchThreshold(failover.autoSwitchThreshold),
     stickyLimit: parseGenericStickyLimit(failover.stickyLimit),
     inert: kernelEnabled !== true,
+    autoSwitchThresholdInert: false,
   };
 }
 
@@ -178,6 +180,7 @@ export function unifiedPoolSettingsDto(
       strategy: parseCodexAccountPoolStrategy(config.accountPoolStrategy) ?? "quota",
       stickyLimit: parseGenericStickyLimit(config.accountPoolStickyLimit) ?? 1,
       autoSwitchThreshold: parseGenericAutoSwitchThreshold(config.autoSwitchThreshold) ?? 80,
+      autoSwitchThresholdInert: false,
       quotaWindow: null,
       maxConcurrentPerAccount: null,
       routes: null,
@@ -196,6 +199,7 @@ export function unifiedPoolSettingsDto(
       strategy: parseAccountPoolStrategy(pool.strategy) ?? "quota",
       stickyLimit: parseGenericStickyLimit(pool.stickyLimit) ?? 1,
       autoSwitchThreshold: parseGenericAutoSwitchThreshold(pool.autoSwitchThreshold) ?? 80,
+      autoSwitchThresholdInert: false,
       quotaWindow: typeof pool.quotaWindow === "string" ? pool.quotaWindow : "five-hour",
       maxConcurrentPerAccount: null,
       ...readAnthropicModelRoutes(pool.routes),
@@ -215,6 +219,7 @@ export function unifiedPoolSettingsDto(
     strategy: parseGenericPoolStrategy(failover.strategy, provider),
     stickyLimit: parseGenericStickyLimit(failover.stickyLimit),
     autoSwitchThreshold: parseGenericAutoSwitchThreshold(failover.autoSwitchThreshold),
+    autoSwitchThresholdInert: false,
     quotaWindow: null,
     maxConcurrentPerAccount: provider === "kiro" ? parseKiroAccountCap(failover.maxConcurrentPerAccount) : null,
     routes: null,

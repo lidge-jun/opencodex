@@ -578,6 +578,58 @@ describe("multiauth accounts API", () => {
     }
   });
 
+  test("generic OAuth account thresholds persist, expose effective/default values and validate identity", async () => {
+    enableGoogleAntigravityAccounts(true);
+    const server = startServer(0);
+    try {
+      const put = (body: unknown) => fetch(new URL("/api/oauth/accounts/auto-switch", server.url), {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const saved = await put({ provider: "google-antigravity", accountId: "ga111111", threshold: 65 });
+      expect(saved.status).toBe(200);
+      expect(await saved.json()).toMatchObject({
+        ok: true, provider: "google-antigravity", accountId: "ga111111",
+        autoSwitchThresholdOverride: 65, effectiveAutoSwitchThreshold: 65, autoSwitchThreshold: 80,
+      });
+      const listed = await (await fetch(new URL("/api/oauth/accounts?provider=google-antigravity", server.url))).json() as {
+        accounts: Array<Record<string, unknown>>;
+      };
+      expect(listed.accounts.find(row => row.id === "ga111111")).toMatchObject({
+        autoSwitchThresholdOverride: 65, effectiveAutoSwitchThreshold: 65, autoSwitchThreshold: 80,
+      });
+      expect(listed.accounts.find(row => row.id === "ga222222")).toMatchObject({
+        autoSwitchThresholdOverride: null, effectiveAutoSwitchThreshold: 80, autoSwitchThreshold: 80,
+      });
+      const pool = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "google-antigravity", autoSwitchThreshold: 90 }),
+      });
+      expect(pool.status).toBe(200);
+      const inherited = await (await fetch(new URL("/api/oauth/accounts?provider=google-antigravity", server.url))).json() as {
+        accounts: Array<Record<string, unknown>>;
+      };
+      expect(inherited.accounts.find(row => row.id === "ga222222")).toMatchObject({
+        autoSwitchThresholdOverride: null, effectiveAutoSwitchThreshold: 90, autoSwitchThreshold: 90,
+      });
+      const cleared = await put({ provider: "google-antigravity", accountId: "ga111111", threshold: null });
+      expect(await cleared.json()).toMatchObject({
+        autoSwitchThresholdOverride: null, effectiveAutoSwitchThreshold: 90, autoSwitchThreshold: 90,
+      });
+      const auth = JSON.parse(readFileSync(join(testDir, "auth.json"), "utf8")) as {
+        "google-antigravity": { accounts: Array<{ id: string; autoSwitchThresholdOverride?: unknown }> };
+      };
+      expect(auth["google-antigravity"].accounts.find(row => row.id === "ga111111"))
+        .not.toHaveProperty("autoSwitchThresholdOverride");
+      for (const threshold of [undefined, "50", -1, 101, 0.5, true, {}, []]) {
+        expect((await put({ provider: "google-antigravity", accountId: "ga111111", threshold })).status).toBe(400);
+      }
+      expect((await put({ provider: "google-antigravity", accountId: "missing", threshold: 30 })).status).toBe(404);
+      expect((await put({ provider: "deepseek", accountId: "ga111111", threshold: 30 })).status).toBe(400);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   test("built-in generic OAuth pause works when the provider config row is absent", async () => {
     enableGoogleAntigravityAccounts(false);
     const server = startServer(0);

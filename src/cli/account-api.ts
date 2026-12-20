@@ -1,4 +1,4 @@
-import { configuredAnthropicInstance, isAnthropicOAuthInstance } from "../providers/anthropic-instance";
+import { configuredAnthropicInstance } from "../providers/anthropic-instance";
 import { parseQuotaFailureCode, parseQuotaUnknownReason, type QuotaFailureCode, type QuotaUnknownReason, type ProviderQuota, type AccountQuotaMode } from "../providers/quota-types";
 import { parseWeeklyWindowConflicts, type WeeklyWindowConflict } from "../codex/quota-window-conflict";
 /**
@@ -572,7 +572,7 @@ async function fetchOAuthRows(
     ...projectAccountHealth(a, name, a.id),
     // Unknown display details are dropped defensively; paused remains authoritative.
     ...(a.paused === true ? { paused: true, pauseDetails: accountPauseDetailsSchema.safeParse(a.pauseDetails).data } : {}),
-    ...(isAnthropicOAuthInstance(name) && Object.hasOwn(a, "autoSwitchThresholdOverride") ? { autoSwitchThresholdOverride: a.autoSwitchThresholdOverride } : {}),
+    ...(Object.hasOwn(a, "autoSwitchThresholdOverride") ? { autoSwitchThresholdOverride: a.autoSwitchThresholdOverride } : {}),
     ...(a.needsReauthReason === "verify_account" ? { needsReauthReason: a.needsReauthReason } : {}),
     ...(a.needsReauthReason === "verify_account" && a.needsReauthCause === "tos_violation" ? { needsReauthCause: a.needsReauthCause } : {}),
     ...(name === "kiro" && typeof a.autoSelectable === "boolean"

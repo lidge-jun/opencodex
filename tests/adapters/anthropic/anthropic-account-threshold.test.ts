@@ -280,7 +280,7 @@ test("API validates provider, account, integer, missing and null; reads durable 
     const response = await put({ provider: "anthropic", accountId: ids[0], threshold });
     expect(response.status).toBe(200); expect(await response.json()).toMatchObject({ autoSwitchThresholdOverride: threshold, effectiveAutoSwitchThreshold: threshold ?? 80 });
   }
-  expect((await put({ provider: "kiro", accountId: ids[0], threshold: 30 })).status).toBe(400);
+  expect((await put({ provider: "deepseek", accountId: ids[0], threshold: 30 })).status).toBe(400);
   expect((await put({ provider: "anthropic", accountId: "missing", threshold: 30 })).status).toBe(404);
   const cfg = config(); cfg.providers.anthropic!.authMode = "api-key";
   expect((await put({ provider: "anthropic", accountId: ids[0], threshold: 30 }, cfg)).status).toBe(400);

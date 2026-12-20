@@ -25,9 +25,15 @@ import {
   setCachedProviderAccountQuotaForTests,
 } from "../../src/providers/quota";
 import {
+  effectiveGenericAccountThreshold,
+  parseAccountAutoSwitchThreshold,
+} from "../../src/oauth/account-auto-switch";
+import { genericProviderAtUsageCap } from "../../src/oauth/generic-account-usage-cap";
+import {
   getAccountSet,
   saveCredential,
   setActiveAccount,
+  setGenericAccountThreshold,
 } from "../../src/oauth/store";
 import { clearAntigravityAccountRosters, recordAntigravityAccountRoster } from "../../src/providers/antigravity-account-roster";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
@@ -482,5 +488,92 @@ describe("Antigravity reset-first weekly prioritization", () => {
     } finally {
       clearAntigravityAccountRosters("google-antigravity");
     }
+  });
+});
+
+describe("generic OAuth usage caps", () => {
+  test("a stored provider threshold switches an unbound account without pool.kernel", async () => {
+    const [active, sibling] = await seedAntigravityAccounts(2);
+    await setActiveAccount("google-antigravity", active!);
+    seedWindows(active!, 85, 10);
+    seedWindows(sibling!, 10, 10);
+    const cfg = config();
+    expect(preferredInitialAccount(cfg, "google-antigravity", Date.now(), "gemini-3.8-flash")).toBe(sibling);
+
+    seedWindows(active!, 70, 10);
+    expect(preferredInitialAccount(cfg, "google-antigravity", Date.now(), "gemini-3.8-flash")).toBeNull();
+    await setGenericAccountThreshold("google-antigravity", active!, 60);
+    const account = getAccountSet("google-antigravity")!.accounts.find(row => row.id === active);
+    expect(effectiveGenericAccountThreshold(cfg, "google-antigravity", account)).toBe(60);
+    expect(preferredInitialAccount(cfg, "google-antigravity", Date.now(), "gemini-3.8-flash")).toBe(sibling);
+
+    seedWindows(active!, 95, 95);
+    await setGenericAccountThreshold("google-antigravity", active!, 0);
+    expect(preferredInitialAccount(cfg, "google-antigravity", Date.now(), "gemini-3.8-flash")).toBeNull();
+    // A per-account override still works over a disabled provider default.
+    const zeroDefault = { ...cfg, providers: { "google-antigravity": {
+      ...PROVIDER, oauthAccountFailover: { autoSwitchThreshold: 0 },
+    } } } as OcxConfig;
+    seedWindows(active!, 70, 10);
+    await setGenericAccountThreshold("google-antigravity", active!, 60);
+    expect(preferredInitialAccount(zeroDefault, "google-antigravity", Date.now(), "gemini-3.8-flash")).toBe(sibling);
+    await setGenericAccountThreshold("google-antigravity", active!, null);
+  });
+
+  test("provider cap uses each account's override and the requested family windows", async () => {
+    const [active, sibling] = await seedAntigravityAccounts(2);
+    seedWindows(active!, 85, 10);
+    seedWindows(sibling!, 82, 15);
+    const cfg = config();
+    const now = Date.now();
+    expect(genericProviderAtUsageCap(cfg, "google-antigravity", "gemini-3.8-flash", now)).toBe(true);
+    expect(genericProviderAtUsageCap(cfg, "google-antigravity", "claude-sonnet-4-5", now)).toBe(false);
+
+    seedWindows(sibling!, 10, 5);
+    expect(genericProviderAtUsageCap(cfg, "google-antigravity", "gemini-3.8-flash", now)).toBe(false);
+    seedWindows(sibling!, 95, 5);
+    await setGenericAccountThreshold("google-antigravity", sibling!, 96);
+    expect(genericProviderAtUsageCap(cfg, "google-antigravity", "gemini-3.8-flash", now)).toBe(false);
+    await setGenericAccountThreshold("google-antigravity", sibling!, 90);
+    expect(genericProviderAtUsageCap(cfg, "google-antigravity", "gemini-3.8-flash", now)).toBe(true);
+
+    setCachedProviderAccountQuotaForTests("google-antigravity", sibling!, null);
+    expect(genericProviderAtUsageCap(cfg, "google-antigravity", "gemini-3.8-flash", now)).toBe(false);
+  });
+
+  test("an inactive cap preserves old preference and still detects exhaustion at 100%", async () => {
+    const [active, sibling] = await seedAntigravityAccounts(2);
+    await setActiveAccount("google-antigravity", active!);
+    seedWindows(active!, 95, 95);
+    seedWindows(sibling!, 10, 10);
+    const cfg = {
+      providers: {
+        "google-antigravity": { ...PROVIDER, oauthAccountFailover: { enabled: true } },
+      },
+      oauthAccountFailover: { enabled: true },
+    } as unknown as OcxConfig;
+    expect(preferredInitialAccount(cfg, "google-antigravity", Date.now(), "gemini-3.8-flash")).toBeNull();
+    expect(genericProviderAtUsageCap(cfg, "google-antigravity", "gemini-3.8-flash", Date.now())).toBe(false);
+    seedWindows(active!, 100, 100);
+    seedWindows(sibling!, 100, 100);
+    expect(genericProviderAtUsageCap(cfg, "google-antigravity", "gemini-3.8-flash", Date.now())).toBe(true);
+  });
+
+  test("provider-level disabled vetoes a stored threshold and strict threshold parsing is shared", async () => {
+    const [active, sibling] = await seedAntigravityAccounts(2);
+    await setActiveAccount("google-antigravity", active!);
+    seedWindows(active!, 95, 95);
+    seedWindows(sibling!, 10, 10);
+    const cfg = {
+      providers: {
+        "google-antigravity": { ...PROVIDER, oauthAccountFailover: { enabled: false, autoSwitchThreshold: 60 } },
+      },
+    } as unknown as OcxConfig;
+    expect(preferredInitialAccount(cfg, "google-antigravity", Date.now(), "gemini-3.8-flash")).toBeNull();
+    expect(genericProviderAtUsageCap(cfg, "google-antigravity", "gemini-3.8-flash", Date.now())).toBe(false);
+    for (const invalid of [undefined, null, "80", true, [], {}, -1, 101, 2.5, NaN, Infinity]) {
+      expect(parseAccountAutoSwitchThreshold(invalid)).toBeNull();
+    }
+    for (const valid of [0, 1, 80, 100]) expect(parseAccountAutoSwitchThreshold(valid)).toBe(valid);
   });
 });

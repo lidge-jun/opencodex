@@ -20,6 +20,7 @@ import { getValidAccessSnapshotForAccount, OAuthAccountPausedError } from "../..
 import { credentialGeneration, getAccountSet, markAccountNeedsReauth, replaceProviderAccountSet, saveCredential, setAccountPaused, setActiveAccount } from "../../src/oauth/store";
 
 import { clearAccountQuotaCache, setCachedProviderAccountQuotaForTests } from "../../src/providers/quota";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { subscribeAccountSelections } from "../../src/lib/account-selection-events";
 import { resolveCopilotApiBaseUrl } from "../../src/oauth/github-copilot";
 import { resolveProviderTransport } from "../../src/providers/xai-transport";
@@ -1147,6 +1148,26 @@ describe("#695 the generic pool consumes its persisted strategy behind pool.kern
     expect(next).not.toBe(ids[0]!);
     // Round-robin takes its turn. Quota would have chased the roomier third account.
     expect(next).toBe(ids[1]!);
+  });
+
+  test("an explicit provider threshold applies without kernel and round-robin skips a capped account", async () => {
+    const ids = await seed(3);
+    await setActiveAccount("xai", ids[0]!);
+    const cfg = {
+      providers: {
+        xai: { ...OAUTH_PROVIDER, oauthAccountFailover: { autoSwitchThreshold: 80 } },
+      },
+    } as unknown as OcxConfig;
+    setCachedProviderAccountQuotaForTests("xai", ids[0]!, { weeklyPercent: 90, updatedAt: Date.now() });
+    setCachedProviderAccountQuotaForTests("xai", ids[1]!, { weeklyPercent: 10, updatedAt: Date.now() });
+    setCachedProviderAccountQuotaForTests("xai", ids[2]!, { weeklyPercent: 20, updatedAt: Date.now() });
+    expect(preferredInitialAccount(cfg, "xai")).toBe(ids[1]!);
+
+    clearPoolRotationState();
+    const rr = kernelConfig("round-robin", { enabled: undefined, autoSwitchThreshold: 80 });
+    expect(preferredInitialAccount(rr, "xai")).not.toBe(ids[0]);
+    const rotated = rotateGenericOAuthAccountOn429(rr, "xai", ids[1]!, null);
+    expect(rotated).toBe(ids[2]);
   });
 
   test("a 429 under fill-first leaves the cooled account rather than holding it", async () => {

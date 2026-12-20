@@ -1,17 +1,17 @@
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
 import { resolveAnthropicAccountPoolConfig } from "./anthropic-pool-config";
+import { DEFAULT_ACCOUNT_AUTO_SWITCH_THRESHOLD, parseAccountAutoSwitchThreshold } from "./account-auto-switch";
 import type { OcxConfig } from "../types";
 import type { ProviderAccount } from "./types";
 
-/** Shared strict boundary for persisted rows and management writes. Zero is not exhaustion. */
-export function parseAnthropicAccountThreshold(value: unknown): number | null {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100 ? value : null;
-}
+/** Kept as the Anthropic-facing name; the validation boundary is shared by every account pool. */
+export const parseAnthropicAccountThreshold = parseAccountAutoSwitchThreshold;
 
 /** Missing or malformed legacy metadata inherits; concrete zero must survive nullish fallback. */
 export function effectiveAnthropicAccountThresholdForInstance(instance: AnthropicInstanceId, config: OcxConfig, account?: Pick<ProviderAccount, "autoSwitchThresholdOverride">): number {
-  return parseAnthropicAccountThreshold(account?.autoSwitchThresholdOverride)
-    ?? parseAnthropicAccountThreshold(resolveAnthropicAccountPoolConfig(config, instance).autoSwitchThreshold) ?? 80;
+  return parseAccountAutoSwitchThreshold(account?.autoSwitchThresholdOverride)
+    ?? parseAccountAutoSwitchThreshold(resolveAnthropicAccountPoolConfig(config, instance).autoSwitchThreshold)
+    ?? DEFAULT_ACCOUNT_AUTO_SWITCH_THRESHOLD;
 }
 
 export function effectiveAnthropicAccountThreshold(config: OcxConfig, account?: Pick<ProviderAccount, "autoSwitchThresholdOverride">): number {

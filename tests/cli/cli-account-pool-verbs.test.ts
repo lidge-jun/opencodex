@@ -586,6 +586,22 @@ describe("generic OAuth pool-settings contract (#695)", () => {
     }
   });
 
+  test("a generic threshold is applied even while kernel-only strategy fields remain inert", async () => {
+    const out = capture();
+    try {
+      expect(await cmdAutoSwitch(
+        ["google-antigravity", "status"],
+        genericDeps(() => ({ json: { enabled: true, autoSwitchThreshold: 90, inert: true, autoSwitchThresholdInert: false } }), []),
+      )).toBe(0);
+      expect(await cmdAutoSwitch(
+        ["google-antigravity", "status", "--json"],
+        genericDeps(() => ({ json: { enabled: true, autoSwitchThreshold: 90, inert: true, autoSwitchThresholdInert: false } }), []),
+      )).toBe(0);
+    } finally { out.restore(); }
+    expect(out.lines.join("\n")).toContain("auto-switch: on (stored threshold 90%; applied by this pool)");
+    expect(JSON.parse(out.lines.at(-1)!)).toMatchObject({ enabled: true, inert: false, autoSwitchThreshold: 90 });
+  });
+
   test("a generic pool that reports inert false is live, not unknown", async () => {
     // `inert: false` used to be lumped in with the malformed bodies above, which made the CLI
     // render a threshold the kernel is actually applying as "threshold support is unknown" --

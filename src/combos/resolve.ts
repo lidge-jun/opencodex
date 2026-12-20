@@ -2,6 +2,7 @@ import { errorDestinationText, providerErrorDestinationLabel } from "../lib/erro
 import type { OcxComboTarget, OcxConfig } from "../types";
 import { getCachedProviderRoutingQuota, providerQuotaRoutingBinding } from "../providers/quota-routing-cache";
 import { openCodeGoSkipsSharedAllowance } from "../providers/opencode-go-allowance";
+import { providerUsageCapReached } from "../routing/provider-usage-cap";
 import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota-types";
 import { sleepWithAbort } from "../lib/upstream-retry";
 import {
@@ -136,7 +137,7 @@ function providerExclusionReason(config: OcxConfig, target: OcxComboTarget, now:
   if (provider.disabled === true) return "provider disabled";
   return cachedProviderQuotaIsExhausted(getCachedProviderRoutingQuota(target.provider, provider, now), now, target.model, {
     ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model, config, target.provider),
-  })
+  }) || providerUsageCapReached(config, target.provider, target.model, now)
     ? "quota exhausted"
     : undefined;
 }

@@ -15,6 +15,7 @@ import type { NormalizedComboConfig } from "./combos/types";
 import { cachedProviderQuotaIsExhausted } from "./combos/resolve";
 import { openCodeGoSkipsSharedAllowance } from "./providers/opencode-go-allowance";
 import { getCachedProviderRoutingQuota } from "./providers/quota-routing-cache";
+import { providerUsageCapReached } from "./routing/provider-usage-cap";
 import { codexQuotaScopeForModel } from "./codex/routing/health-store";
 import { codexPoolHasConfirmedUsageLimit } from "./codex/routing/selection";
 import { hasOwnProvider } from "./config/provider-name";
@@ -833,7 +834,7 @@ export function comboDestinationQuotaExhausted(config: OcxConfig, target: { prov
     now,
     route.modelId,
     { ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(route.provider, route.modelId, config, route.providerName, true) },
-  )) {
+  ) || providerUsageCapReached(config, route.providerName, route.modelId, now)) {
     return true;
   }
   return route.codexAccountMode === "pool" && !route.codexAccountId

@@ -1589,6 +1589,28 @@ export async function setAnthropicAccountThresholdForInstance(
   return result.status !== "not-found";
 }
 
+/** Generic OAuth account threshold policy, serialized against refresh and removal. */
+export async function setGenericAccountThreshold(
+  provider: string, accountId: string, threshold: number | null,
+  options: { assertBeforePersist?: () => void } = {},
+): Promise<boolean> {
+  const slot = oauthCredentialSlot(provider);
+  const normalizedThreshold = threshold === null ? null : parseAnthropicAccountThreshold(threshold);
+  if (threshold !== null && normalizedThreshold === null) {
+    throw new Error("threshold must be an integer 0-100 or null");
+  }
+  const result = await mutateStore(store => {
+    const set = store[slot];
+    const account = set?.accounts.find(row => row.id === accountId);
+    if (!set || !account) return { status: "not-found" as const };
+    if ((account.autoSwitchThresholdOverride ?? null) === normalizedThreshold) return { status: "unchanged" as const };
+    if (normalizedThreshold === null) delete account.autoSwitchThresholdOverride;
+    else account.autoSwitchThresholdOverride = normalizedThreshold;
+    return { status: "updated" as const };
+  }, [slot, accountId, normalizedThreshold], { assertBeforePersist: options.assertBeforePersist });
+  return result.status !== "not-found";
+}
+
 /** Persist an operator pause and move an active account to the next usable unpaused slot when available. */
 export async function setAccountPaused(
   provider: string,
