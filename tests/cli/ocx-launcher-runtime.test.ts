@@ -493,27 +493,27 @@ describe("validated PATH Bun policy", () => {
   });
   test("threshold changes derive from the package pin", () => {
     expect(pathProbeFixture("linux", "1.4.0").find({ PATH: "/bin" }, "1.5.2")).toBeNull();
-    expect(pathProbeFixture("linux", "1.4.2").find({ PATH: "/bin" }, "1.4.4")).toBeNull();
-    expect(pathProbeFixture("linux", "1.4.4").find({ PATH: "/bin" }, "1.4.4")?.version).toBe("1.4.4");
+    expect(pathProbeFixture("linux", "1.4.2").find({ PATH: "/bin" }, "1.5.0")).toBeNull();
+    expect(pathProbeFixture("linux", "1.5.0").find({ PATH: "/bin" }, "1.5.0")?.version).toBe("1.5.0");
     expect(pathProbeFixture("linux", "2.0.0").find({ PATH: "/bin" }, "2.0.9")).toBeNull();
     expect(pathProbeFixture("linux", "2.0.9").find({ PATH: "/bin" }, "2.0.9")?.version).toBe("2.0.9");
     expect(pathProbeFixture("linux", "2.1.0").find({ PATH: "/bin" }, "2.0.9")?.version).toBe("2.1.0");
   });
 
-  // Pin 1.4.4 is the shipped security floor: below-pin patch releases are refused.
-  test.each(["1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.3+build.1"])("pin 1.4.4 rejects below-floor %s", version => {
-    expect(pathProbeFixture("linux", version).find({ PATH: "/trusted/bin" }, "1.4.4")).toBeNull();
+  // Pin 1.5.0 is the shipped security floor: below-pin patch releases are refused.
+  test.each(["1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.4+build.1"])("pin 1.5.0 rejects below-floor %s", version => {
+    expect(pathProbeFixture("linux", version).find({ PATH: "/trusted/bin" }, "1.5.0")).toBeNull();
   });
-  test.each(["1.4.4", "1.4.4+build.1", "1.5.0"])("pin 1.4.4 accepts at-or-above %s", version => {
-    expect(pathProbeFixture("linux", version).find({ PATH: "/trusted/bin" }, "1.4.4")?.version).toBe(version);
+  test.each(["1.5.0", "1.5.0+build.1", "1.6.0"])("pin 1.5.0 accepts at-or-above %s", version => {
+    expect(pathProbeFixture("linux", version).find({ PATH: "/trusted/bin" }, "1.5.0")?.version).toBe(version);
   });
-  test("pin 1.4.4 skips a below-floor first PATH entry and selects the next", () => {
+  test("pin 1.5.0 skips a below-floor first PATH entry and selects the next", () => {
     const fixture = pathProbeFixture();
     fixture.io.spawnSync = (path, args, options) => {
       fixture.calls.push({ path, args, timeout: options.timeout, shell: options.shell, maxBuffer: options.maxBuffer });
-      return { status: 0, stdout: path === "/old/bun" ? "1.4.2" : "1.4.4" };
+      return { status: 0, stdout: path === "/old/bun" ? "1.4.4" : "1.5.0" };
     };
-    expect(fixture.find({ PATH: "/old:/new" }, "1.4.4")).toEqual({ path: "/new/bun", version: "1.4.4" });
+    expect(fixture.find({ PATH: "/old:/new" }, "1.5.0")).toEqual({ path: "/new/bun", version: "1.5.0" });
     expect(fixture.calls.map(call => call.path)).toEqual(["/old/bun", "/new/bun", "/new/bun"]);
   });
 });
@@ -832,7 +832,8 @@ function copyLauncherModuleFixture(root: string): void {
 // repair gets it from the fixture's synthetic install.js running as a real Node
 // child, and bundled and repair then execute their new copy. Unchanged limits:
 // the launcher's 5s PATH-Bun probe and the 30s spawnSync bound below.
-function launcherFallbackFixture(mode: "missing" | "bundled" | "repair" | "broken" | "override" | "none" | "inspection" | "rejected") {
+function launcherFallbackFixture(mode: "missing" | "bundled" | "repair" | "broken" | "override" | "none" | "inspection" | "rejected",
+  delegation?: "shell" | "project") {
   const root = realpathSync.native(pathFixtureRoot("ocx-path-launcher-"));
   try {
     const node = spawnSync("node", ["-p", "process.execPath"], { encoding: "utf8", windowsHide: true }).stdout.trim();
@@ -866,6 +867,15 @@ function launcherFallbackFixture(mode: "missing" | "bundled" | "repair" | "broke
       writeFileSync(join(bundleDir, "install.js"), `require("node:fs").writeFileSync(${JSON.stringify(join(root, "installer-ran"))},"yes");` + installer);
     }
     const env = isolatedLauncherEnv(root, mode === "override" ? pathBun : "");
+    if (delegation) {
+      for (const key of Object.keys(env)) {
+        if (["OCX_AGY_ACP_DELEGATION", "FIXTURE_SETTING"].includes(key.toUpperCase())) delete env[key];
+      }
+      if (delegation === "shell") env.OCX_AGY_ACP_DELEGATION = "1";
+      writeFileSync(join(root, ".env"), "FIXTURE_SETTING=project\nOCX_AGY_ACP_DELEGATION=" + (delegation === "shell" ? "0" : "1") + "\n");
+      writeFileSync(join(root, "src", "cli", "index.ts"),
+        'console.log(JSON.stringify({setting:process.env.FIXTURE_SETTING,enabled:process.env.OCX_AGY_ACP_DELEGATION==="1"}));');
+    }
     env.PATH = pathDir;
     for (const key of Object.keys(env)) if (key.toLowerCase() === "path" && key !== "PATH") delete env[key];
     const args = mode === "inspection" ? ["system", "codex-cli-update", "inspect", "--json"] : ["--version"];
@@ -880,6 +890,11 @@ function launcherFallbackFixture(mode: "missing" | "bundled" | "repair" | "broke
 describe.skipIf(!nodeAvailable)("Node launcher PATH fallback activation", () => {
   beforeAll(async () => { await createWarmPathBun(); }, COLD_SPAWN_WARMUP_HOOK_BUDGET_MS);
   afterAll(() => { if (sharedPathBun) removeTree(sharedPathBun.root); sharedPathBun = undefined; });
+  test.each(["project", "shell"] as const)("delegation follows the parent environment with a %s opt-in", source => {
+    const result = launcherFallbackFixture("override", source);
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ setting: "project", enabled: source === "shell" });
+  }, 30_000);
   test.each(["missing", "broken", "inspection"] as const)("%s bundle reaches validated PATH Bun", mode => {
     const result = launcherFallbackFixture(mode);
     expect(result.status).toBe(0);

@@ -1,6 +1,9 @@
 import { Buffer } from "node:buffer";
 import { constants, zstdCompressSync } from "node:zlib";
 import type { OcxConfig } from "../../types";
+import { isCanonicalCodexResponsesUrl } from "../../lib/canonical-codex-url";
+
+export { isCanonicalCodexResponsesUrl };
 
 /**
  * Opt-in compression of outbound native ChatGPT Responses HTTP request bodies (#7247).
@@ -24,13 +27,6 @@ export type UpstreamRequestCompression = "off" | "gzip" | "zstd";
 export const MIN_COMPRESSIBLE_BODY_BYTES = 1024;
 /** Above this the synchronous compression block is no longer negligible; send identity. */
 export const MAX_COMPRESSIBLE_BODY_BYTES = 16 * 1024 * 1024;
-
-const CANONICAL_CODEX_RESPONSES = /^https:\/\/chatgpt\.com\/backend-api\/codex\/responses(?:\/compact)?$/;
-
-/** True for the native ChatGPT Responses and compact endpoints, the only compressed destinations. */
-export function isCanonicalCodexResponsesUrl(url: string): boolean {
-  return CANONICAL_CODEX_RESPONSES.test(url);
-}
 
 /** Anything other than an explicit codec, including a malformed hand edit, means off. */
 export function resolveUpstreamRequestCompression(value: unknown): UpstreamRequestCompression {

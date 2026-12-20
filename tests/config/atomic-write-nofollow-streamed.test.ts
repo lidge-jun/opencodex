@@ -28,7 +28,8 @@ mock.module("node:fs", () => ({
     native.renameSync(source, destination);
   },
 }));
-const { atomicWriteFileNoFollowStreamed } = await import("../../src/config/atomic-write");
+const { atomicWriteFile, atomicWriteFileNoFollowStreamed } = await import("../../src/config/atomic-write");
+const { publishConfigWriteTarget, withConfigWriteLock } = await import("../../src/codex/config-write-lock");
 let home: TempHome;
 beforeEach(() => {
   home = createTempHome("ocx-nofollow-streamed-");
@@ -39,6 +40,36 @@ afterEach(() => { failure = null; home.remove(); });
 afterAll(() => { mock.restore(); });
 function publish() {
   atomicWriteFileNoFollowStreamed(target, descriptor => native.writeFileSync(descriptor, "replacement"));
+}
+
+test("ordinary string writes avoid a durability barrier", () => {
+  atomicWriteFile(target, "ordinary");
+  expect(events).toEqual(["rename"]);
+});
+
+for (const name of ["config.toml", "opencodex.config.toml", "opencodex-journal.json"]) {
+  test(`locked ${name} publication preserves the old file on a failed flush and can retry`, () => {
+    const config = home.path("config.toml");
+    target = home.path(name);
+    native.writeFileSync(config, "previous");
+    native.writeFileSync(target, "previous");
+    const result = withConfigWriteLock(config, held => {
+      const save = () => publishConfigWriteTarget(config, held, target, (destination, hooks) =>
+        atomicWriteFile(destination, "replacement", undefined, hooks));
+      events = [];
+      failure = "temp";
+      expect(save).toThrow("fixture fsync failure");
+      expect(events).toEqual(["fsync:temp"]);
+      expect(native.readFileSync(target, "utf8")).toBe("previous");
+      expect(native.readdirSync(home.root).filter(file => file.startsWith(name + ".ocx."))).toEqual([]);
+      events = [];
+      failure = null;
+      save();
+      expect(events).toEqual(process.platform === "win32" ? ["fsync:temp", "rename"] : ["fsync:temp", "rename", "fsync:directory"]);
+      expect(native.readFileSync(target, "utf8")).toBe("replacement");
+    });
+    expect(result.ok).toBe(true);
+  });
 }
 
 test("content fsync precedes publication, followed by best-effort directory fsync", () => {
@@ -53,6 +84,15 @@ test("temp fsync failure prevents rename and removes the unpublished temporary f
   expect(events).toEqual(["fsync:temp"]);
   expect(native.readFileSync(target, "utf8")).toBe("previous");
   expect(native.readdirSync(home.root).filter(name => name.includes(".ocx.") && name.endsWith(".tmp"))).toEqual([]);
+});
+
+test("a failed receipt after rename preserves the new bytes and still attempts directory sync where supported", () => {
+  expect(() => atomicWriteFile(target, "committed", undefined, {
+    syncBeforeRename: true,
+    afterRename: () => { throw new Error("receipt failed"); },
+  })).toThrow("receipt failed");
+  expect(events).toEqual(process.platform === "win32" ? ["fsync:temp", "rename"] : ["fsync:temp", "rename", "fsync:directory"]);
+  expect(native.readFileSync(target, "utf8")).toBe("committed");
 });
 
 test.skipIf(process.platform === "win32")("directory fsync failure still reports a successful publication", () => {

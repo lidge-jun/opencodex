@@ -147,6 +147,7 @@ const OPERATOR_HELP_GUIDANCE: Readonly<Record<string, readonly string[]>> = {
     "Inspect first: ocx account pool openai --json",
     "For Codex: quota prefers lower usage when choosing a replacement; fill-first keeps placing new work on the active account until its threshold, cooldown, or unavailability; round-robin spreads new work across eligible accounts.",
     "Reset-first prefers the nearest future five-hour or weekly reset among eligible accounts with threshold headroom; reset-near-weighted gives accounts closer to reset more weight for new work.",
+    "Codex only: preserve-long-quota prefers confirmed short-only accounts, then weekly, then monthly, with unknown windows last. Each group favors the earliest reset of its longest window.",
     "These choices are for new or unbound Codex work. Existing bindings follow affinity and recovery policy. Strategy support varies by provider.",
   ],
   "account pool": [

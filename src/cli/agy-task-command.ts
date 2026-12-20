@@ -15,7 +15,7 @@ import {
 import { MAX_TASK_CHARS } from "../agy-delegation/prompt";
 import { clearUnconfirmedDelegationLocks, runAgyDelegatedTask, type AgyDelegationDeps, type AgyDelegationRunOptions, type ClearDelegationLocksResult } from "../agy-delegation/runner";
 import type { AgyDelegationEffort, AgyDelegationExecutionMode, AgyDelegationTaskRequest, AgyDelegationTaskResult, OcxAgyDelegationConfig } from "../agy-delegation/types";
-import { isFilesystemRoot, isPathWithinRoot } from "../agy-delegation/workspace";
+import { isFilesystemRoot, overlapsConfigHome } from "../agy-delegation/workspace";
 import { readConfigDiagnostics } from "../config/diagnostics";
 import { saveConfigPreservingClaudeCode } from "../config/live-reconcile";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
@@ -327,8 +327,8 @@ async function canonicalizeAllowedEntry(rawPath: string, configDir: string): Pro
   if (isFilesystemRoot(resolved)) throw new Error("Filesystem root cannot be added to allowedWorkspaces.");
   let resolvedConfigDir = configDir;
   try { resolvedConfigDir = await realpath(configDir); } catch { /* configDir may not exist yet */ }
-  if (isPathWithinRoot(resolved, resolvedConfigDir)) {
-    throw new Error("OpenCodex configuration directory cannot be added to allowedWorkspaces.");
+  if (overlapsConfigHome(resolved, resolvedConfigDir)) {
+    throw new Error("Choose a workspace separate from the OpenCodex configuration directory.");
   }
   return resolved;
 }

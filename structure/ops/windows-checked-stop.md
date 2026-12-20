@@ -222,7 +222,16 @@ read as another program holding the port.
 admission, a reused bind snapshot, the updater's authorizer, a hard cap for the route),
 `confirmWindowsServiceStop` (Part B), the mapping onto `ServiceStopOutcome` (absent, stopped;
 survived, denied and unverified-budget are failed; unknown is state-unknown), the additive
-`serviceStopReason` and the receipt record. The deadline lives in
+`serviceStopReason` and the receipt record. It also records the additive `ocx-stop/1` `settlement`
+evidence (`src/cli/stop-windows-checked.ts`): a refused Part A reports unknown ownership and an
+unsettled manager; Part B reports manager settled and endpoint `dead` only for `freed`, manager
+settled and endpoint `foreign` for a foreign listener, and fails closed on survived or unknown
+outcomes; a survivor reads endpoint `live` only when Part B identified this installation's listener,
+and `unknown` when only a late wrapper was found (`partBSettlementEvidence`). `src/cli/stop-report.ts`
+certifies teardown only when shared restoration completed with no inherited or unremoved receipt and
+no teardown obligation, quarantined receipts included, is left in the home after the stop; it omits
+the field when Windows evidence was not recorded.
+The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
 60 s, or 75 s (`WINDOWS_UPDATE_STOP_DEADLINE_MS`) for the stop child a package update marks with

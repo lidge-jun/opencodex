@@ -7,7 +7,7 @@ import { modelLabel } from "../../model-display";
 import { IconSearch } from "../../icons";
 import { cn } from "@/lib/utils";
 import {
-  cacheHitRateTitle, formatOptionalPct, formatOptionalTokens, formatPct, hasThroughput, throughputTitle,
+  coverageOrUnknown, tokenTotalOrUnknown, cacheHitRateTitle, formatOptionalPct, formatOptionalTokens, formatPct, hasThroughput, throughputTitle,
   type UsageApp, type UsageModel, type UsageProvider, type UsageSummaryTotals,
 } from "./usage-model";
 
@@ -43,8 +43,8 @@ function UsageListPrice({ row, locale, t }: { row: UsageCostRow; locale: Locale;
     { count: excludedRequests },
   );
   // An excluded request either carried no usage to price or used a model no price tier knows.
-  const noUsage = Math.min(excludedRequests, Math.max(0, row.requests - row.measuredRequests));
-  const noPrice = excludedRequests - noUsage;
+  const noUsage = row.measuredRequests === undefined ? 0 : Math.min(excludedRequests, Math.max(0, row.requests - row.measuredRequests));
+  const noPrice = row.measuredRequests === undefined ? 0 : excludedRequests - noUsage;
   const excludedHelp = [
     noUsage > 0 ? t("usageV2.excludedNoUsage", { count: noUsage }) : "",
     noPrice > 0 ? t("usageV2.excludedNoPrice", { count: noPrice }) : "",
@@ -177,13 +177,13 @@ export function UsageModelsTable({
                     <span className="usage-cell-sub">{providerName}</span>
                   </td>
                   <td className="num">
-                    <span className="usage-cell-main mono">{formatTokens(model.totalTokens, locale)}</span>
+                    <span className="usage-cell-main mono">{formatOptionalTokens(tokenTotalOrUnknown(model), locale, t("usageV2.dayModelUnavailable"))}</span>
                     <ShareBar ratio={model.shareRatio} />
                   </td>
                   <td className="num"><UsageListPrice row={model} locale={locale} t={t} /></td>
                   <td className="num">
                     <span className="usage-cell-main">{model.requests}</span>
-                    <span className="usage-cell-sub">{t("usageV2.measuredCount", { count: model.measuredRequests })}</span>
+                    <span className="usage-cell-sub">{model.measuredRequests === undefined ? t("usageV2.dayModelUnavailable") : t("usageV2.measuredCount", { count: model.measuredRequests })}</span>
                   </td>
                   <td className="num mono">{formatTokens(model.inputTokens, locale)} / {formatTokens(model.outputTokens, locale)}</td>
                   <td className="num mono" title={throughputNote}>
@@ -250,9 +250,9 @@ export function UsageAppsTable({ apps, locale, t }: { apps?: UsageApp[]; locale:
               <tr key={`${app.client}:${app.name ?? app.legacyWire ?? ""}`}>
                 <td className="font-medium text-fg" title={app.name ? t("usageV2.namedClientHelp") : undefined}>{label(app)}</td>
                 <td><ShareBar ratio={app.shareRatio} /></td>
-                <td className="num mono">{formatTokens(app.totalTokens, locale)}</td>
+                <td className="num mono">{formatOptionalTokens(tokenTotalOrUnknown(app), locale, t("usageV2.dayModelUnavailable"))}</td>
                 <td className="num"><UsageListPrice row={app} locale={locale} t={t} /></td>
-                <td className="num">{app.requests}</td><td className="num">{app.measuredRequests}</td>
+                <td className="num">{app.requests}</td><td className="num">{app.measuredRequests ?? t("usageV2.dayModelUnavailable")}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -289,10 +289,10 @@ export function UsageProvidersTable({ providers, locale, t }: { providers: Usage
               <tr key={provider.provider}>
                 <td className="font-medium text-fg">{formatProviderDisplayName(provider.provider, t)}</td>
                 <td><ShareBar ratio={provider.shareRatio} /></td>
-                <td className="num mono">{formatTokens(provider.totalTokens, locale)}</td>
+                <td className="num mono">{formatOptionalTokens(tokenTotalOrUnknown(provider), locale, t("usageV2.dayModelUnavailable"))}</td>
                 <td className="num"><UsageListPrice row={provider} locale={locale} t={t} /></td>
                 <td className="num">{provider.requests}</td>
-                <td className="num">{provider.measuredRequests}</td>
+                <td className="num">{provider.measuredRequests ?? t("usageV2.dayModelUnavailable")}</td>
                 <td className="num mono" title={throughputTitle(provider, t)}>
                   <span className="usage-hit-rate">
                     {hasThroughput(provider.throughputTokensPerSec) ? `${provider.throughputTokensPerSec.toFixed(1)} tok/s` : unavailable}
@@ -315,6 +315,7 @@ export function UsageProvidersTable({ providers, locale, t }: { providers: Usage
  */
 export function UsageCoveragePanel({ summary, locale, t }: { summary: UsageSummaryTotals; locale: Locale; t: TFn }) {
   const number = new Intl.NumberFormat(locale);
+  if (coverageOrUnknown(summary) === undefined || summary.measuredRequests === undefined || summary.reportedRequests === undefined || summary.estimatedRequests === undefined || summary.unreportedRequests === undefined || summary.unsupportedRequests === undefined) return <UsageWorkspaceSection title={t("usage.section.coverage")} titleId="usage-coverage-title" meta={t("usageV2.dayModelUnavailable")}><p>{t("usageV2.dayModelUnavailable")}</p></UsageWorkspaceSection>;
   const total = Math.max(1, summary.requests);
   // Measured = reported + estimated; whatever the two do not explain stays inside "measured".
   const otherMeasured = Math.max(0, summary.measuredRequests - summary.reportedRequests - summary.estimatedRequests);
@@ -331,7 +332,7 @@ export function UsageCoveragePanel({ summary, locale, t }: { summary: UsageSumma
     <UsageWorkspaceSection
       title={t("usage.section.coverage")}
       titleId="usage-coverage-title"
-      meta={formatPct(summary.coverageRatio)}
+      meta={formatOptionalPct(coverageOrUnknown(summary), t("usageV2.dayModelUnavailable"))}
     >
       <div className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
         {parts.filter(part => part.count > 0).map(part => (
@@ -352,7 +353,7 @@ export function UsageCoveragePanel({ summary, locale, t }: { summary: UsageSumma
               {coverageHelp[part.key] && <span className="sr-only">{coverageHelp[part.key]}</span>}
             </dt>
             <dd className="m-0 text-[17px] font-semibold text-fg tabular-nums">
-              {number.format(part.key === "reported" ? summary.reportedRequests : part.count)}
+              {number.format(part.key === "reported" ? summary.reportedRequests! : part.count)}
             </dd>
           </div>
         ))}

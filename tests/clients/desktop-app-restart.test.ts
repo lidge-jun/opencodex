@@ -11,7 +11,8 @@ import {
 } from "../../src/codex/cli-update-selection-gate";
 import { classifyDesktopPicker, readCodexCatalogBinding, readCodexDesktopPickerState } from "../../src/codex/desktop-app/picker-freshness";
 import type { DesktopAppAdapter, DesktopProcess } from "../../src/codex/desktop-app/types";
-import { windowsDesktopAppAdapter } from "../../src/codex/desktop-app/windows";
+import { windowsDesktopAppAdapter, WINDOWS_PACKAGE_PROCESS_SCRIPT } from "../../src/codex/desktop-app/windows";
+import * as appServerProcesses from "../../src/codex/app-server-processes";
 import { handleDesktopAppRestart } from "../../src/cli/restart-scope";
 import { setTrustedWindowsElevationExecutablesForTests } from "../../src/lib/windows-elevation";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -67,7 +68,9 @@ describe.skipIf(process.platform !== "win32")("Windows membership through the re
       const listed = withTrustedExes(() => windowsDesktopAppAdapter.listProcesses((file, args, options) => {
         expect(file).toBe(PS);
         expect(args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-Command"]);
-        const script = args[3]!;
+        // Synthetic PIDs must never reach a real token lookup: it could open an
+        // unrelated live process if one happens to own the synthetic PID.
+        const script = args[3]!.replace(appServerProcesses.WINDOWS_TOKEN_TYPE_POWERSHELL, "$tok=$null");
         rawListing = execFileSync(file, [...args.slice(0, 3), fixture + "\n" + script], {
           encoding: "utf8",
           timeout: 10_000,
@@ -84,6 +87,113 @@ describe.skipIf(process.platform !== "win32")("Windows membership through the re
       ]);
     }, 15_000);
   }
+});
+
+describe("Windows package process probe contract", () => {
+  test("uses the shared token SID fast path with GetOwner fallback inside the script-size limit", () => {
+    const script = WINDOWS_PACKAGE_PROCESS_SCRIPT;
+    expect(script).toContain(appServerProcesses.WINDOWS_TOKEN_TYPE_POWERSHELL);
+    expect(script).toContain(appServerProcesses.WINDOWS_TOKEN_SID_POWERSHELL);
+    expect(script).toMatch(/\$mySid\s*=\s*\$id\.User\.Value/);
+    expect(script).toContain("$sid -eq $mySid");
+    expect(script).toContain("$reused");
+    expect(script).toContain("Invoke-CimMethod -InputObject $_ -MethodName GetOwner");
+    expect(script).not.toContain("Add-Type");
+    expect(script.length).toBeLessThanOrEqual(8_191);
+  });
+});
+
+describe.skipIf(process.platform !== "win32")("Windows package process owner token path", () => {
+  const psLiteral = (value: string) => "'" + value.replaceAll("'", "''") + "'";
+  const currentIdentity = "[Security.Principal.WindowsIdentity]::GetCurrent().Name";
+
+  function runProbe(
+    fixture: string,
+    transform: (script: string) => string = script => script,
+  ): { raw: string; listed: DesktopProcess[] | null } {
+    let rawListing = "";
+    const listed = withTrustedExes(() => windowsDesktopAppAdapter.listProcesses((file, args, options) => {
+      expect(file).toBe(PS);
+      expect(args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-Command"]);
+      const script = transform(args[3]!);
+      rawListing = execFileSync(file, [...args.slice(0, 3), fixture + "\n" + script], {
+        encoding: "utf8",
+        timeout: 20_000,
+        windowsHide: true,
+        env: options?.env,
+      });
+      return rawListing;
+    }, { id: AUMID.replace("!App", ""), root: INSTALL, relaunch: AUMID }));
+    return { raw: rawListing, listed };
+  }
+
+  function cimRowFixture(pid: number, creationDate: string): string {
+    return [
+      "function Get-CimInstance {",
+      "  param([string]$ClassName, [string]$Filter)",
+      "  if ($ClassName -cne 'Win32_Process' -or $Filter -cne \"Name='ChatGPT.exe'\") { throw 'Unexpected fixture query' }",
+      `  @([pscustomobject]@{ ProcessId = ${pid}; ParentProcessId = 900; CreationDate = ${creationDate}; ExecutablePath = ${psLiteral(INSTALL + "\\ChatGPT.exe")}; CommandLine = 'fixture-desktop' })`,
+      "}",
+    ].join("\n");
+  }
+
+  // Each case starts PowerShell synchronously; a cold start can exceed the 5 s default.
+  const ownerTokenCaseTimeoutMs = 30_000;
+
+  const forbidGetOwner = "function Invoke-CimMethod { param($InputObject,[string]$MethodName) throw 'GetOwner must not run' }";
+  const allowGetOwner = [
+    "function Invoke-CimMethod {",
+    "  param($InputObject,[string]$MethodName)",
+    "  if ($MethodName -cne 'GetOwner') { throw 'Unexpected fixture owner query' }",
+    `  [pscustomobject]@{ ReturnValue = 0; Domain = ''; User = (${currentIdentity}) }`,
+    "}",
+  ].join("\n");
+
+  test("a live same-SID PID is admitted without GetOwner", () => {
+    const created = `((Get-Process -Id ${process.pid}).StartTime.ToUniversalTime())`;
+    const { raw, listed } = runProbe(cimRowFixture(process.pid, created) + "\n" + forbidGetOwner);
+    expect(raw.trim().split(/\r?\n/).map(line => Number(line.split(" ")[0]))).toEqual([process.pid]);
+    expect(listed?.map(entry => entry.pid)).toEqual([process.pid]);
+  }, ownerTokenCaseTimeoutMs);
+
+  test("an unopenable synthetic PID falls back to GetOwner", () => {
+    const { listed } = runProbe(
+      cimRowFixture(0, "[datetime]'2026-09-15T00:00:00Z'") + "\n" + allowGetOwner,
+    );
+    expect(listed?.map(entry => entry.pid)).toEqual([0]);
+  }, ownerTokenCaseTimeoutMs);
+
+  test("a readable foreign SID is excluded without falling back to GetOwner", () => {
+    const created = `((Get-Process -Id ${process.pid}).StartTime.ToUniversalTime())`;
+    const { raw, listed } = runProbe(
+      cimRowFixture(process.pid, created) + "\n" + forbidGetOwner,
+      script => script.replace(/\$mySid\s*=\s*\$id\.User\.Value/, "$mySid='S-1-5-21-0-0-0-0'"),
+    );
+    expect(raw.trim()).toBe("");
+    expect(listed).toEqual([]);
+  }, ownerTokenCaseTimeoutMs);
+
+  test("a reused PID with a mismatched creation time is skipped without GetOwner", () => {
+    const { raw, listed } = runProbe(
+      cimRowFixture(process.pid, "[datetime]'2000-01-01T00:00:00Z'") + "\n" + forbidGetOwner,
+    );
+    expect(raw.trim()).toBe("");
+    expect(listed).toEqual([]);
+  }, ownerTokenCaseTimeoutMs);
+
+  test("token and GetOwner failure skips the row instead of failing the probe", () => {
+    const failedOwner = [
+      "function Invoke-CimMethod {",
+      "  param($InputObject,[string]$MethodName)",
+      "  [pscustomobject]@{ ReturnValue = 2; Domain = ''; User = '' }",
+      "}",
+    ].join("\n");
+    const { raw, listed } = runProbe(
+      cimRowFixture(0, "[datetime]'2026-09-15T00:00:00Z'") + "\n" + failedOwner,
+    );
+    expect(raw.trim()).toBe("");
+    expect(listed).toEqual([]);
+  }, ownerTokenCaseTimeoutMs);
 });
 
 /** Scripted exec seam: discovery, then process list, then whatever the branch does. */

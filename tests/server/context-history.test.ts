@@ -70,7 +70,8 @@ mock.module("../../src/codex/auth-context",()=>({
   codexMainProfileDrainingResponse:()=>new Response("draining",{status:503}),
 }));
 mock.module("../../src/codex/routing",()=>({...realRouting, formatCodexProviderForLog:()=>"openai-test"}));
-mock.module("../../src/providers/openai-sidecar",()=>({listOpenAiForwardSidecarCandidates:()=>[{providerName:"openai",provider:{baseUrl:"https://chatgpt.com/backend-api/codex"},accountMode}]}));
+let sidecarProviderHeaders: Record<string, string> | undefined;
+mock.module("../../src/providers/openai-sidecar",()=>({listOpenAiForwardSidecarCandidates:()=>[{providerName:"openai",provider:{baseUrl:"https://chatgpt.com/backend-api/codex",headers:sidecarProviderHeaders},accountMode}]}));
 class ForwardAdmissionCredentialError extends Error {}
 mock.module("../../src/server/auth-cors",()=>({ForwardAdmissionCredentialError,resolveContextPrincipal:(_r:Request,_c:OcxConfig,a?:{contextPrincipalId?:string})=>a?.contextPrincipalId,validateForwardAdmissionCredential:(h:Headers)=>{validated++;if(!h.has("authorization") || h.get("authorization") === "Bearer ocx_data_test_admission")throw new ForwardAdmissionCredentialError("test credential missing");}}));
 mock.module("../../src/server/responses",()=>({codexLogAccountId:()=>"test",decodeRequestErrorResponse:()=>new Response("invalid json",{status:400})}));
@@ -446,6 +447,53 @@ test("history isolates existing Pool client metadata without changing encrypted 
   expect(body.client_metadata[key]).toBe("caller-id");
 });
 
+describe("memory relay admission scope", () => {
+  const request = () => new Request("http://localhost/v1/memories/trace_summarize", {
+    method: "POST", headers: { authorization: "Bearer incoming" }, body: JSON.stringify({ model: "memories" }),
+  });
+  const scopedConfig = (allowedProviders: string[], allowedModels: string[] = []): OcxConfig => ({
+    ...config,
+    apiKeys: [{ id: keyAdmission.keyId, name: "fixture", key: "fixture", createdAt: "2026-12-01T00:00:00Z", allowedProviders, allowedModels }],
+  });
+
+  test("checks provider and unnamed model restrictions before selecting an account", async () => {
+    let sends = 0;
+    setFetch(async () => { sends++; return Response.json({}); });
+    for (const cfg of [scopedConfig(["other"]), scopedConfig(["openai"], ["memories"]), scopedConfig([], ["openai/memories"])]) {
+      const result = await handleMemories(request(), cfg, logContext(), undefined, keyAdmission);
+      expect(result.status).toBe(403);
+      expect(await result.json()).toMatchObject({ error: { type: "model_not_allowed_for_key" } });
+    }
+    expect(selection).toBeUndefined();
+    expect(materialized).toBeUndefined();
+    expect(sends).toBe(0);
+  });
+
+  test("keeps the matching provider-only key usable and rechecks scope after selection", async () => {
+    const cfg = scopedConfig(["openai"]);
+    let sends = 0;
+    setFetch(async () => { sends++; return Response.json({ ok: true }); });
+    const send = () => handleMemories(request(), cfg, logContext(), undefined, keyAdmission, () => keyAdmission);
+    expect((await send()).status).toBe(200);
+    duringSelection = () => { cfg.apiKeys = scopedConfig(["other"]).apiKeys; };
+    expect((await send()).status).toBe(403);
+    expect(sends).toBe(1);
+  });
+
+  test("honors an inherited scope even when the stored key permits the provider", async () => {
+    const inherited: DataPlaneAdmission = { ...keyAdmission, callerPolicy: {
+      modelScope: { providers: [], models: ["memories"] },
+      allowMeteredComboTargets: false, meteredRequiresComboOptIn: false, fallbackPolicies: [],
+    } };
+    let sends = 0;
+    setFetch(async () => { sends++; return Response.json({}); });
+    const response = await handleMemories(request(), scopedConfig(["openai"]), logContext(), undefined, inherited);
+    expect(response.status).toBe(403);
+    expect(selection).toBeUndefined();
+    expect(sends).toBe(0);
+  });
+});
+
 test("memory relay isolates pool metadata and forwards protocol headers", async () => {
   const { codexInstallationIdForAccount } = await import("../../src/codex/installation-id");
   let sent: RequestInit | undefined;
@@ -464,6 +512,25 @@ test("memory relay isolates pool metadata and forwards protocol headers", async 
   expect(new Headers(sent?.headers).get("x-openai-memgen-request")).toBe("true");
   expect(response.headers.get("x-request-id")).toBe("request-test");
   expect(response.headers.has("x-private")).toBe(false);
+});
+
+test("memory relay resolves provider header environment references", async () => {
+  const name = "OCX_TEST_MEMORY_HEADER_ENV_REF";
+  const previous = process.env[name];
+  process.env[name] = "memory-resolved-value";
+  sidecarProviderHeaders = { "x-gateway-key": `\${${name}}` };
+  let sent: RequestInit | undefined;
+  setFetch(async (_url, init) => { sent = init; return new Response('{"ok":true}', { headers: { "content-type": "application/json" } }); });
+  try {
+    const req = new Request("http://localhost/v1/memories/trace_summarize", { method: "POST", headers: { authorization: "Bearer incoming" }, body: "{}" });
+    const response = await handleMemories(req, config, logContext(), undefined, keyAdmission, () => keyAdmission);
+    expect(response.status).toBe(200);
+    expect(new Headers(sent?.headers).get("x-gateway-key")).toBe("memory-resolved-value");
+  } finally {
+    sidecarProviderHeaders = undefined;
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  }
 });
 
 test("memory relay rejects invalid bodies and revoked admission without dispatch", async () => {

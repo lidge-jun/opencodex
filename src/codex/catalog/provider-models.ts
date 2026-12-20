@@ -120,6 +120,7 @@ import {
   type VertexDiscoveryAuth,
 } from "../../providers/google-vertex-model-discovery";
 import { applyConfiguredHeadersLast, fetchOllamaShowEnrichment, ollamaShowEnrichable } from "../../providers/ollama-show";
+import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
 import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { createAdmissionGate, ResourceAdmissionError, type AdmissionMetrics } from "../../lib/admission";
 import { CODEX_CUSTOM_MODEL_CATALOG_KIND, JAWCODE_CATALOG_AUGMENT_PROVIDERS, catalogModelSlug, isOpenAiResponsesCatalogModel, shouldExposeRoutedModel } from "./parsing";
@@ -139,6 +140,7 @@ import type {
 } from "../convergence-types";
 import type { CapturedProviderGather, CatalogGatherProviderAuthOutcome, CatalogGatherProviderModelOutcome, ModelsAuthResolution, ModelsAuthResolver } from "./gather-capture";
 import { workBuddyCatalogIdentity } from "../../providers/workbuddy";
+import { kimiCatalogAuthority } from "../../providers/kimi-catalog-authority";
 import { fetchM365CopilotCatalog } from "./m365-copilot-models";
 import { QUIET_AUTHORITATIVE_CATALOG_PROVIDERS, applyConfigHintsToCachedModels, applyProviderConfigHints, boundedOwnedBy, catalogHintsFromModelsApiItem, catalogHintsFromProviderConfig, withVisionSidecarInput } from "./model-hints";
 import { mergeConfiguredModelsIntoLiveCatalog, shouldExposeProviderModel, warnDroppedConfiguredIdsOnce } from "./model-visibility";
@@ -214,6 +216,33 @@ export async function withProviderDiscoveryInFlight<T>(name: string, run: () => 
   }
 }
 
+/**
+ * Ordered dedupe union: implicit default seed, then `models`, then `retainModels`. This is the
+ * single seed for the static path, the degraded fallback, drop diagnostics, and provider hints,
+ * so a retain-only id must enter here or it never exists to be retained (#1690).
+ */
+export function configuredProviderModelIds(prov: OcxProviderConfig): string[] {
+  const unseeded = (prov.models?.length ?? 0) === 0 && Boolean(prov.defaultModel);
+  const seedVertexDefault = prov.adapter === "google" && prov.googleMode === "vertex" && unseeded;
+  const seedStaticDefault = prov.liveModels === false && unseeded;
+  return [...new Set([
+    ...((seedVertexDefault || seedStaticDefault) && prov.defaultModel ? [prov.defaultModel] : []),
+    ...(prov.models ?? []),
+    ...(prov.retainModels ?? []),
+  ])].filter(id => !isDeclaredEmbeddingModel(prov, id));
+}
+
+/**
+ * The roster a passive read (a Remote Link Child's `/api/models`, #9865) can show without
+ * discovery: each routed provider's configured ids, as the gather would seed them. It reads no
+ * credential, cache or upstream; a forward provider lists nothing, as its gather does.
+ */
+export function configuredProviderRoster(config: OcxConfig): CatalogModel[] {
+  return Object.entries(config.providers)
+    .filter(([, prov]) => prov.disabled !== true && prov.adapter !== "jev-decision" && prov.authMode !== "forward")
+    .flatMap(([name, prov]) => configuredProviderModelIds(prov).map(id => ({ id, provider: name })));
+}
+
 /** Project provider evidence without synthetic sidecar image input, which belongs to each gather. */
 export function fetchProviderModelsWithAuth(
   captured: CapturedProviderGather,
@@ -264,17 +293,7 @@ async function fetchProviderModelsUncached(
     && prov.googleMode === "vertex"
     && (prov.models?.length ?? 0) === 0
     && Boolean(prov.defaultModel);
-  const seedStaticDefault = prov.liveModels === false
-    && (prov.models?.length ?? 0) === 0
-    && Boolean(prov.defaultModel);
-  // Ordered dedupe union: implicit default seed, then `models`, then `retainModels`. `configured` is the
-  // single seed for the static path, the degraded fallback, drop diagnostics, and provider hints,
-  // so a retain-only id must enter here or it never exists to be retained (#1690).
-  const configuredIds = [...new Set([
-    ...((seedVertexDefault || seedStaticDefault) && prov.defaultModel ? [prov.defaultModel] : []),
-    ...(prov.models ?? []),
-    ...(prov.retainModels ?? []),
-  ])].filter(id => !isDeclaredEmbeddingModel(prov, id));
+  const configuredIds = configuredProviderModelIds(prov);
   const configured: CatalogModel[] = configuredIds.map(id => applyProviderConfigHints(
     name, prov, { id, provider: name }, contextCap, metadataModelIdCaseFold,
     captured.effectiveAlias, metadataConfigDir, false,
@@ -784,9 +803,18 @@ async function fetchProviderModelsUncached(
   const cloudCodeAssist = effectiveGoogleMode(name, prov) === "cloud-code-assist";
   const project = prov.project ?? auth.oauthProjectId;
   if (cloudCodeAssist && !project) return observed(configured, "degraded");
-  // WorkBuddy model entitlements belong to the captured account and tenant.
+  // WorkBuddy model entitlements belong to the captured account and tenant. Kimi Coding
+  // discovery is likewise bound to the origin, account and credential generation that produced it.
   const catalogAuthority = name === "workbuddy-ai"
-    ? workBuddyCatalogIdentity(apiKey!, auth.workbuddy) : undefined;
+    ? workBuddyCatalogIdentity(apiKey!, auth.workbuddy)
+    : kimiCatalogAuthority({
+        providerName: name,
+        adapter: prov.adapter,
+        baseUrl: prov.baseUrl,
+        ...(auth.oauthAccountId !== undefined ? { accountId: auth.oauthAccountId } : {}),
+        ...(auth.oauthGeneration !== undefined ? { credentialGeneration: auth.oauthGeneration } : {}),
+        ...(apiKey !== undefined ? { apiKey } : {}),
+      });
   const fresh = getFreshCached(name, ttlMs, Date.now(), catalogAuthority);
   if (fresh) {
     return observed(
@@ -826,7 +854,7 @@ async function fetchProviderModelsUncached(
   // provider.headers LAST (configured wins, case-insensitive collapse). Reapply the configured
   // provider headers here so the whole Ollama request family shares that one authority.
   if (ollamaShowEnrichable(name, prov)) {
-    headers = applyConfiguredHeadersLast(headers, prov.headers);
+    headers = applyConfiguredHeadersLast(headers, resolveProviderHeaders(prov.headers));
   }
   const urlClass = new URL(url).hostname.endsWith("aiplatform.googleapis.com")
     ? "vertex-aiplatform"

@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { normalizeTraceForDiff } from "./comparator";
+import { parseSseText } from "./sse-spec-parser";
+import type { DashboardProbe, DashboardRead, ScenarioTrace, TurnTrace } from "./types";
+import { preOutputFailureClass, r09ComboUnavailableMessage, validateR09Invariants, withR09RetryAdviceNormalized } from "./wave2-cooldown";
+import {
+  allowedTurnCounts,
+  expectedAttestationProof,
+  expectedUsageSince,
+  normalizeDashboardProbe,
+  R10_MANAGEMENT_PATHS,
+  R10_NOT_FOUND_READS,
+  R10_VALID_CHALLENGE,
+  UNAUTHORIZED_BODY,
+  validateR10Invariants,
+} from "./wave2-dashboard";
+
+function turn(overrides: Partial<TurnTrace>): TurnTrace {
+  return {
+    turnIndex: 2,
+    model: "combo/cd",
+    status: 200,
+    contentType: "text/event-stream",
+    headers: {},
+    sse: null,
+    jsonBody: null,
+    rawBodyText: "",
+    firstDeltaBeforeRelease: null,
+    abortedByClient: false,
+    clientAbortedAtMs: null,
+    abortPropagationMs: null,
+    networkError: null,
+    elapsedMs: 1,
+    ...overrides,
+  };
+}
+
+function assertR09Projection(): void {
+  const failedSse = parseSseText(
+    'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_is_overloaded"}}}\n\n',
+  );
+  const rustShape = turn({ sse: failedSse });
+  const tsShape = turn({
+    status: 503,
+    contentType: "application/json",
+    jsonBody: { error: { message: "Provider error 503: ...", type: "server_error", code: "server_is_overloaded" } },
+  });
+  const want = { failedBeforeOutput: true, code: "server_is_overloaded" };
+  assert.deepEqual(preOutputFailureClass(rustShape), want);
+  assert.deepEqual(preOutputFailureClass(tsShape), want);
+  // A stream that produced text first, a different code, and a success are different classes.
+  const withText = parseSseText(
+    'data: {"type":"response.output_text.delta","delta":"x"}\n\n' +
+      'data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_is_overloaded"}}}\n\n',
+  );
+  assert.equal(preOutputFailureClass(turn({ sse: withText }))?.failedBeforeOutput, false);
+  assert.equal(preOutputFailureClass(turn({ status: 200, jsonBody: { ok: true } })), null);
+  assert.notDeepEqual(
+    preOutputFailureClass(turn({ status: 503, jsonBody: { error: { code: "rate_limit_exceeded" } } })),
+    want,
+  );
+  // A second terminal after the failure is not the failure class, whatever the first tuple says.
+  const extraTerminal = parseSseText(
+    'data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_is_overloaded"}}}\n\n' +
+      'data: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+  );
+  assert.equal(extraTerminal.terminalCount, 2);
+  assert.equal(preOutputFailureClass(turn({ sse: extraTerminal })), null);
+
+  // The refusal advice follows each engine's own Retry-After: ~58s and ~1m are both valid, a
+  // suffix that disagrees with the header is not, and the diff sees neither value.
+  assert.ok(r09ComboUnavailableMessage(58).endsWith("(retry in ~58s)"));
+  assert.ok(r09ComboUnavailableMessage(60).endsWith("(retry in ~1m)"));
+  const refusal = (seconds: number, message = r09ComboUnavailableMessage(seconds)) =>
+    turn({
+      turnIndex: 3,
+      status: 503,
+      headers: { "retry-after": String(seconds) },
+      jsonBody: { error: { message, type: "server_error", code: "combo_unavailable",
+        combo: { cause: "transient", targets: 2, attempted: 0, causes: { transient: 2 } } } },
+    });
+  const advice = (t: TurnTrace) => JSON.stringify(withR09RetryAdviceNormalized(t).jsonBody) + withR09RetryAdviceNormalized(t).headers["retry-after"];
+  assert.equal(advice(refusal(58)), advice(refusal(60)));
+  const r09Errors = (t4: TurnTrace) => validateR09Invariants({
+    engine: "rust",
+    scenario: "R09",
+    turns: [turn({ turnIndex: 0 }), turn({ turnIndex: 1 }), turn({ sse: parseSseText(
+      'data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_is_overloaded"}}}\n\n') }), t4],
+    upstream: { scenario: "R09", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 0, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    management: { activeTurnCount: 0, isDraining: false, logsTotal: 0, logs: [], usageTotals: null },
+  }).filter((e) => e.startsWith("R09 turn[3]"));
+  assert.deepEqual(r09Errors(refusal(58)), []);
+  assert.deepEqual(r09Errors(refusal(60)), []);
+  assert.ok(r09Errors(refusal(58, r09ComboUnavailableMessage(60))).some((e) => e.includes("does not match Retry-After")));
+
+  // The projection applies to R09 turn[2] only: the same turn elsewhere is compared in full.
+  const trace = (scenario: "R09" | "R08"): ScenarioTrace => ({
+    engine: "ts",
+    scenario,
+    turns: [turn({ turnIndex: 0 }), turn({ turnIndex: 1 }), tsShape],
+    upstream: { scenario, activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 0, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    management: { activeTurnCount: 0, isDraining: false, logsTotal: 0, logs: [], usageTotals: null },
+  });
+  const r09 = normalizeTraceForDiff(trace("R09")).turns[2] as Record<string, unknown>;
+  assert.deepEqual(Object.keys(r09).sort(), ["model", "preOutputFailure", "turnIndex"]);
+  const r08 = normalizeTraceForDiff(trace("R08")).turns[2] as Record<string, unknown>;
+  assert.ok("jsonBody" in r08 && !("preOutputFailure" in r08), "only R09 turn[2] is projected");
+}
+
+/** The usage summary of the one R10 turn, and of a window that does not hold it. */
+const TURN_SUMMARY = {
+  requests: 1, attemptCount: 1, measuredRequests: 1, reportedRequests: 1, unreportedRequests: 0,
+  inputTokens: 4, outputTokens: 3, totalTokens: 7, sends: 1, settledSends: 1, unresolvedSends: 0,
+};
+const EMPTY_SUMMARY = Object.fromEntries(Object.keys(TURN_SUMMARY).map((k) => [k, 0]));
+
+function goodProbe(): DashboardProbe {
+  const port = 4242;
+  const now = Date.UTC(2026, 11, 19, 12);
+  const reads: DashboardRead[] = [];
+  const add = (method: string, path: string, auth: boolean, status: number, json: unknown) =>
+    reads.push({ method, path, auth, status, headers: { "content-type": "application/json" }, json, rawText: JSON.stringify(json), startedAtMs: now, finishedAtMs: now });
+  add("GET", "/healthz", false, 200, { status: "ok", service: "opencodex", version: "x", uptime: 1, pid: 7, port });
+  add("GET", "/readyz", false, 200, { status: "ready", service: "opencodex", pid: 7, port, protocol: 1, minimumClientProtocol: 1, managementUrl: "http://127.0.0.1:" + port, features: [] });
+  for (const path of R10_MANAGEMENT_PATHS) {
+    const range = path.includes("range=") ? path.split("range=")[1]! : null;
+    const json = path === "/api/config"
+      ? { port, providers: { p3: { hasApiKey: true, hasHeaders: false } } }
+      : range
+        ? { range, surface: "all", since: expectedUsageSince(range, now), generatedAt: now, summary: { ...TURN_SUMMARY } }
+        : {};
+    add("GET", path, true, 200, json);
+    add("GET", path, false, 401, UNAUTHORIZED_BODY);
+  }
+  for (const nf of R10_NOT_FOUND_READS) {
+    add(nf.method, nf.path, false, 404, { error: { message: "Unknown endpoint: " + nf.method + " " + nf.path, type: "not_found", code: "not_found" } });
+  }
+  const secret = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+  const proof = expectedAttestationProof(secret, R10_VALID_CHALLENGE, 7, port);
+  return {
+    enginePort: port,
+    adminToken: "synth-e2e-admin-token-m1v1",
+    pid: 7,
+    probedAtMs: now,
+    turnStartedAtMs: now - 1_000,
+    turnFinishedAtMs: now - 900,
+    reads,
+    attestation: { proof, expectedProof: proof, invalidChallengeProof: null, secretFound: true },
+  };
+}
+
+function assertR10Invariants(): void {
+  // The verifier's HMAC must equal the TypeScript authority's vector (attestation.rs test).
+  const bytes = (start: number) => Buffer.from(Array.from({ length: 32 }, (_, i) => start + i)).toString("base64url");
+  assert.equal(expectedAttestationProof(bytes(0), bytes(32), 4242, 10100), "X-S6x4Re6O-d_DYYhw3rLDsAElRbb_9K_CJhIRc9WWY");
+  assert.equal(expectedUsageSince("today", Date.UTC(2026, 11, 19, 23, 59)), Date.UTC(2026, 11, 19));
+  assert.equal(expectedUsageSince("7d", Date.UTC(2026, 11, 19, 1)), Date.UTC(2026, 11, 13));
+  assert.equal(expectedUsageSince("30d", Date.UTC(2026, 11, 19, 1)), Date.UTC(2026, 10, 20));
+  assert.equal(expectedUsageSince("all", Date.UTC(2026, 11, 19, 1)), null);
+
+  assert.deepEqual(validateR10Invariants(goodProbe()), []);
+  const broken: Array<[string, (p: DashboardProbe) => void, string]> = [
+    ["a planted key in a response", (p) => { p.reads[2]!.rawText += "sk-r10-api-key-secret"; }, "secret leak"],
+    ["the admin token in a response", (p) => { p.reads[2]!.rawText += p.adminToken; }, "secret leak"],
+    ["a different 401 body", (p) => { p.reads[3]!.json = { error: { type: "unauthorized" } }; }, "without a token"],
+    ["a 200 without a token", (p) => { p.reads[3]!.status = 200; }, "without a token"],
+    ["a forged proof", (p) => { p.attestation.proof = "x"; }, "attestation proof"],
+    ["no proof", (p) => { p.attestation.proof = null; }, "attestation proof"],
+    ["a proof for a malformed challenge", (p) => { p.attestation.invalidChallengeProof = "x"; }, "malformed challenge"],
+    ["an HTML 404", (p) => { p.reads.at(-1)!.json = null; }, "JSON 404"],
+    ["a usage range missing the turn", (p) => {
+      const r = p.reads.find((x) => x.path === "/api/usage?range=7d" && x.auth)!;
+      r.json = { summary: { requests: 0 } };
+    }, "range=7d"],
+    ["a usage window starting at the wrong day", (p) => {
+      const r = p.reads.find((x) => x.path === "/api/usage?range=30d" && x.auth)!;
+      (r.json as { since: number }).since -= 86_400_000;
+    }, "since="],
+    ["an ISO generatedAt", (p) => {
+      const r = p.reads.find((x) => x.path === "/api/usage?range=all" && x.auth)!;
+      (r.json as { generatedAt: unknown }).generatedAt = "2026-12-19T12:00:00.000Z";
+    }, "generatedAt must be epoch ms"],
+    ["a /healthz for another port", (p) => { (p.reads[0]!.json as { port: number }).port = 1; }, "GET /healthz: expected this engine's port"],
+    ["a /readyz management URL for another host", (p) => {
+      (p.reads[1]!.json as { managementUrl: string }).managementUrl = "http://localhost:4242";
+    }, "managementUrl must name this engine"],
+    ["an exposed apiKey field", (p) => {
+      const r = p.reads.find((x) => x.path === "/api/config" && x.auth)!;
+      r.json = { providers: { p3: { hasApiKey: true, apiKey: "<redacted>" } } };
+    }, "p3 must report"],
+  ];
+  for (const [label, mutate, expected] of broken) {
+    const probe = goodProbe();
+    mutate(probe);
+    assert.ok(validateR10Invariants(probe).some((e) => e.includes(expected)), "R10 must reject " + label);
+  }
+  // UTC midnight between the turn and a read, or inside one read, is a valid run: each read's
+  // window may follow its send or its answer, and `today` then no longer holds the turn.
+  const midnight = Date.UTC(2026, 11, 20);
+  const crossing = goodProbe();
+  crossing.turnStartedAtMs = midnight - 2_000;
+  crossing.turnFinishedAtMs = midnight - 1_900;
+  for (const r of crossing.reads) {
+    r.startedAtMs = midnight - 100;
+    r.finishedAtMs = midnight + 100;
+    if (r.auth && r.path.startsWith("/api/usage?range=")) {
+      const range = r.path.split("range=")[1]!;
+      (r.json as { since: number | null }).since = expectedUsageSince(range, r.finishedAtMs);
+      if (range === "today") (r.json as { summary: unknown }).summary = { ...EMPTY_SUMMARY };
+    }
+  }
+  assert.deepEqual(validateR10Invariants(crossing), []);
+  // Only the request count right is not enough: tokens must follow the same verdict.
+  const wrongTokens = goodProbe();
+  const sameDay = wrongTokens.reads.find((x) => x.path === "/api/usage?range=today" && x.auth)!;
+  (sameDay.json as { summary: { inputTokens: number } }).summary.inputTokens = 99;
+  assert.ok(validateR10Invariants(wrongTokens).some((e) => e.includes("range=today: summary must equal range=all")));
+  const leftoverTokens = structuredClone(crossing);
+  const crossedToday = leftoverTokens.reads.find((x) => x.path === "/api/usage?range=today" && x.auth)!;
+  (crossedToday.json as { summary: { totalTokens: number } }).summary.totalTokens = 7;
+  assert.ok(validateR10Invariants(leftoverTokens).some((e) => e.includes("range=today: summary must equal range=all")));
+  assert.deepEqual(allowedTurnCounts(midnight, crossing), [0]);
+  const stillCounted = structuredClone(crossing);
+  const todayRead = stillCounted.reads.find((x) => x.path === "/api/usage?range=today" && x.auth)!;
+  (todayRead.json as { summary: { requests: number } }).summary.requests = 1;
+  assert.ok(validateR10Invariants(stillCounted).some((e) => e.includes("range=today: expected the R10 turn counted 0")));
+  const straddling = structuredClone(crossing);
+  straddling.turnFinishedAtMs = midnight + 50;
+  assert.deepEqual(allowedTurnCounts(midnight, straddling), [0, 1]);
+  // A window for neither end of the read is still wrong.
+  const stale = structuredClone(crossing);
+  const week = stale.reads.find((x) => x.path === "/api/usage?range=7d" && x.auth)!;
+  (week.json as { since: number | null }).since = expectedUsageSince("7d", midnight - 2 * 86_400_000);
+  assert.ok(validateR10Invariants(stale).some((e) => e.includes("range=7d: expected range=7d since=")));
+
+  // The normalized view keeps the unauthorized body and the usage window verdict.
+  const normalized = normalizeDashboardProbe(goodProbe()) as { reads: Array<{ request: string; body: unknown }> };
+  assert.deepEqual(normalized.reads.find((r) => r.request === "GET /api/config")?.body, UNAUTHORIZED_BODY);
+  const today = normalized.reads.find((r) => r.request === "GET /api/usage?range=today (admin)")?.body as { sinceMatchesUtcWindow?: boolean };
+  assert.equal(today.sinceMatchesUtcWindow, true);
+}
+
+export function assertWave2Checks(): void {
+  assertR09Projection();
+  assertR10Invariants();
+  console.log("[PASS] R09 final-target failure projection and R10 dashboard invariants (leaks, 401 body, attestation HMAC, JSON 404, UTC usage windows)");
+}
+

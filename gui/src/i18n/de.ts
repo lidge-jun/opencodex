@@ -1516,6 +1516,7 @@ export const de: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "Es wurden keine positiven Ausgabe-Tokens gemeldet.",
   "logs.detail.reason.invalid_duration": "Die Anfragedauer ist ungültig.",
   "logs.detail.reason.price_unmatched": "Kein passender Preis gefunden.",
+  "logs.detail.reason.pricing_inputs_missing": "Der gemeldete Gesamtwert enthält keine Aufschlüsselung in Eingabe- und Ausgabetokens, die zur Kostenschätzung erforderlich ist.",
   "logs.detail.reason.invalid_cache_breakdown": "Cache-Token-Details widersprechen den Eingabe-Tokens.",
   "logs.detail.reason.invalid_usage": "Die Nutzung enthält einen ungültigen Token-Wert.",
   "logs.detail.reason.combo_attempt_unavailable": "Für mindestens einen Upstream-Versuch konnten die Kosten nicht ermittelt werden.",
@@ -2516,6 +2517,9 @@ export const de: Record<TKey, string> = {
 
   "accountPool.strategy": "Rotationsstrategie",
   "accountPool.strategyDesc": "Wie OpenCodex einer neuen/ungebundenen Aufgabe ein Konto zuweist.",
+  "accountPool.strategyPreserveLongQuota": "Langfristiges Kontingent schonen",
+  "accountPool.strategyHintPreserveLongQuota": "Zuerst Konten mit nachweislich nur kurzem Zeitfenster, dann Wochen- und Monatskontingente. Je Gruppe zählt die früheste Rücksetzung des längsten Fensters. Unbekannte Fenster bleiben Reserve. Gebundene Aufgaben behalten die Affinitätsregel; unabhängige Modellkontingente nutzen die Kontingentreihenfolge.",
+  "accountPool.preserveBelowThreshold": "Nutzung unter {threshold}% oder noch nicht gelesen bevorzugen, sonst die geringste",
   "accountPool.strategyResetFirst": "Nächste Rücksetzung zuerst",
   "accountPool.strategyResetNearWeighted": "Gewichtet nach nächster Rücksetzung",
   "accountPool.strategyHintResetFirst": "Unterhalb der Nutzungsschwelle wird die nächste 5-Stunden- oder Wochenrücksetzung bevorzugt. Gebundene Aufgaben folgen der konfigurierten Affinitätsregel. Unabhängige Modellkontingente werden nach Nutzung geordnet.",

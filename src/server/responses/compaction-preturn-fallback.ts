@@ -281,6 +281,9 @@ function extraRoutesFromLog(config: OcxConfig, logCtx: RequestLogContext): strin
   if (typeof logCtx.comboId === "string" && logCtx.comboId.length > 0) {
     routes.push(`combo/${logCtx.comboId}`);
   }
+  if (typeof logCtx.comboFailureRoute === "string" && logCtx.comboFailureRoute.length > 0) {
+    routes.push(logCtx.comboFailureRoute);
+  }
   if (typeof logCtx.requestedAlias === "string" && logCtx.requestedAlias.length > 0) {
     routes.push(logCtx.requestedAlias);
   }
