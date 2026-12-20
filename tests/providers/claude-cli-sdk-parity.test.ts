@@ -1758,6 +1758,7 @@ describe("structured-output persistent session retention", () => {
     ownerKey: string,
     output: string,
     children: InteractiveChild[],
+    resultFields: Record<string, unknown> = {},
   ): ReturnType<typeof createClaudeCliAdapter> {
     return createClaudeCliAdapter(
       makeProvider(),
@@ -1774,7 +1775,7 @@ describe("structured-output persistent session retention", () => {
             child.emitFrame({ type: "system", subtype: "init", session_id: `sess-${ownerKey}` });
             child.emitFrame({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: output } } });
             child.emitFrame({
-              type: "result", subtype: "success", is_error: false,
+              type: "result", subtype: "success", is_error: false, ...resultFields,
               session_id: `sess-${ownerKey}`, usage: { input_tokens: 4, output_tokens: 2 },
             });
           }
@@ -1807,5 +1808,17 @@ describe("structured-output persistent session retention", () => {
     expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "stop" });
     expect(children[0]!.killed).toBe(false);
     expect(getClaudeCliSessionPoolSnapshotForTests()).toMatchObject({ keptCount: 1, liveCount: 1 });
+  });
+
+  test("a truncated structured turn releases the child and does not keep a withheld checkpoint", async () => {
+    const { owner } = makeOwner("conv-structured-truncated");
+    const children: InteractiveChild[] = [];
+    const adapter = structuredAdapter("conv-structured-truncated", '{"answer":"partial"}', children, { stop_reason: "max_tokens" });
+    const events = await runTurn(adapter, structuredRequest(owner));
+
+    expect(events.filter(event => event.type === "text_delta")).toEqual([]);
+    expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "max_tokens" });
+    expect(children[0]!.killed).toBe(true);
+    expect(getClaudeCliSessionPoolSnapshotForTests()).toMatchObject({ keptCount: 0, liveCount: 0 });
   });
 });

@@ -122,6 +122,7 @@ test("Messages defensive JSON error fallback preserves structured_output_not_con
   });
   expect(structured.status).toBe(502);
   expect(structured.headers.get("retry-after")).toBeNull();
+  expect(structured.headers.get("x-should-retry")).toBe("false");
   expect(await structured.json()).toMatchObject({
     type: "error",
     error: {
@@ -137,6 +138,7 @@ test("Messages defensive JSON error fallback preserves structured_output_not_con
   });
   expect(other.status).toBe(529);
   expect(other.headers.get("retry-after")).toBe("2");
+  expect(other.headers.get("x-should-retry")).toBeNull();
 });
 
 test("OpenRouter endpoint classification requires the configured free model and canonical destination", () => {

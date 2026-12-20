@@ -991,7 +991,7 @@ describe("claude-cli schema propagation and completion contract (offline)", () =
     // the fallback frame does not add a third copy of the same text.
     const deltas = events.filter(e => e.type === "text_delta");
     expect(deltas.map(e => (e as { text: string }).text)).toEqual(['{"answer":', '"42"}']);
-    expect(events.map(e => e.type)).toEqual(["text_delta", "text_delta", "done"]);
+    expect(events.map(e => e.type)).toEqual(["heartbeat", "heartbeat", "text_delta", "text_delta", "done"]);
   });
 
   test("tool-call events captured before a truncated final frame remain intact", async () => {

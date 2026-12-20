@@ -399,14 +399,24 @@ function createAnthropicMessageWriter(
       if (terminal.status === "incomplete") {
         const outcome = anthropicIncompleteOutcome(terminal.incomplete?.reason, terminal.incomplete?.message);
         if ("stopReason" in outcome) finish(outcome.stopReason, terminal.usageOnWire ? responsesUsage(terminal.usage) : null);
-        else fail(
-          outcome.status ?? 529,
-          outcome.failMessage,
-          outcome.upstreamDerived ?? true,
-          outcome.code,
-          isProxyError(terminal),
-          outcome.contract ?? "stream_incomplete",
-        );
+        else {
+          const local = isProxyError(terminal);
+          const explicitVeto = terminal.incomplete?.retryable === false || terminal.retryable === false;
+          const replay = explicitVeto
+            ? messagesTerminalReplay({ code: outcome.code, type: outcome.type, status: outcome.status },
+              outcome.failMessage, true, outcome.status ?? 529, local)
+            : undefined;
+          fail(
+            outcome.status ?? 529,
+            outcome.failMessage,
+            outcome.upstreamDerived ?? true,
+            outcome.code,
+            local,
+            outcome.contract ?? "stream_incomplete",
+            undefined,
+            replay,
+          );
+        }
         return;
       }
       const error = (terminal.error ?? {}) as unknown as Rec;

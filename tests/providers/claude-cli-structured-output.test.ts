@@ -233,20 +233,21 @@ describe("Claude structured output emit boundary", () => {
     options: { textFormat: { type: "json_schema", name: "answer", schema } },
   }))!;
 
-  test("valid final text releases buffered deltas then done; invalid text emits only the explicit incomplete", () => {
+  test("valid final text emits value-free heartbeats, releases buffered deltas then done; invalid text emits the explicit incomplete", () => {
     const valid: AdapterEvent[] = [];
     const validEmitter = createClaudeStructuredOutputEmitter(spec, event => valid.push(event));
     validEmitter.emit({ type: "text_delta", text: '{"answer":' });
     validEmitter.emit({ type: "text_delta", text: '"ok"}' });
-    expect(valid).toEqual([]);
+    validEmitter.emit({ type: "text_delta", text: "" });
+    expect(valid).toEqual([{ type: "heartbeat" }, { type: "heartbeat" }]);
     validEmitter.emit({ type: "done", stopReason: "stop", usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } });
-    expect(valid.map(event => event.type)).toEqual(["text_delta", "text_delta", "done"]);
+    expect(valid.map(event => event.type)).toEqual(["heartbeat", "heartbeat", "text_delta", "text_delta", "text_delta", "done"]);
 
     const invalid: AdapterEvent[] = [];
     const invalidEmitter = createClaudeStructuredOutputEmitter(spec, event => invalid.push(event));
     invalidEmitter.emit({ type: "text_delta", text: '{"answer":42}' });
     invalidEmitter.emit({ type: "done", stopReason: "stop", usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } });
-    expect(invalid).toEqual([{
+    expect(invalid).toEqual([{ type: "heartbeat" }, {
       type: "incomplete",
       reason: "structured_output_not_conforming",
       message: "The provider's final output did not conform to the requested structured output format.",
@@ -259,16 +260,64 @@ describe("Claude structured output emit boundary", () => {
     const events: AdapterEvent[] = [];
     const emitter = createClaudeStructuredOutputEmitter(spec, event => events.push(event));
     emitter.emit({ type: "text_delta", text: "Checking the record." });
-    expect(events).toEqual([]);
+    expect(events).toEqual([{ type: "heartbeat" }]);
     emitter.emit({ type: "tool_call_start", id: "call_1", name: "lookup_record" });
-    expect(events.map(event => event.type)).toEqual(["text_delta", "tool_call_start"]);
+    expect(events.map(event => event.type)).toEqual(["heartbeat", "text_delta", "tool_call_start"]);
     emitter.emit({ type: "tool_call_delta", arguments: '{"id":"demo-1"}' });
     emitter.emit({ type: "tool_call_end" });
     emitter.emit({ type: "done", stopReason: "tool_use", endTurn: false });
     expect(events.map(event => event.type)).toEqual([
-      "text_delta", "tool_call_start", "tool_call_delta", "tool_call_end", "done",
+      "heartbeat", "text_delta", "tool_call_start", "tool_call_delta", "tool_call_end", "done",
     ]);
     expect(events.some(event => event.type === "incomplete")).toBe(false);
+  });
+
+  test("overflow discards text but keeps emitting value-free heartbeats", () => {
+    const events: AdapterEvent[] = [];
+    const emitter = createClaudeStructuredOutputEmitter(spec, event => events.push(event));
+    emitter.emit({ type: "text_delta", text: "x".repeat(CLAUDE_STRUCTURED_OUTPUT_LIMITS.outputBytes + 1) });
+    emitter.emit({ type: "text_delta", text: "still generating" });
+    emitter.emit({ type: "text_delta", text: "" });
+    expect(events).toEqual([{ type: "heartbeat" }, { type: "heartbeat" }]);
+    emitter.emit({ type: "done", stopReason: "stop", usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } });
+    expect(events.at(-1)).toMatchObject({
+      type: "incomplete", reason: "structured_output_not_conforming", retryable: false,
+    });
+    expect(events.some(event => event.type === "text_delta" || event.type === "done")).toBe(false);
+  });
+
+  test("overflow loses no verdict when a tool call disables buffering", () => {
+    const events: AdapterEvent[] = [];
+    const emitter = createClaudeStructuredOutputEmitter(spec, event => events.push(event));
+    emitter.emit({ type: "text_delta", text: "x".repeat(CLAUDE_STRUCTURED_OUTPUT_LIMITS.outputBytes + 1) });
+    emitter.emit({ type: "tool_call_start", id: "call_overflow", name: "lookup_record" });
+    emitter.emit({ type: "tool_call_delta", arguments: '{"id":"demo-1"}' });
+    emitter.emit({ type: "tool_call_end" });
+    emitter.emit({ type: "done", stopReason: "tool_use", endTurn: false, usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } });
+    expect(events.filter(event => event.type === "text_delta")).toEqual([]);
+    expect(events).toContainEqual({ type: "tool_call_start", id: "call_overflow", name: "lookup_record" });
+    expect(events.some(event => event.type === "done")).toBe(false);
+    expect(events.at(-1)).toMatchObject({
+      type: "incomplete", reason: "structured_output_not_conforming", retryable: false,
+      usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
+    });
+  });
+
+  test("overflow still fails tool and non-final done bypasses while buffering remains active", () => {
+    for (const terminal of [
+      { type: "done", stopReason: "tool_use", endTurn: false, usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } },
+      { type: "done", endTurn: false, usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } },
+    ] as AdapterEvent[]) {
+      const events: AdapterEvent[] = [];
+      const emitter = createClaudeStructuredOutputEmitter(spec, event => events.push(event));
+      emitter.emit({ type: "text_delta", text: "x".repeat(CLAUDE_STRUCTURED_OUTPUT_LIMITS.outputBytes + 1) });
+      emitter.emit(terminal);
+      expect(events.some(event => event.type === "done" || event.type === "text_delta")).toBe(false);
+      expect(events.at(-1)).toMatchObject({
+        type: "incomplete", reason: "structured_output_not_conforming", retryable: false,
+        usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
+      });
+    }
   });
 
   test("truncation, incomplete, and error terminals discard buffered text and never emit the schema failure", () => {
@@ -281,7 +330,7 @@ describe("Claude structured output emit boundary", () => {
       const emitter = createClaudeStructuredOutputEmitter(spec, event => events.push(event));
       emitter.emit({ type: "text_delta", text: "partial" });
       emitter.emit(terminal);
-      expect(events).toEqual([terminal]);
+      expect(events).toEqual([{ type: "heartbeat" }, terminal]);
     }
   });
 });

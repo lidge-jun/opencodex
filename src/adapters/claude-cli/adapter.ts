@@ -422,6 +422,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
             bridge,
             ...(toolBridge ? { toolBridge } : {}),
             stagedSystemPrompt,
+            ...(structuredOutput ? { structuredOutput: true } : {}),
             effort: resolveClaudeCliEffort(parsed, provider),
             autoCompactWindow,
             buildArgs: (profile, req, prov, promptFilePath, opts) =>

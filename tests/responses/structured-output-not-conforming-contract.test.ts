@@ -3,7 +3,6 @@ import { bridgeToResponsesSSE, buildResponseJSON } from "../../src/bridge";
 import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../../src/responses/incomplete-reason";
 import {
   chatCompletionsIncompleteOutcome,
-  collectChatCompletion,
   ChatCompletionsStreamError,
   responsesJsonToChatCompletion,
   responsesSseToChatCompletionsSse,
@@ -14,13 +13,17 @@ import {
   responsesSseToAnthropicSse,
 } from "../../src/claude/outbound";
 import {
+  collectChatCompletionResponse,
   encodeChatCompletionSse,
   foldChatCompletion,
 } from "../../src/protocols/encoders/chat";
 import {
+  collectAnthropicMessageResponse,
   encodeAnthropicMessageSse,
   foldAnthropicMessage,
 } from "../../src/protocols/encoders/messages";
+import type { FailureVerdictSink } from "../../src/chat/failure-verdict";
+import type { MessagesFailureVerdictSink } from "../../src/claude/failure-verdict";
 import { CLIENT_ERROR_CONTRACTS } from "../../src/lib/client-error-body";
 import { classifyZeroOutputTokenLimit } from "../../src/adapters/run-turn-queue";
 import {
@@ -163,20 +166,23 @@ describe("structured_output_not_conforming on Chat Completions", () => {
       model: "client-model", translatorBudget: createTestTranslatorBudget(),
     });
     expect(folded.status).toBe(502);
+    expect(folded.headers.get("x-should-retry")).toBe("false");
     expect(await folded.json()).toMatchObject({ error: { type: "upstream_error", code: REASON, message: MESSAGE } });
 
     const budget = createTestTranslatorBudget();
+    const sink: FailureVerdictSink = {};
     const stream = responsesSseToChatCompletionsSse(
       bridgeToResponsesSSE(replay(eventsFor()), "claude-cli/claude-sonnet-5", undefined, undefined, undefined, undefined, 2_000, {
         translatorBudget: budget,
         enforceDeclaredToolNames: false,
       }),
       "client-model",
-      { translatorBudget: createTestTranslatorBudget() },
+      { translatorBudget: createTestTranslatorBudget(), failureVerdictSink: sink },
     );
-    await expect(collectChatCompletion(stream, "client-model", createTestTranslatorBudget())).rejects.toMatchObject({
-      status: 502, type: "upstream_error", code: REASON, message: MESSAGE,
-    });
+    const translated = await collectChatCompletionResponse(stream, "client-model", createTestTranslatorBudget(), sink);
+    expect(translated.status).toBe(502);
+    expect(translated.headers.get("x-should-retry")).toBe("false");
+    expect(await translated.json()).toMatchObject({ error: { type: "upstream_error", code: REASON, message: MESSAGE } });
   });
 });
 
@@ -227,7 +233,23 @@ describe("structured_output_not_conforming on Anthropic Messages", () => {
       model: "client-model", translatorBudget: createTestTranslatorBudget(),
     });
     expect(folded.status).toBe(502);
+    expect(folded.headers.get("x-should-retry")).toBe("false");
     expect(await folded.json()).toMatchObject({ type: "error", error: { type: "api_error", code: REASON, message: MESSAGE } });
+
+    const budget = createTestTranslatorBudget();
+    const sink: MessagesFailureVerdictSink = {};
+    const translatedStream = responsesSseToAnthropicSse(
+      bridgeToResponsesSSE(replay(eventsFor()), "claude-cli/claude-sonnet-5", undefined, undefined, undefined, undefined, 2_000, {
+        translatorBudget: budget,
+        enforceDeclaredToolNames: false,
+      }),
+      "client-model",
+      { translatorBudget: createTestTranslatorBudget(), failureVerdictSink: sink, pingIntervalMs: 0 },
+    );
+    const translated = await collectAnthropicMessageResponse(translatedStream, "client-model", createTestTranslatorBudget(), sink);
+    expect(translated.status).toBe(502);
+    expect(translated.headers.get("x-should-retry")).toBe("false");
+    expect(await translated.json()).toMatchObject({ type: "error", error: { type: "api_error", code: REASON, message: MESSAGE } });
   });
 });
 

@@ -11,6 +11,7 @@ import { commandInvocation } from "../../lib/win-exec";
 import { isStandaloneBinary } from "../../lib/standalone";
 import { modelRecordValue } from "../../reasoning-effort";
 import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
+import { isTruncatedStopReason } from "../../responses/truncated-stop-reason";
 import type { IncomingMeta } from "../base";
 import { inspectBatchDispatcher } from "../coding-agent/batch-dispatcher";
 import { killWindowsProcessTree } from "../coding-agent/process-tree";
@@ -92,6 +93,8 @@ export interface PersistentClaudeTurnInput {
   bridge: CodeBuddyToolBridge;
   toolBridge?: CodingAgentToolBridgeInput;
   stagedSystemPrompt: string;
+  /** The structured-output wrapper withholds truncated text, so that checkpoint must not be kept. */
+  structuredOutput?: boolean;
   effort?: string;
   autoCompactWindow?: number;
   buildArgs: (
@@ -1020,6 +1023,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
         interruptGraceMs,
         setTimeoutFn,
         clearTimeoutFn,
+        structuredOutput: input.structuredOutput,
         classifyFailure: input.classifyFailure,
         onCliOutputError: input.onCliOutputError,
         allowLiveFallback: mode.kind === "live" && allowLiveFallback,
@@ -1138,6 +1142,7 @@ async function executeTurnOnProcess(ctx: {
   owner: ClaudeResumeOwner;
   fingerprint: ClaudeSessionFingerprint;
   nonDeveloperMessages: readonly OcxMessage[];
+  structuredOutput?: boolean;
   toolBridge?: CodingAgentToolBridgeInput;
   wireToolNames?: ReadonlySet<string>;
   allowedToolNames?: ReadonlySet<string>;
@@ -1471,7 +1476,10 @@ async function executeTurnOnProcess(ctx: {
             if (rawEvent.type === "done" || rawEvent.type === "incomplete") {
               const usage = attachClaudeUsageDiagnostics(rawEvent.usage, diagnostics);
               const delivered = emitOnce({ ...rawEvent, ...(usage ? { usage } : {}) });
-              finishTurn(rawEvent.type === "done" && delivered?.type === "done" ? "done" : "incomplete");
+              const withheldTruncation = rawEvent.type === "done"
+                && ctx.structuredOutput === true
+                && isTruncatedStopReason(rawEvent.stopReason);
+              finishTurn(rawEvent.type === "done" && delivered?.type === "done" && !withheldTruncation ? "done" : "incomplete");
               return;
             }
             if (rawEvent.type === "error") {

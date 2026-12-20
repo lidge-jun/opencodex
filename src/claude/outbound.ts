@@ -931,14 +931,24 @@ export function responsesSseToAnthropicSse(
             const details = isRec(response.incomplete_details) ? response.incomplete_details : {};
             const outcome = anthropicIncompleteOutcome(details.reason, details.message);
             if ("stopReason" in outcome) finish(outcome.stopReason, response.usage);
-            else fail(
-              outcome.status ?? 529,
-              outcome.failMessage,
-              outcome.upstreamDerived ?? true,
-              outcome.code,
-              hasProxyIncomplete(opts.proxyErrorContext ?? upstream, details.reason, details.message),
-              outcome.contract ?? "stream_incomplete",
-            );
+            else {
+              const local = hasProxyIncomplete(opts.proxyErrorContext ?? upstream, details.reason, details.message);
+              const explicitVeto = response.retryable === false || details.retryable === false;
+              const replay = explicitVeto
+                ? messagesTerminalReplay({ code: outcome.code, type: outcome.type, status: outcome.status },
+                  outcome.failMessage, true, outcome.status ?? 529, local)
+                : undefined;
+              fail(
+                outcome.status ?? 529,
+                outcome.failMessage,
+                outcome.upstreamDerived ?? true,
+                outcome.code,
+                local,
+                outcome.contract ?? "stream_incomplete",
+                undefined,
+                replay,
+              );
+            }
             break;
           }
           case "response.failed": {

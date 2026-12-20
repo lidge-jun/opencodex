@@ -909,11 +909,13 @@ export function responsesSseToChatCompletionsSse(
               // upstream_stall_timeout / adapter_eof / proxy-synthesized incompletes are
               // failures, not early finishes: emit an error frame and close WITHOUT
               // [DONE] instead of a success-looking stop/tool_calls + [DONE].
+              const explicitVeto = response.retryable === false || details.retryable === false;
               fail(outcome.originalFailMessage, {
                 contract: outcome.contract ?? "stream_incomplete",
                 ...(outcome.code ? { code: outcome.code } : {}),
                 ...(outcome.type ? { type: outcome.type } : {}),
                 ...(outcome.status ? { status: outcome.status } : {}),
+                ...(explicitVeto ? { replayVeto: "preserve_error" as const } : {}),
                 proxyAuthored: hasProxyIncomplete(opts.proxyErrorContext ?? upstream, details.reason, details.message),
               }, response.usage);
             }

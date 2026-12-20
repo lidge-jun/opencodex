@@ -430,14 +430,20 @@ export function createClaudeStructuredOutputEmitter(
           emit(event);
           return;
         }
-        if (outputOverflow) return;
-        if (bufferedBytes + Buffer.byteLength(event.text, "utf8") > CLAUDE_STRUCTURED_OUTPUT_LIMITS.outputBytes) {
+        const bytes = Buffer.byteLength(event.text, "utf8");
+        if (outputOverflow) {
+          if (event.text.length > 0) emit({ type: "heartbeat" });
+          return;
+        }
+        if (bufferedBytes + bytes > CLAUDE_STRUCTURED_OUTPUT_LIMITS.outputBytes) {
           outputOverflow = true;
           release();
+          if (event.text.length > 0) emit({ type: "heartbeat" });
           return;
         }
         buffer.push(event);
-        bufferedBytes += Buffer.byteLength(event.text, "utf8");
+        bufferedBytes += bytes;
+        if (event.text.length > 0) emit({ type: "heartbeat" });
         return;
       }
       if (event.type === "tool_call_start") {
@@ -450,11 +456,19 @@ export function createClaudeStructuredOutputEmitter(
       }
       if (event.type === "done") {
         if (!buffering) {
+          if (outputOverflow) {
+            nonConforming(event.usage);
+            return;
+          }
           settled = true;
           emit(event);
           return;
         }
         if (event.stopReason === "tool_use" || event.endTurn === false) {
+          if (outputOverflow) {
+            nonConforming(event.usage);
+            return;
+          }
           flush();
           settled = true;
           emit(event);

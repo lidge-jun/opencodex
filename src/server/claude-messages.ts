@@ -725,13 +725,15 @@ function translationFailure(err: unknown, logCtx: RequestLogContext, logIds: { r
 export function anthropicJsonFallbackErrorResponse(message: Rec): Response {
   const error = isRec(message.error) ? message.error : {};
   const structuredOutput = error.code === "structured_output_not_conforming";
-  return new Response(JSON.stringify(message), {
+  const response = new Response(JSON.stringify(message), {
     status: structuredOutput ? 502 : 529,
     headers: {
       "Content-Type": "application/json",
       ...(structuredOutput ? {} : { "Retry-After": "2" }),
     },
   });
+  if (structuredOutput) applyTerminalRefusalClientHeaders(response.headers);
+  return response;
 }
 
 function translatedMessagesReplayRefusal(response: Response, code: ReplayRefusalCode, bodyVeto = false): Response {
