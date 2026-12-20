@@ -161,6 +161,33 @@ describe("buildAcpPrompt anchor selection and ingress diagnostics", () => {
     expect(stats[0]!.ingressBytes).toBe(withoutPrefixStats[0]!.ingressBytes + prefixBytes);
     expect(stats[0]!.promptBytes).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
   });
+  test("counts only the images kept in the delivered prompt when clipping drops an older image block", () => {
+    const stats: AcpPromptStats[] = [];
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const parsed = {
+      context: {
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "<environment_context><cwd>/old</cwd></environment_context>" },
+              { type: "image", imageUrl: png },
+            ],
+          },
+          { role: "user", content: "PRIOR_USER" },
+          { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "exec", arguments: {} }] },
+          { role: "toolResult", toolCallId: "t1", content: "x".repeat(MAX_ACP_PROMPT_BYTES + 5_000) },
+          { role: "user", content: "LATEST_USER" },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+
+    const blocks = acpPromptBlocks(parsed, false, undefined, s => stats.push(s));
+    expect(blocks.some(block => block.type === "image")).toBe(false);
+    expect(stats).toHaveLength(1);
+    expect(stats[0]!.images).toBe(0);
+    expect(blocks.map(block => block.type === "text" ? block.text : "").join("")).toContain("LATEST_USER");
+  });
   test("keeps a real request that consists solely of a supported tag as a priority anchor", () => {
     const filler = Array.from({ length: 6 }, (_, i) => [
       { role: "assistant" as const, content: [{ type: "toolCall" as const, id: `f${i}`, name: "exec", arguments: { i } }] },
@@ -230,6 +257,58 @@ describe("buildAcpPrompt anchor selection and ingress diagnostics", () => {
     expect(output).toContain("TAG_REQUEST_BEFORE_METADATA");
     expect(output).toContain("<cwd>/repo</cwd>");
     expect(output).toContain("OLDER_SUBSTANTIVE_REQUEST");
+  });
+  test("reports delivery stats for an unclipped prompt with trailing metadata while keeping clipping callback quiet", () => {
+    const parsed = {
+      context: {
+        messages: [
+          { role: "user", content: "EARLIER_SUBSTANTIVE_REQUEST" },
+          { role: "assistant", content: [{ type: "text" as const, text: "PRIOR_REPLY" }] },
+          { role: "user", content: "CURRENT_SUBSTANTIVE_REQUEST" },
+          { role: "user", content: "<environment_context><cwd>/repo</cwd></environment_context>" },
+        ],
+      },
+    } as unknown as OcxParsedRequest;
+    const clipped: AcpPromptStats[] = [];
+    const delivered: AcpPromptStats[] = [];
+    const output = buildAcpPrompt(
+      parsed, false, undefined, MAX_ACP_PROMPT_BYTES,
+      stats => clipped.push(stats),
+      stats => delivered.push(stats),
+    );
+    expect(output).not.toContain("[truncated]");
+    expect(output).toContain("CURRENT_SUBSTANTIVE_REQUEST");
+    expect(output).toContain("<cwd>/repo</cwd>");
+    expect(clipped).toEqual([]);
+    expect(delivered).toEqual([{
+      ingressBytes: Buffer.byteLength(output, "utf8"),
+      promptBytes: Buffer.byteLength(output, "utf8"),
+      budgetBytes: MAX_ACP_PROMPT_BYTES,
+      blocksTotal: 4,
+      blocksKept: 4,
+      blocksDropped: 0,
+      blocksClipped: 0,
+      latestUserPreserved: true,
+      latestUserClipped: false,
+      images: 0,
+    }]);
+
+    const prefixedClipped: AcpPromptStats[] = [];
+    const prefixedDelivered: AcpPromptStats[] = [];
+    const prefix = "Fallback client tool instructions:";
+    const prefixedBlocks = acpPromptBlocks(
+      parsed, false, prefix,
+      stats => prefixedClipped.push(stats),
+      stats => prefixedDelivered.push(stats),
+    );
+    const prefixBytes = Buffer.byteLength(`${prefix}\n\n`, "utf8");
+    expect(prefixedClipped).toEqual([]);
+    expect(prefixedDelivered).toEqual([{
+      ...delivered[0]!,
+      ingressBytes: delivered[0]!.ingressBytes + prefixBytes,
+      promptBytes: delivered[0]!.promptBytes + prefixBytes,
+    }]);
+    expect(prefixedBlocks.map(block => block.type === "text" ? block.text : "").join("")).toContain("CURRENT_SUBSTANTIVE_REQUEST");
   });
 });
 
