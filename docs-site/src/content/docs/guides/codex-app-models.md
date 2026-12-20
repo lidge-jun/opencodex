@@ -523,8 +523,9 @@ When no eligible account is available, the request fails before generation. Norm
 For routed rows, `ultraFastTier` retains independently supplied Ultra Fast tiers from the
 same exact persisted row; generated routed tiers are not treated as operator-supplied.
 For bare native `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra` and `gpt-6.2-sol` rows and their trusted account-bound clones,
-enabling `ultraFastTier` also generates a missing Ultrafast choice without changing the
-native default tier. For an account-bound row, a confirmed observed roster that lacks the model
+enabling `ultraFastTier` offers Ultrafast in both the generated catalog and the live
+`/v1/models?client_version=…` list without changing the native default tier.
+For an account-bound row, a confirmed observed roster that lacks the model
 withdraws the generated Ultrafast choice; an unobserved roster leaves the switch-driven choice in place.
 Disabling it withdraws only native tier metadata tracked as generated;
 independently supplied or edited native tier descriptors are preserved.
