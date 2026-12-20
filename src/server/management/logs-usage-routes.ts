@@ -56,7 +56,7 @@ import {
 } from "../../usage/log";
 import { getUsageDebugLogEntries } from "../../usage/debug";
 import { parseUsageTimeWindow, type UsageTimeWindow } from "../../usage/time-range";
-import { USAGE_RANGES, USAGE_SURFACES, parseRange, parseUsageSurface, rangeWindow, type UsageRange, type UsageSummary, type UsageSurface } from "../../usage/summary";
+import { USAGE_RANGES, USAGE_SUMMARY_SHAPE_VERSION, USAGE_SURFACES, parseRange, parseUsageSurface, rangeWindow, type UsageRange, type UsageSummary, type UsageSurface } from "../../usage/summary";
 import { stripCodexRuntimeProviderFields } from "../../codex/auth-context";
 import { getProviderRegistryEntry } from "../../providers/registry";
 import { getDebugLogEntries } from "../../lib/debug-log-buffer";
@@ -397,6 +397,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
         && !filterRequested
         && cached.identityKey === identityKey
         && cached.maxReadBytes === effectiveReadLimit
+        && cached.shapeVersion === USAGE_SUMMARY_SHAPE_VERSION
         && cached.overlayVersion === userCostOverlayVersion()
         && cached.timeZone === observedTimeZone
         && now < cached.freshUntil
@@ -481,6 +482,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
             revisionKey,
             identityKey: snapshotIdentity,
             maxReadBytes: effectiveReadLimit,
+            shapeVersion: USAGE_SUMMARY_SHAPE_VERSION,
             overlayVersion: aggregate.overlayVersion,
             timeZone: aggregate.timeZone,
             expiresAt: usageSummaryExpiresAt(nextRange, nextSurface, now),
