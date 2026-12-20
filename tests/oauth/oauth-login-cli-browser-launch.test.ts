@@ -367,6 +367,8 @@ describe("CLI key login preserves a custom destination under a promoted id", () 
         openUrl: async () => { events.push("open"); return { status: "started" }; },
         ask: async () => { events.push("ask"); return "sk-new"; },
       })).rejects.toThrow("process.exit:1");
+      // Assert before mockRestore: restoring clears the recorded call history.
+      expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       errorSpy.mockRestore();
       exitSpy.mockRestore();
@@ -374,7 +376,6 @@ describe("CLI key login preserves a custom destination under a promoted id", () 
     }
     expect(events).toEqual([]);
     expect(errors.join("\n")).toContain("already configured with a different destination");
-    expect(fetchSpy).not.toHaveBeenCalled();
     expect(loadConfig().providers.subq).toMatchObject(relay);
   });
 
@@ -402,6 +403,40 @@ describe("CLI key login preserves a custom destination under a promoted id", () 
     }
     expect(errors.join("\n")).toContain("already configured with a different destination");
     expect(loadConfig().providers.subq).toMatchObject(relay);
+  });
+
+  test("rotates an alias row key without rewriting its adapter, disabled state, or per-model wire", async () => {
+    saveConfig({
+      port: 0,
+      hostname: "127.0.0.1",
+      defaultProvider: "volcengine-coding-plan",
+      providers: {
+        "volcengine-coding-plan": {
+          adapter: "openai-chat",
+          baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3/",
+          apiKey: "sk-old",
+          authMode: "key",
+          disabled: true,
+          modelAdapters: { "ark-code-latest": "openai-chat" },
+        },
+      },
+    } as OcxConfig);
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 503 }));
+    try {
+      await handleKeyLogin("volcengine-coding-plan", {
+        openUrl: async () => ({ status: "started" }),
+        ask: async () => "sk-new",
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+    expect(loadConfig().providers["volcengine-coding-plan"]).toMatchObject({
+      adapter: "openai-chat",
+      baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
+      apiKey: "sk-new",
+      disabled: true,
+      modelAdapters: { "ark-code-latest": "openai-chat" },
+    });
   });
 });
 
