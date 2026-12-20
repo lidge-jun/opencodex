@@ -118,7 +118,7 @@ describe.skipIf(process.platform !== "win32")("Windows package process owner tok
       const script = transform(args[3]!);
       rawListing = execFileSync(file, [...args.slice(0, 3), fixture + "\n" + script], {
         encoding: "utf8",
-        timeout: 10_000,
+        timeout: 20_000,
         windowsHide: true,
         env: options?.env,
       });
@@ -137,6 +137,9 @@ describe.skipIf(process.platform !== "win32")("Windows package process owner tok
     ].join("\n");
   }
 
+  // Each case starts PowerShell synchronously; a cold start can exceed the 5 s default.
+  const ownerTokenCaseTimeoutMs = 30_000;
+
   const forbidGetOwner = "function Invoke-CimMethod { param($InputObject,[string]$MethodName) throw 'GetOwner must not run' }";
   const allowGetOwner = [
     "function Invoke-CimMethod {",
@@ -151,14 +154,14 @@ describe.skipIf(process.platform !== "win32")("Windows package process owner tok
     const { raw, listed } = runProbe(cimRowFixture(process.pid, created) + "\n" + forbidGetOwner);
     expect(raw.trim().split(/\r?\n/).map(line => Number(line.split(" ")[0]))).toEqual([process.pid]);
     expect(listed?.map(entry => entry.pid)).toEqual([process.pid]);
-  });
+  }, ownerTokenCaseTimeoutMs);
 
   test("an unopenable synthetic PID falls back to GetOwner", () => {
     const { listed } = runProbe(
       cimRowFixture(0, "[datetime]'2026-09-15T00:00:00Z'") + "\n" + allowGetOwner,
     );
     expect(listed?.map(entry => entry.pid)).toEqual([0]);
-  });
+  }, ownerTokenCaseTimeoutMs);
 
   test("a readable foreign SID is excluded without falling back to GetOwner", () => {
     const created = `((Get-Process -Id ${process.pid}).StartTime.ToUniversalTime())`;
@@ -168,7 +171,7 @@ describe.skipIf(process.platform !== "win32")("Windows package process owner tok
     );
     expect(raw.trim()).toBe("");
     expect(listed).toEqual([]);
-  });
+  }, ownerTokenCaseTimeoutMs);
 
   test("a reused PID with a mismatched creation time is skipped without GetOwner", () => {
     const { raw, listed } = runProbe(
@@ -176,7 +179,7 @@ describe.skipIf(process.platform !== "win32")("Windows package process owner tok
     );
     expect(raw.trim()).toBe("");
     expect(listed).toEqual([]);
-  });
+  }, ownerTokenCaseTimeoutMs);
 
   test("token and GetOwner failure skips the row instead of failing the probe", () => {
     const failedOwner = [
@@ -190,7 +193,7 @@ describe.skipIf(process.platform !== "win32")("Windows package process owner tok
     );
     expect(raw.trim()).toBe("");
     expect(listed).toEqual([]);
-  });
+  }, ownerTokenCaseTimeoutMs);
 });
 
 /** Scripted exec seam: discovery, then process list, then whatever the branch does. */
