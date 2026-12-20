@@ -729,6 +729,7 @@ describe("ollama-native — request control parity", () => {
       ["glm-5.3-flash[1m]", "glm-5.3-flash"],
       ["glm-5.3-flash[first][second]", "glm-5.3-flash[first]"],
       ["glm-5.3-flash[[1m]]", "glm-5.3-flash[[1m]]"],
+      ["[[1m]", "[[1m]"],
     ] as const) {
       const built = await adapter.buildRequest(parsedWith([{ role: "user", content: "hi" }], {}, modelId));
       expect(JSON.parse(String(built.body)).model).toBe(expected);

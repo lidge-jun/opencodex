@@ -199,20 +199,21 @@ async function withModelLogFixture(upstream: typeof fetch, run: () => Promise<vo
   const home = mkdtempSync(join(tmpdir(), "ocx-model-identity-"));
   const previousHome = process.env.OPENCODEX_HOME;
   const originalFetch = globalThis.fetch;
-  process.env.OPENCODEX_HOME = home;
-  globalThis.fetch = upstream;
-  clearRequestLogsForTests();
-  resetUsageReadCacheForTests();
-  clearComboSelectionState();
-  clearComboTargetCooldowns();
-  clearComboRecallForTests();
-  clearKeyCooldowns();
-  const releaseSpendHome = acquireOwnedSpendHome();
+  let releaseSpendHome: (() => void) | undefined;
   try {
+    process.env.OPENCODEX_HOME = home;
+    globalThis.fetch = upstream;
+    clearRequestLogsForTests();
+    resetUsageReadCacheForTests();
+    clearComboSelectionState();
+    clearComboTargetCooldowns();
+    clearComboRecallForTests();
+    clearKeyCooldowns();
+    releaseSpendHome = acquireOwnedSpendHome();
     await run();
   } finally {
     try {
-      releaseSpendHome();
+      releaseSpendHome?.();
     } finally {
       globalThis.fetch = originalFetch;
       clearComboSelectionState();

@@ -6,7 +6,7 @@ export function modelIdWithoutBracketSuffix(modelId: string, suffixEnd = modelId
   for (let i = suffixEnd - 2; i >= 0 && modelId[i] !== "]"; i--) {
     if (modelId[i] === "[") suffixStart = i;
   }
-  return suffixStart === -1 ? modelId : modelId.slice(0, suffixStart);
+  return suffixStart <= 0 ? modelId : modelId.slice(0, suffixStart);
 }
 
 /** Adapter-facing bracket suffix stripping, including trailing whitespace normalization. */
