@@ -12,7 +12,8 @@ import {
   type CodexAuthContext,
   type CodexAuthPolicyConfig,
 } from "../codex/auth-context";
-import { recordCodexUpstreamOutcome, type CodexUpstreamOutcome } from "../codex/routing";
+import { isMainQuotaDispatchLive } from "../codex/main-account-cache";
+import { classifyCodexUpstreamOutcome, recordCodexUpstreamOutcome, type CodexUpstreamOutcome } from "../codex/routing";
 import { codexFailureWindowOutcomeMeta } from "../codex/routing/failure-window";
 import { inspectChatGptDomainClaim } from "../oauth/chatgpt";
 import { ForwardAdmissionCredentialError, validateForwardAdmissionCredential, type DataPlaneAdmission } from "../server/auth-cors";
@@ -159,6 +160,18 @@ export function resolveCallerOwnedOpenAiSidecar(
   return { ...candidate, authContext: { kind: "main", accountId: null }, headers };
 }
 
+function recordSidecarOutcome(
+  context: Extract<CodexAuthContext, { kind: "pool" | "main-pool" }>,
+  config: OcxConfig, outcome: CodexUpstreamOutcome, meta: Parameters<typeof recordCodexUpstreamOutcome>[3],
+): void {
+  if (context.kind === "main-pool" && classifyCodexUpstreamOutcome(outcome) === "credential"
+      && (!context.mainQuotaDispatch || !isMainQuotaDispatchLive(context.mainQuotaDispatch))) {
+    releaseCodexAuthContextProbeLease(context);
+    return;
+  }
+  recordCodexUpstreamOutcome(config, context.accountId, outcome, meta);
+}
+
 export async function resolveFirstUsableOpenAiSidecar(
   candidates: readonly OpenAiForwardSidecarCandidate[],
   incomingHeaders: Headers,
@@ -214,9 +227,9 @@ export async function resolveFirstUsableOpenAiSidecar(
         authContext,
         headers: selectedHeaders,
         beforeDispatch: createOpenAiSidecarCreditGuard(authContext, policy),
-        recordOutcome: (outcome: CodexUpstreamOutcome) => recordCodexUpstreamOutcome(
+        recordOutcome: (outcome: CodexUpstreamOutcome) => recordSidecarOutcome(
+          authContext,
           config,
-          authContext.accountId,
           outcome,
           {
             modelId: exactAccount.modelId,
@@ -269,9 +282,9 @@ export async function resolveFirstUsableOpenAiSidecar(
       beforeDispatch: createOpenAiSidecarCreditGuard(authContext, policy),
       ...(authContext.kind === "pool" || authContext.kind === "main-pool"
         ? {
-          recordOutcome: (outcome: CodexUpstreamOutcome) => recordCodexUpstreamOutcome(
+          recordOutcome: (outcome: CodexUpstreamOutcome) => recordSidecarOutcome(
+            authContext,
             config,
-            authContext.accountId,
             outcome,
             {
               threadId: authContext.affinityKey,

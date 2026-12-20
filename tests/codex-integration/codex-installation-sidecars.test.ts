@@ -4,7 +4,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import * as authContextModule from "../../src/codex/auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
+import { observeMainQuotaCredential } from "../../src/codex/main-account-cache";
+import { isAccountNeedsReauth, clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, resetCodexRoutingForManualSelection } from "../../src/codex/routing";
 import { saveConfig } from "../../src/config";
@@ -237,4 +238,21 @@ for (const kind of ["pool", "main-pool"] as const) test(`memory relay ${kind} do
   expect(sent).toHaveLength(1);
   expect(sent[0]!.headers.has("x-openai-account-routing-override")).toBe(false);
   expect(sent[0]!.headers.get("authorization")).toBe(kind === "pool" ? "Bearer sidecar-a-fixture-token" : `Bearer ${storedMainToken}`);
+});
+
+test("late main-pool search rejection cannot quarantine a replacement login", async () => {
+  const cfg = config("main-pool", false);
+  let dispatches = 0;
+  globalThis.fetch = (async () => {
+    dispatches++;
+    observeMainQuotaCredential("replacement-fixture-token", "stored-main-account");
+    return Response.json({ error: "expired" }, { status: 401 });
+  }) as typeof fetch;
+  const req = new Request("http://localhost/v1/alpha/search", {
+    method: "POST", body: JSON.stringify({ model: "gpt-5", query: "test" }),
+  });
+  const result = await handleSearch(req, cfg, { model: "gpt-5", provider: "openai" });
+  expect(dispatches).toBe(1);
+  expect(result.status).toBe(401);
+  expect(isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)).toBe(false);
 });
