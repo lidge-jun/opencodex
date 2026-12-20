@@ -841,6 +841,10 @@ describe("combo failure hop/stop verdicts", () => {
       message: "refused", code: "weight_exceeds_budget",
     } }), { status: 429 }));
     expect(peeked.quotaExhausted).toBe(false);
+    const spent = await readQuotaRefusal(new Response(JSON.stringify({ error: {
+      message: "refused", type: "insufficient_balance", metadata: { reason: "weight_exceeds_budget" },
+    } }), { status: 429 }));
+    expect(spent.quotaExhausted).toBe(true);
   });
 
   test("a long 429 exhaustion wording past the cut confirms nothing through the combo path", async () => {

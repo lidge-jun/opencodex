@@ -421,7 +421,8 @@ export async function readQuotaRefusal(response: Response, signal?: AbortSignal)
   return {
     response: peeked.response,
     at: peeked.at,
-    quotaExhausted: budgetRefusal || isConfirmedComboExhaustion(response.status, spentMessage, refusal.code, refusal.type),
+    quotaExhausted: budgetRefusal || isConfirmedComboExhaustion(response.status, spentMessage, refusal.code, refusal.type)
+      || (isStructuredExhaustionIdentity(refusal.type) && isConfirmedComboExhaustion(response.status, spentMessage, undefined, refusal.type)),
     text: peeked.text,
   };
 }
