@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node
 import { join, resolve, basename } from "node:path";
 import { isStandaloneTarget, standaloneExecutableName } from "./standalone-targets";
 import { stageStandaloneKeyringAddon } from "./standalone-keyring";
+import { rewriteMachOUuidFile } from "./lib/macho-uuid";
 
 function hostTarget(): string {
   const platform = process.platform === "darwin" ? "darwin" : process.platform === "win32" ? "windows" : "linux";
@@ -64,6 +65,14 @@ await Bun.build({
   // Explicitly cross-compiling for the host can yield an unlaunchable binary.
   compile: target === hostTarget() ? { outfile: executable } : { target, outfile: executable },
 });
+
+// Rewrite each thin Darwin executable before signing or combining universal slices.
+if (target.startsWith("bun-darwin-")) {
+  const { version } = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { version: string };
+  if (typeof version !== "string" || !version) throw new Error("package.json version is missing");
+  const arch = target === "bun-darwin-arm64" ? "arm64" : "x86_64";
+  rewriteMachOUuidFile(executable, "opencodex", version, arch);
+}
 
 // N-API binaries cannot execute from Bun's virtual `$bunfs`. Keep the exact target addon outside
 // the compiled executable so source/npm resolution and packaged resolution share one binding API.

@@ -1047,6 +1047,7 @@
   "stall-subprocess-exit.test.ts": "lib",
   "stall-timeout.test.ts": "lib",
   "standalone-build-script.test.ts": "gui",
+  "macho-uuid.test.ts": "gui",
   "standalone-service.test.ts": "service",
   "standalone.test.ts": "lib",
   "star-deferral.test.ts": "cli",
