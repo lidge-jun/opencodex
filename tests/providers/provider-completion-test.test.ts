@@ -84,6 +84,15 @@ describe("completion test applicability and input", () => {
     expect(await f.run()).toMatchObject({ error: { code: "credential_missing" } });
     expect(f.calls).toHaveLength(0);
   });
+  for (const overrides of [
+    { adapter: "anthropic" as const, authMode: "local" as const, apiKey: undefined },
+    { adapter: "anthropic" as const, keyOptional: true, apiKey: undefined },
+    { adapter: "anthropic" as const, keyOptional: true, apiKey: "   " },
+  ]) test(`anthropic keyless ${overrides.authMode ?? "key"} row refuses like the adapter`, async () => {
+    const f = fixture(overrides);
+    expect(await f.run()).toMatchObject({ error: { code: "credential_missing" } });
+    expect(f.calls).toHaveLength(0);
+  });
   test("invalid per-model adapter is ignored by the shared resolver", async () => {
     const f = fixture({ modelAdapters: { "test-model": "anthropic" as any } });
     expect(await f.run()).toMatchObject({ ok: true, wire: "openai-chat" });
@@ -196,6 +205,33 @@ describe("anthropic messages wire", () => {
     expect(headers.get("anthropic-version")).toBe("2024-01-01");
     expect(headers.get("user-agent")).toBe("relay-client");
     expect(headers.get("content-type")).toBe("application/json; charset=utf-8");
+  });
+  test("EOF after message_delta stop_reason completes like the adapter", async () => {
+    const payload = frame({ type: "message_start", message: { model: "test-model" } }, "message_start")
+      + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }, "content_block_delta")
+      + frame({ type: "message_delta", delta: { stop_reason: "end_turn" } }, "message_delta");
+    const f = fixture({ adapter: "anthropic" }, () => new Response(payload));
+    expect(await f.run()).toMatchObject({ ok: true, wire: "anthropic", termination: "completed" });
+  });
+  test("anthropicEofTolerance completes visible text on EOF", async () => {
+    const payload = frame({ type: "message_start", message: { model: "test-model" } }, "message_start")
+      + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }, "content_block_delta");
+    const f = fixture({ adapter: "anthropic", anthropicEofTolerance: true }, () => new Response(payload));
+    expect(await f.run()).toMatchObject({ ok: true, wire: "anthropic", termination: "completed" });
+  });
+  for (const terminated of [true, false]) test(`stop_reason error after text is stream_error (message_stop: ${terminated})`, async () => {
+    const payload = frame({ type: "message_start", message: { model: "test-model" } }, "message_start")
+      + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }, "content_block_delta")
+      + frame({ type: "message_delta", delta: { stop_reason: "error" } }, "message_delta")
+      + (terminated ? frame({ type: "message_stop" }, "message_stop") : "");
+    const f = fixture({ adapter: "anthropic" }, () => new Response(payload));
+    expect(await f.run()).toMatchObject({ ok: false, termination: "failed", error: { code: "stream_error" } });
+  });
+  test("anthropic keeps a bracketed model suffix despite modelSuffixBracketStrip", async () => {
+    const f = fixture({ adapter: "anthropic", modelSuffixBracketStrip: true }, () => new Response(anthropic("native[1m]")));
+    const result = await f.run("native[1m]");
+    expect(result).toMatchObject({ ok: true, wire: "anthropic", wireModel: "native[1m]", modelComparison: "match" });
+    expect(JSON.parse(String(f.calls[0]!.init!.body)).model).toBe("native[1m]");
   });
   test("narrow allowedWires refuses anthropic without a send", async () => {
     const f = fixture({ adapter: "anthropic" });
@@ -378,7 +414,8 @@ describe("failure classification and cleanup", () => {
     ["anthropic", frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }), "premature_eof"],
     ["anthropic", frame({ type: "message_start", message: { model: "test-model" } })
       + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } })
-      + frame({ type: "message_delta", delta: { stop_reason: "end_turn" } }), "premature_eof"],
+      + frame({ type: "message_delta", delta: { stop_reason: "error" } })
+      + frame({ type: "message_stop" }), "stream_error"],
     ["anthropic", frame({ type: "message_start", message: { model: "test-model" } })
       + frame({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "opaque-fixture-key" } })
       + frame({ type: "message_stop" }), "no_content"],

@@ -93,6 +93,10 @@ function nativeModel(config: OcxConfig, name: string, row: OcxProviderConfig, mo
   const known = new Set([...(row.models ?? []), ...Object.keys(row.modelAliases ?? {})]);
   return known.has(model) ? model : resolveModelAlias(config, row, known, model, name) ?? model;
 }
+function wireModelFor(wire: Wire, routed: OcxProviderConfig, native: string): string {
+  // The Anthropic adapter sends model ids verbatim; OpenAI wires own bracket-suffix stripping.
+  return wire === "anthropic" || !routed.modelSuffixBracketStrip ? native : stripBracketedModelSuffix(native);
+}
 function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: string, probeKey: string) {
   const resolved = routedProviderConfig(name, row);
   const native = nativeModel(config, name, resolved, model);
@@ -120,7 +124,7 @@ function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: 
   }
   const headers = new Headers(rawHeaders);
   headers.set("Accept", "text/event-stream");
-  const wireModel = routed.modelSuffixBracketStrip ? stripBracketedModelSuffix(native) : native;
+  const wireModel = wireModelFor(wire as Wire, routed, native);
   const openRouterRouting = wire === "openai-chat" ? resolveOpenRouterRouting(routed, native) : undefined;
   const vercelRouting = wire === "openai-chat" ? resolveVercelGatewayRouting(routed, native) : undefined;
   const providerRouting = vercelRouting ? vercelGatewayProviderPayload(vercelRouting)
@@ -229,7 +233,7 @@ export async function runProviderCompletionTest(
   const now = deps.now ?? (() => performance.now());
   const result: Extract<ProviderCompletionTestResult, { applicable: true }> = {
     applicable: true, ok: false, provider: name, requestedModel: model,
-    wireModel: snapshot.modelSuffixBracketStrip ? stripBracketedModelSuffix(native) : native, wire,
+    wireModel: wireModelFor(wire, snapshot, native), wire,
     upstreamModel: null, modelComparison: "unknown", comparisonNote: "missing_metadata", identityVerified: false,
     ttftMs: null, totalLatencyMs: 0, outputTokenCap: COMPLETION_TEST_OUTPUT_TOKEN_CAP, termination: "failed", error: null,
   };
@@ -246,6 +250,8 @@ export async function runProviderCompletionTest(
   const probeKey = randomUUID();
   let authority: ReturnType<typeof derive>;
   try { authority = derive(config, name, row, model, probeKey); } catch { return fail("network"); }
+  // The Anthropic adapter refuses an empty key even on local or keyOptional rows.
+  if (authority.wire === "anthropic" && !authority.routed.apiKey?.trim()) return fail("credential_missing");
   const secrets = [authority.routed.apiKey, ...Object.values(authority.routed.headers ?? {}),
     ...[...authority.headers].filter(([name]) => name === "authorization" || name === "x-api-key").map(([, value]) => value)];
   result.wire = authority.wire;
@@ -259,6 +265,7 @@ export async function runProviderCompletionTest(
   const translatorBudget = createTranslatorBudget();
   let observed: string | undefined;
   let conflicting = false, terminal = false, content = false, finishReason = false;
+  let anthropicStopReason: string | undefined;
   const observe = (value: unknown) => {
     if (typeof value !== "string") return;
     if (observed === undefined) observed = value;
@@ -316,6 +323,7 @@ export async function runProviderCompletionTest(
       } else if (authority.wire === "anthropic") {
         const type = chunk.type ?? event.event;
         if (type === "message_start") observe(chunk.message?.model);
+        if (type === "message_delta" && typeof chunk.delta?.stop_reason === "string") anthropicStopReason = chunk.delta.stop_reason;
         text = type === "content_block_delta" && chunk.delta?.type === "text_delta"
           && typeof chunk.delta?.text === "string" && chunk.delta.text.length > 0;
         terminal = type === "message_stop";
@@ -330,7 +338,12 @@ export async function runProviderCompletionTest(
       if (terminal) break;
     }
     signal.throwIfAborted();
-    if (!terminal && !(authority.wire === "openai-chat" && finishReason)) return fail("premature_eof");
+    if (authority.wire === "anthropic" && anthropicStopReason === "error") return fail("stream_error");
+    // Mirror the Anthropic adapter: EOF after message_delta.stop_reason completes, and an
+    // anthropicEofTolerance row also completes visible text without terminal frames.
+    const anthropicEofComplete = authority.wire === "anthropic"
+      && (anthropicStopReason !== undefined || (authority.routed.anthropicEofTolerance === true && content));
+    if (!terminal && !anthropicEofComplete && !(authority.wire === "openai-chat" && finishReason)) return fail("premature_eof");
     if (!content) return fail("no_content");
     result.ok = true;
     result.termination = "completed";
