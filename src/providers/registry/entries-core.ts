@@ -138,6 +138,7 @@ const ANTHROPIC_FAST_MODELS: Readonly<Record<string, boolean>> = Object.freeze({
 const GEMINI_MODEL_REASONING_EFFORTS: Readonly<Record<string, string[]>> = {
   "gemini-4-neon": ["low", "medium", "high", "xhigh"],
   "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+  "gemini-helium": ["minimal", "low", "medium", "high", "xhigh"],
   "gemini-4-carbon": ["low", "medium", "high"],
   "gemini-4-argon": ["low", "medium", "high"],
   "gemini-3.8-flash": ["low", "medium", "high"],
@@ -149,6 +150,7 @@ const GEMINI_MODEL_REASONING_EFFORTS: Readonly<Record<string, string[]>> = {
 const GEMINI_MODEL_DEFAULT_REASONING_EFFORTS: Readonly<Record<string, string>> = {
   "gemini-4-neon": "high",
   "gemini-4-hydrogen": "high",
+  "gemini-helium": "high",
 };
 
 const ANTHROPIC_FAST_TIER_DESCRIPTION =
