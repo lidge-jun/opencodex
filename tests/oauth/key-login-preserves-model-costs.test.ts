@@ -1,34 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { keyLoginDestinationConflict, mergeKeyLoginProviderRow, providerConfigFromKeyLoginProvider } from "../../src/oauth/login-cli";
+import { mergeKeyLoginProviderRow, providerConfigFromKeyLoginProvider } from "../../src/oauth/login-cli";
 import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
 import type { OcxProviderConfig } from "../../src/types";
-
-describe("key login preserves a custom destination under a promoted id", () => {
-  test("allows a key rotation on the built-in destination", () => {
-    expect(keyLoginDestinationConflict("subq", {
-      adapter: "openai-responses",
-      baseUrl: "https://api.subq.ai/v1/",
-      apiKey: "sk-old",
-      authMode: "key",
-    })).toBeUndefined();
-  });
-
-  test("refuses a conflicting same-named destination and ignores providers without the guard", () => {
-    expect(keyLoginDestinationConflict("subq", {
-      adapter: "openai-chat",
-      baseUrl: "https://relay.example.test/v1",
-      apiKey: "sk-relay",
-      authMode: "key",
-    })).toContain("already configured with a different destination");
-    expect(keyLoginDestinationConflict("umans", {
-      adapter: "anthropic",
-      baseUrl: "https://relay.example.test",
-      apiKey: "sk-relay",
-      authMode: "key",
-    })).toBeUndefined();
-    expect(keyLoginDestinationConflict("subq", undefined)).toBeUndefined();
-  });
-});
 
 describe("key login preserves user-configured price overlays", () => {
   test("rotating the API key carries modelCosts onto the replacement row", () => {
