@@ -997,6 +997,73 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     // (#5664, #8864). The native /v1/chat/completions passthrough folds only on an explicit record.
     foldDeveloperRoleToSystem: true,
   },
+  {
+    // SubQ (Subquadratic) Savant, https://api.subq.ai/v1. Contract checked 2026-12-20:
+    // https://docs.subq.ai/using-the-api/models/ (subq-savant-1.4, alias subq-savant-latest,
+    // 4M-token shared context, text+image input, reasoning low/high/max with high default,
+    // minimal/medium/xhigh normalized to low/high/max, reasoning cannot be disabled),
+    // https://docs.subq.ai/endpoints/chat-completions-api/ (temperature fixed at 1; other
+    // temperature values return unsupported_value; top_p and penalties remain supported),
+    // https://docs.subq.ai/endpoints/responses-api/ (native OpenAI-compatible stateful wire),
+    // and https://docs.subq.ai/endpoints/models-api/ (Bearer-authenticated GET /v1/models).
+    // Responses is the default wire; modelAdapters can still select Chat for a caller that wants
+    // the stateless OpenAI-compatible route. Savant has no reasoning-summary or verbosity
+    // controls, and reasoning_effort "none" is rejected upstream, so the wire map turns none into
+    // low (the documented least-reasoning setting) and maps the OpenAI compatibility aliases.
+    // Saved custom providers named subq keep their own destination. The env reference derived
+    // from the id is ${SUBQ_API_KEY}.
+    id: "subq",
+    label: "SubQ (Subquadratic)",
+    adapter: "openai-responses",
+    baseUrl: "https://api.subq.ai/v1",
+    authKind: "key",
+    dashboardUrl: "https://console.subq.ai/api-keys",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "subq-savant-1.4",
+    models: ["subq-savant-1.4", "subq-savant-latest"],
+    modelContextWindows: {
+      "subq-savant-1.4": 4_000_000,
+      "subq-savant-latest": 4_000_000,
+    },
+    modelInputModalities: {
+      "subq-savant-1.4": ["text", "image"],
+      "subq-savant-latest": ["text", "image"],
+    },
+    modelReasoningEfforts: {
+      "subq-savant-1.4": ["low", "high", "max"],
+      "subq-savant-latest": ["low", "high", "max"],
+    },
+    modelDefaultReasoningEfforts: {
+      "subq-savant-1.4": "high",
+      "subq-savant-latest": "high",
+    },
+    modelReasoningEffortMap: {
+      "subq-savant-1.4": { none: "low", minimal: "low", medium: "high", xhigh: "max" },
+      "subq-savant-latest": { none: "low", minimal: "low", medium: "high", xhigh: "max" },
+    },
+    modelSupportsReasoningSummaries: {
+      "subq-savant-1.4": false,
+      "subq-savant-latest": false,
+    },
+    supportsVerbosity: false,
+    modelSupportsVerbosity: {
+      "subq-savant-1.4": false,
+      "subq-savant-latest": false,
+    },
+    noTemperatureModels: ["subq-savant-1.4", "subq-savant-latest"],
+    promptCacheKey: true,
+    modelDiscovery: {
+      path: "models",
+      maxResponseBytes: 256 * 1024,
+      maxModels: 64,
+      // Snap is decision-only at POST /v1/systemone, not a chat/Responses model.
+      filter: {
+        noneOf: [{ path: ["id"], containsAny: ["subq-snap"], caseInsensitive: true }],
+      },
+    },
+    note: "SubQ (Subquadratic) Savant long-context models at https://api.subq.ai/v1. Savant reads up to 4M tokens, accepts text and images, always reasons, and offers low/high/max effort (default high). Create a key at https://console.subq.ai/api-keys. Live discovery omits decision-only subq-snap models; Snap is served only at POST /v1/systemone.",
+  },
   // NEEDS_HUMAN 2026-07-10: kept for config compatibility, but this is a dashboard URL,
   // no /models endpoint is documented, and tools are silently ignored upstream per docs.parallel.ai.
   // Evidence: devlog/_plan/260710_provider_hardening/003_research_aggregators.md.
