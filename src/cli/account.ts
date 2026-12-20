@@ -51,6 +51,7 @@ const ACCOUNT_USAGE = `Usage:
   ocx account agy list | add <name> | use <name|default>
   ocx account list [provider] [--json] [--all] [--quota [--refresh]]
   ocx account history openai <pool-account-id> [--limit <1-200>] [--json]
+  ocx account history openai --pool-windows [--json]
   ocx account current <provider> [--json]
   ocx account use <provider> <account-or-key-id|alias|main|auto> [--json]
   ocx account clear <provider> [--json]

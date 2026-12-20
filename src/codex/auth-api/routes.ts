@@ -4,6 +4,7 @@ import { handleCodexAccountPreservation } from "./account-preservation";
 import { persistCodexAccountSelection } from "./account-selection";
 import { CODEX_ACCOUNT_LOG_LABEL_RE, codexAccountLogLabel } from "../account-label";
 import { handleUseRemainingQuotaRoute } from "./use-remaining-route";
+import { handleCodexPoolWindowDiagnosticRoute } from "./pool-window-diagnostic-route";
 import { poolQuotaHistoryIdentity, readCodexAccountRecord } from "../account-store";
 import { estimateCodexQuotaCapacity, insufficientCodexCapacity } from "../quota-capacity";
 import type { CodexCapacityResult } from "../quota-capacity";
@@ -422,6 +423,10 @@ export async function handleCodexAuthAPI(
     runtimeConfig.upstreamFailoverThreshold = body.threshold;
     saveRuntimeConfig(config, runtimeConfig);
     return jsonResponse({ ok: true });
+  }
+
+  if (url.pathname === "/api/codex-auth/quota/pool-windows" && req.method === "GET") {
+    return handleCodexPoolWindowDiagnosticRoute(req, url, config);
   }
 
   if (url.pathname === "/api/codex-auth/quota/history" && req.method === "GET") {

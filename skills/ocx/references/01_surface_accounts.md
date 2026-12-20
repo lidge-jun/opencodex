@@ -49,22 +49,25 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx account history`
 
-Usage: `ocx account history openai <pool-account-id> [--limit <1-200>] [--json]`
+Usage: `ocx account history openai <pool-account-id> [--limit <1-200>] [--json] | ocx account history openai --pool-windows [--json]`
 
-Cached quota observations for one stored Codex pool account.
+Cached quota observations for one stored Codex pool account or the read-only pool-window diagnostic.
 
 State-changing: no. JSON mode: `payload`.
 
 | Method | Route |
 |---|---|
 | GET | `/api/codex-auth/quota/history` |
+| GET | `/api/codex-auth/quota/pool-windows` |
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--json` | boolean | Emit the bounded observation history. |
+| `--json` | boolean | Emit the bounded observation history or pool-window diagnostic. |
 | `--limit` | number | Return the newest 1 to 200 observations. |
+| `--pool-windows` | boolean | Read the cached pool-wide five-hour window diagnostic without an account id. |
 
-- Use account history openai <pool-account-id>. Reads cached observations only; no refresh or warmup. Native main is not included.
+- Use account history openai <pool-account-id> for one account, or account history openai --pool-windows for the pool diagnostic. Reads cached observations only; no refresh, warmup, timer or synthetic activation. Native main is not included.
+- The pool diagnostic uses fresh current-generation shared five-hour windows with known weekly headroom, reports stale, missing, weekly-blocked and unknown rows separately, and labels the spacing target hypothetical without proposing an activation time.
 
 ### `ocx account main reauth`
 
