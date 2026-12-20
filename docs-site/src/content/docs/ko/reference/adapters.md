@@ -96,6 +96,11 @@ Ollama 공급자에 `adapter: "ollama-native"`로 설정할 수도 있습니다.
 `forward`는 호출자 authorization을 중계하지 않고 설정된 정적 헤더만 사용하며, `key`는
 설정된 provider 키를 사용합니다.
 
+게이트웨이가 `multi_agent_v1__spawn_agent`처럼 합쳐진 이름을 반환하면서 `"namespace": null`을
+보내거나 해당 필드를 생략하면, OpenCodex는 JSON 응답과 스트리밍 응답에서 네임스페이스와 도구
+이름을 복원합니다. 현재 요청에서 허용한 별칭에만 적용하며, 게이트웨이가 다른 네임스페이스를
+명시했다면 그 값을 유지합니다.
+
 비정규 Responses 게이트웨이에는 Codex의 클라이언트 실행형 `tool_search` 선언을 공개 function
 도구와 충돌하지 않는 이름으로 전달합니다. 일치하는 요청 기록과 JSON/SSE function call은
 클라이언트용 비공개 `tool_search` 수명 주기로 복원합니다. 정규 OpenAI forward 경로는

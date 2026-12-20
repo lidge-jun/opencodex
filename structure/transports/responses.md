@@ -114,15 +114,15 @@ the alias was being added — both copies drifted once, one to `collaboration` o
 declared-name set reads the one list: `buildToolBridgeMaps` for the echo and `tool_choice`
 selector paths, and `collectDeclaredWireToolNames` for the passthrough catalog.
 
-Declaration and restoration are separate, and only declaration is fenced. Passthrough rewrites an
-echoed bare name to its namespaced identity before authorizing anything
+Only declarations use this exclusion. Response restoration treats a missing or null namespace as
+unset for request-authorized aliases and preserves conflicting namespaces. Passthrough restores
+an echoed bare name to its namespaced identity before authorization
 (`authorizedBareNamespaceToolAliases`, built from `toolNsMap`), and the guard then authorizes
 `ns__name`, so a `tool_choice` that nominates one helper tool by its bare name keeps the
 `toolNsMap` entry and loses only the declaration. The echo path withholds both, because a bare
 echo is a guess rather than a nomination. The bridges check the declared set before consulting
 `toolNsMap`, so there a bare helper echo is refused either way. A genuine namespace-free
-declaration is untouched throughout: that is the caller declaring the tool, not a namespace being
-discarded to manufacture a bare name. Meta Responses also applies [tool-selection compatibility](../providers-and-adapters.md#meta-responses-tool-selection).
+declaration stays intact. Meta Responses also applies [tool-selection compatibility](../providers-and-adapters.md#meta-responses-tool-selection).
 
 Function-call wrappers around freeform bodies are restored by
 `src/responses/apply-patch-envelope.ts`. The declared `input` field is authoritative. For bare
