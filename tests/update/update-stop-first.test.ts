@@ -537,7 +537,7 @@ describe("update stops the running proxy before replacing files", () => {
   });
 
   test("bun/source update path gates on the pid file and spawns 'stop' before the package manager", () => {
-    expect(updateSource).toContain('guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, selfLaunchArgv(["stop"])');
+    expect(updateSource).toContain('process.execPath, [...selfLaunchArgv(["stop"]), "--json"],');
     const stopAt = updateSource.indexOf('selfLaunchArgv(["stop"])');
     const updateAt = updateSource.indexOf('guardedSpawnSync(homePolicy.authorizeMutation, "package", target.bin, target.args', stopAt);
     expect(stopAt).toBeGreaterThan(-1);
@@ -591,7 +591,7 @@ describe("update stops the running proxy before replacing files", () => {
   });
 
   test("npm launcher update path stops via its own launcher path before npm install", () => {
-    expect(launcherSource).toContain('const stopArgs = dashboardStopToken ? [launcher, "stop", "--json"] : [launcher, "stop"]');
+    expect(launcherSource).toContain('const stopArgs = [launcher, "stop"];\n      stopArgs.push("--json");');
     const stopAt = launcherSource.indexOf('guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, stopArgs');
     // #1942: the destructive step is now the transactional staged update, not a direct
     // global npm install. The stop must still precede it.

@@ -82,6 +82,7 @@ describe("plain ocx stop on Windows: Part A holds the child stop", () => {
       expect(run.nonce).toBeUndefined();
       expect(run.exitCode).toBe(1);
       expect(run.summary).toMatchObject({ schema: "ocx-stop/1", outcome: "failed", service, proxy: "unknown", sharedTeardown: "skipped" });
+      expect(run.summary.settlement).toEqual({ version: 1, ownership: "unknown", manager: "unsettled", teardown: "unknown", endpoint: "unknown" });
       if (reason) expect(run.summary.serviceStopReason).toBe(reason);
       else expect("serviceStopReason" in run.summary).toBe(false);
       if (outcome === "unknown") {
@@ -132,6 +133,7 @@ describe("plain ocx stop on Windows: Part B after a stopped Part A", () => {
     expect(run.receiptExists).toBe(false);
     expect(run.exitCode, run.stderr).toBe(0);
     expect(run.summary).toMatchObject({ outcome: "stopped", service: "stopped", proxy: "stopped", portHeldByForeign: false });
+    expect(run.summary.settlement).toEqual({ version: 1, ownership: "verified", manager: "settled", teardown: "certified", endpoint: "dead" });
   });
 
   test("our identity back on the port: respawned, shared teardown skipped, the receipt kept", () => {
@@ -141,6 +143,8 @@ describe("plain ocx stop on Windows: Part B after a stopped Part A", () => {
     expect(run.receiptExists).toBe(true);
     expect(run.exitCode).toBe(1);
     expect(run.summary).toMatchObject({ outcome: "failed", proxy: "respawned", sharedTeardown: "skipped", portHeldByForeign: false });
+    // The receipt is kept, so the teardown is still owed.
+    expect(run.summary.settlement).toEqual({ version: 1, ownership: "verified", manager: "unsettled", teardown: "outstanding", endpoint: "live" });
   });
 
   test("a foreign listener: the stop succeeds and says so", () => {

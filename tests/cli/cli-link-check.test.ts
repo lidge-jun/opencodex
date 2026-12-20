@@ -132,10 +132,19 @@ describe("ocx link check", () => {
     expect(result.stderr[0]).toBe(`Error: ${OLD_HOME_MESSAGE}`);
   });
 
+  test("a refusal names its validated code and never the server's message (#9209)", async () => {
+    const refused = await run(["--link-id", LINK], deps(() => ({ status: 502, body: { error: { code: "remote_probe_failed", message: "private-canary" } } })));
+    expect(refused.code).toBe(1);
+    expect(refused.stderr[0]).toBe("Error: Link management request failed (502): remote_probe_failed");
+    expect(refused.stderr.join("\n")).not.toContain("private-canary");
+    const unshaped = await run(["--link-id", LINK], deps(() => ({ status: 502, body: { error: { code: "Not A Code private-canary", message: "x" } } })));
+    expect(unshaped.stderr[0]).toBe("Error: Link management request failed (502)");
+  });
+
   test("a new Home's link_not_found keeps its own message; 409 exits 5", async () => {
     const missing = await run(["--link-id", LINK], deps(() => ({ status: 404, body: { error: { code: "link_not_found", message: "x" } } })));
     expect(missing.code).toBe(4);
-    expect(missing.stderr[0]).toBe("Error: Link management request failed (404)");
+    expect(missing.stderr[0]).toBe("Error: Link management request failed (404): link_not_found");
     const busy = await run(["--link-id", LINK], deps(() => ({ status: 409, body: { error: { code: "link_operation_in_progress", message: "x" } } })));
     expect(busy.code).toBe(5);
   });
