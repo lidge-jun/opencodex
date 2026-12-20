@@ -182,7 +182,7 @@ describe("Codex catalog restore", () => {
     expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual([{ slug: "gpt-5" }]);
   });
 
-  test("explicit restore cleans both a journal-owned custom catalog and the preserved default", () => {
+  test.each(["sync", "async"])("%s explicit restore retries both a journal-owned custom catalog and the preserved default", mode => {
     const path = join(codexHome, "custom.json");
     const preserved = join(codexHome, "opencodex-catalog.json");
     mkdirSync(preserved + ".preserved-hub");
@@ -193,7 +193,7 @@ describe("Codex catalog restore", () => {
     writeFileSync(path, JSON.stringify({ models: [{ slug: "mock/first" }, { slug: "gpt-5" }] }));
     const stopped = runScript(codexHome, opencodexHome, `
       import { loadConfig, saveConfig } from "./src/config";
-      import { injectCodexConfig, restoreNativeCodex } from "./src/codex/inject";
+      import { injectCodexConfig, restoreNativeCodex, restoreNativeCodexAsync } from "./src/codex/inject";
       import { readCodexCatalogPath } from "./src/codex/paths";
       const config = {
         ...loadConfig(), runtimeRole: "hub", hostname: "100.64.0.10",
@@ -202,7 +202,15 @@ describe("Codex catalog restore", () => {
       saveConfig(config);
       const injected = await injectCodexConfig(config.port, config, { catalogPath: readCodexCatalogPath() });
       if (!injected.success) throw Error(injected.message);
-      const result = restoreNativeCodex();
+      const { readFileSync, writeFileSync } = await import("node:fs");
+      const target = readCodexCatalogPath();
+      const saved = readFileSync(target);
+      writeFileSync(target, "{");
+      const restore = ${mode === "sync" ? "restoreNativeCodex" : "restoreNativeCodexAsync"};
+      const failed = await restore();
+      if (failed.success || !failed.message.includes("catalog")) throw Error("expected failed custom cleanup");
+      writeFileSync(target, saved);
+      const result = await restore();
       console.log(JSON.stringify(result.artifacts.catalog));
     `);
     expect(stopped.status).toBe(0);

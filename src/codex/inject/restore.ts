@@ -7,7 +7,7 @@ import { StopRestoreOwnershipError } from "../../client/restore-ownership";
 import { withHistoryWriteSerialization } from "../history-lock";
 import { shouldSyncCodexOnStart } from "../desired-state";
 import { siblingOfLivePort, siblingSkipMessage } from "../sibling-start";
-import { withCatalogWriteSerialization } from "../catalog-write-serialization";
+import { withCatalogWriteSerialization, type CatalogWritePermit } from "../catalog-write-serialization";
 import { restoreCodexCatalogWithPermit } from "../catalog/sync";
 import { readCodexCatalogPath } from "../catalog/parsing";
 import { notifyCatalogPublication } from "../catalog/publication-observer";
@@ -128,6 +128,7 @@ export interface CodexRestoreConfigResult {
     | "failed";
   message: string;
   retained?: RetainedCodexProviderTable;
+  restoredJournalCatalog?: { removed: number; kept: number };
   retryable?: boolean;
 }
 
@@ -389,11 +390,29 @@ function guardedRestoreWrite<T>(options: RestoreConfigOptions, write: () => T): 
   return options.withWriteGuard ? options.withWriteGuard(write) : write();
 }
 
+type JournalCleanup = { permit: CatalogWritePermit; path: string };
+
+/** Inside the config file lock, take K before the caller's mutation guard. */
+function withPendingJournalCleanup<T>(
+  options: RestoreConfigOptions, run: (cleanup?: JournalCleanup) => T,
+): T {
+  const configPath = activeCodexConfigPath();
+  const defaultPath = defaultCodexCatalogPathForConfig(configPath);
+  const path = !options.stopping && existsSync(defaultPath + ".preserved-hub") ? journaledInjectedCatalogPath() : null;
+  if (!path || sameCodexCatalogPath(configPath, path, defaultPath)) return run();
+  const result = withCatalogWriteSerialization(getCodexHome(), permit => run({ permit, path }),
+    { intent: "restore", writer: "codex-restore" });
+  if (result.kind === "completed") return result.value;
+  throw new CodexRestoreRefusal({ state: "failed", action: "failed", changed: false,
+    retryable: true, message: `Cannot restore journal-owned catalog: ${result.reason}.` });
+}
+
 /** The config/profile half of a native restore, reported as one artifact. */
 function restoreCodexConfigInline(
   kind = "sync",
   options: RestoreConfigOptions = {},
   heldConfigWriteLock?: LockHandle,
+  coordinatedCleanup?: JournalCleanup,
 ): CodexRestoreConfigResult {
   /*
    * The whole config half — preimage capture, journal replay, removal, the
@@ -401,19 +420,29 @@ function restoreCodexConfigInline(
    * shared write lock. Splitting it let a foreign write land between the pieces
    * and left preimage compensation replaying over bytes that writer committed.
    */
-  const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, heldConfigWriteLock, (held) => guardedRestoreWrite(options, () => {
+  const execute = (held: LockHandle, cleanup?: JournalCleanup) => guardedRestoreWrite(options, () => {
     beginCodexWriteSection(held);
     assertCodexHomeOwner(getCodexHome());
     beforeRestoreConfigForTests?.(kind);
     assertCodexHomeOwner(getCodexHome());
     const preImages = captureCodexPreImages();
-    const result = restoreCodexConfigInlineImpl(kind, options, held);
+    let result = restoreCodexConfigInlineImpl(kind, options, held);
+    if (result.state !== "failed" && cleanup) {
+      try {
+        result.restoredJournalCatalog = restoreCodexCatalogWithPermit(cleanup.permit, getCodexHome(), cleanup.path, true);
+      } catch (error) {
+        result = { state: "failed", action: "failed", changed: false, retryable: true,
+          message: `Could not restore journal-owned catalog ${cleanup.path}: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
     if (result.state === "failed") {
       const compensated = restoreCodexPreImages(preImages, held);
       if (!compensated.complete) throw new CodexPartialWriteError(compensated.unrestored);
     }
     return result;
-  }));
+  });
+  const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, heldConfigWriteLock, held => heldConfigWriteLock
+    ? execute(held, coordinatedCleanup) : withPendingJournalCleanup(options, cleanup => execute(held, cleanup)));
   if (!locked.ok) {
     // Nothing was captured or written — there is nothing to compensate.
     return {
@@ -549,7 +578,7 @@ function restoreCodexConfigInlineImpl(
 function restoreCodexCatalogArtifact(
   revalidateDesiredState: boolean,
   journaledCatalogPath: string | null,
-  hasJournalTarget: boolean,
+  additional: CodexRestoreConfigResult["restoredJournalCatalog"],
   options: RestoreConfigOptions = {},
 ): CodexRestoreCatalogResult {
   const owningCodexHome = getCodexHome();
@@ -568,9 +597,6 @@ function restoreCodexCatalogArtifact(
       }
       if (revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) return null;
       if (!options.stopping && existsSync(preserved)) {
-        const additional = hasJournalTarget && journaledCatalogPath
-          && !sameCodexCatalogPath(activeCodexConfigPath(), journaledCatalogPath, defaultPath)
-          ? restoreCodexCatalogWithPermit(permit, owningCodexHome, journaledCatalogPath, true) : null;
         const result = restoreCodexCatalogWithPermit(permit, owningCodexHome, defaultPath, true);
         rmdirSync(preserved);
         return additional ? { ...result, removed: result.removed + additional.removed, kept: result.kept + additional.kept } : result;
@@ -699,7 +725,7 @@ async function restoreNativeCodexAsyncImpl(
         admitted: witness,
         readAdmissionUnderLock: () => witness,
       },
-      (ctx) => guardedRestoreWrite(options, () => {
+      (ctx) => withPendingJournalCleanup(options, cleanup => guardedRestoreWrite(options, () => {
         assertCodexHomeOwner(getCodexHome());
         if (options.revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) {
           throw new CodexWriteLockSkipped("desired_enabled");
@@ -724,7 +750,7 @@ async function restoreNativeCodexAsyncImpl(
         const preImages = captureCodexPreImages();
         let restored: CodexRestoreConfigResult;
         try {
-          restored = restoreCodexConfigInline(eligibility.kind, options, configLock.handle);
+          restored = restoreCodexConfigInline(eligibility.kind, options, configLock.handle, cleanup);
           // Throw inside N so the published remove transition rolls back too.
           if (restored.state === "failed") throw new CodexRestoreRefusal(restored);
         } catch (error) {
@@ -741,7 +767,7 @@ async function restoreNativeCodexAsyncImpl(
             currentTxId: ctx.expectation.txId,
           },
         };
-      }),
+      })),
     );
     if (coordinated.status === "skipped") return desiredEnabledRestoreSkip();
     if (coordinated.status !== "acquired") {
@@ -776,7 +802,7 @@ async function restoreNativeCodexAsyncImpl(
 
   if (config.state === "failed") return failedConfigRestoreEnvelope(config);
   guardedRestoreWrite(options, () => notifyCatalogPublication({ kind: "native-released", path: journaledCatalogPath }));
-  const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, injectedPath !== null, options);
+  const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, config.restoredJournalCatalog, options);
   // Catalog failures are artifact results; a caller-policy refusal must also stop later work.
   guardedRestoreWrite(options, () => {});
   // Re-asked after the config half, because the store can paginate mid-transaction. Deciding
@@ -862,6 +888,7 @@ export function restoreNativeCodex(
     const result = restoreNativeCodexImpl(options);
     return guardedRestoreWrite(options, () => finishApprovedProviderRestore(result, options.revalidateDesiredState));
   } catch (error) {
+    if (error instanceof CodexRestoreRefusal) return failedConfigRestoreEnvelope(error.config);
     if (error instanceof CodexHomeOwnerRefusal) return homeOwnerRestoreRefusal(error);
     throw error;
   }
@@ -892,7 +919,7 @@ function restoreNativeCodexImpl(
   // Same mid-transaction pagination re-check as the async path.
   const historyStoodDown = historyStandsDown
     || resolveRestoreHistoryDisposition(options.removeProviderTable).kind === "stand-down";
-  const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, injectedPath !== null, options);
+  const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, config.restoredJournalCatalog, options);
   guardedRestoreWrite(options, () => {});
   // Design B (loopback) steady state: threads are already tagged openai, so prove the
   // no-op with a readonly probe instead of write-opening a DB the Codex app may hold
