@@ -25,6 +25,15 @@ describe("reasoning effort diagnostic boundary", () => {
     expect(isReasoningEffortRejection(text)).toBe(false);
   });
 
+  test("sequential unrelated parameter diagnostics never become effort retries", () => {
+    const unsupported = (field: string) => JSON.stringify({
+      error: { message: `${field} is not supported`, param: "reasoning_effort", code: "unsupported_parameter" },
+    });
+    for (const field of ["temperature", "input", "temperature", "input"]) {
+      expect(isReasoningEffortRejection(unsupported(field))).toBe(false);
+    }
+  });
+
   test("does not classify excessively long diagnostics", () => {
     const text = "reasoning_effort is not supported" + " ".repeat(2048) + "request failed";
     expect(hasConflictingReasoningEffortCode(text)).toBe(true);

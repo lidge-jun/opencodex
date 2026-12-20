@@ -527,7 +527,7 @@ const CONCRETE_FIELD_TERM =
  * effort refusal whose prose happens to quote the refused value (#8173).
  */
 function diagnosticTextNamesConcreteOtherField(text: string): boolean {
-  for (let m = CONCRETE_FIELD_TERM.exec(text); m; m = CONCRETE_FIELD_TERM.exec(text)) {
+  for (const m of text.matchAll(new RegExp(CONCRETE_FIELD_TERM))) {
     const from = Math.max(0, m.index - REJECTION_WINDOW);
     const to = Math.min(text.length, m.index + m[0].length + REJECTION_WINDOW);
     if (REJECTION_LANGUAGE.test(text.slice(from, to))) return true;
