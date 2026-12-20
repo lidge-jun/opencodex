@@ -63,7 +63,8 @@ import { knownEffortRowIds } from "../effort-row";
 import { visionSidecarConsumerClassifier } from "../../vision/eligibility";
 import { hasOwnProvider } from "../../config/provider-name";
 import { preservesPhysicalComboProvider } from "../../combos/identifiers";
-import { knownModelIdsForProvider, routeConcreteModel } from "../../router";
+import { knownModelIdsForProvider, routeConcreteModel, routedCatalogAuthority } from "../../router";
+import { isKimiCodingCatalogProvider } from "../../providers/kimi-catalog-authority";
 import { modelRowPrice, type ModelRowPrice } from "./model-row-price";
 
 /** Admit one manual discovery without joining work started by any caller. */
@@ -71,7 +72,11 @@ export async function refreshProviderDiscovery(config: OcxConfig, name: string) 
   const provider = config.providers[name];
   if (!provider || provider.disabled || provider.adapter === "jev-decision") return undefined;
   if (isProviderDiscoveryInFlight(name)) return "in-progress" as const;
-  const authority = provider.adapter === "agy-acp" ? agyCatalogSelection()?.authority : undefined;
+  let authority = provider.adapter === "agy-acp" ? agyCatalogSelection()?.authority : undefined;
+  if (authority === undefined && isKimiCodingCatalogProvider(name, provider.baseUrl)) {
+    // Compare scoped cooldowns against the current Kimi identity, not provider scope.
+    try { authority = routedCatalogAuthority(name, provider); } catch { authority = undefined; }
+  }
   if (!expireModelCache(name, authority)) return getProviderDiscoveryStatus(name);
   return withProviderDiscoveryInFlight(name, async () => {
     const baseline = captureModelDiscoveryBaseline(config);
