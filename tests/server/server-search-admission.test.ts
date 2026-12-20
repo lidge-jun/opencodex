@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setCodexAccountPaused } from "../../src/codex/account-pause";
-import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { getValidCodexToken, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth, clearAccountQuota } from "../../src/codex/auth-api";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
 import { loadConfig, saveConfig } from "../../src/config";
@@ -104,11 +104,11 @@ function poolConfig(): OcxConfig {
   } as OcxConfig;
 }
 
-function saveAccount(accountId: string): void {
+function saveAccount(accountId: string, expiresAt = Date.now() + 3_600_000): void {
   saveCodexAccountCredential(accountId, {
     accessToken: `${accountId}-fixture-token`,
     refreshToken: `${accountId}-fixture-refresh`,
-    expiresAt: Date.now() + 3_600_000,
+    expiresAt,
     chatgptAccountId: `acct-${accountId}`,
   });
 }
@@ -169,7 +169,7 @@ test.each([
 });
 
 test.each(["provider", "model"])("a scoped Hub Bearer cannot dispatch outside its %s scope", async scope => {
-  saveAccount("pool-a");
+  saveAccount("pool-a", Date.now() - 1000);
   const config = poolConfig();
   if (scope === "provider") config.apiKeys![0].allowedProviders = ["anthropic"];
   else config.apiKeys![0].allowedModels = ["other-model"];
@@ -258,4 +258,46 @@ test("a dedicated admission does not reclassify a second Hub key as a caller bea
   });
   expect(response.status).toBe(401);
   expect(captured).toEqual([]);
+});
+
+test("canceled search returns 499 while another caller completes the shared refresh", async () => {
+  const config = poolConfig();
+  saveConfig(config);
+  saveCodexAccountCredential("pool-a", {
+    accessToken: "expired", refreshToken: "refresh-fixture", expiresAt: Date.now() - 1000,
+    chatgptAccountId: "acct-pool-a",
+  });
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let refreshes = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    expect(new URL(request.url).pathname).toContain("token");
+    refreshes++;
+    started.resolve();
+    await release.promise;
+    return Response.json({ access_token: "renewed", refresh_token: "next", expires_in: 3600 });
+  }) as typeof fetch;
+  const controller = new AbortController();
+  const request = new Request("http://127.0.0.1/v1/alpha/search", {
+    method: "POST", signal: controller.signal,
+    headers: { authorization: `Bearer ${HUB_KEYS[0]}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: MODEL }),
+  });
+  const response = handleSearch(request, config, { model: MODEL, provider: "unknown" }, undefined,
+    { kind: "configured", source: "bearer", keyId: "client-0" });
+  try {
+    await Promise.race([started.promise, response.then(() => { throw Error("search ended before refresh"); })]);
+    const survivor = getValidCodexToken("pool-a");
+    controller.abort();
+    try {
+      expect((await response).status).toBe(499);
+    } finally {
+      release.resolve();
+      expect((await survivor).accessToken).toBe("renewed");
+    }
+    expect(refreshes).toBe(1);
+  } finally {
+    release.resolve();
+  }
 });

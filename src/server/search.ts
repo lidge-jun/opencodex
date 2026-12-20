@@ -154,6 +154,16 @@ export async function handleSearch(
     return handleAlphaSearchSidecarFallback(body, config, req.signal, logCtx, admission);
   }
 
+  if (!accountNamespace) {
+    // The canonical OpenAI candidate and requested model are known before Pool selection.
+    // Denied searches must not refresh credentials or claim a quota recovery probe.
+    const searchModel = typeof model === "string" && model.trim() ? model : undefined;
+    const denial = admissionScopeDenial(config, admission, searchModel, {
+      providerName: candidates[0]!.providerName, modelId: searchModel,
+    });
+    if (denial) return denial;
+  }
+
   let upstream: Awaited<ReturnType<typeof resolveFirstUsableOpenAiSidecar>>;
   try {
     upstream = await resolveFirstUsableOpenAiSidecar(candidates, req.headers, config, {
@@ -197,22 +207,6 @@ export async function handleSearch(
     if (err instanceof CodexModelAvailabilityError) return codexModelAvailabilityErrorResponse(err);
     if (err instanceof CodexPoolAuthenticationError) return formatErrorResponse(401, "authentication_error", err.message);
     throw err;
-  }
-
-  if (!accountNamespace) {
-    // An unqualified search model is never routed: the caller's own string is
-    // relayed to whichever ChatGPT account this upstream resolved to, and that
-    // account is billed for it. The qualified branch above was already judged
-    // against the route it resolved, so it is not judged twice here.
-    const searchModel = typeof model === "string" && model.trim() ? model : undefined;
-    const denial = admissionScopeDenial(config, admission, searchModel, {
-      providerName: upstream.providerName,
-      modelId: searchModel,
-    });
-    if (denial) {
-      upstream.releaseProbeLease?.();
-      return denial;
-    }
   }
 
   const headers = mergeCodexSelectedHeaders(
@@ -270,12 +264,12 @@ export async function handleSearch(
       upstream.releaseProbeLease?.();
       return formatErrorResponse(503, "server_busy", "The configured search network route is unavailable");
     }
-    if (req.signal.aborted) return formatErrorResponse(499, "client_closed_request", "search request canceled by client");
     if (err instanceof CodexInstallationIdUnavailableError) {
       upstream.releaseProbeLease?.();
       return formatErrorResponse(503, "server_busy", err.message);
     }
     if (req.signal.aborted) {
+      upstream.releaseProbeLease?.();
       return formatErrorResponse(499, "client_closed_request", "search request canceled by client");
     }
     const policyRefusal = openAiSidecarCreditRefusal(err);
