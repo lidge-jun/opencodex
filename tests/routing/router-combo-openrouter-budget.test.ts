@@ -335,11 +335,13 @@ describe("OpenRouter budget refusal in combo failover", () => {
     const nested = await consumeComboFailure(new Response(JSON.stringify({
       ...root, error: { code: 402, metadata: { reason: "weight_exceeds_budget" } },
     }), { status: 429 }));
-    expect(confirmedComboExhaustion(nested)).toBe(confirmedComboExhaustion(bare));
+    expect(confirmedComboExhaustion(bare)).toBe(true);
+    expect(confirmedComboExhaustion(nested)).toBe(true);
     const peeked = await readQuotaRefusal(new Response(JSON.stringify({
       ...root, error: { code: 402, metadata: { reason: "weight_exceeds_budget" } },
     }), { status: 429 }));
-    expect(peeked.quotaExhausted).toBe((await readQuotaRefusal(new Response(JSON.stringify(root), { status: 429 }))).quotaExhausted);
+    expect((await readQuotaRefusal(new Response(JSON.stringify(root), { status: 429 }))).quotaExhausted).toBe(true);
+    expect(peeked.quotaExhausted).toBe(true);
   });
 
   test("a status-like root code does not hide a nested budget reason", async () => {

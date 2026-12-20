@@ -1604,11 +1604,19 @@ export async function prepareAdapterExchange(
           );
           // Same contract as the Kiro refusal arm: the replay must carry the replacement
           // account's continuation owner and reasoning scope, never the account that just 429'd.
+          const oauthCompactBefore = requestContext.options.compactionRecoveryKind === "compaction-v1"
+            && parsed._compactionRequest === true ? compactReplayInputSnapshot(parsed) : undefined;
           bindRouteReasoningReplayScope({
             parsed, providerName: route.providerName, provider: route.provider,
             adapterName: transportState.activeAdapter.name,
             oauthCredentialSnapshot: transportState.replayOAuthCredentialSnapshot,
           });
+          if (oauthCompactBefore && routedCompactLacksReadableHistory({
+            parsed, provider: route.provider, adapterName: transportState.activeAdapter.name, beforeInput: oauthCompactBefore,
+          })) {
+            hop.permit?.release(); cleanupUpstreamAbort(); upstream.abort();
+            return jsonProviderContextOverflowResponse(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE);
+          }
           // The replay IS this hop's send, so hand the reservation down and let the layer that
           // dispatches settle it: `adapterDispatchBudget` spends it on the adapter's first
           // reservation, and the retry helper's reporter settles the external booking.
