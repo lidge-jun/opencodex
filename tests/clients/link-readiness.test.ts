@@ -62,6 +62,11 @@ test("a Child-initiated link is ready only while its tunnel is connected and the
     [tunnel({ kind: "reconnecting", since: 1, attempt: 2, retryAt: 9, inFlight: false }), { ready: false, reason: "tunnel_connecting" }],
     [tunnel({ kind: "failed", since: 1, reason: "forward", retryAt: 9, inFlight: true }), { ready: false, reason: "tunnel_connecting" }],
     [tunnel({ kind: "failed", since: 1, reason: "forward", retryAt: 9, inFlight: false }), { ready: false, reason: "tunnel_failed" }],
+    // #9209: a tunnel that keeps failing while the Home refuses the key names the key, not the tunnel.
+    [tunnel({ kind: "reconnecting", since: 1, attempt: 2, retryAt: 9, inFlight: false }, "unauthorized"), { ready: false, reason: "home_unauthorized" }],
+    [tunnel({ kind: "failed", since: 1, reason: "forward", retryAt: 9, inFlight: true }, "unauthorized"), { ready: false, reason: "home_unauthorized" }],
+    [tunnel({ kind: "failed", since: 1, reason: "forward", retryAt: 9, inFlight: false }, "unauthorized"), { ready: false, reason: "home_unauthorized" }],
+    [tunnel({ kind: "failed", since: 1, reason: "forward", retryAt: 9, inFlight: true }, "home_unreachable"), { ready: false, reason: "tunnel_connecting" }],
     [tunnel({ kind: "idle" }), { ready: false, reason: "tunnel_idle" }],
     [{ kind: "stopped" }, { ready: false, reason: "tunnel_idle" }],
     [{ kind: "failed", reason: "sidecar_invalid" }, { ready: false, reason: "sidecar_invalid" }],
