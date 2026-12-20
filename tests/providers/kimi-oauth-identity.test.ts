@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fetchProviderModels } from "../../src/codex/catalog/provider-fetch";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { identityFromKimiTokens, refreshKimiToken } from "../../src/oauth/kimi";
-import { getAccountSet, getCredential, listAccounts, saveCredential, setActiveAccount } from "../../src/oauth/store";
+import { getAccountSet, getCredential, listAccounts, markAccountNeedsReauth, saveCredential, setActiveAccount } from "../../src/oauth/store";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { knownModelIdsForProvider } from "../../src/router";
 import { refreshProviderDiscovery } from "../../src/server/management/model-rows";
@@ -562,5 +562,54 @@ describe("Kimi account-scoped live catalog isolation", () => {
     const discovered = await fetchProviderModels("kimi-code", provider, 60_000);
     expect(discovered.map(model => model.id)).toContain("keyless-only-model");
     expect(knownModelIdsForProvider("kimi-code", provider)).toContain("keyless-only-model");
+  });
+
+  test("manual refresh bypasses a scoped cooldown when the active Kimi account is unresolved", async () => {
+    const expires = Date.now() + 60 * 60_000;
+    await saveCredential("kimi", {
+      access: "synthetic-kimi-access-unresolved-a",
+      refresh: "synthetic-kimi-refresh-unresolved-a",
+      expires,
+      accountId: "synthetic-kimi-user-unresolved-a",
+    });
+    await saveCredential("kimi", {
+      access: "synthetic-kimi-access-unresolved-b",
+      refresh: "synthetic-kimi-refresh-unresolved-b",
+      expires,
+      accountId: "synthetic-kimi-user-unresolved-b",
+    });
+    const accounts = getAccountSet("kimi")!;
+    const idA = accounts.accounts.find(account => account.credential.accountId === "synthetic-kimi-user-unresolved-a")!.id;
+    const idB = accounts.accounts.find(account => account.credential.accountId === "synthetic-kimi-user-unresolved-b")!.id;
+    let failA = false;
+    const calls: string[] = [];
+    const provider = kimiProvider((async (_input, init) => {
+      const authorization = new Headers(init?.headers).get("authorization") ?? "";
+      calls.push(authorization);
+      if (authorization === authHeader("synthetic-kimi-access-unresolved-a")) {
+        if (failA) return new Response("unavailable", { status: 503 });
+        return Response.json({ data: [{ id: "account-a-unresolved-model" }] });
+      }
+      if (authorization === authHeader("synthetic-kimi-access-unresolved-b")) {
+        return Response.json({ data: [{ id: "account-b-unresolved-model" }] });
+      }
+      throw new Error(`unexpected authorization: ${authorization}`);
+    }) as typeof globalThis.fetch);
+
+    await setActiveAccount("kimi", idA);
+    await fetchProviderModels("kimi", provider, 60_000);
+    failA = true;
+    await fetchProviderModels("kimi", provider, 0);
+    await setActiveAccount("kimi", idB);
+    await markAccountNeedsReauth("kimi", idB, true);
+
+    const config = { providers: { kimi: provider } } as OcxConfig;
+    const discovery = await refreshProviderDiscovery(config, "kimi");
+    expect(discovery).toMatchObject({ status: "ok" });
+    expect(calls).toEqual([
+      authHeader("synthetic-kimi-access-unresolved-a"),
+      authHeader("synthetic-kimi-access-unresolved-a"),
+      authHeader("synthetic-kimi-access-unresolved-b"),
+    ]);
   });
 });

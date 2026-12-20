@@ -72,12 +72,17 @@ export async function refreshProviderDiscovery(config: OcxConfig, name: string) 
   const provider = config.providers[name];
   if (!provider || provider.disabled || provider.adapter === "jev-decision") return undefined;
   if (isProviderDiscoveryInFlight(name)) return "in-progress" as const;
+  const kimiCoding = isKimiCodingCatalogProvider(name, provider.baseUrl);
   let authority = provider.adapter === "agy-acp" ? agyCatalogSelection()?.authority : undefined;
-  if (authority === undefined && isKimiCodingCatalogProvider(name, provider.baseUrl)) {
+  if (authority === undefined && kimiCoding) {
     // Compare scoped cooldowns against the current Kimi identity, not provider scope.
     try { authority = routedCatalogAuthority(name, provider); } catch { authority = undefined; }
   }
-  if (!expireModelCache(name, authority)) return getProviderDiscoveryStatus(name);
+  // An unresolved Kimi identity (expired or reauth-required account) must not match a stored
+  // scoped failure; keep the gather path so it can refresh the credential.
+  if (!expireModelCache(name, authority, kimiCoding && authority === undefined)) {
+    return getProviderDiscoveryStatus(name);
+  }
   return withProviderDiscoveryInFlight(name, async () => {
     const baseline = captureModelDiscoveryBaseline(config);
     const initial = initialModelSelectionPending(provider) ? captureInitialSelectionBaseline(config) : null;
