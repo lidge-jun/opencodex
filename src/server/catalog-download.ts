@@ -1,3 +1,4 @@
+import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omission";
 import { slugEquivalenceKey } from "../providers/slug-codec";
 import { isRoutedCatalogEntry } from "../codex/catalog/auto-review";
 /**
@@ -87,8 +88,14 @@ export async function serializePersistedCatalog(config?: OcxConfig): Promise<Ser
 export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxConfig): RawCatalog | null {
   if (!catalog) return null;
   const disabled = new Set((config.disabledModels ?? []).map(slugEquivalenceKey));
-  const existing = (catalog.models ?? []).filter(entry => trustedAccountBoundNativeCatalogSlug(entry) !== undefined
-    || !isRoutedCatalogEntry(entry) || !disabled.has(slugEquivalenceKey(String(entry.slug))));
+  const existing = (catalog.models ?? []).flatMap(entry => {
+    const slug = String(entry.slug);
+    const native = trustedAccountBoundNativeCatalogSlug(entry);
+    if (native !== undefined && (disabled.has(slugEquivalenceKey(native)) || disabled.has(slugEquivalenceKey(slug)))) {
+      return [{ ...entry, visibility: "hide" }];
+    }
+    return native === undefined && isRoutedCatalogEntry(entry) && disabled.has(slugEquivalenceKey(slug)) ? [] : [entry];
+  });
   // Converged rows already carry runtime clamps, account policy and user presentation.
   // Fill gaps only: discovery must never replace those finalized rows.
   const occupied = new Set(existing.map(entry => String(entry.slug)));
@@ -96,7 +103,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const selectors = shouldIncludeAccountBoundNativeOpenAi(config) ? visibleCodexAccountSelectors(config) : [];
   const slugs = shouldIncludeNativeOpenAi(config)
     ? discoveredNativeOpenAiModels().filter(slug => upstreamNativeEntry(slug) !== null).sort() : [];
-  if (slugs.length === 0) return { ...catalog, models: existing };
+  if (slugs.length === 0) return { ...catalog, models: omitDisabledNativeCatalogEntries(existing, config) };
   const entries = buildCatalogEntriesFromObservedState({
     template: null, gptSlugs: slugs, goModels: [], featured: config.subagentModels,
     wsEnabled: websocketsEnabled(config), multiAgentMode: resolveMultiAgentMode(config),
@@ -108,7 +115,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
     && slugs.includes(trustedAccountBoundNativeCatalogSlug(entry) ?? entry.slug));
   applyNativeVisibility(entries, new Set(config.disabledModels ?? []), selectors.length > 0);
   applyFullModelPickerOrder(entries, config.modelPickerOrder ?? []);
-  return { ...catalog, models: [...existing, ...entries] };
+  return { ...catalog, models: omitDisabledNativeCatalogEntries([...existing, ...entries], config) };
 }
 
 /**

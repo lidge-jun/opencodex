@@ -113,7 +113,7 @@ describe("Codex catalog restore", () => {
       const cache = JSON.parse(readFileSync(join(client, "models_cache.json"), "utf8"));
       expect(cache.models).toEqual(models);
       const native = { slug: "work/gpt-5", opencodex_catalog_kind: "account-selector-v1", visibility: "hide" };
-      writeFileSync(catalogPath, JSON.stringify({ models: [...models, native, { slug: "mock/nested-model" }] }));
+      writeFileSync(catalogPath, JSON.stringify({ models: [...models, { ...native, visibility: "list" }, { slug: "mock/nested-model" }] }));
       const disabled = runScript(codexHome, opencodexHome, `
         import { loadConfig } from "./src/config";
         import { serializePersistedCatalog } from "./src/server/catalog-download";
@@ -121,6 +121,13 @@ describe("Codex catalog restore", () => {
       `);
       expect(disabled.status).toBe(0);
       expect(JSON.parse(disabled.stdout).models).toEqual([...models.filter(row => row.slug !== "mock/first"), native]);
+      const omitted = runScript(codexHome, opencodexHome, `
+        import { loadConfig } from "./src/config";
+        import { serializePersistedCatalog } from "./src/server/catalog-download";
+        console.log((await serializePersistedCatalog({ ...loadConfig(), disabledModels: ["work/gpt-5"], omitDisabledNativeModels: true })).body);
+      `);
+      expect(omitted.status).toBe(0);
+      expect(JSON.parse(omitted.stdout).models.map((row: { slug: string }) => row.slug)).not.toContain(native.slug);
       writeFileSync(catalogPath, JSON.stringify({ models }));
 
       const binding = join(codexHome, "custom.json");
