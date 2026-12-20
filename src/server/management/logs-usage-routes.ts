@@ -145,7 +145,9 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     const poll = selectRequestLogPoll(logs, url.searchParams, cursor);
     const generatedAt = Date.now();
     const requestId = url.searchParams.get("requestId")?.trim() || undefined;
-    const active = listClientDeliveryLiveSnapshots({ requestId, now: generatedAt });
+    const rowSelector = (["provider", "conversation", "conversationId", "model", "account", "protocolMode", "status"] as const)
+      .some(key => (url.searchParams.get(key)?.trim() ?? "") !== "");
+    const active = rowSelector ? [] : listClientDeliveryLiveSnapshots({ requestId, now: generatedAt });
     return jsonResponse({
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       generatedAt,

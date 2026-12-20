@@ -234,6 +234,25 @@ describe("Claude Messages client delivery (#9692)", () => {
     expect(activeBody.logs).toEqual([]);
     expect(activeBody.active).toHaveLength(1);
     expect(JSON.stringify(activeBody)).not.toContain("PRIVATE_PROMPT_SHOULD_NOT_LEAK");
+    for (const query of [
+      "provider=someone-else",
+      "model=other-model",
+      "account=other-account",
+      "conversation=other-conversation",
+      "status=5xx",
+      "protocolMode=none",
+    ]) {
+      const scopedUrl = new URL(`http://localhost/api/logs?${query}`);
+      const scopedResponse = await handleManagementAPI(new ManagementRequest(scopedUrl), scopedUrl, cfg);
+      expect(scopedResponse?.status).toBe(200);
+      const scopedBody = await scopedResponse!.json() as { active?: unknown[] };
+      expect(scopedBody.active).toEqual([]);
+    }
+    const unscopedUrl = new URL("http://localhost/api/logs?limit=10");
+    const unscopedResponse = await handleManagementAPI(new ManagementRequest(unscopedUrl), unscopedUrl, cfg);
+    expect(unscopedResponse?.status).toBe(200);
+    const unscopedBody = await unscopedResponse!.json() as { active?: unknown[] };
+    expect(unscopedBody.active).toHaveLength(1);
     controller.enqueue(encoder.encode(": keep-alive\n\n" + chunk({ role: "assistant", reasoning_content: "PRIVATE_REASONING" })));
     await Bun.sleep(20);
     const prelude = listClientDeliveryLiveSnapshots({ requestId })[0]!;
