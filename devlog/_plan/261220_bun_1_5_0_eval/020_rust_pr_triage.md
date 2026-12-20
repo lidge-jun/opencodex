@@ -18,3 +18,12 @@ P1 path: update the branch from dev, run a Terra review (security focus for #988
 record an explicit security review on #9882 as `MAINTAINERS.md` requires for security-boundary changes,
 then squash-merge once exact-head PR CI is green. Any new finding beyond what the public diff shows stays in
 scratch space, never in this directory.
+
+## Recorded gap (from L3, 2026-12-20)
+
+After #9932 (`f223d93c70`) the TypeScript combo preflight treats a minimal JSON keepalive heartbeat as
+non-committing. `native/ocx-host` preflight (`preflight.rs`) still drops named SSE frames without data, which it
+already did before #9932. In that case the Rust port can replay on another combo target where the TypeScript engine
+commits. P2 and deferred: the Rust engine does not ship in this release. The fix belongs with a shared parity case
+in the engine port (`devlog/_plan/261219_rust_proxy/`), added before the Rust behavior changes, as the root
+AGENTS.md requires.
