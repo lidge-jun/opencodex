@@ -1502,6 +1502,63 @@ export async function readUsageSourceGroups(window: UsageTimeWindow): Promise<Us
   });
 }
 
+export interface UsageApiKeyRollupGroup {
+  apiKeyId: string;
+  totalRequests: number;
+  requests7d: number;
+  lastUsedAt: number | null;
+}
+
+/** Group attribution in bounded slices of the validated published projection. */
+export async function readUsageApiKeyRollupGroups(configuredIds: string[], cutoff: number): Promise<{
+  snapshot: UsageFilterIndexSnapshot;
+  groups: UsageApiKeyRollupGroup[];
+  attributionSince: number | null;
+} | null> {
+  const ids = [...new Set(configuredIds.filter(Boolean))];
+  if (configuredIds.length > 900) return null;
+  return withActiveProjection(async ({ db, snapshot }) => {
+    try {
+      const usable = "timestamp BETWEEN -8640000000000000 AND 8640000000000000";
+      const groupStatement = ids.length ? db.query(
+        `SELECT api_key_id AS apiKeyId, COUNT(*) AS totalRequests, SUM(CASE WHEN ${usable} AND timestamp >= ? THEN 1 ELSE 0 END) AS requests7d, MAX(CASE WHEN ${usable} THEN timestamp END) AS lastUsedAt, SUM(CASE WHEN ${usable} AND (timestamp < -62167219200000 OR timestamp >= 253402300800000) THEN 1 ELSE 0 END) AS extendedYears FROM usage_rows WHERE generation = ? AND byte_offset >= ? AND byte_offset < ? AND admission_kind = 'configured' AND api_key_id IN (${ids.map(() => "?").join(",")}) GROUP BY api_key_id`,
+      ) : null;
+      const sinceStatement = db.query(`SELECT MIN(timestamp) AS since FROM usage_rows WHERE generation = ? AND byte_offset >= ? AND byte_offset < ? AND admission_kind IS NOT NULL AND admission_kind != '' AND ${usable}`);
+      const groups = new Map<string, UsageApiKeyRollupGroup>();
+      let attributionSince: number | null = null;
+      for (let start = 0; start < snapshot.indexedOffset; start += USAGE_SOURCE_GROUP_SLICE_BYTES) {
+        if (start > 0) await new Promise<void>(resolve => setTimeout(resolve, 0));
+        const end = Math.min(start + USAGE_SOURCE_GROUP_SLICE_BYTES, snapshot.indexedOffset);
+        db.exec("BEGIN");
+        try {
+          const meta = readMeta(db);
+          if (meta.schemaVersion !== USAGE_FILTER_INDEX_SCHEMA_VERSION || meta.generation !== snapshot.generation) throw new UsageLedgerRebuildRequiredError("content_changed");
+          const rows = groupStatement ? groupStatement.all(cutoff, snapshot.generation, start, end, ...ids) as (UsageApiKeyRollupGroup & { extendedYears: number })[] : [];
+          const since = (sinceStatement.get(snapshot.generation, start, end) as { since: number | null }).since;
+          db.exec("COMMIT");
+          if (since !== null && (attributionSince === null || since < attributionSince)) attributionSince = since;
+          // The accumulator compares ISO strings; extended years do not sort chronologically.
+          if (rows.some(row => row.extendedYears > 0)) return null;
+          for (const row of rows) {
+            const old = groups.get(row.apiKeyId);
+            if (!old) groups.set(row.apiKeyId, { apiKeyId: row.apiKeyId, totalRequests: row.totalRequests, requests7d: row.requests7d, lastUsedAt: row.lastUsedAt });
+            else {
+              old.totalRequests += row.totalRequests; old.requests7d += row.requests7d;
+              if (row.lastUsedAt !== null && (old.lastUsedAt === null || row.lastUsedAt > old.lastUsedAt)) old.lastUsedAt = row.lastUsedAt;
+            }
+          }
+        } catch (error) {
+          try { db.exec("ROLLBACK"); } catch { /* nothing to roll back */ }
+          if (isCorruptError(error)) requestUsageFilterIndexRebuild();
+          throw error;
+        }
+      }
+      await readUsageLedgerRowsAtOffsets({ offsets: [], expectedIdentityKey: snapshot.identityKey, expectedRevisionKey: usageLogRevisionKey(snapshot.revision), expectedProcessedThroughBytes: snapshot.indexedOffset, expectedProcessedThroughDigest: snapshot.processedThroughDigest, expectedFileSize: snapshot.revision?.size });
+      return { snapshot, groups: [...groups.values()], attributionSince };
+    } finally { db.close(); }
+  });
+}
+
 /**
  * Read the projection without writing anything, for a passive management read.
  *
