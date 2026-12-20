@@ -135,12 +135,20 @@ export async function resolveJevModelDecision(
         return serializeJevModelRequest(request);
       }, JEV_MAX_REQUEST_BYTES);
     const encoder = new TextEncoder();
+    const serializedEnvelopeBytes = () => encoder.encode(serializeJevModelRequest({
+      model: options.decisionModel,
+      instructions,
+      input,
+    }, "medium")).byteLength;
     let trustModelProfiles = options.decisionTrustModelProfiles === true;
     let payload = buildPayload(jevQuotaCandidates(options), trustModelProfiles);
     // Profile text repeats per offered effort. If that expansion alone pushes a base-sized
-    // configuration over the cap, retry without trusted-profile expansion so the model can
-    // still decide from the bounded operator notes and ordinary option descriptions.
-    if (encoder.encode(payload.body).byteLength > JEV_MAX_REQUEST_BYTES && trustModelProfiles) {
+    // configuration over the cap, including the invoker's optional reasoning field and JSON
+    // envelope overhead, retry without trusted-profile expansion so the model can still decide
+    // from the bounded operator notes and ordinary option descriptions.
+    if (trustModelProfiles
+      && (encoder.encode(payload.body).byteLength > JEV_MAX_REQUEST_BYTES
+        || serializedEnvelopeBytes() > JEV_MAX_REQUEST_BYTES)) {
       trustModelProfiles = false;
       payload = buildPayload(payload.candidates, false);
     }

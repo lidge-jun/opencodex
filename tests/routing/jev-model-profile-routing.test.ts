@@ -15,6 +15,7 @@ import {
   resolveJevModelDecision,
   type JevModelInvoke,
 } from "../../src/combos/jev-model-backend";
+import { serializeJevModelRequest } from "../../src/combos/jev-model-request";
 import { comboConfigIssues, normalizeComboConfig } from "../../src/combos/types";
 import { handleComboRoutes } from "../../src/server/management/combo-routes";
 import { handleComboCommand } from "../../src/cli/combo";
@@ -256,6 +257,56 @@ describe("JEV operator profiles and cost tiers", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]!.instructions).toBe(JEV_MODEL_INSTRUCTIONS);
     expect(seen[0]!.input).toBe(buildJevModelPrompt(buildJevState(fixture.body, fixture.rows), fixture.rows));
+    expect(seen[0]!.input).not.toContain("Trusted model profile:");
+  });
+
+  test("model backend uses serialized envelope size to trigger profile-free retry", async () => {
+    const body = { input: "Pick a target." };
+    const fixture = (() => {
+      for (let size = 100; size <= 500; size++) {
+        const rows: JevCandidate[] = Array.from({ length: 21 }, (_, index) => ({
+          key: `p/m-${index}`,
+          provider: "p",
+          model: `${"x".repeat(size)}${index}`,
+          reasoningEfforts: ["low", "medium", "high"],
+          modelProfile: "n".repeat(500),
+        }));
+        const state = buildJevState(body, rows);
+        const baseInput = buildJevModelPrompt(state, rows);
+        const trustInput = buildJevModelPrompt(state, rows, { decisionTrustModelProfiles: true });
+        const encoder = new TextEncoder();
+        const concatenatedFits = encoder.encode(JEV_MODEL_INSTRUCTIONS + trustInput).byteLength <= JEV_MAX_REQUEST_BYTES;
+        const serializedTrustOversized = encoder.encode(serializeJevModelRequest({
+          model: "qwen-cloud/router",
+          instructions: JEV_MODEL_INSTRUCTIONS,
+          input: trustInput,
+        })).byteLength > JEV_MAX_REQUEST_BYTES;
+        const serializedBaseFits = encoder.encode(serializeJevModelRequest({
+          model: "qwen-cloud/router",
+          instructions: JEV_MODEL_INSTRUCTIONS,
+          input: baseInput,
+        })).byteLength <= JEV_MAX_REQUEST_BYTES;
+        if (concatenatedFits && serializedTrustOversized && serializedBaseFits) return { rows, baseInput };
+      }
+      throw new Error("fixture must straddle serialized trusted-profile envelope");
+    })();
+    const seen: Array<{ instructions: string; input: string }> = [];
+    const decision = await resolveJevModelDecision({
+      body,
+      candidates: fixture.rows,
+      fallback: { targetKey: fixture.rows[0]!.key, effort: "low" },
+      config: jevConfig("fixture-key"),
+      decisionModel: "qwen-cloud/router",
+      decisionTrustModelProfiles: true,
+      invokeModel: async (request) => {
+        seen.push({ instructions: request.instructions, input: request.input });
+        return { text: JSON.stringify({ choice: `${fixture.rows[0]!.key}:low` }) };
+      },
+    });
+    expect(decision.gate).toBe("apply");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.instructions).toBe(JEV_MODEL_INSTRUCTIONS);
+    expect(seen[0]!.input).toBe(fixture.baseInput);
     expect(seen[0]!.input).not.toContain("Trusted model profile:");
   });
 
