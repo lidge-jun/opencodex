@@ -10,6 +10,7 @@ import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
 import { mergeModelCapabilities } from "../../src/config/provider-validation";
 import { captureProviderGather } from "../../src/codex/catalog/gather-capture";
 import { applyProviderConfigHints, catalogModelPolicy } from "../../src/codex/catalog/model-hints";
+import { applyCatalogModelMetadata } from "../../src/codex/catalog/effort";
 import { declaredModelCapabilities, mergeReasoningModelCapabilities } from "../../src/providers/reasoning-capabilities";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import { captureFastPolicyAuthority } from "../../src/providers/service-tier";
@@ -980,6 +981,39 @@ describe("independent reasoning policy", () => {
       reasoningEfforts: [],
     });
     expect(applyProviderConfigHints("synthetic", { adapter: entry.adapter, baseUrl: entry.baseUrl }, discovered)).toMatchObject(discovered);
+  });
+
+  test("NanoGPT reasoning models reserve their advertised output cap from effective context", () => {
+    const nanoGpt: OcxProviderConfig = {
+      adapter: "openai-chat",
+      baseUrl: "https://nano-gpt.com/api/v1",
+      apiKey: "test-nanogpt-headroom",
+    };
+    const model = {
+      provider: "nanogpt",
+      id: "deepseek/deepseek-v4.1-flash-1214-uncensored:thinking",
+      contextWindow: 1_048_576,
+      maxOutputTokens: 256_000,
+      reasoningEfforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+      capabilities: ["vision", "reasoning", "tools"],
+    };
+    const hinted = applyProviderConfigHints("nanogpt", nanoGpt, model);
+    expect(hinted).toMatchObject({
+      contextWindow: 792_576,
+      maxInputTokens: 792_576,
+      maxOutputTokens: 256_000,
+    });
+    const entry: Record<string, unknown> = {};
+    applyCatalogModelMetadata(entry, hinted);
+    expect(entry).toMatchObject({
+      context_window: 792_576,
+      max_context_window: 792_576,
+      auto_compact_token_limit: 713_318,
+    });
+
+    expect(applyProviderConfigHints("nanogpt", nanoGpt, { ...model, supportsReasoning: false }).contextWindow).toBe(1_048_576);
+    expect(applyProviderConfigHints("nanogpt", nanoGpt, { ...model, maxOutputTokens: 900_000 }).contextWindow).toBe(1_048_576);
+    expect(applyProviderConfigHints("gateway", { adapter: "openai-chat", baseUrl: "https://gateway.example/v1" }, model).contextWindow).toBe(1_048_576);
   });
   test.each(["operator", "registry"])("%s noReasoningModels remains authoritative over every independent declaration", source => {
     const provider: OcxProviderConfig = { adapter: entry.adapter, baseUrl: entry.baseUrl,
