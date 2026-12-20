@@ -164,6 +164,24 @@ describe("Codex catalog restore", () => {
     });
   }
 
+  test("hub projection distinguishes native and combo disable selectors for a native alias", () => {
+    const projected = runScript(codexHome, opencodexHome, `
+      import { loadConfig } from "./src/config";
+      import { projectHubDiscoveries, catalogProjectionKey } from "./src/server/catalog-download";
+      const slug = "gpt-5.6-sol";
+      const catalog = { models: [{ slug, opencodex_catalog_kind: "combo-native-alias-v1", visibility: "list" }] };
+      const config = { ...loadConfig(), runtimeRole: "hub", omitDisabledNativeModels: true,
+        combos: { saved: { alias: slug, nativeAlias: true, targets: [] } } };
+      const disabled = { ...config, disabledModels: ["combo/saved"] };
+      const renamed = { ...disabled, combos: { other: config.combos.saved } };
+      const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
+      console.log(JSON.stringify([rows({ ...config, disabledModels: [slug] }), rows(disabled), rows(renamed),
+        catalogProjectionKey(disabled) !== catalogProjectionKey(renamed)]));
+    `);
+    expect(projected.status).toBe(0);
+    expect(JSON.parse(projected.stdout)).toEqual([["gpt-5.6-sol"], [], ["gpt-5.6-sol"], true]);
+  });
+
   test("hub preservation requires positive evidence that native Codex has no binding", () => {
     const path = join(codexHome, "config.toml");
     expect(codexPaths.hasUnboundCodexCatalog(path)).toBe(true);

@@ -1,3 +1,5 @@
+import { comboDisabledModelSelectors, comboPublicModelId } from "../combos/identifiers";
+import { hasOcxComboAuthorship } from "../codex/catalog/ownership";
 import { visibleAccountReplacementNatives, restoreAccountHiddenBareNatives } from "../codex/catalog/account-replacement-visibility";
 import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omission";
 import { slugEquivalenceKey } from "../providers/slug-codec";
@@ -20,7 +22,7 @@ import type { RawCatalog, RawEntry } from "../codex/catalog/parsing";
 
 import { discoveredNativeOpenAiModels } from "../codex/catalog/native-models";
 import { applyFullModelPickerOrder, buildCatalogEntriesFromObservedState } from "../codex/catalog/build-entries";
-import { applyNativeVisibility, desktopAllowlistSuppressedNativeSlugs, nativeContextLimits,
+import { isNativeAliasCatalogEntry, applyNativeVisibility, desktopAllowlistSuppressedNativeSlugs, nativeContextLimits,
     shouldIncludeNativeOpenAi, shouldIncludeAccountBoundNativeOpenAi, upstreamNativeEntry } from "../codex/catalog/metadata";
 import { websocketsEnabled } from "../config/feature-flags";
 import { resolveMultiAgentMode } from "../config/multi-agent-surface";
@@ -32,11 +34,18 @@ function disabledProviderNames(config: OcxConfig): string[] {
   return Object.keys(config.providers).filter(name => config.providers[name]?.disabled === true).sort();
 }
 
+function enabledComboSlugs(config: OcxConfig): string[] {
+  const disabled = new Set((config.disabledModels ?? []).map(slugEquivalenceKey));
+  return Object.entries(config.combos ?? {})
+    .filter(([id, combo]) => !comboDisabledModelSelectors(id, combo).some(key => disabled.has(slugEquivalenceKey(key))))
+    .map(([id, combo]) => comboPublicModelId(id, combo)).sort();
+}
+
 /** In-memory cache identity: only public projection policy, never credentials or full model rows. */
 export function catalogProjectionKey(config: OcxConfig): string {
   if (config.runtimeRole !== "hub") return "persisted";
   return JSON.stringify(["hub", discoveredNativeModelsGeneration(), nativeContextLimits(config),
-    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config),
+    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), enabledComboSlugs(config),
     [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
     config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
@@ -97,8 +106,12 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const selectors = shouldIncludeAccountBoundNativeOpenAi(config) ? visibleCodexAccountSelectors(config) : [];
   const eligibleSelectors = new Set(selectors);
   const disabledProviders = new Set(disabledProviderNames(config));
+  const combos = new Set(enabledComboSlugs(config));
   const retained = (catalog.models ?? []).flatMap(entry => {
     const slug = String(entry.slug);
+    if (isNativeAliasCatalogEntry(entry) || hasOcxComboAuthorship(entry)) {
+      return combos.has(slug) ? [entry] : [];
+    }
     const native = trustedAccountBoundNativeCatalogSlug(entry);
     const owner = slug.split("/", 1)[0]!;
     if (native !== undefined && !eligibleSelectors.has(owner)) return [];
