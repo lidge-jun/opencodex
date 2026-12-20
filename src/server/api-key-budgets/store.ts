@@ -82,6 +82,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS usage_days (${BUCKET_COLUMNS}) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS import_days (${BUCKET_COLUMNS}) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS held_written (request_id TEXT PRIMARY KEY, written_at INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS usage_aliases (
   key_id        TEXT NOT NULL,
   budget_id     TEXT NOT NULL,
@@ -94,6 +95,15 @@ CREATE INDEX IF NOT EXISTS usage_aliases_key ON usage_aliases (key_id, budget_id
 `;
 
 type BucketTable = "usage_days" | "import_days";
+
+/** How long the ids of written held requests are kept, so a held request replayed late is still skipped. */
+const HELD_WRITTEN_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** One request's consumption, held after a failed write until it can be written once. */
+export interface HeldRequestUsage {
+  requestId: string;
+  increments: readonly KeyUsageIncrement[];
+}
 
 /**
  * Register the store and the WAL sidecars that persist beside it, as the usage filter index does.
@@ -159,6 +169,7 @@ export class ApiKeyBudgetStore {
       }
       db.exec(SCHEMA);
       db.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)").run(SCHEMA_VERSION);
+      db.query("DELETE FROM held_written WHERE written_at < ?").run(Date.now() - HELD_WRITTEN_RETENTION_MS);
       // A store created here registered its names above; only a file a crash left needs this.
       if (existed) registerKeptSidecars(configDir, path);
       return new ApiKeyBudgetStore(db, path);
@@ -179,9 +190,13 @@ export class ApiKeyBudgetStore {
     })();
   }
 
-  /** Add increments to the live buckets, or to the staging table an import merges at the end. */
-  add(increments: readonly KeyUsageIncrement[], table: BucketTable = "usage_days"): void {
-    if (increments.length === 0) return;
+  /**
+   * Add increments to the live buckets, or to the staging table an import merges at the end.
+   * `heldRequestIds` names the held requests these increments belong to, recorded as written in the
+   * same transaction (`addHeldOnce`).
+   */
+  add(increments: readonly KeyUsageIncrement[], table: BucketTable = "usage_days", heldRequestIds: readonly string[] = []): void {
+    if (increments.length === 0 && heldRequestIds.length === 0) return;
     assertPrivateSqliteSidecars(this.path);
     const statement = this.db.query(`
       INSERT INTO ${table} (key_id, day, provider, model, ambiguous, requests, tokens, cost_micro_usd, unpriced_requests)
@@ -191,11 +206,27 @@ export class ApiKeyBudgetStore {
         tokens = tokens + excluded.tokens,
         cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd,
         unpriced_requests = unpriced_requests + excluded.unpriced_requests`);
+    const written = this.db.query("INSERT OR IGNORE INTO held_written (request_id, written_at) VALUES (?, ?)");
     this.db.transaction(() => {
       for (const increment of increments) {
         statement.run(increment.keyId, increment.day, increment.provider, increment.model, increment.ambiguous ? 1 : 0,
           increment.requests, increment.tokens, increment.costMicroUsd, increment.unpricedRequests);
       }
+      for (const requestId of heldRequestIds) written.run(requestId, Date.now());
+    })();
+  }
+
+  /**
+   * Write held requests in one transaction, each once: a request this store already recorded as
+   * written is skipped. A write retried after a crash, or replayed from `usage.jsonl` after a
+   * restart, therefore counts nothing twice.
+   */
+  addHeldOnce(requests: readonly HeldRequestUsage[]): void {
+    if (requests.length === 0) return;
+    const written = this.db.query<{ one: number }, [string]>("SELECT 1 AS one FROM held_written WHERE request_id = ?");
+    this.db.transaction(() => {
+      const pending = requests.filter(request => written.get(request.requestId) === null);
+      this.add(pending.flatMap(request => request.increments), "usage_days", pending.map(request => request.requestId));
     })();
   }
 

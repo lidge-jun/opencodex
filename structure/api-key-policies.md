@@ -247,14 +247,24 @@ store that cannot be opened reports every budget as `unavailable: "storage"`, so
 destinations fail closed with the temporary refusal, and both reads and recording retry the open
 after five seconds.
 A row whose write fails, or that arrives while the store cannot be opened, is not dropped: its
-increments are held in memory, merged per bucket, and written before the next write or fresh
-read. Until they land, the budgets of the keys they belong to read as `unavailable` and fail
-closed. `add` is one transaction, so a retried write counts nothing twice. Held increments do
-not survive a restart.
+increments are held in memory per request, and written before the next write or fresh read.
+Until they land, the budgets of the keys they belong to read as `unavailable` and fail closed.
+`addHeldOnce` writes held requests in one transaction and records their ids in `held_written`
+(kept 30 days), skipping an id already there, so a retried or replayed write counts nothing twice.
+Each change to what is held rewrites `api-key-budgets.unwritten.json` beside the store (request ids
+with their keys, and held aliases), and the file is removed once nothing is held. A run that
+finds the file replays it: an existing store reads those requests' rows back from `usage.jsonl`
+by request id and writes them through `addHeldOnce`, and until that lands their keys' budgets
+read `unavailable: "importing"` (`storage` after a failed replay, retried after five seconds). A
+request the ledger no longer has (its append failed too) cannot be counted, so the store records
+`held_lost` and `budgetHistory` reads `incomplete`. A store created by that run imports those
+rows like any other history, so the file is dropped instead. A file that cannot be saved leaves
+the held consumption in memory only, with a warning.
 A store created while consumption is held records the held rows' request ids as `import_skip`, and
 its history import leaves those rows out: the held consumption counts them once, whether their ledger
 append succeeded or not and wherever ledger retention moved them, and a restarted import reads the
-same list. Held consumption and aliases are dropped when the config home changes.
+same list, while the replay writes those rows. When the config home changes, held consumption and
+aliases leave memory and stay in the previous home's file.
 Migration aliases `carryApiKeyBudgetUsage` could not write are held the same way, written before
 held increments, and keep their keys' budgets `unavailable` until they land.
 

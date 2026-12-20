@@ -725,6 +725,119 @@ describe("API key budgets", () => {
     expect(apiKeyBudgetStatuses(renamed)[0]).toMatchObject({ used: 1, exhausted: true });
   });
 
+  describe("held consumption across a restart", () => {
+    const unwrittenFile = () => join(testHome, "api-key-budgets.unwritten.json");
+
+    /** Record one row while every budget write fails, then append it to the ledger or not. */
+    function recordWhileWritesFail(appended: boolean): PersistedUsageEntry {
+      const add = spyOn(ApiKeyBudgetStore.prototype, "add").mockImplementation(() => {
+        throw new Error("SQLITE_BUSY: database is locked");
+      });
+      const finalized = row();
+      try {
+        recordApiKeyUsage(finalized);
+      } finally {
+        add.mockRestore();
+      }
+      if (appended) appendUsageEntry(finalized);
+      return finalized;
+    }
+
+    test("a row whose write failed is replayed from the ledger after a restart, and its key fails closed until then", async () => {
+      const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total" }] });
+      apiKeyBudgetStatuses(entry);
+      await waitForApiKeyBudgetImportForTests();
+      recordWhileWritesFail(true);
+      expect(existsSync(unwrittenFile())).toBe(true);
+      // The process stops before the held write lands.
+      resetApiKeyBudgetRuntime();
+      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ exhausted: false, unavailable: "importing" });
+      expect(apiKeyBudgetExclusions(entry)?.[0]?.unavailable).toBe(true);
+      await waitForApiKeyBudgetImportForTests();
+      const [status] = apiKeyBudgetStatuses(entry);
+      expect(status).toMatchObject({ used: 1, exhausted: true });
+      expect(status?.unavailable).toBeUndefined();
+      expect(apiKeyBudgetHistoryState()).toBe("complete");
+      expect(existsSync(unwrittenFile())).toBe(false);
+      resetApiKeyBudgetRuntime();
+      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1, exhausted: true });
+    });
+
+    test("a held row written before a crash left its file behind is not counted again by the replay", async () => {
+      const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 5, period: "total" }] });
+      apiKeyBudgetStatuses(entry);
+      await waitForApiKeyBudgetImportForTests();
+      recordWhileWritesFail(true);
+      const saved = readFileSync(unwrittenFile(), "utf8");
+      try {
+        setSystemTime(new Date(Date.now() + 10_000));
+        expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1 });
+      } finally {
+        setSystemTime();
+      }
+      // The held write landed, then the process stopped before removing the file.
+      writeFileSync(unwrittenFile(), saved);
+      resetApiKeyBudgetRuntime();
+      apiKeyBudgetStatuses(entry);
+      await waitForApiKeyBudgetImportForTests();
+      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1, exhausted: false });
+      expect(existsSync(unwrittenFile())).toBe(false);
+    });
+
+    test("a held row the ledger never received is reported as missing history after a restart", async () => {
+      const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total" }] });
+      apiKeyBudgetStatuses(entry);
+      await waitForApiKeyBudgetImportForTests();
+      recordWhileWritesFail(false);
+      resetApiKeyBudgetRuntime();
+      apiKeyBudgetStatuses(entry);
+      await waitForApiKeyBudgetImportForTests();
+      const [status] = apiKeyBudgetStatuses(entry);
+      expect(status).toMatchObject({ used: 0, exhausted: false });
+      expect(status?.unavailable).toBeUndefined();
+      expect(apiKeyBudgetHistoryState()).toBe("incomplete");
+    });
+
+    test("a row held while no store could be opened is counted once by the import a restart starts", async () => {
+      const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
+      const foreign = new Database(path, { create: true });
+      foreign.exec("CREATE TABLE unrelated (value TEXT)");
+      foreign.close();
+      const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 3, period: "total" }] });
+      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ unavailable: "storage" });
+      const finalized = row();
+      recordApiKeyUsage(finalized);
+      appendUsageEntry(finalized);
+      resetApiKeyBudgetRuntime();
+      rmSync(path);
+      apiKeyBudgetStatuses(entry);
+      await waitForApiKeyBudgetImportForTests();
+      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1, exhausted: false });
+      expect(existsSync(unwrittenFile())).toBe(false);
+    });
+
+    test("migration aliases a failed write could not record are written after a restart", async () => {
+      const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total", model: "gpt-test" }] });
+      apiKeyBudgetStatuses(entry);
+      await waitForApiKeyBudgetImportForTests();
+      recordApiKeyUsage(row());
+      const renamed = key({ budgets: [{ ...entry.budgets![0]!, model: "gpt-renamed" }] });
+      const addAliases = spyOn(ApiKeyBudgetStore.prototype, "addAliases").mockImplementation(() => {
+        throw new Error("SQLITE_BUSY: database is locked");
+      });
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        carryApiKeyBudgetUsage({ apiKeys: [entry] }, { apiKeys: [renamed] });
+      } finally {
+        addAliases.mockRestore();
+        warn.mockRestore();
+      }
+      resetApiKeyBudgetRuntime();
+      expect(apiKeyBudgetStatuses(renamed)[0]).toMatchObject({ used: 1, exhausted: true });
+      expect(existsSync(unwrittenFile())).toBe(false);
+    });
+  });
+
   test("a history import that meets a locked database starts over instead of giving up on the history", async () => {
     appendUsageEntry(row());
     const commit = spyOn(ApiKeyBudgetStore.prototype, "commitImport");

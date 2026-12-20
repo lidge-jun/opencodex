@@ -7,7 +7,9 @@
  * that gets a budget creates the store and imports the history `usage.jsonl` still holds.
  * See structure/api-key-policies.md.
  */
+import { readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { atomicWriteFile, isMissingPathError } from "../../config/atomic-write";
 import { readConfigDiagnostics } from "../../config/diagnostics";
 import { getConfigDir } from "../../config/paths";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
@@ -21,8 +23,8 @@ import {
   budgetCoversDestination, budgetModelKey, budgetPeriodBounds, budgetProviderKey, sameBudgetProvider, utcDayKey, type BudgetExclusion,
 } from "./policy";
 import {
-  API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type KeyUsageAlias, type KeyUsageBucket,
-  type KeyUsageIncrement, type KeyUsageTotals,
+  API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore, type BudgetImportState, type HeldRequestUsage, type KeyUsageAlias,
+  type KeyUsageBucket, type KeyUsageIncrement, type KeyUsageTotals,
 } from "./store";
 
 /** A budget with its consumption over the current period. */
@@ -36,8 +38,9 @@ export interface ApiKeyBudgetStatus extends OcxApiKeyBudget {
   exhausted: boolean;
   /**
    * Consumption cannot be counted yet, so `used` is no measurement: `importing` until the history
-   * import commits, `storage` while storage cannot be read or a write is still held. Until then the
-   * budget closes what it covers with a temporary refusal, which never says it is exhausted.
+   * import commits or the requests a previous run held are replayed, `storage` while storage cannot
+   * be read, a write is still held, or that replay failed. Until then the budget closes what it
+   * covers with a temporary refusal, which never says it is exhausted.
    */
   unavailable?: "importing" | "storage";
   /**
@@ -54,6 +57,8 @@ const UNAVAILABLE_RETRY_MS = 5_000;
 const IMPORT_BATCH_SIZE = 500;
 /** Wait before a history import that met a locked database starts over. */
 const IMPORT_RETRY_MS = 1_000;
+/** Beside the store: what is held, so a restart replays it. See `saveUnwritten`. */
+const UNWRITTEN_FILENAME = "api-key-budgets.unwritten.json";
 
 interface StoreSlot {
   home: string;
@@ -65,19 +70,26 @@ interface StoreSlot {
 let slot: StoreSlot | null = null;
 let importRun: Promise<void> | null = null;
 /**
- * Consumption and migration aliases a failed write could not record, the consumption merged per
- * bucket. They are written before anything newer, and until they are, the budgets of the keys they
- * belong to read as unavailable. Each write is one transaction, so a failed attempt wrote nothing
- * and retrying it counts nothing twice. They do not survive a restart.
+ * Consumption a failed write could not record, per request with its key, and migration aliases
+ * likewise. They are written before anything newer, and until they are, the budgets of the keys
+ * they belong to read as unavailable. Each request is written once (`addHeldOnce`), so a retried
+ * write counts nothing twice. What is held is saved to the unwritten file, so a restart replays it.
+ * A store created while requests are held records their ids as `import_skip`, and its history import
+ * leaves those rows out: the held consumption counts them, whether their ledger append succeeded or
+ * not, and wherever ledger retention moved them.
  */
-const unwritten = new Map<string, KeyUsageIncrement>();
+const unwritten = new Map<string, { keyId: string; increments: readonly KeyUsageIncrement[] }>();
 const unwrittenAliases: KeyUsageAlias[] = [];
 /**
- * The request ids of the rows whose consumption is held. A store created while they are held records
- * them as `import_skip`, and its history import leaves those rows out: the held consumption counts
- * them, whether their ledger append succeeded or not, and wherever ledger retention moved them.
+ * The requests a previous run still held when it stopped, request id to key id, read from the
+ * unwritten file once per home (null until then); the aliases the file names join
+ * `unwrittenAliases`. Their rows are replayed from `usage.jsonl` and written once each, and until
+ * then the budgets of their keys read as unavailable.
  */
-const heldRequestIds = new Set<string>();
+let heldBeforeRestart: Map<string, string> | null = null;
+let replayRun: Promise<void> | null = null;
+/** When the last replay failed; the next is tried only after UNAVAILABLE_RETRY_MS. */
+let replayFailedAt: number | undefined;
 /** Per key: its statuses, and the aliases they were read with so recorded rows can be folded in. */
 const statusCache = new Map<string, {
   signature: string;
@@ -95,6 +107,7 @@ const statusCache = new Map<string, {
 function currentStore(create: boolean): ApiKeyBudgetStore | null {
   const home = getConfigDir();
   if (slot && slot.home !== home) resetApiKeyBudgetRuntime();
+  const earlierRun = readHeldBeforeRestart();
   if (slot?.store) return slot.store;
   if (slot && slot.failedAt === undefined && !create) return null;
   if (slot?.failedAt !== undefined && Date.now() - slot.failedAt < UNAVAILABLE_RETRY_MS) return null;
@@ -113,13 +126,19 @@ function currentStore(create: boolean): ApiKeyBudgetStore | null {
         import_offset: String(revision?.size ?? 0),
         import_identity: usageLogIdentityKey(revision),
         // Rows whose consumption is held are counted when it is written, never by the import.
-        import_skip: JSON.stringify([...heldRequestIds]),
+        import_skip: JSON.stringify([...unwritten.keys()]),
       });
+      // The rows a previous run held are in the ledger below the offset, so the import counts them.
+      if (earlierRun.size > 0) {
+        earlierRun.clear();
+        saveUnwritten();
+      }
       startImport(store);
     } else if (state === "pending") {
       // An import a previous process did not finish starts over from its staging table.
       startImport(store);
     }
+    startReplay(store);
     return store;
   } catch {
     slot = { home, store: null, failedAt: Date.now() };
@@ -154,6 +173,105 @@ function startImport(store: ApiKeyBudgetStore): void {
 function isSqliteBusy(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" && (code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED"));
+}
+
+function unwrittenPath(): string {
+  return join(getConfigDir(), UNWRITTEN_FILENAME);
+}
+
+function isUsageAliasSide(value: unknown): value is KeyUsageAlias["from"] {
+  if (typeof value !== "object" || value === null) return false;
+  const { provider, model } = value as Record<string, unknown>;
+  return (provider === undefined || typeof provider === "string") && (model === undefined || typeof model === "string");
+}
+
+function isUsageAlias(value: unknown): value is KeyUsageAlias {
+  if (typeof value !== "object" || value === null) return false;
+  const alias = value as Record<string, unknown>;
+  return typeof alias.keyId === "string" && typeof alias.budgetId === "string" && isUsageAliasSide(alias.from) && isUsageAliasSide(alias.to);
+}
+
+/**
+ * What a previous run in this home still held when it stopped, read from the unwritten file once.
+ * A file that cannot be parsed is reported and read as empty; it is only ever written whole.
+ */
+function readHeldBeforeRestart(): Map<string, string> {
+  if (heldBeforeRestart) return heldBeforeRestart;
+  const held = new Map<string, string>();
+  heldBeforeRestart = held;
+  let saved: unknown;
+  try {
+    saved = JSON.parse(readFileSync(unwrittenPath(), "utf8"));
+  } catch (error) {
+    if (!isMissingPathError(error)) {
+      console.warn("[api-key-budgets] consumption held before the last restart cannot be read: " + (error instanceof Error ? error.message : String(error)));
+    }
+    return held;
+  }
+  const { requests, aliases } = typeof saved === "object" && saved !== null ? saved as Record<string, unknown> : {};
+  for (const request of Array.isArray(requests) ? requests as unknown[] : []) {
+    const { requestId, keyId } = typeof request === "object" && request !== null ? request as Record<string, unknown> : {};
+    if (typeof requestId === "string" && typeof keyId === "string") held.set(requestId, keyId);
+  }
+  unwrittenAliases.push(...(Array.isArray(aliases) ? aliases as unknown[] : []).filter(isUsageAlias));
+  return held;
+}
+
+/**
+ * Save what is held to the unwritten file beside the store, or remove the file once nothing is.
+ * Never throws: a file that cannot be saved leaves the held consumption in memory only, and a
+ * warning says it will not survive a restart.
+ */
+function saveUnwritten(): void {
+  const earlierRun = readHeldBeforeRestart();
+  const requests = [
+    ...[...unwritten].map(([requestId, held]) => ({ requestId, keyId: held.keyId })),
+    ...[...earlierRun].map(([requestId, keyId]) => ({ requestId, keyId })),
+  ];
+  try {
+    if (requests.length === 0 && unwrittenAliases.length === 0) unlinkSync(unwrittenPath());
+    else atomicWriteFile(unwrittenPath(), JSON.stringify({ requests, aliases: unwrittenAliases }) + "\n");
+  } catch (error) {
+    if (isMissingPathError(error)) return;
+    console.warn("[api-key-budgets] held consumption could not be saved and will not survive a restart: "
+      + (error instanceof Error ? error.message : String(error)));
+  }
+}
+
+/** Start replaying what a previous run held, unless it runs already or failed less than UNAVAILABLE_RETRY_MS ago. */
+function startReplay(store: ApiKeyBudgetStore): void {
+  const requests = new Map(heldBeforeRestart);
+  if (replayRun || requests.size === 0) return;
+  if (replayFailedAt !== undefined && Date.now() - replayFailedAt < UNAVAILABLE_RETRY_MS) return;
+  const run = replayHeld(store, requests).then(
+    () => { replayFailedAt = undefined; },
+    () => { replayFailedAt = Date.now(); },
+  ).finally(() => {
+    if (replayRun === run) replayRun = null;
+    statusCache.clear();
+  });
+  replayRun = run;
+}
+
+/**
+ * Write the requests a previous run held, read again from `usage.jsonl` by request id, each once.
+ * A request whose row the ledger no longer has (its append failed too, or retention dropped it)
+ * cannot be counted, so the store records that history is missing (`held_lost`).
+ */
+async function replayHeld(store: ApiKeyBudgetStore, requests: ReadonlyMap<string, string>): Promise<void> {
+  const found = new Map<string, KeyUsageIncrement[]>();
+  await scanUsageLedgerCooperatively({
+    onEntry: entry => {
+      if (!requests.has(entry.requestId)) return;
+      found.set(entry.requestId, [...(found.get(entry.requestId) ?? []), ...usageIncrements(entry)]);
+    },
+  });
+  if (slot?.store !== store) return;
+  const replayed: HeldRequestUsage[] = [...found].map(([requestId, increments]) => ({ requestId, increments }));
+  store.addHeldOnce(replayed);
+  if (found.size < requests.size) store.setMeta({ held_lost: "1" });
+  for (const requestId of requests.keys()) heldBeforeRestart?.delete(requestId);
+  saveUnwritten();
 }
 
 /** The request ids a store's history import leaves out, as its creation recorded them. */
@@ -346,8 +464,7 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
     if (!store || !writeUnwritten(store)) throw new Error("api-key budget storage unavailable");
     store.add(increments);
   } catch {
-    // An open store recorded its import boundary already; only a store yet to be opened needs ids.
-    holdUnwritten(store ? undefined : entry.requestId, increments);
+    holdUnwritten(entry.requestId, entry.apiKeyId, increments);
     statusCache.delete(entry.apiKeyId);
     return;
   }
@@ -358,19 +475,10 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
   }
 }
 
-function holdUnwritten(requestId: string | undefined, increments: readonly KeyUsageIncrement[]): void {
-  if (requestId !== undefined && increments.length > 0) heldRequestIds.add(requestId);
-  for (const increment of increments) {
-    const bucket = [increment.keyId, increment.day, increment.provider, increment.model, increment.ambiguous ? "1" : "0"].join("\u0000");
-    const held = unwritten.get(bucket);
-    unwritten.set(bucket, held ? {
-      ...held,
-      requests: held.requests + increment.requests,
-      tokens: held.tokens + increment.tokens,
-      costMicroUsd: held.costMicroUsd + increment.costMicroUsd,
-      unpricedRequests: held.unpricedRequests + increment.unpricedRequests,
-    } : { ...increment });
-  }
+function holdUnwritten(requestId: string, keyId: string, increments: readonly KeyUsageIncrement[]): void {
+  if (increments.length === 0) return;
+  unwritten.set(requestId, { keyId, increments: [...(unwritten.get(requestId)?.increments ?? []), ...increments] });
+  saveUnwritten();
 }
 
 /** Write the held aliases, then the held consumption. Returns whether nothing is left. */
@@ -382,19 +490,19 @@ function writeUnwritten(store: ApiKeyBudgetStore | null): boolean {
       store.addAliases(unwrittenAliases);
       unwrittenAliases.length = 0;
     }
-    store.add([...unwritten.values()]);
+    store.addHeldOnce([...unwritten].map(([requestId, held]) => ({ requestId, increments: held.increments })));
   } catch {
     return false;
   }
   unwritten.clear();
-  heldRequestIds.clear();
+  saveUnwritten();
   return true;
 }
 
 /** Whether a key has consumption or aliases still waiting to be written. */
 function hasUnwritten(keyId: string): boolean {
   return unwrittenAliases.some(alias => alias.keyId === keyId)
-    || [...unwritten.values()].some(increment => increment.keyId === keyId);
+    || [...unwritten.values()].some(held => held.keyId === keyId);
 }
 
 /**
@@ -545,12 +653,16 @@ export function apiKeyBudgetStatuses(
 
 /**
  * Why a key's budgets cannot be counted now, if they cannot. Consumption or aliases still held after
- * a failed write are missing from the store, and a pending history import has not added the key's
- * earlier consumption yet.
+ * a failed write are missing from the store, so are the requests a previous run held until their
+ * replay lands, and a pending history import has not added the key's earlier consumption yet.
  */
 function unavailableReason(store: ApiKeyBudgetStore | null, keyId: string): ApiKeyBudgetStatus["unavailable"] {
   if (!writeUnwritten(store) && hasUnwritten(keyId)) return "storage";
   if (!store) return "storage";
+  if ([...(heldBeforeRestart?.values() ?? [])].includes(keyId)) {
+    startReplay(store);
+    return replayFailedAt === undefined ? "importing" : "storage";
+  }
   try {
     return store.getMeta("import_state") === "pending" ? "importing" : undefined;
   } catch {
@@ -641,6 +753,7 @@ export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after
     store.addAliases(aliases);
   } catch (error) {
     unwrittenAliases.push(...aliases);
+    saveUnwritten();
     console.warn(
       "[api-key-budgets] re-pointed budgets read as unavailable until the consumption recorded under their previous provider or model can be carried over: "
       + (error instanceof Error ? error.message : String(error)),
@@ -648,11 +761,16 @@ export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after
   }
 }
 
-/** Whether the history import is done, running, or could not be trusted. Undefined without a store. */
+/**
+ * Whether the history import is done, running, or could not be trusted. Undefined without a store.
+ * A request a previous run held whose row could not be replayed also makes the history incomplete.
+ */
 export function apiKeyBudgetHistoryState(): "complete" | "importing" | "incomplete" | undefined {
   try {
-    const state = currentStore(false)?.getMeta("import_state");
+    const store = currentStore(false);
+    const state = store?.getMeta("import_state");
     if (state === "pending") return "importing";
+    if (state === "complete" && store?.getMeta("held_lost") === "1") return "incomplete";
     return state === "complete" || state === "incomplete" ? state : undefined;
   } catch {
     return "incomplete";
@@ -666,11 +784,13 @@ export function resetApiKeyBudgetRuntime(): void {
   statusCache.clear();
   unwritten.clear();
   unwrittenAliases.length = 0;
-  heldRequestIds.clear();
+  heldBeforeRestart = null;
+  replayFailedAt = undefined;
 }
 
 /** Test seam: resolves once the running history import, if any, has finished. */
 export async function waitForApiKeyBudgetImportForTests(): Promise<void> {
   await importRun;
+  await replayRun;
 }
 

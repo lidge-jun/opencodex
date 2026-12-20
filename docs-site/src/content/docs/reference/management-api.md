@@ -857,10 +857,13 @@ In `GET /api/keys`, and in the key returned by `POST` and `PATCH`, each budget r
 fields and adds its state: `used` in the budget's own unit, `unpricedRequests` (requests with usage
 but no known price, counted as $0), `periodStart` and `resetsAt` (ISO instants, `null` for a
 `total` budget), and `exhausted`. `unavailable` says that usage cannot be counted yet, so `used`
-is no measurement: `importing` while earlier consumption is still being imported, `storage` when
+is no measurement: `importing` while earlier consumption is still being imported, or while requests
+whose budget write failed before a restart are read back from `usage.jsonl`, `storage` when
 budget storage cannot be read. Until then the budget refuses what it covers with a temporary
 `code: key_budget_usage_unavailable`, never as exhausted, so the holder waits and retries instead
-of asking for a higher limit. `ambiguous` is earlier consumption, in the budget's unit, that was
+of asking for a higher limit. A budget is checked when a request is admitted and nothing is
+reserved, so requests already running when it runs out still finish and can carry `used` past
+`limit`. `ambiguous` is earlier consumption, in the budget's unit, that was
 logged as `openai-<name>` before requests recorded the provider they were routed to, while
 `<name>` is a configured Codex account namespace. It may belong to that namespace of `openai` or to
 a provider of that name, so it is shown apart and neither counted in `used` nor enforced, unless
@@ -872,8 +875,9 @@ a key with budgets is read. `importing` means consumption recorded in `usage.jso
 moment is still being added, and every budget reads `unavailable: "importing"` until it is.
 `complete` means the import finished.
 `incomplete` means the import could not read all of that history: the usage ledger changed
-during the import, a row in it could not be read, or the import failed. Earlier consumption may
-be missing from `used`.
+during the import, a row in it could not be read, or the import failed. It also means a request
+whose budget write failed before a restart was missing from `usage.jsonl` when it was read back.
+Earlier consumption may be missing from `used`.
 
 ### Protocol paths
 
