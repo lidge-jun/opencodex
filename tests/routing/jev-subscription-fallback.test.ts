@@ -120,6 +120,10 @@ describe("JEV subscription exhaustion gate", () => {
     expect(allowed(config, spec, paid, { resolveTarget: routeConcreteModel, paidConsent: false })).toBe(false);
     expect(allowed(config, spec, subscription)).toBe(false);
     expect(allowed(config, combo([subscription, paid], { allowMeteredTargets: true, jevSubscriptionFallback: false }), paid)).toBe(false);
+    const unmarked = { provider: "openai-apikey", model: OPENAI_MODEL };
+    const unmarkedSpec = combo([subscription, unmarked], { allowMeteredTargets: true });
+    expect(allowed(config, unmarkedSpec, unmarked, { resolveTarget: routeConcreteModel, paidConsent: false })).toBe(false);
+    expect(allowed(config, unmarkedSpec, unmarked, { resolveTarget: routeConcreteModel, paidConsent: true })).toBe(true);
   });
 
   test("an exhausted different account or different model never qualifies the paid target", () => {

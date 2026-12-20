@@ -110,6 +110,8 @@ export function jevSubscriptionTargetAllowed(
     actual?: RouteResult;
     selectedModel?: string;
     peerEligible?: (target: OcxComboTarget, route: RouteResult) => boolean;
+    /** Request-local confirmed exhaustion from a failed subscription attempt on this route. */
+    confirmedExhausted?: (route: RouteResult) => boolean;
     onPaidSource?: (route: RouteResult) => void;
     now?: number;
   },
@@ -125,7 +127,9 @@ export function jevSubscriptionTargetAllowed(
     const intended = channel(planned, member);
     if (!actual || !intended || actual.kind !== intended.kind) return false;
     const now = options.now ?? Date.now();
-    if (actual.kind === "subscription") return !spent(config, planned, actual.pair, now);
+    const exhausted = (candidate: RouteResult, pair: Pair) => spent(config, candidate, pair, now)
+      || options.confirmedExhausted?.(candidate) === true;
+    if (actual.kind === "subscription") return !exhausted(planned, actual.pair);
     if (actual.kind !== "api") return true;
     if (!options.paidConsent || (options.selectedModel !== undefined && options.selectedModel !== route.modelId)) return false;
     let matched: RouteResult | undefined;
@@ -135,7 +139,7 @@ export function jevSubscriptionTargetAllowed(
       if (peer.provider !== resolved.providerName || resolved.modelId !== route.modelId) continue;
       const subscription = channel(resolved, peer);
       if (subscription?.kind !== "subscription" || subscription.pair !== actual.pair) continue;
-      if (!spent(config, resolved, subscription.pair, now)) return false;
+      if (!exhausted(resolved, subscription.pair)) return false;
       if (options.peerEligible?.(peer, resolved) !== false) matched ??= resolved;
     }
     if (matched) options.onPaidSource?.(matched);

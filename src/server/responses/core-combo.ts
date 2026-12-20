@@ -350,6 +350,7 @@ export async function executeComboResponses(
   let peerEligible: ((target: OcxComboTarget, route: RouteResult) => boolean) | undefined;
   let selectedModel: string | undefined;
   let paidRetryBlocked = false;
+  const confirmedExhaustedRoutes = new Set<string>();
   const liveCombo = () => liveConfig.combos?.[comboId];
   const subscriptionAllowed = (
     target: (typeof combo.targets)[number], actual?: RouteResult, onPaidSource?: (route: RouteResult) => void,
@@ -361,6 +362,7 @@ export async function executeComboResponses(
     const allowed = (configForCheck: OcxConfig, comboForCheck: Parameters<typeof jevSubscriptionTargetAllowed>[1]) =>
       jevSubscriptionTargetAllowed(configForCheck, comboForCheck, target, {
         resolveTarget: routeConcreteModel, actual, paidConsent, selectedModel, peerEligible, onPaidSource,
+        confirmedExhausted: route => confirmedExhaustedRoutes.has(`${route.providerName}\0${route.modelId}`),
       });
     if (jevSubscriptionFallback(live) && !allowed(liveConfig, live)) return false;
     if (admittedJevFallback && !allowed(requestStartComboConfig(config, comboId, admissionSnapshot.rawCombo), admissionSnapshot.rawCombo)) return false;
@@ -1732,6 +1734,9 @@ export async function executeComboResponses(
     // outcome is ambiguous. Neither permits another target, regardless of the HTTP status.
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
     const confirmedExhaustion = (combo.quotaOnlyFallback || admittedJevFallback) && confirmedComboExhaustion(failure);
+    if (admittedJevFallback && confirmedExhaustion && !childDestinationMoved()
+      && comboAccountExhaustionCanAdvance(config, failedRoute, failure.response, childLog.accountLogLabel, Date.now(), resolvedAuth))
+      confirmedExhaustedRoutes.add(`${failedRoute.providerName}\0${failedRoute.modelId}`);
     if (admittedJevFallback && (!confirmedExhaustion || childDestinationMoved())) paidRetryBlocked = true;
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
       ? "stop"

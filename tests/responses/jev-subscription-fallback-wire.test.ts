@@ -182,4 +182,18 @@ describe("JEV subscription fallback wire contract", () => {
     expect(offered).toEqual([[SUBSCRIPTION]]);
     expect(sent.map(row => row.kind)).toEqual(["subscription"]);
   });
+
+  test("confirmed subscription exhaustion on this request permits the consented paid fallback", async () => {
+    const cfg = config();
+    reconcileJevQuotaActivation(cfg);
+    subscriptionResponse = () => Response.json(
+      { error: { type: "rate_limit_error", code: "insufficient_quota", message: "Quota exhausted" } },
+      { status: 429, headers: { "Retry-After": "30" } },
+    );
+    const response = await post(cfg);
+    expect(response.status).toBe(200);
+    expect(offered).toEqual([[SUBSCRIPTION]]);
+    expect(sent.map(row => row.kind)).toEqual(["subscription", "paid"]);
+    expect(sent.at(-1)!.body.service_tier).toBeUndefined();
+  });
 });
