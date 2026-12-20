@@ -264,12 +264,15 @@ import { resolveProviderHeaders } from "../../providers/provider-header-resolve"
  * Every compact send carries the configured headers. When a Codex selection supplied the forwarded
  * set (bearer, account id, installation and turn metadata, attestation and the rest), those headers
  * stay with the selection: a configured default never replaces or restores them. An API-key send has
- * no selection, so every configured header applies.
+ * no selection, so every configured header applies except the ChatGPT credential identity, which
+ * never belongs on an API-key request (the key sets authorization).
  */
 const SELECTION_OWNED_HEADERS = new Set(FORWARD_HEADERS.map(name => name.toLowerCase()));
+const CREDENTIAL_IDENTITY_HEADERS = new Set(["authorization", "chatgpt-account-id"]);
 function applyConfiguredCompactHeaders(headers: Headers, provider: Pick<OcxProviderConfig, "headers">, selectionOwned = true): void {
   for (const [name, value] of Object.entries(resolveProviderHeaders(provider.headers))) {
-    if (!selectionOwned || !SELECTION_OWNED_HEADERS.has(name.toLowerCase())) headers.set(name, value);
+    const owned = selectionOwned ? SELECTION_OWNED_HEADERS : CREDENTIAL_IDENTITY_HEADERS;
+    if (!owned.has(name.toLowerCase())) headers.set(name, value);
   }
 }
 

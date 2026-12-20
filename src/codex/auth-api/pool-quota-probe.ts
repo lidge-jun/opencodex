@@ -71,6 +71,10 @@ let quotaDispatchSequence = 0;
 // Shared native-main ownership permits concurrent usage readers. Only a later
 // successfully published response advances this fence; failed reads do not win.
 let mainQuotaPublishedSequence = 0;
+// Credits balances are ordered separately: every parsed ordinary main reading (usage or credits)
+// advances this fence, so a credits-only answer supersedes an older balance lookup without fencing
+// out an older Reserve or hard-lock usage measurement.
+let mainCreditsPublishedSequence = 0;
 
 export function nextQuotaDispatchSequence(): number {
   return ++quotaDispatchSequence;
@@ -86,6 +90,14 @@ export function isQuotaDispatchCurrent(sequence: number): boolean {
 
 export function publishQuotaDispatch(sequence: number): void {
   if (sequence > mainQuotaPublishedSequence) mainQuotaPublishedSequence = sequence;
+}
+
+export function isMainCreditsDispatchCurrent(sequence: number): boolean {
+  return sequence >= mainCreditsPublishedSequence;
+}
+
+export function publishMainCreditsDispatch(sequence: number): void {
+  if (sequence > mainCreditsPublishedSequence) mainCreditsPublishedSequence = sequence;
 }
 
 export interface PoolQuotaProbeEvidence {

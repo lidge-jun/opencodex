@@ -852,7 +852,7 @@ async function anthropicPriority(
   if ("error" in target) return usage(`Error: ${target.error}`);
   const row = rows.find(candidate => (candidate as { id?: unknown } | null)?.id === target.id) as { priority?: unknown };
   if (typeof row.priority !== "number") {
-    return apiError({}, "proxy does not support Anthropic account selection order; upgrade and restart it", 400);
+    return apiError({}, "proxy does not support Anthropic account selection order; upgrade and restart it", list.status);
   }
   const report = (value: number, verb: string) => {
     if (wantsJson) console.log(JSON.stringify({ ok: true, provider: name, id: target.id, priority: value, preset: priorityPresetName(value) }, null, 2));
@@ -867,7 +867,7 @@ async function anthropicPriority(
   if (response.status !== 200) return apiError(response.json, `failed to set selection order for ${requested}`, response.status);
   const applied = parseAccountPriority(response.json.priority);
   if (response.json.provider !== name || response.json.accountId !== target.id || applied === null) {
-    return apiError({}, "invalid account selection order response", 400);
+    return apiError({}, "invalid account selection order response", response.status);
   }
   report(applied, "is now");
   console.error("While the pool is enabled, takes effect from the next new session or recovery; sessions already bound to an account keep it.");
