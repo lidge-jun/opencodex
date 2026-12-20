@@ -22,6 +22,7 @@ import { applyCommandCodeProviderSessionHeader, claudeMetadataCacheKey } from ".
 import { applyClaudeToolPrefix, CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../../oauth/anthropic";
 import { credentialDomainFor, opaqueStateForDestination } from "../../protocols/opaque-state";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
+import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
 import {
   anthropicBaseRequestHeaders,
   applyAnthropicKeyAuth,
@@ -314,10 +315,11 @@ export function buildAnthropicMessagesPassthroughRequest(
   if (oauth) applyAnthropicOAuthAuth(headers, provider.apiKey, resolvedSessionKey);
   else applyAnthropicKeyAuth(headers, provider);
   // Operator-configured provider headers apply exactly as the adapter applies them.
-  if (provider.headers) {
-    const configured = new Set(Object.keys(provider.headers).map(name => name.toLowerCase()));
+  const providerHeaders = resolveProviderHeaders(provider.headers);
+  if (Object.keys(providerHeaders).length > 0) {
+    const configured = new Set(Object.keys(providerHeaders).map(name => name.toLowerCase()));
     for (const name of Object.keys(headers)) if (configured.has(name.toLowerCase())) delete headers[name];
-    Object.assign(headers, provider.headers);
+    Object.assign(headers, providerHeaders);
   }
   applyCommandCodeProviderSessionHeader(headers, url, {
     incomingHeaders: options.incomingHeaders,
@@ -331,7 +333,7 @@ export function buildAnthropicMessagesPassthroughRequest(
       throw new Error("native OAuth serving credential was overridden by provider headers");
     }
   }
-  if (domain?.firstPartyAnthropic) applyAnthropicClientIdentity(headers, options.clientIdentity, provider.headers);
+  if (domain?.firstPartyAnthropic) applyAnthropicClientIdentity(headers, options.clientIdentity, providerHeaders);
   const betas = allowlistAnthropicBetas(options.callerAnthropicBeta, domain?.firstPartyAnthropic ? "first-party" : "compatible",
     { inlineTools: hasInlineToolChanges(wireBody), observedNativeClient: hasObservedAnthropicClientIdentity(options.clientIdentity) });
   mergeAnthropicBetaHeader(headers, betas.betas);
