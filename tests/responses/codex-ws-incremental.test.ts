@@ -129,6 +129,157 @@ test('a full history above WS frame limit can produce a small delta on an establ
   expect(codexWsCreateFrameExceedsLimit(delta.frameText)).toBe(false);
   forget(session);
 });
+test('a completed media prefix above 64 MiB retains compact keys and the delta keeps its full recovery frame', () => {
+  const session = {};
+  const payload = 'A'.repeat(8 * 1024 * 1024);
+  const image = { type: 'input_image', image_url: 'data:image/png;base64,' + payload };
+  const audio = { type: 'input_audio', audio_url: 'data:audio/wav;base64,' + payload };
+  const input = Array.from({ length: 4 }, () => ({ type: 'message', role: 'user', content: [image, audio] }));
+  const before = stats().overMemoryLimit;
+  const first = prepare(session, frame(input))!;
+  expect(first.fullBytes).toBeGreaterThan(64 * 1024 * 1024);
+  complete(first, { id: 'resp-large', status: 'completed', output: [answer] });
+  expect(stats().overMemoryLimit).toBe(before);
+  expect(stats().retainedSessions).toBe(1);
+  expect(stats().retainedBytes).toBeLessThan(4096);
+  const next = message('user', 'one more');
+  const full = frame([...input, answer, next]);
+  const follow = prepare(session, full)!;
+  expect(follow.delta).toBe(true);
+  expect(follow.fullFrameText === full).toBe(true);
+  expect(follow.fullBytes).toBe(Buffer.byteLength(full));
+  expect(JSON.parse(follow.frameText)).toEqual({ ...envelope, previous_response_id: 'resp-large', input: [next] });
+  expect(stats().retainedBytes).toBe(0);
+});
+
+test('text that exceeds the same 64 MiB budget still cannot seed a delta', () => {
+  const before = stats().overMemoryLimit;
+  const plan = prepare({}, frame([message('user', 'A'.repeat(64 * 1024 * 1024))]))!;
+  expect(plan.retainable).toBe(false);
+  complete(plan, { id: 'resp-large-text', status: 'completed', output: [] });
+  expect(stats().overMemoryLimit).toBe(before + 1);
+  expect(stats().retainedSessions).toBe(0);
+});
+
+test('only the inline payload is compact, with exact settings, neighboring text and tool arguments', () => {
+  const session = {};
+  const payload = 'A'.repeat(8192);
+  const image = { type: 'input_image', image_url: 'data:image/png;base64,' + payload, detail: 'original' };
+  const caption = { type: 'input_text', text: 'caption-' + payload };
+  const input = { type: 'message', role: 'user', content: [caption, image] };
+  const settings = { instructions: '保留'.repeat(3000) };
+  const call = { type: 'function_call', call_id: 'call-a', name: 'run', arguments: 'a'.repeat(8192) };
+  const next = { type: 'function_call_output', call_id: 'call-a', output: 'done' };
+  const first = prepare(session, frame([input], settings))!;
+  const key = first.items[0]!;
+  expect(key).toContain(caption.text);
+  expect(key).toContain('data:image/png;base64,');
+  expect(key).not.toContain(image.image_url);
+  expect(key).toContain('"detail":"original"');
+  expect(first.envelope).toContain(settings.instructions);
+  const tag = key.match(/#8192:[a-f0-9]{64}:/)?.[0];
+  expect(tag).toBeDefined();
+  const acknowledge = () => complete(first, { id: 'resp-call', status: 'completed',
+    output: [{ ...call, id: 'server-only', status: 'completed' }] });
+  acknowledge();
+  const follow = prepare(session, frame([input, call, next], settings))!;
+  expect(follow.delta).toBe(true);
+  expect(follow.items[1]).toContain(call.arguments);
+  expect(JSON.parse(follow.frameText).input).toEqual([next]);
+  for (const [edited, output, options, caller] of [
+    [{ ...input, content: [caption, { ...image, detail: 'low' }] }, call, settings, ALICE],
+    [{ ...input, content: [caption, { ...image, image_url: 'data:image/gif;base64,' + payload }] }, call, settings, ALICE],
+    [{ ...input, content: [caption, { ...image, image_url: tag + '"data:image/png;base64,"' }] }, call, settings, ALICE],
+    [{ ...input, content: [image, caption] }, call, settings, ALICE],
+    [{ ...input, content: [{ ...caption, text: caption.text + '!' }, image] }, call, settings, ALICE],
+    [input, { ...call, arguments: call.arguments.slice(0, -1) + 'b' }, settings, ALICE],
+    [input, call, { instructions: settings.instructions.slice(0, -1) + '变' }, ALICE],
+    [input, call, settings, 'principal:bob'],
+  ] as const) {
+    acknowledge();
+    const raw = frame([edited, output, next], options);
+    const plan = prepare(session, raw, caller)!;
+    expect(plan.delta).toBe(false);
+    expect(plan.frameText).toBe(raw);
+  }
+});
+
+for (const [label, field, prefix, wrap] of [
+  ['image', 'image_url', 'data:image/png;base64,', (url: string) =>
+    ({ role: 'user', content: [{ type: 'input_image', image_url: url }] })],
+  ['audio', 'audio_url', 'data:audio/wav;base64,', (url: string) =>
+    ({ type: 'message', role: 'user', content: [{ type: 'input_audio', audio_url: url }] })],
+  ['tool audio', 'audio_url', 'data:audio/mpeg;base64,', (url: string) =>
+    ({ type: 'function_call_output', call_id: 'a', output: [{ type: 'input_audio', audio_url: url }] })],
+  ['raw audio', 'audio_url', '', (url: string) =>
+    ({ type: 'custom_tool_call_output', call_id: 'b', output: [{ type: 'input_audio', audio_url: url, format: 'wav' }] })],
+  ['video', 'video_url', 'data:video/mp4;base64,', (url: string) =>
+    ({ type: 'message', role: 'user', content: [{ type: 'input_video', video_url: url }] })],
+  ['screenshot', 'image_url', 'data:image/png;base64,', (url: string) =>
+    ({ type: 'computer_call_output', call_id: 'c', output: { type: 'computer_screenshot', image_url: url } })],
+] as const) {
+  test(`matching inline ${label} permits a delta, a one-byte edit requires the original full create`, () => {
+    const session = {};
+    const url = prefix + 'A'.repeat(8192);
+    const input = wrap(url);
+    const first = prepare(session, frame([input]))!;
+    expect(first.items[0]).toContain('"' + field + '":#8192:');
+    expect(first.items[0]).not.toContain(url);
+    const done = { id: 'resp-media', status: 'completed', output: [answer] };
+    complete(first, done);
+    const next = message('user', 'next');
+    const follow = prepare(session, frame([input, answer, next]))!;
+    expect(follow.delta).toBe(true);
+    expect(JSON.parse(follow.frameText).input).toEqual([next]);
+    complete(first, done);
+    const raw = frame([wrap(url.slice(0, -1) + 'B'), answer, next]);
+    const edit = prepare(session, raw)!;
+    expect(edit.delta).toBe(false);
+    expect(edit.frameText).toBe(raw);
+  });
+}
+
+test('audio format and original URL header stay significant even for identical encoded bytes', () => {
+  const session = {};
+  const payload = 'A'.repeat(4100);
+  const audio = (format: string, header = '') => ({ role: 'user', content: [
+    { type: 'input_audio', format, audio_url: header + payload },
+  ] });
+  const first = prepare(session, frame([audio('wav')]))!;
+  expect(first.items[0]).toContain('"audio_url":#4100:');
+  for (const changed of [audio('mp3'), audio('wav', 'data:audio/wav;base64,')]) {
+    complete(first, { id: 'resp-audio', status: 'completed', output: [answer] });
+    const full = frame([changed, answer, message('user', 'next')]);
+    const plan = prepare(session, full)!;
+    expect(plan.delta).toBe(false);
+    expect(plan.frameText).toBe(full);
+  }
+});
+
+test('text, small media, remote references and ambiguous audio stay literal', () => {
+  const payload = 'A'.repeat(8192);
+  const url = 'data:image/png;base64,' + payload;
+  const media = { type: 'input_image', image_url: url };
+  for (const part of [
+    { type: 'input_text', text: url }, { type: 'input_file', file_data: url },
+    { type: 'input_image', image_url: 'data:image/png;base64,' + 'A'.repeat(4096) },
+    { type: 'input_image', image_url: 'https://example.invalid/' + payload },
+    { type: 'input_image', image_url: 'data:audio/wav;base64,' + payload },
+    { type: 'input_audio', audio_url: payload },
+    { type: 'input_audio', audio_url: 'data:audio/wav;base64,' + payload + '!!!!' },
+    { type: 'input_audio', audio_url: 'https://example.invalid/' + payload, format: 'wav' },
+  ]) {
+    const input = { role: 'user', content: [part] };
+    const plan = prepare({}, frame([input]))!;
+    expect(JSON.parse(plan.items[0]!)).toEqual(input);
+  }
+  const other = prepare({}, frame([{ type: 'function_call', arguments: { content: [media] } },
+    { type: 'reasoning', encrypted_content: payload }], { tools: [media] }))!;
+  expect(other.items[0]).toContain(url);
+  expect(other.items[1]).toContain(payload);
+  expect(other.envelope).toContain(url);
+});
+
 test('pre-existing stateful lanes and disabled feature remain untouched', () => {
   expect(prepare({}, frame([message('user', 'delta')], { previous_response_id: 'already-owned' }))).toBeUndefined();
   expect(prepare({}, frame([message('user', 'delta')], { stream_id: 'native-lane' }))).toBeUndefined();

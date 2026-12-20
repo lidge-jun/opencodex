@@ -1,24 +1,69 @@
 // Send only new input on acknowledged, account-bound native Codex WebSocket continuations.
 // Only an explicit cache-miss refusal of a proxy delta permits full-create recovery.
 import { codexWsIncrementalUploadEnabled, onCodexWsIncrementalUploadDisabled } from "../../config/codex-ws-incremental-setting";
+import { parseMediaDataUrl } from "../../lib/media-data-url";
+import { audioContentFromRaw } from "../../responses/audio";
 export { codexWsIncrementalUploadEnabled, setCodexWsIncrementalUpload } from "../../config/codex-ws-incremental-setting";
 export const CODEX_WS_INCREMENTAL_IDLE_MS = 600_000;
 export const CODEX_WS_INCREMENTAL_MAX_AGE_MS = 3_000_000;
 const MAX_CONTEXT = 64 * 1024 * 1024;
 const MAX_RETAINED = 128 * 1024 * 1024;
+const INLINE_MEDIA_THRESHOLD = 4 * 1024;
+let comparisonSecret: Uint8Array | undefined;
 type Obj = Record<string, unknown>;
 type State = { caller: string; envelope: string; items: string[]; outputStart: number; id: string; bytes: number };
 const states = new Map<object, State>();
 let retained = 0;
-onCodexWsIncrementalUploadDisabled(() => { states.clear(); retained = 0; });
+onCodexWsIncrementalUploadDisabled(() => { states.clear(); retained = 0; comparisonSecret = undefined; });
 const counters = { fullCreates: 0, deltaCreates: 0, fullFrameBytes: 0, sentFrameBytes: 0,
   cold: 0, prefixMismatch: 0, envelopeChanged: 0, callerChanged: 0, unidentifiedCaller: 0, ineligible: 0, overMemoryLimit: 0 };
 const record = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 function stable(v: unknown): string {
   if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
-  if (record(v)) return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort()
-    .map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
+  if (record(v)) return objectKey(v);
   return JSON.stringify(v) ?? "null";
+}
+function objectKey(v: Obj, replacement?: { field: string; key: string }): string {
+  return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort()
+    .map(k => JSON.stringify(k) + ':' + (k === replacement?.field ? replacement.key : stable(v[k]))).join(',') + '}';
+}
+type ComparisonSize = { bytes: number };
+// Only a typed media slot can substitute a key. Keep the original header, format,
+// detail and every sibling field literal, including strings that look like media.
+function mediaPartKey(part: unknown, size?: ComparisonSize): string {
+  if (!record(part)) return stable(part);
+  const kind = part.type === 'input_image' || part.type === 'computer_screenshot' ? 'image'
+    : part.type === 'input_audio' ? 'audio' : part.type === 'input_video' ? 'video' : undefined;
+  if (!kind) return stable(part);
+  const field = kind + '_url';
+  const url = part[field];
+  if (typeof url !== 'string' || url.length <= INLINE_MEDIA_THRESHOLD) return stable(part);
+  const parsed = parseMediaDataUrl(url);
+  let payload: string;
+  if (parsed.ok && parsed.mime.startsWith(kind + '/')) payload = parsed.base64;
+  else if (!parsed.ok && parsed.reason === 'not_data_url' && kind === 'audio'
+    && audioContentFromRaw(url, part.format)?.data === url) payload = url;
+  else return stable(part);
+  if (payload.length <= INLINE_MEDIA_THRESHOLD) return stable(part);
+
+  // A literal JSON value cannot start with '#'. Bind the exact base64 spelling
+  // using its ASCII byte length and an untruncated, process-local HMAC.
+  comparisonSecret ??= crypto.getRandomValues(new Uint8Array(32));
+  const mac = new Bun.CryptoHasher("sha256", comparisonSecret).update(payload).digest("hex");
+  const tag = `#${payload.length}:${mac}:`;
+  if (size) size.bytes -= payload.length - tag.length;
+  return objectKey(part, { field, key: tag + JSON.stringify(url.slice(0, url.length - payload.length)) });
+}
+function itemKey(item: unknown, size?: ComparisonSize): string {
+  if (!record(item)) return stable(item);
+  if (item.type === 'computer_call_output' && record(item.output) && item.output.type === 'computer_screenshot') {
+    return objectKey(item, { field: 'output', key: mediaPartKey(item.output, size) });
+  }
+  const field = item.type === 'message' || (item.type === undefined && typeof item.role === 'string') ? 'content'
+    : item.type === 'function_call_output' || item.type === 'custom_tool_call_output' ? 'output' : undefined;
+  if (!field || !Array.isArray(item[field])) return stable(item);
+  const parts = item[field].map(part => mediaPartKey(part, size));
+  return objectKey(item, { field, key: '[' + parts.join(',') + ']' });
 }
 function outputItemKey(v: unknown): string {
   if (!record(v)) return stable(v);
@@ -46,7 +91,7 @@ function outputItemKey(v: unknown): string {
     if (Array.isArray(p.logprobs) && p.logprobs.length === 0) delete p.logprobs;
     return p;
   });
-  return stable(item);
+  return itemKey(item);
 }
 function envelopeKey(body: Obj): string {
   const value = { ...body };
@@ -89,7 +134,10 @@ function planIncrementalFrame(session: object, fullFrame: string, caller: string
   const fullBytes = Buffer.byteLength(fullFrame);
   const envelope = envelopeKey(body);
   const input = body.input;
-  const items = input.map(stable);
+  // Discount only the media bytes replaced in the comparison keys. The full
+  // request and the actual send keep their original bytes for recovery and accounting.
+  const size = { bytes: fullBytes };
+  const items = input.map(item => itemKey(item, size));
   const prior = states.get(session);
   let frameText = fullFrame;
   let delta = false;
@@ -104,8 +152,9 @@ function planIncrementalFrame(session: object, fullFrame: string, caller: string
   }
   // An in-flight turn invalidates the previous local prefix. Unknown completion never seeds reuse.
   forgetIncrementalSession(session);
+  const retainable = size.bytes <= MAX_CONTEXT;
   return { session, caller, frameText, fullFrameText: fullFrame, fullBytes, sentBytes: Buffer.byteLength(frameText), delta,
-    envelope, items, retainable: fullBytes <= MAX_CONTEXT };
+    envelope, items: retainable ? items : [], retainable };
 }
 export function recordIncrementalDispatch(plan: IncrementalPlan): void {
   counters[plan.delta ? 'deltaCreates' : 'fullCreates']++;
@@ -117,9 +166,10 @@ export function completeIncrementalFrame(plan: IncrementalPlan, response: unknow
 function retainCompletedFrame(plan: IncrementalPlan, response: unknown): void {
   if (!codexWsIncrementalUploadEnabled() || !record(response) || response.status !== 'completed'
     || typeof response.id !== 'string' || !Array.isArray(response.output)) return;
+  if (!plan.retainable) { counters.overMemoryLimit++; return; }
   const items = [...plan.items, ...response.output.map(outputItemKey)];
   const bytes = items.reduce((n, item) => n + Buffer.byteLength(item), Buffer.byteLength(plan.envelope));
-  if (!plan.retainable || bytes > MAX_CONTEXT) { counters.overMemoryLimit++; return; }
+  if (bytes > MAX_CONTEXT) { counters.overMemoryLimit++; return; }
   forgetIncrementalSession(plan.session);
   while (retained + bytes > MAX_RETAINED && states.size) forgetIncrementalSession(states.keys().next().value!);
   states.set(plan.session, { caller: plan.caller, envelope: plan.envelope, items,
