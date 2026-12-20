@@ -35,6 +35,37 @@ function configWithRawProxy(proxy: unknown, noProxy?: unknown): OcxConfig {
 }
 
 describe("native Bun upload encoding", () => {
+  test("native fetch receives UTF-8 bytes and preserves the string upload's headers", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => Response.json({
+        contentType: request.headers.get("content-type"),
+        bytes: Array.from(new Uint8Array(await request.arrayBuffer())),
+      }),
+    });
+    const runtimeFetch = globalThis.fetch;
+    let sentBody: BodyInit | null | undefined;
+    const observedFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      sentBody = init?.body;
+      return runtimeFetch(input, init);
+    }) as typeof fetch;
+    try {
+      const body = "hello é🦊";
+      const direct = await (await runtimeFetch(server.url, { method: "POST", body })).json();
+      globalThis.fetch = observedFetch;
+      // A distinct module instance captures the forwarding runtime fetch at initialization.
+      const modulePath = "../../src/lib/proxy-env?native-upload-test";
+      const { configuredOutboundFetch: outbound } = await import(modulePath);
+      const response = await outbound(server.url, { method: "POST", body });
+      expect(sentBody).toBeInstanceOf(Uint8Array);
+      expect(await response.json()).toEqual(direct);
+      expect(direct.bytes).toEqual(Array.from(new TextEncoder().encode(body)));
+    } finally {
+      globalThis.fetch = runtimeFetch;
+      server.stop(true);
+    }
+  });
+
   test("injected fallback executors receive the original string body", async () => {
     let seen: RequestInit | undefined;
     const response = await configuredOutboundFetch(
