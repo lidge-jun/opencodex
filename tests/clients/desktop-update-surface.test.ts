@@ -182,6 +182,64 @@ describe("bundled desktop update surface", () => {
     expect(nodes.get("install")?.disabled).toBe(true);
     expect(nodes.get("check")?.disabled).toBe(false);
   });
+  test("a runtime stop failure carries one bounded category into the tray and page", () => {
+    const exit = read("desktop/src-tauri/src/exit.rs");
+    const runtimeStop = read("desktop/src-tauri/src/runtime_stop.rs");
+    const category = runtimeStop.slice(
+      runtimeStop.indexOf("pub enum StopFailureCategory"),
+      runtimeStop.indexOf("pub struct StopSummary"),
+    );
+    expect(category).toContain("pub enum StopFailureCategory");
+    for (const [reason, variant] of [
+      ["access-denied", "AccessDenied"],
+      ["unverified-budget", "UnverifiedBudget"],
+      ["unbound-wrapper", "UnboundWrapper"],
+      ["evidence-unreadable", "EvidenceUnreadable"],
+    ] as const) {
+      expect(category).toContain(`"${reason}" => Some(Self::${variant})`);
+    }
+    expect(category).toContain("_ => None");
+    expect(category).toContain("the runtime did not stop");
+    for (const action of [
+      "elevated terminal",
+      "retry with `ocx stop` from a terminal",
+      "end it, then stop again",
+      "could not be read",
+      "another program is holding the runtime's port",
+    ]) expect(category).toContain(action);
+    // Fixed strings only: an unknown reason or raw output cannot reach these messages.
+    expect(category).not.toContain("format!");
+    expect(category).not.toContain("service stop reason:");
+
+    const summary = runtimeStop.slice(
+      runtimeStop.indexOf("impl StopSummary {"),
+      runtimeStop.indexOf("pub enum StopResult"),
+    );
+    expect(summary).toContain("pub fn failure_category(&self) -> StopFailureCategory");
+    expect(summary).toContain("StopFailureCategory::from_service_reason");
+    expect(summary).toContain("self.port_held_by_foreign == Some(true)");
+    expect(summary).toContain("StopFailureCategory::ForeignPortHolder");
+    expect(summary).toContain("None => StopFailureCategory::Unknown");
+    expect(runtimeStop).toContain("pub fn failure_category(&self) -> Option<StopFailureCategory>");
+    expect(runtimeStop).toContain("StopFailure::unknown");
+    expect(runtimeStop).toContain("StopFailure::new");
+
+    expect(exit).toContain("Failed(runtime_stop::StopFailureCategory)");
+    expect(exit).toContain("DrainFailed(runtime_stop::StopFailureCategory)");
+    const drain = exit.slice(
+      exit.indexOf("runtime_stop::run(app, deadline).await"),
+      exit.indexOf("\nenum Ownership"),
+    );
+    expect(drain).toContain("if result.is_stopped()");
+    expect(drain).toContain("result.failure_category()");
+    expect(drain).toContain("DrainVerdict::Failed(category)");
+    expect(exit).toContain("Choose Stop proxy in the tray menu, then select Install update again.");
+    const restart = updater.slice(updater.indexOf("fn restart("), updater.indexOf("fn package("));
+    expect(restart).toContain("readiness.describe()");
+    expect(restart).toContain("readiness.recovery(tray_available)");
+    expect(restart).not.toContain("diagnostic:");
+    expect(updater).toContain("if readiness != RestartReadiness::Ready {");
+  });
   test("a page check superseded by a tray check stays checking until the tray result settles", async () => {
     const current = { currentVersion: "2.65.0", latestVersion: null, available: false, installing: false, checking: false };
     const checking = { ...current, checking: true };

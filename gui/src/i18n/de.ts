@@ -1516,6 +1516,7 @@ export const de: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "Es wurden keine positiven Ausgabe-Tokens gemeldet.",
   "logs.detail.reason.invalid_duration": "Die Anfragedauer ist ungültig.",
   "logs.detail.reason.price_unmatched": "Kein passender Preis gefunden.",
+  "logs.detail.reason.pricing_inputs_missing": "Der gemeldete Gesamtwert enthält keine Aufschlüsselung in Eingabe- und Ausgabetokens, die zur Kostenschätzung erforderlich ist.",
   "logs.detail.reason.invalid_cache_breakdown": "Cache-Token-Details widersprechen den Eingabe-Tokens.",
   "logs.detail.reason.invalid_usage": "Die Nutzung enthält einen ungültigen Token-Wert.",
   "logs.detail.reason.combo_attempt_unavailable": "Für mindestens einen Upstream-Versuch konnten die Kosten nicht ermittelt werden.",
