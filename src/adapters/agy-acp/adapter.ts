@@ -14,7 +14,7 @@
  *
  * Errors carry fixed text only: the child's stderr is drained and only matched against fixed harness
  * failure patterns (./stderr.ts, nothing retained), and child-authored error messages, permission
- * titles and frames never reach a client or a log. Debug diagnostics carry fixed codes and numbers.
+ * titles and frames never reach a client or a log. Debug diagnostics carry fixed codes, fixed mode labels and numbers.
  */
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { killTrackedAgyProcesses, trackAgyChild } from "./shutdown";
@@ -1105,11 +1105,14 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const refuse = (error: unknown): void => finish(undefined, false, { error });
       try {
         // A resumed session already holds the system text, tool instruction and history: send only what is new.
+        const mode = resumeFrom ? "resume-delta" : "full-replay";
         const logBudget = (stats: AcpPromptStats) => debugProviderDiagnostic("agy-acp", "prompt-budget", { ...stats });
+        const logDelivery = (stats: AcpPromptStats) => debugProviderDiagnostic("agy-acp", "prompt-delivery", { mode, ...stats });
         const resumePrefix = resumeFrom ? idleResumeClarification : undefined;
         idleResumeClarification = undefined;
-        const prompt = resumeFrom ? acpPromptBlocks(resumeFrom.delta, false, resumePrefix, logBudget)
-          : acpPromptBlocks(turn.prompt!, !systemOnSession, systemOnSession ? undefined : tools.instruction, logBudget);
+        const prompt = resumeFrom
+          ? acpPromptBlocks(resumeFrom.delta, false, resumePrefix, logBudget, logDelivery)
+          : acpPromptBlocks(turn.prompt!, !systemOnSession, systemOnSession ? undefined : tools.instruction, logBudget, logDelivery);
         if (!allowsImage && prompt.some(block => block.type === "image")) {
           return finish(invalidRequest("unsupported_input_modality", "This ACP session did not advertise image input."));
         }
@@ -1155,6 +1158,11 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       resumeFrom = undefined;
       suppressFalseRestartNotice = false;
       idleResumeClarification = undefined;
+      sessionId = undefined;
+      state = [];
+      lastConfigOptions = undefined;
+      target = undefined;
+      modelSetterPending = false;
       replayPreparing = true;
       void (async () => {
         if (!turn.prompt) {
@@ -1239,14 +1247,34 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         return;
       }
       if (kind === "session/new" || kind === "session/resume") {
-        const resolvedSessionId = typeof r.sessionId === "string" && r.sessionId
-          ? r.sessionId
-          : kind === "session/resume" ? resumeFrom?.sessionId : undefined;
+        const returnedSessionId = typeof r.sessionId === "string" && r.sessionId ? r.sessionId : undefined;
+        const fallbackResume = kind === "session/resume" && !live;
+        // A cold resume that opened a different or unusable session did not restore the kept
+        // conversation; replay the full request into a fresh session so earlier context survives.
+        if (fallbackResume && returnedSessionId && returnedSessionId !== resumeFrom?.sessionId) {
+          return startFullReplay();
+        }
+        const resolvedSessionId = returnedSessionId ?? (kind === "session/resume" ? resumeFrom?.sessionId : undefined);
         if (!resolvedSessionId) return fail("agy_acp_protocol", `${kind}: no session`);
         const initialState = parseConfigOptions(r.configOptions);
-        if (!initialState) {
-          if (kind === "session/resume" && !live) return startFullReplay();
+        if (!initialState || (fallbackResume && initialState.length === 0)) {
+          if (fallbackResume) return startFullReplay();
           return fail("agy_acp_unsupported_selection");
+        }
+        const proof = proveModel(initialState, "initial", requested);
+        if (!proof.ok) {
+          if (proof.reason === "no_selector" || proof.reason === "ambiguous_selector") {
+            if (fallbackResume) return startFullReplay();
+            return fail("agy_acp_unsupported_selection");
+          }
+          if (proof.reason === "unknown_current") {
+            if (fallbackResume) return startFullReplay();
+            return fail("agy_acp_model_unproven");
+          }
+          if (proof.reason === "requested_not_offered" || proof.reason === "requested_ambiguous") {
+            return finish(invalidRequest("agy_acp_model_not_offered", "The requested model is not offered by this Antigravity CLI."));
+          }
+          return fail("agy_acp_model_unproven");
         }
         sessionId = resolvedSessionId;
         if (
@@ -1260,14 +1288,6 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         }
         state = initialState;
         lastConfigOptions = r.configOptions;
-        const proof = proveModel(state, "initial", requested);
-        if (!proof.ok) {
-          if (proof.reason === "no_selector" || proof.reason === "ambiguous_selector") return fail("agy_acp_unsupported_selection");
-          if (proof.reason === "requested_not_offered" || proof.reason === "requested_ambiguous") {
-            return finish(invalidRequest("agy_acp_model_not_offered", "The requested model is not offered by this Antigravity CLI."));
-          }
-          return fail("agy_acp_model_unproven");
-        }
         target = proof.target;
         if (currentSelection(proof.selector)?.value !== target!.value) {
           modelSetterPending = true;

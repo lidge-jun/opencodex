@@ -1560,6 +1560,7 @@ export const tr: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "Çıktı jeton sayısı bildirilmedi.",
   "logs.detail.reason.invalid_duration": "İstek süresi geçersiz.",
   "logs.detail.reason.price_unmatched": "Eşleşen fiyat bulunamadı.",
+  "logs.detail.reason.pricing_inputs_missing": "Bildirilen toplamda maliyet tahmini için gereken giriş ve çıkış jetonu dökümü yok.",
   "logs.detail.reason.invalid_cache_breakdown": "Önbellek detayları çakışıyor.",
   "logs.detail.reason.invalid_usage": "Kullanım geçersiz bir jeton değeri içeriyor.",
   "logs.detail.reason.combo_attempt_unavailable": "Sağlayıcıya yapılan en az bir denemenin maliyeti hesaplanamadı.",
@@ -3212,6 +3213,9 @@ export const tr: Record<TKey, string> = {
 
   "accountPool.strategy": "Rotasyon stratejisi",
   "accountPool.strategyDesc": "OpenCodex'in yeni bir göreve nasıl hesap atayacağı.",
+  "accountPool.strategyPreserveLongQuota": "Uzun vadeli kotayı koru",
+  "accountPool.strategyHintPreserveLongQuota": "Önce yalnızca kısa kotası olduğu doğrulanan hesapları, ardından haftalık ve aylık kotaları tercih eder. Her grupta en uzun pencerenin en yakın sıfırlamasını seçer. Bilinmeyen pencereler yedek kalır. Bağlı görevlerin bağlılık politikası korunur; bağımsız model kotaları kullanıma göre sıralanır.",
+  "accountPool.preserveBelowThreshold": "önce {threshold}% altı veya henüz okunmamış kullanım, yoksa en düşük kullanım",
   "accountPool.strategyResetFirst": "En yakın sıfırlama önce",
   "accountPool.strategyResetNearWeighted": "En yakın sıfırlamaya göre ağırlıklı",
   "accountPool.strategyHintResetFirst": "Eşiğin altındaki hesaplar arasından sonraki 5 saatlik veya haftalık sıfırlaması en yakın olanı seçer. Bağlı görevler yapılandırılmış bağlılık politikasını izler. Bağımsız model kotaları kullanıma göre sıralanır.",
