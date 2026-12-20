@@ -374,7 +374,7 @@ drain-and-restart handoff without waiting for another request. A temporarily unr
 is polled until readable and then receives a fresh full stability interval, while a return to the
 startup identity cancels the pending restart. The replacement spawns `process.execPath`, which an in-place npm install leaves as the `bun` package's small placeholder until its postinstall runs, so while that path fails the `REAL_BUN_MIN_BYTES` gate the restart waits the same way and then debounces afresh; meanwhile `installedVersion` stays unreported, so a manual restart is refused as unsettled. Failed restart admission retries after the same
 bounded delay. Stopping the server before the accepted restart begins vetoes it, and a service child
-restarts only while it still owns the service home. Source checkouts and standalone binaries remain outside this fence.
+restarts only while it still owns the service home. Source checkouts and standalone binaries remain outside this fence: compiled executables have no npm package tree, so their guard returns healthy without reading a manifest, reporting an installed replacement version, or scheduling this restart.
 
 mise installs every version in its own directory and repoints a floating link, so `mise upgrade`
 never changes the manifest the fence watches: the proxy would keep serving the old version, and once
@@ -416,6 +416,7 @@ Docs publishing is separate. Dispatch inputs are `tag` (`latest` or `preview`), 
 (default `true`), `expected-sha`, `version` and `resume-after-npm-publish`; `scripts/release.ts`
 dispatches ordinary runs only, so a resume is dispatched by hand.
 
+Each Darwin standalone executable is a thin Mach-O whose sole LC_UUID is rewritten by `scripts/build-standalone.ts` from the product, package version and target architecture before signing. Desktop sidecar preparation consumes these outputs before universal assembly; malformed or missing UUID commands fail the build. This gives each release slice its own stable identity for macOS Local Network privacy.
 The `package-standalone` job in `.github/workflows/release.yml` also builds Bun compiled
 `ocx` archives for Linux, macOS, and Windows, bundles `gui/dist`, smoke-tests `/healthz`, and
 publishes SHA-256 sidecars for the attach job. The compiler receives the bundled worker table as a virtual module; successful and failed builds preserve the source checkout's worker placeholder. Each archive also carries the target-matching

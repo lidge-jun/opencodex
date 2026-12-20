@@ -74,6 +74,60 @@ const LINK_MANAGEMENT_READ_PATHS: &[&str] = &[
 
 const FORBIDDEN_MANAGEMENT_QUERY_KEYS: &[&str] = &["refresh", "reload", "force", "quota"];
 
+// Shared fixture: tests/fixtures/link/ocx-child-conformance.json. Home classifies Bun's normalized
+// pathname, so dot segments cannot reach its admission; native Child classifies the raw target and
+// rejects dot segments here.
+fn canonical_path(path: &str) -> bool {
+    if path.ends_with('/')
+        || path.contains("//")
+        || path
+            .bytes()
+            .any(|b| b == b'\\' || b == b'#' || b.is_ascii_control())
+    {
+        return false;
+    }
+    for segment in path.split('/') {
+        let bytes = segment.as_bytes();
+        let mut dots = 0;
+        let mut i = 0;
+        let mut only_dots = true;
+        while i < bytes.len() {
+            if bytes[i] == b'%' {
+                if i + 2 >= bytes.len()
+                    || !bytes[i + 1].is_ascii_hexdigit()
+                    || !bytes[i + 2].is_ascii_hexdigit()
+                {
+                    return false;
+                }
+                let code = [
+                    bytes[i + 1].to_ascii_lowercase(),
+                    bytes[i + 2].to_ascii_lowercase(),
+                ];
+                if code == *b"2f" || code == *b"5c" {
+                    return false;
+                }
+                if code == *b"2e" {
+                    dots += 1;
+                } else {
+                    only_dots = false;
+                }
+                i += 3;
+            } else {
+                if bytes[i] == b'.' {
+                    dots += 1;
+                } else {
+                    only_dots = false;
+                }
+                i += 1;
+            }
+        }
+        if only_dots && (dots == 1 || dots == 2) {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn link_data_route_allowed(method: &str, path: &str, has_upgrade: bool) -> bool {
     if has_upgrade {
         return false;
@@ -200,6 +254,9 @@ pub fn classify_child_ingress(
     origin_header: Option<&str>,
     upgrade_header: Option<&str>,
 ) -> RouteDecision {
+    if !canonical_path(path) {
+        return RouteDecision::Reject404;
+    }
     if method == "POST" && path == "/__ocx_child/shutdown" && upgrade_header.is_none() {
         return RouteDecision::LocalShutdown;
     }
@@ -277,5 +334,45 @@ fn providers_and_models_page_reads_relay() {
         "/v1/link-management/api/model-presets",
         "",
         false
+    ));
+}
+
+#[test]
+fn rejects_noncanonical_paths_before_classification() {
+    for path in [
+        "/v1/opencodex/artifacts/",
+        "/v1/opencodex/artifacts/a/",
+        "/v1/opencodex/artifacts/%2%2f",
+        "/v1/opencodex/artifacts/%",
+        "/v1/opencodex/artifacts/%2",
+        "/v1/opencodex/artifacts/%zz",
+        "/v1/opencodex/artifacts/%%2f",
+        "/v1/opencodex/artifacts/../x",
+        "/v1/opencodex/artifacts/./x",
+        "/v1/opencodex/artifacts/%2e%2E/x",
+        "/v1/opencodex/artifacts/.%2e/x",
+        "/v1/opencodex/artifacts/%2f/x",
+        "/v1/opencodex/artifacts/%2F/x",
+        "/v1/opencodex/artifacts/%5c/x",
+        "/v1/opencodex/artifacts/%5C/x",
+        "/v1/opencodex/artifacts/\\x",
+        "/v1/opencodex/artifacts//x",
+    ] {
+        assert_eq!(
+            classify_child_ingress("GET", path, "", None, None, None),
+            RouteDecision::Reject404,
+            "{path}"
+        );
+    }
+    assert!(matches!(
+        classify_child_ingress(
+            "GET",
+            "/v1/opencodex/artifacts/a%20b.png",
+            "?x=%2f/../",
+            None,
+            None,
+            None
+        ),
+        RouteDecision::RelayData { .. }
     ));
 }
