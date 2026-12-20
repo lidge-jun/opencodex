@@ -140,6 +140,7 @@ import type {
 } from "../convergence-types";
 import type { CapturedProviderGather, CatalogGatherProviderAuthOutcome, CatalogGatherProviderModelOutcome, ModelsAuthResolution, ModelsAuthResolver } from "./gather-capture";
 import { workBuddyCatalogIdentity } from "../../providers/workbuddy";
+import { kimiCatalogAuthority } from "../../providers/kimi-catalog-authority";
 import { fetchM365CopilotCatalog } from "./m365-copilot-models";
 import { QUIET_AUTHORITATIVE_CATALOG_PROVIDERS, applyConfigHintsToCachedModels, applyProviderConfigHints, boundedOwnedBy, catalogHintsFromModelsApiItem, catalogHintsFromProviderConfig, withVisionSidecarInput } from "./model-hints";
 import { mergeConfiguredModelsIntoLiveCatalog, shouldExposeProviderModel, warnDroppedConfiguredIdsOnce } from "./model-visibility";
@@ -802,9 +803,18 @@ async function fetchProviderModelsUncached(
   const cloudCodeAssist = effectiveGoogleMode(name, prov) === "cloud-code-assist";
   const project = prov.project ?? auth.oauthProjectId;
   if (cloudCodeAssist && !project) return observed(configured, "degraded");
-  // WorkBuddy model entitlements belong to the captured account and tenant.
+  // WorkBuddy model entitlements belong to the captured account and tenant. Kimi Coding
+  // discovery is likewise bound to the origin, account and credential generation that produced it.
   const catalogAuthority = name === "workbuddy-ai"
-    ? workBuddyCatalogIdentity(apiKey!, auth.workbuddy) : undefined;
+    ? workBuddyCatalogIdentity(apiKey!, auth.workbuddy)
+    : kimiCatalogAuthority({
+        providerName: name,
+        adapter: prov.adapter,
+        baseUrl: prov.baseUrl,
+        ...(auth.oauthAccountId !== undefined ? { accountId: auth.oauthAccountId } : {}),
+        ...(auth.oauthGeneration !== undefined ? { credentialGeneration: auth.oauthGeneration } : {}),
+        ...(apiKey !== undefined ? { apiKey } : {}),
+      });
   const fresh = getFreshCached(name, ttlMs, Date.now(), catalogAuthority);
   if (fresh) {
     return observed(

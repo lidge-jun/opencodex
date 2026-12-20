@@ -93,6 +93,7 @@ import {
 import { memoryModelRouteReason } from "./memory-models";
 import { poolAccountProviderLabel } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { isCanonicalOpenRouterTarget } from "../../providers/openrouter-routing";
 import type { AgentTaskRecoveryFailureReason } from "./agent-task-recovery";
 import {
   agentTaskRecoveryConfig,
@@ -173,7 +174,8 @@ import { carryReplayRefusalToClient, isReplayRefusalCode, isReplayRefusalRespons
 import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo-native";
 import { createJevModelInvoker } from "./jev-model-invoke";
 import { eligibleJevComboChoices, type JevComboChoice } from "./jev-combo-choices";
-import { createJevSubscriptionExhaustionReceipt, jevSubscriptionExhaustionReceiptActive, jevSubscriptionFallback, jevSubscriptionTargetAllowed, type JevSubscriptionExhaustionReceipt } from "../../combos/jev-subscription-fallback";
+import { createJevSubscriptionExhaustionReceipt, jevSubscriptionFallback, jevSubscriptionTargetAllowed } from "../../combos/jev-subscription-fallback";
+import { createJevSubscriptionGate } from "./jev-subscription-gate";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
@@ -344,31 +346,12 @@ export async function executeComboResponses(
   // children replay a snapshot and skip theirs.
   observeLinkTurnExpansion(options.linkTurn, req, logCtx, body,
     requestedPreviousId.trim().length > 0 ? (unresolvedPrevious ? "unexpanded" : "chained") : "none");
-  const admittedJevFallback = jevSubscriptionFallback(combo);
-  const admittedPaidConsent = admittedJevFallback
-    && admissionMayUseMeteredComboTargets(liveConfig, options.admission, admissionSnapshot.rawCombo);
-  let peerEligible: ((target: OcxComboTarget, route: RouteResult) => boolean) | undefined;
-  let selectedModel: string | undefined;
-  let paidRetryBlocked = false;
-  const confirmedExhaustedReceipts: JevSubscriptionExhaustionReceipt[] = [];
+  const jevFallback = createJevSubscriptionGate({
+    config, liveConfig, combo, comboId, startCombo: admissionSnapshot.rawCombo, admission: options.admission,
+  });
+  const admittedJevFallback = jevFallback.admitted;
+  const subscriptionAllowed = jevFallback.subscriptionAllowed;
   const liveCombo = () => liveConfig.combos?.[comboId];
-  const subscriptionAllowed = (
-    target: (typeof combo.targets)[number], actual?: RouteResult, onPaidSource?: (route: RouteResult) => void,
-  ): boolean => {
-    const live = liveCombo();
-    if (!admittedJevFallback && !jevSubscriptionFallback(live)) return true;
-    const paidConsent = admittedPaidConsent && !paidRetryBlocked
-      && admissionMayUseMeteredComboTargets(liveConfig, options.admission, live);
-    const allowed = (configForCheck: OcxConfig, comboForCheck: Parameters<typeof jevSubscriptionTargetAllowed>[1]) =>
-      jevSubscriptionTargetAllowed(configForCheck, comboForCheck, target, {
-        resolveTarget: routeConcreteModel, actual, paidConsent, selectedModel, peerEligible, onPaidSource,
-        confirmedExhausted: route => confirmedExhaustedReceipts.some(receipt =>
-          jevSubscriptionExhaustionReceiptActive(configForCheck, receipt, route, Date.now())),
-      });
-    if (jevSubscriptionFallback(live) && !allowed(liveConfig, live)) return false;
-    if (admittedJevFallback && !allowed(requestStartComboConfig(config, comboId, admissionSnapshot.rawCombo), admissionSnapshot.rawCombo)) return false;
-    return true;
-  };
   // Live metered consent, checked before every paid send.
   const maySpendOnTarget = (target: (typeof combo.targets)[number], route?: ReturnType<typeof routeConcreteModel>): boolean => {
     const live = liveCombo();
@@ -550,12 +533,12 @@ export async function executeComboResponses(
   const comboMembers = comboBilledMembers(combo.targets);
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
     payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
-  peerEligible = (member, route) => {
+  jevFallback.setPeerEligible((member, route) => {
     const target = combo.targets.find(row => targetKey(row) === targetKey(member));
     return !!target && payloadEligible(target) && capabilityCandidate(target) && routeAllowedByScope(currentAdmissionScope(), route)
       && (omittingImages && capability.unservable !== "image" ? capability.imageDegradationEligible(target) : capability.eligible(target))
       && jevChoiceEfforts(config, target, false) !== undefined;
-  };
+  });
   const onlyReplayIncompatibleTargetsRemain = (excluded: Iterable<string> = []): boolean => {
     const excludedKeys = new Set(excluded);
     const remaining = combo.targets.filter(target => {
@@ -637,7 +620,8 @@ export async function executeComboResponses(
         const spendAllowed = maySpendOnTarget(target);
         const allowed = spendAllowed && subscriptionAllowed(target);
         if (!spendAllowed && (combo.quotaOnlyFallback || (admittedJevFallback && jevSubscriptionTargetAllowed(liveConfig,
-          liveCombo() ?? admissionSnapshot.rawCombo, target, { resolveTarget: routeConcreteModel, paidConsent: true, peerEligible, selectedModel }))))
+          liveCombo() ?? admissionSnapshot.rawCombo, target, { resolveTarget: routeConcreteModel, paidConsent: true,
+            peerEligible: jevFallback.peerEligible, selectedModel: jevFallback.selectedModel }))))
           blockedByConsent = true;
         return allowed && (pickOptions.eligible?.(target) ?? true);
       },
@@ -1126,7 +1110,7 @@ export async function executeComboResponses(
       toolLoopTurnEffort = undefined;
       continue;
     }
-    if (admittedJevFallback && firstComboTarget) selectedModel = targetRoute.modelId;
+    if (admittedJevFallback && firstComboTarget) jevFallback.setSelectedModel(targetRoute.modelId);
     if (firstComboTarget && paidSource) {
       const hop = guardFallbackHop(config, {
         site: "combo", route: `combo/${comboId}`, aliases: [requestedModel], admission: options.admission,
@@ -1167,7 +1151,7 @@ export async function executeComboResponses(
         aliases: [requestedModel],
         from: lastFailedTarget,
         to: { provider: targetRoute.providerName, model: targetRoute.modelId },
-        trigger: combo.quotaOnlyFallback || (admittedJevFallback && !paidRetryBlocked)
+        trigger: combo.quotaOnlyFallback || (admittedJevFallback && !jevFallback.paidRetryBlocked)
           ? "quota_exhausted" : fallbackTriggerForStatus(lastFailure.status, lastFailureText),
         admission: options.admission,
         failureStatus: lastFailure.status,
@@ -1617,9 +1601,11 @@ export async function executeComboResponses(
       // A hosted web-search stream settles only when the loop reports a completed response.
       if (!isNativePassthroughSseResponse(response) && !hostedWebSearchStream) settleServingSuccess();
       carryProxyErrorContext(childLog, logCtx);
+      const servingWireModel = childLog.wireModel ?? childLog.model;
       Object.assign(logCtx, childLog, {
         client: logCtx.client,
         requestedModel: responseModel,
+        requestedAlias: logCtx.requestedAlias,
         model: responseModel,
         provider: "combo",
         comboId,
@@ -1630,6 +1616,7 @@ export async function executeComboResponses(
         attempts: logCtx.attempts,
         activeAttempt: attempt,
         activeAttemptStartedAt: segmentStartedAt(),
+        wireModel: servingWireModel && servingWireModel !== responseModel ? servingWireModel : undefined,
         resolvedModel: childLog.resolvedModel ?? childLog.model,
       });
       carryLocalFailureState(childLog, logCtx);
@@ -1716,8 +1703,10 @@ export async function executeComboResponses(
     lastFailedChildLog = childLog;
     // The failed child's resolved destination, so the next hop compares physical targets.
     const failedRoute = childRoute.route ?? targetRoute;
-    // The returned failure can belong to an earlier child. Keep its provider with its log.
+    // The returned failure can belong to an earlier child. Keep its provider and route with its log.
     childLog.comboFailureProvider = failedRoute.providerName;
+    childLog.comboFailureRoute = childLog.requestedAlias
+      ?? `${pick.target.provider}/${pick.target.model}`;
     lastFailedTarget = { provider: failedRoute.providerName, model: failedRoute.modelId };
     lastFailedRetryAfter = failure.retryAfter;
     // A replacement that answers 200 is unmarked, and its zero-output failure only exists once
@@ -1734,14 +1723,19 @@ export async function executeComboResponses(
     // A non-replayable failure can come from a committed provider terminal or a send whose
     // outcome is ambiguous. Neither permits another target, regardless of the HTTP status.
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
-    const confirmedExhaustion = (combo.quotaOnlyFallback || admittedJevFallback) && confirmedComboExhaustion(failure);
+    // The request-local budget verdict belongs to the canonical OpenRouter destination that
+    // priced this request. Another configured upstream echoing the wording earns no exception.
+    const budgetRefusal = failure.openRouterWeightExceedsBudget === true
+      && isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl);
+    const confirmedExhaustion = (combo.quotaOnlyFallback || admittedJevFallback)
+      && confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) });
     const exhaustionReceipt = admittedJevFallback && confirmedExhaustion && !childDestinationMoved()
-      && comboAccountExhaustionCanAdvance(config, failedRoute, failure.response, childLog.accountLogLabel, Date.now(), resolvedAuth)
+      && comboAccountExhaustionCanAdvance(config, failedRoute, failure.response, childLog.accountLogLabel, Date.now(), resolvedAuth, budgetRefusal)
       ? createJevSubscriptionExhaustionReceipt(config, { target: pick.target, route: failedRoute,
         now: Date.now(), auth: resolvedAuth, retryAfter: failure.retryAfter, resetAt: failure.resetAt })
       : undefined;
-    if (exhaustionReceipt) confirmedExhaustedReceipts.push(exhaustionReceipt);
-    if (admittedJevFallback && (!confirmedExhaustion || childDestinationMoved())) paidRetryBlocked = true;
+    if (exhaustionReceipt) jevFallback.addReceipt(exhaustionReceipt);
+    if (admittedJevFallback && (!confirmedExhaustion || childDestinationMoved())) jevFallback.blockPaidRetry();
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
       ? "stop"
       : localDeadline || isPolicyCandidateRefusal(failure.response) ? "hop"
@@ -1840,6 +1834,8 @@ export async function executeComboResponses(
       unofferedToolCallRefusal: failure.unofferedToolCallRefusal,
       undeclaredToolCallRefusal: failure.undeclaredToolCallRefusal,
       providerModerationRefusal: failure.providerModerationRefusal,
+      openRouterWeightExceedsBudget: budgetRefusal || undefined,
+      budgetVerdictAuthoritative: failure.upstreamCompleteMessage !== undefined,
     });
     const failedTargetKey = targetKey(pick.target);
     let failedTargetCooldownRecorded = false;
@@ -1857,10 +1853,10 @@ export async function executeComboResponses(
       : cooledPoolAccountLabel(config, pick.target.provider, pick.target.model, poolAccountLabel)
       ?? (failure.response.status === 429 && failureCooldownScope === "target"
       ? cooledGenericOAuthAccountLabel(config, pick.target.provider, pick.target.model, childLog.accountLogLabel, failure.retryAfter,
-        confirmedComboExhaustion(failure))
+        confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) }))
       : undefined);
     if (combo.quotaOnlyFallback
-      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth)) {
+      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth, budgetRefusal)) {
       adoptFailedChildLog(childLog);
       return lastFailure;
     }

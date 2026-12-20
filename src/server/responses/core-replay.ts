@@ -1,5 +1,12 @@
 import { bindAnthropicRejectionPolicy } from "../../adapters/anthropic-rejection-memo";
-import { getReasoningReplayOpaqueBlobRejection, reasoningCiphertextFingerprint } from "../../responses/reasoning-replay-cache";
+import { decodeCompactionSummary, isCompactionItemType } from "../../responses/compaction";
+import { decodeReasoningEnvelope, isReasoningDisplayCopy, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
+import {
+  getReasoningReplayOpaqueBlobRejection,
+  reasoningCiphertextFingerprint,
+  rememberReasoningDisplayCopyForSend,
+  wasReasoningDisplayCopyStrippedForSend,
+} from "../../responses/reasoning-replay-cache";
 import type {
   OcxProviderContinuationOwner,
   OcxProviderContinuationState,
@@ -196,6 +203,183 @@ export function bindRouteReasoningReplayScope(args: {
   bindProviderContinuationForRoute(parsed, continuationOwner);
 }
 
+export const COMPACT_CONTEXT_UNAVAILABLE_MESSAGE = "No readable conversation history remains after omitting reasoning this destination cannot decrypt. Resume this conversation on the original provider or start from a readable summary.";
+
+/** Raised when applying a rejection memo leaves no readable continuation for compact. */
+export class NativeCompactContextUnavailableError extends Error {
+  constructor() {
+    super(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE);
+    this.name = "NativeCompactContextUnavailableError";
+  }
+}
+
+const COMPACT_CONTROL_INPUT_TYPES = new Set([
+  "additional_tools",
+  "compaction_trigger",
+  "configuration_update",
+]);
+
+const nonBlankString = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+
+/** Whether a message item carries content the destination can actually read. */
+function messageHasUsableContent(content: unknown): boolean {
+  if (nonBlankString(content)) return true;
+  if (!Array.isArray(content)) return false;
+  return content.some(part => {
+    if (!part || typeof part !== "object" || Array.isArray(part)) return false;
+    const record = part as Record<string, unknown>;
+    switch (record.type) {
+      case "text":
+      case "input_text":
+      case "output_text":
+        return nonBlankString(record.text);
+      case "refusal":
+        return nonBlankString(record.refusal);
+      case "input_image":
+        return nonBlankString(record.image_url) || nonBlankString(record.file_id);
+      case "input_video":
+        return nonBlankString(record.video_url) || nonBlankString(record.file_id);
+      case "input_video_reference":
+        return nonBlankString(record.file_id);
+      case "input_audio":
+        return nonBlankString(record.audio_url);
+      case "input_file":
+        return nonBlankString(record.file_id) || nonBlankString(record.filename) || nonBlankString(record.file_data);
+      default:
+        return false;
+    }
+  });
+}
+
+/**
+ * Whether any input item remains readable after destination projection and compact replay memo
+ * handling. Both compact paths supply the resolved destination's policy rather than the raw input
+ * shape: reasoning fields that destination strips or blanks never count, and a compaction checkpoint
+ * counts only when it projects to readable summary text (`ocx1:`/retained decoding) or stays a
+ * native blob this destination decodes. An opaque checkpoint that projection turns into
+ * `OPAQUE_COMPACTION_NOTE` is not readable history. Control items never count as history.
+ */
+export function compactReplayBodyHasReadableContinuation(
+  body: unknown,
+  options: {
+    stripReasoningCiphertext?: boolean;
+    ignoreReasoningContent?: boolean;
+    ignoreReasoningItems?: boolean;
+    destinationDecodesNativeCompactionBlob?: boolean;
+    stripNativeCompactionEncryptedContent?: boolean;
+  } = {},
+): boolean {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const input = (body as { input?: unknown }).input;
+  if (typeof input === "string") return input.trim().length > 0;
+  if (!Array.isArray(input)) return false;
+  const hasText = (parts: unknown): boolean => Array.isArray(parts) && parts.some(part =>
+    !!part && typeof part === "object" && !Array.isArray(part)
+    && typeof (part as { text?: unknown }).text === "string"
+    && (part as { text: string }).text.trim().length > 0);
+  return input.some(item => {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) return false;
+    const record = item as Record<string, unknown>;
+    const type = typeof record.type === "string"
+      ? record.type : typeof record.role === "string" ? "message" : undefined;
+    if (!type || COMPACT_CONTROL_INPUT_TYPES.has(type)) return false;
+    if (isCompactionItemType(type)) {
+      const encrypted = nonBlankString(record.encrypted_content) ? record.encrypted_content : undefined;
+      if (!encrypted) return false;
+      // A proxy-owned checkpoint counts only when it decodes to readable text; an empty envelope
+      // would be projected as the opaque notice, so it never falls through to the native allowance.
+      const decoded = decodeCompactionSummary(encrypted);
+      if (decoded !== null) return decoded.trim().length > 0;
+      return options.destinationDecodesNativeCompactionBlob === true
+        && options.stripNativeCompactionEncryptedContent !== true;
+    }
+    if (type === "message") return messageHasUsableContent(record.content);
+    if (type !== "reasoning") return true;
+    if (options.ignoreReasoningItems) return false;
+    const envelope = typeof record.encrypted_content === "string"
+      ? decodeReasoningEnvelope(record.encrypted_content) : null;
+    // A bridge display copy restores the raw reasoning text to the raw channel, which the
+    // serializer blanks on a destination that does not preserve it. A selective memo may
+    // already have removed the envelope and its item id during route binding.
+    const displayOnlySummary = isReasoningDisplayCopy(record, envelope)
+      || wasReasoningDisplayCopyStrippedForSend(record);
+    const readableSummary = hasText(record.summary) && !(options.ignoreReasoningContent && displayOnlySummary);
+    return (!options.stripReasoningCiphertext
+        && typeof record.encrypted_content === "string" && record.encrypted_content.length > 0
+        && !record.encrypted_content.startsWith(OCX_REASONING_PREFIX)
+        && !(options.ignoreReasoningContent && displayOnlySummary))
+      || readableSummary
+      || (!options.ignoreReasoningContent && hasText(record.content));
+  });
+}
+
+/**
+ * Whether this compact attempt actually applies a rejection memo to its history. Selective
+ * memos rewrite matching reasoning items during route binding; blanket memos set strip flags
+ * that remove every reasoning ciphertext and foreign item id during serialization.
+ */
+export function compactReplayRejectionMemoApplied(args: {
+  beforeInput: unknown[] | undefined;
+  afterBody: unknown;
+  scope: OcxParsedRequest["_reasoningReplayScope"];
+}): boolean {
+  const input = (args.afterBody as { input?: unknown } | undefined)?.input;
+  const selectiveRejected = args.beforeInput !== undefined && Array.isArray(input)
+    && args.beforeInput.some((item, index) => input[index] !== item);
+  if (selectiveRejected) return true;
+  if (getReasoningReplayOpaqueBlobRejection(args.scope)?.mode !== "blanket") return false;
+  return args.beforeInput?.some(item => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+    const record = item as Record<string, unknown>;
+    if (record.type !== "reasoning") return false;
+    return (typeof record.encrypted_content === "string" && record.encrypted_content.length > 0)
+      || typeof record.id === "string";
+  }) === true;
+}
+
+/**
+ * One native compact send rebuilds from the initial sanitized body, binds the final serving
+ * route, and applies the existing rejection memo reader before serialization. The parsed copy
+ * keeps per-attempt flags and body copies from leaking across key/account rotation.
+ */
+export function applyNativeCompactReasoningReplay(args: {
+  replayParsed: OcxParsedRequest | undefined;
+  compactBody: { input?: unknown };
+  providerName: string;
+  provider: OcxProviderConfig;
+  adapterName: string;
+  codexAuthContext?: CodexAuthContext;
+  forwardHeaders?: Headers;
+}): { body: Record<string, unknown>; parsed?: OcxParsedRequest; rejectionMemoApplied: boolean } {
+  if (!args.replayParsed) return { body: args.compactBody as Record<string, unknown>, rejectionMemoApplied: false };
+  const source = args.compactBody as Record<string, unknown>;
+  const input = source.input;
+  const before = Array.isArray(input) ? input : undefined;
+  const body = { ...source, ...(before ? { input: [...before] } : {}) };
+  const scope = args.replayParsed._reasoningReplayScope;
+  const parsed: OcxParsedRequest = {
+    ...args.replayParsed,
+    _rawBody: body,
+    context: { ...args.replayParsed.context, messages: [] },
+    _reasoningReplayScope: scope ? { ...scope } : undefined,
+  };
+  bindRouteReasoningReplayScope({
+    parsed,
+    providerName: args.providerName,
+    provider: args.provider,
+    adapterName: args.adapterName,
+    codexAuthContext: args.codexAuthContext,
+    forwardHeaders: args.forwardHeaders,
+  });
+  const rejectionMemoApplied = compactReplayRejectionMemoApplied({
+    beforeInput: before,
+    afterBody: parsed._rawBody,
+    scope: parsed._reasoningReplayScope,
+  });
+  return { body: parsed._rawBody as Record<string, unknown>, parsed, rejectionMemoApplied };
+}
+
 function stripNativeReasoningBlobs(parsed: OcxParsedRequest, rejected: (blob: string) => boolean): void {
   const input = (parsed._rawBody as { input?: unknown } | undefined)?.input;
   if (Array.isArray(input)) {
@@ -206,6 +390,9 @@ function stripNativeReasoningBlobs(parsed: OcxParsedRequest, rejected: (blob: st
         // Expansion owns the array but shares prefix items with resident response history.
         // Filter this send without changing what a later continuation can replay.
         const copy = { ...item };
+        if (isReasoningDisplayCopy(item, decodeReasoningEnvelope(item.encrypted_content))) {
+          rememberReasoningDisplayCopyForSend(copy);
+        }
         delete copy.encrypted_content;
         delete copy.id;
         input[i] = copy;

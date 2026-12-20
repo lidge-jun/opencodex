@@ -171,6 +171,10 @@ function finishFailedPolicyAttempt(logCtx: RequestLogContext, status: number): L
   }
   delete logCtx.activeAttempt;
   delete logCtx.activeAttemptStartedAt;
+  delete logCtx.wireModel;
+  delete logCtx.resolvedModel;
+  delete logCtx.responseModelEcho;
+  delete logCtx.preserveResolvedModelFromRoute;
   delete logCtx.usage;
   delete logCtx.usageFromBridge;
   delete logCtx.upstreamError;
@@ -263,6 +267,7 @@ export async function handleResponsesWithPolicyFallback(
   }
   const initialTrace = policyScope.decision ?? logCtx.routeDecision;
   const initialRequestedModel = logCtx.requestedModel;
+  const initialRequestedAlias = logCtx.requestedAlias;
   if (!rawBody || !isPolicyDecision(initialTrace)) return response;
 
   const tried = new Set<string>([
@@ -360,6 +365,8 @@ export async function handleResponsesWithPolicyFallback(
       }
     } finally {
       logCtx.requestedModel = initialRequestedModel;
+      if (initialRequestedAlias === undefined) delete logCtx.requestedAlias;
+      else logCtx.requestedAlias = initialRequestedAlias;
       logCtx.routeDecision = initialTrace;
       logCtx.policyEligibility = policyEligibility;
     }

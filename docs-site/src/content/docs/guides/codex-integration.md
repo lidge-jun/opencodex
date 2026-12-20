@@ -491,7 +491,11 @@ On macOS, OpenCodex checks `/Applications/ChatGPT.app` and then `~/Applications/
 
 If a previously discovered standalone CLI is older than 0.177.0, OpenCodex can switch to the verified native executable inside `CodexCLI.app` at 0.177.0 or later so GPT-6.3 Astra retains Persistent. A manual pin or a valid `CODEX_CLI_PATH` takes priority. Run `ocx status` to check the selected version and `ocx sync` to refresh the catalog.
 
-When a client catalog cannot be read by the selected CLI, OpenCodex can switch even a manual pin to a newer installed CLI whose reported reasoning levels support that catalog. A valid `CODEX_CLI_PATH` remains authoritative; if no compatible newer CLI is found, the catalog is kept unchanged and the error explains how to proceed.
+When the selected CLI cannot read a client catalog, OpenCodex can switch even a manual pin to a newer installed CLI whose reported reasoning levels support that catalog. Automatic recovery checks ownership of replacement installations and excludes shim records and candidates discovered only through `PATH`. An incompatible `CODEX_CLI_PATH` override or a failed recovery leaves the previous catalog and saved selection in place.
+
+Use an absolute path to a trusted CLI for `CODEX_CLI_PATH`. A compatible override can replace a different saved selection. OpenCodex checks which CLI would read the shared catalog without the override and refuses the change if that CLI is incompatible. A pin for the same command stays pinned.
+
+First-time Hub or Link enrollment leaves a compatible ordinary `PATH` choice alone. Connected sync can save an absolute discovery for future launches. If setup fails and the previous catalog is restored, OpenCodex also tries to restore its previous CLI selection. A subsequent manual selection takes precedence. Checking readiness alone leaves the selection unchanged.
 
 Execution checks also recognize `Codex.app` and `ChatGPT.app` at any location, including relocated
 bundles, explicit `CODEX_CLI_PATH` or configured runtime commands, and symlink aliases. A recognized
