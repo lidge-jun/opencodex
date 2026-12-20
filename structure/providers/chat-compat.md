@@ -106,6 +106,10 @@ the namespace may be omitted; explicit blank/invalid namespaces remain ineligibl
 existing continuation conversation-boundary calculation. The metadata is structural,
 not authentication. Unknown/opaque/malformed parts reject the entire conversion;
 ordinary missing/empty tool call ids retain the existing translated-route 400 guard.
+Retained continuation state keeps the original envelope, including an omitted namespace,
+so full client replays still match exact item fingerprints. Downgrading to a reader that
+requires a namespace cannot resume such history; re-upgrade the reader rather than mutate
+or discard the stored notification. No new snapshot format or invented namespace is used.
 On an expanded continuation, `src/responses/parser.ts` records where the new wire input starts
 in the parsed messages. This includes leading tool results. Developer guidance still follows
 those results and precedes the next conversational message.
