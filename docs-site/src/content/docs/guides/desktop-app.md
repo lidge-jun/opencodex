@@ -342,7 +342,8 @@ the runtime's port. Any other failure reports “the runtime did not stop” ins
 If a service wrapper started outside the service, end it first. Then, in a session with a tray icon,
 choose **Stop proxy** in the tray menu and select **Install update** again; a plain retry can meet
 the runtime the app has already brought back. Without a tray icon, there is no tray Stop control:
-use the terminal update command described below to finish the update without the app window.
+use the terminal update command described below to finish the update without the app window, then
+quit and reopen the Desktop app to load the updated version.
 AppImage installations have no `ocx update --desktop` path; use the app's own updater only.
 The app also brings back the proxy it stopped for
 the install, so a failed update does not leave Codex without one. This page also works on Linux when the
@@ -373,8 +374,9 @@ one answering. Add `--check` to only report what is
 published, what is running and whether this account can install, and `--json` for a
 machine-readable result. Exit code 0 means done or already current; 1 means nothing was installed;
 2 means the update is installed but the old proxy is still running (or Windows must restart
-first); 3 means the outcome needs a look (an installer that did not finish in time, or an
-interrupted update); 77 means this account lacks the rights to install. A proxy started from
+first); 3 means the outcome needs a look (an installer that did not finish in time, an interrupted
+update, a `dpkg` failure, or a version that could not be confirmed as installed); 77 means this
+account lacks the rights to install. A proxy started from
 another installation is never stopped; the message names it and says how to restart it. The tray
 app itself keeps running its previous version until you quit and reopen it. An AppImage is updated
 by the app's own updater only.
