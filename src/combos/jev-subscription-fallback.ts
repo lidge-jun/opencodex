@@ -5,20 +5,32 @@
  */
 import type { OcxComboConfig, OcxComboTarget, OcxConfig } from "../types";
 import type { RouteResult } from "../router";
+import type { AnthropicRouteDecision } from "../oauth/anthropic-model-routes";
+import type { CodexAuthContext } from "../codex/auth-context";
+import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
+import { anthropicRefusalAccount } from "../oauth/anthropic-account-refusal";
 import { anthropicModelFamily } from "../oauth/anthropic-model-family";
 import { resolveAnthropicModelRouteForInstance, routeCandidates } from "../oauth/anthropic-model-routes";
 import { anthropicRoutingFor } from "../oauth/anthropic-routing";
+import { credentialGeneration, peekAuthStore } from "../oauth/store";
 import { configuredAnthropicInstance } from "../providers/anthropic-instance";
 import { getProviderRegistryEntry } from "../providers/registry";
 import { normalizedBaseUrl } from "../providers/openai-forward-destination";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-tiers-destination";
-import { codexPoolHasConfirmedUsageLimit } from "../codex/routing/selection";
-import { codexQuotaScopeForModel } from "../codex/routing/health-store";
-import { readLoadedDecisionQuotaPool } from "../lib/decision-quota-sink";
+import {
+  codexAccountHasFreshAvailableUsage, codexAccountHasFreshConfirmedUsageLimit, codexPoolApplicableAccountIdentities,
+  codexPoolHasFreshConfirmedUsageLimit,
+} from "../codex/routing/selection";
+import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot } from "../codex/routing/health-store";
+import { readLoadedDecisionQuotaPool, readLoadedDecisionQuotaRoster } from "../lib/decision-quota-sink";
+import { validResetAtToMs } from "../codex/quota-types";
 import { configuredComboProviderBilling } from "./billing";
 import { targetKey } from "./identifiers";
+import { parseRetryAfterMs } from "./retry-after-delay";
 
 const EXHAUSTED_WINDOW_MAX_AGE_MS = 30 * 60_000;
+const RECEIPT_DEFAULT_HOLD_MS = 60_000;
+const MAX_RECEIPT_HOLD_MS = 24 * 60 * 60_000;
 
 type FallbackCombo = Pick<OcxComboConfig, "strategy" | "jevSubscriptionFallback"> & { targets: readonly OcxComboTarget[] };
 
@@ -70,12 +82,16 @@ function anthropicWindowsConfirmExhaustion(
   return false;
 }
 
+function openAiSubscriptionRoute(route: RouteResult): boolean {
+  return route.providerName === "openai" && route.codexAccountMode === "pool" && !route.codexAccountId
+    && isCanonicalOpenAiForwardProvider(route.provider)
+    && codexQuotaScopeForModel(route.modelId) === "shared";
+}
+
 function spent(config: OcxConfig, route: RouteResult, pair: Pair, now: number): boolean {
   if (pair === "openai") {
-    return route.providerName === "openai" && route.codexAccountMode === "pool" && !route.codexAccountId
-      && isCanonicalOpenAiForwardProvider(route.provider)
-      && codexQuotaScopeForModel(route.modelId) === "shared"
-      && codexPoolHasConfirmedUsageLimit(config, now);
+    return openAiSubscriptionRoute(route)
+      && codexPoolHasFreshConfirmedUsageLimit(config, now, EXHAUSTED_WINDOW_MAX_AGE_MS);
   }
   if (route.provider.authMode !== "oauth") return false;
   const instance = configuredAnthropicInstance(config, route.providerName);
@@ -87,12 +103,215 @@ function spent(config: OcxConfig, route: RouteResult, pair: Pair, now: number): 
     if (pool !== undefined) {
       const usable = pool.filter(row => row.usable);
       if (usable.length === 0) return false;
+      if (!rule.decision || rule.decision.fallback) {
+        return usable.every(row => anthropicWindowsConfirmExhaustion(row.windows, route.modelId, now));
+      }
       const ids = new Set(routeCandidates(usable.map(row => row.id), rule.decision));
-      const applicable = usable.filter(row => ids.has(row.id));
-      return applicable.length > 0 && applicable.every(row => anthropicWindowsConfirmExhaustion(row.windows, route.modelId, now));
+      if (ids.size === 0) return false;
+      return usable.filter(row => ids.has(row.id)).every(row => anthropicWindowsConfirmExhaustion(row.windows, route.modelId, now));
     }
   }
   return anthropicRoutingFor(instance).anthropicPoolUsageLimitAfterRefusal(now, rule.decision, route.modelId) !== null;
+}
+
+type AccountIdentity = { id: string; generation: string | number };
+
+function applicableAnthropicIdentities(
+  identities: readonly AccountIdentity[],
+  decision: AnthropicRouteDecision | null,
+): AccountIdentity[] {
+  if (decision && !decision.fallback) {
+    const ids = new Set(routeCandidates(identities.map(row => row.id), decision));
+    return identities.filter(row => ids.has(row.id));
+  }
+  return [...identities];
+}
+
+function anthropicApplicableRoster(
+  config: OcxConfig,
+  instance: AnthropicInstanceId,
+  modelId: string,
+): { rule: { decision: AnthropicRouteDecision | null; error?: string }; accounts: AccountIdentity[] } | undefined {
+  const rule = resolveAnthropicModelRouteForInstance(instance, config, modelId);
+  if (rule.error) return undefined;
+  if (instance === "anthropic") {
+    const roster = readLoadedDecisionQuotaRoster("anthropic");
+    if (roster !== undefined) {
+      const usable = roster.filter(row => row.usable).map(row => ({ id: row.id, generation: row.generation }));
+      return { rule, accounts: applicableAnthropicIdentities(usable, rule.decision) };
+    }
+  }
+  try {
+    const set = peekAuthStore()[instance];
+    if (!set) return { rule, accounts: [] };
+    const usable = set.accounts
+      .filter(account => account.paused !== true && account.needsReauth !== true
+        && Boolean(account.credential.access || account.credential.refresh))
+      .map(account => ({ id: account.id, generation: credentialGeneration(account.credential) }));
+    return { rule, accounts: applicableAnthropicIdentities(usable, rule.decision) };
+  } catch {
+    return undefined;
+  }
+}
+
+const identityKey = (row: AccountIdentity): string => `${row.id}\0${String(row.generation)}`;
+const rosterKey = (rows: readonly AccountIdentity[]): string => rows.map(identityKey).sort().join("\n");
+
+/** Fresh applicable windows that no longer prove exhaustion (for example after a reset). */
+function anthropicFreshAvailable(
+  row: { windows?: readonly { window: string; percent: number; observedAt: number; resetAt?: number; family?: string }[] },
+  modelId: string,
+  now: number,
+): boolean {
+  if (!row.windows?.length) return false;
+  const family = anthropicModelFamily(modelId)?.toLowerCase();
+  let observed = false;
+  for (const item of row.windows) {
+    if (item.family !== undefined) {
+      if (item.family !== family) continue;
+    } else if (!["5h", "weekly", "monthly"].includes(item.window) && family !== item.window) continue;
+    if (!Number.isFinite(now) || now < 0 || !Number.isFinite(item.observedAt) || item.observedAt < 0 || item.observedAt > now
+      || now - item.observedAt > EXHAUSTED_WINDOW_MAX_AGE_MS || !Number.isFinite(item.percent)) continue;
+    observed = true;
+    if (item.percent >= 100 && (item.resetAt === undefined || (Number.isFinite(item.resetAt) && item.resetAt > now))) return false;
+  }
+  return observed;
+}
+
+function failureHoldDeadline(failure: { retryAfter?: string; resetAt?: readonly string[] }, now: number): number | undefined {
+  const deadlines: number[] = [];
+  const retryDelay = parseRetryAfterMs(failure.retryAfter, now, { preserveServerDelay: true });
+  if (retryDelay !== undefined) deadlines.push(now + retryDelay);
+  for (const raw of failure.resetAt ?? []) {
+    if (typeof raw !== "string" || raw.trim() === "") continue;
+    const reset = validResetAtToMs(Number(raw));
+    if (reset !== undefined && reset > now) deadlines.push(reset);
+  }
+  return deadlines.length > 0 ? Math.min(Math.max(...deadlines), now + MAX_RECEIPT_HOLD_MS) : undefined;
+}
+
+export type JevSubscriptionFallbackPair = Pair;
+export interface JevSubscriptionExhaustionReceipt {
+  providerName: string;
+  modelId: string;
+  pair: JevSubscriptionFallbackPair;
+  accounts: readonly AccountIdentity[];
+  refused?: AccountIdentity;
+  expiresAt: number;
+  refusedHealthObserved?: boolean;
+}
+
+/**
+ * A bounded request-local receipt for a subscription refusal that confirmed exhaustion. It names
+ * the applicable pool roster and credential generations, and expires when the confirmed hold ends.
+ */
+export function createJevSubscriptionExhaustionReceipt(
+  config: OcxConfig,
+  input: {
+    target: OcxComboTarget;
+    route: RouteResult;
+    now: number;
+    auth?: CodexAuthContext;
+    response?: Response;
+    retryAfter?: string;
+    resetAt?: readonly string[];
+  },
+): JevSubscriptionExhaustionReceipt | undefined {
+  const { route, now } = input;
+  try {
+    const kind = channel(route, input.target);
+    if (kind?.kind !== "subscription") return undefined;
+    if (kind.pair === "openai") {
+      if (!openAiSubscriptionRoute(route)) return undefined;
+      const accounts = codexPoolApplicableAccountIdentities(config);
+      if (accounts.length === 0) return undefined;
+      const auth = input.auth;
+      const refused = auth?.kind === "pool" && auth.fixedAccount !== true
+        ? accounts.find(row => row.id === auth.accountId && row.generation === auth.generation) : undefined;
+      const health = refused ? getCodexQuotaHealthSnapshot(refused.id, codexQuotaScopeForModel(route.modelId), now) : null;
+      const healthUntil = health && typeof health.cooldownUntil === "number" && health.cooldownUntil > now
+        ? health.cooldownUntil : undefined;
+      const expiresAt = healthUntil ?? failureHoldDeadline(input, now) ?? now + RECEIPT_DEFAULT_HOLD_MS;
+      return { providerName: route.providerName, modelId: route.modelId, pair: kind.pair, accounts,
+        ...(refused ? { refused } : {}), ...(healthUntil !== undefined ? { refusedHealthObserved: true } : {}), expiresAt };
+    }
+    if (route.provider.authMode !== "oauth") return undefined;
+    const instance = configuredAnthropicInstance(config, route.providerName);
+    if (!instance) return undefined;
+    const captured = anthropicApplicableRoster(config, instance, route.modelId);
+    if (!captured || captured.accounts.length === 0) return undefined;
+    const sent = input.response ? anthropicRefusalAccount(input.response) : undefined;
+    const refused = sent && sent.instance === instance
+      ? captured.accounts.find(row => row.id === sent.accountId && String(row.generation) === sent.generation) : undefined;
+    const routing = anthropicRoutingFor(instance);
+    const healthDeadlines = captured.accounts.map(row => routing.getAnthropicAccountHealthSnapshot(row.id, now)?.cooldownUntil)
+      .filter((until): until is number => typeof until === "number" && until > now);
+    const healthUntil = healthDeadlines.length > 0 ? Math.min(...healthDeadlines) : undefined;
+    const expiresAt = healthUntil ?? failureHoldDeadline(input, now) ?? now + RECEIPT_DEFAULT_HOLD_MS;
+    return { providerName: route.providerName, modelId: route.modelId, pair: kind.pair, accounts: captured.accounts,
+      ...(refused ? { refused } : {}), ...(healthUntil !== undefined ? { refusedHealthObserved: true } : {}), expiresAt };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Revalidate a receipt against current capacity, roster and credential generations before admitting anything. */
+export function jevSubscriptionExhaustionReceiptActive(
+  config: OcxConfig,
+  receipt: JevSubscriptionExhaustionReceipt | undefined,
+  route: RouteResult,
+  now: number,
+): boolean {
+  if (!receipt || receipt.providerName !== route.providerName || receipt.modelId !== route.modelId) return false;
+  if (!Number.isFinite(now) || now < 0 || !Number.isFinite(receipt.expiresAt) || receipt.expiresAt <= now) return false;
+  try {
+    if (receipt.pair === "openai") {
+      if (!openAiSubscriptionRoute(route)) return false;
+      const current = codexPoolApplicableAccountIdentities(config);
+      if (current.length === 0 || rosterKey(current) !== rosterKey(receipt.accounts)) return false;
+      if (current.some(row => codexAccountHasFreshAvailableUsage(config, row.id, now, EXHAUSTED_WINDOW_MAX_AGE_MS))) return false;
+      if (codexPoolHasFreshConfirmedUsageLimit(config, now, EXHAUSTED_WINDOW_MAX_AGE_MS)) return true;
+      const refused = receipt.refused && current.find(row => identityKey(row) === identityKey(receipt.refused!));
+      if (!refused) return false;
+      if (!current.every(row => identityKey(row) === identityKey(refused)
+        || codexAccountHasFreshConfirmedUsageLimit(config, row.id, now, EXHAUSTED_WINDOW_MAX_AGE_MS))) return false;
+      if (receipt.refusedHealthObserved) {
+        const health = getCodexQuotaHealthSnapshot(refused.id, codexQuotaScopeForModel(route.modelId), now);
+        if (!health || typeof health.cooldownUntil !== "number" || health.cooldownUntil <= now) return false;
+      }
+      return true;
+    }
+    if (route.provider.authMode !== "oauth") return false;
+    const instance = configuredAnthropicInstance(config, route.providerName);
+    if (!instance) return false;
+    const captured = anthropicApplicableRoster(config, instance, route.modelId);
+    if (!captured || captured.accounts.length === 0 || rosterKey(captured.accounts) !== rosterKey(receipt.accounts)) return false;
+    if (instance === "anthropic") {
+      const pool = readLoadedDecisionQuotaPool("anthropic");
+      if (pool !== undefined) {
+        const byId = new Map(pool.filter(row => row.usable).map(row => [row.id, row]));
+        if (receipt.accounts.some(row => {
+          const poolRow = byId.get(row.id);
+          return poolRow !== undefined && anthropicFreshAvailable(poolRow, route.modelId, now);
+        })) return false;
+        if (receipt.accounts.every(row => {
+          const poolRow = byId.get(row.id);
+          return poolRow !== undefined && anthropicWindowsConfirmExhaustion(poolRow.windows, route.modelId, now);
+        })) return true;
+      }
+    }
+    const routing = anthropicRoutingFor(instance);
+    if (routing.anthropicPoolUsageLimitAfterRefusal(now, captured.rule.decision, route.modelId) !== null) return true;
+    if (receipt.refusedHealthObserved) {
+      return captured.accounts.every(row => {
+        const health = routing.getAnthropicAccountHealthSnapshot(row.id, now);
+        return health !== null && typeof health.cooldownUntil === "number" && health.cooldownUntil > now;
+      });
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 /**

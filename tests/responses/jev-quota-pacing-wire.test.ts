@@ -714,6 +714,28 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     })).toBeUndefined();
   });
 
+  test("ordinary Standard sends feed shared pacing history while JEV pacing is active without global Auto", async () => {
+    const config = pacingConfig(["fast"], { autoSpeed: undefined });
+    config.combos!["jev-auto"] = { strategy: "jev", jevEffortMode: "decide", jevQuotaPacing: true,
+      targets: [{ provider: "openai", model: MODEL, speedTiers: ["fast"] }] };
+    reconcileJevQuotaActivation(config);
+    observeMainQuotaIdentity("pacing-main");
+    observeMainQuotaCredential(token, "pacing-main");
+    const row = peekMainDecisionRow();
+    expect(row).toMatchObject({ usable: true });
+    expect(typeof row!.lineage).toBe("string");
+    const start = Date.now();
+    const resetAt = start + 72 * HOUR;
+    const windowsAt = (percent: number, observedAt: number) =>
+      [{ window: "weekly", percent, observedAt, resetAt }];
+    recordJevPacingWindows("codex-main", "__main__", row!.generation, windowsAt(10, start - 2 * HOUR), start - 2 * HOUR);
+    recordJevPacingWindows("codex-main", "__main__", row!.generation, windowsAt(11, start - HOUR), start - HOUR);
+    expect(await sendTier(config, undefined, MODEL)).toBeUndefined();
+    const afterSend = Date.now();
+    recordJevPacingWindows("codex-main", "__main__", row!.generation, windowsAt(12, afterSend), afterSend);
+    expect(readJevPacingSeries("codex-main", "__main__")?.weekly?.at(-1)?.tier).toBe(0);
+  });
+
   test("a JEV Combo paces without global Auto speed and keeps a metered API fallback at Standard", async () => {
     const config = pacingConfig(["fast"], { autoSpeed: undefined });
     config.combos!["jev-auto"] = { strategy: "jev", jevEffortMode: "decide", jevQuotaPacing: true,

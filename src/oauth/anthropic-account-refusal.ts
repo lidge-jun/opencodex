@@ -38,6 +38,12 @@ export function carryAnthropicRefusalCredential(source: Response, target: Respon
   if (sent) responseCredentials.set(target, sent);
 }
 
+/** The account and credential generation that sent a response, without reading credential stores. */
+export function anthropicRefusalAccount(response: Response): { instance: AnthropicInstanceId; accountId: string; generation: string } | undefined {
+  const sent = responseCredentials.get(response);
+  return sent ? { instance: sent.provider, accountId: sent.accountId, generation: sent.generation } : undefined;
+}
+
 /** Classify a replay by the credential that sent the refusal, even after store selection moves. */
 export function anthropicRefusalCredentialChanged(response: Response, replacement: OAuthAccessSnapshot): boolean {
   const sent = responseCredentials.get(response);

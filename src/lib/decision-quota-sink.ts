@@ -9,7 +9,7 @@
  * Calls are synchronous and never throw: advisory evidence must not alter a store load, a persist
  * or a quota update. Same pattern as `src/lib/optional-shutdown-hooks.ts`.
  */
-import type { DecisionQuotaWindow } from "../providers/quota-decision-snapshot";
+import type { DecisionQuotaAccount, DecisionQuotaWindow } from "../providers/quota-decision-snapshot";
 import type { OcxProviderConfig } from "../types";
 import type { AuthStore } from "../oauth/store";
 import type { CodexAccountCredentialRecord } from "../types";
@@ -39,6 +39,7 @@ export interface DecisionQuotaSink {
   mainRosterChanged(row: MainDecisionRow | undefined): void;
   readKeyQuota(name: string, provider: OcxProviderConfig): readonly DecisionQuotaWindow[] | undefined;
   readPool(provider: string): DecisionPoolRead | undefined;
+  readPoolRoster(provider: string): readonly DecisionQuotaAccount[] | undefined;
   captureAntigravityReceipt(name: string, provider: OcxProviderConfig, id: string, generation: string): AntigravityQuotaReceipt | undefined;
   replaceCollectedQuotas(keys: readonly DecisionKeyObservation[], oauth: readonly AntigravityQuotaObservation[]): void;
 }
@@ -80,6 +81,7 @@ export function notifyCodexStoreLoaded(store: Readonly<Record<string, CodexAccou
 export function notifyMainRosterChanged(row: () => MainDecisionRow | undefined): void { forward(s => s.mainRosterChanged(row())); }
 export function readLoadedDecisionKeyQuota(name: string, provider: OcxProviderConfig): readonly DecisionQuotaWindow[] | undefined { return read(s => s.readKeyQuota(name, provider)); }
 export function readLoadedDecisionQuotaPool(provider: string): DecisionPoolRead | undefined { return read(s => s.readPool(provider)); }
+export function readLoadedDecisionQuotaRoster(provider: string): readonly DecisionQuotaAccount[] | undefined { return read(s => s.readPoolRoster(provider)); }
 /** Capture from the producer's already-loaded credential, never from a decision read. */
 export function captureAntigravityQuotaReceipt(name: string, provider: OcxProviderConfig, id: string, generation: string): AntigravityQuotaReceipt | undefined { return read(s => s.captureAntigravityReceipt(name, provider, id, generation)); }
 /** Accepted collector atomically replaces its key/instance evidence set. */

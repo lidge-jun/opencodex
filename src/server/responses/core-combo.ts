@@ -173,7 +173,7 @@ import { carryReplayRefusalToClient, isReplayRefusalCode, isReplayRefusalRespons
 import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo-native";
 import { createJevModelInvoker } from "./jev-model-invoke";
 import { eligibleJevComboChoices, type JevComboChoice } from "./jev-combo-choices";
-import { jevSubscriptionFallback, jevSubscriptionTargetAllowed } from "../../combos/jev-subscription-fallback";
+import { createJevSubscriptionExhaustionReceipt, jevSubscriptionExhaustionReceiptActive, jevSubscriptionFallback, jevSubscriptionTargetAllowed, type JevSubscriptionExhaustionReceipt } from "../../combos/jev-subscription-fallback";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
@@ -350,7 +350,7 @@ export async function executeComboResponses(
   let peerEligible: ((target: OcxComboTarget, route: RouteResult) => boolean) | undefined;
   let selectedModel: string | undefined;
   let paidRetryBlocked = false;
-  const confirmedExhaustedRoutes = new Set<string>();
+  const confirmedExhaustedReceipts: JevSubscriptionExhaustionReceipt[] = [];
   const liveCombo = () => liveConfig.combos?.[comboId];
   const subscriptionAllowed = (
     target: (typeof combo.targets)[number], actual?: RouteResult, onPaidSource?: (route: RouteResult) => void,
@@ -362,7 +362,8 @@ export async function executeComboResponses(
     const allowed = (configForCheck: OcxConfig, comboForCheck: Parameters<typeof jevSubscriptionTargetAllowed>[1]) =>
       jevSubscriptionTargetAllowed(configForCheck, comboForCheck, target, {
         resolveTarget: routeConcreteModel, actual, paidConsent, selectedModel, peerEligible, onPaidSource,
-        confirmedExhausted: route => confirmedExhaustedRoutes.has(`${route.providerName}\0${route.modelId}`),
+        confirmedExhausted: route => confirmedExhaustedReceipts.some(receipt =>
+          jevSubscriptionExhaustionReceiptActive(configForCheck, receipt, route, Date.now())),
       });
     if (jevSubscriptionFallback(live) && !allowed(liveConfig, live)) return false;
     if (admittedJevFallback && !allowed(requestStartComboConfig(config, comboId, admissionSnapshot.rawCombo), admissionSnapshot.rawCombo)) return false;
@@ -1735,8 +1736,11 @@ export async function executeComboResponses(
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
     const confirmedExhaustion = (combo.quotaOnlyFallback || admittedJevFallback) && confirmedComboExhaustion(failure);
     if (admittedJevFallback && confirmedExhaustion && !childDestinationMoved()
-      && comboAccountExhaustionCanAdvance(config, failedRoute, failure.response, childLog.accountLogLabel, Date.now(), resolvedAuth))
-      confirmedExhaustedRoutes.add(`${failedRoute.providerName}\0${failedRoute.modelId}`);
+      && comboAccountExhaustionCanAdvance(config, failedRoute, failure.response, childLog.accountLogLabel, Date.now(), resolvedAuth)) {
+      const receipt = createJevSubscriptionExhaustionReceipt(config, { target: pick.target, route: failedRoute,
+        now: Date.now(), auth: resolvedAuth, response: failure.response, retryAfter: failure.retryAfter, resetAt: failure.resetAt });
+      if (receipt) confirmedExhaustedReceipts.push(receipt);
+    }
     if (admittedJevFallback && (!confirmedExhaustion || childDestinationMoved())) paidRetryBlocked = true;
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
       ? "stop"

@@ -21,7 +21,7 @@
  */
 import {
   clearDecisionAccountQuotas, invalidateDecisionKeyQuotas, observeDecisionKeyCredential, publishDecisionAccountQuota,
-  publishDecisionKeyQuota, publishDecisionQuotaRoster, readLoadedDecisionKeyQuota, readLoadedDecisionQuotaPool, replaceDecisionKeyQuotas,
+  publishDecisionKeyQuota, publishDecisionQuotaRoster, readDecisionQuotaRoster, readLoadedDecisionKeyQuota, readLoadedDecisionQuotaPool, replaceDecisionKeyQuotas,
   setDecisionAccountUsable, withdrawDecisionQuotaRoster,
 } from "../providers/quota-decision-snapshot";
 import { captureAntigravityReceipt, observeAntigravityQuotaStore, replaceAntigravityQuotas } from "../providers/quota-decision-antigravity";
@@ -54,6 +54,14 @@ function publishAuthDecisionQuotaRoster(store: AuthStore): void {
   }
 }
 
+function publishCodexPacingRoster(store: Readonly<Record<string, CodexAccountCredentialRecord>>): void {
+  replaceJevPacingRoster("codex", Object.entries(store).map(([id, row]) => ({ id, generation: row.generation, lineage: poolQuotaHistoryIdentityOf(row) })));
+}
+
+function publishMainPacingRoster(row: MainDecisionRow | undefined): void {
+  replaceJevPacingRoster("codex-main", row ? [{ id: MAIN_CODEX_ACCOUNT_ID, generation: row.generation, lineage: row.lineage }] : []);
+}
+
 /** Project a Codex account store the owner already read into the secret-free roster (id, credential generation, usability); a failure withdraws. */
 function publishCodexDecisionQuotaRoster(store: Readonly<Record<string, CodexAccountCredentialRecord>>): void {
   try {
@@ -61,7 +69,7 @@ function publishCodexDecisionQuotaRoster(store: Readonly<Record<string, CodexAcc
       id, generation: row.generation,
       usable: !!row.credential && row.deletedAt == null && !row.codexValidationPending && !row.lastCodexValidationTerminal,
     })));
-    if (active?.pacing) replaceJevPacingRoster("codex", Object.entries(store).map(([id, row]) => ({ id, generation: row.generation, lineage: poolQuotaHistoryIdentityOf(row) })));
+    if (active?.pacing) publishCodexPacingRoster(store);
   } catch {
     try { withdrawDecisionQuotaRoster("codex"); } catch { /* unknown */ }
     if (active?.pacing) replaceJevPacingRoster("codex", []);
@@ -86,7 +94,7 @@ function publishMainRow(row: MainDecisionRow | undefined): void {
   try {
     if (row) publishDecisionQuotaRoster("codex-main", [{ id: MAIN_CODEX_ACCOUNT_ID, generation: row.generation, usable: row.usable }]);
     else withdrawDecisionQuotaRoster("codex-main");
-    if (active?.pacing) replaceJevPacingRoster("codex-main", row ? [{ id: MAIN_CODEX_ACCOUNT_ID, generation: row.generation, lineage: row.lineage }] : []);
+    if (active?.pacing) publishMainPacingRoster(row);
   } catch {
     try { withdrawDecisionQuotaRoster("codex-main"); } catch { /* best-effort; the pool reads as unknown */ }
     if (active?.pacing) replaceJevPacingRoster("codex-main", []);
@@ -108,6 +116,7 @@ const snapshotSink: DecisionQuotaSink = {
   mainRosterChanged: row => publishMainRow(row),
   readKeyQuota: readLoadedDecisionKeyQuota,
   readPool: readLoadedDecisionQuotaPool,
+  readPoolRoster: readDecisionQuotaRoster,
   captureAntigravityReceipt,
   replaceCollectedQuotas: (keys, oauth) => { replaceDecisionKeyQuotas(keys); replaceAntigravityQuotas(oauth); },
 };
@@ -132,6 +141,13 @@ function replayCurrentStores(owner: object): void {
   try { const row = peekMainDecisionRow(); if (owns()) publishMainRow(row); } catch { if (owns()) { try { withdrawDecisionQuotaRoster("codex-main"); } catch { /* unknown */ } } }
 }
 
+/** Register pacing rosters without republishing or withdrawing the loaded quota snapshot. */
+function replayPacingRosters(owner: object): void {
+  const owns = () => active === owner;
+  try { const store = peekCodexAccountRecordStore(); if (owns()) publishCodexPacingRoster(store); } catch { if (owns()) replaceJevPacingRoster("codex", []); }
+  try { const row = peekMainDecisionRow(); if (owns()) publishMainPacingRoster(row); } catch { if (owns()) replaceJevPacingRoster("codex-main", []); }
+}
+
 /** Detach the sink first, so no producer can write while the snapshot is withdrawn. */
 export function deactivateJevQuotaActivation(): void {
   const current = active;
@@ -142,15 +158,27 @@ export function deactivateJevQuotaActivation(): void {
   if (current.pacing) { try { deactivateJevPacingHistory(); } catch { /* optional evidence */ } }
 }
 
-/** Converge activation with a live config: register on the first consumer, withdraw after the last, and restart on a config root change. Never throws. */
+/** Converge activation with a live config: register on the first consumer, withdraw after the last, and restart on a config root change. Pacing demand starts or stops its history without withdrawing the loaded quota snapshot. Never throws. */
 export function reconcileJevQuotaActivation(config: OcxConfig): void {
   try {
     const wanted = jevQuotaSignalsWanted(config);
     const root = getConfigDir();
     const pacing = jevPacingHistoryWanted(config);
-    // Pacing changes what a replay registers, so a pacing toggle restarts the owner like a root change.
-    if (active && (!wanted || active.root !== root || active.pacing !== pacing)) deactivateJevQuotaActivation();
-    if (!wanted || active) return;
+    if (active && (!wanted || active.root !== root)) deactivateJevQuotaActivation();
+    if (!wanted) return;
+    if (active) {
+      if (active.pacing !== pacing) {
+        if (pacing) {
+          active.pacing = true;
+          loadJevPacingHistory(Date.now(), true);
+          replayPacingRosters(active);
+        } else {
+          active.pacing = false;
+          deactivateJevPacingHistory();
+        }
+      }
+      return;
+    }
     const owner = { detach: registerDecisionQuotaSink(snapshotSink), root, pacing };
     active = owner;
     if (pacing) loadJevPacingHistory(Date.now(), true);
