@@ -1,3 +1,4 @@
+import { hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import { hasProxyEvidence } from "../../lib/request-peer-scope";
 import { normalizeProxyAddress } from "../../config/dashboard-trusted-proxy";
 import { isIPv4 } from "node:net";
@@ -35,7 +36,8 @@ export function trustedLoopbackForIngress(
   if (!isIPv4(hostname) || !hostname.startsWith("127.") || !admin?.peer) return false;
   const peer = normalizeProxyAddress(admin.peer);
   return peer !== null && isIPv4(peer) && peer.startsWith("127.")
-    && !hasProxyEvidence(ingress, peer, admin.declaredProxy, admin.headers);
+    && !hasProxyEvidence(ingress, peer, admin.declaredProxy, admin.headers)
+    && !hasDesktopForwardingHeaders(admin);
 }
 
 /**

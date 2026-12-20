@@ -22,7 +22,7 @@ export function desktopGuiOrigin(config: { runtimeRole?: string; hostname?: stri
   return origin.hostname === "localhost" || origin.hostname === (bind === "::1" ? "[::1]" : bind) ? value : null;
 }
 
-export function hasDesktopForwardingHeaders(req: Request): boolean {
+export function hasDesktopForwardingHeaders(req: Pick<Request, "headers">): boolean {
   return [...req.headers.keys()].some(name => name === "forwarded" || name === "x-real-ip"
     || name.startsWith("x-forwarded-") || name.startsWith("tailscale-"));
 }

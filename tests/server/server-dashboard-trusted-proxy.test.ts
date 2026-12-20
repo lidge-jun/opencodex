@@ -203,7 +203,9 @@ describe("the real listener", () => {
       const url = new URL("/api/link/status", server.url);
       const headers = { "X-OpenCodex-API-Key": "ocx_admin_fixture" };
       expect((await fetch(url, { headers })).status).toBe(200);
-      expect((await fetch(url, { headers: { ...headers, Via: "fixture" } })).status).toBe(403);
+      for (const name of ["via", "x-forwarded-prefix", "tailscale-user-profile-pic"]) {
+        expect((await fetch(url, { headers: { ...headers, [name]: "fixture" } })).status).toBe(403);
+      }
       const claude = new URL("/api/claude-intercept/start", server.url);
       const refusal = await fetch(claude, { method: "POST", headers });
       expect(refusal.status).toBe(403);
