@@ -1267,6 +1267,7 @@ export const zhTW: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "未上報正數輸出 token。",
   "logs.detail.reason.invalid_duration": "請求耗時無效。",
   "logs.detail.reason.price_unmatched": "未找到符合的 jawcode 價格。",
+  "logs.detail.reason.pricing_inputs_missing": "上報的總數缺少估算費用所需的輸入與輸出 token 明細。",
   "logs.detail.reason.invalid_cache_breakdown": "快取 token 明細與輸入 token 總數衝突。",
   "logs.detail.reason.invalid_usage": "Usage 包含無效的 token 值。",
   "logs.detail.reason.combo_attempt_unavailable": "至少一次上游嘗試無法計價。",

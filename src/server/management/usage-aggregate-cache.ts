@@ -24,6 +24,7 @@ import {
 import { isPassiveRead } from "../../lib/passive-read";
 import {
   createUsageSummaryAccumulator,
+  USAGE_SUMMARY_SHAPE_VERSION,
   type UsageSummaryAccumulator,
   type UsageSummaryFilterInput,
 } from "../../usage/summary";
@@ -52,6 +53,7 @@ interface RetainedUsageAggregate {
   overlayVersion: number;
   timeZone: string;
   retainedAt: number;
+  shapeVersion: number;
 }
 
 interface RetainedJevStatsAggregate {
@@ -170,6 +172,7 @@ function makeRetainedAggregate(
     overlayVersion,
     timeZone,
     retainedAt: Date.now(),
+    shapeVersion: USAGE_SUMMARY_SHAPE_VERSION,
   };
 }
 
@@ -226,6 +229,7 @@ function requiresRebuild(
   overlayVersion: number,
   timeZone: string,
 ): boolean {
+  if (state.shapeVersion !== USAGE_SUMMARY_SHAPE_VERSION) return true;
   if (state.overlayVersion !== overlayVersion || state.timeZone !== timeZone) return true;
   if (state.identityKey !== usageLogIdentityKey(observed)) return true;
   if (!state.revision || !observed) return state.revision !== observed;
@@ -423,6 +427,7 @@ function filteredStateFrom(
     overlayVersion,
     timeZone,
     retainedAt: Date.now(),
+    shapeVersion: USAGE_SUMMARY_SHAPE_VERSION,
     indexGeneration: snapshot.generation,
   };
 }
@@ -446,6 +451,7 @@ function streamingStateFrom(
     overlayVersion,
     timeZone,
     retainedAt: Date.now(),
+    shapeVersion: USAGE_SUMMARY_SHAPE_VERSION,
     indexGeneration: null,
   };
 }
@@ -656,6 +662,7 @@ async function refreshFilteredAggregate(
       const timeZone = currentTimeZone();
       const state = retainedFilteredAggregates.get(key);
       if (!state
+        || state.shapeVersion !== USAGE_SUMMARY_SHAPE_VERSION
         || state.overlayVersion !== overlayVersion
         || state.timeZone !== timeZone
         || state.indexGeneration === null) {

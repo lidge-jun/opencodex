@@ -1560,6 +1560,7 @@ export const tr: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "Çıktı jeton sayısı bildirilmedi.",
   "logs.detail.reason.invalid_duration": "İstek süresi geçersiz.",
   "logs.detail.reason.price_unmatched": "Eşleşen fiyat bulunamadı.",
+  "logs.detail.reason.pricing_inputs_missing": "Bildirilen toplamda maliyet tahmini için gereken giriş ve çıkış jetonu dökümü yok.",
   "logs.detail.reason.invalid_cache_breakdown": "Önbellek detayları çakışıyor.",
   "logs.detail.reason.invalid_usage": "Kullanım geçersiz bir jeton değeri içeriyor.",
   "logs.detail.reason.combo_attempt_unavailable": "Sağlayıcıya yapılan en az bir denemenin maliyeti hesaplanamadı.",

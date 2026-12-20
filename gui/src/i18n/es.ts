@@ -1561,6 +1561,7 @@ export const es = {
   "logs.detail.reason.output_missing": "No se informó ningún recuento de token de salida positiva.",
   "logs.detail.reason.invalid_duration": "La duración de la solicitud no es válida.",
   "logs.detail.reason.price_unmatched": "No se encontró ningún precio.",
+  "logs.detail.reason.pricing_inputs_missing": "El total informado no incluye el desglose de tokens de entrada y salida necesario para estimar un coste.",
   "logs.detail.reason.invalid_cache_breakdown": "Caché token detalles conflicto con la entrada total tokens.",
   "logs.detail.reason.invalid_usage": "El uso contiene un valor token no válido.",
   "logs.detail.reason.combo_attempt_unavailable": "No se pudo calcular el precio de al menos un intento upstream.",
