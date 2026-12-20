@@ -185,6 +185,7 @@ async function saveSuggestion(ctx: ManagementContext): Promise<Response> {
       requireEnabledTarget: true,
       requireUsableDecisionService: true,
       combos,
+      codexAccountNamespaces: persisted.codexAccountNamespaces,
       excludeComboId: id,
       normalizeDecisionModel: model => normalizeDecisionModelSelector(prospective, model),
     }).length) return rejected("invalid_request", 400);

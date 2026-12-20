@@ -15,6 +15,7 @@
   "server-combo-cooldown-recording.test.ts": "server",
   "server-combo-main-account-cooldown.test.ts": "server",
   "combo-capability-policy.test.ts": "codex-integration",
+  "combo-codex-account-namespace.test.ts": "codex-integration",
   "combo-request-capability.test.ts": "codex-integration",
   "combo-capability-policy-config.test.ts": "config",
   "combo-selection-keepalive.test.ts": "routing",

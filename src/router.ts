@@ -13,10 +13,11 @@ import {
 } from "./combos";
 import type { NormalizedComboConfig } from "./combos/types";
 import { cachedProviderQuotaIsExhausted } from "./combos/resolve";
+import { resolveComboTargetProvider } from "./combos/target-provider";
 import { openCodeGoSkipsSharedAllowance } from "./providers/opencode-go-allowance";
 import { getCachedProviderRoutingQuota } from "./providers/quota-routing-cache";
-import { codexQuotaScopeForModel } from "./codex/routing/health-store";
-import { codexPoolHasConfirmedUsageLimit } from "./codex/routing/selection";
+import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot } from "./codex/routing/health-store";
+import { codexPoolHasConfirmedUsageLimit, isCodexAccountHeldAtUsageLimit } from "./codex/routing/selection";
 import { hasOwnProvider } from "./config/provider-name";
 import { anthropicInstanceRowShapeMatches } from "./providers/anthropic-instance-id";
 import { isProviderApiKeyPaused } from "./providers/api-key-pause";
@@ -426,7 +427,7 @@ function comboRouteCandidates(
   const now = Date.now();
   return combo.targets.map((target, index) => {
     const key = targetKey(target);
-    const provider = config.providers[target.provider];
+    const provider = resolveComboTargetProvider(config, target).provider;
     const configured = provider !== undefined;
     const enabled = configured && provider.disabled !== true;
     const inCooldown = isComboTargetInCooldown(pick.comboId, target, now);
@@ -555,10 +556,9 @@ function routeModelInternal(
         ? target => !comboMemberDenied(config, target)
         : undefined);
     if (combo) {
-      const concrete = `${combo.target.provider}/${combo.target.model}`;
       // The selected target is already a concrete provider/model reference. Resolve it without
       // consulting combo aliases again, otherwise an alias that shadows the target can recurse.
-      const routed = routeModelInternal(config, concrete, true, undefined, false, preview, redirectState);
+      const routed = routeComboTargetInternal(config, combo.target, preview, redirectState);
       return { ...routed, combo, routeKind: "combo" as const, routeReason: routed.routeReason === "blocked-model-redirect" ? "blocked-model-redirect" : "combo-pick" };
     }
   }
@@ -792,10 +792,46 @@ export function routeConcreteModel(config: OcxConfig, modelId: string): RouteRes
 }
 registerConcreteRouteResolver(routeConcreteModel);
 
+function routeComboTargetInternal(
+  config: OcxConfig,
+  target: { provider: string; model: string },
+  preview: boolean,
+  redirectState: BlockedModelRedirectState,
+): RouteResult {
+  const provider = resolveComboTargetProvider(config, target);
+  if (!provider.provider) {
+    if (provider.namespaced) throw new NoEnabledOpenAiProviderError(target.model);
+    throw new Error(`Combo target provider is not configured: ${target.provider}`);
+  }
+  const routed = routeModelInternal(
+    config,
+    `${target.provider}/${target.model}`,
+    true,
+    undefined,
+    false,
+    preview,
+    redirectState,
+  );
+  if (provider.namespaced && (routed.codexAccountNamespace !== provider.codexAccountNamespace
+    || routed.codexAccountId !== provider.codexAccountId)) {
+    throw new Error(`Combo target Codex account namespace "${target.provider}" did not resolve to its bound account`);
+  }
+  return routed;
+}
+
+/** Resolve one combo target without allowing an unconfigured selector to fall through to defaults. */
+export function routeComboTargetModel(
+  config: OcxConfig,
+  target: { provider: string; model: string },
+): RouteResult {
+  const modelId = `${target.provider}/${target.model}`;
+  return routeComboTargetInternal(config, target, false, { visited: new Set<string>(), edges: 0, requestedModel: modelId });
+}
+
 /** True when this combo member's RESOLVED destination is denied by the operator policy. */
 function comboMemberDenied(config: OcxConfig, target: { provider: string; model: string }): boolean {
   try {
-    routeConcreteModel(config, `${target.provider}/${target.model}`);
+    routeComboTargetModel(config, target);
     return false;
   } catch (error) {
     // Any other routing failure keeps its existing surface at dispatch.
@@ -810,7 +846,7 @@ function comboMemberDenied(config: OcxConfig, target: { provider: string; model:
  */
 export function resolvedComboDestination(config: OcxConfig, target: { provider: string; model: string }): { provider: string; model: string } {
   try {
-    const route = routeConcreteModel(config, `${target.provider}/${target.model}`);
+    const route = routeComboTargetModel(config, target);
     return { provider: route.providerName, model: route.modelId };
   } catch {
     return { provider: target.provider, model: target.model };
@@ -824,7 +860,7 @@ export function resolvedComboDestination(config: OcxConfig, target: { provider: 
 export function comboDestinationQuotaExhausted(config: OcxConfig, target: { provider: string; model: string }, now: number): boolean {
   let route: RouteResult;
   try {
-    route = routeConcreteModel(config, `${target.provider}/${target.model}`);
+    route = routeComboTargetModel(config, target);
   } catch {
     return false;
   }
@@ -835,6 +871,10 @@ export function comboDestinationQuotaExhausted(config: OcxConfig, target: { prov
     { ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(route.provider, route.modelId, config, route.providerName, true) },
   )) {
     return true;
+  }
+  if (route.codexAccountMode === "pool" && route.codexAccountId) {
+    return getCodexQuotaHealthSnapshot(route.codexAccountId, codexQuotaScopeForModel(route.modelId), now) !== null
+      || isCodexAccountHeldAtUsageLimit(config, route.codexAccountId, now);
   }
   return route.codexAccountMode === "pool" && !route.codexAccountId
     && isCanonicalOpenAiForwardProvider(route.provider)

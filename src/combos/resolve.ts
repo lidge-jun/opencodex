@@ -4,6 +4,11 @@ import { getCachedProviderRoutingQuota, providerQuotaRoutingBinding } from "../p
 import { openCodeGoSkipsSharedAllowance } from "../providers/opencode-go-allowance";
 import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota-types";
 import { sleepWithAbort } from "../lib/upstream-retry";
+import { codexAccountUnusableReason } from "../codex/account-usability";
+import { isCodexAccountPaused } from "../codex/account-pause";
+import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot } from "../codex/routing/health-store";
+import { isCodexAccountHeldAtUsageLimit } from "../codex/routing/selection";
+import { comboAccountNamespaceTargetUsable, resolveComboTargetProvider } from "./target-provider";
 import {
   clearComboTargetCooldownIfUnchanged,
   comboTargetCooldownRevision,
@@ -128,14 +133,38 @@ export class NoAvailableComboTargetsError extends Error {
   }
 }
 
-type ComboExclusionReason = "provider missing" | "provider disabled" | "quota exhausted" | "cooldown" | "ineligible for this request";
+type ComboExclusionReason = "provider missing" | "provider disabled" | "quota exhausted" | "cooldown" | "account unavailable" | "ineligible for this request";
+
+function codexAccountTargetExclusionReason(
+  config: OcxConfig,
+  accountId: string,
+  model: string,
+  now: number,
+): ComboExclusionReason | undefined {
+  if (isCodexAccountPaused(config, accountId)) return "account unavailable";
+  if (codexAccountUnusableReason(config, accountId, { explicitAccountSelector: true }) !== undefined) {
+    return "account unavailable";
+  }
+  if (isCodexAccountHeldAtUsageLimit(config, accountId, now)) return "quota exhausted";
+  if (getCodexQuotaHealthSnapshot(accountId, codexQuotaScopeForModel(model), now) !== null) {
+    return "quota exhausted";
+  }
+  return undefined;
+}
 
 function providerExclusionReason(config: OcxConfig, target: OcxComboTarget, now: number): ComboExclusionReason | undefined {
-  const provider = Object.hasOwn(config.providers, target.provider) ? config.providers[target.provider] : undefined;
+  const resolved = resolveComboTargetProvider(config, target);
+  const provider = resolved.provider;
   if (!provider) return "provider missing";
   if (provider.disabled === true) return "provider disabled";
-  return cachedProviderQuotaIsExhausted(getCachedProviderRoutingQuota(target.provider, provider, now), now, target.model, {
-    ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model, config, target.provider),
+  if (resolved.namespaced) {
+    if (!comboAccountNamespaceTargetUsable(resolved, target)) return "provider missing";
+    return resolved.codexAccountId
+      ? codexAccountTargetExclusionReason(config, resolved.codexAccountId, target.model, now)
+      : "account unavailable";
+  }
+  return cachedProviderQuotaIsExhausted(getCachedProviderRoutingQuota(resolved.providerName, provider, now), now, target.model, {
+    ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model, config, resolved.providerName),
   })
     ? "quota exhausted"
     : undefined;
@@ -146,10 +175,16 @@ function targetProviderIsUsable(config: OcxConfig, target: OcxComboTarget, now: 
 }
 
 function comboQuotaBinding(config: OcxConfig, target: OcxComboTarget): string | undefined {
-  const provider = config.providers[target.provider];
+  const resolved = resolveComboTargetProvider(config, target);
+  if (resolved.namespaced) {
+    return resolved.codexAccountId
+      ? JSON.stringify(["codex-account", resolved.codexAccountId, target.model])
+      : undefined;
+  }
+  const provider = resolved.provider;
   // A fixed-key verdict cannot speak for an OAuth account or a rotating key pool.
   if (!provider || (provider.apiKeyPool?.length ?? 0) > 1) return undefined;
-  const credential = providerQuotaRoutingBinding(target.provider, provider);
+  const credential = providerQuotaRoutingBinding(resolved.providerName, provider);
   return credential ? JSON.stringify([
     credential, config.blockedModelRedirects, provider.modelAliases, provider.modelAdapters,
     provider.responsesPath, provider.chatCompletionsPath, provider.googleMode, provider.project, provider.location,
@@ -367,16 +402,26 @@ export function quotaInactiveReason(
   now = Date.now(),
 ): QuotaInactiveReason | undefined {
   const usable = targets.filter(target => {
-    if (!Object.hasOwn(config.providers, target.provider)) return false;
-    const provider = config.providers[target.provider];
-    return !!provider && provider.disabled !== true;
+    const resolved = resolveComboTargetProvider(config, target);
+    if (!resolved.provider || resolved.provider.disabled === true) return false;
+    if (!resolved.namespaced) return true;
+    if (!resolved.codexAccountId
+      || !comboAccountNamespaceTargetUsable(resolved, { model: target.model ?? "" })) return false;
+    return codexAccountTargetExclusionReason(config, resolved.codexAccountId, target.model ?? "", now)
+      !== "account unavailable";
   });
   if (usable.length === 0) return undefined;
   for (const target of usable) {
-    const provider = config.providers[target.provider]!;
-    const quota = getCachedProviderRoutingQuota(target.provider, provider, now);
+    const resolved = resolveComboTargetProvider(config, target);
+    if (resolved.namespaced) {
+      if (codexAccountTargetExclusionReason(config, resolved.codexAccountId!, target.model ?? "", now)
+        !== "quota exhausted") return undefined;
+      continue;
+    }
+    const provider = resolved.provider!;
+    const quota = getCachedProviderRoutingQuota(resolved.providerName, provider, now);
     if (!quota || !cachedProviderQuotaIsExhausted(quota, now, target.model, {
-      ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model, config, target.provider),
+      ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model, config, resolved.providerName),
     })) return undefined;
   }
   return "no_credit";
@@ -429,8 +474,9 @@ function resetWindowIndex(
   for (let index = 0; index < targets.length; index++) {
     const target = targets[index]!;
     if (!eligible(target)) continue;
+    const resolved = resolveComboTargetProvider(config, target);
     const remaining = quotaResetRemainingMs(
-      getCachedProviderRoutingQuota(target.provider, config.providers[target.provider], now),
+      getCachedProviderRoutingQuota(resolved.providerName, resolved.provider, now),
       now,
       // Rank by the windows that gate this target: a model-scoped window of another family
       // says nothing about when this model regains capacity.

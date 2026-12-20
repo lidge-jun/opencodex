@@ -1,6 +1,6 @@
 import type { OcxConfig } from "../../types";
 import { getCombo, resolveComboId } from "../../combos";
-import { isBareOpenAiFamilyModel, previewRouteModel, routeConcreteModel } from "../../router";
+import { isBareOpenAiFamilyModel, previewRouteModel, routeComboTargetModel } from "../../router";
 import { resolveChosenTarget } from "./shadow-target-availability";
 import { getRoutingProfile, resolvePolicyProfileId } from "../../routing/profile";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "../../codex/catalog/native-models";
@@ -195,7 +195,7 @@ function allDeclaredTargetsDenied(
   for (const target of targets) {
     let to: FallbackTarget;
     try {
-      const route = routeConcreteModel(config, `${target.provider}/${target.model}`);
+      const route = routeComboTargetModel(config, target);
       to = { provider: route.providerName, model: route.modelId };
     } catch { return undefined; }
     const kind = fallbackHopKind(hop.from, to);

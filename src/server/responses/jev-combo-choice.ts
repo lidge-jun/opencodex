@@ -1,6 +1,6 @@
 import { getCombo, targetKey, type JevCandidate } from "../../combos";
 import { isCodexReasoningEffort } from "../../reasoning-effort";
-import { routeConcreteModel } from "../../router";
+import { routeComboTargetModel } from "../../router";
 import { supportedLadderFor } from "../effort-policy";
 import type { OcxComboDefaultEffort, OcxConfig } from "../../types";
 
@@ -20,7 +20,7 @@ export function jevChoiceEfforts(
   // null tells the quota reader the route did not resolve, so it reads unknown rather than the configured alias.
   let quotaIdentity: JevCandidate["quotaIdentity"] = quotaSignals ? null : undefined;
   try {
-    const route = routeConcreteModel(config, targetKey(target));
+    const route = routeComboTargetModel(config, target);
     ladder = supportedLadderFor({ provider: route.provider, modelId: route.modelId });
     if (quotaSignals) quotaIdentity = { provider: route.providerName, model: route.modelId };
   } catch {

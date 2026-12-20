@@ -17,7 +17,7 @@ export function normalizeDecisionModelSelector(config: OcxConfig, model: string)
  * counts as a dependency instead of silently falling through to whatever routes it next.
  */
 export function comboDependsOnProviderRoute(config: OcxConfig, combo: OcxComboConfig, name: string): boolean {
-  if (comboDependsOnProvider(combo, name)) return true;
+  if (comboDependsOnProvider(combo, name, config.codexAccountNamespaces)) return true;
   if (typeof combo.decisionModel !== "string" || !combo.decisionModel.trim()) return false;
   const selector = normalizeDecisionModelSelector(config, combo.decisionModel.trim());
   const slash = selector.indexOf("/");

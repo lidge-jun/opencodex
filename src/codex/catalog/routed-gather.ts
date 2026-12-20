@@ -106,6 +106,7 @@ import type {
 import type { CatalogGatherProviderAuthOutcome, CatalogGatherProviderModelOutcome, GatherFlightCapture, ModelsAuthResolverFactory } from "./gather-capture";
 import { applyProviderConfigHints, catalogModelPolicy, hostedSearchType, configuredAutoCompactTokenLimit, configuredMaxInputTokens, configuredModelDisplayName, configuredReasoningSummarySupport, copyReasoningHintSource, modelInputModalities, routedMaxOutputTokens, withVisionSidecarInput } from "./model-hints";
 import { comboMemberSpeed, resolveComboCatalogMember } from "./combo-member";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { hasConcreteRouteResolver, loadConcreteRouteResolver } from "./concrete-route";
 import { comboHasSpeedPolicy } from "../../combos/speed";
 import { ultraFastTierEnabled } from "../../config/feature-flags";
@@ -451,7 +452,7 @@ async function gatherRoutedModelsUncached(
     const openaiContextCap = nativeContextLimits(config);
     const requiredNativeComboTargets = new Set(combos.flatMap(({ combo }) =>
       combo.targets.flatMap(target => (
-        target.provider === "openai" ? [target.model] : []
+        resolveComboTargetProvider(config, target).providerName === OPENAI_CODEX_PROVIDER_ID ? [target.model] : []
       ))
     ));
     for (const slug of nativeOpenAiSlugs()) {
@@ -547,16 +548,21 @@ async function gatherRoutedModelsUncached(
       : undefined;
     const hasSpeedPolicy = comboHasSpeedPolicy(combo.targets);
     const members = combo.targets
-      .map(target => resolveComboCatalogMember(
-        target,
-        memberByKey,
-        enrichedByName,
-        providerContextCap(config, target.provider),
-        nativeAliasFallback,
-        metadataModelIdCaseFoldByProvider.get(target.provider),
-        metadataConfigDirByProvider.get(target.provider),
-        visionSidecarEnabled,
-      ))
+      .map(target => {
+        const resolved = resolveComboTargetProvider(config, target);
+        const lookup = resolved.namespaced ? { ...target, provider: resolved.providerName } : target;
+        const member = resolveComboCatalogMember(
+          lookup,
+          memberByKey,
+          enrichedByName,
+          providerContextCap(config, lookup.provider),
+          nativeAliasFallback,
+          metadataModelIdCaseFoldByProvider.get(lookup.provider),
+          metadataConfigDirByProvider.get(lookup.provider),
+          visionSidecarEnabled,
+        );
+        return member && resolved.namespaced ? { ...member, provider: target.provider } : member;
+      })
       .filter((member): member is CatalogModel => member !== undefined)
       .map(member => {
         const speed = comboSpeeds.get(targetKey({ provider: member.provider, model: member.id }));

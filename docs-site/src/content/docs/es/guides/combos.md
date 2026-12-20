@@ -115,6 +115,26 @@ Incluso cuando se establece un alias, el formulario canónico `combo/<id>` todav
 Los alias cambian la solicitud de nombre público de los clientes; no cambian el id almacenado del combo ni el proveedor de concreto/selectores de modelos detrás de él.
 :::
 
+## Destinos con espacio de nombres de cuenta Codex
+
+El `provider` de un destino puede ser un selector configurado en `codexAccountNamespaces` en lugar de una clave física de proveedor. OpenCodex lo resuelve mediante el mismo propietario que la ruta directa `<selector>/<model>`: usa el proveedor canónico `openai` solo con la cuenta Codex almacenada asignada y envía el id de modelo nativo sin prefijo. Solo se aceptan ids nativos sin prefijo de la familia OpenAI, y el proveedor canónico `openai` debe estar configurado y habilitado.
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+Dos selectores pueden apuntar al mismo modelo en cuentas distintas; la validación de duplicados separa vinculaciones diferentes, mientras que los destinos repetidos `provider/model` normales siguen siendo duplicados. Una cuenta ausente, eliminada, pausada, agotada, en enfriamiento, pendiente de reautenticación o inutilizable se trata como no disponible y solo permite el failover a otro destino del combo, nunca a la cuenta predeterminada ni a otra cuenta dentro del mismo destino. La cuenta resuelta queda fijada durante el envío; cambiar el mapeo se aplica en la siguiente solicitud y quitar el selector deja el destino no disponible. Los destinos de proveedor físico no cambian.
+
 <a id="compaction-after-switching-combos"></a>
 
 ## Compactación después de cambiar los combos
@@ -641,6 +661,8 @@ La conmutación por error es intencionadamente limitada. Ayuda con la disponibil
 :::
 
 Para las solicitudes de transmisión, el estado ascendente HTTP no es la decisión final. OpenCodex almacena un prefijo de presalida limitado del Responses SSE del hijo seleccionado. Si el flujo informa de un terminal `response.failed` reintentable antes de cualquier texto, razonamiento, llamada de herramienta u otro evento de salida, el hijo se registra como fallido y el combo puede intentar su próximo objetivo elegible. Una salida cero `response.incomplete` sigue la misma ruta cuando su razón falta o es `adapter_eof`, `missing_terminal_event` o `upstream_stall_timeout`. Las razones semánticas explícitas como `max_output_tokens` y `content_filter` siguen siendo terminales, al igual que una razón explícita nula. También se mantiene una instantánea final sin razón que ya contiene elementos de salida. Una vez que comienza cualquier evento de salida, el destino se confirma: se devuelve un fallo de flujo posterior al cliente y nunca se reproduce en otro proveedor, lo que evita la ejecución duplicada de texto y herramientas. Si la memoria intermedia de pre-salida alcanza su límite de seguridad sin un terminal o límite de salida, OpenCodex también confirma el objetivo actual en lugar de aumentar la memoria sin un límite.
+
+Los latidos del relay con JSON de un solo campo `{"type":"keepalive"}` (sin campos adicionales y con un nombre SSE `event: keepalive` ausente o coincidente) tampoco son salida y no inician el temporizador de espera preliminar de 1 segundo, conservando cualquier fecha límite ya iniciada por un evento preliminar anterior.
 
 Una solicitud HTTP `POST /v1/responses` en streaming (sin WebSocket) cuya selección de objetivo tarda más de 15 segundos recibe una cabecera HTTP 200 de event-stream y comentarios `: keepalive` cada 15 segundos mientras el combo sigue eligiendo, para que un proxy con límite de inactividad no la cierre. A partir de ese momento, un fallo de todos los objetivos llega como un `response.failed` dentro del flujo con el mismo `error.code` (por ejemplo `combo_unavailable`) en lugar de un estado de error HTTP. Las selecciones más rápidas conservan el estado HTTP real. Consulta [Combo selection keepalive](/es/reference/configuration/server/#combo-selection-keepalive).
 

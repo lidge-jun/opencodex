@@ -70,7 +70,7 @@ Codex Auth 页面将此 picker 行为作为选择加入项。关闭它会隐藏�
 
 | 键 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `targets` | `{ provider: string; model: string; weight?: number }[]` | required | 有序的具体路由。`weight` 范围为 1–10000，默认值为 `1`。 |
+| `targets` | `{ provider: string; model: string; weight?: number }[]` | required | 有序的具体路由。`provider` 可以填写 `codexAccountNamespaces` 中配置的选择器，将目标绑定到已保存的 Codex 账户；请参阅 [Codex 账户命名空间目标](/guides/combos/#codex-account-namespace-targets)。`weight` 范围为 1–10000，默认值为 `1`。 |
 | `strategy?` | `"failover" \| "round-robin" \| "random" \| "least-used" \| "reset-window" \| "jev"` | `"failover"` | 选择策略。目标顺序表示 `failover` 优先级；`weight` 决定 `round-robin` 和 `random` 的抽取权重；`least-used` 根据记录的成功次数选择；`reset-window` 跟随最近的额度重置；`jev` 对首个符合条件的目标和 effort 进行一次有界决策，随后使用普通的顺序 fallback。 |
 | `stickyLimit?` | `number` | `1` | 在单个轮询批次中保留的成功请求数。范围 1–100。 |
 | `defaultEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max" \| "ultra" \| null` | unset | 当 combo 配置了非 null 默认值且目标支持列表已知且非空时，`defaultEffort` 会填充省略的 `reasoning.effort`。目标支持配置值时保留该值，否则选择不高于配置值的最高支持档位；若不存在更低档位，则使用最低支持档位。未知或空列表不会注入默认值。 |

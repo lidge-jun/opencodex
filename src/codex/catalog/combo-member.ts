@@ -65,6 +65,7 @@ import {
   targetKey,
 } from "../../combos";
 import type { NormalizedComboConfig } from "../../combos/types";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
 import {
   ProviderOutboundPolicyError,
   providerOutboundGet,
@@ -147,17 +148,18 @@ export function comboMemberSpeed(
 
 /** Model ids each provider must retain for combo catalog derivation (OCX-111). */
 export function configuredComboTargetModelsByProvider(
-  config: Pick<OcxConfig, "combos">,
+  config: Pick<OcxConfig, "combos" | "providers" | "codexAccountNamespaces">,
 ): Map<string, ReadonlySet<string>> {
   const byProvider = new Map<string, Set<string>>();
   for (const id of listComboIds(config)) {
     const combo = getCombo(config, id);
     if (!combo) continue;
     for (const target of combo.targets) {
-      let models = byProvider.get(target.provider);
+      const providerName = resolveComboTargetProvider(config, target).providerName;
+      let models = byProvider.get(providerName);
       if (!models) {
         models = new Set();
-        byProvider.set(target.provider, models);
+        byProvider.set(providerName, models);
       }
       models.add(target.model);
     }

@@ -109,7 +109,10 @@ export function reconcileLiveStateStores() {
 
 export function buildGenerationContext(): GenerationContext {
   if (!liveServerConfig) throw new Error("live server config is not installed");
-  const providerNames = new Set(Object.keys(liveServerConfig.providers));
+  const providerNames = new Set([
+    ...Object.keys(liveServerConfig.providers),
+    ...Object.keys(liveServerConfig.codexAccountNamespaces ?? {}),
+  ]);
   const oauthAccountKeys = new Set(listLiveOAuthAccountKeys(providerNames));
   if (configuredAnthropicInstance(liveServerConfig, "anthropic2") !== "anthropic2") {
     for (const key of oauthAccountKeys) if (key.startsWith("anthropic2\0")) oauthAccountKeys.delete(key);

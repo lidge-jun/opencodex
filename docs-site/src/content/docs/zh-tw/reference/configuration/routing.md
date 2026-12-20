@@ -53,7 +53,7 @@ Codex Auth 頁面將此 picker 行為作為選擇加入功能暴露。停用它�
 
 | Key | 型別 | 預設值 | 意義 |
 | --- | --- | --- | --- |
-| `targets` | `{ provider: string; model: string; weight?: number }[]` | 必填 | 有序的具體路由。`weight` 為 1–10000，預設 `1`。 |
+| `targets` | `{ provider: string; model: string; weight?: number }[]` | 必填 | 有序的具體路由。`provider` 可以填寫 `codexAccountNamespaces` 中設定的選擇器，將目標綁定到已儲存的 Codex 帳號；請參閱 [Codex 帳號命名空間目標](/guides/combos/#codex-account-namespace-targets)。`weight` 為 1–10000，預設 `1`。 |
 | `strategy?` | `"failover" \| "round-robin" \| "random" \| "least-used" \| "reset-window" \| "jev"` | `"failover"` | 選擇策略。目標順序為 `failover` 優先序；`weight` 塑造 `round-robin` 與 `random` 抽選；`least-used` 依循已記錄的成功次數；`reset-window` 依循最早的配額重設；`jev` 對第一個符合條件的目標與 effort 執行一次有界決策，之後使用一般的順序 fallback。 |
 | `stickyLimit?` | `number` | `1` | 在一個 round-robin 批次中保留的成功請求數。範圍 1–100。 |
 | `defaultEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max" \| "ultra" \| null` | 未設定 | 當 combo 設定非 null 預設值且目標支援清單已知且非空時，`defaultEffort` 會補入省略的 `reasoning.effort`。目標支援設定值時保留該值，否則選擇不高於設定值的最高支援層級；若沒有更低層級，則使用最低支援層級。未知或空清單不會注入預設值。 |
