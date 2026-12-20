@@ -287,8 +287,11 @@ changing contract inheritance or generic Responses Lite handling; see
 
 The published Node launcher (`bin/ocx.mjs`) passes a literal 1 only for the parent's explicit opt-in
 and reserves the variable with 0 otherwise. Other project settings still load normally in Bun.
+Direct Bun and standalone launches use the same rule. When Bun sees a 1, `src/adapters/agy-acp/delegation.ts`
+checks that single value in the OS environment. If the check fails, delegation stays off.
+`src/cli/agy-delegation-env.ts` pins the result before detached starts and restarts inherit the environment.
 
-Setting `OCX_AGY_ACP_DELEGATION=1` at process startup (`AGY_ACP_DELEGATION` in `src/adapters/agy-acp/acp.ts`, read
+Setting `OCX_AGY_ACP_DELEGATION=1` at process startup (`AGY_ACP_DELEGATION` re-exported by `src/adapters/agy-acp/acp.ts`, read
 once at module load and imported by `src/adapters/agy-acp/policy.ts`) makes `agyAcpPolicyRefusal` return no refusal,
 which lifts both the interactive-only and local-only refusals for every request that authentication and admission
 accept and whose route resolves to this provider. Direct and hub-linked subagent turns that select the provider can

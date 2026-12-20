@@ -81,7 +81,7 @@ export const AGY_CLIENT_TOOL_DISABLED_BUILTINS = [
 
 /** Startup opt-in shared with `./policy` and the adapter: lifts the request refusals, and the adapter then disables
  * the built-ins above on every routed-provider session. */
-export const AGY_ACP_DELEGATION = process.env.OCX_AGY_ACP_DELEGATION === "1";
+export { AGY_ACP_DELEGATION } from "./delegation";
 
 export function agyDisabledTools(version?: string, hasClientTools = false): string[] {
   const parsed = version === undefined ? undefined : parseAgyVersion(version);
