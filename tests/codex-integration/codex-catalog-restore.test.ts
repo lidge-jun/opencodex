@@ -112,13 +112,16 @@ describe("Codex catalog restore", () => {
       expect(synced.status).toBe(0);
       const cache = JSON.parse(readFileSync(join(client, "models_cache.json"), "utf8"));
       expect(cache.models).toEqual(models);
+      const native = { slug: "work/gpt-5", opencodex_catalog_kind: "account-selector-v1", visibility: "hide" };
+      writeFileSync(catalogPath, JSON.stringify({ models: [...models, native, { slug: "mock/nested-model" }] }));
       const disabled = runScript(codexHome, opencodexHome, `
         import { loadConfig } from "./src/config";
         import { serializePersistedCatalog } from "./src/server/catalog-download";
-        console.log((await serializePersistedCatalog({ ...loadConfig(), disabledModels: ["mock/first"] })).body);
+        console.log((await serializePersistedCatalog({ ...loadConfig(), disabledModels: ["mock/first", "work/gpt-5", "mock/nested/model"] })).body);
       `);
       expect(disabled.status).toBe(0);
-      expect(JSON.parse(disabled.stdout).models).toEqual(models.filter(row => row.slug !== "mock/first"));
+      expect(JSON.parse(disabled.stdout).models).toEqual([...models.filter(row => row.slug !== "mock/first"), native]);
+      writeFileSync(catalogPath, JSON.stringify({ models }));
 
       const binding = join(codexHome, "custom.json");
       writeFileSync(binding, JSON.stringify({ models }));
@@ -170,6 +173,49 @@ describe("Codex catalog restore", () => {
     expect(JSON.parse(stopped.stdout).removed).toBe(1);
     expect(readFileSync(configPath, "utf8").trim()).toBe(binding);
     expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual([{ slug: "gpt-5" }]);
+  });
+
+  test("explicit restore cleans both a journal-owned custom catalog and the preserved default", () => {
+    const path = join(codexHome, "custom.json");
+    const preserved = join(codexHome, "opencodex-catalog.json");
+    mkdirSync(preserved + ".preserved-hub");
+    writeFileSync(preserved, JSON.stringify({ models: [{ slug: "mock/previous" }] }));
+    const configPath = join(codexHome, "config.toml");
+    const binding = 'model_catalog_json = "custom.json"';
+    writeFileSync(configPath, binding + "\n");
+    writeFileSync(path, JSON.stringify({ models: [{ slug: "mock/first" }, { slug: "gpt-5" }] }));
+    const stopped = runScript(codexHome, opencodexHome, `
+      import { loadConfig, saveConfig } from "./src/config";
+      import { injectCodexConfig, restoreNativeCodex } from "./src/codex/inject";
+      import { readCodexCatalogPath } from "./src/codex/paths";
+      const config = {
+        ...loadConfig(), runtimeRole: "hub", hostname: "100.64.0.10",
+        unauthenticatedLoopbackListener: { enabled: true, port: 10102 },
+      };
+      saveConfig(config);
+      const injected = await injectCodexConfig(config.port, config, { catalogPath: readCodexCatalogPath() });
+      if (!injected.success) throw Error(injected.message);
+      const result = restoreNativeCodex();
+      console.log(JSON.stringify(result.artifacts.catalog));
+    `);
+    expect(stopped.status).toBe(0);
+    expect(JSON.parse(stopped.stdout).removed).toBe(2);
+    expect(JSON.parse(readFileSync(preserved, "utf8")).models).toEqual([]);
+    expect(readFileSync(configPath, "utf8").trim()).toBe(binding);
+    expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual([{ slug: "gpt-5" }]);
+  });
+
+  test("explicit restore retains preservation evidence for a malformed catalog", () => {
+    const path = join(codexHome, "opencodex-catalog.json");
+    mkdirSync(path + ".preserved-hub");
+    writeFileSync(path, "{");
+    const result = runScript(codexHome, opencodexHome, `
+      import { restoreNativeCodex } from "./src/codex/inject";
+      console.log(JSON.stringify(restoreNativeCodex().artifacts.catalog));
+    `);
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).state).toBe("failed");
+    expect(existsSync(path + ".preserved-hub")).toBe(true);
   });
 
   test("explicit hub restore and standalone stops still remove routed entries", () => {

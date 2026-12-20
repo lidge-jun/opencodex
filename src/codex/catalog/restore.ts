@@ -72,9 +72,10 @@ export function restoreCodexCatalogWithPermit(
    * really wrote is left untouched. The recorded path is the file whose routing is ours.
    */
   injectedCatalogPath?: string | null,
+  requireReadable = false,
 ): { removed: number; kept: number; path: string } {
   const catalogPath = injectedCatalogPath ?? readCodexCatalogPath();
-  const catalog = readCatalog(catalogPath);
+  const catalog = readCatalog(catalogPath, requireReadable);
   if (!catalog || !Array.isArray(catalog.models)) {
     notifyCatalogPublication({ kind: "published", path: catalogPath, intent: "restore" });
     return { removed: 0, kept: 0, path: catalogPath };

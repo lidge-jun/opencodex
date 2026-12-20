@@ -549,6 +549,7 @@ function restoreCodexConfigInlineImpl(
 function restoreCodexCatalogArtifact(
   revalidateDesiredState: boolean,
   journaledCatalogPath: string | null,
+  hasJournalTarget: boolean,
   options: RestoreConfigOptions = {},
 ): CodexRestoreCatalogResult {
   const owningCodexHome = getCodexHome();
@@ -567,9 +568,12 @@ function restoreCodexCatalogArtifact(
       }
       if (revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) return null;
       if (!options.stopping && existsSync(preserved)) {
-        const result = restoreCodexCatalogWithPermit(permit, owningCodexHome, defaultPath);
+        const additional = hasJournalTarget && journaledCatalogPath
+          && !sameCodexCatalogPath(activeCodexConfigPath(), journaledCatalogPath, defaultPath)
+          ? restoreCodexCatalogWithPermit(permit, owningCodexHome, journaledCatalogPath, true) : null;
+        const result = restoreCodexCatalogWithPermit(permit, owningCodexHome, defaultPath, true);
         rmdirSync(preserved);
-        return result;
+        return additional ? { ...result, removed: result.removed + additional.removed, kept: result.kept + additional.kept } : result;
       }
       return restoreCodexCatalogWithPermit(permit, owningCodexHome, journaledCatalogPath);
     }), { intent: "restore", writer: "codex-restore" });
@@ -663,7 +667,8 @@ async function restoreNativeCodexAsyncImpl(
   // Captured before the config half: a successful journal restore DELETES the journal, and
   // restoring the config can drop `model_catalog_json`. Either one would hide the routed
   // catalog we actually wrote (#1798).
-  const journaledCatalogPath = journaledInjectedCatalogPath() ?? readCodexCatalogPath();
+  const injectedPath = journaledInjectedCatalogPath();
+  const journaledCatalogPath = injectedPath ?? readCodexCatalogPath();
   let config: CodexRestoreConfigResult;
   let transitionReceipt: { nativeGeneration: number; currentTxId: string } | undefined;
 
@@ -771,7 +776,7 @@ async function restoreNativeCodexAsyncImpl(
 
   if (config.state === "failed") return failedConfigRestoreEnvelope(config);
   guardedRestoreWrite(options, () => notifyCatalogPublication({ kind: "native-released", path: journaledCatalogPath }));
-  const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, options);
+  const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, injectedPath !== null, options);
   // Catalog failures are artifact results; a caller-policy refusal must also stop later work.
   guardedRestoreWrite(options, () => {});
   // Re-asked after the config half, because the store can paginate mid-transaction. Deciding
@@ -879,14 +884,15 @@ function restoreNativeCodexImpl(
   // Captured before the config half: a successful journal restore DELETES the journal, and
   // restoring the config can drop `model_catalog_json`. Either one would hide the routed
   // catalog we actually wrote (#1798).
-  const journaledCatalogPath = journaledInjectedCatalogPath() ?? readCodexCatalogPath();
+  const injectedPath = journaledInjectedCatalogPath();
+  const journaledCatalogPath = injectedPath ?? readCodexCatalogPath();
   const config = restoreCodexConfigInline("sync", options);
   if (config.state === "failed") return failedConfigRestoreEnvelope(config);
   guardedRestoreWrite(options, () => notifyCatalogPublication({ kind: "native-released", path: journaledCatalogPath }));
   // Same mid-transaction pagination re-check as the async path.
   const historyStoodDown = historyStandsDown
     || resolveRestoreHistoryDisposition(options.removeProviderTable).kind === "stand-down";
-  const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, options);
+  const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, injectedPath !== null, options);
   guardedRestoreWrite(options, () => {});
   // Design B (loopback) steady state: threads are already tagged openai, so prove the
   // no-op with a readonly probe instead of write-opening a DB the Codex app may hold

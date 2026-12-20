@@ -317,11 +317,15 @@ export function parseCatalogJson(raw: string): RawCatalog | null {
   } catch { return null; }
 }
 
-export function readCatalog(path: string): RawCatalog | null {
+export function readCatalog(path: string, requireReadable = false): RawCatalog | null {
   try {
-    if (!existsSync(path)) return null;
-    return parseCatalogJson(readFileSync(path, "utf-8"));
-  } catch { return null; }
+    const catalog = parseCatalogJson(readFileSync(path, "utf-8"));
+    if (requireReadable && !catalog) throw new Error("Invalid preserved catalog");
+    return catalog;
+  } catch (error) {
+    if (requireReadable && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return null;
+  }
 }
 
 export function findNativeTemplate(catalog: RawCatalog | null): RawEntry | null {
