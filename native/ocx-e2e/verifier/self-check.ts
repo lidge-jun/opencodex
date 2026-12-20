@@ -8,8 +8,10 @@ import { join, resolve } from "node:path";
 import { compareTraces, MAX_R04_ABORT_PROPAGATION_MS, validateScenarioInvariants } from "./comparator";
 import {
   createDeltaSentinelWatch,
+  createEngineAdminToken,
   createSentinelGateRelease,
   fetchManagementSnapshot,
+  formatEngineStartupLogs,
   type GateRelease,
   R07C_RST_SENTINEL,
   REPO_ROOT,
@@ -27,6 +29,7 @@ import {
 } from "./run-m1";
 import { createSseSpecParser, parseSseBytes, parseSseText } from "./sse-spec-parser";
 import { M1_SCENARIOS, type RunsJsonlRow, type ScenarioTrace } from "./types";
+import { assertWave2Checks } from "./wave2-self-check";
 
 function assertSseSpecParser(): void {
   // 1. Mixed CR, LF, CRLF, split CRLF, UTF-8 multibyte + non-BMP split across 1-2 byte chunks,
@@ -1077,6 +1080,17 @@ function assertSseSpecParser(): void {
 }
 
 async function assertCliAndRunnerGuards(): Promise<void> {
+  const first = createEngineAdminToken();
+  const second = createEngineAdminToken();
+  assert.ok([first, second].every((token) => /^[0-9a-f]{64}$/.test(token)), "expected 32-byte engine credentials");
+  assert.ok(first !== second, "each engine needs an independent management credential");
+  const diagnostic = formatEngineStartupLogs({
+    stdout: ["ready ", first.slice(0, 12), first.slice(12)],
+    stderr: [first.slice(0, 57), first.slice(57), " failed ", first],
+  }, first);
+  assert.ok(diagnostic === "[stdout] ready [redacted]\n[stderr] [redacted] failed [redacted]",
+    "redact credentials across reads on both pipes without losing diagnostics");
+
   // Missing operands & recognized flags in operand position must throw.
   assert.throws(() => parseCliArgs(["--cases"]), /requires a value/);
   assert.throws(() => parseCliArgs(["--out-jsonl"]), /requires a value/);
@@ -1474,11 +1488,12 @@ async function main(): Promise<void> {
   try {
     assertSseSpecParser();
     assertNegativeControls();
+    assertWave2Checks();
     await assertCliAndRunnerGuards();
     await assertRustMissingBinaryBlocked(tmpDir);
     await assertRustStaleBinaryRejected(tmpDir);
     await assertTsVsTsDeterminism(tmpDir);
-    console.log("\nALL SELF-CHECKS PASSED (SSE spec + NC01~NC04 + E1 STALE + Rust BLOCKED + TS-vs-TS R01~R08 incl. R07C)");
+    console.log("\nALL SELF-CHECKS PASSED (SSE spec + NC01~NC04 + R09/R10 checks + E1 STALE + Rust BLOCKED + TS-vs-TS R01~R10 incl. R07C)");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
