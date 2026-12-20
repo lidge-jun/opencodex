@@ -222,9 +222,10 @@ export function ActiveRequestDetailDialog({
       <div className="modal-card log-detail-card" onClick={event => event.stopPropagation()} role="document">
         <div className="modal-head">
           <h3 id="live-request-title" className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <span className={finished ? "badge badge-muted" : pollStale ? "badge badge-amber" : "badge badge-green"}>
+            <span className={finished ? "badge badge-muted" : unavailable ? "badge badge-muted" : pollStale ? "badge badge-amber" : "badge badge-green"}>
               {t(finished ? "clientDelivery.liveFinished"
-                : pollStale ? "clientDelivery.liveStaleBadge" : "clientDelivery.liveBadge")}
+                : unavailable ? "clientDelivery.liveUnavailableBadge"
+                  : pollStale ? "clientDelivery.liveStaleBadge" : "clientDelivery.liveBadge")}
             </span>
             <span>{t("clientDelivery.liveTitle")}</span>
           </h3>

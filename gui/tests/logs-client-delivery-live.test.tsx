@@ -346,6 +346,8 @@ test("live detail marks failed polls stale and ignores a completed row for anoth
   await flushMicrotasks();
   expect(document.querySelector("dialog")?.textContent).not.toContain("Request finished");
   expect(document.querySelector("dialog")?.textContent).toContain("ocx-live-1");
+  expect(document.querySelector("dialog .modal-head .badge")?.textContent).toBe("Unavailable");
+  expect(document.querySelector("dialog")?.textContent).toContain("Live progress is no longer available for this request.");
 
   mode = "final";
   await act(async () => { jest.advanceTimersByTime(1000); });
