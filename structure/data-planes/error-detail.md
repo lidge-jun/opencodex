@@ -131,7 +131,7 @@ On Codex login, `src/usage/daybreak-program.ts` records a bounded `daybreakProgr
 An upstream-reported model is kept only when it equals a model id this proxy already knows, because no identifier grammar can tell a prefixless credential from a model name. `knownModelIdentity` in
 `src/lib/model-identity.ts` applies `boundedModelIdentity` (`[A-Za-z0-9._:/@-]`, at most 128 characters,
 unchanged by the secret redactor) and then requires an exact match with one of: the ids the route names
-(`routeKnownModels` in `src/usage/log.ts`: the routed model and its unprefixed form, the wire model, the
+(`routeKnownModels` in `src/usage/log-normalize.ts`: the routed model and its unprefixed form, the wire model, the
 requested model and alias, and every attempt's target), the bundled Codex catalog
 (`src/codex/catalog/pinned-models.ts`), or the bundled metadata catalog for the selected provider
 (`src/generated/model-metadata.ts`). It returns the proxy's copy of the matched id. `servedModel` and

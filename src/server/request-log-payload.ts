@@ -8,8 +8,12 @@ import { incompleteReasonDetail } from "./request-log-failure-detail";
 import { captureUpstreamTerminalDiagnostics, guardedRowCopy, type UpstreamErrorPayload } from "./request-log-terminal-status";
 import type { RequestLogContext } from "./request-log";
 
+function isTokenCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 export function usageFromResponsesPayload(usage: unknown): OcxUsage | undefined {
-  if (!usage || typeof usage !== "object") return undefined;
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return undefined;
   const raw = usage as {
     input_tokens?: unknown;
     output_tokens?: unknown;
@@ -21,48 +25,63 @@ export function usageFromResponsesPayload(usage: unknown): OcxUsage | undefined 
     prompt_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown };
     completion_tokens_details?: { reasoning_tokens?: unknown };
   };
-  if (typeof raw.input_tokens === "number" && typeof raw.output_tokens === "number") {
+  if (isTokenCount(raw.input_tokens) && isTokenCount(raw.output_tokens)
+    && Number.isSafeInteger(raw.input_tokens + raw.output_tokens)) {
     return {
       inputTokens: raw.input_tokens,
       outputTokens: raw.output_tokens,
-      ...(typeof raw.total_tokens === "number" ? { totalTokens: raw.total_tokens } : {}),
-      ...(typeof raw.input_tokens_details?.cached_tokens === "number"
+      ...(isTokenCount(raw.total_tokens) ? { totalTokens: raw.total_tokens } : {}),
+      ...(isTokenCount(raw.input_tokens_details?.cached_tokens)
         ? {
             cachedInputTokens: raw.input_tokens_details.cached_tokens,
             cacheReadInputTokens: raw.input_tokens_details.cached_tokens,
           }
         : {}),
-      ...(typeof raw.input_tokens_details?.cache_write_tokens === "number"
+      ...(isTokenCount(raw.input_tokens_details?.cache_write_tokens)
         ? { cacheCreationInputTokens: raw.input_tokens_details.cache_write_tokens }
         : {}),
-      ...(typeof raw.input_tokens_details?.cache_write_1h_tokens === "number"
+      ...(isTokenCount(raw.input_tokens_details?.cache_write_1h_tokens)
         ? { cacheCreation1hInputTokens: raw.input_tokens_details.cache_write_1h_tokens }
         : {}),
-      ...(typeof raw.output_tokens_details?.reasoning_tokens === "number"
+      ...(isTokenCount(raw.output_tokens_details?.reasoning_tokens)
         ? { reasoningOutputTokens: raw.output_tokens_details.reasoning_tokens }
         : {}),
     };
   }
-  if (typeof raw.prompt_tokens === "number" && typeof raw.completion_tokens === "number") {
+  if (isTokenCount(raw.prompt_tokens) && isTokenCount(raw.completion_tokens)
+    && Number.isSafeInteger(raw.prompt_tokens + raw.completion_tokens)) {
     return {
       inputTokens: raw.prompt_tokens,
       outputTokens: raw.completion_tokens,
-      ...(typeof raw.total_tokens === "number" ? { totalTokens: raw.total_tokens } : {}),
-      ...(typeof raw.prompt_tokens_details?.cached_tokens === "number"
+      ...(isTokenCount(raw.total_tokens) ? { totalTokens: raw.total_tokens } : {}),
+      ...(isTokenCount(raw.prompt_tokens_details?.cached_tokens)
         ? {
             cachedInputTokens: raw.prompt_tokens_details.cached_tokens,
             cacheReadInputTokens: raw.prompt_tokens_details.cached_tokens,
           }
         : {}),
-      ...(typeof raw.prompt_tokens_details?.cache_write_tokens === "number"
+      ...(isTokenCount(raw.prompt_tokens_details?.cache_write_tokens)
         ? { cacheCreationInputTokens: raw.prompt_tokens_details.cache_write_tokens }
         : {}),
-      ...(typeof raw.completion_tokens_details?.reasoning_tokens === "number"
+      ...(isTokenCount(raw.completion_tokens_details?.reasoning_tokens)
         ? { reasoningOutputTokens: raw.completion_tokens_details.reasoning_tokens }
         : {}),
     };
   }
   return undefined;
+}
+
+/**
+ * Standalone image relays can observe only a total token count. Keep this separate from
+ * `usageFromResponsesPayload` so non-image wires retain their input/output requirement, and never
+ * fabricate zero input/output counters for a total-only observation.
+ */
+export function totalOnlyTokensFromResponsesPayload(usage: unknown): number | undefined {
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return undefined;
+  const raw = usage as Record<string, unknown>;
+  if ("input_tokens" in raw || "output_tokens" in raw
+    || "prompt_tokens" in raw || "completion_tokens" in raw) return undefined;
+  return isTokenCount(raw.total_tokens) ? raw.total_tokens : undefined;
 }
 
 /**

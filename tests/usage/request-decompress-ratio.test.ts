@@ -63,11 +63,17 @@ describe("compressed request body ratio bound (#3023)", () => {
     expect(error).not.toBeInstanceOf(CompressionRatioExceededError);
   });
 
-  test("a truncated frame yields only its complete blocks, never past the bound", () => {
+  test("a truncated frame fails decoding or yields incomplete, invalid JSON", () => {
     const plain = new TextEncoder().encode(JSON.stringify({ input: "x".repeat(300_000) }));
     const frame = zstdCompressSync(plain);
     for (const cut of [frame.subarray(0, frame.byteLength - 5), frame.subarray(0, 8)]) {
-      const decoded = decodeRequestBody(cut, "zstd");
+      let decoded: Uint8Array;
+      // Bun 1.5.0 throws on truncated zstd frames rather than returning complete blocks.
+      try { decoded = decodeRequestBody(cut, "zstd"); } catch (error) {
+        expect(error).toBeInstanceOf(Error);
+        expect(error).not.toBeInstanceOf(CompressionRatioExceededError);
+        continue;
+      }
       expect(decoded.byteLength).toBeLessThan(plain.byteLength);
       expect(() => JSON.parse(new TextDecoder().decode(decoded))).toThrow();
     }

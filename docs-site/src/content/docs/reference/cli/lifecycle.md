@@ -191,6 +191,17 @@ and its catalog to the restarted proxy instead of restoring native Codex. With 8
 down, and the restarted proxy releases the kept teardown after its first sync; if it never starts,
 the next `ocx stop` restores native Codex.
 
+Windows stops add an optional `settlement` object with `version: 1`, `ownership`
+(`verified`/`unknown`), `manager` (`settled`/`unsettled`/`unknown`), `teardown`
+(`certified`/`outstanding`/`unknown`) and `endpoint` (`dead`/`live`/`foreign`/`unknown`). It is
+omitted when the stop path did not record Windows checked-stop evidence. `teardown` reads
+`outstanding` while any teardown receipt, including a quarantined one, is still in the home, and
+`endpoint` reads `live` only when the stop identified this installation's listener on the port. When a refused update
+stop has this settlement certified and the updater also confirms a dead endpoint, a Windows
+service installation runs one service repair and verifies a healthy proxy reporting the unchanged
+installed version; a failed restore is reported without starting a direct fallback. Any uncertain
+or incomplete settlement keeps the refusal guidance and starts nothing.
+
 #### Windows service stop
 
 On Windows, `ocx stop` stops a registered Task Scheduler task or native WinSW service with a
@@ -1450,6 +1461,7 @@ proxy controls. `start` and `stop` control the icon only; use its menu to contro
 Deprecated: the OpenCodex desktop app provides the tray on Windows, macOS, and Linux; `ocx tray`
 remains for installs without the desktop app.
 When a newer package version is known, the tray adds a blue dot to its online, warning, or offline icon and shows **Update available**. The tray checks its local cached badge about once a minute; stale or unavailable results remove the dot. The menu item opens the dashboard, where you can start the package update. It does not install automatically.
+A healthy connected Remote Link client appears online in the tray even when its restart-safety diagnostic is unavailable, which keeps the online controls enabled with a warning icon. Tracked **Stop** and **Restart** actions wait for the CLI command to exit and report its result, subject to bounded watchdogs; a watchdog expiry reports failure once without terminating the CLI.
 
 ## Dashboard
 
