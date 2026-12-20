@@ -534,6 +534,31 @@ describe("Codex WebSocket cooldown policy state", () => {
     policy.settle(first, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
     expect(policy.begin(key, now)).toMatchObject({ transport: "wss", reason: "probe", probeGeneration: 2 });
   });
+
+  test("a neutral pre-send fallback does not consume the logical turn's failure budget", () => {
+    let now = 0;
+    const policy = new CodexWsCooldownPolicy({ clock: () => now, emit: () => {} });
+    const key = KEY();
+    const firstTurn = new CodexWsCooldownTurn();
+    const firstDecision = firstTurn.decide(key, policy);
+    policy.settle(firstDecision, { kind: "neutral", closeCode: null, stage: "fallback" }, now);
+    const retried = firstTurn.decide(key, policy);
+    expect(retried).toEqual(firstDecision);
+    policy.settle(retried, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now + 1);
+    // A duplicate settlement of the same logical turn still counts once.
+    policy.settle(retried, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now + 2);
+    const check = policy.begin(key, now + 3);
+    expect(check.transport).toBe("wss");
+    policy.settle(check, { kind: "neutral", closeCode: null, stage: "fallback" }, now + 3);
+
+    const secondTurn = new CodexWsCooldownTurn();
+    const secondDecision = secondTurn.decide(key, policy);
+    policy.settle(secondDecision, { kind: "neutral", closeCode: null, stage: "fallback" }, now + 4);
+    const secondRetry = secondTurn.decide(key, policy);
+    expect(secondRetry).toEqual(secondDecision);
+    policy.settle(secondRetry, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now + 5);
+    expect(policy.begin(key, now + 6)).toEqual({ transport: "https", reason: "preference" });
+  });
 });
 
 describe("providerFetch cooldown integration", () => {
@@ -1085,6 +1110,28 @@ describe("providerFetch cooldown integration", () => {
     await first;
     await retry;
     expect(http).toHaveLength(0);
+  });
+
+  test("a retry after a neutral pre-send fallback still counts its qualifying failure once", async () => {
+    const unavailableHttp = installHttpStub(() => new Response("unavailable", { status: 503 }));
+    at(0);
+    for (let submission = 0; submission < 2; submission++) {
+      const turn = new CodexWsCooldownTurn();
+      installFakeWebSocket(ws => { ws.emit("error", {}); });
+      const fallback = await sendTurn({ account: "retry-neutral", proxy: "http://proxy-1.test:8080", turn });
+      expect(fallback.status).toBe(503);
+      expect(unavailableHttp).toHaveLength(submission + 1);
+      installFakeWebSocket(openAndFail());
+      const retry = await sendTurn({ account: "retry-neutral", proxy: "http://proxy-1.test:8080", turn });
+      expect(retry.status).toBe(502);
+    }
+    const completedHttp = installHttpStub(completedSse);
+    installFakeWebSocket(openAndSucceed);
+    const wsBefore = FakeWebSocket.instances.length;
+    const third = await sendTurn({ account: "retry-neutral", proxy: "http://proxy-1.test:8080" });
+    expect(third.status).toBe(200);
+    expect(FakeWebSocket.instances).toHaveLength(wsBefore);
+    expect(completedHttp).toHaveLength(1);
   });
 
   test("a retry does not dial WebSocket after its cached probe lease is taken or expires", async () => {

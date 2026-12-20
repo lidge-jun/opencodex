@@ -83,6 +83,8 @@ interface Entry {
   epoch: number;
   lastTouched: number;
   failureTimes: number[];
+  /** Logical turns paired with failureTimes so an internal retry counts at most once. */
+  failureTurns: string[];
   /** Ordinary turns started in this epoch that have not settled yet. */
   activeTurns: Set<string>;
   httpUntil: number | null;
@@ -169,6 +171,7 @@ export class CodexWsCooldownPolicy {
     const cutoff = now - this.windowMs;
     while (entry.failureTimes.length > 0 && entry.failureTimes[0]! <= cutoff) {
       entry.failureTimes.shift();
+      entry.failureTurns.shift();
     }
   }
 
@@ -212,6 +215,7 @@ export class CodexWsCooldownPolicy {
       epoch: this.nextEpoch(),
       lastTouched: now,
       failureTimes: [],
+      failureTurns: [],
       activeTurns: new Set(),
       httpUntil: null,
       probeGeneration: 0,
@@ -276,6 +280,16 @@ export class CodexWsCooldownPolicy {
     return true;
   }
 
+  /** Re-arm ordinary ownership when an internal retry reuses a settled logical turn's decision. */
+  reacquire(decision: CodexWsCooldownDecision, now = this.now()): boolean {
+    if (decision.transport !== "wss" || decision.bypass || decision.probeGeneration !== null) return false;
+    const entry = this.entries.get(decision.key);
+    if (!entry || entry.epoch !== decision.epoch) return false;
+    entry.lastTouched = now;
+    entry.activeTurns.add(decision.token);
+    return true;
+  }
+
   /** Whether this decision still owns the exact probe lease it claimed. */
   ownsProbeLease(decision: CodexWsCooldownDecision, now = this.now()): boolean {
     if (decision.transport !== "wss" || decision.bypass || decision.probeGeneration === null) return false;
@@ -288,11 +302,13 @@ export class CodexWsCooldownPolicy {
   settle(decision: CodexWsCooldownDecision, outcome: CodexWsCooldownOutcome, now = this.now()): void {
     if (decision.transport !== "wss" || decision.bypass) return;
     const entry = this.entries.get(decision.key);
-    if (!entry || entry.epoch !== decision.epoch
-      || (decision.probeGeneration === null && !entry.activeTurns.delete(decision.token))) {
+    if (!entry || entry.epoch !== decision.epoch) {
       this.report("wss", "stale", "setup", outcome.closeCode);
       return;
     }
+    // Ownership tracks a live exchange. A neutral pre-send fallback releases it, and an
+    // internal retry re-arms the same logical decision through reacquire().
+    if (decision.probeGeneration === null) entry.activeTurns.delete(decision.token);
     if (decision.probeGeneration !== null) {
       const lease = entry.lease;
       // begin() reclaims an expired lease by advancing the generation. A matching generation that
@@ -307,6 +323,7 @@ export class CodexWsCooldownPolicy {
         entry.lease = undefined;
         entry.httpUntil = null;
         entry.failureTimes = [];
+        entry.failureTurns = [];
         if (entry.activeTurns.size === 0) this.entries.delete(decision.key);
         this.report("wss", "ws-complete", "terminal", outcome.closeCode);
         return;
@@ -315,6 +332,7 @@ export class CodexWsCooldownPolicy {
         entry.lease = undefined;
         entry.httpUntil = now + this.preferenceMs;
         entry.failureTimes = [];
+        entry.failureTurns = [];
         this.report("wss", "transport-disconnect", outcome.stage, outcome.closeCode);
         this.report("https", "preference", "decision");
         return;
@@ -333,6 +351,7 @@ export class CodexWsCooldownPolicy {
       const cleared = entry.failureTimes.length > 0 || entry.httpUntil !== null;
       entry.httpUntil = null;
       entry.failureTimes = [];
+      entry.failureTurns = [];
       if (entry.activeTurns.size === 0) this.entries.delete(decision.key);
       if (cleared) this.report("wss", "ws-complete", "terminal", outcome.closeCode);
       return;
@@ -343,10 +362,16 @@ export class CodexWsCooldownPolicy {
     }
     if (outcome.kind === "failure") {
       this.pruneFailures(entry, now);
+      if (entry.failureTurns.includes(decision.token)) {
+        this.report("wss", "stale", "setup", outcome.closeCode);
+        return;
+      }
       entry.failureTimes.push(now);
+      entry.failureTurns.push(decision.token);
       if (entry.failureTimes.length >= this.threshold) {
         entry.httpUntil = now + this.preferenceMs;
         entry.failureTimes = [];
+        entry.failureTurns = [];
         this.report("wss", "transport-disconnect", outcome.stage, outcome.closeCode);
         this.report("https", "preference", "decision");
       }
@@ -379,8 +404,16 @@ export class CodexWsCooldownTurn {
 
   decide(key: string, policy: CodexWsCooldownPolicy): CodexWsCooldownDecision {
     const cached = this.decisions.get(key);
-    // A retry can reuse a probe only while it still owns the lease.
-    if (cached && (cached.reason !== "probe" || policy.ownsProbeLease(cached))) return cached;
+    if (cached) {
+      if (cached.transport === "https" || cached.bypass) return cached;
+      // A retry can reuse a probe only while it still owns the lease; an ordinary retry
+      // re-arms ownership after a neutral pre-send fallback released the exchange.
+      if (cached.reason === "probe") {
+        if (policy.ownsProbeLease(cached)) return cached;
+      } else if (policy.reacquire(cached)) {
+        return cached;
+      }
+    }
     const decision = policy.begin(key);
     this.decisions.set(key, decision);
     return decision;

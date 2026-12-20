@@ -168,7 +168,9 @@ is keyed by an HMAC over those identity components, never a display label or raw
 it is capped at
 512 entries, evicts idle expired records first and then idle LRU records, and bypasses new
 keys when saturated by active leases. Each logical submission freezes its decision per
-route so internal retries keep their transport behavior.
+route so internal retries keep their transport behavior. A neutral pre-send fallback releases
+active ownership without consuming that logical submission's failure budget, so a later
+qualifying retry counts once while duplicate failures from the same submission stay suppressed.
 
 On preference expiry one generation-tagged probe is claimed synchronously while
 concurrent turns use HTTP. Retries recheck probe ownership before dialing. The first accepted
