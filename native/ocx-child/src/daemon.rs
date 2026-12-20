@@ -12,7 +12,7 @@ use crate::platform::{
     spawn_detached_serve,
 };
 use crate::relay_auth::compute_child_shutdown_proof;
-use crate::state::{ChildPaths, ChildStateV1, write_child_state};
+use crate::state::{ChildPaths, ChildStateV1, write_lifecycle_state};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -474,7 +474,7 @@ pub(crate) fn start_daemon_from(
     state.daemon_pid = None;
     state.daemon_started_at_ms = None;
     state.daemon_generation = Some(generation.clone());
-    write_child_state(&paths.state_file, state)?;
+    write_lifecycle_state(paths, state)?;
     let start_line = secret_line(&[
         b"ocx-child-start/1 ",
         generation.as_bytes(),
@@ -518,7 +518,7 @@ pub(crate) fn start_daemon_from(
             let started_ms = now_epoch_ms().max(min_started_at_ms.unwrap_or(0));
             state.daemon_pid = Some(spawned_pid);
             state.daemon_started_at_ms = Some(started_ms);
-            write_child_state(&paths.state_file, state)
+            write_lifecycle_state(paths, state)
                 .map_err(|e| format!("failed to record spawned child: {e}"))?;
             pending.started_ms = started_ms;
             return Ok(pending);
