@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { runPassiveRead } from "../../src/lib/passive-read";
+import { isPassiveRead, runPassiveRead } from "../../src/lib/passive-read";
 import {
   getFilteredUsageAggregate,
   resetUsageAggregateCacheForTests,
@@ -102,7 +102,7 @@ async function passiveWithProbe(run: () => Promise<UsageAggregateResult>): Promi
   const scans: Array<{ start: number; bytes: number }> = [];
   const scanSpy = spyOn(ledgerScannerModule, "scanUsageLedgerCooperatively").mockImplementation(async options => {
     const result = await original(options);
-    scans.push({ start: options.startAtBytes ?? 0, bytes: result.bytesRead });
+    if (isPassiveRead()) scans.push({ start: options.startAtBytes ?? 0, bytes: result.bytesRead });
     return result;
   });
   try {
@@ -238,13 +238,17 @@ describe("passive usage tail retention", () => {
       scans.push({ start: options.startAtBytes ?? 0, bytes: result.bytesRead });
       return result;
     });
+    const results: UsageAggregateResult[] = [];
     try {
       for (let index = 0; index < 22; index += 1) {
         const result = await runPassiveRead(() => getFilteredUsageAggregate({ apiKeyId: `k-${index}` }));
-        await expectOracle(result, { apiKeyId: `k-${index}` });
+        results.push(result);
       }
     } finally {
       scanSpy.mockRestore();
+    }
+    for (let index = 0; index < results.length; index += 1) {
+      await expectOracle(results[index]!, { apiKeyId: `k-${index}` });
     }
     expect(scans).toEqual([]);
   });

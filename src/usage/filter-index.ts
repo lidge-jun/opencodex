@@ -89,7 +89,7 @@ export {
 };
 import { constants as sqliteConstants, Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, statSync, utimesSync } from "node:fs";
 import { getConfigDir } from "../config";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import {
@@ -602,6 +602,7 @@ function snapshotFrom(meta: IndexMeta, ingestedRows: number, ingestPasses: numbe
     indexedRows: meta.indexedRows,
     invalidRows: meta.invalidRows,
     oversizedRows: meta.oversizedRows,
+    tornSuffix: meta.tornSuffix,
     minTimestamp: meta.minTimestamp,
     maxTimestamp: meta.maxTimestamp,
     ingestPasses,
@@ -1504,14 +1505,25 @@ export async function readUsageSourceGroups(window: UsageTimeWindow): Promise<Us
 /**
  * Read the projection without writing anything, for a passive management read.
  *
- * Returns null unless the projection is current for the exact ledger revision, in which case
- * the caller keeps its streaming read. No database, WAL or ownership write happens here.
+ * Returns a published prefix projection when its boundary is still valid, even if the ledger has
+ * grown past it. The caller validates and streams the unindexed suffix. No database, WAL or
+ * ownership write happens here.
  */
 export async function readUsageFilterCandidatesPassive(
   query: UsageFilterIndexQuery,
 ): Promise<UsageFilterCandidateRead | null> {
   const path = indexPathForCurrentHome();
   if (!existsSync(path)) return null;
+  const preservedTimes = [path, `${path}-wal`, `${path}-shm`].flatMap(filePath => {
+    if (!existsSync(filePath)) return [];
+    const stat = statSync(filePath);
+    return [{ filePath, atimeMs: stat.atimeMs, mtimeMs: stat.mtimeMs }];
+  });
+  const restoreTimes = (): void => {
+    for (const file of preservedTimes) {
+      try { utimesSync(file.filePath, file.atimeMs / 1000, file.mtimeMs / 1000); } catch { /* best effort */ }
+    }
+  };
   let db: Database;
   try {
     db = new Database(path, { readonly: true });
@@ -1534,10 +1546,10 @@ export async function readUsageFilterCandidatesPassive(
       if (meta.schemaVersion !== USAGE_FILTER_INDEX_SCHEMA_VERSION || !meta.generation) {
         throw new UsageLedgerRebuildRequiredError("content_changed");
       }
-      if (usageLogIdentityKey(meta.revision) !== usageLogIdentityKey(revision)
-        || !revision
-        || meta.indexedOffset !== revision.size
-        || usageLogRevisionKey(meta.revision) !== usageLogRevisionKey(revision)) {
+      if (!revision
+        || usageLogIdentityKey(meta.revision) !== usageLogIdentityKey(revision)
+        || revision.size < meta.indexedOffset
+        || (meta.tornSuffix === "unknown" && (meta.invalidRows > 0 || meta.oversizedRows > 0))) {
         throw new UsageLedgerRebuildRequiredError("content_changed");
       }
       const snapshot = snapshotFrom(meta, 0, 0);
@@ -1562,7 +1574,10 @@ export async function readUsageFilterCandidatesPassive(
         snapshot,
         get candidateRows() { return pager.candidateRows; },
         nextPage: () => pager.nextPage(),
-        close: () => db.close(),
+        close: () => {
+          db.close();
+          restoreTimes();
+        },
       };
     } catch (error) {
       try { db.exec("ROLLBACK"); } catch { /* read-only transaction */ }
@@ -1571,6 +1586,7 @@ export async function readUsageFilterCandidatesPassive(
   } catch {
     try { db.exec("ROLLBACK"); } catch { /* transaction may not have started */ }
     db.close();
+    restoreTimes();
     return null;
   }
 }

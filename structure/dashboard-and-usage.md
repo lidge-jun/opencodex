@@ -192,8 +192,8 @@ observations separate from token or API-equivalent cost totals.
 
 Custom usage windows are immutable bounds on the streaming accumulator, applied before attribution and daily
 aggregation. The filtered cache includes both inclusive millisecond bounds in its identity and retains the existing ledger revision, overlay-version and timezone checks.
-At most four distinct filtered reads may run concurrently; identical requests share one flight and excess distinct
-work fails closed. Preset warming never consumes custom summaries.
+Passive reads may use a published filter projection that lags the ledger, after validating its boundary and folding only the retained suffix; retained filtered and JEV aggregates extend by append, subject to the memory budget.
+At most four distinct filtered reads may run concurrently; identical requests share one flight and excess distinct work fails closed. Preset warming never consumes custom summaries.
 The response retains its preset range discriminator for compatibility and explicitly marks
 `customWindow`, `since`, and `until`; the chart uses the window's local calendar days with
 the existing 366-day cap. GUI custom reports bypass the held preset/session cache.
