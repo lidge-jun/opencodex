@@ -66,7 +66,7 @@ synchronous underneath as bounded filesystem reads rather than a child-process w
 The POSIX update scan includes all readable users by default, retaining an explicitly injected UID scope.
 Linux per-process `status`/`cmdline` read failures invalidate a complete observation except for `ENOENT`
 (a process that disappeared); incomplete observation refuses with `blocked_process_state_unknown`;
-the restart/kill path skips unreadable entries while retaining independently verified same-user app-server targets. This plan neither installs a runtime nor signals
+the restart/kill path skips unreadable entries while retaining independently verified same-user app-server targets. On Windows the app-server scan scopes each candidate by its process token owner SID through `PROCESS_QUERY_LIMITED_INFORMATION` and `TOKEN_QUERY` in the same PowerShell process, binding the handle's creation time to the CIM row so a reused PID is skipped; an unreadable token or handle falls back to the existing `GetOwner` method. A readable foreign SID is excluded, and an unverified candidate or failed top-level CIM query still emits the incomplete sentinel. The 8 s synchronous and async enumeration limits are unchanged. The live PowerShell token/fast-path and forced-fallback regressions in `tests/codex-integration/codex-app-server-processes.test.ts` are Windows-only and skip elsewhere, so Windows CI is required for native coverage. This plan neither installs a runtime nor signals
 an existing Codex session. Windows enumeration/installation limits remain unchanged.
 
 ## Windows read-only plan predicate
