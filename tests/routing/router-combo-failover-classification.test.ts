@@ -903,6 +903,15 @@ describe("combo failure hop/stop verdicts", () => {
     expect(peeked.quotaExhausted).toBe(true);
   });
 
+  test("a root billing type keeps the spent verdict over a metadata-only budget record", async () => {
+    const failure = await consumeComboFailure(new Response(JSON.stringify({
+      type: "insufficient_balance",
+      error: { code: 402, metadata: { reason: "weight_exceeds_budget" } },
+    }), { status: 402 }));
+    expect(failure.openRouterWeightExceedsBudget).toBeUndefined();
+    expect(confirmedComboExhaustion(failure)).toBe(true);
+  });
+
   test("readQuotaRefusal keeps the former bounded spent evidence for a long 429", async () => {
     const body = JSON.stringify({ error: {
       message: "x".repeat(600) + " Your usage limit has been reached.",

@@ -83,6 +83,12 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
       completeMessage = redactSecretString(source.message.trim());
     }
     if (typeof source.type === "string" && source.type.trim()) type = source.type.trim();
+    // A record chosen only for its budget metadata carries no identity of its own, so a root
+    // billing type must survive; otherwise the budget exception would hide a spent account.
+    const metadataOnly = ![source.message, source.type, source.code].some(value => typeof value === "string");
+    if (!type && metadataOnly && source !== parsed && typeof parsed.type === "string" && parsed.type.trim()) {
+      type = parsed.type.trim();
+    }
     if (typeof source.code === "string" && source.code.trim()) {
       code = source.code.trim();
     }
