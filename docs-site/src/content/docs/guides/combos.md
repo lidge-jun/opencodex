@@ -386,8 +386,10 @@ the trusted profile contract by backend:
 - Decisions endpoints: each choice description uses the resolved profile (the built-in profile,
   or the operator note when none exists) instead of the raw note.
 - opencodex model: each option description includes the resolved profile only when the switch is
-  enabled. If that repeated profile text alone pushes the request over 64 KiB, the backend retries
-  without trusted profile expansion so the model can still decide from the bounded state notes.
+  enabled. If the expanded model payload or serialized invoker envelope (including optional
+  reasoning overhead) exceeds 64 KiB, the backend retries from the original quota-bearing rows
+  without trusted profile expansion so the model can still decide from bounded state notes and
+  fitting quota guidance.
 
 The default and explicit `false` leave the decision payload unchanged.
 
@@ -426,8 +428,10 @@ disables the profile switch; `-` or API `null` clears it. Omitted settings survi
 target replacement and rename, and switching away from JEV removes the profile switch. Target
 `costTier` metadata stays with the target. Both fields reach the selected decision backend with
 each decision, so only put information there that may be disclosed to that backend; they cannot
-expand the target allowlist or reasoning-effort limits. No new editor controls are added for these
-two fields; configure them in the config file, management API, or CLI.
+expand the target allowlist or reasoning-effort limits. These fields count toward the 64 KiB
+decision cap; trim notes or tiers if a large candidate set exceeds it and fails open. No new
+editor controls are added for these two fields; configure them in the config file, management API,
+or CLI.
 
 ### Session pin for JEV
 

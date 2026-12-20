@@ -666,8 +666,9 @@ this is the file shape:
 Optional target fields are `weight`, `reasoningEfforts`, `modelProfile`, `costTier`
 and `lastResort`. `costTier` is `low`, `medium`, `high`, or `null` to clear a stored
 tier. `--decision-trust-model-profiles on|off|-` controls the JEV opt-in that promotes
-`modelProfile` notes into trusted `instructions.model_profiles` entries when no
-built-in profile exists. Explicit `false` and order survive. Efforts must be a nonempty unique
+`modelProfile` notes into trusted `instructions.model_profiles` entries for TypeSafe and
+System One when no built-in profile exists; when enabled, Decisions and the model backend
+use the resolved profile in descriptions instead. Explicit `false` and order survive. Efforts must be a nonempty unique
 list of `low`, `medium`, `high`, `xhigh`, `max`, `ultra`; custom-model empty/none/minimal
 semantics do not apply here. File input follows the same 4 MiB/30-second limits.
 For the requested edit, use:

@@ -1461,9 +1461,10 @@ export interface OcxComboConfig {
   /** Partial 0..100 tier overrides; defaults limited 70/nearlyExhausted 90. null clears. */
   decisionQuotaTiers?: import("../combos/jev-quota-config").JevQuotaTiers | null;
   /**
-   * JEV-only opt-in: use each target's operator `modelProfile` as the trusted
-   * `instructions.model_profiles` entry when no built-in profile exists. Built-in
-   * profiles remain authoritative. Off/unset leaves request bytes unchanged.
+   * JEV-only opt-in: on TypeSafe and System One, use each target's operator
+   * `modelProfile` as the trusted `instructions.model_profiles` entry when no built-in
+   * profile exists. Decisions and model backends use the resolved profile in descriptions
+   * instead. Built-in profiles remain authoritative. Off/unset leaves request bytes unchanged.
    */
   decisionTrustModelProfiles?: boolean | null;
   /**

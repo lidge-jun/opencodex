@@ -296,8 +296,10 @@ decision deadline (1000–120000, default 4000); `-` clears any of the three.
 `ocx combo set <id> --decision-quota-signals on|off|-` controls per-Combo advisory evidence.
 `--decision-quota-tiers '{"limited":80}'` sets partial threshold overrides; `-` clears them.
 `--decision-trust-model-profiles on|off|-` controls whether target `modelProfile` notes fill
-trusted `instructions.model_profiles` entries when no built-in profile exists; built-in profiles
-stay authoritative and `-` clears the switch. All three are JEV-only. Omitted policy survives
+trusted `instructions.model_profiles` entries for TypeSafe and System One when no built-in profile
+exists; built-in profiles stay authoritative and `-` clears the switch. When enabled, Decisions uses
+the resolved profile in choice descriptions and the model backend appends it to option descriptions.
+All three are JEV-only. Omitted policy survives
 `--targets-file` or `--targets` replacement and rename. Without
 `--strategy`, replacing the targets of an existing Combo keeps its stored strategy, so a JEV Combo stays JEV with
 its decision method, quota settings, model-profile trust and session pin; a new Combo defaults to failover. If the kept JEV

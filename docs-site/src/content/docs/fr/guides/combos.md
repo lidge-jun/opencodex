@@ -322,7 +322,7 @@ Chaque cible JEV accepte une note facultative `modelProfile` (512 caractères ma
 
 - TypeSafe et System One : la note recadrée remplit l’entrée `instructions.model_profiles` de cette cible lorsqu’aucun profil intégré n’existe. Les profils intégrés restent prioritaires ; une note d’opérateur les complète sans les remplacer.
 - Points de terminaison Decisions : chaque description de choix utilise le profil résolu (profil intégré, ou note d’opérateur à défaut) au lieu de la note brute.
-- Modèle opencodex : chaque description d’option inclut le profil résolu uniquement lorsque le commutateur est actif. Si ce texte répété dépasse à lui seul 64 KiB, le backend réessaie sans l’expansion des profils fiables pour que le modèle puisse encore décider à partir des notes d’état bornées.
+- Modèle opencodex : chaque description d’option inclut le profil résolu uniquement lorsque le commutateur est actif. Si la charge utile développée du modèle ou l’enveloppe sérialisée de l’invocateur (y compris l’éventuel champ de raisonnement) dépasse 64 KiB, le backend réessaie depuis les lignes d’origine avec quota et sans expansion des profils fiables pour que le modèle puisse encore décider à partir des notes d’état bornées et du quota qui tient.
 
 Le commutateur absent ou `false` laisse la charge utile inchangée.
 

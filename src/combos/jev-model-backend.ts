@@ -141,16 +141,17 @@ export async function resolveJevModelDecision(
       input,
     }, "medium")).byteLength;
     let trustModelProfiles = options.decisionTrustModelProfiles === true;
-    let payload = buildPayload(jevQuotaCandidates(options), trustModelProfiles);
-    // Profile text repeats per offered effort. If that expansion alone pushes a base-sized
-    // configuration over the cap, including the invoker's optional reasoning field and JSON
-    // envelope overhead, retry without trusted-profile expansion so the model can still decide
-    // from the bounded operator notes and ordinary option descriptions.
+    const quotaRows = jevQuotaCandidates(options);
+    let payload = buildPayload(quotaRows, trustModelProfiles);
+    // Profile text repeats per offered effort. If that expansion pushes the built payload or the
+    // invoker's serialized envelope (including optional reasoning field) over the cap, retry
+    // without trusted-profile expansion from the original quota-bearing rows so quota guidance
+    // that still fits is preserved.
     if (trustModelProfiles
       && (encoder.encode(payload.body).byteLength > JEV_MAX_REQUEST_BYTES
         || serializedEnvelopeBytes() > JEV_MAX_REQUEST_BYTES)) {
       trustModelProfiles = false;
-      payload = buildPayload(payload.candidates, false);
+      payload = buildPayload(quotaRows, false);
     }
     candidates = payload.candidates;
     if (encoder.encode(payload.body).byteLength > JEV_MAX_REQUEST_BYTES) {

@@ -284,19 +284,23 @@ target/effort allowlist stay authoritative. The note reaches TypeSafe with each
 applicable decision, so operators must keep secrets and private paths out of it.
 An absent note leaves the prior decision payload shape intact.
 `decisionTrustModelProfiles: true` is the JEV-only opt-in that also uses a target's
-trimmed note as its `instructions.model_profiles` entry when no built-in profile
-applies; built-in profiles still win. Decisions choice descriptions use the resolved
+trimmed note as its `instructions.model_profiles` entry on TypeSafe and System One when
+no built-in profile applies; built-in profiles still win. Decisions choice descriptions use the resolved
 profile instead of the raw note when enabled, and the model backend appends the
-resolved profile to each option description only when enabled. If that repeated
-profile expansion alone exceeds 64 KiB, the model backend retries without trusted
-profile expansion so the bounded state notes can still reach the model. Absent or
-false keeps the payload unchanged. The optional `targets[].costTier` (`"low"`, `"medium"` or `"high"`) is
+resolved profile to each option description only when enabled. If the expanded model
+payload or its serialized invoker envelope (including optional reasoning overhead)
+exceeds 64 KiB, the model backend retries from the original quota-bearing rows without
+trusted profile expansion so bounded state notes and any fitting quota guidance can
+still reach the model. Other decision backends count operator cost tiers and trusted
+profiles toward the same 64 KiB cap and fail open to the first eligible target if an
+expanded decision still does not fit. Absent or false keeps the payload unchanged.
+The optional `targets[].costTier` (`"low"`, `"medium"` or `"high"`) is
 validated at the same input boundary and stored sparsely; `null` clears management
 input. When present it projects as `cost_tier` on structured criteria, adds a relative
 cost clause to descriptive criteria and option descriptions, and adds cost guidance to
 the question, Decisions and model-backend instructions. No cost tier leaves every
-payload byte unchanged. Neither field alters eligibility, fallback order, effort
-allowlists, or the 64 KiB request cap behavior.
+payload byte unchanged. Neither field alters eligibility, fallback order, or effort
+allowlists; both count toward the 64 KiB decision request cap.
 
 `src/server/responses/core-combo.ts` computes current eligibility and asks JEV once for the initial pick.
 Candidate enumeration carries the initial pick's request-scoped cooldown reservation and cannot

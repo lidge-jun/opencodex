@@ -289,7 +289,7 @@ Cada destino JEV puede llevar una nota opcional `modelProfile` (hasta 512 caract
 
 - TypeSafe y System One: la nota recortada llena la entrada `instructions.model_profiles` de ese destino cuando no existe un perfil incorporado. Los perfiles incorporados siguen siendo autoritativos, por lo que una nota del operador los complementa en lugar de reemplazarlos.
 - Puntos finales Decisions: cada descripción de opción usa el perfil resuelto (el perfil incorporado o la nota del operador si no existe ninguno) en lugar de la nota sin procesar.
-- Modelo opencodex: cada descripción de opción incluye el perfil resuelto solo cuando este interruptor está activo. Si ese texto repetido por sí solo supera 64 KiB, el backend reintenta sin la expansión de perfiles confiables para que el modelo aún pueda decidir con las notas de estado acotadas.
+- Modelo opencodex: cada descripción de opción incluye el perfil resuelto solo cuando este interruptor está activo. Si la carga útil expandida del modelo o el sobre serializado del invocador (incluido el posible campo de razonamiento) supera 64 KiB, el backend reintenta desde las filas originales con cuota y sin la expansión de perfiles confiables para que el modelo aún pueda decidir con las notas de estado acotadas y la guía de cuota que quepa.
 
 El valor predeterminado y `false` explícito dejan sin cambios la carga útil de decisión.
 
@@ -315,7 +315,7 @@ ocx combo set jev-auto --decision-trust-model-profiles on --json
 ```
 
 Ejecute ese comando en un Combo JEV existente. Ambos ajustes son exclusivos de JEV y opt-in.
-`--decision-trust-model-profiles off` o API `false` desactiva el interruptor de perfiles; `-` o API `null` lo borra. Los ajustes omitidos sobreviven a las actualizaciones de JEV, el reemplazo de objetivos y el cambio de nombre, y al cambiar de JEV se elimina el interruptor de perfiles. Los metadatos `costTier` del destino permanecen con el destino. Ambos campos llegan al backend de decisión seleccionado en cada decisión, así que solo coloque allí información que pueda divulgarse a ese backend; no pueden ampliar la lista de destinos ni los límites de esfuerzo de razonamiento. No se añaden nuevos controles de editor para estos dos campos; configúrelos en el archivo de configuración, la API de administración o la CLI.
+`--decision-trust-model-profiles off` o API `false` desactiva el interruptor de perfiles; `-` o API `null` lo borra. Los ajustes omitidos sobreviven a las actualizaciones de JEV, el reemplazo de objetivos y el cambio de nombre, y al cambiar de JEV se elimina el interruptor de perfiles. Los metadatos `costTier` del destino permanecen con el destino. Ambos campos llegan al backend de decisión seleccionado en cada decisión, así que solo coloque allí información que pueda divulgarse a ese backend; no pueden ampliar la lista de destinos ni los límites de esfuerzo de razonamiento. Estos campos cuentan para el límite de 64 KiB de la decisión; recorte notas o niveles si un conjunto grande de candidatos lo supera y usa la alternativa fail-open. No se añaden nuevos controles de editor para estos dos campos; configúrelos en el archivo de configuración, la API de administración o la CLI.
 
 <a id="session-pin-for-jev"></a>
 

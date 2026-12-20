@@ -315,7 +315,7 @@ Her JEV hedefi isteğe bağlı bir `modelProfile` notu (en fazla 512 karakter) v
 
 - TypeSafe ve System One: yerleşik profil yoksa kırpılmış not hedefin `instructions.model_profiles` girdisini doldurur. Yerleşik profiller yetkili kalır; operatör notu onları değiştirmeden tamamlar.
 - Decisions uç noktaları: ham not yerine çözümlenmiş profil (yerleşik profil veya yoksa operatör notu) her seçim açıklamasında kullanılır.
-- opencodex modeli: çözümlenmiş profil yalnızca bu anahtar açıkken her seçenek açıklamasına eklenir. Yalnızca bu tekrarlanan metin 64 KiB'yi aşarsa arka uç, modelin sınırlı durum notlarından yine karar verebilmesi için güvenilir profil genişletmesi olmadan yeniden dener.
+- opencodex modeli: çözümlenmiş profil yalnızca bu anahtar açıkken her seçenek açıklamasına eklenir. Genişletilmiş model yükü veya serileştirilmiş çağrı zarfı (isteğe bağlı reasoning alanı dahil) 64 KiB'yi aşarsa arka uç, sığan kota rehberliğiyle birlikte sınırlı durum notlarını modele ulaştırmak için özgün kota içeren satırlardan güvenilir profil genişletmesi olmadan yeniden dener.
 
 Anahtar atlandığında veya `false` olduğunda karar yükü değişmez.
 
