@@ -1406,3 +1406,5 @@ This takes effect on the **next routed `ocx claude` launch**, injecting `CLAUDE_
 Claude Code **2.1.257 or newer** is required for FORCE. Plugin and built-in agents (including Explore/Plan) and per-call model arguments are overridden. Forks and subagent skills with `model: inherit` keep the main conversation model. The main loop and Haiku/small-fast sidecars are unaffected. Existing roster files remain available.
 
 The dashboard warns about old or unknown CLI versions, unavailable targets, and either variable already present in `settings.json` → `env` (which overrides launch env). Detection is read-only and server-local: it cannot inspect another launch shell, another machine, or project-local settings. An unknown result is not proof of force support.
+
+A public listener bound to a numeric IPv4 loopback alias accepts local admin-token management when the observed IPv4 peer passes the direct-local request check. Declared proxy peers and forwarded requests do not qualify. Alias listeners still require data-plane credentials. This exception does not grant desktop pairing or GUI-session privileges.
