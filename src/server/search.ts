@@ -1,3 +1,4 @@
+import { getMainAccountHardLockStatus } from "../codex/main-account-hard-lock";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { CodexAccountRouteUnavailableError, codexAccountFetch } from "../codex/account-egress-runtime";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
@@ -161,7 +162,13 @@ export async function handleSearch(
     const denial = admissionScopeDenial(config, admission, searchModel, {
       providerName: candidates[0]!.providerName, modelId: searchModel,
     });
-    if (denial) return denial;
+    if (denial) {
+      if (getMainAccountHardLockStatus(config).state === "blocked") {
+        const alternative = await hardLockSearchAlternative(req, config, body, logCtx, admission, false);
+        if (alternative) return alternative;
+      }
+      return denial;
+    }
   }
 
   let upstream: Awaited<ReturnType<typeof resolveFirstUsableOpenAiSidecar>>;

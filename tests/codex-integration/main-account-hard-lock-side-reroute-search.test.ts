@@ -168,6 +168,16 @@ describe("hard lock: Codex web search in a routed session", () => {
     expect(hosts).toEqual(["api.exa.ai"]);
   });
 
+  test("a backend-scoped key retains the routed hard-lock alternative without OpenAI access", async () => {
+    const cfg = config({ apiKeys: [{ id: "principal-a", name: "scoped", key: "ocx_data_" + "s".repeat(40),
+      createdAt: "2026-01-01T00:00:00.000Z", allowedProviders: ["gateway", "exa"] }] } as Partial<OcxConfig>);
+    expect(await userTurn(cfg, "gateway/routed-a")).toBe(200);
+    hosts = [];
+    const result = await search(cfg);
+    expect(result.status).toBe(200);
+    expect(hosts).toEqual(["api.exa.ai"]);
+  });
+
   test("a key scoped away from the named backend gets its scope denial, never the backend", async () => {
     const cfg = config({ apiKeys: [{ id: "principal-a", name: "scoped", key: "ocx_data_" + "s".repeat(40),
       createdAt: "2026-01-01T00:00:00.000Z", allowedProviders: ["gateway"] }] } as Partial<OcxConfig>);
