@@ -1738,7 +1738,7 @@ export async function executeComboResponses(
     if (admittedJevFallback && confirmedExhaustion && !childDestinationMoved()
       && comboAccountExhaustionCanAdvance(config, failedRoute, failure.response, childLog.accountLogLabel, Date.now(), resolvedAuth)) {
       const receipt = createJevSubscriptionExhaustionReceipt(config, { target: pick.target, route: failedRoute,
-        now: Date.now(), auth: resolvedAuth, response: failure.response, retryAfter: failure.retryAfter, resetAt: failure.resetAt });
+        now: Date.now(), auth: resolvedAuth, retryAfter: failure.retryAfter, resetAt: failure.resetAt });
       if (receipt) confirmedExhaustedReceipts.push(receipt);
     }
     if (admittedJevFallback && (!confirmedExhaustion || childDestinationMoved())) paidRetryBlocked = true;

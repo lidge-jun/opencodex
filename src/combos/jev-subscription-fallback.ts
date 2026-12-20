@@ -8,7 +8,6 @@ import type { RouteResult } from "../router";
 import type { AnthropicRouteDecision } from "../oauth/anthropic-model-routes";
 import type { CodexAuthContext } from "../codex/auth-context";
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
-import { anthropicRefusalAccount } from "../oauth/anthropic-account-refusal";
 import { anthropicModelFamily } from "../oauth/anthropic-model-family";
 import { resolveAnthropicModelRouteForInstance, routeCandidates } from "../oauth/anthropic-model-routes";
 import { anthropicRoutingFor } from "../oauth/anthropic-routing";
@@ -212,7 +211,6 @@ export function createJevSubscriptionExhaustionReceipt(
     route: RouteResult;
     now: number;
     auth?: CodexAuthContext;
-    response?: Response;
     retryAfter?: string;
     resetAt?: readonly string[];
   },
@@ -240,16 +238,13 @@ export function createJevSubscriptionExhaustionReceipt(
     if (!instance) return undefined;
     const captured = anthropicApplicableRoster(config, instance, route.modelId);
     if (!captured || captured.accounts.length === 0) return undefined;
-    const sent = input.response ? anthropicRefusalAccount(input.response) : undefined;
-    const refused = sent && sent.instance === instance
-      ? captured.accounts.find(row => row.id === sent.accountId && String(row.generation) === sent.generation) : undefined;
     const routing = anthropicRoutingFor(instance);
     const healthDeadlines = captured.accounts.map(row => routing.getAnthropicAccountHealthSnapshot(row.id, now)?.cooldownUntil)
       .filter((until): until is number => typeof until === "number" && until > now);
     const healthUntil = healthDeadlines.length > 0 ? Math.min(...healthDeadlines) : undefined;
     const expiresAt = healthUntil ?? failureHoldDeadline(input, now) ?? now + RECEIPT_DEFAULT_HOLD_MS;
     return { providerName: route.providerName, modelId: route.modelId, pair: kind.pair, accounts: captured.accounts,
-      ...(refused ? { refused } : {}), ...(healthUntil !== undefined ? { refusedHealthObserved: true } : {}), expiresAt };
+      ...(healthUntil !== undefined ? { refusedHealthObserved: true } : {}), expiresAt };
   } catch {
     return undefined;
   }
