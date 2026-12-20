@@ -274,11 +274,7 @@ Vea [Codex capas de solicitud](/es/guides/codex-prompt/) para el modelo de capa 
 
 ### Registros, uso y almacenamiento
 
-En `GET /api/request-history` y `ocx logs history --json`, compara `index.indexedOffset`
-con `index.sourceSize` para comprobar cuántos bytes de la instantánea del libro mayor procesó el índice.
-Una línea final sin terminar deja el desplazamiento por debajo del tamaño de la instantánea. Valores
-iguales significan que el índice llegó al final de la instantánea. Es posible que todavía se hayan
-omitido filas no válidas.
+En `GET /api/request-history` y `ocx logs history --json`, compare `index.indexedOffset` con `index.sourceSize` para comprobar cuántos bytes de la instantánea del registro procesó el índice. Una última línea sin terminar deja el desplazamiento por debajo del tamaño de la instantánea. Valores iguales significan que el índice llegó al final de la instantánea. Aun así, es posible que se hayan omitido filas no válidas.
 
 Los registros de solicitud retienen `servedModel` cuando el flujo ascendente identifica el modelo que respondió, y `wireModel` cuando el modelo enviado flujo ascendente difiere del modelo orientado al cliente. El panel de control muestra `wire → served` cuando esas identidades difieren; su descripción conserva ambos valores. La evidencia del modelo ascendente faltante permanece ausente en lugar de inferirse del modelo solicitado.
 
