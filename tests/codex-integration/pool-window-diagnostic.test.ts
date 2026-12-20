@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -175,6 +175,29 @@ describe("read-only pool-window diagnostic planner (#7206)", () => {
     expect(result.rows[0]).toMatchObject({ status: "comparable", observed: { usedPercent: 0 } });
     expect(result.rows[0]).not.toHaveProperty("unstarted");
   });
+
+  test("a genuine rollover is not classified as a sliding reset", () => {
+    const at = (hour: number, minute: number) => Date.UTC(2026, 11, 20, hour, minute);
+    const rollover = account("pool-a", [
+      sample(at(6, 55), [short(40, at(9, 0)), weekly(10)], 1),
+      sample(at(11, 55), [short(20, at(14, 0)), weekly(10)], 1),
+    ]);
+    const result = diagnosePoolWindows({ now: at(12, 0), accounts: [rollover] });
+    expect(result.rows[0]).toMatchObject({
+      status: "comparable",
+      observed: { resetAtMs: at(14, 0), windowStartedAtMs: at(9, 0) },
+    });
+  });
+
+  test("an intermediate observation cannot hide an established sliding reset", () => {
+    const sliding = account("pool-a", [
+      sample(NOW - 10 * M, [short(0, NOW + 290 * M), weekly(5)], 1),
+      sample(NOW - 6 * M, [short(0, NOW + 294 * M), weekly(5)], 1),
+      sample(NOW - 5 * M, [short(0, NOW + 295 * M), weekly(5)], 1),
+    ]);
+    const result = diagnosePoolWindows({ now: NOW, accounts: [sliding] });
+    expect(result.rows[0]).toMatchObject({ status: "window_unknown", reason: "sliding_reset" });
+  });
 });
 
 describe("pool-window diagnostic route and CLI (#7206)", () => {
@@ -191,7 +214,9 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
     globalThis.fetch = (async () => new Response(null, { status: 503 })) as unknown as typeof fetch;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    const { clearAccountQuota } = await import("../../src/codex/quota");
+    clearAccountQuota();
     globalThis.fetch = originalFetch;
     if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
     else process.env.OPENCODEX_HOME = previousHome;
@@ -234,6 +259,11 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
     globalThis.fetch = (async () => { networkCalls++; throw new Error("upstream network is forbidden"); }) as unknown as typeof fetch;
     const warmSpy = spyOn(warmup, "warmCodexAccount");
     const refreshSpy = spyOn(autoRefresh, "runCodexQuotaAutoRefresh");
+    const { registerDecisionQuotaSink } = await import("../../src/lib/decision-quota-sink");
+    let storeLoadedNotifications = 0;
+    let detachSink: (() => void) | null = registerDecisionQuotaSink({
+      codexStoreLoaded: () => { storeLoadedNotifications++; },
+    } as never);
     try {
       const request = new Request("http://localhost/api/codex-auth/quota/pool-windows");
       const response = await handleCodexAuthAPI(request, new URL(request.url), loadConfig());
@@ -258,17 +288,24 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
       expect(networkCalls).toBe(0);
       expect(warmSpy).not.toHaveBeenCalled();
       expect(refreshSpy).not.toHaveBeenCalled();
+      expect(storeLoadedNotifications).toBe(0);
 
       const withQuery = new Request("http://localhost/api/codex-auth/quota/pool-windows?accountId=pool-a");
       const rejected = await handleCodexAuthAPI(withQuery, new URL(withQuery.url), loadConfig());
       expect(rejected?.status).toBe(400);
       await rejected!.text();
+      expect(storeLoadedNotifications).toBe(0);
+      detachSink();
+      detachSink = null;
 
       // A same-account credential refresh advances generation but retains publication identity:
       // old-generation samples must not be stitched into the current cohort.
       saveCodexAccountCredential("pool-a", { accessToken: "access-pool-a-2", refreshToken: "refresh-pool-a-2",
         expiresAt: now + H, chatgptAccountId: "acct-pool-a" });
       expect(readCodexAccountRecord("pool-a")!.generation).toBeGreaterThan(seededA.generation);
+      detachSink = registerDecisionQuotaSink({
+        codexStoreLoaded: () => { storeLoadedNotifications++; },
+      } as never);
       const afterRefreshRequest = new Request("http://localhost/api/codex-auth/quota/pool-windows");
       const afterRefresh = await handleCodexAuthAPI(afterRefreshRequest, new URL(afterRefreshRequest.url), loadConfig());
       const refreshedBody = await afterRefresh!.json() as Awaited<ReturnType<typeof diagnosePoolWindows>>;
@@ -277,9 +314,40 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
       expect(networkCalls).toBe(0);
       expect(warmSpy).not.toHaveBeenCalled();
       expect(refreshSpy).not.toHaveBeenCalled();
+      expect(storeLoadedNotifications).toBe(0);
     } finally {
+      detachSink?.();
       warmSpy.mockRestore();
       refreshSpy.mockRestore();
+    }
+  });
+
+  test("malformed account store stays untouched with no backup or roster publication", async () => {
+    const { loadConfig, saveConfig } = await import("../../src/config");
+    const { handleCodexAuthAPI } = await import("../../src/codex/auth-api/routes");
+    const { registerDecisionQuotaSink } = await import("../../src/lib/decision-quota-sink");
+    saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "openai",
+      providers: { openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" } },
+      codexAccounts: [{ id: "pool-broken", email: "broken@example.test", isMain: false, plan: "plus" }] } as never);
+    const accountsPath = join(home, "codex-accounts.json");
+    writeFileSync(accountsPath, "{not-json");
+    let notifications = 0;
+    const detach = registerDecisionQuotaSink({
+      codexStoreLoaded: () => { notifications++; },
+    } as never);
+    try {
+      const request = new Request("http://localhost/api/codex-auth/quota/pool-windows");
+      const response = await handleCodexAuthAPI(request, new URL(request.url), loadConfig());
+      expect(response?.status).toBe(200);
+      const body = await response!.json() as Awaited<ReturnType<typeof diagnosePoolWindows>>;
+      expect(body.rows.find(row => row.accountId === "pool-broken")).toMatchObject({
+        status: "missing", reason: "credential_unavailable",
+      });
+      expect(notifications).toBe(0);
+      expect(readFileSync(accountsPath, "utf8")).toBe("{not-json");
+      expect(readdirSync(home).filter(name => name.startsWith("codex-accounts.json.invalid-"))).toEqual([]);
+    } finally {
+      detach();
     }
   });
 

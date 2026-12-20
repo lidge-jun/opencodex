@@ -3,7 +3,7 @@ import { isCodexAccountPaused } from "../account-pause";
 import { isSelectableCodexPoolAccount } from "../account-id";
 import {
   codexAccountRecordFromSnapshot,
-  loadCodexAccountRecordSnapshot,
+  peekCodexAccountRecordStore,
   poolQuotaHistoryIdentityOf,
 } from "../account-store";
 import { isAccountNeedsReauth } from "../account-runtime-state";
@@ -30,7 +30,8 @@ export async function handleCodexPoolWindowDiagnosticRoute(
   }
   const runtimeConfig = getRuntimeConfig(config);
   const configured = (runtimeConfig.codexAccounts ?? []).filter(isSelectableCodexPoolAccount);
-  const snapshot = loadCodexAccountRecordSnapshot();
+  // Observe-only read: no permission hardening, invalid-config backup or decision-roster publication.
+  const snapshot = configured.length === 0 ? {} : peekCodexAccountRecordStore();
   const captured = configured.map(account => {
     const record = codexAccountRecordFromSnapshot(snapshot, account.id);
     const credentialGeneration = liveGeneration(record);
@@ -60,7 +61,7 @@ export async function handleCodexPoolWindowDiagnosticRoute(
   });
   // Publish only the projection whose account membership and credential identities still match one
   // fresh store snapshot; a generation change between capture and projection fails closed.
-  const afterSnapshot = loadCodexAccountRecordSnapshot();
+  const afterSnapshot = captured.length === 0 ? {} : peekCodexAccountRecordStore();
   const afterAccounts = (getRuntimeConfig(config).codexAccounts ?? []).filter(isSelectableCodexPoolAccount);
   const afterIds = new Set(afterAccounts.map(account => account.id));
   const intact = afterIds.size === captured.length && captured.every(account => {

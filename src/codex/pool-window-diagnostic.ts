@@ -181,13 +181,18 @@ function isAccountFiveHourShort(point: ShortPoint | undefined): point is ShortPo
 }
 
 function isSlidingReset(points: readonly ShortPoint[], latest: ShortPoint & { resetAtMs: number; windowSeconds: number }): boolean {
-  const previous = points.filter(point => point.observedAt < latest.observedAt
-    && isAccountFiveHourShort(point)).at(-1);
-  if (!previous || !isAccountFiveHourShort(previous)) return false;
-  const observedDelta = latest.observedAt - previous.observedAt;
-  const resetDelta = latest.resetAtMs - previous.resetAtMs;
-  return observedDelta > 0 && resetDelta > RESET_STABILITY_TOLERANCE_MS
-    && Math.abs(resetDelta - observedDelta) <= RESET_STABILITY_TOLERANCE_MS;
+  // Check every earlier pending observation rather than only the immediate predecessor, so an
+  // intermediate sample cannot hide movement. An earlier reset that had already elapsed before
+  // the latest observation is a genuine rollover, not a sliding pending window.
+  for (const earlier of points) {
+    if (earlier.observedAt >= latest.observedAt || !isAccountFiveHourShort(earlier)) continue;
+    if (earlier.resetAtMs <= latest.observedAt) continue;
+    const observedDelta = latest.observedAt - earlier.observedAt;
+    const resetDelta = latest.resetAtMs - earlier.resetAtMs;
+    if (observedDelta > 0 && resetDelta > RESET_STABILITY_TOLERANCE_MS
+      && Math.abs(resetDelta - observedDelta) <= RESET_STABILITY_TOLERANCE_MS) return true;
+  }
+  return false;
 }
 
 function diagnoseAccount(account: PoolWindowDiagnosticAccount, now: number): PoolWindowDiagnosticRow {
