@@ -32,7 +32,7 @@ import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
 
 export interface PersistableCooldown extends StoredRow { revision: number }
-type StoredRow = { cooldownUntil: number; status?: number; quotaExhausted?: true };
+type StoredRow = { cooldownUntil: number; status?: number; quotaExhausted?: true; exhaustionOnly?: true };
 
 const FILE = "combo-cooldowns.json";
 const FLUSH_DELAY_MS = 250;
@@ -59,12 +59,13 @@ function readStoredRows(path: string): Record<string, StoredRow> {
   const rows: Record<string, StoredRow> = {};
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return rows;
   for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-    const row = value as { cooldownUntil?: unknown; status?: unknown; quotaExhausted?: unknown } | null;
+    const row = value as { cooldownUntil?: unknown; status?: unknown; quotaExhausted?: unknown; exhaustionOnly?: unknown } | null;
     if (typeof row?.cooldownUntil !== "number" || !Number.isFinite(row.cooldownUntil)) continue;
     rows[key] = {
       cooldownUntil: row.cooldownUntil,
       ...(typeof row.status === "number" ? { status: row.status } : {}),
       ...(row.quotaExhausted === true ? { quotaExhausted: true } : {}),
+      ...(row.exhaustionOnly === true ? { exhaustionOnly: true } : {}),
     };
   }
   return rows;
@@ -147,6 +148,7 @@ export class PersistedCooldownMap<V extends PersistableCooldown> extends Map<str
               cooldownUntil: own.cooldownUntil,
               ...(own.status !== undefined ? { status: own.status } : {}),
               ...(own.quotaExhausted === true ? { quotaExhausted: true } : {}),
+              ...(own.exhaustionOnly === true ? { exhaustionOnly: true } : {}),
             };
         }
         mkdirSync(dir, { recursive: true });

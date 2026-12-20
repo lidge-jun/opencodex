@@ -28,6 +28,7 @@ interface TargetCooldown {
   revision: number;
   status?: number;
   quotaExhausted?: true;
+  exhaustionOnly?: true;
   /** Process-local credential binding. Cooldown files carry the advisory marker only. */
   quotaBinding?: string;
 }
@@ -117,6 +118,11 @@ export function strictComboTargetCooldown(
   if (activeBinding && entry.quotaBinding === activeBinding) return "quota exhausted";
   // A replaced key or a cooldown loaded from disk has to be checked afresh.
   return undefined;
+}
+
+export function comboTargetCooldownIsExhaustionOnly(comboId: string, target: Pick<OcxComboTarget, "provider" | "model">, now = Date.now()): boolean {
+  const entry = isComboTargetInCooldown(comboId, target, now) ? targetCooldowns.get(cooldownMapKey(comboId, target)) : undefined;
+  return entry?.exhaustionOnly === true;
 }
 
 /** Identity of the current live write, independent of its possibly repeated expiry. */
@@ -211,6 +217,7 @@ export function coolComboTarget(
     code?: string | null;
     message?: string;
     quotaBinding?: string;
+    exhaustionOnly?: boolean;
   },
 ): boolean {
   const now = options?.now ?? Date.now();
@@ -244,6 +251,7 @@ export function coolComboTarget(
     cooldownUntil: now + (serverDelayMs ?? Math.min(Math.max(cooldownMs, 1), MAX_COOLDOWN_MS)),
     status: options?.status,
     ...(options?.quotaBinding ? { quotaExhausted: true, quotaBinding: options.quotaBinding } : {}),
+    ...(options?.exhaustionOnly ? { quotaExhausted: true, exhaustionOnly: true } : {}),
   });
   sweepExpiredOnWrite(now);
   return true;

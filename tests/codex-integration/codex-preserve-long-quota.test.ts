@@ -8,6 +8,7 @@ import type { StoredAccountQuota, WhamUsageResponse } from "../../src/codex/quot
 import { clearPoolRotationState, parseAccountPoolStrategy, parseCodexAccountPoolStrategy } from "../../src/codex/pool-rotation";
 import { setCodexAccountPriority } from "../../src/codex/account-priority";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getEffectiveActiveCodexAccountId, pickAlternateCodexAccount, previewCodexAccountForRequest, recordCodexUpstreamOutcome, resolveCodexAccountForThread, resolveCodexAccountForThreadDetailed } from "../../src/codex/routing";
+import { codexAccountHasFreshAvailableUsage, codexAccountHasFreshConfirmedUsageLimit } from "../../src/codex/routing/selection";
 import type { OcxConfig } from "../../src/types";
 import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
 
@@ -298,6 +299,19 @@ describe("preserve-long-quota", () => {
     quota("b", { shortPercent: 5, shortResetAt: now + 12 * HOUR });
     expect(getAccountQuota("b")?.shortOnlyObservedAt).toBe(observed);
     expect(previewCodexAccountForRequest(null, config, now + 7 * HOUR)).toBe("a");
+  });
+  test("short-only projections retain process-local freshness for exhaustion and available usage", () => {
+    publishWham("b", shortOnlyWham());
+    quota("b", { shortPercent: 100, shortResetAt: now + 600_000 });
+    expect(getAccountQuota("b")?.shortOnlyObservedAt).toBeNumber();
+    expect(codexAccountHasFreshConfirmedUsageLimit(config, "b", now, 30 * 60_000)).toBe(true);
+    expect(codexAccountHasFreshAvailableUsage(config, "b", now, 30 * 60_000)).toBe(false);
+    now += 1_000;
+    quota("b", { shortPercent: 20, shortResetAt: now + 600_000 });
+    expect(getAccountQuota("b")?.shortOnlyObservedAt).toBe(now - 1_000);
+    expect(codexAccountHasFreshConfirmedUsageLimit(config, "b", now, 30 * 60_000)).toBe(false);
+    expect(codexAccountHasFreshAvailableUsage(config, "b", now, 30 * 60_000)).toBe(true);
+    expect(codexAccountHasFreshAvailableUsage(config, "b", now, 30 * 60_000, now + 1)).toBe(false);
   });
   test("a new long observation retracts short-only evidence", () => {
     quota("a", { weeklyPercent: 40, weeklyResetAt: now + 24 * HOUR });

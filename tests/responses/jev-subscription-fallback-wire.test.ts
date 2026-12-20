@@ -196,4 +196,46 @@ describe("JEV subscription fallback wire contract", () => {
     expect(sent.map(row => row.kind)).toEqual(["subscription", "paid"]);
     expect(sent.at(-1)!.body.service_tier).toBeUndefined();
   });
+
+  test("an exhaustion-only cooldown releases when subscription capacity recovers", async () => {
+    const cfg = config();
+    reconcileJevQuotaActivation(cfg);
+    subscriptionResponse = () => Response.json(
+      { error: { type: "rate_limit_error", code: "insufficient_quota", message: "Quota exhausted" } },
+      { status: 429, headers: { "Retry-After": "30" } },
+    );
+    expect((await post(cfg)).status).toBe(200);
+    expect(sent.map(row => row.kind)).toEqual(["subscription", "paid"]);
+    // A reset restores subscription capacity before the 30s failure cooldown expires.
+    clearCodexUpstreamHealth();
+    clearPoolRotationState();
+    setAccountQuotaFromParsed("sub", { weeklyPercent: 20, weeklyResetAt: Math.floor((Date.now() + 3_600_000) / 1000) });
+    subscriptionResponse = () => Response.json({
+      id: "resp_sub", object: "response", status: "completed", model: MODEL, output: [],
+      usage: { input_tokens: 10, output_tokens: 2 },
+    });
+    expect((await post(cfg)).status).toBe(200);
+    expect(offered.at(-1)).toEqual([SUBSCRIPTION]);
+    expect(sent.map(row => row.kind)).toEqual(["subscription", "paid", "subscription"]);
+  });
+
+  test("a transient failure cooldown stays in force after the failure clears", async () => {
+    const cfg = config();
+    reconcileJevQuotaActivation(cfg);
+    let attempts = 0;
+    subscriptionResponse = () => ++attempts === 1
+      ? Response.json(
+        { error: { type: "rate_limit_error", code: "rate_limit_exceeded", message: "Transient rate limit. Try again shortly." } },
+        { status: 429, headers: { "Retry-After": "30" } },
+      )
+      : Response.json({
+        id: "resp_sub", object: "response", status: "completed", model: MODEL, output: [],
+        usage: { input_tokens: 10, output_tokens: 2 },
+      });
+    const response = await post(cfg);
+    expect([429, 503]).toContain(response.status);
+    expect(sent.map(row => row.kind)).toEqual(["subscription"]);
+    expect((await post(cfg)).status).not.toBe(200);
+    expect(sent.map(row => row.kind)).toEqual(["subscription"]);
+  });
 });

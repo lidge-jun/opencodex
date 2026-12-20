@@ -161,6 +161,7 @@ function anthropicFreshAvailable(
   row: { windows?: readonly { window: string; percent: number; observedAt: number; resetAt?: number; family?: string }[] },
   modelId: string,
   now: number,
+  notBefore?: number,
 ): boolean {
   if (!row.windows?.length) return false;
   const family = anthropicModelFamily(modelId)?.toLowerCase();
@@ -170,7 +171,8 @@ function anthropicFreshAvailable(
       if (item.family !== family) continue;
     } else if (!["5h", "weekly", "monthly"].includes(item.window) && family !== item.window) continue;
     if (!Number.isFinite(now) || now < 0 || !Number.isFinite(item.observedAt) || item.observedAt < 0 || item.observedAt > now
-      || now - item.observedAt > EXHAUSTED_WINDOW_MAX_AGE_MS || !Number.isFinite(item.percent)) continue;
+      || now - item.observedAt > EXHAUSTED_WINDOW_MAX_AGE_MS || (notBefore !== undefined && item.observedAt < notBefore)
+      || !Number.isFinite(item.percent)) continue;
     observed = true;
     if (item.percent >= 100 && (item.resetAt === undefined || (Number.isFinite(item.resetAt) && item.resetAt > now))) return false;
   }
@@ -196,6 +198,7 @@ export interface JevSubscriptionExhaustionReceipt {
   pair: JevSubscriptionFallbackPair;
   accounts: readonly AccountIdentity[];
   refused?: AccountIdentity;
+  createdAt: number;
   expiresAt: number;
   refusedHealthObserved?: boolean;
 }
@@ -230,7 +233,7 @@ export function createJevSubscriptionExhaustionReceipt(
       const healthUntil = health && typeof health.cooldownUntil === "number" && health.cooldownUntil > now
         ? health.cooldownUntil : undefined;
       const expiresAt = healthUntil ?? failureHoldDeadline(input, now) ?? now + RECEIPT_DEFAULT_HOLD_MS;
-      return { providerName: route.providerName, modelId: route.modelId, pair: kind.pair, accounts,
+      return { providerName: route.providerName, modelId: route.modelId, pair: kind.pair, accounts, createdAt: now,
         ...(refused ? { refused } : {}), ...(healthUntil !== undefined ? { refusedHealthObserved: true } : {}), expiresAt };
     }
     if (route.provider.authMode !== "oauth") return undefined;
@@ -243,7 +246,7 @@ export function createJevSubscriptionExhaustionReceipt(
       .filter((until): until is number => typeof until === "number" && until > now);
     const healthUntil = healthDeadlines.length > 0 ? Math.min(...healthDeadlines) : undefined;
     const expiresAt = healthUntil ?? failureHoldDeadline(input, now) ?? now + RECEIPT_DEFAULT_HOLD_MS;
-    return { providerName: route.providerName, modelId: route.modelId, pair: kind.pair, accounts: captured.accounts,
+    return { providerName: route.providerName, modelId: route.modelId, pair: kind.pair, accounts: captured.accounts, createdAt: now,
       ...(healthUntil !== undefined ? { refusedHealthObserved: true } : {}), expiresAt };
   } catch {
     return undefined;
@@ -264,7 +267,7 @@ export function jevSubscriptionExhaustionReceiptActive(
       if (!openAiSubscriptionRoute(route)) return false;
       const current = codexPoolApplicableAccountIdentities(config);
       if (current.length === 0 || rosterKey(current) !== rosterKey(receipt.accounts)) return false;
-      if (current.some(row => codexAccountHasFreshAvailableUsage(config, row.id, now, EXHAUSTED_WINDOW_MAX_AGE_MS))) return false;
+      if (current.some(row => codexAccountHasFreshAvailableUsage(config, row.id, now, EXHAUSTED_WINDOW_MAX_AGE_MS, receipt.createdAt))) return false;
       if (codexPoolHasFreshConfirmedUsageLimit(config, now, EXHAUSTED_WINDOW_MAX_AGE_MS)) return true;
       const refused = receipt.refused && current.find(row => identityKey(row) === identityKey(receipt.refused!));
       if (!refused) return false;
@@ -287,7 +290,7 @@ export function jevSubscriptionExhaustionReceiptActive(
         const byId = new Map(pool.filter(row => row.usable).map(row => [row.id, row]));
         if (receipt.accounts.some(row => {
           const poolRow = byId.get(row.id);
-          return poolRow !== undefined && anthropicFreshAvailable(poolRow, route.modelId, now);
+          return poolRow !== undefined && anthropicFreshAvailable(poolRow, route.modelId, now, receipt.createdAt);
         })) return false;
         if (receipt.accounts.every(row => {
           const poolRow = byId.get(row.id);

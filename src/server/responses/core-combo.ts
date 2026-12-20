@@ -1735,12 +1735,12 @@ export async function executeComboResponses(
     // outcome is ambiguous. Neither permits another target, regardless of the HTTP status.
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
     const confirmedExhaustion = (combo.quotaOnlyFallback || admittedJevFallback) && confirmedComboExhaustion(failure);
-    if (admittedJevFallback && confirmedExhaustion && !childDestinationMoved()
-      && comboAccountExhaustionCanAdvance(config, failedRoute, failure.response, childLog.accountLogLabel, Date.now(), resolvedAuth)) {
-      const receipt = createJevSubscriptionExhaustionReceipt(config, { target: pick.target, route: failedRoute,
-        now: Date.now(), auth: resolvedAuth, retryAfter: failure.retryAfter, resetAt: failure.resetAt });
-      if (receipt) confirmedExhaustedReceipts.push(receipt);
-    }
+    const exhaustionReceipt = admittedJevFallback && confirmedExhaustion && !childDestinationMoved()
+      && comboAccountExhaustionCanAdvance(config, failedRoute, failure.response, childLog.accountLogLabel, Date.now(), resolvedAuth)
+      ? createJevSubscriptionExhaustionReceipt(config, { target: pick.target, route: failedRoute,
+        now: Date.now(), auth: resolvedAuth, retryAfter: failure.retryAfter, resetAt: failure.resetAt })
+      : undefined;
+    if (exhaustionReceipt) confirmedExhaustedReceipts.push(exhaustionReceipt);
     if (admittedJevFallback && (!confirmedExhaustion || childDestinationMoved())) paidRetryBlocked = true;
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
       ? "stop"
@@ -1885,7 +1885,7 @@ export async function executeComboResponses(
       // A child that settled on another destination got the refusal there, so the planned target keeps no cooldown.
       quotaBinding: confirmedExhaustion && !poolLocalRefusal && !codexLocalRefusal && !childDestinationMoved()
         ? dispatchedComboQuotaBinding(pick, targetRoute) : undefined,
-      failedAccount,
+      failedAccount, exhaustionOnly: exhaustionReceipt !== undefined,
       onCooldownRecorded: target => {
         failedTargetCooldownRecorded ||= targetKey(target) === failedTargetKey;
       },

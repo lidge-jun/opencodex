@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { jevPacingHistoryWanted, jevQuotaSignalsWanted } from "../../src/combos/jev-quota-activation";
 import {
   createJevSubscriptionExhaustionReceipt, jevSubscriptionExhaustionReceiptActive, jevSubscriptionFallback,
@@ -6,10 +6,12 @@ import {
 } from "../../src/combos/jev-subscription-fallback";
 import { activateJevQuotaEvidence, deactivateJevQuotaEvidence } from "../helpers/jev-quota-activation";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
-import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import { clearAccountQuota, getAccountQuota, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth } from "../../src/codex/routing";
 import { clearCachedProviderQuotas } from "../../src/providers/quota-routing-cache";
 import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
+import { anthropicRoutingFor, clearAllAnthropicAccountPoolState } from "../../src/oauth/anthropic-routing";
+import { credentialGeneration, getAccountSet, saveCredential } from "../../src/oauth/store";
 import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { publishDecisionAccountQuota, publishDecisionQuotaRoster } from "../../src/providers/quota-decision-snapshot";
 import { routeConcreteModel } from "../../src/router";
@@ -66,6 +68,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearAllAnthropicAccountPoolState();
   deactivateJevQuotaEvidence();
   clearAccountQuota();
   clearCodexUpstreamHealth();
@@ -128,6 +131,33 @@ describe("JEV subscription exhaustion gate", () => {
     const unmarkedSpec = combo([subscription, unmarked], { allowMeteredTargets: true });
     expect(allowed(config, unmarkedSpec, unmarked, { resolveTarget: routeConcreteModel, paidConsent: false })).toBe(false);
     expect(allowed(config, unmarkedSpec, unmarked, { resolveTarget: routeConcreteModel, paidConsent: true })).toBe(true);
+  });
+
+  test("a live short-only projection keeps its observed exhaustion and available-usage freshness", () => {
+    seedCodexPool(["a"]);
+    const start = Date.now();
+    const healthy = { rate_limit: { allowed: true,
+      primary_window: { used_percent: 20, reset_at: Math.floor((start + 5 * 3_600_000) / 1000), limit_window_seconds: 18000 },
+      secondary_window: null, tertiary_window: null,
+    } };
+    const parsed = parseUsageQuota(healthy)!;
+    setAccountQuotaFromParsed("a", parsed, undefined, undefined, poolWhamPolicyObservation(healthy, parsed));
+    expect(getAccountQuota("a")?.shortOnlyObservedAt).toBeNumber();
+    setAccountQuotaFromParsed("a", { shortPercent: 100, shortResetAt: Math.floor((start + 600_000) / 1000) });
+    expect(getAccountQuota("a")?.shortOnlyObservedAt).toBeNumber();
+    const spec = combo([subscription, paid], { allowMeteredTargets: true });
+    expect(allowed(config, spec, paid, { resolveTarget: routeConcreteModel, paidConsent: true })).toBe(true);
+    expect(allowed(config, spec, subscription, { resolveTarget: routeConcreteModel, paidConsent: true })).toBe(false);
+    // A later available reading still cancels the receipt on the projected snapshot.
+    const now = Date.now();
+    const route = routeConcreteModel(config, `openai/${OPENAI_MODEL}`);
+    const generation = readCodexAccountRecord("a")!.generation;
+    const auth = { kind: "pool", accountId: "a", generation, writerGeneration: 1,
+      accessToken: "fixture-access", chatgptAccountId: "workspace-a" } as CodexAuthContext;
+    const receipt = createJevSubscriptionExhaustionReceipt(config, { target: subscription, route, now, auth, retryAfter: "120" });
+    expect(receipt).toBeDefined();
+    setAccountQuotaFromParsed("a", { shortPercent: 20, shortResetAt: Math.floor((now + 600_000) / 1000) });
+    expect(jevSubscriptionExhaustionReceiptActive(config, receipt, route, Date.now())).toBe(false);
   });
 
   test("stale Codex full readings never unlock paid targets", () => {
@@ -201,6 +231,78 @@ describe("JEV subscription exhaustion gate", () => {
       { id: "b", generation: "g2", usable: true },
     ]);
     expect(allowed(config, spec, paid, { resolveTarget: routeConcreteModel, paidConsent: true, now })).toBe(false);
+  });
+
+  test("a receipt accepts only capacity readings observed after its confirmed refusal", () => {
+    const clock = spyOn(Date, "now");
+    try {
+      seedCodexPool(["a"]);
+      const generation = readCodexAccountRecord("a")!.generation;
+      const subscription = { provider: "openai", model: OPENAI_MODEL };
+      const paid = { provider: "openai-apikey", model: OPENAI_MODEL, metered: true };
+      const spec = combo([subscription, paid], { allowMeteredTargets: true });
+      const route = routeConcreteModel(config, `openai/${OPENAI_MODEL}`);
+      const observedAt = Date.now() + 1_000;
+      clock.mockReturnValue(observedAt);
+      setAccountQuotaFromParsed("a", { weeklyPercent: 95, weeklyResetAt: Math.floor((observedAt + 3_600_000) / 1000) });
+      const refusedAt = observedAt + 5_000;
+      clock.mockReturnValue(refusedAt);
+      const auth = { kind: "pool", accountId: "a", generation, writerGeneration: 1,
+        accessToken: "fixture-access", chatgptAccountId: "workspace-a" } as CodexAuthContext;
+      const receipt = createJevSubscriptionExhaustionReceipt(config, {
+        target: subscription, route, now: refusedAt, auth, retryAfter: "120",
+      });
+      expect(receipt?.createdAt).toBe(refusedAt);
+      expect(jevSubscriptionExhaustionReceiptActive(config, receipt, route, refusedAt)).toBe(true);
+      expect(allowed(config, spec, paid, { resolveTarget: routeConcreteModel, paidConsent: true, now: refusedAt,
+        confirmedExhausted: candidate => jevSubscriptionExhaustionReceiptActive(config, receipt, candidate, refusedAt) })).toBe(true);
+      const recoveredAt = refusedAt + 10_000;
+      clock.mockReturnValue(recoveredAt);
+      setAccountQuotaFromParsed("a", { weeklyPercent: 25, weeklyResetAt: Math.floor((recoveredAt + 3_600_000) / 1000) });
+      expect(jevSubscriptionExhaustionReceiptActive(config, receipt, route, recoveredAt)).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("an Anthropic receipt ignores capacity readings observed before its confirmed refusal", async () => {
+    const clock = spyOn(Date, "now");
+    try {
+      config = anthropicConfig();
+      activateJevQuotaEvidence({ ...config, combos: { j: { strategy: "jev", targets: [], jevSubscriptionFallback: true } } });
+      const observedAt = Date.now() + 1_000;
+      clock.mockReturnValue(observedAt);
+      await saveCredential("anthropic", { access: "fixture-access", refresh: "fixture-refresh",
+        expires: observedAt + 3_600_000, source: "oauth", accountId: "fixture-anthropic-account" });
+      const account = getAccountSet("anthropic")!.accounts[0]!;
+      const generation = credentialGeneration(account.credential);
+      publishDecisionQuotaRoster("anthropic", [{ id: account.id, generation, usable: true }]);
+      const resetAt = observedAt + 3_600_000;
+      publishDecisionAccountQuota("anthropic", account.id, generation, [{ window: "weekly", percent: 95, observedAt, resetAt }], false);
+      const subscription = { provider: "anthropic", model: ANTHROPIC_MODEL };
+      const paid = { provider: "anthropic-apikey", model: ANTHROPIC_MODEL, metered: true };
+      const spec = combo([subscription, paid], { allowMeteredTargets: true });
+      const route = routeConcreteModel(config, `anthropic/${ANTHROPIC_MODEL}`);
+      const refusedAt = observedAt + 5_000;
+      clock.mockReturnValue(refusedAt);
+      anthropicRoutingFor("anthropic").recordAnthropicAccountRefusal(config, account.id, 429, "120", refusedAt,
+        new Headers({ "anthropic-ratelimit-unified-7d-status": "rejected" }));
+      const receipt = createJevSubscriptionExhaustionReceipt(config, {
+        target: subscription, route, now: refusedAt, retryAfter: "120",
+      });
+      expect(receipt?.createdAt).toBe(refusedAt);
+      expect(jevSubscriptionExhaustionReceiptActive(config, receipt, route, refusedAt)).toBe(true);
+      expect(allowed(config, spec, paid, { resolveTarget: routeConcreteModel, paidConsent: true, now: refusedAt,
+        confirmedExhausted: candidate => jevSubscriptionExhaustionReceiptActive(config, receipt, candidate, refusedAt) })).toBe(true);
+      const recoveredAt = refusedAt + 10_000;
+      clock.mockReturnValue(recoveredAt);
+      publishDecisionAccountQuota("anthropic", account.id, generation, [{
+        window: "weekly", percent: 25, observedAt: recoveredAt, resetAt: recoveredAt + 3_600_000,
+      }], false);
+      expect(jevSubscriptionExhaustionReceiptActive(config, receipt, route, recoveredAt)).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("a bounded exhaustion receipt is invalidated by capacity recovery, roster change or expiry", () => {

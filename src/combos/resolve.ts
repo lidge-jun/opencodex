@@ -6,6 +6,7 @@ import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota-type
 import { sleepWithAbort } from "../lib/upstream-retry";
 import {
   clearComboTargetCooldownIfUnchanged,
+  comboTargetCooldownIsExhaustionOnly,
   comboTargetCooldownRevision,
   comboTargetCooldownStatus,
   strictComboTargetCooldown,
@@ -532,11 +533,18 @@ export function pickComboTarget(
     const revision = cooldownReprobeTargets.get(targetKey(target));
     return revision !== undefined && revision === comboTargetCooldownRevision(comboId, target, now);
   };
-  const eligible = (target: NormalizedComboTarget): boolean =>
-    targetProviderIsUsable(config, target, now)
-    && (reprobeBypass(target) || !isComboTargetInCooldown(comboId, target, now))
-    && !excluded.has(targetKey(target))
-    && (options.eligible?.(target) ?? true);
+  const eligible = (target: NormalizedComboTarget): boolean => {
+    if (!targetProviderIsUsable(config, target, now) || excluded.has(targetKey(target))) return false;
+    const cooled = !reprobeBypass(target) && isComboTargetInCooldown(comboId, target, now);
+    if (cooled && !comboTargetCooldownIsExhaustionOnly(comboId, target, now)) return false;
+    const eligibleVerdict = options.eligible?.(target);
+    if (eligibleVerdict === false || (cooled && eligibleVerdict !== true)) return false;
+    if (cooled && !options.preview) {
+      const revision = comboTargetCooldownRevision(comboId, target, now);
+      if (revision !== undefined) clearComboTargetCooldownIfUnchanged(comboId, target, revision);
+    }
+    return true;
+  };
 
   let targetIndex = -1;
   if (combo.strategy === "round-robin") {
@@ -685,6 +693,8 @@ export function advanceComboAfterFailure(
     code?: string | null;
     message?: string;
     quotaBinding?: string;
+    /** Mark a quota-exhaustion cooldown that lifts when current request eligibility recovers. */
+    exhaustionOnly?: boolean;
     /** Account-qualified provider label of the account this failure came from, when a pool resolved one. */
     failedAccount?: string;
   } = {},

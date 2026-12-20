@@ -200,7 +200,7 @@ export function codexAccountHasFreshConfirmedUsageLimit(
 
 /** Fresh observed usage that no longer confirms exhaustion (for example after a reset). */
 export function codexAccountHasFreshAvailableUsage(
-  config: OcxConfig, accountId: string, now: number, maxAgeMs: number,
+  config: OcxConfig, accountId: string, now: number, maxAgeMs: number, notBefore?: number,
 ): boolean {
   if (codexAccountHasFreshConfirmedUsageLimit(config, accountId, now, maxAgeMs)) return false;
   const quota = getAccountQuota(accountId);
@@ -213,7 +213,8 @@ export function codexAccountHasFreshAvailableUsage(
     const percent = quota[window];
     if (typeof percent !== "number" || !Number.isFinite(percent)) return false;
     const at = codexQuotaUsageObservedAt(quota, window);
-    return typeof at === "number" && at >= 0 && at <= now && now - at <= maxAgeMs;
+    return typeof at === "number" && at >= 0 && at <= now && now - at <= maxAgeMs
+      && (notBefore === undefined || at >= notBefore);
   });
 }
 
