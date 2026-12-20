@@ -194,7 +194,9 @@ the next `ocx stop` restores native Codex.
 Windows stops add an optional `settlement` object with `version: 1`, `ownership`
 (`verified`/`unknown`), `manager` (`settled`/`unsettled`/`unknown`), `teardown`
 (`certified`/`outstanding`/`unknown`) and `endpoint` (`dead`/`live`/`foreign`/`unknown`). It is
-omitted when the stop path did not record Windows checked-stop evidence. When a refused update
+omitted when the stop path did not record Windows checked-stop evidence. `teardown` reads
+`outstanding` while any teardown receipt, including a quarantined one, is still in the home, and
+`endpoint` reads `live` only when the stop identified this installation's listener on the port. When a refused update
 stop has this settlement certified and the updater also confirms a dead endpoint, a Windows
 service installation runs one service repair and verifies a healthy proxy reporting the unchanged
 installed version; a failed restore is reported without starting a direct fallback. Any uncertain

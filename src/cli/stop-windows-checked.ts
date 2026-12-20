@@ -35,7 +35,7 @@ import {
   windowsStopRemainingMs,
 } from "../service/windows-service-stop";
 import { WINDOWS_STOP_CAPS } from "../service/windows-stop-budget";
-import type { StopRunRecord } from "./stop-report";
+import { partBSettlementEvidence, type StopRunRecord } from "./stop-report";
 
 const EVIDENCE_SNAPSHOT_TIMEOUT_MS = 5_000;
 const SCHEDULE_PID_TIMEOUT_MS = 2_000;
@@ -229,14 +229,7 @@ export async function stopWindowFailed(record: StopRunRecord): Promise<boolean> 
   }
   const result = await confirmWindowsServiceStop({ port: state.port ?? windowsServiceStopPort(), remainingMs: windowsStopRemainingMs() });
   record.portHeldByForeign = result.portHeldByForeign;
-  record.settlementEvidence = {
-    ownership: "verified",
-    manager: result.outcome === "freed" || result.outcome === "port-held-by-foreign" ? "settled"
-      : result.outcome === "survived" ? "unsettled" : "unknown",
-    endpoint: result.outcome === "freed" ? "dead"
-      : result.outcome === "port-held-by-foreign" ? "foreign"
-        : result.outcome === "survived" ? "live" : "unknown",
-  };
+  record.settlementEvidence = partBSettlementEvidence(result);
   if (result.outcome === "freed") return false;
   if (result.outcome === "port-held-by-foreign") {
     console.warn("⚠️  " + describeWindowsPartB(result));
@@ -312,14 +305,7 @@ export async function confirmGuardedFreed(record: StopRunRecord): Promise<boolea
     },
   });
   record.portHeldByForeign = result.portHeldByForeign;
-  record.settlementEvidence = {
-    ownership: "verified",
-    manager: result.outcome === "freed" || result.outcome === "port-held-by-foreign" ? "settled"
-      : result.outcome === "survived" ? "unsettled" : "unknown",
-    endpoint: result.outcome === "freed" ? "dead"
-      : result.outcome === "port-held-by-foreign" ? "foreign"
-        : result.outcome === "survived" ? "live" : "unknown",
-  };
+  record.settlementEvidence = partBSettlementEvidence(result);
   if (result.outcome === "freed") return true;
   if (result.outcome === "port-held-by-foreign") {
     console.warn("⚠️  " + describeWindowsPartB(result));

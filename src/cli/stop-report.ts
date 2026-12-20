@@ -88,6 +88,8 @@ export interface StopRunRecord {
   portHeldByForeign?: boolean;
   /** Windows checked-stop evidence for the additive `settlement` field (#9273). */
   settlementEvidence?: StopSettlementEvidence;
+  /** Any teardown obligation is still in the home after the stop, quarantined receipts included. */
+  teardownObligationsRemain?: boolean;
 }
 
 /** The internal booleans that already pick the process exit code. */
@@ -176,10 +178,25 @@ export function stopReasonFields(record: Partial<Pick<StopRunRecord, "serviceSto
 }
 
 function stopTeardownSettlement(record: StopRunRecord): StopSettlementTeardown {
-  if (record.inheritedTeardownBlocks || record.receiptClearFailed) return "outstanding";
+  if (record.inheritedTeardownBlocks || record.receiptClearFailed || record.teardownObligationsRemain) return "outstanding";
   if (record.sharedTeardown === "restored" || record.sharedTeardown === "performed-by-proxy") return "certified";
   if (record.sharedTeardown === "refused" || record.sharedTeardown === "failed") return "outstanding";
   return "unknown";
+}
+
+/**
+ * Settlement evidence from a Windows Part B result. A survivor reads `live` only when Part B
+ * identified our listener on the port; a late wrapper alone says nothing about the endpoint.
+ */
+export function partBSettlementEvidence(result: { outcome: string; listener?: { identity: string } | null }): StopSettlementEvidence {
+  const settled = result.outcome === "freed" || result.outcome === "port-held-by-foreign";
+  return {
+    ownership: "verified",
+    manager: settled ? "settled" : result.outcome === "survived" ? "unsettled" : "unknown",
+    endpoint: result.outcome === "freed" ? "dead"
+      : result.outcome === "port-held-by-foreign" ? "foreign"
+        : result.outcome === "survived" && result.listener?.identity === "ours" ? "live" : "unknown",
+  };
 }
 
 function stopSettlement(record: StopRunRecord): StopSettlement | undefined {

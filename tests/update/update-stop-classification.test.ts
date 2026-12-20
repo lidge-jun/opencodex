@@ -122,6 +122,8 @@ describe("Windows dashboard pre-update stop reporting", () => {
     expect(dashboardStopFailureMessage("unverified-budget")).toContain(
       "Run 'ocx stop --deadline-ms <ms>' with a longer total deadline from a terminal in the same Windows account.");
     const down = dashboardStopFailureMessage("access-denied", "service")!;
+    expect(down).toContain("elevated terminal");
+    expect(down).toContain("ocx service restart");
     expect(down.indexOf("elevated terminal")).toBeLessThan(down.indexOf("ocx service restart"));
   });
 

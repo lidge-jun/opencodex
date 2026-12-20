@@ -143,7 +143,8 @@ describe("plain ocx stop on Windows: Part B after a stopped Part A", () => {
     expect(run.receiptExists).toBe(true);
     expect(run.exitCode).toBe(1);
     expect(run.summary).toMatchObject({ outcome: "failed", proxy: "respawned", sharedTeardown: "skipped", portHeldByForeign: false });
-    expect(run.summary.settlement).toEqual({ version: 1, ownership: "verified", manager: "unsettled", teardown: "unknown", endpoint: "live" });
+    // The receipt is kept, so the teardown is still owed.
+    expect(run.summary.settlement).toEqual({ version: 1, ownership: "verified", manager: "unsettled", teardown: "outstanding", endpoint: "live" });
   });
 
   test("a foreign listener: the stop succeeds and says so", () => {

@@ -226,8 +226,11 @@ survived, denied and unverified-budget are failed; unknown is state-unknown), th
 evidence (`src/cli/stop-windows-checked.ts`): a refused Part A reports unknown ownership and an
 unsettled manager; Part B reports manager settled and endpoint `dead` only for `freed`, manager
 settled and endpoint `foreign` for a foreign listener, and fails closed on survived or unknown
-outcomes. `src/cli/stop-report.ts` certifies teardown only when shared restoration completed with
-no inherited or unremoved receipt, and omits the field when Windows evidence was not recorded.
+outcomes; a survivor reads endpoint `live` only when Part B identified this installation's listener,
+and `unknown` when only a late wrapper was found (`partBSettlementEvidence`). `src/cli/stop-report.ts`
+certifies teardown only when shared restoration completed with no inherited or unremoved receipt and
+no teardown obligation, quarantined receipts included, is left in the home after the stop; it omits
+the field when Windows evidence was not recorded.
 The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
