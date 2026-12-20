@@ -4,8 +4,11 @@ import type { AttemptTierOutcome, OcxConfig } from "../types";
 /** Direct requests borrow the caller's body. A Combo child already owns its charged envelope copy. */
 export function prepareNativeAutoSpeed(
   config: Pick<OcxConfig, "autoSpeed">, source: Record<string, unknown>, mode: "copy" | "in-place" = "copy",
+  forceStandard = false,
 ) {
-  if (!config.autoSpeed?.enabled || typeof source.service_tier !== "string" || source.service_tier.trim().toLowerCase() !== "auto") return;
+  const auto = config.autoSpeed?.enabled === true
+    && typeof source.service_tier === "string" && source.service_tier.trim().toLowerCase() === "auto";
+  if (!forceStandard && !auto) return;
   const body = mode === "in-place" ? source : { ...source };
   delete body.service_tier;
   if (body.speed === "fast") delete body.speed;

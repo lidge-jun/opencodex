@@ -714,6 +714,34 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     })).toBeUndefined();
   });
 
+  test("a JEV Combo paces without global Auto speed and keeps a metered API fallback at Standard", async () => {
+    const config = pacingConfig(["fast"], { autoSpeed: undefined });
+    config.combos!["jev-auto"] = { strategy: "jev", jevEffortMode: "decide", jevQuotaPacing: true,
+      targets: [{ provider: "openai", model: MODEL, speedTiers: ["fast"] }] };
+    expect(await paced(config, calm, undefined)).toBe("priority");
+    expect(await sendTier(config, undefined, "combo/jev-auto", log => {
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toMatchObject({ plannedTier: "fast", sentTier: "fast", reason: "sustainable" });
+    })).toBe("priority");
+
+    const meteredHome = pacingConfig(["fast", "ultrafast"], { autoSpeed: undefined });
+    meteredHome.providers["openai-apikey"] = { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1",
+      authMode: "key", apiKey: "fixture", models: [MODEL], liveModels: false };
+    meteredHome.providers.jev!.fetch = (async () => Response.json({
+      answers: { route: { choice: `openai-apikey/${MODEL}:medium` } },
+    })) as unknown as typeof fetch;
+    meteredHome.combos!["jev-auto"] = { strategy: "jev", jevEffortMode: "decide", jevQuotaPacing: true, allowMeteredTargets: true,
+      targets: [{ provider: "openai-apikey", model: MODEL, metered: true, speedTiers: ["fast", "ultrafast"] }] };
+    reconcileJevQuotaActivation(meteredHome);
+    const before = sent.length;
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "combo/jev-auto", input: "ping", stream: false }),
+    }), meteredHome, { model: "", provider: "" }, { admission: { kind: "loopback", source: "loopback" } });
+    expect(response.status, await response.text()).toBe(200);
+    expect(sent.slice(before)).toHaveLength(1);
+    expect(sent.at(-1)!.service_tier).toBeUndefined();
+  });
+
   test("a request that moves to another account is paced again for that account", () => {
     const config = pacingConfig(["fast", "ultrafast"]);
     reconcileJevQuotaActivation(config);

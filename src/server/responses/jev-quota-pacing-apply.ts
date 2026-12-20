@@ -117,9 +117,9 @@ export function recordJevPacingDispatch(
   observation?: OcxParsedRequest["options"]["tierObservation"],
   tierLog?: AdapterRequest["tierLog"],
 ): void {
-  if (!config.autoSpeed?.enabled) return;
-  const rank = dispatchedTierRank(tier, observation);
   const plan = observation?.jevQuotaPacing;
+  if (!config.autoSpeed?.enabled && !plan) return;
+  const rank = dispatchedTierRank(tier, observation);
   // Publish only a confirmed tier. A pre-send refusal has no sent tier, even if the adapter
   // already built a request. Gateways can report a send without owning a subscription bucket.
   if (plan && tierLog && rank !== null) {
@@ -151,7 +151,7 @@ export function createPacingDispatchObserver(
   config: Pick<OcxConfig, "autoSpeed">, route: PacingRoute, admission: { authCtx: CodexAuthContext }, parsed: OcxParsedRequest,
   currentRequest: () => Pick<AdapterRequest, "outboundServiceTier" | "outboundModelId" | "tierLog">,
 ): ((event: WireSend) => void) | undefined {
-  if (!config.autoSpeed?.enabled) return;
+  if (!config.autoSpeed?.enabled && !parsed.options.jevQuotaPacing) return;
   return event => {
     const request = currentRequest();
     const tier = "serviceTier" in event ? event.serviceTier

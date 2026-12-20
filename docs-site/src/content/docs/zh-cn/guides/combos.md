@@ -145,6 +145,19 @@ ocx combo set balanced \
 
 此排序和发送前的提供商排除，需要适用于当前单个 API 密钥全部模型推理的最新限额信息。OAuth／当前账户摘要、转发调用方凭据的路由、多密钥以及凭据或目标地址已改变的快照，在这项提前判断中仅供显示。通过 `Authorization`、`x-api-key` 或 `x-goog-api-key` 请求头覆盖凭据时也适用相同规则；仅用于搜索或 MCP 的窗口不参与判断。如果所有符合条件的目标都没有适用的重置时间，则按配置顺序选择。实际账户选择和重试仍执行正常限制。
 
+### JEV 订阅回退与额度节奏
+
+两个独立的 JEV 专用选项默认关闭：
+
+```bash
+ocx combo set jev-auto --jev-subscription-fallback on --jev-quota-pacing on --json
+```
+
+- `jevSubscriptionFallback` 会在匹配的受支持订阅池中每个可用账户都确认耗尽后，才向 JEV 提供付费 API 目标。支持同模型的标准 `openai` Codex 池与 `openai-apikey`，以及主 `anthropic` OAuth 池与 `anthropic-apikey`。缺少或过期额度、临时失败、参考分数和速度预测都不会解锁付费推理；已确认耗尽的订阅目标会跳过，重置恢复额度后重新回到 JEV。现有付费同意、回退策略和目标限制仍作用于实际发送。
+- `jevQuotaPacing` 使用与自动速度相同的本地历史和默认 5% 余量，在每个适用重置前选择可维持的最快允许速度。手动速度不会覆盖它。缺少、过期或不足的证据、不支持的路线以及付费 API 回退保持 Standard，原生 Chat 与 Messages 路线同样使用 Standard。除非单独启用 `decisionQuotaSignals`，否则不会向决策后端发送账户标识、使用历史或预测。
+
+省略字段会在无关的 JEV 保存中保留；`false` 或 API `null` 会清除开关，切换离开 JEV 会移除两项。
+
 ## 目标失败时会发生什么
 
 combo 失败分为 **跳转** 失败和 **终止** 失败。
@@ -287,6 +300,8 @@ combo 会存储在顶层的 `combos` 对象中，并以 combo id 作为键：
 | `nativeAlias` | 否 | `false` | 显式允许当前受支持的裸原生 alias 接管路由和 catalog 优先级；绝不会根据 alias 自动推断。 |
 | `displayName` | 否 | 无 | 仅用于 catalog 展示的有界标签；`nativeAlias` 为 true 时必须非空。 |
 | `description` | 否 | 无 | 仅用于 catalog 展示的行描述，限制与 `displayName` 相同。未设置时保留生成的 `Routed via opencodex → combo (combo).` 文本。 |
+| `jevSubscriptionFallback` | 否 | `false` | 仅 JEV，默认关闭。付费 API 目标需要付费同意，并且每个匹配的受支持订阅池都已确认耗尽。缺少或过期额度、临时失败和预测都不会解锁。 |
+| `jevQuotaPacing` | 否 | `false` | 仅 JEV，默认关闭。选择预计能维持到每个适用重置的最快允许速度；缺少证据或付费 API 回退时使用 Standard。 |
 
 ## 故障排查
 

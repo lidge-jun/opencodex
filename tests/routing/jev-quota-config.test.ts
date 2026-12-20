@@ -49,8 +49,8 @@ describe("quota config load and validation", () => {
     expect(configSchema.safeParse(config).success).toBe(false);
   });
   test("only JEV strategy accepts policy, null clears and invalid values reject", () => {
-    for (const combo of [{ strategy: "failover", targets, decisionQuotaSignals: true }, { strategy: "jev", targets, decisionQuotaSignals: "on" }, { strategy: "jev", targets, decisionQuotaTiers: { limited: 90 } }, { strategy: "jev", targets, decisionQuotaTiers: { moderate: 70 } }]) expect(comboConfigIssues("saved", combo, config.providers).length).toBeGreaterThan(0);
-    expect(comboConfigIssues("saved", { strategy: "jev", targets, decisionQuotaSignals: null, decisionQuotaTiers: null }, config.providers)).toEqual([]);
+    for (const combo of [{ strategy: "failover", targets, decisionQuotaSignals: true }, { strategy: "jev", targets, decisionQuotaSignals: "on" }, { strategy: "jev", targets, decisionQuotaTiers: { limited: 90 } }, { strategy: "jev", targets, decisionQuotaTiers: { moderate: 70 } }, { strategy: "failover", targets, jevSubscriptionFallback: true }, { strategy: "failover", targets, jevQuotaPacing: true }, { strategy: "jev", targets, jevSubscriptionFallback: "on" }, { strategy: "jev", targets, jevQuotaPacing: 1 }]) expect(comboConfigIssues("saved", combo, config.providers).length).toBeGreaterThan(0);
+    expect(comboConfigIssues("saved", { strategy: "jev", targets, decisionQuotaSignals: null, decisionQuotaTiers: null, jevSubscriptionFallback: null, jevQuotaPacing: null }, config.providers)).toEqual([]);
   });
 });
 describe("actual API quota persistence", () => {
@@ -84,6 +84,18 @@ describe("actual API quota persistence", () => {
     expect((await put({ strategy: "jev", targets, decisionQuotaTiers: { limited: 91 } })).status).toBe(400);
     expect(readFileSync(getConfigPath(), "utf8")).toBe(before);
   });
+  test("JEV subscription fallback and quota pacing round-trip independently and clear explicitly", async () => {
+    expect((await put({ strategy: "jev", targets, jevSubscriptionFallback: true, jevQuotaPacing: true })).status).toBe(200);
+    expect((await api("GET").then(response => response.json())).combos[0]).toMatchObject({ jevSubscriptionFallback: true, jevQuotaPacing: true });
+    // A dashboard-style save that omits both keeps the saved JEV controls.
+    expect((await put({ strategy: "jev", targets, cooldownMs: 2500 })).status).toBe(200);
+    expect(loadConfig().combos?.saved).toMatchObject({ jevSubscriptionFallback: true, jevQuotaPacing: true, cooldownMs: 2500 });
+    expect((await put({ strategy: "jev", targets, jevSubscriptionFallback: false })).status).toBe(200);
+    expect(loadConfig().combos?.saved).not.toHaveProperty("jevSubscriptionFallback");
+    expect(loadConfig().combos?.saved?.jevQuotaPacing).toBe(true);
+    expect((await put({ strategy: "failover", targets })).status).toBe(200);
+    expect(loadConfig().combos?.saved).not.toHaveProperty("jevQuotaPacing");
+  });
 });
 describe("actual CLI quota round trip", () => {
   test("partial update, raw target replacement, rename, off, explicit clear and strategy switch", async () => {
@@ -105,10 +117,22 @@ describe("actual CLI quota round trip", () => {
     expect(config.combos?.renamed).not.toHaveProperty("decisionQuotaSignals");
   });
   test("malformed CLI overrides fail before writing", async () => {
-    for (const args of [["--decision-quota-signals", "yes"], ["--decision-quota-tiers", "{"], ["--decision-quota-tiers", '{"limited":100}']]) expect(await handleComboCommand(["set", "saved", ...args, "--json"], deps)).not.toBe(0);
+    for (const args of [["--decision-quota-signals", "yes"], ["--decision-quota-tiers", "{"], ["--decision-quota-tiers", '{"limited":100}'], ["--jev-subscription-fallback", "yes"], ["--jev-quota-pacing", "nope"]]) expect(await handleComboCommand(["set", "saved", ...args, "--json"], deps)).not.toBe(0);
     expect(config.combos?.saved?.decisionQuotaTiers).toEqual({ moderate: 40 });
     const path = home.path("targets.json"); writeFileSync(path, JSON.stringify(targets));
     expect(await handleComboCommand(["set", "saved", "--targets-file", path, "--json"], deps)).toBe(0);
     expect(config.combos?.saved?.decisionQuotaSignals).toBe(true);
+  });
+  test("CLI sets, preserves, clears and removes JEV subscription controls", async () => {
+    expect(await handleComboCommand(["set", "saved", "--jev-subscription-fallback", "on", "--jev-quota-pacing", "on", "--json"], deps)).toBe(0);
+    expect(config.combos?.saved).toMatchObject({ jevSubscriptionFallback: true, jevQuotaPacing: true });
+    expect(await handleComboCommand(["set", "saved", "--targets", "fixture/m", "--json"], deps)).toBe(0);
+    expect(config.combos?.saved).toMatchObject({ jevSubscriptionFallback: true, jevQuotaPacing: true });
+    expect(await handleComboCommand(["set", "saved", "--jev-subscription-fallback", "off", "--json"], deps)).toBe(0);
+    expect(config.combos?.saved).not.toHaveProperty("jevSubscriptionFallback");
+    expect(config.combos?.saved?.jevQuotaPacing).toBe(true);
+    expect(await handleComboCommand(["set", "saved", "--jev-quota-pacing", "-", "--json"], deps)).toBe(0);
+    expect(config.combos?.saved).not.toHaveProperty("jevQuotaPacing");
+    expect(await handleComboCommand(["set", "saved", "--jev-subscription-fallback", "on", "--strategy", "failover", "--json"], deps)).not.toBe(0);
   });
 });

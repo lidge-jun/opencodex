@@ -122,11 +122,30 @@ array/object answers, and duplicate-probability refusal) without live vendor net
 ## Loaded advisory quota
 
 `jevQuotaSignalsWanted` in `src/combos/jev-quota-activation.ts` keeps the shared sink active while
-global Auto speed is enabled or any live JEV combo has `decisionQuotaSignals: true`. Removing the
+global Auto speed is enabled or any live JEV combo has `decisionQuotaSignals`, `jevSubscriptionFallback` or `jevQuotaPacing` enabled. Removing the
 last such combo leaves the rosters and windows intact while Auto remains enabled. A Combo
-that opts in can immediately use a fresh reading collected for Auto.
+that opts in can immediately use a fresh reading collected for Auto. `jevPacingHistoryWanted`
+loads pacing history for global Auto speed or a JEV combo with `jevQuotaPacing`.
 
-Only Auto collects pacing history. `src/combos/jev-quota-pacing-history.ts` keeps samples per
+`jevSubscriptionFallback` in `src/combos/jev-subscription-fallback.ts` keeps canonical paid API targets
+(`openai-apikey` paired with the canonical `openai` Codex pool, and `anthropic-apikey` paired with the
+primary `anthropic` OAuth pool) out of JEV choices and sends until paid consent is present and every
+usable matching subscription account is confirmed exhausted. Missing or stale quota, transient
+failures, advisory scores and speed forecasts never unlock paid inference. Exhausted subscription
+targets are skipped until their reset restores quota. Codex pool exhaustion requires current account
+usage limits; the primary Anthropic pool requires fresh accepted full-window evidence for every
+applicable usable account, and `anthropic2` uses its confirmed pool usage-limit state. The gate is
+rechecked for JEV choice enumeration, target eligibility, and each physical send against live config
+and the settled destination. Existing paid consent, fallback policy and destination constraints stay
+in force.
+
+`jevQuotaPacing` applies the loaded quota forecast to every JEV child using the target's `speedTiers`,
+account history and the 5% default reserve. `src/server/responses/jev-quota-pacing-apply.ts` settles the
+plan after account selection and replans on account moves; metered/API routes and native Chat or
+Messages children stay at Standard with a fixed native report. The JEV decision payload never receives
+account identifiers, usage history or forecasts unless `decisionQuotaSignals` separately opts in.
+
+Only Auto speed or a JEV combo with `jevQuotaPacing` collects pacing history. `src/combos/jev-quota-pacing-history.ts` keeps samples per
 account lineage and window. Only a usable sample can evict another account. A send alone cannot.
 Withdrawing a lineage schedules a save even on an idle proxy. On a config root change the
 outgoing history flushes to its own directory. If directory hardening delays the write, reactivation

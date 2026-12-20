@@ -367,6 +367,8 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
         ? { cooldownReprobe: previous.cooldownReprobe }
         : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionQuotaSignals") && requestedCombo.strategy === "jev" && previous?.decisionQuotaSignals !== undefined ? { decisionQuotaSignals: previous.decisionQuotaSignals } : {}),
+      ...(!Object.hasOwn(requestedCombo, "jevSubscriptionFallback") && requestedCombo.strategy === "jev" && previous?.jevSubscriptionFallback !== undefined ? { jevSubscriptionFallback: previous.jevSubscriptionFallback } : {}),
+      ...(!Object.hasOwn(requestedCombo, "jevQuotaPacing") && requestedCombo.strategy === "jev" && previous?.jevQuotaPacing !== undefined ? { jevQuotaPacing: previous.jevQuotaPacing } : {}),
       ...(!Object.hasOwn(requestedCombo, "jevEffortMode") && requestedCombo.strategy === "jev" && previous?.jevEffortMode !== undefined ? { jevEffortMode: previous.jevEffortMode } : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionQuotaTiers") && requestedCombo.strategy === "jev" && previous?.decisionQuotaTiers !== undefined ? { decisionQuotaTiers: previous.decisionQuotaTiers } : {}),
       // The dashboard does not edit the session pin (#7525): an omitted field keeps it on a JEV save.

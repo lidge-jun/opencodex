@@ -4,13 +4,14 @@
  * The decision snapshot (`src/providers/quota-decision-snapshot.ts`) is imported here and by
  * nothing on the core path. Core credential stores and quota producers call the slot in
  * `src/lib/decision-quota-sink.ts`; this module registers the snapshot-backed sink only while the
- * live config enables global Auto speed or has a JEV combo with `decisionQuotaSignals: true`, and
- * withdraws everything when the last consumer goes away or the config root changes.
+ * live config enables global Auto speed or has a JEV combo with `decisionQuotaSignals`,
+ * `jevSubscriptionFallback` or `jevQuotaPacing`, and withdraws everything when the last consumer
+ * goes away or the config root changes.
  *
- * While Auto speed is enabled the same publications also feed the per-account pacing history
- * (`jev-quota-pacing-history.ts`): rosters register the lineage of each account, and every
- * accepted window publication appends a sample. The history is loaded from disk once, here, at
- * activation.
+ * While Auto speed or a JEV Combo's `jevQuotaPacing` is enabled the same publications also feed
+ * the per-account pacing history (`jev-quota-pacing-history.ts`): rosters register the lineage of
+ * each account, and every accepted window publication appends a sample. The history is loaded from
+ * disk once, here, at activation.
  *
  * Activation replays the current stores through observe-only reads (`peekAuthStore`,
  * `peekCodexAccountRecordStore`, `peekMainDecisionRow`): no hardening, backup, write, credential
@@ -67,10 +68,17 @@ function publishCodexDecisionQuotaRoster(store: Readonly<Record<string, CodexAcc
   }
 }
 
-/** Auto speed and advisory JEV signals share the loaded quota snapshot. */
+/** Auto speed, JEV advisory signals and JEV exhaustion/pacing gates share the loaded quota snapshot. */
 export function jevQuotaSignalsWanted(config: Pick<OcxConfig, "combos" | "autoSpeed"> | null | undefined): boolean {
   return config?.autoSpeed?.enabled === true
-    || Object.values(config?.combos ?? {}).some(combo => combo?.strategy === "jev" && combo.decisionQuotaSignals === true);
+    || Object.values(config?.combos ?? {}).some(combo => combo?.strategy === "jev"
+      && (combo.decisionQuotaSignals === true || combo.jevSubscriptionFallback === true || combo.jevQuotaPacing === true));
+}
+
+/** Pacing history is needed by global Auto speed or any JEV Combo that paces its own speed. */
+export function jevPacingHistoryWanted(config: Pick<OcxConfig, "combos" | "autoSpeed"> | null | undefined): boolean {
+  return config?.autoSpeed?.enabled === true
+    || Object.values(config?.combos ?? {}).some(combo => combo?.strategy === "jev" && combo.jevQuotaPacing === true);
 }
 
 /** Publish the native-main row, or withdraw it; a failed publication withdraws so a previous row cannot linger (same guard as the auth/Codex projections). */
@@ -139,7 +147,7 @@ export function reconcileJevQuotaActivation(config: OcxConfig): void {
   try {
     const wanted = jevQuotaSignalsWanted(config);
     const root = getConfigDir();
-    const pacing = config.autoSpeed?.enabled === true;
+    const pacing = jevPacingHistoryWanted(config);
     // Pacing changes what a replay registers, so a pacing toggle restarts the owner like a root change.
     if (active && (!wanted || active.root !== root || active.pacing !== pacing)) deactivateJevQuotaActivation();
     if (!wanted || active) return;
