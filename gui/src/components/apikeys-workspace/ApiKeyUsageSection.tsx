@@ -55,7 +55,7 @@ function readKeyUsage(value: unknown): KeyUsage | null {
     outputTokens: number(summary.outputTokens),
     estimatedCostUsd: number(summary.estimatedCostUsd),
     unpricedRequests: number(summary.unpricedRequests),
-    models: [...models].sort((a, b) => b.requests - a.requests),
+    models: models.toSorted((a, b) => b.requests - a.requests),
     metadata: readUsageMetadata(value),
   };
 }

@@ -35,7 +35,7 @@ function draftFrom(entry: ApiKeyEntry): AccessDraft {
 }
 
 function sameDraft(a: AccessDraft, b: AccessDraft): boolean {
-  const list = (all: boolean, values: string[]) => all ? "*" : [...values].sort().join("\n");
+  const list = (all: boolean, values: string[]) => all ? "*" : values.toSorted().join("\n");
   return list(a.allModels, a.models) === list(b.allModels, b.models)
     && list(a.allProviders, a.providers) === list(b.allProviders, b.providers)
     && a.metered === b.metered;
@@ -72,18 +72,20 @@ export default function ApiKeyAccessSection({
     // Entries the catalog no longer lists stay visible, so they can still be removed.
     const ids = new Set(destinations.map(destination => destination.id));
     for (const id of draft.models) ids.add(id);
-    return [...ids].sort((a, b) => a.localeCompare(b));
+    return [...ids].toSorted((a, b) => a.localeCompare(b));
   }, [destinations, draft.models]);
   const providerIds = useMemo(() => {
     const ids = new Set(destinations.map(destination => destination.provider));
     for (const id of draft.providers) ids.add(id);
-    return [...ids].sort((a, b) => a.localeCompare(b));
+    return [...ids].toSorted((a, b) => a.localeCompare(b));
   }, [destinations, draft.providers]);
   const needle = query.trim().toLowerCase();
   // Without a search the list is what the key may reach; a search lists catalog matches to add.
-  const matches = useMemo(() => needle ? modelIds.filter(id => id.toLowerCase().includes(needle)) : [...draft.models].sort(),
+  const matches = useMemo(() => needle ? modelIds.filter(id => id.toLowerCase().includes(needle)) : draft.models.toSorted(),
     [modelIds, needle, draft.models]);
   const visibleModels = matches.slice(0, MAX_SEARCH_RESULTS);
+  const selectedModels = new Set(draft.models);
+  const selectedProviders = new Set(draft.providers);
 
   const dirty = !sameDraft(draft, saved);
   // An empty chosen list would read as unrestricted on the server, the opposite of the intent.
@@ -153,7 +155,7 @@ export default function ApiKeyAccessSection({
                   <label className="akp-check">
                     <input
                       type="checkbox"
-                      checked={draft.models.includes(id)}
+                      checked={selectedModels.has(id)}
                       disabled={locked}
                       onChange={() => setDraft(current => ({ ...current, models: toggled(current.models, id) }))}
                     />
@@ -184,10 +186,10 @@ export default function ApiKeyAccessSection({
         {!draft.allProviders && (
           <div className="akp-chips" role="group" aria-label={t("apiKeyPolicy.access.providers")}>
             {providerIds.map(id => (
-              <label key={id} className={`akp-chip${draft.providers.includes(id) ? " is-on" : ""}`}>
+              <label key={id} className={`akp-chip${selectedProviders.has(id) ? " is-on" : ""}`}>
                 <input
                   type="checkbox"
-                  checked={draft.providers.includes(id)}
+                  checked={selectedProviders.has(id)}
                   disabled={locked}
                   onChange={() => setDraft(current => ({ ...current, providers: toggled(current.providers, id) }))}
                 />

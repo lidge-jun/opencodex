@@ -37,6 +37,9 @@ const PERIODS: ReadonlyArray<{ value: ApiKeyBudgetPeriod; label: TKey }> = [
   { value: "total", label: "apiKeyPolicy.period.total" },
 ];
 
+const METRIC_LABELS = Object.fromEntries(METRICS.map(option => [option.value, option.label])) as Record<ApiKeyBudgetMetric, TKey>;
+const PERIOD_LABELS = Object.fromEntries(PERIODS.map(option => [option.value, option.label])) as Record<ApiKeyBudgetPeriod, TKey>;
+
 /** The stored part of a budget, without its live consumption. */
 function storedBudget(budget: ApiKeyBudgetStatus): ApiKeyBudget {
   return {
@@ -196,8 +199,8 @@ export default function ApiKeyBudgetsSection({
             const used = formatBudgetAmount(budget.metric, budget.used, localeTag);
             const limitText = formatBudgetAmount(budget.metric, budget.limit, localeTag);
             const usedText = counted ? t("apiKeyPolicy.budget.usedOf", { used, limit: limitText }) : t("apiKeyPolicy.budget.usageUnavailable");
-            const metricText = t(METRICS.find(option => option.value === budget.metric)!.label);
-            const periodText = metricText + " · " + t(PERIODS.find(option => option.value === budget.period)!.label);
+            const metricText = t(METRIC_LABELS[budget.metric]);
+            const periodText = metricText + " · " + t(PERIOD_LABELS[budget.period]);
             const targetId = formId + "-" + budget.id + "-target";
             const periodId = formId + "-" + budget.id + "-period";
             return (
@@ -274,6 +277,7 @@ export default function ApiKeyBudgetsSection({
               type="text"
               inputMode="decimal"
               autoComplete="off"
+              aria-label={t("apiKeyPolicy.budget.limit")}
               value={limit}
               aria-invalid={limitError !== null}
               aria-describedby={limitError ? limitErrorId : undefined}
