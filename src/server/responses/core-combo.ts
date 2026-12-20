@@ -275,6 +275,7 @@ function eligibleJevComboChoices(
         model: pick.target.model,
         ...identity,
         modelProfile: pick.target.modelProfile,
+        costTier: pick.target.costTier,
       },
     });
   }
@@ -828,6 +829,7 @@ export async function executeComboResponses(
           decisionScope, { providerName, modelId },
         ),
         ...(combo.decisionQuotaSignals === true ? { decisionQuotaSignals: true, decisionQuotaTiers: combo.decisionQuotaTiers } : {}),
+        ...(combo.decisionTrustModelProfiles === true ? { decisionTrustModelProfiles: true } : {}),
         ...(combo.decisionProvider ? { decisionProvider: combo.decisionProvider } : {}),
         ...(combo.decisionModel
           ? {

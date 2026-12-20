@@ -6,8 +6,10 @@ import {
   candidatesFitRequestBounds,
   fallbackDecision,
   hasJevDecisionState,
+  JEV_COST_INSTRUCTION,
   JEV_MAX_REQUEST_BYTES,
   jevDecisionTimeoutMs,
+  jevResolvedModelProfile,
   jevRouteOptions,
   jevUsage,
   type JevCandidate,
@@ -15,6 +17,7 @@ import {
   type JevRouteOptionDescriptor,
   type ResolveJevDecisionOptions,
 } from "./jev";
+import { isJevCostTier } from "./jev-decision-contract";
 
 export class JevModelInvokeError extends Error {
   constructor(
@@ -48,11 +51,31 @@ export const JEV_MODEL_INSTRUCTIONS = 'You are a router. Choose exactly one opti
 export const JEV_MODEL_MAX_OPTIONS = 64;
 export const JEV_MODEL_MAX_RESPONSE_TEXT_CHARS = 4096;
 
-export function buildJevModelPrompt(state: Record<string, unknown>, candidates: readonly JevCandidate[]): string {
+export function buildJevModelPrompt(
+  state: Record<string, unknown>,
+  candidates: readonly JevCandidate[],
+  options: { decisionTrustModelProfiles?: boolean } = {},
+): string {
+  const profiles = options.decisionTrustModelProfiles === true
+    ? new Map(candidates.map(candidate => [
+      candidate.key,
+      jevResolvedModelProfile(candidate, { decisionTrustModelProfiles: true }),
+    ]))
+    : undefined;
   return JSON.stringify({
     state,
-    options: Object.fromEntries(jevRouteOptions(candidates).map(option => [option.key, option.description])),
+    options: Object.fromEntries(jevRouteOptions(candidates).map(option => {
+      const profile = profiles?.get(option.targetKey);
+      return [option.key, profile ? `${option.description} Trusted model profile: ${profile}.` : option.description];
+    })),
   });
+}
+
+/** Instructions for one model-backend request; optional cost and quota guidance only when evidence exists. */
+function modelInstructions(rows: readonly JevCandidate[], includeQuota: boolean): string {
+  return JEV_MODEL_INSTRUCTIONS
+    + (includeQuota && rows.some(row => row.quota) ? " " + JEV_QUOTA_INSTRUCTION : "")
+    + (rows.some(row => isJevCostTier(row.costTier)) ? " " + JEV_COST_INSTRUCTION : "");
 }
 
 export function parseJevModelChoice(text: string, allowed: ReadonlySet<string>): string {
@@ -104,8 +127,10 @@ export async function resolveJevModelDecision(
     const state = buildJevState(options.body, options.candidates);
     if (!hasJevDecisionState(state)) return failed("no_state");
     const payload = boundedJevQuotaPayload(jevQuotaCandidates(options), rows => {
-      instructions = JEV_MODEL_INSTRUCTIONS + (rows.some(row => row.quota) ? " " + JEV_QUOTA_INSTRUCTION : "");
-      input = buildJevModelPrompt(state, rows);
+      instructions = modelInstructions(rows, true);
+      input = buildJevModelPrompt(state, rows, {
+        decisionTrustModelProfiles: options.decisionTrustModelProfiles,
+      });
       if (options.decisionQuotaSignals !== true) return instructions + input;
       const request = { model: options.decisionModel, instructions, input };
       return serializeJevModelRequest(request);
@@ -115,8 +140,13 @@ export async function resolveJevModelDecision(
       return failed("invalid");
     }
     if (candidates.some(row => row.quota)) {
-      withoutQuota = { instructions: JEV_MODEL_INSTRUCTIONS,
-        input: buildJevModelPrompt(state, candidates.map(({ quota: _quota, ...row }) => row)) };
+      const withoutQuotaRows = candidates.map(({ quota: _quota, ...row }) => row);
+      withoutQuota = {
+        instructions: modelInstructions(withoutQuotaRows, false),
+        input: buildJevModelPrompt(state, withoutQuotaRows, {
+          decisionTrustModelProfiles: options.decisionTrustModelProfiles,
+        }),
+      };
     }
   } catch {
     return failed("invalid");
