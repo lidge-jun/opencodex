@@ -184,6 +184,17 @@ const CODEX_METADATA_CONTROL_EVENTS = new Set([
   "codex.response.metadata",
 ]);
 
+/**
+ * Narrow relay JSON heartbeat (`{"type":"keepalive"}` with no extra fields, #9927).
+ * Relays emit this like an SSE comment while waiting on upstream work, so it neither commits
+ * output nor starts the prelude hold timer. Any additional property keeps fail-closed commitment.
+ */
+function isMinimalJsonKeepalivePayload(payload: unknown): boolean {
+  if (!isRecord(payload)) return false;
+  const keys = Object.keys(payload);
+  return keys.length === 1 && keys[0] === "type" && payload.type === "keepalive";
+}
+
 const TERMINAL_EVENTS = new Set([
   "response.completed",
   "response.failed",
@@ -545,6 +556,7 @@ export function comboStreamPayloadCommitsOutput(payload: unknown): boolean {
         || (snapshot.store != null && snapshot.store !== false) || snapshot.previous_response_id != null) return true;
     }
   }
+  if (isMinimalJsonKeepalivePayload(payload)) return false;
   if (type === "response.output_text.delta") {
     const delta = (payload as { delta?: unknown }).delta;
     if (delta === undefined || (typeof delta === "string" && delta.length === 0)) return false;
@@ -786,6 +798,10 @@ export async function preflightComboStreamResponse(
           outputCommitted = true;
           return;
         }
+        // Minimal relay JSON keepalive (`{"type":"keepalive"}`, #9927): treat like an SSE
+        // comment heartbeat — do not commit output and do not start the prelude hold timer,
+        // while preserving any hold deadline already running from an earlier client-visible event.
+        if (isMinimalJsonKeepalivePayload(event)) return;
         if (event?.type === "response.created") responseCreated = true;
         const verdict = failedTerminalReplayVerdict(payload);
         // The default combo classifier still projects a pre-output policy refusal to its
