@@ -1033,7 +1033,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     }
 
     if (manualPreference === undefined) {
-      manualPreference = set.selectionRevision !== undefined
+      manualPreference = set.selectionRevision !== undefined && set.priorityRevision !== set.selectionRevision
         ? { accountId: set.activeAccountId, revision: set.selectionRevision }
         : null;
     }

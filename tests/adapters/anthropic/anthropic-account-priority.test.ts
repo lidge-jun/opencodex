@@ -143,3 +143,25 @@ test("PUT /api/oauth/accounts/priority validates and persists", async () => {
   expect((await put({ provider: "anthropic", accountId: "missing", priority: 1 })).status).toBe(404);
   expect((await put([])).status).toBe(400);
 });
+
+test("priority before routing initialization selects the top tier", async () => {
+  const [a, b] = ids; quota(a, 10); quota(b, 10);
+  clearAnthropicAccountPoolState();
+  await setPriority(b, 2);
+  expect(pick("first").accountId).toBe(b);
+});
+
+test("priority survives fresh routing state without inventing a manual choice", async () => {
+  const [a, b] = ids; quota(a, 10); quota(b, 10);
+  await setPriority(b, 2);
+  clearAnthropicAccountPoolState();
+  expect(pick("after-restart").accountId).toBe(b);
+});
+
+test("manual selection survives fresh routing state after a priority write", async () => {
+  const [a, b] = ids; quota(a, 10); quota(b, 10);
+  await setPriority(b, 2);
+  await setActiveAccount("anthropic", a);
+  clearAnthropicAccountPoolState();
+  expect(pick("manual-after-restart")).toMatchObject({ accountId: a, reason: "manual" });
+});

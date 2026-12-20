@@ -159,6 +159,8 @@ export interface ProviderAccountSet {
   activeAccountId: string;
   /** Opaque selection generation; absent in legacy stores, independent of token refresh. */
   selectionRevision?: string;
+  /** The current revision was created by an account priority policy write. */
+  priorityRevision?: string;
   accounts: ProviderAccount[];
 }
 

@@ -761,6 +761,7 @@ function normalizeAccountSet(raw: unknown): { set: ProviderAccountSet | null; wa
       && typeof candidate.selectionRevision === "string"
       && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate.selectionRevision)) {
       set.selectionRevision = candidate.selectionRevision;
+      if (candidate.priorityRevision === set.selectionRevision) set.priorityRevision = candidate.priorityRevision;
     }
     return { set, wasLegacy: false };
   }
@@ -1525,6 +1526,7 @@ export async function commitOAuthAccountSelection(
     if (!expected || set.activeAccountId !== accountId) {
       set.activeAccountId = accountId;
       set.selectionRevision = randomUUID();
+      delete set.priorityRevision;
     }
     return accountSelection(set);
   }, [provider, accountId, expected, expectedCredentialGeneration]);
@@ -1613,6 +1615,7 @@ export async function setAnthropicAccountPriorityForInstance(
     if (stored === undefined) delete account.priority;
     else account.priority = stored;
     set.selectionRevision = randomUUID();
+    set.priorityRevision = set.selectionRevision;
     return { status: "updated" as const, before, after: accountSelection(set) };
   }, [instance, accountId, stored ?? null], { assertBeforePersist: options.assertBeforePersist, afterPersist: result => {
     if (result.status !== "updated") return;
