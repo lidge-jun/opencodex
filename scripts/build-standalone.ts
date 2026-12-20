@@ -4,6 +4,7 @@ import { join, resolve, basename } from "node:path";
 import { isStandaloneTarget, standaloneExecutableName } from "./standalone-targets";
 import { stageStandaloneKeyringAddon } from "./standalone-keyring";
 import { rewriteMachOUuidFile } from "./lib/macho-uuid";
+import { parseEmbeddedManifest } from "../src/routing/compatibility/version";
 
 function hostTarget(): string {
   const platform = process.platform === "darwin" ? "darwin" : process.platform === "win32" ? "windows" : "linux";
@@ -22,6 +23,12 @@ if (!isStandaloneTarget(target)) {
 }
 
 const repoRoot = resolve(import.meta.dir, "..");
+const manifestPath = join(repoRoot, "src", "generated", "compatibility-version.json");
+if (!existsSync(manifestPath)) throw new Error("Compatibility manifest missing; run bun run prepare:package");
+const compatibilityManifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
+if (!parseEmbeddedManifest(compatibilityManifest)) {
+  throw new Error(`Invalid compatibility manifest at ${manifestPath}; run bun run prepare:package`);
+}
 const guiDist = join(repoRoot, "gui", "dist");
 if (!existsSync(join(guiDist, "index.html"))) {
   throw new Error("gui/dist is missing; run `bun run build:gui` first");
@@ -59,6 +66,8 @@ await Bun.build({
   entrypoints: [join(repoRoot, "src", "cli", "index.ts")],
   target: "bun",
   files: {
+    [join(repoRoot, "src", "generated", "compatibility-embedded.gen.ts")]:
+      `export const EMBEDDED_COMPATIBILITY_MANIFEST = ${JSON.stringify(compatibilityManifest)};\n`,
     [join(repoRoot, "src", "generated", "worker-bundles.gen.ts")]:
       `export const WORKER_BUNDLES = ${JSON.stringify(workerBundles)};\n`,
   },

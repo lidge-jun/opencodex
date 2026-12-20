@@ -374,7 +374,7 @@ drain-and-restart handoff without waiting for another request. A temporarily unr
 is polled until readable and then receives a fresh full stability interval, while a return to the
 startup identity cancels the pending restart. The replacement spawns `process.execPath`, which an in-place npm install leaves as the `bun` package's small placeholder until its postinstall runs, so while that path fails the `REAL_BUN_MIN_BYTES` gate the restart waits the same way and then debounces afresh; meanwhile `installedVersion` stays unreported, so a manual restart is refused as unsettled. Failed restart admission retries after the same
 bounded delay. Stopping the server before the accepted restart begins vetoes it, and a service child
-restarts only while it still owns the service home. Source checkouts and standalone binaries remain outside this fence.
+restarts only while it still owns the service home. Source checkouts and standalone binaries remain outside this fence: compiled executables have no npm package tree, so their guard returns healthy without reading a manifest, reporting an installed replacement version, or scheduling this restart.
 
 mise installs every version in its own directory and repoints a floating link, so `mise upgrade`
 never changes the manifest the fence watches: the proxy would keep serving the old version, and once

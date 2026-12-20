@@ -43,6 +43,8 @@ test("standalone compilation embeds a working worker without touching the checko
     put("scripts/lib/macho-uuid.ts", readFileSync(repoPath("scripts", "lib", "macho-uuid.ts"), "utf8"));
     put("package.json", JSON.stringify({ version: "1.0.0" }));
     put("scripts/standalone-keyring.ts", "export function stageStandaloneKeyringAddon() {}");
+    put("src/routing/compatibility/version.ts", "export function parseEmbeddedManifest(value) { return value; }");
+    put("src/generated/compatibility-version.json", "{}");
     put("gui/dist/index.html", "fixture");
     const original = "export const WORKER_BUNDLES = {}; // local edits survive the build\n";
     const generated = put("src/generated/worker-bundles.gen.ts", original);

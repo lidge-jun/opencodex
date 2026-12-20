@@ -22,6 +22,8 @@ guard test.
 
 CL-03 live-route evidence is generated only for an exact `RouteSubjectV1` and remains separate from protocol-conformance and task-effectiveness evidence.
 
+`src/routing/compatibility/version.ts` computes the implementation identity from the generated compatibility manifest. Source and npm runs read the prepared manifest from disk; `scripts/build-standalone.ts` requires and validates it and embeds it in the compiled executable. Missing or invalid source manifests fail closed, and invalid standalone build inputs fail the build. `tests/ci-workflows/standalone-compatibility-version.test.ts` checks the identity outside the checkout.
+
 The live runner fails closed before destination resolution unless the selected scenario is applicable and every route precondition, including explicit `lab_run_approval`, is satisfied. Destination resolution is bounded by the CL-03 connect timeout, policy-checks every resolved address, freezes the approved address set, and fingerprints only the immutable destination snapshot. Raw URLs and resolved addresses are not persisted as Lab evidence.
 
 Evidence-eligible route execution uses a host-issued `TrustedLabRouteExecutor`. The public Lab authority surface only recognizes host-issued capabilities; it does not expose a constructor that accepts caller-asserted sandbox boundary names. Test transports remain useful for normalization/classification tests but are never evidence-eligible.

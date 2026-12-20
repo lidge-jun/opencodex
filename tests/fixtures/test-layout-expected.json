@@ -461,6 +461,7 @@
   "compaction-recovery-settings.test.ts": "config",
   "compatibility-provider-equivalence.test.ts": "routing",
   "compatibility-version.test.ts": "ci-workflows",
+  "standalone-compatibility-version.test.ts": "ci-workflows",
   "concurrent-limit-classification.test.ts": "routing",
   "config-account-auto-pause-revisions.test.ts": "config",
   "config-account-thresholds.test.ts": "config",
