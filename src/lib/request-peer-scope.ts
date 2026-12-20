@@ -30,6 +30,11 @@ const FORWARDING_HEADERS = [
   "tailscale-user-login", "tailscale-user-name", "via",
 ] as const;
 
+export function hasProxyEvidence(ingress: string, peerAddress: string, declaredProxy?: unknown, headers?: Headers): boolean {
+  return (headers !== undefined && FORWARDING_HEADERS.some(name => headers.has(name)))
+    || (ingress === "public" && isDeclaredProxyPeer(peerAddress, declaredProxy));
+}
+
 /**
  * Local only for a loopback peer on a listener a local client uses. `declaredProxy` is the configured
  * `dashboardTrustedProxy`: a peer the operator declared as a reverse proxy forwards other clients, so
@@ -42,8 +47,7 @@ export function classifyRequestPeer(
   headers?: Headers,
 ): RequestPeerSnapshot {
   const loopback = LOCAL_INGRESSES.has(ingress) && typeof peerAddress === "string" && LOOPBACK_ADDRESSES.has(peerAddress);
-  const relayed = headers !== undefined && FORWARDING_HEADERS.some(name => headers.has(name));
-  return Object.freeze({ local: loopback && !relayed && !(ingress === "public" && isDeclaredProxyPeer(peerAddress, declaredProxy)) });
+  return Object.freeze({ local: loopback && !hasProxyEvidence(ingress, peerAddress, declaredProxy, headers) });
 }
 
 function isDeclaredProxyPeer(peerAddress: string, declaredProxy: unknown): boolean {

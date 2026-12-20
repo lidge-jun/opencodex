@@ -658,19 +658,29 @@ describe("link management routes", () => {
     temp = mkdtempSync(join(tmpdir(), "ocx-link-alias-"));
     const h = harness();
     const cfg = { ...h.config, hostname: "127.0.0.2" };
+    const admin = (peer: string) => ({ peer, headers: new Headers() });
     for (const hostname of ["127.0.0.2", "127.1.2.3", "127.255.255.254"]) {
-      expect(trustedLoopbackForIngress("public", hostname, "127.0.0.1")).toBe(true);
+      expect(trustedLoopbackForIngress("public", hostname, admin("127.0.0.1"))).toBe(true);
       expect(trustedLoopbackForIngress("public", hostname)).toBe(false);
-      expect(trustedLoopbackForIngress("public", hostname, "10.0.0.1")).toBe(false);
+      expect(trustedLoopbackForIngress("public", hostname, admin("10.0.0.1"))).toBe(false);
       expect(isApiAuthRequired({ hostname })).toBe(true);
       for (const ingress of ["hub-link", "hub-management", "claude-intercept"] as const) {
-        expect(trustedLoopbackForIngress(ingress, hostname, "127.0.0.1")).toBe(false);
+        expect(trustedLoopbackForIngress(ingress, hostname, admin("127.0.0.1"))).toBe(false);
       }
     }
     for (const hostname of ["0.0.0.0", "10.0.0.1", "126.0.0.2", "128.0.0.2", "127.0.0.256", "127.0.0.2.example", "127.1"]) {
-      expect(trustedLoopbackForIngress("public", hostname, "127.0.0.1")).toBe(false);
+      expect(trustedLoopbackForIngress("public", hostname, admin("127.0.0.1"))).toBe(false);
     }
-    const trusted = trustedLoopbackForIngress("public", cfg.hostname, "127.0.0.1");
+    for (const address of ["127.0.0.0", "127.0.0.2", "127.0.2.55", "127.255.255.255", "::ffff:127.0.2.55"]) {
+      expect(trustedLoopbackForIngress("public", cfg.hostname, admin(address))).toBe(true);
+    }
+    expect(trustedLoopbackForIngress("public", cfg.hostname, {
+      ...admin("127.0.2.55"), headers: new Headers({ via: "proxy" }),
+    })).toBe(false);
+    expect(trustedLoopbackForIngress("public", cfg.hostname, {
+      ...admin("127.0.2.55"), declaredProxy: { origin: "https://dash.example.test", proxyAddresses: ["127.0.2.55"] },
+    })).toBe(false);
+    const trusted = trustedLoopbackForIngress("public", cfg.hostname, admin("127.0.2.55"));
     expect((await call("/api/link/status", "GET", undefined, h.deps, "admin-token", trusted, null, true, cfg))?.status).toBe(200);
     expect((await call("/api/link/status", "GET", undefined, h.deps, "gui-session", trusted, null, false, cfg))?.status).toBe(403);
   });

@@ -743,7 +743,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }
         const mgmtResponse = await handleManagementAPI(req, url, config, requestManagementApiDeps, principal, managementSessionControl, {
           trustedLoopback: trustedLoopbackForIngress(ingress, config.hostname ?? "127.0.0.1",
-            principal === "admin-token" && currentRequestIsLocal() ? requestServer.requestIP(req)?.address : undefined)
+            principal === "admin-token" ? {
+              peer: requestServer.requestIP(req)?.address, headers: req.headers, declaredProxy: config.dashboardTrustedProxy,
+            } : undefined)
             && (!url.pathname.startsWith("/api/codex/desktop-compatibility/")
               || ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(requestServer.requestIP(req)?.address ?? "")),
           guiSessionIssuance: managementSessionIssuance(req, managementAuth),

@@ -1,3 +1,5 @@
+import { hasProxyEvidence } from "../../lib/request-peer-scope";
+import { normalizeProxyAddress } from "../../config/dashboard-trusted-proxy";
 import { isIPv4 } from "node:net";
 import type { Server } from "bun";
 import type { StartServerDeps } from "./startup-warnings";
@@ -22,10 +24,18 @@ import type { AdmittedHttpTurnOptions } from "../admitted-http-turn";
 
 export type ServerIngress = "public" | "unauthenticated-loopback" | "hub-management" | "claude-intercept" | "hub-link" | "local-control";
 
-export function trustedLoopbackForIngress(ingress: ServerIngress, hostname: string, localAdminPeer?: string): boolean {
-  const ipv4Loopback = (value: string) => isIPv4(value) && value.startsWith("127.");
-  return ingress === "unauthenticated-loopback" || ingress === "local-control"
-    || (ingress === "public" && (isLoopbackHostname(hostname) || (ipv4Loopback(hostname) && localAdminPeer !== undefined && ipv4Loopback(localAdminPeer))));
+export function trustedLoopbackForIngress(
+  ingress: ServerIngress,
+  hostname: string,
+  admin?: { peer: string | undefined; headers: Headers; declaredProxy?: OcxConfig["dashboardTrustedProxy"] },
+): boolean {
+  if (ingress === "unauthenticated-loopback" || ingress === "local-control") return true;
+  if (ingress !== "public") return false;
+  if (isLoopbackHostname(hostname)) return true;
+  if (!isIPv4(hostname) || !hostname.startsWith("127.") || !admin?.peer) return false;
+  const peer = normalizeProxyAddress(admin.peer);
+  return peer !== null && isIPv4(peer) && peer.startsWith("127.")
+    && !hasProxyEvidence(ingress, peer, admin.declaredProxy, admin.headers);
 }
 
 /**
