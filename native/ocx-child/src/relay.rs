@@ -825,6 +825,8 @@ impl Drop for ControlSlot {
     }
 }
 
+mod parity_wait;
+
 fn run_parity_loop(shared: Arc<SharedServerState>) {
     let backoffs_ms: [u64; 5] = [2_000, 5_000, 15_000, 30_000, 60_000];
     let mut failures = 0usize;
@@ -832,15 +834,8 @@ fn run_parity_loop(shared: Arc<SharedServerState>) {
     // Immediate initial attempt after short 250ms settle so Home sees parity quickly
     let mut wait_ms = 250u64;
     loop {
-        {
-            let (lock, cv) = &shared.stop_cv;
-            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-            let (guard, _) = cv
-                .wait_timeout(guard, Duration::from_millis(wait_ms))
-                .unwrap_or_else(|e| e.into_inner());
-            if *guard || shared.stop_flag.load(Ordering::SeqCst) {
-                return;
-            }
+        if parity_wait::stopped(&shared.stop_cv, &shared.stop_flag, wait_ms) {
+            return;
         }
         if !shared.committed.load(Ordering::SeqCst) {
             wait_ms = 50;
@@ -860,9 +855,19 @@ fn run_parity_loop(shared: Arc<SharedServerState>) {
             None => (None, None),
         };
         let report = LinkChildParityReport {
+            applied_codex_routing_digest: crate::codex_routing::applied_digest(
+                &shared.paths,
+                &st.link_id,
+            ),
             link_id: st.link_id,
             last_apply_at,
-            runtime_started_at: shared.started_at_ms,
+            // The lifecycle parent timestamps the start after readiness. Home sorts
+            // reports by this timestamp before sequence, so use its committed value.
+            runtime_started_at: if st.daemon_pid == Some(std::process::id()) {
+                st.daemon_started_at_ms.unwrap_or(shared.started_at_ms)
+            } else {
+                shared.started_at_ms
+            },
             applied_codex_settings_digest: digest,
             sequence: local_seq,
         };
@@ -870,6 +875,10 @@ fn run_parity_loop(shared: Arc<SharedServerState>) {
             Ok(204) => {
                 failures = 0;
                 wait_ms = 60_000;
+                #[cfg(debug_assertions)]
+                if std::env::var_os("OCX_CHILD_TEST_FAST_PARITY").is_some() {
+                    wait_ms = 100;
+                }
             }
             Ok(404) => return, // Home does not support child-parity
             _ => {

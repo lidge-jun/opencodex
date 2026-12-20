@@ -1160,6 +1160,9 @@ Ultrafast row.
 Protocol v1 (newline-delimited JSON-RPC on stdio).
 **Auth:** none in OpenCodex; the CLI owns its Google sign-in.
 
+- When the desktop app starts its bundled proxy, it enables delegation only if the app inherited
+  `OCX_AGY_ACP_DELEGATION=1` at launch. A project `.env` cannot enable it. Connecting to an existing
+  proxy leaves that proxy's setting unchanged.
 - `runTurn` only: drives an ACP child process (`initialize`, `session/new` or `session/resume`, `session/set_config_option`, `session/prompt`).
   When the CLI advertises `sessionCapabilities.resume`, an initialized child can stay alive for up to 15 minutes (up to 8 live processes) to serve a matched follow-up directly via `session/prompt` without re-spawning.
   The model and thinking level are selected through the options the CLI advertises; the selected Gemini model must be
@@ -1186,7 +1189,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   or resumes via `session/resume` with only the new messages; otherwise, or if resume fails or its reply carries no model options,
   the turn falls back to `session/new` with full replay. A tool-result follow-up whose earlier history changed (for example
   after client-side compaction) retires the kept session and starts fresh. An HTTP Chat Completions or Responses request that carries a
-  current OpenCodex API key retains the same way, scoped to that key and the request's `thread-id` header, and revoking the key retires
+  current OpenCodex API key also needs a nonblank `thread-id` header for reuse. Without it the turn starts fresh. Revoking the key retires
   its sessions. Keyless HTTP requests, reconnects, explicit branches, and frames whose metadata names another thread or forks away
   from the socket's thread start fresh. A frame that starts a new history (`history_initialization: "new"`) also starts fresh. Codex Desktop repeats that marker on every tool round of the turn, so a repeat that immediately follows it on the same socket, for the socket's thread, the same `turn_id` and `request_kind: "turn"` with no fork parent, keeps the socket's retention scope; the kept session is still matched against the model, system text and history as above.
 - The context in use reported to the client never falls below the size of the client's own transcript. A resumed
@@ -1234,7 +1237,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   compaction remains available. OpenCodex determines locality from the observed connection and refuses requests carrying
   recognized forwarding headers. A loopback relay or SSH port forward that adds none can still appear local.
   On the public listener, declare the reverse proxy in `dashboardTrustedProxy` or keep this port out of the relay.
-  Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
+  With the npm or pnpm Node launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
   single user's own clients and disables the built-in `agy` local tools on every session. Config validation still
   refuses this provider as a direct combo target or other automatic selector, though an existing redirect can resolve
   to it.

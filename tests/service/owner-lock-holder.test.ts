@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withServiceStateLocks } from "../../src/service/state-lock";
@@ -193,6 +193,36 @@ test("Windows: a lock that appears while the rename is retried is never replaced
     sleep: () => { if (!rival) { rival = true; mkdirSync(path); writeFileSync(join(path, "v2-9-x-y.json"), "{}"); } },
   })).toBe(false);
   expect(readdirSync(path)).toEqual(["v2-9-x-y.json"]);
+});
+
+/** #9840: a home where Windows keeps refusing every directory rename, while files still move. */
+function directoryRenameRefused(code: string, renames: string[]) {
+  return (from: string, to: string) => {
+    renames.push(to);
+    if (lstatSync(from).isDirectory()) throw Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+    renameSync(from, to);
+  };
+}
+
+test("Windows: a home that keeps refusing directory renames gets the lock in place, its owner file whole (#9840)", () => {
+  for (const code of ["EPERM", "EACCES"]) {
+    const path = join(statePath(), "..", `w-${code}.lock`);
+    const renames: string[] = [], sleeps: number[] = [];
+    expect(publishOwnerDirectory(path, "v2-2-c-d.json", "{\"pid\":2}\n", Date.now(), {
+      platform: "win32", rename: directoryRenameRefused(code, renames), sleep: ms => { sleeps.push(ms); },
+    })).toBe(true);
+    expect(sleeps.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(3_000);
+    expect(readdirSync(path)).toEqual(["v2-2-c-d.json"]);
+    expect(readFileSync(join(path, "v2-2-c-d.json"), "utf8")).toBe("{\"pid\":2}\n");
+    // The owner file arrived by one file rename into the new directory, never written there piecemeal.
+    expect(renames.at(-1)).toBe(join(path, "v2-2-c-d.json"));
+    expect(readdirSync(join(path, "..")).filter(name => name.endsWith(".staging"))).toEqual([]);
+    // A second writer still finds the lock held.
+    expect(publishOwnerDirectory(path, "v2-3-e-f.json", "{}\n", Date.now(), {
+      platform: "win32", rename: directoryRenameRefused(code, []), sleep: () => {},
+    })).toBe(false);
+    expect(readdirSync(path)).toEqual(["v2-2-c-d.json"]);
+  }
 });
 
 test("a refused rename elsewhere, and any other error on Windows, is not retried", () => {
