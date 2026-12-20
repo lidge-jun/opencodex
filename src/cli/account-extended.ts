@@ -870,7 +870,7 @@ async function anthropicPriority(
     return apiError({}, "invalid account selection order response", 400);
   }
   report(applied, "is now");
-  console.error("Takes effect from the next new session or recovery; sessions already bound to an account keep it.");
+  console.error("While the pool is enabled, takes effect from the next new session or recovery; sessions already bound to an account keep it.");
   return 0;
 }
 

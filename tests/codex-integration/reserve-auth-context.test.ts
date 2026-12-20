@@ -319,6 +319,23 @@ describe("Reserve owned auth admission", () => {
     expect(getMainPolicyQuota()?.shortPercent).toBe(55);
   });
 
+  test("a newer credits-only main read does not fence out an older Reserve measurement", async () => {
+    const { rate_limit: _, ...base } = usage;
+    usage = { ...base, rate_limit: { allowed: false, primary_window: { used_percent: 35, limit_window_seconds: 18_000 } } };
+    const gate = holdNextUsageRead();
+    const older = resolveCodexAuthContext(caller(), config(), "direct", reserveOptions);
+    try {
+      await gate.started;
+      usage = { ...base, rate_limit: { allowed: false },
+        credits: { has_credits: true, balance: "12", overage_limit_reached: false } } as WhamUsageResponse;
+      await fetchMainAccountInfo(true, config());
+    } finally {
+      gate.release();
+    }
+    expect((await older).kind).toBe("main");
+    expect(getMainPolicyQuota()?.shortPercent).toBe(35);
+  });
+
   test("a granting WHAM response that observes99 still refuses Reserve", async () => {
     usage.rate_limit!.primary_window!.used_percent = 99;
     await expect(resolveCodexAuthContext(new Headers(), config(), "pool", reserveOptions))

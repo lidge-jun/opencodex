@@ -261,14 +261,15 @@ import { runInTurnReplayIngress } from "../../lib/turn-replay-gate";
 import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
 
 /**
- * Every compact send carries the configured headers. Headers the selected credential owns (bearer,
- * account id, installation and turn metadata, attestation and the rest of the forwarded set) stay
- * with the selection: a configured default never replaces or restores them.
+ * Every compact send carries the configured headers. When a Codex selection supplied the forwarded
+ * set (bearer, account id, installation and turn metadata, attestation and the rest), those headers
+ * stay with the selection: a configured default never replaces or restores them. An API-key send has
+ * no selection, so every configured header applies.
  */
 const SELECTION_OWNED_HEADERS = new Set(FORWARD_HEADERS.map(name => name.toLowerCase()));
-function applyConfiguredCompactHeaders(headers: Headers, provider: Pick<OcxProviderConfig, "headers">): void {
+function applyConfiguredCompactHeaders(headers: Headers, provider: Pick<OcxProviderConfig, "headers">, selectionOwned = true): void {
   for (const [name, value] of Object.entries(resolveProviderHeaders(provider.headers))) {
-    if (!SELECTION_OWNED_HEADERS.has(name.toLowerCase())) headers.set(name, value);
+    if (!selectionOwned || !SELECTION_OWNED_HEADERS.has(name.toLowerCase())) headers.set(name, value);
   }
 }
 
@@ -871,7 +872,7 @@ async function handleResponsesCompactInTurn(
         stampApiKeyAccountLabel(logCtx, route.providerName, compactProvider);
       }
     }
-    applyConfiguredCompactHeaders(headers, compactProvider);
+    applyConfiguredCompactHeaders(headers, compactProvider, Boolean(compactAccountMode || customReserveForward));
     if (compactProvider.authMode !== "forward" && isProviderApiKeyPaused(compactProvider)) {
       return formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message);
     }
@@ -1182,7 +1183,7 @@ async function handleResponsesCompactInTurn(
                 for (const name of Object.keys(sendProvider.headers ?? {})) rebuilt.delete(name);
                 // An unset Content-Type reference must fall back to JSON instead of dropping it.
                 if (!rebuilt.has("content-type")) rebuilt.set("content-type", "application/json");
-                applyConfiguredCompactHeaders(rebuilt, current);
+                applyConfiguredCompactHeaders(rebuilt, current, false);
                 rebuilt.set("authorization", `Bearer ${resolveProviderApiKey(current.apiKey)}`);
                 const currentGateway = gatewayTransport
                   ? buildResponsesTransport(

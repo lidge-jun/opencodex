@@ -480,9 +480,9 @@ export async function fetchMainAccountInfoWhileOwned(
       setMainAccountPlan(result.plan);
       observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(usage), mainQuotaWriter, writerGeneration);
       setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, result.quota, writerGeneration, mainQuotaWriter, policyQuota, undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null, { data: usage, dispatchSequence });
-      // A parsed reading (usage or credits) supersedes earlier reads; a topology-only answer must not
-      // fence them out.
-      if (result.quota) publishQuotaDispatch(dispatchSequence);
+      // Only a measured window supersedes earlier reads; a credits-only or topology-only answer must
+      // not fence out an older measurement.
+      if (hasMainUsageObservation(quota)) publishQuotaDispatch(dispatchSequence);
       readState.usable = quota !== null;
       return {
         info: result,
