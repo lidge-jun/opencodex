@@ -834,7 +834,8 @@ async function refreshFilteredAggregate(
       }
       if (state.indexGeneration === read.snapshot.generation
         && state.processedThroughBytes === read.snapshot.indexedOffset
-        && state.revisionKey === usageLogRevisionKey(read.snapshot.revision)) {
+        && state.revisionKey === usageLogRevisionKey(read.snapshot.revision)
+        && usageLogRevisionKey(currentUsageLogRevision()) === usageLogRevisionKey(read.snapshot.revision)) {
         try {
           await readUsageLedgerRowsAtOffsets({
             offsets: [],

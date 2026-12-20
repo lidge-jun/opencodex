@@ -150,6 +150,22 @@ afterEach(() => {
 });
 
 describe("passive usage tail retention", () => {
+  test("active warm then append then passive folds the suffix", async () => {
+    const filter = { apiKeyId: "key-a" };
+    writeRows([syntheticRow(0, "key-a")]);
+    await getFilteredUsageAggregate(filter);
+    const boundary = statSync(ledgerPath()).size;
+    const suffix = `invalid json\n${"x".repeat(ledgerScannerModule.USAGE_LEDGER_MAX_LINE_BYTES + 1)}\n${JSON.stringify(syntheticRow(1, "key-a"))}\n`;
+    appendFileSync(ledgerPath(), suffix);
+
+    const { result, scans } = await passiveWithProbe(() => getFilteredUsageAggregate(filter));
+    await expectOracle(result, filter);
+    expect(summary(result).summary.requests).toBe(2);
+    expect(result.usageInvalidRows).toBe(true);
+    expect(result.usageIncomplete).toBe(true);
+    expect(scans).toEqual([{ start: boundary, bytes: Buffer.byteLength(suffix) }]);
+  });
+
   test("(a), (b): passive reads scan only each appended suffix and preserve the index", async () => {
     const initialRows = Array.from({ length: 12 }, (_, index) => syntheticRow(index));
     writeRows(initialRows);
