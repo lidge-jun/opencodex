@@ -187,3 +187,54 @@ test("Combo JSON keeps estimated usage out of settlement", () => exercise({ stre
 test("Combo SSE with estimation disabled keeps missing usage unresolved", () => exercise({ estimate: false }), 15_000);
 test("zero-output Combo exhaustion with estimation off keeps usage unresolved", () =>
   exercise({ terminal: "incomplete", zeroOutput: true, estimate: false }), 15_000);
+
+for (const mode of ["legacy-tee", "eager-relay"] as const) {
+  for (const reading of ["reported", "missing", "resend"] as const) {
+    const reported = reading !== "missing";
+    const resend = reading === "resend";
+    test(`${mode}: failover keeps ${reading} spend on the failed target`, async () => {
+      setRelayPlatformForTests(mode === "eager-relay" ? "darwin" : "linux");
+      const sends: string[] = [];
+      upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+        const target = req.headers.get("authorization") === "Bearer first" ? "first" : "second";
+        sends.push(target);
+        if (resend && sends.length === 1) return Response.json({ error: { message: "try again" } }, { status: 503 });
+        const failed = target === "first" && sends.length === (resend ? 2 : 1);
+        const status = failed ? "failed" : "completed";
+        const response = { id: `resp_${target}`, object: "response", model: "probe", output: [], status,
+          ...(failed ? { error: { code: "upstream_server_error", message: "upstream failed" },
+            usage: reported ? { input_tokens: 7, output_tokens: 0, total_tokens: 7 } : null }
+            : { usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 } }) };
+        const type = `response.${status}`;
+        return new Response(`event: ${type}\ndata: ${JSON.stringify({ type, response })}\n\n`,
+          { headers: { "content-type": "text/event-stream" } });
+      } });
+      const provider = { adapter: "openai-responses", authMode: "key", proxy: "direct", models: ["probe"],
+        baseUrl: `http://127.0.0.1:${upstream.port}/v1`, allowPrivateNetwork: true, upstreamWebsocket: false };
+      saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "first", streamMode: mode,
+        clientIntegrations: { codex: false }, spend: { pool: { maxTokens: resend ? 2500 : 1500 } },
+        apiKeys: [{ id: "fixture", name: "fixture", key, createdAt: "2026-11-18" }],
+        providers: { first: { ...provider, apiKey: "first", transientRetryOn5xx: { attempts: 2 } }, second: { ...provider, apiKey: "second" } },
+        combos: { fixture: { strategy: "failover", waitForCooldownMs: 0,
+          targets: [{ provider: "first", model: "probe" }, { provider: "second", model: "probe" }] } },
+      } as OcxConfig);
+      proxy = startServer(0, { inspectNativeCodexOwnership: ownedServiceHomeInspection("failover spend") });
+      const send = (model: string) => fetch(`http://127.0.0.1:${proxy!.port}/v1/responses`, {
+        method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model, input: "hello", max_output_tokens: 1000, stream: true, store: false }),
+      });
+      expect(await (await send("combo/fixture")).text()).toContain("resp_second");
+      await until(() => getRequestLogEntries().length === 1);
+      const attempts = resend ? ["first", "first", "second"] : ["first", "second"];
+      expect(sends).toEqual(attempts);
+      expect(sharedSpendLedger().snapshot("pool", "second")).toMatchObject({ settled: 8, unresolved: 0 });
+      expect(sharedSpendLedger().snapshot("pool", "first")).toMatchObject({
+        settled: reported ? 7 : 0, unresolved: reading === "reported" ? 0 : 1000,
+      });
+      const next = await send("first/probe");
+      await next.text();
+      expect(next.status).toBe(reported ? 200 : 429);
+      expect(sends).toEqual(reported ? [...attempts, "first"] : attempts);
+    }, 15_000);
+  }
+}

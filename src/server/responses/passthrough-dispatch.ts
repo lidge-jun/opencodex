@@ -85,6 +85,7 @@ import {
 import { restoreMuseToolNames } from "../../responses/muse-tool-name-alias";
 import { restorePlaintextV2AgentMessageCalls } from "../../responses/plaintext-v2-agent-messages";
 import {
+  usageFromResponsesPayload,
   recordAdapterReasoning,
   recordAdapterTier,
   sealRequestAttemptIdentity,
@@ -179,6 +180,7 @@ import {
 } from "./core-opaque-recovery";
 import type { RequestLogContext } from "../request-log";
 import { preflightComboStreamResponse } from "./combo-stream-preflight";
+import { captureCurrentPhysicalSendUsage } from "../../lib/request-execution-budget";
 import type { RequestFailureStage } from "../../lib/request-failure-model";
 import {
   ambiguousResendAllowanceFor, ambiguousResendAuthorizer, UnsafePhysicalReplacement,
@@ -576,6 +578,7 @@ export async function preparePassthroughExchange(
     const inspectedTerminalStatus = createTerminalStatusTracker();
     const passiveQuotaObserved = hasPassiveAccountQuota(route.providerName)
       && route.provider.authMode === "oauth";
+    let recordComboSpend: ReturnType<typeof captureCurrentPhysicalSendUsage>;
     const noteInspectedPayload = (payload: unknown) => {
       // First terminal stays authoritative even in metadata-only inspection, which
       // intentionally continues parsing after a failed/incomplete terminal.
@@ -583,6 +586,13 @@ export async function preparePassthroughExchange(
       const isFirstTerminal = inspectedTerminal === null && terminal !== null;
       if (isFirstTerminal) {
         inspectedTerminal = terminal;
+        // A failed target's raw usage belongs to this send. The next target reports only its own.
+        if (recordComboSpend && terminal === "failed" && payload && typeof payload === "object") {
+          const source = "response" in payload ? payload.response : payload;
+          const usage = source && typeof source === "object" && "usage" in source
+            ? usageFromResponsesPayload(source.usage) : undefined;
+          if (usage) recordComboSpend(usage);
+        }
         // The client boundary accepts a terminal by event type, even without a
         // response object. Such a terminal must permanently decline recall.
         if (terminal === "completed" && payload && typeof payload === "object"
@@ -799,6 +809,7 @@ export async function preparePassthroughExchange(
       beginDaybreakObservation(logCtx, sent.outboundDaybreakBlue === true && isCanonicalOpenAiForwardProvider(route.provider));
     const recordPhysicalSend = (next?: () => void) => replayGuard.sendHandler(() => {
       next?.();
+      if (options.comboAttempt) recordComboSpend = captureCurrentPhysicalSendUsage();
       recordDaybreakSend(request);
     });
     const onWireSend = createPacingDispatchObserver(config, route, admissionState, parsed, () => request);
