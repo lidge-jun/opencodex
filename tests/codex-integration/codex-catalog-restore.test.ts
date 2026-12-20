@@ -182,6 +182,22 @@ describe("Codex catalog restore", () => {
     expect(JSON.parse(projected.stdout)).toEqual([["gpt-5.6-sol"], [], ["gpt-5.6-sol"], true]);
   });
 
+  test("hub preserves an enabled physical combo provider", () => {
+    const projected = runScript(codexHome, opencodexHome, `
+      import { loadConfig } from "./src/config";
+      import { projectHubDiscoveries, catalogProjectionKey } from "./src/server/catalog-download";
+      const config = { ...loadConfig(), runtimeRole: "hub", combos: {} };
+      const enabled = { ...config, providers: { ...config.providers, combo: { disabled: false } } };
+      const catalog = { models: [{ slug: "combo/test", description: "Routed via opencodex → combo (test)." }] };
+      const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
+      console.log(JSON.stringify([rows(enabled), rows({ ...enabled, disabledModels: ["combo/test"] }),
+        rows({ ...enabled, providers: { ...enabled.providers, combo: { disabled: true } } }),
+        catalogProjectionKey(config) !== catalogProjectionKey(enabled)]));
+    `);
+    expect(projected.status).toBe(0);
+    expect(JSON.parse(projected.stdout)).toEqual([["combo/test"], [], [], true]);
+  });
+
   test("hub preservation requires positive evidence that native Codex has no binding", () => {
     const path = join(codexHome, "config.toml");
     expect(codexPaths.hasUnboundCodexCatalog(path)).toBe(true);

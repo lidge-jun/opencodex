@@ -1,4 +1,4 @@
-import { comboDisabledModelSelectors, comboPublicModelId } from "../combos/identifiers";
+import { comboDisabledModelSelectors, comboPublicModelId, preservesPhysicalComboProvider } from "../combos/identifiers";
 import { hasOcxComboAuthorship } from "../codex/catalog/ownership";
 import { visibleAccountReplacementNatives, restoreAccountHiddenBareNatives } from "../codex/catalog/account-replacement-visibility";
 import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omission";
@@ -45,7 +45,7 @@ function enabledComboSlugs(config: OcxConfig): string[] {
 export function catalogProjectionKey(config: OcxConfig): string {
   if (config.runtimeRole !== "hub") return "persisted";
   return JSON.stringify(["hub", discoveredNativeModelsGeneration(), nativeContextLimits(config),
-    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), enabledComboSlugs(config),
+    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), enabledComboSlugs(config), preservesPhysicalComboProvider(config),
     [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
     config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
@@ -106,10 +106,11 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const selectors = shouldIncludeAccountBoundNativeOpenAi(config) ? visibleCodexAccountSelectors(config) : [];
   const eligibleSelectors = new Set(selectors);
   const disabledProviders = new Set(disabledProviderNames(config));
+  const physicalCombo = preservesPhysicalComboProvider(config);
   const combos = new Set(enabledComboSlugs(config));
   const retained = (catalog.models ?? []).flatMap(entry => {
     const slug = String(entry.slug);
-    if (isNativeAliasCatalogEntry(entry) || hasOcxComboAuthorship(entry)) {
+    if (isNativeAliasCatalogEntry(entry) || (!physicalCombo && hasOcxComboAuthorship(entry))) {
       return combos.has(slug) ? [entry] : [];
     }
     const native = trustedAccountBoundNativeCatalogSlug(entry);
