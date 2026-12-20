@@ -1,3 +1,4 @@
+import { useWindowFakeTimers } from "./helpers/window-fake-timers";
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
@@ -52,6 +53,7 @@ beforeEach(() => {
   clearClientResourceStoresForTests();
   jest.useFakeTimers({ now: 1_700_000_000_000 });
   testWindow = new Window({ url: "http://localhost/#providers" });
+  useWindowFakeTimers(testWindow);
   Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
   Object.defineProperties(globalThis, {
     document: { configurable: true, value: testWindow.document },
