@@ -133,7 +133,7 @@ El `provider` de un destino puede ser un selector configurado en `codexAccountNa
 }
 ```
 
-Dos selectores pueden apuntar al mismo modelo en cuentas distintas; la validación de duplicados separa vinculaciones diferentes, mientras que los destinos repetidos `provider/model` normales siguen siendo duplicados. Una cuenta ausente, eliminada, pausada, agotada, en enfriamiento, pendiente de reautenticación o inutilizable se trata como no disponible y solo permite el failover a otro destino del combo, nunca a la cuenta predeterminada ni a otra cuenta dentro del mismo destino. La cuenta resuelta queda fijada durante el envío; cambiar el mapeo se aplica en la siguiente solicitud y quitar el selector deja el destino no disponible. Los destinos de proveedor físico no cambian.
+Dos selectores pueden apuntar al mismo modelo en cuentas distintas; la validación de duplicados separa vinculaciones diferentes, mientras que los destinos repetidos `provider/model` normales siguen siendo duplicados. Una cuenta ausente, eliminada, pausada, agotada, en enfriamiento, pendiente de reautenticación o inutilizable se trata como no disponible y solo permite el failover a otro destino del combo, nunca a la cuenta predeterminada ni a otra cuenta dentro del mismo destino. La cuenta resuelta queda fijada durante el envío; cambiar el mapeo se aplica en la siguiente solicitud; quitar el selector de la configuración guardada hace que falle la validación del combo y que el cargador lo descarte, igual que con cualquier proveedor de destino no configurado. Los destinos de proveedor físico no cambian.
 
 <a id="compaction-after-switching-combos"></a>
 

@@ -161,7 +161,7 @@ Bir hedefin `provider` alanı fiziksel bir sağlayıcı anahtarı yerine `codexA
 }
 ```
 
-İki seçici aynı modeli farklı hesaplarda adresleyebilir; yinelenen doğrulama farklı bağlamaları ayırır, ancak normal tekrarlanan `provider/model` hedefleri yine yinelenen sayılır. Hesap eksik, kaldırılmış, duraklatılmış, tükenmiş, bekleme süresinde, yeniden kimlik doğrulama gerektiriyor veya kullanılamıyorsa hedef kullanılamaz sayılır ve yalnızca başka bir kombo hedefine yük devreder; varsayılan hesaba veya aynı hedef içindeki başka bir hesaba asla geçmez. Çözülen hesap gönderim boyunca sabit kalır; eşleme değişikliği sonraki istekte uygulanır ve seçici kaldırılırsa hedef geri gelene kadar kullanılamaz. Fiziksel sağlayıcı hedefleri değişmez.
+İki seçici aynı modeli farklı hesaplarda adresleyebilir; yinelenen doğrulama farklı bağlamaları ayırır, ancak normal tekrarlanan `provider/model` hedefleri yine yinelenen sayılır. Hesap eksik, kaldırılmış, duraklatılmış, tükenmiş, bekleme süresinde, yeniden kimlik doğrulama gerektiriyor veya kullanılamıyorsa hedef kullanılamaz sayılır ve yalnızca başka bir kombo hedefine yük devreder; varsayılan hesaba veya aynı hedef içindeki başka bir hesaba asla geçmez. Çözülen hesap gönderim boyunca sabit kalır; eşleme değişikliği sonraki istekte uygulanır; seçici kayıtlı yapılandırmadan kaldırılırsa kombo doğrulaması başarısız olur ve yükleyici, yapılandırılmamış herhangi bir hedef sağlayıcıda olduğu gibi bu komboyu düşürür. Fiziksel sağlayıcı hedefleri değişmez.
 
 ## Bir strateji seçin
 

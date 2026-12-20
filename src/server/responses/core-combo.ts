@@ -88,9 +88,10 @@ import {
 import { runWithSendAdmission } from "./send-admission";
 import { canDescribeComboImages } from "./request-sidecar-auth";
 import {
-  captureRouteStaticPolicy, comboDestinationQuotaExhausted, comboRouteDecisionTrace, resolvedComboDestination, routeComboTargetModel, routeConcreteModel, type RouteResult,
+  captureRouteStaticPolicy, comboDestinationQuotaExhausted, comboRouteDecisionTrace, resolvedComboDestination, routeConcreteModel, type RouteResult,
 } from "../../router";
-import { resolveComboTargetProvider } from "../../combos/target-provider";
+import { resolveComboTargetProvider, type ComboCodexAccountBinding } from "../../combos/target-provider";
+import { admittedBindingSelectionConfig, boundComboTargetRoute, captureComboTargetBindings, routeAdmittedComboTarget, withComboTargetBinding } from "./combo-target-binding";
 import { memoryModelRouteReason } from "./memory-models";
 import { poolAccountProviderLabel } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
@@ -251,6 +252,7 @@ function eligibleJevComboChoices(
   eligible: (target: NonNullable<ReturnType<typeof getCombo>>["targets"][number]) => boolean,
   now: number,
   cooldownReprobeTargets?: ComboPick["cooldownReprobeTargets"],
+  bindingForTarget?: (target: Pick<{ provider: string; model: string }, "provider" | "model">) => ComboCodexAccountBinding | undefined,
 ): JevComboChoice[] {
   const combo = getCombo(config, comboId);
   if (!combo) return [];
@@ -266,10 +268,11 @@ function eligibleJevComboChoices(
     excluded.add(key);
     // The TypeSafe row owns a decision credential, not an inference transport.
     if (pick.target.provider === JEV_PROVIDER_ID) continue;
-    const identity = jevChoiceEfforts(config, pick.target, combo.decisionQuotaSignals === true);
+    const codexAccountBinding = bindingForTarget?.(pick.target);
+    const identity = jevChoiceEfforts(config, pick.target, combo.decisionQuotaSignals === true, codexAccountBinding);
     if (!identity) continue;
     choices.push({
-      pick: { ...pick, attempted: [key] },
+      pick: { ...pick, attempted: [key], ...(codexAccountBinding ? { codexAccountBinding } : {}) },
       candidate: {
         key,
         provider: pick.target.provider,
@@ -320,6 +323,8 @@ export async function executeComboResponses(
   // capabilities, sidecars, protocols or the roster apply to the next request. Only spend
   // authority is read live, from the root config that management writes replace.
   const admissionSnapshot = snapshotComboAdmission(config, comboId);
+  const admittedBindings = captureComboTargetBindings(admissionSnapshot.codexAccountNamespaces, combo.targets);
+  const selectionConfig = admittedBindingSelectionConfig(config, admittedBindings);
   // Every image probe and the child it admits plan with these request-start sidecar settings.
   const comboVisionSidecar = { settings: admissionSnapshot.vision };
   const liveConfig = advisorPlanRootConfig(config);
@@ -395,7 +400,7 @@ export async function executeComboResponses(
     requestedPreviousId.trim().length > 0 ? (unresolvedPrevious ? "unexpanded" : "chained") : "none");
   // Live metered consent, checked before every paid send.
   const maySpendOnTarget = (target: (typeof combo.targets)[number], route?: ReturnType<typeof routeConcreteModel>): boolean =>
-    !comboTargetRequiresConsent(config, target, combo.quotaOnlyFallback === true, route)
+    !comboTargetRequiresConsent(config, target, combo.quotaOnlyFallback === true, route ?? boundComboTargetRoute(config, admittedBindings, target))
     || admissionMayUseMeteredComboTargets(liveConfig, options.admission, liveConfig.combos?.[comboId]);
   const mayUseTarget = (target: (typeof combo.targets)[number]): boolean =>
     maySpendOnTarget(target) && (combo.strategy !== "jev" || target.provider !== JEV_PROVIDER_ID);
@@ -425,7 +430,7 @@ export async function executeComboResponses(
   });
   const reasoningReplayEligible = (target: (typeof combo.targets)[number]): boolean => {
     try {
-      const route = routeComboTargetModel(config, target);
+      const route = routeAdmittedComboTarget(config, admittedBindings, target);
       const unavailable = mandatoryResponsesReasoningReplayUnavailable({
         body,
         clientThreadId: reasoningReplayConversationId,
@@ -458,7 +463,7 @@ export async function executeComboResponses(
     const provider = resolveComboTargetProvider(config, target).provider;
     if (!provider || provider.disabled === true) return false;
     try {
-      const route = routeComboTargetModel(config, target);
+      const route = routeAdmittedComboTarget(config, admittedBindings, target);
       return isCanonicalOpenAiForwardProvider(route.provider);
     } catch {
       return false;
@@ -473,7 +478,7 @@ export async function executeComboResponses(
       const selector = `${target.provider}/${target.model}`, { fastRow, effortRow } = parseSyntheticRowId(selector, config);
       const route = fastRow || effortRow
         ? routeConcreteModel(config, fastRow?.baseId ?? effortRow!.baseId)
-        : routeComboTargetModel(config, target);
+        : routeAdmittedComboTarget(config, admittedBindings, target);
       const modelId = resolveOpenAiVirtualModel(route.providerName, route.modelId)?.wireModelId ?? route.modelId;
       const inboundWire = options.inboundWire ?? "responses";
       const policy = captureRouteStaticPolicy(route.providerName, modelId, route.provider,
@@ -509,7 +514,7 @@ export async function executeComboResponses(
     console.warn("[opencodex] combo has no image-capable target; images will be omitted");
   const resolveCapabilityRoute = (target: Pick<(typeof combo.targets)[number], "provider" | "model">) => {
     try {
-      const route = routeComboTargetModel(config, target);
+      const route = routeAdmittedComboTarget(config, admittedBindings, target);
       const provider = resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, options.inboundWire);
       return { ...route, provider };
     } catch { return undefined; }
@@ -573,7 +578,7 @@ export async function executeComboResponses(
       : !visionRejectedTargets.has(targetKey(target)) && capability.eligible(target));
   // Operator denials exclude a member from selection like a disabled provider does; the refusal
   // itself is owed only when no permitted destination remains, and echoes the caller's label.
-  const denial = comboDenialPolicy(config, responseModel, logCtx);
+  const denial = comboDenialPolicy(config, responseModel, logCtx, target => routeAdmittedComboTarget(config, admittedBindings, target));
   const comboMembers = comboBilledMembers(combo.targets);
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
     payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
@@ -640,7 +645,7 @@ export async function executeComboResponses(
   const initialNow = Date.now();
   const toolLoopLane = comboToolLoopLane(req.headers, combo.quotaOnlyFallback === true, options.claudeBridgePoolSession);
   const quotaExhausted = combo.quotaOnlyFallback
-    ? (target: (typeof combo.targets)[number], now: number) => comboDestinationQuotaExhausted(config, target, now) : undefined;
+    ? (target: (typeof combo.targets)[number], now: number) => comboDestinationQuotaExhausted(selectionConfig, target, now) : undefined;
   let blockedByConsent = false;
   const pickWithWait = (pickOptions: {
     exclude?: Iterable<string>;
@@ -651,7 +656,7 @@ export async function executeComboResponses(
     now?: number;
   }) => {
     blockedByConsent = false;
-    return pickComboTargetWithWait(config, comboId, {
+    return pickComboTargetWithWait(selectionConfig, comboId, {
       ...pickOptions,
       quotaExhausted,
       eligible: target => {
@@ -661,7 +666,7 @@ export async function executeComboResponses(
       },
       waitForCooldownMs: combo.waitForCooldownMs,
       abortSignal: options.abortSignal,
-    });
+    }).then(pick => withComboTargetBinding(admittedBindings, pick));
   };
   // An in-flight tool loop stays on the target that issued its calls while that target is still
   // selectable (#7298). Override routes never record a lane target, so they never pin either.
@@ -670,7 +675,7 @@ export async function executeComboResponses(
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
   // A quota-only pin that only lacks paid-call consent is refused for consent, as a new turn is.
   let pinBlockedByConsent = false;
-  const toolLoopPin = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
+  const toolLoopPinRaw = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
     ? undefined
     : toolLoopPinnedPick({
       config,
@@ -685,6 +690,7 @@ export async function executeComboResponses(
       quotaExhausted,
       now: initialNow,
     });
+  const toolLoopPin = withComboTargetBinding(admittedBindings, toolLoopPinRaw);
   if (toolLoopPin === "quota-exhausted") {
     return options.abortSignal?.aborted ? clientCancelledResponse() : toolLoopQuotaExhaustedResponse();
   }
@@ -797,7 +803,7 @@ export async function executeComboResponses(
       if (!maySpendOnTarget(target)) return false;
       if (!scope) return true;
       try {
-        return routeAllowedByScope(scope, routeComboTargetModel(config, target));
+        return routeAllowedByScope(scope, routeAdmittedComboTarget(config, admittedBindings, target));
       } catch (error) {
         if (error instanceof ModelDeniedError) { denial.observe(error); }
         return false;
@@ -805,8 +811,9 @@ export async function executeComboResponses(
     };
     // The decision call is a paid send: offer only members that live consent and scope still admit.
     const decisionScope = currentAdmissionScope();
-    const choices = eligibleJevComboChoices(config, comboId,
-      target => targetEligible(target) && spendAllowed(decisionScope)(target), Date.now(), pick.cooldownReprobeTargets);
+    const bindingForTarget = (target: Pick<{ provider: string; model: string }, "provider" | "model">) => admittedBindings.get(targetKey(target));
+    const choices = eligibleJevComboChoices(selectionConfig, comboId,
+      target => targetEligible(target) && spendAllowed(decisionScope)(target), Date.now(), pick.cooldownReprobeTargets, bindingForTarget);
     const first = choices[0];
     if (!first) {
       return comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
@@ -927,8 +934,8 @@ export async function executeComboResponses(
       // the key's current scope. Capability edits made meanwhile apply to the next request.
       let currentChoices: typeof choices;
       try {
-        const available = new Set(eligibleJevComboChoices(requestStartComboConfig(config, comboId, admissionSnapshot.rawCombo),
-          comboId, spendAllowed(currentAdmissionScope()), Date.now(), pick.cooldownReprobeTargets)
+        const available = new Set(eligibleJevComboChoices(requestStartComboConfig(selectionConfig, comboId, admissionSnapshot.rawCombo),
+          comboId, spendAllowed(currentAdmissionScope()), Date.now(), pick.cooldownReprobeTargets, bindingForTarget)
           .map(choice => choice.candidate.key));
         currentChoices = choices.filter(choice => available.has(choice.candidate.key));
       } catch {
@@ -1762,7 +1769,7 @@ export async function executeComboResponses(
           eligible: target => {
             if (!recoveryEligible(target)) return false;
             try {
-              const route = routeComboTargetModel(config, target);
+              const route = routeAdmittedComboTarget(config, admittedBindings, target);
               return route.codexAccountMode === undefined
                 && !isCanonicalOpenAiForwardProvider(route.provider);
             } catch {
@@ -1859,7 +1866,7 @@ export async function executeComboResponses(
       config, failureProviderName, failure.response.status, failedAccount, failureNow,
     );
     const codexLocalRefusal = isCodexAccountCooldownResponse(failure.response);
-    const nextPick = advanceComboAfterFailure(config, pick, {
+    const nextPick = advanceComboAfterFailure(selectionConfig, pick, {
       quotaExhausted,
       retryAfter: poolLocalRefusal || codexLocalRefusal ? undefined : failure.retryAfter,
       resetAt: codexLocalRefusal ? undefined : failure.resetAt,
@@ -1896,7 +1903,7 @@ export async function executeComboResponses(
         now: failureNow,
       });
     if (nextPick) {
-      pick = nextPick;
+      pick = withComboTargetBinding(admittedBindings, nextPick);
     } else {
       pick = await pickWithWait({
         exclude: pick.attempted,

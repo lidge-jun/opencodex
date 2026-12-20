@@ -8,14 +8,14 @@ import { codexAccountUnusableReason } from "../codex/account-usability";
 import { isCodexAccountPaused } from "../codex/account-pause";
 import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot } from "../codex/routing/health-store";
 import { isCodexAccountHeldAtUsageLimit } from "../codex/routing/selection";
-import { comboAccountNamespaceTargetUsable, resolveComboTargetProvider } from "./target-provider";
+import { comboAccountNamespaceTargetUsable, resolveComboTargetProvider, type ComboCodexAccountBinding } from "./target-provider";
 import {
   clearComboTargetCooldownIfUnchanged,
   comboTargetCooldownRevision,
   comboTargetCooldownStatus,
   strictComboTargetCooldown,
   coolComboTarget,
-  earliestComboCooldown,
+  comboTargetCooldownExpiry,
   isComboTargetInCooldown,
   snapshotComboQuotaCooldowns as snapshotTargetQuotaCooldowns,
   type ComboFailureCooldownScope,
@@ -36,6 +36,8 @@ export interface ComboPick {
   writerGeneration: number;
   /** Cooled targets this request alone may probe, each bound to the cooldown write it reserved. */
   cooldownReprobeTargets?: Record<string, number>;
+  /** Admitted Codex account binding carried from selection through dispatch. */
+  codexAccountBinding?: ComboCodexAccountBinding;
 }
 
 // Route picks can be projected into diagnostics. Keep credential evidence off their shape.
@@ -146,9 +148,8 @@ function codexAccountTargetExclusionReason(
     return "account unavailable";
   }
   if (isCodexAccountHeldAtUsageLimit(config, accountId, now)) return "quota exhausted";
-  if (getCodexQuotaHealthSnapshot(accountId, codexQuotaScopeForModel(model), now) !== null) {
-    return "quota exhausted";
-  }
+  const cooldown = getCodexQuotaHealthSnapshot(accountId, codexQuotaScopeForModel(model), now);
+  if (cooldown !== null) return cooldown.cooldownSource === "reset-derived" ? "quota exhausted" : "cooldown";
   return undefined;
 }
 
@@ -172,6 +173,54 @@ function providerExclusionReason(config: OcxConfig, target: OcxComboTarget, now:
 
 function targetProviderIsUsable(config: OcxConfig, target: OcxComboTarget, now: number): boolean {
   return providerExclusionReason(config, target, now) === undefined;
+}
+
+/** Whether an already-admitted namespace binding is still live and usable for this target. */
+export function comboCodexAccountBindingUsable(
+  config: OcxConfig,
+  target: Pick<OcxComboTarget, "provider" | "model">,
+  binding: ComboCodexAccountBinding,
+  now = Date.now(),
+): boolean {
+  const live = resolveComboTargetProvider(config, target);
+  if (!live.namespaced || live.codexAccountNamespace !== binding.namespace) return false;
+  if (!comboAccountNamespaceTargetUsable(live, target)) return false;
+  return codexAccountTargetExclusionReason(config, binding.accountId, target.model, now) === undefined;
+}
+
+/** A target is waitable when its only current exclusion is a bounded cooldown. */
+function comboTargetWaitExpiry(
+  config: OcxConfig,
+  comboId: string,
+  target: OcxComboTarget,
+  now: number,
+): number | undefined {
+  const resolved = resolveComboTargetProvider(config, target);
+  if (!resolved.provider || resolved.provider.disabled === true) return undefined;
+  const targetExpiry = comboTargetCooldownExpiry(comboId, target, now);
+  if (!resolved.namespaced) return targetProviderIsUsable(config, target, now) ? targetExpiry : undefined;
+  if (!resolved.codexAccountId || !comboAccountNamespaceTargetUsable(resolved, target)) return undefined;
+  const reason = codexAccountTargetExclusionReason(config, resolved.codexAccountId, target.model, now);
+  if (reason === "account unavailable") return undefined;
+  if (reason === undefined) return targetExpiry;
+  if (reason === "quota exhausted" && isCodexAccountHeldAtUsageLimit(config, resolved.codexAccountId, now)) return undefined;
+  const accountExpiry = getCodexQuotaHealthSnapshot(
+    resolved.codexAccountId, codexQuotaScopeForModel(target.model), now,
+  )?.cooldownUntil;
+  if (typeof accountExpiry !== "number" || !Number.isFinite(accountExpiry) || accountExpiry <= now) return undefined;
+  return Math.max(accountExpiry, targetExpiry ?? 0);
+}
+
+function earliestWaitCooldown(
+  targets: Iterable<{ target: NormalizedComboTarget; cooldownUntil: number }>,
+): { expiry: number; target: NormalizedComboTarget } | undefined {
+  let earliest: { expiry: number; target: NormalizedComboTarget } | undefined;
+  for (const entry of targets) {
+    if (earliest === undefined || entry.cooldownUntil < earliest.expiry) {
+      earliest = { expiry: entry.cooldownUntil, target: entry.target };
+    }
+  }
+  return earliest;
 }
 
 function comboQuotaBinding(config: OcxConfig, target: OcxComboTarget): string | undefined {
@@ -844,14 +893,12 @@ export async function pickComboTargetWithWait(
     });
     if (normalPick) return normalPick;
 
-    const waitable = policyCombo.targets.filter(target =>
-      !target.lastResort
-      && targetProviderIsUsable(config, target, now)
-      && !excluded.has(targetKey(target))
-      && isComboTargetInCooldown(comboId, target, now)
-      && (customEligible?.(target) ?? true),
-    );
-    const soonest = earliestComboCooldown(comboId, waitable, now);
+    const waitable = policyCombo.targets.flatMap(target => {
+      if (target.lastResort || excluded.has(targetKey(target)) || !(customEligible?.(target) ?? true)) return [];
+      const cooldownUntil = comboTargetWaitExpiry(config, comboId, target, now);
+      return cooldownUntil !== undefined && cooldownUntil > now ? [{ target, cooldownUntil }] : [];
+    });
+    const soonest = earliestWaitCooldown(waitable);
     const normalDelay = soonest === undefined ? undefined : soonest.expiry - now;
     if (normalDelay !== undefined && normalDelay <= options.waitForCooldownMs) {
       console.warn(
@@ -894,13 +941,12 @@ export async function pickComboTargetWithWait(
   if (pick || remainingWaitMs <= 0 || options.abortSignal?.aborted) return pick;
   const combo = getCombo(config, comboId);
   if (!combo) throw new UnknownComboError(comboId);
-  const waitingTargets = combo.targets.filter(target =>
-    targetProviderIsUsable(config, target, clock)
-    && !excluded.has(targetKey(target))
-    && isComboTargetInCooldown(comboId, target, clock)
-    && (customEligible?.(target) ?? true),
-  );
-  const earliest = earliestComboCooldown(comboId, waitingTargets, clock);
+  const waitingTargets = combo.targets.flatMap(target => {
+    if (excluded.has(targetKey(target)) || !(customEligible?.(target) ?? true)) return [];
+    const cooldownUntil = comboTargetWaitExpiry(config, comboId, target, clock);
+    return cooldownUntil !== undefined && cooldownUntil > clock ? [{ target, cooldownUntil }] : [];
+  });
+  const earliest = earliestWaitCooldown(waitingTargets);
   if (earliest === undefined) return null;
   const delay = earliest.expiry - clock;
   if (delay > remainingWaitMs) return null;

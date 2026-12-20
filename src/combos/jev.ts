@@ -84,7 +84,7 @@ export interface JevCandidate {
   modelProfile?: string;
   quota?: JevQuotaSignal;
   /** Internal native identity from ordinary routing; never replaces the configured allowlist. */
-  quotaIdentity?: { provider: string; model: string } | null;
+  quotaIdentity?: { provider: string; model: string; codexAccountId?: string } | null;
 }
 
 /**

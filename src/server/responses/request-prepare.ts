@@ -106,7 +106,7 @@ import {
   captureRouteStaticPolicy,
   comboDestinationQuotaExhausted,
   previewRouteModel,
-  resolvedComboDestination, routeComboTargetModel,
+  resolvedComboDestination, routeComboTargetModel, routeBoundComboChildModel,
   routeConcreteModel, routeCompactionModel, routeModel,
   NoEligiblePolicyCandidateError,
   AnthropicSecondaryInstanceUnavailableError,
@@ -899,11 +899,12 @@ export async function prepareResponsesRequest(
     // may fall back to the configured default provider; combo attempts and the
     // later fallback/recovery re-routes keep the ordinary reservation.
     const routeInbound = (modelId: string) => {
-      const resolved = concreteSelection
-        ? routeConcreteModel(config, modelId)
-        : parsed._compactionRequest === true
-          ? routeCompactionModel(config, modelId, routeEvidence(options, parsed))
-          : routeSelector(modelId);
+      const resolved = routeBoundComboChildModel(config, modelId, options.comboExpectedCodexAccount)
+        ?? (concreteSelection
+          ? routeConcreteModel(config, modelId)
+          : parsed._compactionRequest === true
+            ? routeCompactionModel(config, modelId, routeEvidence(options, parsed))
+            : routeSelector(modelId));
       // A Pool 2 selector may leave Pool 2 only through an operator-configured cross-provider
       // blocked-model redirect, which the router marks as a credential-domain rewrite. Any other
       // destination means the selector fell through to default resolution, which stays refused.

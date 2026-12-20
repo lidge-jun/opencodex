@@ -155,9 +155,9 @@ different bindings while repeated ordinary `provider/model` targets stay duplica
 whose account is missing, removed, paused, spent, cooling, reauthenticating or otherwise unusable
 is treated as unavailable and fails over only to another combo target, never to the default
 account or another account inside the same target. The resolved account stays pinned through
-dispatch. Changing a namespace mapping applies to the next request, and removing the selector
-makes the target unavailable until it is restored. Physical-provider targets keep their existing
-behavior.
+dispatch. Changing a namespace mapping applies to the next request. Removing the selector from
+saved configuration fails combo validation and the loader drops that combo, as with any
+unconfigured target provider. Physical-provider targets keep their existing behavior.
 
 ## Compaction after switching combos
 

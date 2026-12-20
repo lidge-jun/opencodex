@@ -143,7 +143,7 @@ export function jevSessionPinScope(args: {
       if (quota && candidate.quotaIdentity !== null) {
         const identity = candidate.quotaIdentity ?? candidate;
         const tiers = normalizeJevQuotaTiers(quota.tiers) ?? JEV_QUOTA_DEFAULT_TIERS;
-        const signal = jevQuotaSignalForTarget(quota.config, identity.provider, identity.model, at, tiers);
+        const signal = jevQuotaSignalForTarget(quota.config, identity.provider, identity.model, at, tiers, candidate.quotaIdentity?.codexAccountId);
         if (signal.tier === "nearly_exhausted") return release("quota_nearly_exhausted");
       }
       return {

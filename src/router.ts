@@ -12,8 +12,8 @@ import {
   type ComboPick,
 } from "./combos";
 import type { NormalizedComboConfig } from "./combos/types";
-import { cachedProviderQuotaIsExhausted } from "./combos/resolve";
-import { resolveComboTargetProvider } from "./combos/target-provider";
+import { cachedProviderQuotaIsExhausted, comboCodexAccountBindingUsable } from "./combos/resolve";
+import { resolveComboTargetProvider, type ComboCodexAccountBinding } from "./combos/target-provider";
 import { openCodeGoSkipsSharedAllowance } from "./providers/opencode-go-allowance";
 import { getCachedProviderRoutingQuota } from "./providers/quota-routing-cache";
 import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot } from "./codex/routing/health-store";
@@ -797,14 +797,26 @@ function routeComboTargetInternal(
   target: { provider: string; model: string },
   preview: boolean,
   redirectState: BlockedModelRedirectState,
+  codexAccountBinding?: ComboCodexAccountBinding,
 ): RouteResult {
   const provider = resolveComboTargetProvider(config, target);
   if (!provider.provider) {
-    if (provider.namespaced) throw new NoEnabledOpenAiProviderError(target.model);
+    if (provider.namespaced || codexAccountBinding) throw new NoEnabledOpenAiProviderError(target.model);
     throw new Error(`Combo target provider is not configured: ${target.provider}`);
   }
+  if (codexAccountBinding && !comboCodexAccountBindingUsable(config, target, codexAccountBinding)) {
+    throw new Error(`Combo target Codex account namespace "${target.provider}" binding is unavailable`);
+  }
   const routed = routeModelInternal(
-    config,
+    codexAccountBinding
+      ? {
+          ...config,
+          codexAccountNamespaces: {
+            ...(config.codexAccountNamespaces ?? {}),
+            [codexAccountBinding.namespace]: codexAccountBinding.accountId,
+          },
+        }
+      : config,
     `${target.provider}/${target.model}`,
     true,
     undefined,
@@ -812,7 +824,12 @@ function routeComboTargetInternal(
     preview,
     redirectState,
   );
-  if (provider.namespaced && (routed.codexAccountNamespace !== provider.codexAccountNamespace
+  if (codexAccountBinding) {
+    if (routed.codexAccountNamespace !== codexAccountBinding.namespace
+      || routed.codexAccountId !== codexAccountBinding.accountId) {
+      throw new Error(`Combo target Codex account namespace "${target.provider}" did not resolve to its bound account`);
+    }
+  } else if (provider.namespaced && (routed.codexAccountNamespace !== provider.codexAccountNamespace
     || routed.codexAccountId !== provider.codexAccountId)) {
     throw new Error(`Combo target Codex account namespace "${target.provider}" did not resolve to its bound account`);
   }
@@ -823,9 +840,22 @@ function routeComboTargetInternal(
 export function routeComboTargetModel(
   config: OcxConfig,
   target: { provider: string; model: string },
+  codexAccountBinding?: ComboCodexAccountBinding,
 ): RouteResult {
   const modelId = `${target.provider}/${target.model}`;
-  return routeComboTargetInternal(config, target, false, { visited: new Set<string>(), edges: 0, requestedModel: modelId });
+  return routeComboTargetInternal(config, target, false,
+    { visited: new Set<string>(), edges: 0, requestedModel: modelId }, codexAccountBinding);
+}
+
+/** Resolve a bridged Combo child against the account binding admitted by its parent. */
+export function routeBoundComboChildModel(
+  config: OcxConfig,
+  modelId: string,
+  expected: ComboCodexAccountBinding | undefined,
+): RouteResult | undefined {
+  if (!expected || !modelId.startsWith(`${expected.namespace}/`)) return undefined;
+  return routeComboTargetModel(config,
+    { provider: expected.namespace, model: modelId.slice(expected.namespace.length + 1) }, expected);
 }
 
 /** True when this combo member's RESOLVED destination is denied by the operator policy. */

@@ -3,6 +3,19 @@ import { isBareOpenAiFamilyModel } from "../codex/control-plane-models";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import type { OcxComboTarget, OcxConfig, OcxProviderConfig } from "../types";
 
+export interface ComboCodexAccountBinding {
+  readonly namespace: string;
+  readonly accountId: string;
+}
+
+export function comboCodexAccountBindingForTarget(
+  namespaces: unknown,
+  provider: string,
+): ComboCodexAccountBinding | undefined {
+  const accountId = codexAccountNamespaceAccountId(namespaces, provider);
+  return accountId === undefined ? undefined : { namespace: provider, accountId };
+}
+
 export interface ResolvedComboTargetProvider {
   /** True when the target names a configured Codex account namespace. */
   readonly namespaced: boolean;

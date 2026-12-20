@@ -14,6 +14,7 @@ import * as disk from "../../src/codex/quota";
 import * as keys from "../../src/providers/api-key-resolve";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
 import type { OcxConfig } from "../../src/types";
+import { jevChoiceEfforts } from "../../src/server/responses/jev-combo-choice";
 
 const now = 2_000_000_000_000;
 /** Build a weekly decision window with the given percentage. */
@@ -134,6 +135,46 @@ describe("loaded quota evidence", () => {
     publishCodexDecisionQuota("a", 1, credits, now + 1);
     expect(jevQuotaSignalForTarget(config, "openai", "gpt-6-astra", now + 1).tier).toBe("nearly_exhausted");
     expect(jevQuotaSignalForTarget(config, "openai", "gpt-6-astra", now + JEV_QUOTA_SIGNAL_MAX_AGE_MS + 1).tier).toBe("unknown");
+  });
+  test("bound Codex namespace targets read only their own account quota", () => {
+    const model = "gpt-5.6-sol";
+    config.providers.openai = {
+      adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward",
+      codexAccountMode: "pool", modelReasoningEfforts: { [model]: ["low", "high"] },
+    };
+    config.codexAccounts = [
+      { id: "team-a-account", isMain: false, email: "a@example.test" },
+      { id: "team-b-account", isMain: false, email: "b@example.test" },
+    ];
+    config.codexAccountNamespaces = { "team-a": "team-a-account", "team-b": "team-b-account" };
+    publishDecisionQuotaRoster("codex", [
+      { id: "team-a-account", generation: 1, usable: true },
+      { id: "team-b-account", generation: 1, usable: true },
+    ]);
+    const high = { weeklyPercent: 95 }, low = { weeklyPercent: 10 };
+    bindRawCodexDecisionResets(high, { short: undefined, weekly: undefined, monthly: undefined }, now);
+    bindRawCodexDecisionResets(low, { short: undefined, weekly: undefined, monthly: undefined }, now);
+    publishCodexDecisionQuota("team-a-account", 1, high, now);
+    publishCodexDecisionQuota("team-b-account", 1, low, now);
+    const targetA = { provider: "team-a", model };
+    const targetB = { provider: "team-b", model };
+    const choicesA = jevChoiceEfforts(config, targetA, true);
+    const choicesB = jevChoiceEfforts(config, targetB, true);
+    expect(choicesA?.quotaIdentity).toMatchObject({ provider: "openai", model, codexAccountId: "team-a-account" });
+    expect(choicesB?.quotaIdentity).toMatchObject({ provider: "openai", model, codexAccountId: "team-b-account" });
+    const rows: JevCandidate[] = [
+      { key: `team-a/${model}`, provider: "team-a", model, reasoningEfforts: choicesA?.reasoningEfforts ?? [], quotaIdentity: choicesA?.quotaIdentity },
+      { key: `team-b/${model}`, provider: "team-b", model, reasoningEfforts: choicesB?.reasoningEfforts ?? [], quotaIdentity: choicesB?.quotaIdentity },
+    ];
+    expect(jevQuotaCandidates({
+      config, body: {}, candidates: rows, fallback: { targetKey: rows[0]!.key, effort: "low" },
+      now: () => now, decisionQuotaSignals: true,
+    }).map(row => row.quota?.tier)).toEqual(["nearly_exhausted", "healthy"]);
+    expect(jevQuotaSignalForTarget(config, "openai", model, now, undefined, "team-a-account").tier).toBe("nearly_exhausted");
+    expect(jevQuotaSignalForTarget(config, "openai", model, now, undefined, "team-b-account").tier).toBe("healthy");
+    config.providers.openai = { ...config.providers.openai, codexAccountMode: "direct" };
+    expect(jevQuotaSignalForTarget(config, "openai", model, now, undefined, "team-a-account").tier).toBe("nearly_exhausted");
+    expect(jevQuotaSignalForTarget(config, "openai", model, now).tier).toBe("unknown");
   });
 });
 

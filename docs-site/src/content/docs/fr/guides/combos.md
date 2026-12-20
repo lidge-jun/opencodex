@@ -125,7 +125,7 @@ Le `provider` d’une cible peut nommer un sélecteur configuré dans `codexAcco
 }
 ```
 
-Deux sélecteurs peuvent viser le même modèle sur des comptes différents ; la validation des doublons distingue les liaisons différentes, tandis que les cibles répétées `provider/model` ordinaires restent des doublons. Un compte absent, supprimé, en pause, épuisé, en refroidissement, en réauthentification ou inutilisable est considéré comme indisponible et ne bascule que vers une autre cible du combo, jamais vers le compte par défaut ni un autre compte à l’intérieur de la même cible. Le compte résolu reste épinglé pendant l’envoi ; une modification du mappage s’applique à la requête suivante et la suppression du sélecteur rend la cible indisponible. Les cibles de fournisseur physique restent inchangées.
+Deux sélecteurs peuvent viser le même modèle sur des comptes différents ; la validation des doublons distingue les liaisons différentes, tandis que les cibles répétées `provider/model` ordinaires restent des doublons. Un compte absent, supprimé, en pause, épuisé, en refroidissement, en réauthentification ou inutilisable est considéré comme indisponible et ne bascule que vers une autre cible du combo, jamais vers le compte par défaut ni un autre compte à l’intérieur de la même cible. Le compte résolu reste épinglé pendant l’envoi ; une modification du mappage s’applique à la requête suivante ; supprimer le sélecteur de la configuration enregistrée fait échouer la validation du combo et le chargeur l’écarte, comme pour tout fournisseur de cible non configuré. Les cibles de fournisseur physique restent inchangées.
 
 ## Compatibilité avec la liste d’autorisation native de Codex Desktop
 

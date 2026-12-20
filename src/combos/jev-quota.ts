@@ -45,7 +45,7 @@ export function jevQuotaPoolSignal(signals: readonly JevQuotaSignal[]): JevQuota
   return signals.reduce<JevQuotaSignal | undefined>((best, signal) => !best || jevQuotaRank(signal.tier) < jevQuotaRank(best.tier) ? signal : best, undefined) ?? unknown();
 }
 /** Read only already-loaded evidence for a target provider and model and return its quota signal; never resolves credentials or probes upstream. */
-export function jevQuotaSignalForTarget(config: OcxConfig, provider: string, model: string, now = Date.now(), tiers: ResolvedJevQuotaTiers = JEV_QUOTA_DEFAULT_TIERS): JevQuotaSignal {
+export function jevQuotaSignalForTarget(config: OcxConfig, provider: string, model: string, now = Date.now(), tiers: ResolvedJevQuotaTiers = JEV_QUOTA_DEFAULT_TIERS, fixedCodexAccountId?: string): JevQuotaSignal {
   const row = config.providers[provider];
   if (!row || row.disabled) return unknown();
   if (provider === "anthropic" && row.authMode === "oauth" && config.anthropicAccountPool?.enabled === true) {
@@ -55,8 +55,18 @@ export function jevQuotaSignalForTarget(config: OcxConfig, provider: string, mod
     const ids = new Set(routeCandidates(usable.map(account => account.id), route.decision));
     return jevQuotaPoolSignal(usable.filter(account => ids.has(account.id)).map(account => jevQuotaSignalFromWindows(account.windows, model, now, tiers)));
   }
-  if (isCanonicalOpenAiForwardProvider(row) && providerCodexAccountMode(provider, row) === "pool") {
+  if (isCanonicalOpenAiForwardProvider(row) && (fixedCodexAccountId !== undefined || providerCodexAccountMode(provider, row) === "pool")) {
     if (model.toLowerCase().split("/").at(-1) === NATIVE_RESERVE_MODEL) return unknown();
+    if (fixedCodexAccountId !== undefined) {
+      if (config.pausedCodexAccountIds?.includes(fixedCodexAccountId)) return unknown();
+      if (fixedCodexAccountId === MAIN_CODEX_ACCOUNT_ID) {
+        const main = readLoadedDecisionQuotaPool("codex-main")?.[0];
+        return main?.usable ? jevQuotaSignalFromWindows(main.windows, model, now, tiers) : unknown();
+      }
+      if (!(config.codexAccounts ?? []).some(account => isSelectableCodexPoolAccount(account) && account.id === fixedCodexAccountId)) return unknown();
+      const account = readLoadedDecisionQuotaPool("codex")?.find(candidate => candidate.id === fixedCodexAccountId);
+      return account?.usable ? jevQuotaSignalFromWindows(account.windows, model, now, tiers) : unknown();
+    }
     const roster = readLoadedDecisionQuotaPool("codex");
     if (!roster) return unknown();
     const paused = new Set(config.pausedCodexAccountIds ?? []);

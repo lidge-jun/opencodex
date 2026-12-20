@@ -5,9 +5,11 @@ import {
   clearComboSelectionState,
   clearComboTargetCooldowns,
   comboConfigIssues,
+  comboExclusionReasons,
   getCombo,
   normalizeComboConfig,
   pickComboTarget,
+  pickComboTargetWithWait,
   quotaInactiveReason,
   targetKey,
 } from "../../src/combos";
@@ -21,6 +23,7 @@ import { routeModel } from "../../src/router";
 import { handleResponses } from "../../src/server/responses";
 import { clearRequestLogsForTests, getRequestLogEntries, type RequestLogContext } from "../../src/server/request-log";
 import { responseWithDeferredRequestLog } from "../../src/server/relay";
+import { admittedBindingSelectionConfig, captureComboTargetBindings } from "../../src/server/responses/combo-target-binding";
 import { readUsageEntries } from "../../src/usage/log";
 import type { OcxConfig } from "../../src/types";
 import { responsesSuccess } from "../helpers/combo-failover-upstream";
@@ -234,17 +237,72 @@ describe("combo target Codex account namespace routing", () => {
     expect(advanced?.target.provider).toBe(NS_B);
   });
 
-  test("catalog inactivity drops paused namespace targets and marks quota-spent ones", () => {
+  test("catalog inactivity drops paused namespace targets and marks reset-derived quota exhaustion", () => {
+    const now = Date.now();
     const paused = baseConfig({ pausedCodexAccountIds: [ACCOUNT_A] });
     expect(quotaInactiveReason(paused, [{ provider: NS_A, model: MODEL }])).toBeUndefined();
-    const spent = baseConfig();
-    recordCodexUpstreamOutcome(spent, ACCOUNT_A, 429, {
-      now: Date.now(),
+    const throttled = baseConfig({
+      combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } },
+    });
+    recordCodexUpstreamOutcome(throttled, ACCOUNT_A, 429, {
+      now,
       retryAfter: "60",
       modelId: MODEL,
       fixedAccount: true,
     });
+    expect(quotaInactiveReason(throttled, [{ provider: NS_A, model: MODEL }])).toBeUndefined();
+    expect(comboExclusionReasons(throttled, "single", undefined, now)).toContain(": cooldown");
+    expect(comboExclusionReasons(throttled, "single", undefined, now)).not.toContain("quota exhausted");
+    clearCodexUpstreamHealth();
+    const spent = baseConfig({
+      combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } },
+    });
+    recordCodexUpstreamOutcome(spent, ACCOUNT_A, 429, {
+      now,
+      resetAt: Math.floor((now + 60_000) / 1_000),
+      modelId: MODEL,
+      fixedAccount: true,
+    });
     expect(quotaInactiveReason(spent, [{ provider: NS_A, model: MODEL }])).toBe("no_credit");
+    expect(comboExclusionReasons(spent, "single", undefined, now)).toContain("quota exhausted");
+  });
+
+  test("waitForCooldownMs waits out a bound account cooldown", async () => {
+    const now = Date.now();
+    const config = baseConfig({ combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } } });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, {
+      now,
+      retryAfter: "5",
+      modelId: MODEL,
+      fixedAccount: true,
+    });
+    const slept: number[] = [];
+    const pick = await pickComboTargetWithWait(config, "single", {
+      now,
+      waitForCooldownMs: 10_000,
+      sleep: async ms => { slept.push(ms); },
+    });
+    expect(slept).toEqual([5000]);
+    expect(pick?.target.provider).toBe(NS_A);
+    const tooShort: number[] = [];
+    expect(await pickComboTargetWithWait(config, "single", {
+      now,
+      waitForCooldownMs: 4000,
+      sleep: async ms => { tooShort.push(ms); },
+    })).toBeNull();
+    expect(tooShort).toEqual([]);
+  });
+
+  test("admitted binding selection ignores a live rebind while refusing namespace removal", () => {
+    const config = baseConfig({ combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } } });
+    const bindings = captureComboTargetBindings(config.codexAccountNamespaces, config.combos!.single!.targets!);
+    const selection = admittedBindingSelectionConfig(config, bindings);
+    config.codexAccountNamespaces = { [NS_A]: ACCOUNT_B };
+    config.pausedCodexAccountIds = [ACCOUNT_B];
+    expect(pickComboTarget(config, "single")).toBeNull();
+    expect(pickComboTarget(selection, "single")?.target.provider).toBe(NS_A);
+    delete config.codexAccountNamespaces[NS_A];
+    expect(pickComboTarget(selection, "single")).toBeNull();
   });
 
   test("refuses removed, paused and missing namespace bindings without falling back to the default account", () => {
@@ -378,10 +436,11 @@ describe("combo target Codex account namespace dispatch", () => {
     expect(hits).toEqual([{ account: "fixture-account-b", model: MODEL }]);
   });
 
-  test("a child cannot silently follow a namespace rebound after selection", async () => {
+  test("a child keeps its admitted account when the namespace is rebound after selection", async () => {
     const config = baseConfig({
       codexAccountNamespaces: { [NS_A]: ACCOUNT_B },
     });
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
     const response = await handleResponses(new Request("http://localhost/v1/responses", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -391,7 +450,59 @@ describe("combo target Codex account namespace dispatch", () => {
       comboExpectedCodexAccount: { namespace: NS_A, accountId: ACCOUNT_A },
     });
     const text = await response.text();
-    expect(text).toContain("binding changed before dispatch");
-    expect(hits).toEqual([]);
+    expect(response.status, text).toBe(200);
+    expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
+  });
+
+  test("a child refuses when its admitted account binding is removed or unusable", async () => {
+    for (const [label, overrides] of [
+      ["removed", { codexAccountNamespaces: {} }],
+      ["paused", { pausedCodexAccountIds: [ACCOUNT_A] }],
+    ] as const) {
+      hits = [];
+      const config = baseConfig(overrides);
+      reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: `${NS_A}/${MODEL}`, input: "hello", stream: false }),
+      }), config, { model: "", provider: "" }, {
+        comboAttempt: true,
+        comboExpectedCodexAccount: { namespace: NS_A, accountId: ACCOUNT_A },
+      });
+      const text = await response.text();
+      expect(response.status, `${label}: ${text}`).not.toBe(200);
+      expect(hits, label).toEqual([]);
+    }
+  });
+
+  test("a combo keeps its admitted account when the namespace is rebound during the JEV decision", async () => {
+    const config = baseConfig({
+      combos: {
+        dual: {
+          strategy: "jev",
+          targets: [
+            { provider: NS_A, model: MODEL, reasoningEfforts: ["low"] },
+            { provider: NS_B, model: MODEL, reasoningEfforts: ["low"] },
+          ],
+        },
+      },
+    });
+    config.providers.openai = { ...config.providers.openai!, modelReasoningEfforts: { [MODEL]: ["low", "high"] } };
+    config.providers.jev = {
+      adapter: "jev-decision",
+      baseUrl: "https://api.typesafe.ai/v1/systemone",
+      authMode: "key",
+      apiKey: "fixture-judge",
+      liveModels: false,
+      fetch: (async () => {
+        config.codexAccountNamespaces = { ...config.codexAccountNamespaces, [NS_A]: ACCOUNT_B };
+        return Response.json({ answers: { route: { choice: `${NS_A}/${MODEL}:low`, confidence: 0.8 } } });
+      }) as typeof fetch,
+    };
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const { response, text } = await post(config);
+    expect(response.status, text).toBe(200);
+    expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
   });
 });
