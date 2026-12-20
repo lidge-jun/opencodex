@@ -1204,4 +1204,114 @@ describe("combo zero-output bare Responses error failover", () => {
       expect(body).not.toContain("limit backup");
     });
   }
+
+  test("minimal JSON keepalive before zero-output response.failed fails over from target A to target B (#9927)", async () => {
+    const hits: string[] = [];
+    const encoder = new TextEncoder();
+    const keepaliveBytes = encoder.encode(`event: keepalive\ndata: ${JSON.stringify({ type: "keepalive" })}\n\n`);
+    const failedBytes = encoder.encode(
+      `event: response.failed\ndata: ${JSON.stringify({
+        type: "response.failed",
+        response: {
+          id: "resp_mock",
+          object: "response",
+          model: "m1",
+          status: "failed",
+          output: [],
+          usage: { input_tokens: 7, output_tokens: 0, total_tokens: 7 },
+          error: { code: "upstream_server_error", message: "mock failure" },
+        },
+      })}\n\n`,
+    );
+
+    const a = serve(() => {
+      hits.push("a");
+      return new Response(new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(keepaliveBytes);
+          // Longer than the 1,000 ms prelude hold timer to prove keepalive did not arm it.
+          await Bun.sleep(1_150);
+          controller.enqueue(failedBytes);
+          controller.close();
+        },
+      }), { headers: { "content-type": "text/event-stream" } });
+    });
+    const b = serve(() => {
+      hits.push("b");
+      return new Response(
+        `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: responsesSuccess("recovered on B", "m2") })}\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    });
+    const config = comboConfig({
+      a: provider("openai-responses", baseUrl(a), "key-a"),
+      b: provider("openai-responses", baseUrl(b), "key-b"),
+    });
+
+    const parent: RequestLogContext = { model: "", provider: "" };
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "combo/free", input: "hello", stream: true, store: false }),
+    }), config, parent);
+
+    const body = await response.text();
+    expect(response.status).toBe(200);
+    expect(hits).toEqual(["a", "b"]);
+    expect(body).toContain("recovered on B");
+    expect(body).not.toContain('"type":"keepalive"');
+    expect(body).not.toContain("upstream_server_error");
+    expect(parent.attempts).toHaveLength(2);
+    expect(parent.attempts?.[0]).toMatchObject({ provider: "a", status: 502 });
+    expect(parent.attempts?.[1]).toMatchObject({ provider: "b" });
+  });
+
+  test("JSON keepalive carrying extra fields still commits target A and blocks failover (#9927)", async () => {
+    const hits: string[] = [];
+    const a = serve(() => {
+      hits.push("a");
+      return new Response([
+        "event: keepalive",
+        `data: ${JSON.stringify({ type: "keepalive", extra: true })}`,
+        "",
+        "event: response.failed",
+        `data: ${JSON.stringify({
+          type: "response.failed",
+          response: {
+            id: "resp_mock",
+            object: "response",
+            model: "m1",
+            status: "failed",
+            output: [],
+            error: { code: "upstream_server_error", message: "mock failure" },
+          },
+        })}`,
+        "",
+        "",
+      ].join("\n"), { headers: { "content-type": "text/event-stream" } });
+    });
+    const b = serve(() => {
+      hits.push("b");
+      return new Response(
+        `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: responsesSuccess("must not reach B", "m2") })}\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    });
+    const config = comboConfig({
+      a: provider("openai-responses", baseUrl(a), "key-a"),
+      b: provider("openai-responses", baseUrl(b), "key-b"),
+    });
+
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "combo/free", input: "hello", stream: true, store: false }),
+    }), config, { model: "", provider: "" });
+
+    const body = await response.text();
+    expect(response.status).toBe(200);
+    expect(hits).toEqual(["a"]);
+    expect(body).toContain("upstream_server_error");
+    expect(body).not.toContain("must not reach B");
+  });
 });
