@@ -188,15 +188,19 @@ async function disconnectedTurn(protocol: Protocol, phase: Phase) {
   }
 }
 
+// On Windows the isolated server and first response can take more than 15 s.
+// Keep the one-second admission and release deadlines in until() on every OS.
+const serverFixtureTimeoutMs = process.platform === "win32" ? 60_000 : 15_000;
+
 for (const protocol of ["responses-http", "responses-ws", "messages"] as const) {
   for (const phase of ["stream", "silent", "retry"] as const) {
-    test(`${protocol} releases its lane after disconnect during ${phase}`, () => disconnectedTurn(protocol, phase), 15_000);
+    test(`${protocol} releases its lane after disconnect during ${phase}`, () => disconnectedTurn(protocol, phase), serverFixtureTimeoutMs);
   }
 }
 for (const protocol of ["responses-http", "responses-ws"] as const) {
-  test(`${protocol} releases while account selection stays pending`, () => disconnectedTurn(protocol, "selection"), 15_000);
+  test(`${protocol} releases while account selection stays pending`, () => disconnectedTurn(protocol, "selection"), serverFixtureTimeoutMs);
 }
-test("compact releases its lane after disconnect before upstream headers", () => disconnectedTurn("compact", "silent"), 15_000);
+test("compact releases its lane after disconnect before upstream headers", () => disconnectedTurn("compact", "silent"), serverFixtureTimeoutMs);
 
 test("an aborted registered controller releases once while its work stays pending", () => {
   const before = activeRegistryMetrics().activeTurns;
@@ -343,7 +347,7 @@ test("Live upgrade disconnect releases admission while resolution remains pendin
       }
     });
   }
-}, 15_000);
+}, serverFixtureTimeoutMs);
 
 
 test("upgrade transfer detaches ingress cancellation and keeps connection ownership", () => {
