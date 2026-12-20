@@ -53,7 +53,7 @@ Some adapters share another adapter's routed-tool semantics while retaining inde
 The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMeta.beforePhysicalSend` fence after awaited tool-bridge setup and before spending its dispatch permit or spawning. Cancellation and stale selections produce no child process; cleanup still returns permits and removes temporary tool files.
 
 - `cursor` stays direct because its `runTurn` transport and gated native-file fallback are distinct.
-- ACP session creation and resume carry `disabledTools` for native `schedule` (also `run_workflow` on CLI 1.4.2–1.4.5); when client tools are staged via the `opencodex` MCP server, or on every routed-provider session under the [delegation opt-in](#antigravity-acp-delegation-opt-in), `disabledTools` also disables built-in local file, command, and subagent tools (`read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, `run_workflow`, `define_subagent`, `invoke_subagent`, `manage_subagents`, `send_message`, `ask_question`, `update_steps`, `swarm`, `list_resources`, `read_resource`) while keeping `search_web` enabled. Metadata coexists with appended system instructions, and live discovery uses the plain creation frame. The bounded leading envelope gate maps a whole-turn upstream INVALID_ARGUMENT to a fixed 400 without exposing child text. Opt-in provider debug reports prompt replay clipping as byte and block counts, image count and latest-user preservation flags, and reports fixed failure codes without prompt or child content.
+- ACP session creation and resume carry `disabledTools` for native `schedule` (also `run_workflow` on CLI 1.4.2–1.4.5); when client tools are staged via the `opencodex` MCP server, or on every routed-provider session under the [delegation opt-in](#antigravity-acp-delegation-opt-in), `disabledTools` also disables built-in local file, command, and subagent tools (`read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, `run_workflow`, `define_subagent`, `invoke_subagent`, `manage_subagents`, `send_message`, `ask_question`, `update_steps`, `swarm`, `list_resources`, `read_resource`) while keeping `search_web` enabled. Metadata coexists with appended system instructions, and live discovery uses the plain creation frame. The bounded leading envelope gate maps a whole-turn upstream INVALID_ARGUMENT to a fixed 400 without exposing child text. Opt-in provider debug reports every translated prompt's replay mode (full-replay or resume-delta) and bounded byte, block, image and latest-user preservation facts, reports clipping as byte and block counts, image count and latest-user preservation flags, and reports fixed failure codes without prompt or child content or content hashes.
 - `agy-acp` is direct and `runTurn`-only: it starts the official Antigravity CLI (`agy acp --sandbox`) as a local
   child and drives Agent Client Protocol sessions with CLI 1.5.3 or later (`src/adapters/agy-acp/`; #8480, plan 080 of the
   Google protocol parity unit in lidge-jun/opencodex#8771). When `initialize` advertises `sessionCapabilities.resume`,
@@ -77,8 +77,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   A follow-up turn reuses the session only when it continues the same conversation with the same model, selected Antigravity
   account, and system text: it sends `session/prompt` directly on the live child when the effective client tool catalog
   (tools plus tool choice) and CLI binary identity are unchanged, or starts a child and resumes via `session/resume` with
-  only the new messages; otherwise, or if resume fails or its reply carries no model options, it falls back to `session/new`
-  with full replay. Before launching ACP, `agy --version` must exit zero
+  only the new messages; otherwise, or if resume fails, names another session ID, or its reply carries no usable model
+  selector, it falls back to `session/new` with full replay. Before launching ACP, `agy --version` must exit zero
   and print a single numeric version at or above the minimum. The verdict binds to the executable’s
   real path, device, inode, size, modification time and change time. The adapter checks this identity
   after workspace setup, re-probes a replacement and launches the verified real path. A cancelled request reaps its uncached probe without recording a verdict. The CLI owns its Google sign-in,
@@ -156,8 +156,10 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   (including any fallback tool-instruction prefix) to 180,000 UTF-8 bytes without splitting surrogate
   pairs, keeps the latest substantive user request (skipping pure Codex metadata envelopes and empty
   user turns for anchor selection, falling back to the last nonblank user message—including a
-  metadata envelope—when no substantive user message exists), preceding proposal and paired tool result, reports pre-clip
-  `ingressBytes` alongside post-clip budget stats on debug clipping diagnostics, and fills older turns
+  metadata envelope—when no substantive user message exists), preceding proposal and paired tool result,
+  reports bounded byte, block-count, image-count and latest-user-preservation facts with the `full-replay` or
+  `resume-delta` mode as `prompt-delivery` on every translated prompt, reports pre-clip `ingressBytes` alongside
+  post-clip budget stats as `prompt-budget` on debug clipping diagnostics, and fills older turns
   contiguously from newest backwards without leaving orphan tool calls.
   Every nonblank user block newer than the latest substantive request also stays a priority block even when it looks
   like a metadata envelope, because text alone cannot prove provenance (a real request may consist solely of a supported
@@ -285,8 +287,11 @@ changing contract inheritance or generic Responses Lite handling; see
 
 The published Node launcher (`bin/ocx.mjs`) passes a literal 1 only for the parent's explicit opt-in
 and reserves the variable with 0 otherwise. Other project settings still load normally in Bun.
+Direct Bun and standalone launches use the same rule. When Bun sees a 1, `src/adapters/agy-acp/delegation.ts`
+checks that single value in the OS environment. If the check fails, delegation stays off.
+`src/cli/agy-delegation-env.ts` pins the result before detached starts and restarts inherit the environment.
 
-Setting `OCX_AGY_ACP_DELEGATION=1` at process startup (`AGY_ACP_DELEGATION` in `src/adapters/agy-acp/acp.ts`, read
+Setting `OCX_AGY_ACP_DELEGATION=1` at process startup (`AGY_ACP_DELEGATION` re-exported by `src/adapters/agy-acp/acp.ts`, read
 once at module load and imported by `src/adapters/agy-acp/policy.ts`) makes `agyAcpPolicyRefusal` return no refusal,
 which lifts both the interactive-only and local-only refusals for every request that authentication and admission
 accept and whose route resolves to this provider. Direct and hub-linked subagent turns that select the provider can
