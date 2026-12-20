@@ -204,6 +204,10 @@ describe("the real listener", () => {
       const headers = { "X-OpenCodex-API-Key": "ocx_admin_fixture" };
       expect((await fetch(url, { headers })).status).toBe(200);
       expect((await fetch(url, { headers: { ...headers, Via: "fixture" } })).status).toBe(403);
+      const claude = new URL("/api/claude-intercept/start", server.url);
+      const refusal = await fetch(claude, { method: "POST", headers });
+      expect(refusal.status).toBe(403);
+      expect(await refusal.json()).toMatchObject({ code: "intercept_start_forbidden" });
     } finally { peer.mockRestore(); await server.stop(true); }
   });
 
