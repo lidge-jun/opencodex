@@ -12,6 +12,7 @@ import {
   type CodexAuthContext,
   type CodexAuthPolicyConfig,
 } from "../codex/auth-context";
+import { isCodexAccountGenerationLive } from "../codex/account-store";
 import { isMainHealthDispatchLive } from "../codex/main-account-cache";
 import { recordCodexUpstreamOutcome, type CodexUpstreamOutcome } from "../codex/routing";
 import { codexFailureWindowOutcomeMeta } from "../codex/routing/failure-window";
@@ -164,8 +165,10 @@ function recordSidecarOutcome(
   context: Extract<CodexAuthContext, { kind: "pool" | "main-pool" }>,
   config: OcxConfig, outcome: CodexUpstreamOutcome, meta: Parameters<typeof recordCodexUpstreamOutcome>[3],
 ): void {
-  if (context.kind === "main-pool"
-      && (!context.mainQuotaDispatch || !isMainHealthDispatchLive(context.mainQuotaDispatch))) {
+  const currentCredential = context.kind === "pool"
+    ? isCodexAccountGenerationLive(context.accountId, context.generation)
+    : context.mainQuotaDispatch && isMainHealthDispatchLive(context.mainQuotaDispatch);
+  if (!currentCredential) {
     releaseCodexAuthContextProbeLease(context);
     return;
   }

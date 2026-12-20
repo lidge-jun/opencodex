@@ -277,3 +277,20 @@ test("late main search quota refusal cannot cool down a replacement login", asyn
   await call("search", config("main-pool", false), false, false, 429);
   expect(getCodexUpstreamHealth(MAIN_CODEX_ACCOUNT_ID)?.cooldownUntil ?? 0).toBe(0);
 });
+
+test("late pool search quota refusal cannot cool down a reauthenticated account", async () => {
+  const cfg = config("pool", false);
+  globalThis.fetch = (async () => {
+    saveCodexAccountCredential("sidecar-a", {
+      accessToken: "reauthenticated-pool-token", refreshToken: "fixture-refresh",
+      expiresAt: Date.now() + 3_600_000, chatgptAccountId: "canonical-sidecar-a",
+    });
+    return Response.json({ error: { type: "usage_limit_reached" } }, { status: 429 });
+  }) as typeof fetch;
+  const req = new Request("http://localhost/v1/alpha/search", {
+    method: "POST", body: JSON.stringify({ model: "gpt-5", query: "test" }),
+  });
+  const result = await handleSearch(req, cfg, { model: "gpt-5", provider: "openai" });
+  expect(result.status).toBe(429);
+  expect(getCodexUpstreamHealth("sidecar-a")?.cooldownUntil ?? 0).toBe(0);
+});
