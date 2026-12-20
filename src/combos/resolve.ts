@@ -893,16 +893,22 @@ export async function pickComboTargetWithWait(
     });
     if (normalPick) return normalPick;
 
-    const waitable = policyCombo.targets.flatMap(target => {
-      if (target.lastResort || excluded.has(targetKey(target)) || !(customEligible?.(target) ?? true)) return [];
-      const cooldownUntil = comboTargetWaitExpiry(config, comboId, target, now);
-      return cooldownUntil !== undefined && cooldownUntil > now ? [{ target, cooldownUntil }] : [];
-    });
-    const soonest = earliestWaitCooldown(waitable);
-    const normalDelay = soonest === undefined ? undefined : soonest.expiry - now;
-    if (normalDelay !== undefined && normalDelay <= options.waitForCooldownMs) {
+    let deferClock = now;
+    let deferRemainingMs = options.waitForCooldownMs;
+    while (!options.abortSignal?.aborted) {
+      const currentCombo = getCombo(config, comboId);
+      if (!currentCombo) return null;
+      const waitable = currentCombo.targets.flatMap(target => {
+        if (target.lastResort || excluded.has(targetKey(target)) || !(customEligible?.(target) ?? true)) return [];
+        const cooldownUntil = comboTargetWaitExpiry(config, comboId, target, deferClock);
+        return cooldownUntil !== undefined && cooldownUntil > deferClock ? [{ target, cooldownUntil }] : [];
+      });
+      const soonest = earliestWaitCooldown(waitable);
+      if (soonest === undefined) break;
+      const normalDelay = soonest.expiry - deferClock;
+      if (normalDelay > deferRemainingMs) break;
       console.warn(
-        `[combo] ${comboLogLabel(config, comboId)}: deferring last resort, waiting ${normalDelay}ms for ${comboTargetLogLabel(config, comboId, soonest!.target)}`,
+        `[combo] ${comboLogLabel(config, comboId)}: deferring last resort, waiting ${normalDelay}ms for ${comboTargetLogLabel(config, comboId, soonest.target)}`,
       );
       try {
         await (options.sleep ?? sleepWithAbort)(normalDelay, options.abortSignal);
@@ -911,6 +917,8 @@ export async function pickComboTargetWithWait(
         throw error;
       }
       spentWaitMs += normalDelay;
+      deferClock += normalDelay;
+      deferRemainingMs -= normalDelay;
       if (options.abortSignal?.aborted) return null;
       // The combo can be deleted or renamed while this request sleeps.
       if (!getCombo(config, comboId)) return null;
@@ -918,12 +926,12 @@ export async function pickComboTargetWithWait(
         allowCooldownReprobe: false,
         cooldownReprobeTargets,
         exclude: excluded,
-        now: now + normalDelay,
+        now: deferClock,
         eligible: normalOnly,
       });
       if (waited) return waited;
     }
-    // No normal target is reachable. Fall through; the last resort is eligible.
+    // No normal target is reachable within the remaining budget. Fall through; the last resort is eligible.
   }
 
   // Both advance when the deferral above slept; they are identical to `now` and
