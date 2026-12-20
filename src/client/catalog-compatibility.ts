@@ -16,8 +16,10 @@
  * projection (the client would then silently disagree with hub truth) and terminate running
  * Codex processes. Both are ruled out by the issue.
  */
+import { loadBundledCatalogObservation, type ConfirmCatalogSelection } from "../codex/catalog/bundled";
 import { catalogEffortCompatibility, codexSupportedReasoningEfforts } from "../codex/catalog/effort";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
+import type { RestoreRuntimeSelection } from "../codex/runtime";
 import type { RawEntry } from "../codex/catalog/parsing";
 
 export type ClientCatalogCompatibility =
@@ -33,7 +35,10 @@ export type ClientCatalogCompatibility =
 export interface CatalogCompatibilityDeps {
   /** Injected in tests; defaults to observing the selected local Codex runtime. */
   supportedEfforts?: () => ReadonlySet<string> | null;
-  recoverRuntime?: (accepts: (supported: ReadonlySet<string>) => boolean) => boolean;
+  /** Hub and Link use a separate read-only probe for status. */
+  observeForWrite?: () => ReturnType<typeof loadBundledCatalogObservation>;
+  recoverRuntime?: (accepts: (supported: ReadonlySet<string>) => boolean,
+    onConfirmed?: (restore: RestoreRuntimeSelection) => void) => boolean;
 }
 
 /** State of the materialized client catalog file, as `ocx connect status` already reports it. */
@@ -84,7 +89,9 @@ export function assessClientCatalogCompatibility(
 ): ClientCatalogCompatibility {
   const models = parseModels(body);
   if (!models) return { kind: "unverified", reason: "the downloaded catalog could not be read" };
-  const supported = (deps.supportedEfforts ?? (() => codexSupportedReasoningEfforts()))();
+  const supported = deps.supportedEfforts
+    ? deps.supportedEfforts()
+    : codexSupportedReasoningEfforts(loadBundledCatalogObservation({ persistSelection: false }));
   if (!supported) {
     return {
       kind: "unverified",
@@ -128,13 +135,35 @@ export class ClientCatalogIncompatibleError extends Error {
 }
 
 /** Fail closed: refuse an incompatible catalog before anything is written. */
-export function assertClientCatalogCompatible(body: string, deps: CatalogCompatibilityDeps = {}): void {
-  const assessment = assessClientCatalogCompatibility(body, deps);
+export function assertClientCatalogCompatible(body: string, deps: CatalogCompatibilityDeps = {}): RestoreRuntimeSelection | undefined {
+  // Keep the version paired with the rejected ladder. The probe must not replace a pin
+  // before recovery snapshots it, and recovery cannot safely re-probe PATH or a shim.
+  let incumbentVersion: string | null = null;
+  let confirmSelection: ConfirmCatalogSelection | undefined;
+  const assessment = assessClientCatalogCompatibility(body, {
+    supportedEfforts: () => {
+      if (!deps.observeForWrite && deps.supportedEfforts) return deps.supportedEfforts();
+      const observation = deps.observeForWrite?.() ?? loadBundledCatalogObservation({ persistSelection: "defer" });
+      incumbentVersion = observation.observedVersion;
+      confirmSelection = observation.confirmSelection;
+      return codexSupportedReasoningEfforts(observation);
+    },
+  });
+  // Other consumers of the shared file may not inherit this invocation's CODEX_CLI_PATH.
+  if (assessment.kind === "compatible" && confirmSelection) {
+    const models = parseModels(body)!;
+    return confirmSelection(observation => {
+      const supported = codexSupportedReasoningEfforts(observation);
+      return !!supported && catalogEffortCompatibility(models, supported).compatible;
+    });
+  }
   if (assessment.kind !== "incompatible") return;
-  const recover = deps.recoverRuntime ?? (deps.supportedEfforts ? undefined :
-    (accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts))));
+  let restore: RestoreRuntimeSelection | undefined;
+  const onConfirmed = (undo: RestoreRuntimeSelection) => { restore = undo; };
+  const recover: CatalogCompatibilityDeps["recoverRuntime"] = deps.recoverRuntime ?? (deps.supportedEfforts ? undefined :
+    (accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, { incumbentVersion, onConfirmed }))));
   const models = parseModels(body);
-  if (models && recover?.(supported => catalogEffortCompatibility(models, supported).compatible)) return;
+  if (models && recover?.(supported => catalogEffortCompatibility(models, supported).compatible, onConfirmed)) return restore;
   throw new ClientCatalogIncompatibleError(assessment.unsupportedEfforts, assessment.affectedModels);
 }
 

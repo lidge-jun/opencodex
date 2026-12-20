@@ -189,3 +189,27 @@ export function decodeReasoningEnvelope(encryptedContent: string, budget?: Trans
     if (!budget) activeBudget.dispose();
   }
 }
+
+/**
+ * Whether this item is a bridge raw-summary display copy. Both the explicit rawSummary
+ * envelope and the older txt-only envelope with its single verbatim summary are restored
+ * into the raw reasoning channel by the Responses serializer. A destination that blanks
+ * raw content cannot read either copy.
+ */
+export function isReasoningDisplayCopy(record: {
+  summary?: unknown;
+  encrypted_content?: unknown;
+}, envelope?: ReasoningEnvelope | null): boolean {
+  if (typeof record.encrypted_content !== "string" || !record.encrypted_content.startsWith(OCX_REASONING_PREFIX)
+    || !Array.isArray(record.summary) || record.summary.length === 0) return false;
+  const parsed = envelope === undefined ? decodeReasoningEnvelope(record.encrypted_content) : envelope;
+  if (!parsed || parsed.txt === undefined) return false;
+  if (parsed.rawSummary === true) return true;
+  // Older bridge output had no marker and was recognized only when text was the envelope's
+  // sole field. Signed envelopes keep their provider-authored summary on the display channel.
+  if (Object.keys(parsed).length !== 1) return false;
+  const [part] = record.summary;
+  return record.summary.length === 1 && !!part && typeof part === "object" && !Array.isArray(part)
+    && (part as { type?: unknown }).type === "summary_text"
+    && (part as { text?: unknown }).text === parsed.txt;
+}

@@ -51,6 +51,8 @@ export interface ConsumedComboFailure {
   providerModerationRefusal?: boolean;
   /** Complete bounded-envelope provider-413 intake verdict captured before display truncation. */
   providerIntakeRefusal?: boolean;
+  /** Complete bounded-envelope OpenRouter request-budget verdict captured before display truncation. */
+  openRouterWeightExceedsBudget?: boolean;
   /** Structured upstream `error.code` when present in the failure body. */
   upstreamCode?: string;
   /**
@@ -63,6 +65,12 @@ export interface ConsumedComboFailure {
   upstreamRootCode?: string;
   /** Sanitized structured `error.message`; compared only against proxy-owned constants, never emitted. */
   upstreamMessage?: string;
+  /**
+   * Complete canonical message for budget classification. `null` means the body parsed as
+   * JSON and carried no recognized message, so unrelated serialized fields are not evidence.
+   * Absent means no authoritative reading was captured.
+   */
+  upstreamCompleteMessage?: string | null;
   /** Complete structured provider type, retained for conservative recovery classification. */
   upstreamType?: string;
   /** Valid numeric/date value used only for cooldown calculation. */

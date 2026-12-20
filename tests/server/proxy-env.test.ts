@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { applyProxyEnv } from "../../src/config";
-import { configuredOutboundFetch, noProxyMatches, resolveProxyRoute, configureSocks5Fetch, type ProxyCapableRequestInit } from "../../src/lib/proxy-env";
+import { configuredOutboundFetch, encodeNativeBunUploadBody, noProxyMatches, resolveProxyRoute, configureSocks5Fetch, type ProxyCapableRequestInit } from "../../src/lib/proxy-env";
 import type { OcxConfig } from "../../src/types";
 
 const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "OCX_TEST_PROXY_REF", "OCX_TEST_NO_PROXY_REF"] as const;
@@ -33,6 +33,63 @@ function configWithProxy(proxy?: string, noProxy?: string | string[]): OcxConfig
 function configWithRawProxy(proxy: unknown, noProxy?: unknown): OcxConfig {
   return { proxy, noProxy, providers: {} } as unknown as OcxConfig;
 }
+
+describe("native Bun upload encoding", () => {
+  test("native fetch receives UTF-8 bytes and preserves the string upload's headers", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => Response.json({
+        contentType: request.headers.get("content-type"),
+        bytes: Array.from(new Uint8Array(await request.arrayBuffer())),
+      }),
+    });
+    const runtimeFetch = globalThis.fetch;
+    let sentBody: BodyInit | null | undefined;
+    const observedFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      sentBody = init?.body;
+      return runtimeFetch(input, init);
+    }) as typeof fetch;
+    try {
+      const body = "hello é🦊";
+      const direct = await (await runtimeFetch(server.url, { method: "POST", body })).json();
+      globalThis.fetch = observedFetch;
+      // A distinct module instance captures the forwarding runtime fetch at initialization.
+      const modulePath = "../../src/lib/proxy-env?native-upload-test";
+      const { configuredOutboundFetch: outbound } = await import(modulePath);
+      const response = await outbound(server.url, { method: "POST", body });
+      expect(sentBody).toBeInstanceOf(Uint8Array);
+      expect(await response.json()).toEqual(direct);
+      expect(direct.bytes).toEqual(Array.from(new TextEncoder().encode(body)));
+    } finally {
+      globalThis.fetch = runtimeFetch;
+      server.stop(true);
+    }
+  });
+
+  test("injected fallback executors receive the original string body", async () => {
+    let seen: RequestInit | undefined;
+    const response = await configuredOutboundFetch(
+      "https://edge.example.test/v1/chat/completions",
+      { method: "POST", body: "{}" },
+      async (_input, init) => {
+        seen = init;
+        return new Response("ok");
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(seen?.body).toBe("{}");
+  });
+
+  test("helper encodes multibyte custom strings and preserves canonical small strings", () => {
+    const body = JSON.stringify({ input: "é🦊".repeat(60_000) });
+    const custom = encodeNativeBunUploadBody("https://edge.example.test/v1/chat/completions", {
+      method: "POST", headers: { "content-type": "application/json" }, body,
+    });
+    expect(custom?.body instanceof Uint8Array).toBe(true);
+    expect(Buffer.from(custom?.body as Uint8Array).equals(Buffer.from(body, "utf8"))).toBe(true);
+    expect(new Headers(custom?.headers).get("content-type")).toBe("application/json");
+  });
+});
 
 describe("resolveProxyRoute", () => {
   test("wss uses HTTPS_PROXY and never HTTP_PROXY", () => {

@@ -8,6 +8,8 @@ import { repoPath } from "./repo-root";
 export const RESPONSES_CORE_MODULES = [
   "core.ts",
   "core-pipeline.ts",
+  // Reached from core-pipeline.ts and adapter-dispatch.ts: the routed compact readable-history guard (#9893).
+  "compact-readable-guard.ts",
   "hosted-advisor-spend.ts",
   "image-context-recovery.ts",
   "compaction-retention.ts",
