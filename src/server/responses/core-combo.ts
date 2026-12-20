@@ -49,7 +49,6 @@ import type { TranslatorBudget } from "../../lib/translator-budget";
 import {
   getCombo,
   comboRequestHasImageInput,
-  pickComboTarget,
   pickComboTargetWithWait,
   targetKey,
   concreteComboRequestBody,
@@ -90,7 +89,7 @@ import { canDescribeComboImages } from "./request-sidecar-auth";
 import {
   captureRouteStaticPolicy, comboDestinationQuotaExhausted, comboRouteDecisionTrace, resolvedComboDestination, routeConcreteModel, type RouteResult,
 } from "../../router";
-import { resolveComboTargetProvider, type ComboCodexAccountBinding } from "../../combos/target-provider";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { admittedBindingSelectionConfig, boundComboTargetRoute, captureComboTargetBindings, routeAdmittedComboTarget, withComboTargetBinding } from "./combo-target-binding";
 import { memoryModelRouteReason } from "./memory-models";
 import { poolAccountProviderLabel } from "../../providers/label";
@@ -102,7 +101,7 @@ import {
   recoverEncryptedAgentTaskWithResult,
 } from "./agent-task-recovery";
 import { isThreadSpawnRequest, supportedLadderFor } from "../effort-policy";
-import { jevChoiceEfforts } from "./jev-combo-choice";
+import { eligibleJevComboChoices, jevChoiceEfforts, type JevComboChoice } from "./jev-combo-choice";
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { isPlainObject } from "../../lib/plain-data";
 import {
@@ -239,58 +238,6 @@ export function comboTargetSendBudget(
     maxTargetTransitions: CODEX_TEXT_GUARDED_BUDGET_POLICY.maxTargetTransitions,
   });
 }
-
-interface JevComboChoice {
-  pick: ComboPick;
-  candidate: JevCandidate;
-}
-
-/** Enumerate this request's eligible targets without reserving another recovery pass. */
-function eligibleJevComboChoices(
-  config: OcxConfig,
-  comboId: string,
-  eligible: (target: NonNullable<ReturnType<typeof getCombo>>["targets"][number]) => boolean,
-  now: number,
-  cooldownReprobeTargets?: ComboPick["cooldownReprobeTargets"],
-  bindingForTarget?: (target: Pick<{ provider: string; model: string }, "provider" | "model">) => ComboCodexAccountBinding | undefined,
-): JevComboChoice[] {
-  const combo = getCombo(config, comboId);
-  if (!combo) return [];
-  const excluded = new Set<string>();
-  const choices: JevComboChoice[] = [];
-  const reserved = cooldownReprobeTargets ? Object.entries(cooldownReprobeTargets) : undefined;
-  while (excluded.size < combo.targets.length) {
-    const pick = pickComboTarget(config, comboId, {
-      exclude: excluded, eligible, now, allowCooldownReprobe: false, cooldownReprobeTargets: reserved,
-    });
-    if (!pick) break;
-    const key = targetKey(pick.target);
-    excluded.add(key);
-    // The TypeSafe row owns a decision credential, not an inference transport.
-    if (pick.target.provider === JEV_PROVIDER_ID) continue;
-    const codexAccountBinding = bindingForTarget?.(pick.target);
-    const identity = jevChoiceEfforts(config, pick.target, combo.decisionQuotaSignals === true, codexAccountBinding);
-    if (!identity) continue;
-    choices.push({
-      pick: { ...pick, attempted: [key], ...(codexAccountBinding ? { codexAccountBinding } : {}) },
-      candidate: {
-        key,
-        provider: pick.target.provider,
-        model: pick.target.model,
-        ...identity,
-        modelProfile: pick.target.modelProfile,
-      },
-    });
-  }
-  // #5691: the synchronous pick above does not defer emergency-only targets, so apply the
-  // same rule here — withhold them from JEV while any normal target is offered, never when
-  // they are all that remains.
-  if (combo.cooldownWaitPolicy === "before-last-resort" && choices.some(choice => !choice.pick.target.lastResort)) {
-    return choices.filter(choice => !choice.pick.target.lastResort);
-  }
-  return choices;
-}
-
 
 /** Dispatch a Responses combo within its shared send budget and preserve terminal child failures. */
 export async function executeComboResponses(

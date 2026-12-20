@@ -928,50 +928,56 @@ export async function pickComboTargetWithWait(
 
   // Both advance when the deferral above slept; they are identical to `now` and
   // `options.waitForCooldownMs` when it did not, so the non-policy path is unchanged.
-  const clock = now + spentWaitMs;
-  const remainingWaitMs = options.waitForCooldownMs - spentWaitMs;
+  let clock = now + spentWaitMs;
+  let remainingWaitMs = options.waitForCooldownMs - spentWaitMs;
 
-  const pick = pickComboTarget(config, comboId, {
+  let pick = pickComboTarget(config, comboId, {
     allowCooldownReprobe: false,
     cooldownReprobeTargets,
     exclude: excluded,
     eligible: customEligible,
     now: clock,
   });
-  if (pick || remainingWaitMs <= 0 || options.abortSignal?.aborted) return pick;
-  const combo = getCombo(config, comboId);
-  if (!combo) throw new UnknownComboError(comboId);
-  const waitingTargets = combo.targets.flatMap(target => {
-    if (excluded.has(targetKey(target)) || !(customEligible?.(target) ?? true)) return [];
-    const cooldownUntil = comboTargetWaitExpiry(config, comboId, target, clock);
-    return cooldownUntil !== undefined && cooldownUntil > clock ? [{ target, cooldownUntil }] : [];
-  });
-  const earliest = earliestWaitCooldown(waitingTargets);
-  if (earliest === undefined) return null;
-  const delay = earliest.expiry - clock;
-  if (delay > remainingWaitMs) return null;
-  // The expiry computation above is the single source of truth for the wait budget.
-  // Its target preserves configured order for ties.
-  const target = earliest.target;
-  console.warn(
-    `[combo] ${comboLogLabel(config, comboId)}: all targets cooling, waiting ${delay}ms for ${comboTargetLogLabel(config, comboId, target)}`,
-  );
-  try {
-    await (options.sleep ?? sleepWithAbort)(delay, options.abortSignal);
-  } catch (error) {
+  // A retry can reveal a second cooldown hidden by the first snapshot (overlapping
+  // account-wide and scoped health), so recompute while the remaining budget allows.
+  while (!pick && remainingWaitMs > 0 && !options.abortSignal?.aborted) {
+    const combo = getCombo(config, comboId);
+    if (!combo) throw new UnknownComboError(comboId);
+    const waitingTargets = combo.targets.flatMap(target => {
+      if (excluded.has(targetKey(target)) || !(customEligible?.(target) ?? true)) return [];
+      const cooldownUntil = comboTargetWaitExpiry(config, comboId, target, clock);
+      return cooldownUntil !== undefined && cooldownUntil > clock ? [{ target, cooldownUntil }] : [];
+    });
+    const earliest = earliestWaitCooldown(waitingTargets);
+    if (earliest === undefined) return null;
+    const delay = earliest.expiry - clock;
+    if (delay > remainingWaitMs) return null;
+    // The expiry computation above is the single source of truth for the wait budget.
+    // Its target preserves configured order for ties.
+    const target = earliest.target;
+    console.warn(
+      `[combo] ${comboLogLabel(config, comboId)}: all targets cooling, waiting ${delay}ms for ${comboTargetLogLabel(config, comboId, target)}`,
+    );
+    try {
+      await (options.sleep ?? sleepWithAbort)(delay, options.abortSignal);
+    } catch (error) {
+      if (options.abortSignal?.aborted) return null;
+      throw error;
+    }
     if (options.abortSignal?.aborted) return null;
-    throw error;
+    // Management updates can delete or rename the combo while this request sleeps.
+    if (!getCombo(config, comboId)) return null;
+    clock += delay;
+    remainingWaitMs -= delay;
+    pick = pickComboTarget(config, comboId, {
+      exclude: excluded,
+      allowCooldownReprobe: false,
+      cooldownReprobeTargets,
+      now: clock,
+      eligible: customEligible,
+    });
   }
-  if (options.abortSignal?.aborted) return null;
-  // Management updates can delete or rename the combo while this request sleeps.
-  if (!getCombo(config, comboId)) return null;
-  return pickComboTarget(config, comboId, {
-    exclude: excluded,
-    allowCooldownReprobe: false,
-    cooldownReprobeTargets,
-    now: clock + delay,
-    eligible: customEligible,
-  });
+  return pick;
 }
 
 export function reconcileComboRotationState(context: GenerationContext): number {

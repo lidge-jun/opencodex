@@ -293,6 +293,43 @@ describe("combo target Codex account namespace routing", () => {
     expect(tooShort).toEqual([]);
   });
 
+  test("waitForCooldownMs waits through overlapping account-wide and scoped cooldowns", async () => {
+    const now = Date.now();
+    const config = baseConfig({ combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } } });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, {
+      now,
+      resetAt: Math.floor((now + 120_000) / 1_000),
+      modelId: MODEL,
+      fixedAccount: true,
+    });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, {
+      now,
+      retryAfter: "60",
+      modelId: MODEL,
+      fixedAccount: true,
+    });
+    const slept: number[] = [];
+    const pick = await pickComboTargetWithWait(config, "single", {
+      now,
+      waitForCooldownMs: 180_000,
+      sleep: async ms => { slept.push(ms); },
+    });
+    expect(slept).toHaveLength(2);
+    expect(slept[0]).toBe(60_000);
+    expect(slept[1]).toBeGreaterThan(0);
+    expect(slept[1]).toBeLessThanOrEqual(60_000);
+    expect(slept[0]! + slept[1]!).toBeGreaterThanOrEqual(118_000);
+    expect(slept[0]! + slept[1]!).toBeLessThanOrEqual(120_000);
+    expect(pick?.target.provider).toBe(NS_A);
+    const tooShort: number[] = [];
+    expect(await pickComboTargetWithWait(config, "single", {
+      now,
+      waitForCooldownMs: 110_000,
+      sleep: async ms => { tooShort.push(ms); },
+    })).toBeNull();
+    expect(tooShort).toEqual([60_000]);
+  });
+
   test("admitted binding selection ignores a live rebind while refusing namespace removal", () => {
     const config = baseConfig({ combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } } });
     const bindings = captureComboTargetBindings(config.codexAccountNamespaces, config.combos!.single!.targets!);
