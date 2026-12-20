@@ -61,7 +61,7 @@ export function isUsageReport(value: unknown): value is UsageResponse {
     && optional(row, ["measuredTotalTokens"], finite)
     && (row.measuredTotalTokens === undefined || (integer(row.measuredAttempts) && integer(row.totalTokens)
       && (row.measuredTotalTokens as number) <= (row.totalTokens as number)
-      && (integer(row.measuredAttempts) && row.measuredAttempts > 0 || row.measuredTotalTokens === 0)))
+      && (typeof row.measuredAttempts === "number" && row.measuredAttempts > 0 || row.measuredTotalTokens === 0)))
     && optional(row, ["estimatedCostUsd", "throughputTokensPerSec"], finite)
     && (row.cacheHitRate === undefined || row.cacheHitRate === null || finite(row.cacheHitRate))
     && (row.resolvedModel === undefined || typeof row.resolvedModel === "string");
