@@ -72,6 +72,7 @@ afterEach(async () => {
 
 function poolConfig(): OcxConfig {
   return {
+    clientIntegrations: { codex: false },
     port: 0,
     hostname: "0.0.0.0",
     defaultProvider: "openai",
@@ -206,10 +207,13 @@ test("dedicated Hub admission retains intentional ChatGPT Direct forwarding", as
 test.each(["missing", "paused", "direct"])("%s stored auth cannot leak a Hub Bearer or spend another backend", async state => {
   const config = poolConfig();
   if (state !== "missing") saveAccount("pool-a");
-  if (state === "paused") setCodexAccountPaused(config, "pool-a", true);
+  if (state === "paused") {
+    setCodexAccountPaused(config, "pool-a", true);
+    setCodexAccountPaused(config, "__main__", true);
+  }
   if (state === "direct") config.providers.openai!.codexAccountMode = "direct";
   start(config);
-  expect((await search({ authorization: `Bearer ${HUB_KEYS[0]}` })).status).toBe(state === "paused" ? 503 : 401);
+  expect((await search({ authorization: `Bearer ${HUB_KEYS[0]}` })).status).toBe(401);
   expect(captured).toEqual([]);
 });
 

@@ -59,7 +59,7 @@ Search accepts a validated data-plane admission key in `Authorization: Bearer` a
 dedicated admission header. `src/server/search.ts` passes the validated admission to the existing
 OpenAI sidecar resolver, which never forwards the proxy bearer and uses the selected stored Pool
 or exact-account credential instead. Direct forwarding still requires intentional caller-owned
-ChatGPT auth. Missing or unusable stored credentials fail without trying another paid backend.
+ChatGPT auth. Missing or unusable credentials fail closed. A main-account hard lock on a proven routed session can use its configured search backend. Loopback admission does not validate a bearer key.
 Key attribution and destination scopes retain the admitted key's identity; requests without a
 validated bearer admission retain the forwarding guard. `tests/server/server-search-admission.test.ts`
 covers HTTP admission, egress credential separation, scopes, attribution and exact selection.

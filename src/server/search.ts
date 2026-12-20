@@ -158,6 +158,7 @@ export async function handleSearch(
   try {
     upstream = await resolveFirstUsableOpenAiSidecar(candidates, req.headers, config, {
       exactAccount,
+      signal: req.signal,
       admission,
       beginCodexAccountSelection: codexAccountSelectionForTurn(turnAdmissionLease),
     });
@@ -172,6 +173,7 @@ export async function handleSearch(
       ? `${upstream.providerName}-${accountNamespace}`
       : formatCodexProviderForLog(upstream.providerName, codexLogAccountId(upstream.authContext), config);
   } catch (err) {
+    if (req.signal.aborted) return formatErrorResponse(499, "client_closed_request", "search request canceled by client");
     if (err instanceof CodexInstallationIdUnavailableError) return formatErrorResponse(503, "server_busy", err.message);
     if (err instanceof CodexMainAccountHardLockError) {
       // A proven routed session's search may use the operator-named web-search backend instead.
@@ -268,6 +270,7 @@ export async function handleSearch(
       upstream.releaseProbeLease?.();
       return formatErrorResponse(503, "server_busy", "The configured search network route is unavailable");
     }
+    if (req.signal.aborted) return formatErrorResponse(499, "client_closed_request", "search request canceled by client");
     if (err instanceof CodexInstallationIdUnavailableError) {
       upstream.releaseProbeLease?.();
       return formatErrorResponse(503, "server_busy", err.message);
