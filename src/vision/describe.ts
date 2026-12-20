@@ -129,7 +129,8 @@ async function describeImageInHelperScope(
       recordOutcome?.(res.status);
       // Any parser error invalidates decoded text: it may be a prefix from a bounded or incomplete
       // stream and must never be rendered or cached as a complete image description.
-      if (parsed.error) return { text: "", error: parsed.error };
+      // A 200 stream can still carry an error that echoes a sent header value.
+      if (parsed.error) return { text: "", error: createOutboundCredentialMask(headers, { includeAllValues: true })(parsed.error) };
       return { text: parsed.text };
     } finally {
       detachBodyGuard();

@@ -210,8 +210,32 @@ describe("provider header environment references", () => {
       const error = await run(forward);
       expect(error).toContain("HTTP 401");
       expect(error).not.toContain(credential);
+      expect(error).toContain("x".repeat(190) + "[REDACTED]");
+      expect(error).not.toContain(credential.slice(0, 10));
+    });
+
+    test(`${label} masks a resolved value echoed in a 200 stream error`, async () => {
+      process.env[ENV_NAME] = "stream-echoed-credential-0123456789";
+      const frame = { type: "response.failed", response: { error: { message: "bad gateway key stream-echoed-credential-0123456789" } } };
+      globalThis.fetch = (() => Promise.resolve(new Response(`data: ${JSON.stringify(frame)}\n\n`))) as typeof fetch;
+      const error = await run({ adapter: "openai-responses", baseUrl: "https://chatgpt.test", authMode: "forward",
+        headers: { "x-custom": `\${${ENV_NAME}}` } });
+      expect(error).toBeDefined();
+      expect(error).not.toContain("stream-echoed-credential");
     });
   }
+
+  test("inherited environment members are not resolved", () => {
+    expect(resolveProviderHeaderValue("$toString")).toBeUndefined();
+    expect(resolveProviderHeaders({ "x-a": "${constructor}", "x-b": "$__proto__" })).toEqual({});
+  });
+
+  test("a resolved value is masked in its trimmed spelling", () => {
+    process.env[ENV_NAME] = "  padded-resolved-0123456789  ";
+    const headers = Object.fromEntries(new Headers(resolveProviderHeaders({ "user-agent": `\${${ENV_NAME}}` })));
+    const mask = createOutboundCredentialMask(headers, { includeAllValues: true });
+    expect(mask("echo padded-resolved-0123456789")).toBe("echo [REDACTED]");
+  });
 
   test("the Responses credential mask covers a resolved vendor subscription-key header", () => {
     const mask = createOutboundCredentialMask({ "ocp-apim-subscription-key": "apim-resolved-0123456789" });

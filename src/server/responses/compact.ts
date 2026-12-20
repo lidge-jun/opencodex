@@ -260,6 +260,13 @@ import { compactHandoffRoute, forgetCompactHandoffRoute, rememberCompactHandoffR
 import { runInTurnReplayIngress } from "../../lib/turn-replay-gate";
 import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
 
+/** Every compact send carries the configured headers; the selected credential stays authoritative. */
+function applyConfiguredCompactHeaders(headers: Headers, provider: Pick<OcxProviderConfig, "headers">): void {
+  for (const [name, value] of Object.entries(resolveProviderHeaders(provider.headers))) {
+    if (!/^(?:authorization|chatgpt-account-id)$/i.test(name)) headers.set(name, value);
+  }
+}
+
 export { bufferCompactResponse, COMPACT_RESPONSE_MAX_BYTES, compactResponseTooLargeError } from "./compact-response-body";
 export {
   clearCompactHandoffRoutesForTests,
@@ -323,6 +330,7 @@ async function refreshNativeMainCompactContext(args: {
       codexAccountMode,
     );
     const headers = new Headers({ "content-type": "application/json" });
+    applyConfiguredCompactHeaders(headers, refreshedProvider);
     const selected = await materializeCodexUpstreamAuthAsync(req.headers, refreshedAuthCtx, {
       admission: args.admission,
       config,
@@ -418,6 +426,7 @@ async function refreshPoolCompactContext(args: {
       codexAccountMode,
     );
     const headers = new Headers({ "content-type": "application/json" });
+    applyConfiguredCompactHeaders(headers, refreshedProvider);
     const selected = await materializeCodexUpstreamAuthAsync(req.headers, refreshedAuthCtx, {
       admission: args.admission,
       config,
@@ -503,6 +512,7 @@ async function resolveAlternateCompactContext(args: {
     if (authCtx.accountId === excludeAccountId) return null;
     const provider = applyCodexAuthContextToProvider(route.provider, authCtx, route.codexAccountMode);
     const headers = new Headers({ "content-type": "application/json" });
+    applyConfiguredCompactHeaders(headers, provider);
     const selected = headersForCodexAuthContext(req.headers, authCtx, config, selectedModelId, args.admission);
     for (const name of FORWARD_HEADERS) {
       const value = selected.get(name);
@@ -856,10 +866,7 @@ async function handleResponsesCompactInTurn(
         stampApiKeyAccountLabel(logCtx, route.providerName, compactProvider);
       }
     }
-    // Same configured headers as a regular Responses send; the selected credential stays authoritative.
-    for (const [name, value] of Object.entries(resolveProviderHeaders(compactProvider.headers))) {
-      if (!/^(?:authorization|chatgpt-account-id)$/i.test(name)) headers.set(name, value);
-    }
+    applyConfiguredCompactHeaders(headers, compactProvider);
     if (compactProvider.authMode !== "forward" && isProviderApiKeyPaused(compactProvider)) {
       return formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message);
     }
@@ -1170,9 +1177,7 @@ async function handleResponsesCompactInTurn(
                 for (const name of Object.keys(sendProvider.headers ?? {})) rebuilt.delete(name);
                 // An unset Content-Type reference must fall back to JSON instead of dropping it.
                 if (!rebuilt.has("content-type")) rebuilt.set("content-type", "application/json");
-                for (const [name, value] of Object.entries(resolveProviderHeaders(current.headers))) {
-                  if (!/^(?:authorization|chatgpt-account-id)$/i.test(name)) rebuilt.set(name, value);
-                }
+                applyConfiguredCompactHeaders(rebuilt, current);
                 rebuilt.set("authorization", `Bearer ${resolveProviderApiKey(current.apiKey)}`);
                 const currentGateway = gatewayTransport
                   ? buildResponsesTransport(

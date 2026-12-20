@@ -3,11 +3,24 @@ const BARE_REFERENCE = /^\$([A-Za-z_][A-Za-z0-9_]*)$/;
 // Values read from the environment are secrets whatever header carries them; error masking asks here.
 const resolvedSecrets = new Set<string>();
 
+function referenceName(value: string): string | undefined {
+  return BRACED_REFERENCE.exec(value)?.[1] ?? BARE_REFERENCE.exec(value)?.[1];
+}
+
+/** Whether a configured header value is an environment reference (its resolved value is a secret). */
+export function isProviderHeaderReference(value: string): boolean {
+  return referenceName(value) !== undefined;
+}
+
 export function resolveProviderHeaderValue(value: string): string | undefined {
-  const name = BRACED_REFERENCE.exec(value)?.[1] ?? BARE_REFERENCE.exec(value)?.[1];
+  const name = referenceName(value);
   if (name === undefined) return value;
-  const resolved = process.env[name];
+  // Only the environment's own string values count; inherited members such as toString do not.
+  const resolved = Object.hasOwn(process.env, name) ? process.env[name] : undefined;
+  if (typeof resolved !== "string") return undefined;
+  // Headers normalization trims values, so the trimmed spelling is what an upstream can echo.
   if (resolved) resolvedSecrets.add(resolved);
+  if (resolved.trim()) resolvedSecrets.add(resolved.trim());
   return resolved;
 }
 

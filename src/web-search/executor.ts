@@ -191,7 +191,10 @@ async function runWebSearchInHelperScope(
       const parsed = await parseSidecarSSE(res);
       if (linkedSignal.signal.aborted) throw linkedSignal.signal.reason;
       recordOutcome?.(res.status);
-      return parsed;
+      // A 200 stream can still carry an error that echoes a sent header value.
+      return parsed.error
+        ? { ...parsed, error: createOutboundCredentialMask(headers, { includeAllValues: true })(parsed.error) }
+        : parsed;
     } finally {
       detachBodyGuard();
     }
