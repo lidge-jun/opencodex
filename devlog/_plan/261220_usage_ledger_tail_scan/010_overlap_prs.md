@@ -13,3 +13,7 @@ Owner rule (2026-12-20): every assigned item gets a P0/P1/P2 verdict. Landing wo
 ## wp1 cycle plan
 
 wp1 closes on recorded verdicts plus the landed P2 PR #9891. #9907 has its own phase (wp4), so its review fix does not hold up wp2. The Terra review of #9907's usage parts returned FIX-FIRST (P1: image usage parsed from non-JSON 2xx bodies, `src/server/images.ts:1064-1072`). A Terra implementer is pushing the content-type gate onto the contributor branch.
+
+## Owner decision (2026-12-20, later)
+
+Being behind dev is not a reason to defer. #9631 and #9651 are brought current (by merging dev in, with no force-push, so lcxhh521 stays the squash author), reviewed by Terra and landed before wp2's implementation. wp2 then builds on the split files. #9907's CI failed on a GUI typecheck error in its own code (`gui/src/components/v2-usage/usage-validation.ts:64`), and a Terra fix is in flight.
