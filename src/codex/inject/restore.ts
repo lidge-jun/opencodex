@@ -1,3 +1,4 @@
+import { existsSync, mkdirSync, rmdirSync } from "node:fs";
 import { restoreApprovedCodexProviders } from "../provider-routing";
 import { beginCodexWriteSection, cleanExternalProviderJournal, publishCodexArtifact } from "./config-write-section";
 import { assertCodexHomeOwner, codexHomeIsAbsent, codexHomeOwnerBlocksCompensation, CodexHomeOwnerRefusal, type CodexHomeOwnerRefusalReason } from "../codex-home-owner";
@@ -555,13 +556,21 @@ function restoreCodexCatalogArtifact(
     const restored = withCatalogWriteSerialization(owningCodexHome, permit => guardedRestoreWrite(options, () => {
       // A retained model_catalog_json still feeds native Codex after routing is removed.
       // Preserve only the unbound hub catalog that /v1/catalog needs across restarts.
+      const defaultPath = defaultCodexCatalogPathForConfig(activeCodexConfigPath());
+      const preserved = defaultPath + ".preserved-hub";
       if (options.stopping && loadConfig().runtimeRole === "hub" && journaledCatalogPath) {
         const path = activeCodexConfigPath();
         if (hasUnboundCodexCatalog(path) && sameCodexCatalogPath(path, journaledCatalogPath, defaultCodexCatalogPathForConfig(path))) {
+          mkdirSync(preserved, { recursive: true, mode: 0o700 });
           return "hub" as const;
         }
       }
       if (revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) return null;
+      if (!options.stopping && existsSync(preserved)) {
+        const result = restoreCodexCatalogWithPermit(permit, owningCodexHome, defaultPath);
+        rmdirSync(preserved);
+        return result;
+      }
       return restoreCodexCatalogWithPermit(permit, owningCodexHome, journaledCatalogPath);
     }), { intent: "restore", writer: "codex-restore" });
     if (restored.kind === "unavailable") {

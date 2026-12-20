@@ -112,6 +112,25 @@ describe("Codex catalog restore", () => {
       expect(synced.status).toBe(0);
       const cache = JSON.parse(readFileSync(join(client, "models_cache.json"), "utf8"));
       expect(cache.models).toEqual(models);
+      const disabled = runScript(codexHome, opencodexHome, `
+        import { loadConfig } from "./src/config";
+        import { serializePersistedCatalog } from "./src/server/catalog-download";
+        console.log((await serializePersistedCatalog({ ...loadConfig(), disabledModels: ["mock/first"] })).body);
+      `);
+      expect(disabled.status).toBe(0);
+      expect(JSON.parse(disabled.stdout).models).toEqual(models.filter(row => row.slug !== "mock/first"));
+
+      const binding = join(codexHome, "custom.json");
+      writeFileSync(binding, JSON.stringify({ models }));
+      writeFileSync(join(codexHome, "config.toml"), 'model_catalog_json = "custom.json"');
+      const restored = runScript(codexHome, opencodexHome, `
+        import { restoreNativeCodex } from "./src/codex/inject";
+        console.log(JSON.stringify(restoreNativeCodex().artifacts.catalog));
+      `);
+      expect(restored.status).toBe(0);
+      expect(realpathSync(JSON.parse(restored.stdout).path)).toBe(realpathSync(catalogPath));
+      expect(JSON.parse(readFileSync(binding, "utf8")).models).toEqual(models);
+      expect(JSON.parse(readFileSync(catalogPath, "utf8")).models).toEqual([models[0]]);
     });
   }
 

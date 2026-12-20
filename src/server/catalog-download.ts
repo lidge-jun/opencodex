@@ -1,3 +1,4 @@
+import { isRoutedCatalogEntry } from "../codex/catalog/auto-review";
 /**
  * Shared serialization for the model catalog, used by both the management route
  * (`GET /api/catalog`) and the least-privilege data-plane route
@@ -84,7 +85,8 @@ export async function serializePersistedCatalog(config?: OcxConfig): Promise<Ser
 /** Project server-owned discovery without materializing or rewriting the host's Codex files. */
 export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxConfig): RawCatalog | null {
   if (!catalog) return null;
-  const existing = catalog.models ?? [];
+  const disabled = new Set(config.disabledModels ?? []);
+  const existing = (catalog.models ?? []).filter(entry => !isRoutedCatalogEntry(entry) || !disabled.has(String(entry.slug)));
   // Converged rows already carry runtime clamps, account policy and user presentation.
   // Fill gaps only: discovery must never replace those finalized rows.
   const occupied = new Set(existing.map(entry => String(entry.slug)));
@@ -92,7 +94,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const selectors = shouldIncludeAccountBoundNativeOpenAi(config) ? visibleCodexAccountSelectors(config) : [];
   const slugs = shouldIncludeNativeOpenAi(config)
     ? discoveredNativeOpenAiModels().filter(slug => upstreamNativeEntry(slug) !== null).sort() : [];
-  if (slugs.length === 0) return catalog;
+  if (slugs.length === 0) return { ...catalog, models: existing };
   const entries = buildCatalogEntriesFromObservedState({
     template: null, gptSlugs: slugs, goModels: [], featured: config.subagentModels,
     wsEnabled: websocketsEnabled(config), multiAgentMode: resolveMultiAgentMode(config),
