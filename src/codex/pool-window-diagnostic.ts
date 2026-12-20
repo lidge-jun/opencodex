@@ -201,7 +201,7 @@ function hasStableZeroUsageCorroboration(
   latest: ShortPoint & { resetAtMs: number; windowSeconds: number },
 ): boolean {
   if (latest.usedPercent !== 0) return true;
-  return points.some(point => point.observedAt < latest.observedAt
+  return points.some(point => latest.observedAt - point.observedAt > RESET_STABILITY_TOLERANCE_MS
     && isAccountFiveHourShort(point)
     && Math.abs(point.resetAtMs - latest.resetAtMs) <= RESET_STABILITY_TOLERANCE_MS);
 }

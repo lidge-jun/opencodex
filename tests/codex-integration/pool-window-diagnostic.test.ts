@@ -185,6 +185,18 @@ describe("read-only pool-window diagnostic planner (#7206)", () => {
     expect(result.hypothetical.suggestedAdjacentGapMinutes).toBeNull();
   });
 
+  test("a short-span zero-usage pair does not confirm a stable reset", () => {
+    const shortSpan = account("pool-a", [
+      sample(NOW - 2 * M, [short(0, NOW + 2 * H), weekly(5)], 1),
+      sample(NOW - M, [short(0, NOW + 2 * H + M), weekly(5)], 1),
+    ]);
+    const result = diagnosePoolWindows({ now: NOW, accounts: [shortSpan] });
+    expect(result.rows[0]).toMatchObject({ status: "window_unknown", reason: "zero_usage_unconfirmed" });
+    expect(result.coverage).toMatchObject({ comparable: 0, windowUnknown: 1 });
+    expect(result.observed.cyclicGapsMinutes).toEqual([]);
+    expect(result.hypothetical.suggestedAdjacentGapMinutes).toBeNull();
+  });
+
   test("a genuine rollover is not classified as a sliding reset", () => {
     const at = (hour: number, minute: number) => Date.UTC(2026, 11, 20, hour, minute);
     const rollover = account("pool-a", [
