@@ -7,7 +7,7 @@ import { clearPoolRotationState } from "../../../src/codex/pool-rotation";
 import { bindAnthropicSessionAffinity, clearAnthropicAccountPoolState, promoteAnthropicActiveAccount,
   resetAnthropicRoutingForManualSelection, resolveAnthropicAccountForSession } from "../../../src/oauth/anthropic-routing";
 import { captureOAuthAccountSelection, getAccountSet, saveCredential, setActiveAccount,
-  setAnthropicAccountPriorityForInstance } from "../../../src/oauth/store";
+  setAnthropicAccountPriorityForInstance, setAnthropicAccountThreshold } from "../../../src/oauth/store";
 import { clearAccountQuotaCache, setCachedProviderAccountQuotaForTests } from "../../../src/providers/quota";
 import type { OcxConfig, OcxAccountPoolRotationStrategy } from "../../../src/types";
 import { removeTreeWithRetry } from "../../helpers/remove-tree";
@@ -164,4 +164,20 @@ test("manual selection survives fresh routing state after a priority write", asy
   await setActiveAccount("anthropic", a);
   clearAnthropicAccountPoolState();
   expect(pick("manual-after-restart")).toMatchObject({ accountId: a, reason: "manual" });
+});
+
+test("a pending manual choice survives a later priority write and a restart", async () => {
+  const [a, b] = ids; quota(a, 10); quota(b, 10);
+  await setActiveAccount("anthropic", a);
+  await setPriority(b, 2);
+  clearAnthropicAccountPoolState();
+  expect(pick("manual-then-priority")).toMatchObject({ accountId: a, reason: "manual" });
+});
+
+test("a threshold write after a priority write does not revive a manual choice", async () => {
+  const [a, b] = ids; quota(a, 10); quota(b, 10);
+  await setPriority(b, 2);
+  expect(await setAnthropicAccountThreshold(a, 70)).toBe(true);
+  clearAnthropicAccountPoolState();
+  expect(pick("priority-then-threshold").accountId).toBe(b);
 });

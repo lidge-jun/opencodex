@@ -161,6 +161,8 @@ export interface ProviderAccountSet {
   selectionRevision?: string;
   /** The current revision was created by an account priority policy write. */
   priorityRevision?: string;
+  /** The current revision carries an operator's manual account choice not yet consumed. */
+  manualSelectionRevision?: string;
   accounts: ProviderAccount[];
 }
 

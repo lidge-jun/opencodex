@@ -581,13 +581,17 @@ export function useProviderAccountPools(deps: {
   }): Promise<boolean> => {
     const capture = renderCapture;
     const key = `oauth:${provider}`;
-    if (switchingAccountRef.current.has(provider) || pausingAccountRef.current.has(provider) || selectionMutationsRef.current.has(key)) return false;
+    const label = accountLabel(provider, account);
+    if (switchingAccountRef.current.has(provider) || pausingAccountRef.current.has(provider) || selectionMutationsRef.current.has(key)) {
+      // Another write still owns this pool: say so instead of dropping the edit silently.
+      notify(t(write.failedKey, { email: label }), false);
+      return false;
+    }
     const mutationKey = invalidateSelectionReads(provider, "oauth");
     const mutation = Symbol();
     selectionMutationsRef.current.set(mutationKey, mutation);
     const currentMutation = () => aliveRef.current && mountedRef.current && serverRef.current === serverIdentity
       && captureIsCurrent(capture) && selectionMutationsRef.current.get(mutationKey) === mutation;
-    const label = accountLabel(provider, account);
     try {
       const bounded = createBoundedFetch(20_000);
       requestsRef.current.add(bounded.controller);

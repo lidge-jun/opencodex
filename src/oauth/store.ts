@@ -687,8 +687,27 @@ function clearAutomaticPauseForLogin(set: ProviderAccountSet, account: ProviderA
   delete account.pauseDetails;
   delete account.pauseEvidence;
   account.pauseRevision = randomUUID();
-  set.selectionRevision = randomUUID();
+  advancePolicyRevision(set);
   return true;
+}
+
+/**
+ * Advance the selection revision for a change that is not a new account choice (priority,
+ * threshold, eligibility). A pending manual choice moves to the new revision so a restart still
+ * honors it; otherwise a priority-owned revision stays priority-owned, so a restart does not read
+ * the policy write as a manual choice of the current active account.
+ */
+function advancePolicyRevision(set: ProviderAccountSet, priorityWrite = false): void {
+  const previous = set.selectionRevision;
+  set.selectionRevision = randomUUID();
+  if (previous !== undefined && set.manualSelectionRevision === previous) {
+    set.manualSelectionRevision = set.selectionRevision;
+    delete set.priorityRevision;
+    return;
+  }
+  delete set.manualSelectionRevision;
+  if (priorityWrite || (previous !== undefined && set.priorityRevision === previous)) set.priorityRevision = set.selectionRevision;
+  else delete set.priorityRevision;
 }
 
 /** Allocate a persisted slot id without reusing any existing account's ownership key. */
@@ -762,6 +781,7 @@ function normalizeAccountSet(raw: unknown): { set: ProviderAccountSet | null; wa
       && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate.selectionRevision)) {
       set.selectionRevision = candidate.selectionRevision;
       if (candidate.priorityRevision === set.selectionRevision) set.priorityRevision = candidate.priorityRevision;
+      if (candidate.manualSelectionRevision === set.selectionRevision) set.manualSelectionRevision = candidate.manualSelectionRevision;
     }
     return { set, wasLegacy: false };
   }
@@ -1514,7 +1534,10 @@ export async function commitOAuthAccountSelection(
     if (!account || account.paused === true || (requireUsableAccount && account.needsReauth === true)) return false;
     return expectedCredentialGeneration === undefined || credentialGeneration(account.credential) === expectedCredentialGeneration;
   };
-  if (expected?.accountId === accountId) {
+  // A dispatch on the active account consumes a pending manual choice once; that takes the writer.
+  const pendingManual = (set: ProviderAccountSet | null | undefined) =>
+    set?.manualSelectionRevision !== undefined && set.manualSelectionRevision === set.selectionRevision;
+  if (expected?.accountId === accountId && !pendingManual(getAccountSet(provider))) {
     // Ordinary admission is one synchronous read/validation, with no await, writer
     // queue, or persistence. A changed selection must still take the guarded writer.
     const set = getAccountSet(provider);
@@ -1523,10 +1546,18 @@ export async function commitOAuthAccountSelection(
   return await mutateStore(store => {
     const set = store[provider];
     if (!set || !valid(set)) return null;
+    if (expected && set.activeAccountId === accountId) {
+      delete set.manualSelectionRevision;
+      return accountSelection(set);
+    }
     if (!expected || set.activeAccountId !== accountId) {
       set.activeAccountId = accountId;
       set.selectionRevision = randomUUID();
       delete set.priorityRevision;
+      // Only an operator's choice (no expected selection) is a pending manual choice. Only the
+      // Anthropic pool restores one after a restart, so other providers never carry the marker.
+      if (expected || !isAnthropicInstanceId(provider)) delete set.manualSelectionRevision;
+      else set.manualSelectionRevision = set.selectionRevision;
     }
     return accountSelection(set);
   }, [provider, accountId, expected, expectedCredentialGeneration]);
@@ -1579,7 +1610,7 @@ export async function setAnthropicAccountThresholdForInstance(
     const before = accountSelection(set);
     if (normalizedThreshold === null) delete account.autoSwitchThresholdOverride;
     else account.autoSwitchThresholdOverride = normalizedThreshold;
-    set.selectionRevision = randomUUID();
+    advancePolicyRevision(set);
     return { status: "updated" as const, before, after: accountSelection(set) };
   }, [instance, accountId, normalizedThreshold], { assertBeforePersist: options.assertBeforePersist, afterPersist: result => {
     if (result.status !== "updated") return;
@@ -1614,8 +1645,7 @@ export async function setAnthropicAccountPriorityForInstance(
     const before = accountSelection(set);
     if (stored === undefined) delete account.priority;
     else account.priority = stored;
-    set.selectionRevision = randomUUID();
-    set.priorityRevision = set.selectionRevision;
+    advancePolicyRevision(set, true);
     return { status: "updated" as const, before, after: accountSelection(set) };
   }, [instance, accountId, stored ?? null], { assertBeforePersist: options.assertBeforePersist, afterPersist: result => {
     if (result.status !== "updated") return;
@@ -1660,7 +1690,7 @@ export async function setAccountPaused(
     // Pause is part of selection eligibility even when the operator changes a non-active
     // account. Bump the provider selection revision so observers receive the existing
     // post-persistence roster invalidation and stale automatic proposals cannot commit.
-    set.selectionRevision = randomUUID();
+    advancePolicyRevision(set);
 
     let activeAccountChanged = false;
     if (paused && set.activeAccountId === accountId) {
