@@ -989,8 +989,10 @@ attempt's HTTP 200 `incomplete` response (reason `max_output_tokens`) with that 
 rather than a 502 failure. Non-streaming native JSON is the exception: that body is never inspected,
 so its `incomplete` body, empty or not, is returned to you unchanged. A reasonless final snapshot
 that already contains output items is also kept. The rate-limit and
-response-metadata frames that a native Codex (ChatGPT account) target sends over its WebSocket are
-not output, so an overload error that follows them with no output still moves to the next target.
+response-metadata frames that a native Codex (ChatGPT account) target sends over its WebSocket, as
+well as minimal single-field JSON `{"type":"keepalive"}` relay heartbeats (with no extra fields), are
+not output, so a retryable zero-output error that follows them still moves to the next target without
+starting the 1-second prelude hold timer.
 Once any output event begins or the reasoning hold deadline is reached, the target is committed: a later stream failure is
 returned to the client and is never replayed on another provider, which prevents duplicate text and tool
 execution. If the pre-output buffer reaches its safety cap without a terminal or output boundary,

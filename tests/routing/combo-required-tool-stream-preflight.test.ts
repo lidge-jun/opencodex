@@ -132,6 +132,27 @@ describe("mandatory native tool preflight commitment", () => {
     expect(result.kind).toBe("accepted");
     expect(await result.response.text()).toContain("required_tool_contract_unsatisfied");
   });
+  test("minimal JSON keepalive does not mark a required-tool missing-call terminal non-retryable, while extra fields still do (#9927)", () => {
+    const rawBody = {
+      tools: [{ type: "function", name: "bash", parameters: { type: "object" } }],
+      tool_choice: "required",
+    };
+    const minimalGuard = createComboRequiredToolStreamGuard(rawBody, new Set())!;
+    minimalGuard.blockRewrite(`event: keepalive\ndata: ${JSON.stringify({ type: "keepalive" })}`);
+    const [minimalCompleted] = minimalGuard.blockRewrite(
+      `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { status: "completed", output: [] } })}`,
+    );
+    expect(minimalCompleted).toContain("required_tool_contract_unsatisfied");
+    expect(minimalCompleted).not.toContain('"retryable":false');
+
+    const extraGuard = createComboRequiredToolStreamGuard(rawBody, new Set())!;
+    extraGuard.blockRewrite(`event: keepalive\ndata: ${JSON.stringify({ type: "keepalive", extra: true })}`);
+    const [extraCompleted] = extraGuard.blockRewrite(
+      `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { status: "completed", output: [] } })}`,
+    );
+    expect(extraCompleted).toContain("required_tool_contract_unsatisfied");
+    expect(extraCompleted).toContain('"retryable":false');
+  });
   test("cancelling a pending read settles without a replacement verdict", async () => {
     let cancelled = 0;
     const abort = new AbortController();

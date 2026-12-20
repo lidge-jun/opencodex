@@ -24,6 +24,10 @@ const reasoningEvents = new Set([
   "response.reasoning_text.delta", "response.reasoning_text.done",
 ]);
 const controlEvents = new Set(["response.created", "response.in_progress", "response.queued", "response.heartbeat"]);
+function isMinimalKeepalive(event: RecordValue): boolean {
+  const keys = Object.keys(event);
+  return keys.length === 1 && keys[0] === "type" && event.type === "keepalive";
+}
 
 /** Only known reasoning frames may extend a mandatory-tool prelude; other traffic commits. */
 export function requiredToolReasoningPrelude(payload: unknown): boolean {
@@ -55,6 +59,7 @@ function terminalGuard(fulfills: (item: RecordValue, clientCall: boolean) => boo
       if (!event) { evidence.replayUnsafe = true; return false; }
       if (event.type !== "response.completed" && event.type !== "response.failed" && event.type !== "response.incomplete"
         && !(typeof event.type === "string" && controlEvents.has(event.type))
+        && !isMinimalKeepalive(event)
         && !requiredToolReasoningPrelude(event)) evidence.replayUnsafe = true;
       if (event.type === "response.output_item.added" || event.type === "response.output_item.done") {
         observe(event.item, event.type === "response.output_item.done");
