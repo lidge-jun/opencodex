@@ -71,6 +71,7 @@ import {
   linkRequestSessionLane,
 } from "./request-log-conversation";
 import type { OcxConfig } from "../types";
+import { isLiveRoutingRecentlyObserved, observeContextBreakdown } from "./context-breakdown";
 import { DecompressedBodyTooLargeError, UnsupportedContentEncodingError, readJsonRequestBody, resolveInboundBodyLimitBytes } from "./request-decompress";
 import {
   addFinalRequestLog,
@@ -261,6 +262,7 @@ async function handleChatCompletionsWithBudget(
   try {
     const rawBody = await readChatBody(req, translatorBudget, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
     assertChatCompletionsRoutingBody(rawBody);
+    if (isLiveRoutingRecentlyObserved()) observeContextBreakdown(logCtx, rawBody, "chat");
     // Normalize foreign image shapes BEFORE routing. isNativeChatRouteEligible below
     // decides the pipeline from the image parts it can see, and the native path then
     // forwards this body as-is, so both must observe the same parts. A body with no
@@ -334,6 +336,11 @@ async function handleChatCompletionsWithBudget(
     }
     logCtx.model = route.modelId;
     logCtx.providerAdapter = route.provider.adapter;
+    if (typeof route.staticPolicy.model.contextWindow === "number"
+      && Number.isFinite(route.staticPolicy.model.contextWindow)
+      && route.staticPolicy.model.contextWindow > 0) {
+      logCtx.contextWindow = route.staticPolicy.model.contextWindow;
+    }
     logCtx.requestedModel = requestedModel;
     if (route.routeReason === "model-alias" || route.modelId !== requestedModel && requestedModel.includes("/")) logCtx.requestedAlias = requestedModel;
     logCtx.provider = route.providerName;

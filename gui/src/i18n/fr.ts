@@ -2,6 +2,7 @@ import { desktopCompatibilityCopy } from "./desktop-compatibility-copy";
 import { accountProbeCopy } from "./account-probe-copy";
 import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
+import { routeLiveCopy } from "./route-live-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
@@ -166,6 +167,7 @@ export const fr: Record<TKey, string> = {
   ...accountProbeCopy("fr"),
   ...shellV2Copy("fr"),
   ...codexCliUpdateCopy("fr"),
+  ...routeLiveCopy("fr"),
   ...remoteLinkDiagnosticsCopy("fr"),
   ...clientDeliveryCopy("fr"),
   ...remoteLinkChildCopy("fr"),

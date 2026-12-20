@@ -1361,5 +1361,12 @@
   "zz-ci-storage-policy-isolation.test.ts": "ci-workflows",
   "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows",
   "cli-agy-task.test.ts": "cli",
-  "agy-delegation-config.test.ts": "config"
+  "agy-delegation-config.test.ts": "config",
+  "live-meter.test.ts": "usage",
+  "live-meter-handler.test.ts": "server",
+  "oauth-accounts-log-label.test.ts": "oauth",
+  "request-log-account-roster.test.ts": "usage",
+  "request-log-route-live-timing.test.ts": "usage",
+  "request-log-context-breakdown.test.ts": "usage",
+  "usage-context-breakdown.test.ts": "usage"
 }

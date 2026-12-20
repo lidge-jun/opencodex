@@ -9,6 +9,7 @@ import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
+import { routeLiveCopy } from "./route-live-copy";
 import { shadowFollowCopy } from "./shadow-follow-copy";
 import { logWireCopy } from "./log-wire-copy";
 import { accountsV2Copy } from "./v2-pages/accounts-copy";
@@ -171,6 +172,7 @@ export const es = {
   ...connectionsCopy("es"),
   ...modelsV2Copy("es"),
   ...modelsOverallCopy("es"),
+  ...routeLiveCopy("es"),
   ...shadowFollowCopy("es"),
   ...logWireCopy("es"),
   ...accountsV2Copy("es"),
