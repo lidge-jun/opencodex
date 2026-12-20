@@ -74,6 +74,9 @@ const LINK_MANAGEMENT_READ_PATHS: &[&str] = &[
 
 const FORBIDDEN_MANAGEMENT_QUERY_KEYS: &[&str] = &["refresh", "reload", "force", "quota"];
 
+// Shared fixture: tests/fixtures/link/ocx-child-conformance.json. Home classifies Bun's normalized
+// pathname, so dot segments cannot reach its admission; native Child classifies the raw target and
+// rejects dot segments here.
 fn canonical_path(path: &str) -> bool {
     if path.ends_with('/')
         || path.contains("//")

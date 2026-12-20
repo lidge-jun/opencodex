@@ -310,6 +310,94 @@
       "expectedAuthHeader": "bearer"
     },
     {
+      "id": "get_artifact_encoded_query",
+      "method": "GET",
+      "path": "/v1/opencodex/artifacts/art-42",
+      "query": "?cursor=%2f%5c",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "relay_data",
+      "expectedAuthHeader": "bearer"
+    },
+    {
+      "id": "reject_artifact_trailing_slash",
+      "method": "GET",
+      "path": "/v1/opencodex/artifacts/art-42/",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
+      "id": "reject_artifact_empty_segment",
+      "method": "GET",
+      "path": "/v1/opencodex/artifacts//art-42",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
+      "id": "reject_artifact_encoded_slash_lower",
+      "method": "GET",
+      "path": "/v1/opencodex/artifacts/art%2f42",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
+      "id": "reject_artifact_encoded_slash_upper",
+      "method": "GET",
+      "path": "/v1/opencodex/artifacts/art%2F42",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
+      "id": "reject_artifact_encoded_backslash_lower",
+      "method": "GET",
+      "path": "/v1/opencodex/artifacts/art%5c42",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
+      "id": "reject_artifact_encoded_backslash_upper",
+      "method": "GET",
+      "path": "/v1/opencodex/artifacts/art%5C42",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
+      "id": "reject_artifact_malformed_percent",
+      "method": "GET",
+      "path": "/v1/opencodex/artifacts/art%2",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
       "id": "get_usage_apikey",
       "method": "GET",
       "path": "/v1/usage",
