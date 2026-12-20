@@ -538,7 +538,7 @@ Only an eligible dispatch takes an `envelope.freshBody()` copy. Auto keeps that 
 so a failed attempt can release it before failover. An eligible child is dispatched through
 `protocolSource.dispatchNativeChild`, which runs `runNativeChatAttempt` on the attempt the combo
 already opened (its opening stays hand-rolled: the ordinal comes from the parent context while the
-active attempt and requested effort land on the child context, which `beginInferenceAttempt`
+active attempt, requested effort and settled physical model identity land on the child context, which `beginInferenceAttempt`
 does not express). The child gets the combo's per-target send budget, the client's abort signal
 and the turn lease. Ordinary Combo policy maps onto `reasoning_effort` through `concreteComboRequestBody`; in the default `decide` mode the first JEV choice overrides it, including explicit null; with `jevEffortMode: "client"` ordinary Combo policy stays in force ([JEV owner](../providers/jev-decision.md)).
 In `decide` mode initial shaping removes conflicting controls and caller `service_tier` before provider pins/caps and wire normalization; labels retain applied transitions ([JEV Decision Routing](../providers/jev-decision.md)).

@@ -102,6 +102,7 @@ export function adoptComboFailureLog(
   Object.assign(logCtx, childLog, {
     client: logCtx.client,
     requestedModel: responseModel,
+    requestedAlias: logCtx.requestedAlias,
     model: responseModel,
     provider: "combo",
     comboId,
