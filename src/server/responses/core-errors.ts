@@ -78,23 +78,18 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
         && reason.trim().toLowerCase().replaceAll("-", "_") === "weight_exceeds_budget";
     });
     if (!source) return { safeText, cyberPolicy: isCyberPolicyMessage(safeText) };
-    if (typeof source.message === "string" && source.message.trim()) {
-      message = redactSecretString(source.message.trim()).slice(0, 500);
-      completeMessage = redactSecretString(source.message.trim());
+    // A record chosen only for its budget metadata carries no identity of its own, so the root's
+    // message, type and code speak for it; otherwise the budget exception would hide a spent account.
+    const metadataOnly = source !== parsed && ![source.message, source.type, source.code].some(value => typeof value === "string");
+    const identity = metadataOnly ? parsed : source;
+    if (typeof identity.message === "string" && identity.message.trim()) {
+      message = redactSecretString(identity.message.trim()).slice(0, 500);
+      completeMessage = redactSecretString(identity.message.trim());
     }
-    if (typeof source.type === "string" && source.type.trim()) type = source.type.trim();
-    // A record chosen only for its budget metadata carries no identity of its own, so a root
-    // billing type must survive; otherwise the budget exception would hide a spent account.
-    const metadataOnly = ![source.message, source.type, source.code].some(value => typeof value === "string");
-    if (!type && metadataOnly && source !== parsed && typeof parsed.type === "string" && parsed.type.trim()) {
-      type = parsed.type.trim();
-    }
-    if (typeof source.code === "string" && source.code.trim()) {
-      code = source.code.trim();
-    }
-    // The same holds for a root code: an authoritative billing code wins over the promoted reason.
-    if (!code && metadataOnly && source !== parsed && typeof parsed.code === "string" && parsed.code.trim()) {
-      code = parsed.code.trim();
+    if (typeof identity.type === "string" && identity.type.trim()) type = identity.type.trim();
+    // A status-like root code ("402") is not a verdict and must not hide the nested budget reason.
+    if (typeof identity.code === "string" && identity.code.trim() && !(metadataOnly && /^\d{3}$/.test(identity.code.trim()))) {
+      code = identity.code.trim();
     }
     if (!code) {
       // OpenRouter carries its classification in metadata.reason beside a numeric code;

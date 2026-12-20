@@ -329,6 +329,27 @@ describe("OpenRouter budget refusal in combo failover", () => {
     expect(confirmedComboExhaustion(failure)).toBe(true);
   });
 
+  test("a metadata-only budget record keeps the root message as exhaustion evidence", async () => {
+    const root = { code: "upstream_error", message: "Your usage limit has been reached" };
+    const bare = await consumeComboFailure(new Response(JSON.stringify(root), { status: 429 }));
+    const nested = await consumeComboFailure(new Response(JSON.stringify({
+      ...root, error: { code: 402, metadata: { reason: "weight_exceeds_budget" } },
+    }), { status: 429 }));
+    expect(confirmedComboExhaustion(nested)).toBe(confirmedComboExhaustion(bare));
+    const peeked = await readQuotaRefusal(new Response(JSON.stringify({
+      ...root, error: { code: 402, metadata: { reason: "weight_exceeds_budget" } },
+    }), { status: 429 }));
+    expect(peeked.quotaExhausted).toBe((await readQuotaRefusal(new Response(JSON.stringify(root), { status: 429 }))).quotaExhausted);
+  });
+
+  test("a status-like root code does not hide a nested budget reason", async () => {
+    const body = JSON.stringify({ code: "402", error: { code: 402, metadata: { reason: "weight_exceeds_budget" } } });
+    expect(normalizeUpstreamErrorText(body, "x").code).toBe("weight_exceeds_budget");
+    const failure = await consumeComboFailure(new Response(body, { status: 402 }));
+    expect(failure.openRouterWeightExceedsBudget).toBe(true);
+    expect(confirmedComboExhaustion(failure)).toBe(true);
+  });
+
   test("readQuotaRefusal keeps the former bounded spent evidence for a long 429", async () => {
     const body = JSON.stringify({ error: {
       message: "x".repeat(600) + " Your usage limit has been reached.",
