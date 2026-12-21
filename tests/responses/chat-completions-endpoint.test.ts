@@ -219,6 +219,16 @@ async function convertResponsesFrames(frames: string[], model = "gpt-test") {
   };
 }
 
+function chatDataOnlySse(data: Record<string, unknown>): string {
+  return `data: ${JSON.stringify(data)}\n\n`;
+}
+
+function chatNamedSse(name: string, data: Record<string, unknown>): string {
+  return `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+const CHAT_DONE_SSE = "data: [DONE]\n\n";
+
 test("chatCompletionsToResponsesBody maps messages/tools/system", () => {
   const body = chatCompletionsToResponsesBody({
     model: "mock/test-model",
@@ -755,6 +765,96 @@ test("responsesSseToChatCompletionsSse emits parallel tool calls once with stabl
       function: { name: "beta", arguments: '{"b":2}' },
     },
   ]);
+});
+
+test("responsesSseToChatCompletionsSse infers event names for data-only Responses frames", async () => {
+  const frames = [
+    chatDataOnlySse({ type: "response.created", response: { id: "resp_data_only", status: "in_progress" } }),
+    chatDataOnlySse({ type: "response.output_text.delta", delta: "data-only stream" }),
+    chatDataOnlySse({
+      type: "response.completed",
+      response: { status: "completed", usage: { input_tokens: 8, output_tokens: 2 } },
+    }),
+    CHAT_DONE_SSE,
+  ];
+  const { raw } = await convertResponsesFrames(frames, "mock/test-model");
+  expect(raw).toContain('"role":"assistant"');
+  expect(raw).toContain('"content":"data-only stream"');
+  expect(raw).toContain('"finish_reason":"stop"');
+  expect(raw).toContain("data: [DONE]");
+  expect(raw).not.toContain('"error"');
+});
+
+test("explicit and data-only Responses frames can interleave in the chat translator", async () => {
+  const frames = [
+    chatNamedSse("response.created", { response: { id: "resp_mixed", status: "in_progress" } }),
+    chatDataOnlySse({ type: "response.output_text.delta", delta: "mixed " }),
+    chatNamedSse("response.output_text.delta", { type: "response.output_text.delta", delta: "stream" }),
+    chatNamedSse("response.completed", { response: { status: "completed", usage: { input_tokens: 8, output_tokens: 2 } } }),
+    CHAT_DONE_SSE,
+  ];
+  const { raw } = await convertResponsesFrames(frames, "mock/test-model");
+  expect(raw).toContain('"content":"mixed "');
+  expect(raw).toContain('"content":"stream"');
+  expect(raw).toContain('"finish_reason":"stop"');
+  expect(raw).toContain("data: [DONE]");
+});
+
+test("data-only Responses frames survive non-streaming chat aggregation", async () => {
+  const { responsesSseToChatCompletionsSse, collectChatCompletion } = budgetedChatOutbound(await import("../../src/chat/outbound"));
+  const frames = [
+    chatDataOnlySse({ type: "response.output_text.delta", delta: "data-only message" }),
+    chatDataOnlySse({
+      type: "response.completed",
+      response: { status: "completed", usage: { input_tokens: 5, output_tokens: 3 } },
+    }),
+    CHAT_DONE_SSE,
+  ];
+  const stream = responsesSseToChatCompletionsSse(new ReadableStream({
+    start(controller) {
+      const encoder = new TextEncoder();
+      for (const frame of frames) controller.enqueue(encoder.encode(frame));
+      controller.close();
+    },
+  }), "mock/test-model");
+  const completion = await collectChatCompletion(stream, "mock/test-model");
+  expect(completion).toMatchObject({
+    object: "chat.completion",
+    model: "mock/test-model",
+    choices: [{ message: { role: "assistant", content: "data-only message" }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 5, completion_tokens: 3 },
+  });
+});
+
+test("explicit event names override payload types and untyped data-only frames stay ignored", async () => {
+  const frames = [
+    chatDataOnlySse({ delta: "must stay ignored" }),
+    chatNamedSse("response.output_text.delta", { type: "response.ignored", delta: "visible" }),
+    chatNamedSse("response.completed", {
+      type: "response.output_text.delta",
+      delta: "must not override the explicit terminal event",
+      response: { status: "completed", usage: { input_tokens: 8, output_tokens: 2 } },
+    }),
+    CHAT_DONE_SSE,
+  ];
+  const { raw } = await convertResponsesFrames(frames, "mock/test-model");
+  expect(raw).toContain('"content":"visible"');
+  expect(raw).not.toContain("must stay ignored");
+  expect(raw).not.toContain("must not override");
+  expect(raw).toContain('"finish_reason":"stop"');
+  expect(raw).toContain("data: [DONE]");
+});
+
+test("data-only [DONE] without a terminal Responses frame still fails closed in chat", async () => {
+  const frames = [
+    chatDataOnlySse({ type: "response.created", response: { id: "resp_partial", status: "in_progress" } }),
+    chatDataOnlySse({ type: "response.output_text.delta", delta: "partial" }),
+    CHAT_DONE_SSE,
+  ];
+  const { raw } = await convertResponsesFrames(frames, "mock/test-model");
+  expect(raw).toContain('"content":"partial"');
+  expect(raw).toContain("upstream stream ended before a terminal frame (truncated response)");
+  expect(raw).not.toContain("data: [DONE]");
 });
 
 test("responsesSseToChatCompletionsSse bounds upstream reads until the chat client pulls", async () => {

@@ -909,13 +909,15 @@ export function responsesSseToChatCompletionsSse(
               break;
             }
             const record = next.value;
-            const eventName = record.event ?? "";
             const dataLine = record.data.trim();
-            if (!eventName || !dataLine) continue;
+            if (!dataLine) continue;
             let data: unknown;
             try { data = JSON.parse(dataLine); } catch { continue; }
             if (!isRec(data)) continue;
-            if (terminated) continue;
+            // Responses-compatible gateways may omit the optional SSE event field
+            // while retaining the event name in the JSON payload's required type.
+            const eventName = record.event || (typeof data.type === "string" ? data.type : "");
+            if (!eventName || terminated) continue;
             handleFrame(eventName, data);
           }
         } catch (err) {
