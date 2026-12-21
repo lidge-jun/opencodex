@@ -215,4 +215,4 @@ En macOS, `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop` hace
 
 Si no se puede escribir en el directorio de instalación, la actualización se detiene antes de sustituir archivos. Usa una cuenta con los permisos necesarios; para una instalación MSI, ejecuta `ocx update --desktop` en una terminal con privilegios elevados. El código de salida 77 indica que se necesitan permisos elevados. Si una advertencia de PATH identifica otro `ocx`, revisa el orden de PATH y usa la instalación deseada.
 
-La reparación del Programador de tareas suprime UAC cuando `OCX_UPDATE_NO_UAC=1`, `CI` tiene un valor o se detecta una sesión SSH. Si falla la actualización del servicio en esas condiciones, ejecuta `ocx service repair` en una terminal abierta como administrador.
+La reparación del Programador de tareas suprime UAC cuando `OCX_UPDATE_NO_UAC=1`, `CI` tiene un valor no vacío o se detecta una sesión SSH. Si falla la actualización del servicio en esas condiciones, ejecuta `ocx service repair` en una terminal abierta como administrador.
