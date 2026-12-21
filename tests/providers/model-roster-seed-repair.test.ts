@@ -6,8 +6,11 @@ import { projectStaleModelRosters, STALE_MODEL_ROSTERS } from "../../src/provide
 import {
   ALIBABA_TOKEN_PLAN_MAX_OUTPUT_TOKENS,
   META_MODEL_API_MODELS,
+  META_MODEL_API_MODELS_BEFORE_EMBER,
   META_MUSE_CONTEXT_WINDOW,
-  META_MUSE_MODELS,
+  META_MUSE_EMBER_MAX_OUTPUT_TOKENS,
+  META_MUSE_EMBER_MODEL,
+  META_MUSE_MODELS_BEFORE_EMBER,
   META_MUSE_WONDER_MODEL,
   MINIMAX_MODELS,
   MINIMAX_MODELS_BEFORE_M31,
@@ -134,7 +137,7 @@ describe("stale model roster migration", () => {
   test("adds Muse Wonder to an untouched saved Meta Model API seed", () => {
     const config = { providers: { "meta-model": {
       adapter: "openai-responses",
-      models: [...META_MUSE_MODELS],
+      models: [...META_MUSE_MODELS_BEFORE_EMBER],
       modelContextWindows: { "muse-spark-1.3": META_MUSE_CONTEXT_WINDOW },
     } } } as unknown as OcxConfig;
 
@@ -144,20 +147,39 @@ describe("stale model roster migration", () => {
     expect(row.models).toEqual(META_MODEL_API_MODELS);
     expect(row.modelContextWindows).toEqual({
       "muse-spark-1.3": META_MUSE_CONTEXT_WINDOW,
+      [META_MUSE_EMBER_MODEL]: META_MUSE_CONTEXT_WINDOW,
       [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW,
     });
-    expect(projection.warnings.join(" ")).toContain(`added ${META_MUSE_WONDER_MODEL}`);
+    expect(projection.warnings.join(" ")).toContain(`added ${META_MUSE_EMBER_MODEL}, ${META_MUSE_WONDER_MODEL}`);
     expect(projectStartupConfigRepairs(structuredClone(projection.config)).changed).toBe(false);
   });
 
   test("preserves a hand-edited Meta Model API roster", () => {
-    const models = [...META_MUSE_MODELS, "custom-model"];
+    const models = [...META_MUSE_MODELS_BEFORE_EMBER, "custom-model"];
     const config = { providers: { "meta-model": {
       adapter: "openai-responses", models: [...models],
     } } } as unknown as OcxConfig;
 
     expect(projectStaleModelRosters(config).changed).toBe(false);
     expect(config.providers!["meta-model"]!.models).toEqual(models);
+  });
+
+  test("adds Ember to an untouched saved Meta Muse seed that already carried Wonder", () => {
+    const config = { providers: { "meta-muse": {
+      adapter: "openai-responses",
+      models: [...META_MODEL_API_MODELS_BEFORE_EMBER],
+      modelContextWindows: {
+        "muse-spark-1.3": META_MUSE_CONTEXT_WINDOW,
+        [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW,
+      },
+    } } } as unknown as OcxConfig;
+
+    const projection = projectStartupConfigRepairs(config);
+    const row = projection.config.providers!["meta-muse"]!;
+    expect(projection.changed).toBe(true);
+    expect(row.models).toEqual(META_MODEL_API_MODELS);
+    expect(row.modelContextWindows?.[META_MUSE_EMBER_MODEL]).toBe(META_MUSE_CONTEXT_WINDOW);
+    expect(projectStartupConfigRepairs(structuredClone(projection.config)).changed).toBe(false);
   });
 
   test.each(["minimax", "minimax-cn"])("exposes M4 on the %s preset and upgrades its previous saved seed", (provider) => {
@@ -436,6 +458,7 @@ describe("Meta Model API roster refresh follows the saved destination", () => {
     adapter: "openai-responses", ...(baseUrl === undefined ? {} : { baseUrl }), models: [...entry.from],
     modelContextWindows: { "muse-spark-1.3": 262_144 },
     modelMaxOutputTokens: { "muse-spark-1.3": 8_192 },
+    modelDefaultReasoningEfforts: {},
   } } } as unknown as OcxConfig);
 
   test("leaves a Custom destination's roster and saved metadata untouched", () => {
@@ -455,9 +478,12 @@ describe("Meta Model API roster refresh follows the saved destination", () => {
       expect(saved.models).toEqual([...entry.to]);
       expect(saved.baseUrl).toBe(baseUrl);
       expect(saved.modelContextWindows).toEqual({
-        "muse-spark-1.3": 262_144, [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW,
+        "muse-spark-1.3": 262_144,
+        [META_MUSE_EMBER_MODEL]: META_MUSE_CONTEXT_WINDOW,
+        [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW,
       });
-      expect(saved.modelMaxOutputTokens).toEqual({ "muse-spark-1.3": 8_192 });
+      expect(saved.modelMaxOutputTokens).toEqual({ "muse-spark-1.3": 8_192, [META_MUSE_EMBER_MODEL]: META_MUSE_EMBER_MAX_OUTPUT_TOKENS });
+      expect(saved.modelDefaultReasoningEfforts).toEqual({ [META_MUSE_EMBER_MODEL]: "max" });
     }
   });
 });

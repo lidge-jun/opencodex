@@ -31,8 +31,11 @@ import {
   KIMI_API_MODELS,
   KIMI_API_MODELS_BEFORE_K31,
   META_MODEL_API_MODELS,
+  META_MODEL_API_MODELS_BEFORE_EMBER,
   META_MUSE_CONTEXT_WINDOW,
-  META_MUSE_MODELS,
+  META_MUSE_EMBER_MAX_OUTPUT_TOKENS,
+  META_MUSE_EMBER_MODEL,
+  META_MUSE_MODELS_BEFORE_EMBER,
   META_MUSE_WONDER_MODEL,
   MINIMAX_MODELS,
   MINIMAX_MODELS_BEFORE_DEEPSEEK_FLASH,
@@ -115,15 +118,23 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
     defaultReasoningEfforts: NEURALWATT_MODEL_HINTS.modelDefaultReasoningEfforts,
     destinationBaseUrls: ["https://api.neuralwatt.com/v1"],
   },
-  {
-    provider: "meta-model",
-    from: META_MUSE_MODELS,
+  ...([
+    ["meta-model", META_MUSE_MODELS_BEFORE_EMBER],
+    ["meta-muse", META_MODEL_API_MODELS_BEFORE_EMBER],
+  ] as const).map(([provider, from]) => ({
+    provider,
+    from,
     to: META_MODEL_API_MODELS,
-    contextWindows: { [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW },
-    // A Custom row may keep this id pointed at another gateway
-    // (preserveCustomDestination); only api.meta.ai publishes the roster `to` describes.
+    contextWindows: {
+      [META_MUSE_EMBER_MODEL]: META_MUSE_CONTEXT_WINDOW,
+      [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW,
+    },
+    maxOutputTokens: { [META_MUSE_EMBER_MODEL]: META_MUSE_EMBER_MAX_OUTPUT_TOKENS },
+    defaultReasoningEfforts: { [META_MUSE_EMBER_MODEL]: "max" },
+    // A Custom row may keep this id pointed at another gateway; only api.meta.ai publishes
+    // the roster `to` describes.
     destinationBaseUrls: ["https://api.meta.ai/v1"],
-  },
+  })),
   {
     provider: "deepseek",
     from: ["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"],

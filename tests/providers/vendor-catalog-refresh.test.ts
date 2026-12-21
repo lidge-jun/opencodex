@@ -65,6 +65,17 @@ describe("Mistral 5 Flash and Nano (docs.mistral.ai model pages, 2026-12-17)", (
   });
 });
 
+describe("Muse Ember 1.1 (dev.meta.ai/docs/muse-ember, 2026-12-22)", () => {
+  test.each(["meta-model", "meta-muse"])("%s seeds the documented Ember contract", providerId => {
+    const entry = getProviderRegistryEntry(providerId)!;
+    expect(entry.models).toContain("muse-ember-1.1");
+    expect(entry.modelContextWindows?.["muse-ember-1.1"]).toBe(1_048_576);
+    expect(entry.modelMaxOutputTokens?.["muse-ember-1.1"]).toBe(524_288);
+    expect(entry.modelReasoningEfforts?.["muse-ember-1.1"]).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"]);
+    expect(entry.modelDefaultReasoningEfforts?.["muse-ember-1.1"]).toBe("max");
+  });
+});
+
 describe("GitHub Copilot cold-start seed (docs.github.com supported-models, 2026-11-26)", () => {
   const copilot = getProviderRegistryEntry("github-copilot")!;
 

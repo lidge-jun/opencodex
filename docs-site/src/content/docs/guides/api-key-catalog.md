@@ -717,14 +717,15 @@ served over `/v1/responses`. Create a key in
 [the Meta developer console](https://dev.meta.ai/docs/authentication) — Meta calls this
 variable `MODEL_API_KEY`, but opencodex derives the env var from the provider id, so
 export it as **`META_MODEL_API_KEY`** (or paste it during `ocx init`). The account needs a
-payment method before it will serve requests, and every call is metered per token. Three
-models are seeded, each with a 1M context window: `meta-model/muse-spark-1.3` and
-`meta-model/muse-spark-1.3-contributor` with the vendor's `minimal`/`low`/`medium`/`high`/`xhigh`
-ladder, and `meta-model/muse-wonder-1.0` (Muse Wonder, preview) with `minimal` through `max`.
+payment method before it will serve requests, and every call is metered per token. Four
+models are seeded: `meta-model/muse-spark-1.3` and `meta-model/muse-spark-1.3-contributor` with
+the vendor's `minimal`/`low`/`medium`/`high`/`xhigh` ladder; `meta-model/muse-ember-1.1` with
+a 1M context window, 524,288-token output cap, `minimal` through `max` and `max` as its default;
+and `meta-model/muse-wonder-1.0` (Muse Wonder, preview) with `minimal` through `max`.
 Muse Wonder is Standard mode only on the Model API: it has no Contributor tier and costs
 $4 per 1M input and $20 per 1M output tokens. Muse Wonder Full is available only inside Muse
 Code subscriptions, so it is not seeded.
-On startup, an untouched saved two-Spark model list gains Muse Wonder when `meta-model` uses
+On startup, an untouched saved Spark model list gains Muse Ember and Muse Wonder when `meta-model` uses
 `https://api.meta.ai/v1` or has no saved endpoint override. Custom gateway destinations and
 hand-edited model lists stay unchanged. Existing per-model context-window overrides and output
 limits are preserved; Wonder's context window is filled only into an existing window map.
@@ -759,12 +760,12 @@ The management OAuth provider list therefore omits Meta Muse for raw-admin-token
 open a session-authenticated dashboard to use that login flow. This changes discovery only,
 not the admission checks on login start or manual continuation.
 
-All three seeded `meta-muse` models (Muse Spark 1.3, its Contributor tier and Muse Wonder)
+All four seeded `meta-muse` models (Muse Spark 1.3, its Contributor tier, Muse Ember 1.1 and Muse Wonder)
 expose `minimal`/`low`/`medium`/`high`/`xhigh`/`max` to
 routed clients, including Grok's effort picker. Requests use
 `User-Agent: muse-build/1.3.0 (opencodex compatibility)` so Meta accepts the Muse Code
 effort contract. An explicit provider User-Agent overrides this default and may cause
-`max` to be rejected. On `meta-model` only Muse Wonder accepts `max`; its Spark rows and
+`max` to be rejected. On `meta-model`, Muse Ember and Muse Wonder accept `max`; its Spark rows and
 OpenCode Go keep the `xhigh` ceiling. Advertising `max` is the model's contract and does not
 prove your Muse Code plan covers Muse Wonder.
 
