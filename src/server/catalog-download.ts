@@ -77,9 +77,10 @@ function backedUpNativeSlugs(config: OcxConfig): string[] {
 /** Only a static roster can prove an unmarked legacy row no longer belongs to the provider. */
 function staticPhysicalComboSlugs(config: OcxConfig): string[] | undefined {
   const provider = config.providers.combo;
-  if (!preservesPhysicalComboProvider(config) || provider?.liveModels !== false) return undefined;
-  const enriched = structuredClone(provider);
+  if (!provider || !preservesPhysicalComboProvider(config) || provider.liveModels === true) return undefined;
+  const enriched = structuredClone({ ...provider, fetch: undefined });
   enrichProviderFromRegistry("combo", enriched);
+  if (enriched.liveModels !== false) return undefined;
   const ids = new Set(configuredProviderModelIds(enriched));
   for (const model of config.customModels ?? []) {
     if (model.provider === "combo") ids.add(model.modelId);
@@ -90,7 +91,10 @@ function staticPhysicalComboSlugs(config: OcxConfig): string[] | undefined {
 function enabledComboSlugs(config: OcxConfig): string[] {
   const disabled = new Set((config.disabledModels ?? []).map(slugEquivalenceKey));
   return Object.entries(config.combos ?? {})
-    .filter(([, combo]) => combo.targets.some(target => Object.hasOwn(config.providers, target.provider) && !config.providers[target.provider]!.disabled))
+    .filter(([, combo]) => combo.targets.some(target => {
+      const provider = target.provider.trim();
+      return Object.hasOwn(config.providers, provider) && !config.providers[provider]!.disabled;
+    }))
     .filter(([id, combo]) => !comboDisabledModelSelectors(id, combo).some(key => disabled.has(slugEquivalenceKey(key))))
     .map(([id, combo]) => comboPublicModelId(id, combo)).sort();
 }

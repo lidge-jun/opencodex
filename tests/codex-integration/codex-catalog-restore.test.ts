@@ -192,7 +192,7 @@ describe("Codex catalog restore", () => {
       import { loadConfig } from "./src/config";
       import { projectHubDiscoveries, catalogProjectionKey } from "./src/server/catalog-download";
       const config = { ...loadConfig(), runtimeRole: "hub", providers: { vendor: {}, "opencode-go": {} },
-        combos: { saved: { targets: [{ provider: "vendor", model: "a/b" }] } } };
+        combos: { saved: { targets: [{ provider: " vendor ", model: "a/b" }] } } };
       const catalog = { models: [{ slug: "vendor/a-b" }, { slug: "vendor/c" }, { slug: "opencode-go/hy3-preview" },
         { slug: "combo/saved", opencodex_routed_origin: "combo-v1" }] };
       const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
@@ -248,8 +248,9 @@ describe("Codex catalog restore", () => {
         catalogProjectionKey(config) !== catalogProjectionKey(enabled),
         rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false, models: ["other"] } } }),
         rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false, models: ["test"] } } }),
-        projectHubDiscoveries({ models: [{ slug: "combo/deepseek-v4-flash", description: "Routed via opencodex → combo (deepseek-v4-flash)." }] },
-          { ...enabled, providers: { combo: { adapter: "openai-chat", liveModels: false,
+        projectHubDiscoveries({ models: [{ slug: "combo/deepseek-v4-flash", description: "Routed via opencodex → combo (deepseek-v4-flash)." },
+          { slug: "combo/retired", description: "Routed via opencodex → combo (retired)." }] },
+          { ...enabled, providers: { combo: { adapter: "openai-chat",
             baseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3" } } }).models.map(row => row.slug),
         rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false } }, customModels: [{ provider: "combo", modelId: "test" }] })]));
     `);

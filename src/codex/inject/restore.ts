@@ -452,9 +452,9 @@ function finishPendingCatalog(pending: PendingCatalogRestore, options: RestoreCo
   }));
 }
 
-function pendingCatalogFailure(error: unknown, pending: PendingCatalogRestore, changed: boolean): CodexRestoreConfigResult {
+function pendingCatalogFailure(error: unknown, pending: PendingCatalogRestore, config?: CodexRestoreConfigResult): CodexRestoreConfigResult {
   if (error instanceof CodexHomeOwnerRefusal || error instanceof StopRestoreOwnershipError || error instanceof CatalogRestoreReenabled) throw error;
-  return { state: "failed", action: "failed", changed, retryable: true, restoredJournalCatalog: pending.progress,
+  return { state: "failed", action: "failed", changed: config?.changed ?? false, retained: config?.retained, retryable: true, restoredJournalCatalog: pending.progress,
     message: `Could not finish journal-owned catalog restore: ${error instanceof Error ? error.message : String(error)}` };
 }
 
@@ -488,8 +488,8 @@ function restoreCodexConfigInline(
       } catch (error) {
         // Once the catalog is published, restoring the old config would point it at
         // a cleaned catalog. Keep the matching config and journal for an explicit retry.
-        if (cleanup.progress) return pendingCatalogFailure(error, cleanup, result.changed);
-        outcome = pendingCatalogFailure(error, cleanup, false);
+        if (cleanup.progress) return pendingCatalogFailure(error, cleanup, result);
+        outcome = pendingCatalogFailure(error, cleanup);
       }
     }
     if (outcome.state === "failed") guardedRestoreWrite(options, () => {
@@ -879,7 +879,7 @@ async function restoreNativeCodexAsyncImpl(
           finishPendingCatalog(pending, options, configLock.handle, config);
           config.restoredJournalCatalog = pending.progress;
         } catch (error) {
-          config = pendingCatalogFailure(error, pending, config.changed);
+          config = pendingCatalogFailure(error, pending, config);
         }
       }
     }
