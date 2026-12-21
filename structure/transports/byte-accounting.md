@@ -82,9 +82,9 @@ without allocating encoded byte arrays solely to count them, and drops the boxed
 reference as soon as decompression produces a distinct decoded buffer (and clears decoded bytes
 after text decoding) so wire, decoded, and parsed copies do not stay live together. Parsed-body
 accounting still uses the byte length of `JSON.stringify(parsed)`: numeric normalization can make it
-larger than the input text. `src/server/json-serialized-bytes.ts` computes that length with an
-iterative walk, so a valid body nested deeper than the call stack is measured instead of throwing
-during accounting. Wire and decoded sizes are captured before release, so request-body facts,
+larger than the input text. `src/server/json-serialized-bytes.ts` walks iteratively to avoid stack overflow and counts long escape-free strings as UTF-8 bytes plus two quotes.
+JSON declarations of 2–16 MiB can guide buffer growth, never admission. When both declared and received sizes reach 2 MiB, JSON decoding uses a view; multipart keeps an exact-size buffer.
+Wire and decoded sizes are captured before release, so request-body facts,
 translator-budget observations, inbound reservations, limits, and error envelopes are unchanged.
 `tests/usage/request-decompress.test.ts` covers wire-copy release, exact accounting across codecs and Unicode/numeric normalization, UTF-8 counting without encoded copies, release after malformed or optional empty input, and serialized-length parity with `JSON.stringify` including nesting it cannot walk.
 
