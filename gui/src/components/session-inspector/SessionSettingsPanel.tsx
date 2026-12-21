@@ -8,13 +8,17 @@ import { formatBytesCompact, type SessionInspectorSettings, type SessionInspecto
 interface SessionSettingsPanelProps {
   state: SessionInspectorSettingsState;
   busy: boolean;
+  retryClear?: boolean;
   onUpdate: (patch: Partial<SessionInspectorSettings>) => void;
   onClearAll: () => void;
 }
 
-export function SessionSettingsPanel({ state, busy, onUpdate, onClearAll }: SessionSettingsPanelProps) {
+export function SessionSettingsPanel({ state, busy, retryClear, onUpdate, onClearAll }: SessionSettingsPanelProps) {
   const { t } = useI18n();
   const { settings } = state;
+  // Only proxies reporting snapshot presence can clear files outside the loaded list.
+  const canClear = state.sessionCount > 0 ||
+    (typeof state.hasStoredSnapshots === "boolean" && (state.hasStoredSnapshots || retryClear));
   const [maxSessionsDraft, setMaxSessionsDraft] = useState(String(settings.maxSessions));
   const [maxTurnsDraft, setMaxTurnsDraft] = useState(String(settings.maxTurnsPerSession));
   const [maxDiskDraft, setMaxDiskDraft] = useState(String(settings.maxDiskMb));
@@ -47,7 +51,7 @@ export function SessionSettingsPanel({ state, busy, onUpdate, onClearAll }: Sess
           <button
             type="button"
             className={quietButton}
-            disabled={busy || state.sessionCount === 0}
+            disabled={busy || !canClear}
             onClick={onClearAll}
           >
             <IconTrash />

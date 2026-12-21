@@ -285,6 +285,22 @@ test("pending submissions have a hard count bound and disconnect releases them",
   detach(); expect(channel.hasOutstanding).toBe(false);
 });
 
+test("steering uses the attached socket's limit before recording a submission", () => {
+  const channel = new NativeSteeringChannel({ model: "fixture" });
+  const frame = { type: "response.steer", previous_response_id: "r", input: "x".repeat(17 * 1024 * 1024) };
+  const limit = Buffer.byteLength(JSON.stringify(frame));
+  let sent = 0;
+  channel.setTransportMessageLimit(limit);
+  const detach = channel.attach(() => { sent++; }, () => {});
+  try {
+    channel.observe({ type: "response.created", response: { id: "r" } });
+    expect(() => channel.steer({ ...frame, input: frame.input + "x" })).toThrow("byte limit");
+    expect(channel.hasOutstanding).toBe(false);
+    channel.steer(frame);
+    expect(sent).toBe(1);
+  } finally { detach(); }
+});
+
 test("foreign lane or successor parent is a non-replayable protocol failure", () => {
   const channel = new NativeSteeringChannel({ stream_id: "one" });
   const detach = channel.attach(() => {}, () => {});
