@@ -4981,6 +4981,7 @@ export const fr: Record<TKey, string> = {
   "sessions.settingsSubtitle": "La capture locale facultative enregistre les prompts non chiffrés envoyés via OpenCodex pour examiner le contexte complet et la mise en cache des prompts.",
   "sessions.storageSummary": "{sessions} sessions enregistrées · {size}",
   "sessions.clearAll": "Tout effacer",
+  "sessions.clearUnsupported": "Des captures restent sur le disque. Arrêtez ce proxy. Sous Windows, utilisez la version x64 avec le même dossier de données OpenCodex pour effacer les fichiers ordinaires. La version x64 ignore les points d’analyse. Vérifiez les captures restantes dans session-inspector/sessions avant de redémarrer.",
   "sessions.settingCapture": "Activer la capture de session",
   "sessions.settingCaptureHint": "Reste activée après le redémarrage du proxy, jusqu’à sa désactivation.",
   "sessions.settingEnvForced": "Activation forcée par OPENCODEX_SESSION_INSPECTOR=1.",

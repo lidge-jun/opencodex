@@ -715,6 +715,106 @@ describe("checked Windows stop, part A", () => {
     expect(mutations(h.calls)).toEqual([]);
   });
 
+  test("restart rechecks can use slack after task proof and before each wrapper", async () => {
+    const h = harness();
+    let checks = 0;
+    let proofCap = 0;
+    const terminateCaps: number[] = [];
+    h.deps.endTask = async (ms, recheck) => {
+      proofCap = ms;
+      await recheck!();
+      return "ended";
+    };
+    const terminate = h.deps.terminate;
+    h.deps.terminate = (pid, start, ms) => {
+      terminateCaps.push(ms);
+      h.clock.advance(250);
+      return terminate(pid, start, ms);
+    };
+    const result = await guardedStopWindowsServiceChecked(() => {
+      checks++;
+      h.clock.advance(3_200);
+    }, h.deps, {
+      admission: { deadlineAt: h.clock.now + 60_000, budget: { orphanDiscovery: false, partB: false }, schedulerRestart: true },
+    });
+    expect(result.outcome).toBe("stopped");
+    expect(checks).toBe(5);
+    expect(proofCap).toBe(10_000);
+    expect(terminateCaps).toEqual([3_000, 2_750]);
+    expect(result.terminated).toEqual([30, 20]);
+  });
+
+  test("restart rechecks share only the unused allowance across wrappers", async () => {
+    const h = harness();
+    const budget = { orphanDiscovery: false, partB: false };
+    const minimum = windowsStopWorstCase({
+      ...budget, managers: { scheduler: true, winsw: false, stray: false }, enumerationReused: false,
+    }).totalMs;
+    let checks = 0;
+    const caps: number[] = [];
+    h.deps.endTask = ms => { caps.push(ms); h.clock.advance(2_000); return "ended"; };
+    const terminate = h.deps.terminate;
+    h.deps.terminate = (pid, start, ms) => {
+      caps.push(ms);
+      return terminate(pid, start, ms);
+    };
+    const result = await guardedStopWindowsServiceChecked(() => {
+      if (++checks >= 3) h.clock.advance(3_200);
+    }, h.deps, { admission: { deadlineAt: h.clock.now + minimum, budget, schedulerRestart: true } });
+    expect(result.outcome).toBe("stopped");
+    expect(caps).toEqual([7_000, 3_000, 1_600]);
+  });
+
+  test("restart rechecks charge intervening WinSW work before extending the wrapper window", async () => {
+    const h = harness({ probeWinsw: () => "started", winswStopTimeoutMs: 0 });
+    const budget = { orphanDiscovery: false, partB: false, winswStopTimeoutMs: 0 };
+    const minimum = windowsStopWorstCase({
+      ...budget, managers: { scheduler: true, winsw: true, stray: false }, enumerationReused: false,
+    }).totalMs;
+    const caps: number[] = [];
+    h.deps.endTask = () => { h.clock.advance(2_000); return "ended"; };
+    h.deps.winswStop = () => { h.clock.advance(2_000); return "sent"; };
+    const terminate = h.deps.terminate;
+    h.deps.terminate = (pid, start, ms) => {
+      caps.push(ms);
+      return terminate(pid, start, ms);
+    };
+    let checks = 0;
+    const result = await guardedStopWindowsServiceChecked(() => {
+      // The WinSW check consumes the unused bind and poll budgets (5 s + 2 s).
+      if (++checks === 3) h.clock.advance(7_000);
+      else if (checks === 4) h.clock.advance(1_000);
+    }, h.deps, { admission: { deadlineAt: h.clock.now + minimum, budget, schedulerRestart: true } });
+    expect(result.outcome).toBe("stopped");
+    expect(caps).toEqual([2_000, 2_000]);
+  });
+
+  test("restart rechecks cannot spend the time reserved for the remaining stop", async () => {
+    const h = harness();
+    const budget = { orphanDiscovery: false, partB: false };
+    const minimum = windowsStopWorstCase({
+      ...budget, managers: { scheduler: true, winsw: false, stray: false }, enumerationReused: false,
+    }).totalMs;
+    let checks = 0;
+    const result = await guardedStopWindowsServiceChecked(() => {
+      if (++checks === 2) h.clock.advance(5_001);
+    }, h.deps, { admission: { deadlineAt: h.clock.now + minimum, budget, schedulerRestart: true } });
+    expect(result).toMatchObject({ outcome: "unverified-budget", changed: false });
+    expect(mutations(h.calls)).toEqual([]);
+  });
+
+  test("a restart exhausting the wrapper deadline does not claim an unattempted termination", async () => {
+    const h = harness({ endTask: () => "not-running" });
+    let checks = 0;
+    const result = await guardedStopWindowsServiceChecked(() => {
+      if (++checks === 3) h.clock.advance(60_000);
+    }, h.deps, {
+      admission: { deadlineAt: h.clock.now + 60_000, budget: { orphanDiscovery: false, partB: false }, schedulerRestart: true },
+    });
+    expect(result).toMatchObject({ outcome: "unknown", changed: false, terminated: [] });
+    expect(mutations(h.calls)).toEqual([]);
+  });
+
   test("the updater's authorizer refuses at entry before any probe", async () => {
     const h = harness();
     const refusal = new Error("supervision blocked");

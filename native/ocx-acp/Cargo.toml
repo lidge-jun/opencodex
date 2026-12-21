@@ -16,6 +16,9 @@ url = "2"
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }
 
+[target.'cfg(windows)'.dependencies]
+process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "job-object", "creation-flags", "kill-on-drop"] }
+
 [lints.rust]
 unsafe_code = "forbid"
 

@@ -1,4 +1,4 @@
-import { codexWsIncrementalHasRetainedState, codexWsIncrementalUploadEnabled, prepareIncrementalFrame } from "./codex-ws-incremental";
+import { codexWsIncrementalUploadEnabled, prepareIncrementalFrame } from "./codex-ws-incremental";
 import { assertSendAdmission, assertTurnReplayAdmission } from "./send-admission";
 import type { PhysicalHeaderGuard } from "./fetch-helpers";
 import { OPENAI_API_RESPONSES_URL } from "./native-response-control";
@@ -30,7 +30,7 @@ import { CodexWsSession } from "./codex-ws-session";
 import { codexWsPool, codexWsReuseIdentity } from "./codex-ws-pool";
 import type { AttemptWsFallback } from "../../usage/attempt-wire";
 import { markAttemptWire } from "./attempt-wire-marks";
-import { codexWsCreateFrameExceedsLimit, type CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
+import type { CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
 import { isLoopbackUrl, rewriteWebSocketDial } from "../../plugins/upstream-hooks";
 import { outboundCredentials } from "../../lib/outbound-credential-registry";
 export { CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS, MAX_CODEX_WS_FRAME_BYTES, MAX_CODEX_WS_QUEUE_BYTES,
@@ -213,19 +213,6 @@ export async function codexWsUpstreamFetch(
     }
   }
 
-
-  // Decide before dialing. Once the socket is open the caller already holds a
-  // streaming Response, so the oversized close can only be surfaced as a stream
-  // error — and a resend at that point could double-generate. Measuring the
-  // frame we are about to send keeps the whole failure mode unreachable.
-  // An oversized frame dials only when some socket already holds an acknowledged prefix that
-  // could turn it into a delta; a cold oversized create goes straight to SSE.
-  // Without an admitted caller there is no prefix this request may inherit or seed.
-  const incrementalEligible = codexWsIncrementalUploadEnabled() && prepared.canonical && !control && caller !== undefined;
-  if ((!incrementalEligible || !codexWsIncrementalHasRetainedState()) && codexWsCreateFrameExceedsLimit(frameText)) {
-    return sseFallback(url, init);
-  }
-
   const wsUrl = wsUpstreamUrlFor(url);
   // Bun's WebSocket also skips an explicit proxy for a destination the process NO_PROXY exempts.
   // The HTTP path refuses that route rather than dialing around it.
@@ -286,12 +273,11 @@ export async function codexWsUpstreamFetch(
   } catch {
     return wsFellBack(sseFallback(url, init), "session-unavailable");
   }
+  // Only this socket knows its accepted prefix and its upload ceiling. The exchange checks
+  // the final frame at open, when even a cold connection has validated its handshake.
+  const incrementalEligible = codexWsIncrementalUploadEnabled() && prepared.canonical && !control && caller !== undefined;
   const incrementalPlan = incrementalEligible ? prepareIncrementalFrame(session, frameText, caller) : undefined;
   const outboundPrepared = incrementalPlan ? { ...prepared, frameText: incrementalPlan.frameText } : prepared;
-  if (codexWsCreateFrameExceedsLimit(outboundPrepared.frameText)) {
-    session.dispose();
-    return wsFellBack(sseFallback(url, init), "frame-too-large");
-  }
   return codexWsExchange({
     session, url, init, prepared: outboundPrepared, incrementalPlan, sseFallback, onQuota, beforeDispatch: frameGuard,
     nativeControl: control,

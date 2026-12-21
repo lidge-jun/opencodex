@@ -1,4 +1,10 @@
+import { Buffer } from "node:buffer";
+import { isCanonicalCodexResponsesUrl } from "./canonical-codex-url";
 import { socks5Fetch } from "./socks5-fetch";
+
+// The runtime fetch this process started with. Injected or mocked transports replace
+// globalThis.fetch later; only the real Bun-backed executor gets the upload encoding.
+const initialFetch = globalThis.fetch;
 
 export const OUTBOUND_PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] as const;
 export const PROXY_ENV_KEYS = [...OUTBOUND_PROXY_ENV_KEYS, "NO_PROXY"] as const;
@@ -341,12 +347,31 @@ export function explicitProxyExemptedError(url: URL): ExplicitProxyExemptedError
   );
 }
 
+/**
+ * Encode a string request body as UTF-8 bytes before invoking Bun's runtime fetch.
+ *
+ * Bun can reset a string upload before response headers arrive while identical bytes succeed.
+ * Canonical Codex Responses/compact keeps its 1 MiB floor (handled by sendWithConnectionPolicy);
+ * every other destination encodes any string body here, after provider transport wrappers have
+ * inspected the serialized string and immediately before the runtime fetch call.
+ */
+export function encodeNativeBunUploadBody(target: string, init: RequestInit | undefined): RequestInit | undefined {
+  const body = init?.body;
+  if (typeof body !== "string") return init;
+  if (isCanonicalCodexResponsesUrl(target) && Buffer.byteLength(body, "utf8") < 1024 * 1024) return init;
+  return { ...init, body: Buffer.from(body, "utf8") };
+}
+
 export function configuredOutboundFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
   fallback?: typeof globalThis.fetch,
 ): Promise<Response> {
   const base = fallback ?? (globalThis.fetch === installedFetch ? nativeFetch : globalThis.fetch);
+  const target = input instanceof Request ? input.url : String(input);
+  const prepare = (nextInit?: RequestInit) => base === initialFetch
+    ? encodeNativeBunUploadBody(target, nextInit)
+    : nextInit;
   const explicitProxy = (init as ProxyCapableRequestInit | undefined)?.proxy;
   // An explicit `false` is a decision, so it also has to win over the installed SOCKS wrapper.
   // Reading it as "no string was supplied" would fall through to ALL_PROXY and send a request
@@ -360,9 +385,9 @@ export function configuredOutboundFetch(
       : socks5ProxyFromEnv();
   let url: URL;
   try {
-    url = new URL(input instanceof Request ? input.url : String(input));
+    url = new URL(target);
   } catch {
-    return base!(input, init);
+    return base!(input, prepare(init));
   }
   // An HTTP(S) proxy string reaches Bun's fetch as `init.proxy`, and Bun ignores it for a
   // destination the process NO_PROXY exempts. The caller named this proxy, so the request must not
@@ -374,7 +399,7 @@ export function configuredOutboundFetch(
     // bypass list in the environment a redirect is refused instead of followed.
     const redirectMode = init?.redirect ?? (input instanceof Request ? input.redirect : "follow");
     if (redirectMode === "follow" && processNoProxyConfigured()) {
-      return refuseExplicitProxyRedirects(base!, input, init, url);
+      return refuseExplicitProxyRedirects(base!, input, prepare(init), url);
     }
   }
   // A mixed inherited SOCKS/HTTP ALL_PROXY environment cannot put bare "localhost" in
@@ -382,12 +407,12 @@ export function configuredOutboundFetch(
   // here and force native fetch direct so the opposite-case HTTP proxy cannot take over.
   if (proxy && explicitProxy === undefined && (url.protocol === "http:" || url.protocol === "https:")
     && normalizeProxyHostname(url.hostname) === "localhost") {
-    return base!(input, { ...init, proxy: false } as ProxyCapableRequestInit);
+    return base!(input, prepare({ ...init, proxy: false } as ProxyCapableRequestInit));
   }
   if (proxy && (url.protocol === "http:" || url.protocol === "https:") && (explicitProxy !== undefined || !noProxyMatches(url))) {
     return socks5Fetch(input, init, proxy);
   }
-  return base!(input, init);
+  return base!(input, prepare(init));
 }
 
 function processNoProxyConfigured(env: ProxyEnvMap = process.env): boolean {

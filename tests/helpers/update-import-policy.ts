@@ -422,6 +422,8 @@ const baseDeferredImports: readonly string[] = [
   "src/update/index.ts:runUpdateWithSession:{ isServiceInstalled } = await import(\"../service\")",
   "src/update/index.ts:runUpdateWithSession:{ getWindowsTrayStatus, guardedStartWindowsTray, guardedStopWindowsTray } = await import(\"./guarded-tray-ops\")",
   "src/update/index.ts:runUpdateWithSession:{ serviceReinstallArgs, isServiceViable } = await import(\"../service\")",
+  // Certified failed-stop service restore (#9273): reinstalls the previous service once, then verifies it.
+  "src/update/index.ts:runUpdateWithSession:{ serviceReinstallArgs, isServiceViable, installedServiceListenPort } = await import(\"../service\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedStartWindowsTray } = await import(\"./guarded-tray-ops\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedStartWindowsTray } = await import(\"./guarded-tray-ops\")",
   "src/update/index.ts:runUpdateWithSession:{ isCodexShimInstalled } = await import(\"../codex/shim\")",
