@@ -17,7 +17,7 @@ import { planUpdateRuntimeHandling } from "../../src/update/runtime-ownership.mj
 import { ownImageMover } from "../../src/desktop-update/image";
 import { HEADLESS_EXIT, runHeadlessDesktopUpdate, type HeadlessDeps } from "../../src/desktop-update/headless";
 import { DESKTOP_UPDATE_FEED_URL, desktopInstallerUrl } from "../../src/desktop-update/trust";
-import { registerFreshWindowsSchedulerTask, windowsRepairAllowsUac } from "../../src/service/windows-ops";
+import { principalLookupTimedOut, registerFreshWindowsSchedulerTask, windowsRepairAllowsUac } from "../../src/service/windows-ops";
 import { repairService } from "../../src/service/repair";
 import { preferredWindowsLauncherPath, windowsServiceScriptPath } from "../../src/service/state";
 import { WindowsSchtasksError } from "../../src/lib/windows-elevation";
@@ -314,6 +314,13 @@ describe("Windows service refresh unattended UAC safety", () => {
     expect(warnings.some(line => line.includes("elevated terminal"))).toBe(true);
     expect(warnings.some(line => line.includes("already answers on port 10100"))).toBe(true);
   });
+});
+
+test("a timed-out principal lookup is told apart from an ordinary lookup failure", () => {
+  expect(principalLookupTimedOut(Object.assign(new Error("spawnSync powershell.exe ETIMEDOUT"), { code: "ETIMEDOUT" }))).toBe(true);
+  expect(principalLookupTimedOut(Object.assign(new Error("killed"), { signal: "SIGTERM" }))).toBe(true);
+  expect(principalLookupTimedOut(Object.assign(new Error("not found"), { code: "ENOENT" }))).toBe(false);
+  expect(principalLookupTimedOut(new Error("Get-LocalUser failed"))).toBe(false);
 });
 
 describe("Windows binary replacement, MSI elevation admission, and transactional EACCES handling", () => {

@@ -981,6 +981,12 @@ export function assertWindowsNativeServiceAccountSupported(): void {
   }
 }
 
+/** True when the bounded principal lookup was stopped by its timeout rather than failing on its own. */
+export function principalLookupTimedOut(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
+    || Boolean((error as { signal?: unknown } | undefined)?.signal);
+}
+
 function readWindowsPrincipalSource(): string | null {
   if (process.platform !== "win32") return null;
   const ps = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -994,7 +1000,15 @@ function readWindowsPrincipalSource(): string | null {
       "(Get-LocalUser -Name $env:USERNAME -ErrorAction SilentlyContinue).PrincipalSource",
     ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 10_000 }).trim();
     return out || null;
-  } catch {
+  } catch (error) {
+    // A lookup that ran out of time proves nothing about the account type. Without the
+    // timeout this call would have blocked, never reaching the WinSW conversion, so refuse.
+    if (principalLookupTimedOut(error)) {
+      throw new Error(
+        "Could not determine within 10 seconds whether this Windows login is a Microsoft account, so the native (WinSW) "
+          + "service backend was not installed. Keep the Task Scheduler backend (`ocx service install`) or retry `ocx service install --native`.",
+      );
+    }
     return null;
   }
 }
