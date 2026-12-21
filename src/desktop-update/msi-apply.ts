@@ -10,7 +10,7 @@ import type { AcquireTimers } from "./acquire";
 import type { WindowsDesktopInstall } from "./install";
 import { describeMsiOutcome, isInstalled, runMsiInstall, type InstallerSpawn, type MsiOutcome } from "./msi";
 import { WINDOWS_MSI_TARGET } from "./targets";
-import { isWindowsSystemInstallDir, type InstallDirWriteProbeResult } from "../update/install-dir-access.mjs";
+import type { InstallDirWriteProbeResult } from "../update/install-dir-access.mjs";
 
 export interface StagingArea {
   /** Create a private, operation-owned directory and return its path. */
@@ -59,13 +59,6 @@ export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps)
     async capability(): Promise<Capability> {
       let elevated: boolean | null = null;
       try { elevated = deps.elevated ? deps.elevated() : null; } catch { elevated = null; }
-      if (elevated === false && isWindowsSystemInstallDir(install.dir)) {
-        return {
-          supported: true,
-          elevation: "unavailable",
-          reason: `this account cannot write ${install.dir}; run 'ocx update --desktop' from an elevated terminal (Run as administrator)`,
-        };
-      }
       return { supported: true, elevation: elevated === null ? null : elevated ? "elevated" : "not-elevated", reason: null };
     },
     pendingRecovery: () => null,

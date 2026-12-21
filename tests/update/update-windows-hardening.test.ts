@@ -346,7 +346,7 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
     expect(waits).toHaveLength(4);
   });
 
-  test("Windows MSI headless updater refuses non-elevated system Program Files installs with exit 77 before downloading", async () => {
+  test("Windows MSI updater uses real directory rights instead of classifying the path", async () => {
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     const raw = Buffer.from(publicKey.export({ format: "der", type: "spki" })).subarray(-32);
     const id = Buffer.from("8899aabbccddeeff", "hex");
@@ -402,13 +402,12 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
       ...extra,
     });
 
-    const systemResult = await runHeadlessDesktopUpdate({ check: false }, baseDeps("C:\\Program Files\\OpenCodex"));
-    expect(systemResult).toMatchObject({
-      outcome: "elevation-required",
-      exitCode: HEADLESS_EXIT.elevationRequired,
-      capability: { supported: true, elevation: "unavailable" },
-    });
-    expect(fetched).toEqual([DESKTOP_UPDATE_FEED_URL]);
+    const systemResult = await runHeadlessDesktopUpdate({ check: false }, baseDeps("C:\\Program Files\\OpenCodex", {
+      writableDir: dir => ({ ok: true, dir }),
+    }));
+    expect(systemResult).toMatchObject({ outcome: "installed-stopped", exitCode: 0,
+      capability: { supported: true, elevation: "not-elevated" } });
+    expect(fetched).toContain(desktopInstallerUrl("2.100.30"));
 
     // A user-writable install folder is NOT blocked as a system dir when unelevated, and writableDir verifies actual access.
     fetched.length = 0;
