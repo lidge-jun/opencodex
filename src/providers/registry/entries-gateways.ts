@@ -392,6 +392,117 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     note: "Unified AI API gateway with a 200+ model catalog. RunAPI supports OpenAI Chat Completions, OpenAI Responses and Anthropic Messages, varying by model; this preset uses OpenAI Chat Completions, which most catalog models support. Use a RunAPI key; live discovery lists the models that key can use.",
   },
   {
+    // CometAPI. Live contract checked 2026-12-21: GET https://api.cometapi.com/v1/models answers
+    // 401 without a key and with an invalid key, so default discovery doubles as key validation.
+    // Authenticated /v1/models returns 482 rows; every row declares supported_endpoint_types, so
+    // live discovery keeps rows listing "openai" and drops image, video, speech, embedding and
+    // rerank entries. Standard sponsor under SPONSORS.md (agreement dated 2026-12-21). Pins the
+    // row in the picker and adds the chip; nothing about routing, discovery or defaults changes.
+    // On 2026-12-21, GPT-6.x models rejected function tools on /v1/chat/completions unless
+    // reasoning_effort="none", while every seeded GPT model succeeded with streamed tool calls on
+    // /v1/responses; non-GPT chat models (DeepSeek, Gemini, Grok) succeeded on /v1/chat/completions.
+    // The provider therefore uses openai-chat broadly and defaults the verified GPT models to
+    // openai-responses so Codex and tool-calling workflows work out of the box.
+    // The env reference derived from the id is ${COMETAPI_API_KEY}.
+    id: "cometapi",
+    label: "CometAPI",
+    adapter: "openai-chat",
+    baseUrl: "https://api.cometapi.com/v1",
+    authKind: "key",
+    dashboardUrl: "https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main",
+    sponsor: {
+      tier: "standard",
+      url: "https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main",
+    },
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "gpt-6.2-sol",
+    models: [
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.3-astra",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6-sol",
+      "gpt-6-astra",
+      "gpt-6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-5.4",
+      "deepseek-v4.1-flash",
+      "gemini-4-hydrogen",
+      "grok-4.7",
+    ],
+    modelWireDefaults: Object.fromEntries([
+      "gpt-6.3-astra",
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6-sol",
+      "gpt-6-astra",
+      "gpt-6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-5.4",
+    ].map(id => [id, "openai-responses"])),
+    modelDiscovery: {
+      path: "models",
+      filter: {
+        allOf: [{ path: ["supported_endpoint_types"], containsAny: ["openai"] }],
+        noneOf: [
+          {
+            path: ["supported_endpoint_types"],
+            containsAny: [
+              "embedding",
+              "rerank",
+              "image-generation",
+              "image_generation",
+              "image-editing",
+              "image_editing",
+              "openai-image",
+              "openai-image-edit",
+              "openai-video",
+              "openai-video-result",
+              "openai-video-content",
+              "minimax-h3-max-video",
+              "minimax-h3-max-video-result",
+              "minimax-h3-max-video-content",
+              "seedacne",
+              "text_to_speech",
+              "nano banana",
+              "primary",
+            ],
+          },
+          {
+            path: ["id"],
+            caseInsensitive: true,
+            containsAny: [
+              "-image",
+              "-tts",
+              "-video",
+              "embedding",
+              "rerank",
+              "whisper",
+              "eleven_",
+              "seedream",
+              "seedance",
+              "dall-e",
+              "sora",
+              "veo",
+              "kling",
+              "midjourney",
+              "suno",
+              "udio",
+              "chirp-",
+            ],
+          },
+        ],
+      },
+    },
+    note: "Pay-as-you-go multi-model API gateway with one key for 480+ models including GPT, Claude, Gemini, Grok and DeepSeek. Create an API key at cometapi.com. Live /v1/models discovery validates the key and lists chat models available to your key (filtering out image, video, speech, embedding and rerank entries). Verified GPT models default to OpenAI Responses for Codex and tool-calling compatibility; other models use OpenAI Chat Completions. gpt-6.2-sol is the default.",
+  },
+  {
     // Public contract checked 2026-09-29: https://docs.tokenlab.sh/api-reference/models/list-models
     // A supplied key is validated and scopes the catalog; anonymous discovery is also public.
     id: "tokenlab",
