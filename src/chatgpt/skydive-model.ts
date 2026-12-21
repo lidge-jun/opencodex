@@ -1,7 +1,7 @@
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollow } from "../config/atomic-write";
-import { verifySecretPathAcl } from "../lib/windows-secret-acl";
+import { windowsPreference } from "./skydive-windows";
 import { getConfigDir } from "../config/paths";
 import { directLocalHttpFetch } from "../server/direct-local-http";
 import { findLiveProxy, proxyIdentityAt } from "../server/proxy-liveness";
@@ -14,25 +14,20 @@ export function validSelector(id: unknown): id is string {
   return typeof id === "string" && id.length > 0 && id.length <= 256 && !/^-|[\s\p{Cc}\p{Cf}]/u.test(id);
 }
 
-export function savedModel(): string | undefined {
+export async function savedModel(signal?: AbortSignal): Promise<string | undefined> {
   try {
     // Match the worker's checks so one-shot and live turns trust the same selection.
     const file = modelFile();
-    const windows = process.platform === "win32";
-    if (windows && !lstatSync(file).isFile()) return;
-    const fd = openSync(file, windows ? constants.O_RDONLY :
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (process.platform === "win32") {
+      const snapshot = await windowsPreference(file, signal);
+      const id = snapshot && JSON.parse(snapshot)?.model;
+      return validSelector(id) ? id : undefined;
+    }
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = fstatSync(fd);
       if (!info.isFile() || info.nlink !== 1 || info.size > 4096) return;
-      if (windows) {
-        // Windows mode bits cannot establish file ownership or write access.
-        // Verify the same object that was opened, including after an atomic switch.
-        if (!verifySecretPathAcl(file)) return;
-        const current = lstatSync(file, { bigint: true });
-        const opened = fstatSync(fd, { bigint: true });
-        if (!current.isFile() || current.ino !== opened.ino || current.dev !== opened.dev) return;
-      } else if (info.uid !== process.getuid?.() || (info.mode & 0o022)) return;
+      if (info.uid !== process.getuid?.() || (info.mode & 0o022)) return;
       const id = JSON.parse(readFileSync(fd, "utf8"))?.model;
       return validSelector(id) ? id : undefined;
     } finally { closeSync(fd); }
@@ -74,7 +69,7 @@ export async function chooseModel(port: number, target?: string): Promise<number
   }
   const ids = visionIds(await result.json());
   if (!target) {
-    const current = savedModel();
+    const current = await savedModel();
     console.log(`Saved Skydive model: ${current ?? "(none)"}`);
     if (!ids.length) console.log("No models advertise image input.");
     for (const id of ids) console.log(`${current === id ? "*" : " "} ${id}`);
@@ -86,7 +81,7 @@ export async function chooseModel(port: number, target?: string): Promise<number
   }
   mkdirSync(getConfigDir(), { recursive: true, mode: 0o700 });
   atomicWriteFileNoFollow(modelFile(), JSON.stringify({ model: target }) + "\n");
-  if (process.platform === "win32" && savedModel() !== target) {
+  if (process.platform === "win32" && await savedModel() !== target) {
     console.error("Cannot verify the saved Skydive preference. Check your OpenCodex home permissions.");
     return 1;
   }

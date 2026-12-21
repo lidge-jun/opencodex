@@ -139,7 +139,10 @@ For live switching, replace `--model provider/vision-model` with `--follow-model
 after saving a choice. Run `ocx chatgpt skydive set provider/other-model` in a second
 terminal with the same OpenCodex home. All following listeners for that home read
 `skydive-model.json` for each new prompt. An in-flight request keeps its original
-destination. Missing or malformed state prevents a new frame from being sent.
+destination. On Windows, the listener verifies and pins the destination before
+sending `input.accepted`. If verification fails, the peer receives
+`model_unavailable` with no image sent. Missing or malformed state prevents a new
+frame from being sent on all platforms.
 To switch back, select the previous ID again.
 
 The proposed v1 subset accepts `session.type=skydive`, optional `session.input` user

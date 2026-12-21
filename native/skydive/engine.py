@@ -19,6 +19,7 @@ from aiortc.mediastreams import MediaStreamError
 import protocol
 
 MAX_REPLY = 1024 * 1024
+SELECTION_TIMEOUT = 8
 BAD_INPUT = (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError)
 
 
@@ -58,6 +59,10 @@ def selected_model(path):
                 or info.st_mode & 0o022 or info.st_size > 4096):
             raise ValueError("invalid model file")
         model = json.loads(source.read(4097))["model"]
+    return validate_model(model)
+
+
+def validate_model(model):
     if (not isinstance(model, str) or not 0 < len(model) <= 256 or model.startswith("-")
             or any(c.isspace() or unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in model)):
         raise ValueError("invalid model")
@@ -162,8 +167,7 @@ class Peer:
             receipt = {"type": "input.accepted", "client_event_id": event_id}
             if "submission_id" in event:
                 receipt["submission_id"] = event["submission_id"]
-            self.emit(receipt)
-            self.submit(prompt)
+            self.submit(prompt, receipt)
         except BAD_INPUT:
             self.cancel()
             self.emit({"type": "error", "error": {"code": "invalid_input", "message": "Invalid input."}})
@@ -172,31 +176,52 @@ class Peer:
         if self.turn:
             self.turn.cancel()
 
-    def submit(self, prompt):
+    def submit(self, prompt, receipt=None):
         # A correction supersedes the old turn, including any pending pointer action.
         self.cancel()
         # Pin the destination on submission, before waiting for a video frame.
         try:
             model = self.model() if callable(self.model) else self.model
         except (OSError, ValueError, TypeError, KeyError):
+            # Synchronous file selection historically acknowledges valid text
+            # even when the saved preference is unavailable.
+            if receipt:
+                self.emit(receipt)
             self.emit({"type": "error", "error": {
                 "code": "model_unavailable", "message": "Check the saved Skydive model."
             }})
             return
-        self.turn = asyncio.create_task(self.respond(prompt, model))
+        if not asyncio.isfuture(model) and receipt:
+            self.emit(receipt)
+            receipt = None
+        self.turn = asyncio.create_task(self.respond(prompt, model, receipt))
+        if asyncio.isfuture(model):
+            # A turn cancelled before its first step never awaits the selection.
+            self.turn.add_done_callback(lambda _: model.cancel())
 
-    async def respond(self, prompt, model):
+    async def respond(self, prompt, model, receipt):
         try:
             if asyncio.isfuture(model):
+                selection = model
+
+                def expire_selection():
+                    if not selection.done():
+                        selection.set_result(None)
+
+                timeout = asyncio.get_running_loop().call_later(SELECTION_TIMEOUT, expire_selection)
                 try:
-                    model = await asyncio.wait_for(model, 8)
-                except asyncio.TimeoutError:
-                    model = None
-                if not model:
+                    model = validate_model(await selection)
+                except (asyncio.TimeoutError, ValueError, OSError, TypeError, KeyError):
                     self.emit({"type": "error", "error": {
                         "code": "model_unavailable", "message": "Check the saved Skydive model."
                     }})
                     return
+                finally:
+                    timeout.cancel()
+                if self.closed or self.turn is not asyncio.current_task():
+                    return
+                if receipt:
+                    self.emit(receipt)
             await asyncio.wait_for(self.video_ready.wait(), 8)
             frame, received, capture = self.latest
             if time.monotonic() - received > 2:
@@ -316,7 +341,10 @@ async def pipe_worker(args):
         future = loop.create_future()
         pending[key] = future
         future.add_done_callback(lambda _: pending.pop(key, None))
-        send({"select": key})
+        try:
+            send({"select": key})
+        except OSError:
+            future.set_result(None)
         return future
 
     negotiate, shutdown = negotiation(select_model if args.follow_parent else args.model,
@@ -363,7 +391,7 @@ async def pipe_worker(args):
             if "selection" in msg:
                 selected = pending.get(msg["selection"])
                 if selected is not None and not selected.done():
-                    selected.set_result(msg["model"])
+                    selected.set_result(msg.get("model"))
             elif "offer" in msg and (active is None or active.done()):
                 active = asyncio.create_task(offer(msg["offer"]))
             else:

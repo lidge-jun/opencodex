@@ -135,6 +135,81 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(image.size, (3072, 1536))
 
 
+class ParentSelectionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.selections = []
+        self.events = []
+        self.video = asyncio.Event()
+
+        class Selection(asyncio.Future):
+            def __init__(self):
+                super().__init__()
+                self.waiting = asyncio.Event()
+
+            def __await__(self):
+                self.waiting.set()
+                return super().__await__()
+
+        def select():
+            self.selections.append(Selection())
+            return self.selections[-1]
+
+        async def wait_video():
+            self.events.append({"type": "video.wait"})
+            self.video.set()
+            await asyncio.Future()
+
+        self.peer = engine.Peer(select, 1, False, {}, None, None)
+        self.addAsyncCleanup(self.peer.close)
+        self.peer.emit = self.events.append
+        self.peer.video_ready.wait = wait_video
+
+    def append(self, key):
+        self.peer.message(json.dumps({"type": "input.text.append", "event_id": key,
+                                      "submission_id": "sub", "text": "color?"}))
+        return self.selections[-1]
+
+    async def test_selection_precedes_receipt_and_video(self):
+        selected = self.append("1")
+        await asyncio.wait_for(selected.waiting.wait(), 2)
+        self.assertEqual(self.events, [])
+        selected.set_result("other/vision")
+        await asyncio.wait_for(self.video.wait(), 2)
+        self.assertEqual(self.events, [
+            {"type": "input.accepted", "client_event_id": "1", "submission_id": "sub"},
+            {"type": "video.wait"},
+        ])
+
+    async def test_immediate_cancel_releases_selection(self):
+        selected = self.append("1")
+        self.peer.message('{"type":"input.cancel"}')
+        with self.assertRaises(asyncio.CancelledError):
+            await self.peer.turn
+        self.assertTrue(selected.cancelled())
+        self.assertEqual(self.events, [])
+
+    async def test_superseded_selection_cannot_accept(self):
+        selected = self.append("1")
+        first = self.peer.turn
+        await asyncio.wait_for(selected.waiting.wait(), 2)
+        selected.set_result("old/vision")
+        replacement = self.append("2")
+        replacement.set_result("new/vision")
+        await asyncio.wait_for(self.video.wait(), 2)
+        self.assertTrue(first.cancelled())
+        self.assertEqual([e.get("client_event_id") for e in self.events], ["2", None])
+
+    async def test_invalid_and_timed_out_selection_never_accept(self):
+        for index, model in enumerate([None, False, "bad model"]):
+            self.append(str(index)).set_result(model)
+            await asyncio.wait_for(self.peer.turn, 2)
+        with patch.object(engine, "SELECTION_TIMEOUT", 0):
+            selected = self.append("timeout")
+            await asyncio.wait_for(self.peer.turn, 2)
+        self.assertIsNone(selected.result())
+        self.assertEqual([e["error"]["code"] for e in self.events], ["model_unavailable"] * 4)
+
+
 class WebRTCTests(unittest.IsolatedAsyncioTestCase):
     if sys.platform == "win32":
         # Match the worker socket loop. Run process waits in threads.
@@ -415,12 +490,14 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
         if follow:
             selection.write_text('{"model":false}', encoding="utf-8")
             self.channel.send(json.dumps({"type": "input.text.append", "event_id": "bad", "text": "color?"}))
-            self.assertEqual((await asyncio.wait_for(self.messages.get(), 3))["type"], "input.accepted")
+            if sys.platform != "win32":
+                self.assertEqual((await asyncio.wait_for(self.messages.get(), 3))["type"], "input.accepted")
             self.assertEqual((await asyncio.wait_for(self.messages.get(), 10))["error"]["code"], "model_unavailable")
             self.assertTrue(self.calls.empty())
             selection.unlink()
             self.channel.send(json.dumps({"type": "input.text.append", "event_id": "3", "text": "color?"}))
-            self.assertEqual((await asyncio.wait_for(self.messages.get(), 3))["type"], "input.accepted")
+            if sys.platform != "win32":
+                self.assertEqual((await asyncio.wait_for(self.messages.get(), 3))["type"], "input.accepted")
             failure = await asyncio.wait_for(self.messages.get(), 3)
             self.assertEqual(failure["error"]["code"], "model_unavailable")
             self.assertTrue(self.calls.empty())

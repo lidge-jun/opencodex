@@ -8,12 +8,32 @@ export type OfferRelay = (body: ArrayBuffer, signal: AbortSignal) => Promise<Res
 // private pipes, never the certificate, engine bearer, HTTP headers or proxy keys.
 // One offer at a time. A broken exchange closes the channel instead of reusing
 // an ambiguous answer for a different peer.
-export function startPipeWorker(python: string, args: string[], cwd: string, temp: string) {
+export function startPipeWorker(python: string, args: string[], cwd: string, temp: string,
+  readModel = savedModel) {
   const child = spawn(python, args, {
     cwd, env: workerEnv(temp), windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
   });
   let ready = false;
   let closed = false;
+  let checking = false;
+  let queued: number | undefined;
+  const lifecycle = new AbortController();
+  async function select(id: number) {
+    // Only one peer and one active turn. Keep at most one check and the
+    // latest correction. Never reuse one turn's destination for another.
+    queued = id;
+    if (checking) return;
+    checking = true;
+    try {
+      while (!closed && queued !== undefined) {
+        const selection = queued;
+        queued = undefined;
+        const model = await readModel(lifecycle.signal);
+        if (!closed) child.stdin.write(JSON.stringify({ selection, model: model ?? null }) + "\n");
+      }
+    } catch { stop(); }
+    finally { checking = false; }
+  }
   let onReady!: (ok: boolean) => void;
   let onEnd!: () => void;
   let onExit!: () => void;
@@ -25,6 +45,7 @@ export function startPipeWorker(python: string, args: string[], cwd: string, tem
   function stop() {
     if (closed) return;
     closed = true;
+    lifecycle.abort();
     clearTimeout(timeout);
     onReady(false);
     pending?.(new Response(null, { status: 502 }));
@@ -58,7 +79,7 @@ export function startPipeWorker(python: string, args: string[], cwd: string, tem
         const msg = JSON.parse(line);
         if (Number.isSafeInteger(msg.select) && args.includes("--follow-parent")) {
           // The peer cannot provide a path. Only the CLI reads the Windows ACL.
-          child.stdin.write(JSON.stringify({ selection: msg.select, model: savedModel() ?? null }) + "\n");
+          void select(msg.select);
         } else if (pending && msg.status === 200 && msg.answer?.transport?.type === "webrtc") {
           pending(Response.json(msg.answer));
         } else if (pending && [400, 409, 413].includes(msg.status)) {

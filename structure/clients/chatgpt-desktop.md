@@ -164,9 +164,11 @@ interoperability remains unverified.
 
 `src/chatgpt/skydive-model.ts` projects public IDs with declared image support
 from the running proxy's OpenAI model list. An explicit set atomically replaces
-only the Skydive preference under the selected OpenCodex home. On Windows the parent
-checks the saved preference’s access control list before using it. The worker
-snapshots a followed selection on submission, before waiting for a frame.
+only the Skydive preference under the selected OpenCodex home. On Windows
+`src/chatgpt/skydive-windows.ts` reads the descriptor and bytes through one
+read-only file handle. The parent checks the owner and protected DACL asynchronously
+so signaling and shutdown remain responsive. The worker pins a followed destination
+before acknowledging the submission or waiting for a frame.
 A missing selection fails the turn. Pinned listeners ignore preference writes.
 The peer never chooses the route. `src/chatgpt/skydive-ask.ts` invokes
 `native/skydive/desktop.py` with the verified proxy identity and one image

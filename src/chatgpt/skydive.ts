@@ -76,7 +76,7 @@ type Options = NonNullable<ReturnType<typeof parseSkydiveArgs>>;
 export async function serveSkydive(options: Options, proxy: { port: number; pid: number }, stop: AbortSignal,
   ready: (port: number) => void) {
   const { model, workerDir, port, control } = options;
-  if (options.follow && !savedModel()) {
+  if (options.follow && !(await savedModel(stop))) {
     console.error("First run ocx chatgpt skydive set <id>.");
     return 1;
   }

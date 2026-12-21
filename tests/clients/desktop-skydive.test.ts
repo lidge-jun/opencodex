@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pythonForWorker, workerEnv } from "../../src/chatgpt/skydive-worker";
 import { startPipeWorker } from "../../src/chatgpt/skydive-pipe";
 import { tmpdir } from "node:os";
 import { parseSkydiveArgs, skydiveHandler, SKYDIVE_USAGE } from "../../src/chatgpt/skydive";
 import { visionIds } from "../../src/chatgpt/skydive-model";
+import { verifiedPreference, windowsPreference } from "../../src/chatgpt/skydive-windows";
+import { atomicWriteFileNoFollow } from "../../src/config/atomic-write";
 import { ASK_USAGE, parseAsk } from "../../src/chatgpt/skydive-ask";
 import { skipsCodexShimAutoRestore } from "../../src/cli/preflight-exemptions";
 import { CAPABILITIES } from "../../src/cli/capabilities";
@@ -100,6 +102,56 @@ describe("OpenCodex Skydive listener", () => {
     expect(answer.headers.has("set-cookie")).toBe(false);
     expect(calls).toBe(1);
   });
+
+  test("the preference payload requires a complete private owner and DACL receipt", () => {
+    const acl = "U|S-1-5-21-7|S-1-5-21-7|False\nE|0|S-1-5-21-7|4100|1\nA|0|0|0|2032127|S-1-5-21-7|False\nEND\n";
+    const plain = '{"model":"demo/eyes"}';
+    const body = Buffer.from(plain).toString("base64") + "\n";
+    const read = (msg: string) => verifiedPreference(msg, "preference");
+    expect(read((acl + body).replaceAll("\n", "\r\n"))).toBe(plain);
+    expect(read(acl.replace("4100", "4") + body)).toBeUndefined();
+    expect(read(acl.replace("E|0|S-1-5-21-7", "E|0|S-1-5-21-8") + body)).toBeUndefined();
+    expect(read(acl + body + body)).toBeUndefined();
+    expect(read(acl + "!!!\n")).toBeUndefined();
+    expect(read(acl + Buffer.alloc(4097).toString("base64") + "\n")).toBeUndefined();
+  });
+
+  test.skipIf(process.platform !== "win32")("only a private, single-link Windows preference is usable", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ocx-sd-preference-"));
+    try {
+      const file = join(dir, "model.json");
+      const plain = '{"model":"demo/vision"}';
+      writeFileSync(file, plain);
+      expect(await windowsPreference(file)).toBeUndefined();
+      atomicWriteFileNoFollow(file, plain);
+      expect(await windowsPreference(file)).toBe(plain);
+      linkSync(file, join(dir, "alias.json"));
+      expect(await windowsPreference(file)).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  }, 25000);
+
+  test("a pending preference lookup allows signaling and is aborted during shutdown", async () => {
+    let started!: () => void;
+    const lookup = new Promise<void>(resolve => { started = resolve; });
+    let aborted = false;
+    const worker = startPipeWorker(process.execPath, ["--no-env-file", "-e",
+      'console.log("ready");console.log(JSON.stringify({select:1}));process.stdin.on("data",()=>console.log(JSON.stringify({status:400})))',
+      "--", "--follow-parent"], tmpdir(), tmpdir(), signal => new Promise(resolve => {
+        signal!.addEventListener("abort", () => { aborted = true; resolve(undefined); }, { once: true });
+        started();
+      }));
+    try {
+      expect(await worker.startup).toBe(true);
+      await lookup;
+      expect((await worker.relay(new ArrayBuffer(1), new AbortController().signal)).status).toBe(400);
+      expect(aborted).toBe(false);
+    } finally {
+      await worker.close();
+    }
+    expect(aborted).toBe(true);
+  }, 10000);
 
   test("private worker rejects bad readiness and shuts down by EOF", async () => {
     const worker = startPipeWorker(process.execPath, ["--no-env-file", "-e",

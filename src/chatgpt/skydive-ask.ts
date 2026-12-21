@@ -34,7 +34,7 @@ export async function askSkydive(args: string[], platform: NodeJS.Platform): Pro
     console.error("Screen capture requires macOS or Windows. Use --image with a saved file.");
     return 1;
   }
-  const model = options.model ?? savedModel();
+  const model = options.model ?? await savedModel();
   if (!model) { console.error("First run ocx chatgpt skydive set <id> or pass --model <id>."); return 1; }
   const python = pythonForWorker(options.workerDir, platform);
   const script = join(options.workerDir, "desktop.py");
