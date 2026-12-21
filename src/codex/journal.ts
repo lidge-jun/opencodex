@@ -524,7 +524,7 @@ export function journalOwner(options: { readOnly?: boolean } = {}): JournalOwner
 }
 
 export function restoreJournalState(
-  options: { heldConfigWriteLock?: LockHandle; preserveConfigEdits?: boolean; recoverConfigForClient?: string; beforeRemove?: () => void; beforeWrite?: () => void } = {},
+  options: { heldConfigWriteLock?: LockHandle; preserveConfigEdits?: boolean; recoverConfigForClient?: string; deferRemoval?: boolean; beforeWrite?: () => void } = {},
 ): RestoreJournalResult {
   if (codexHomeIsAbsent(CODEX_HOME)) return {
     configRestored: false, profileRestored: false, configRewritten: false, profileRewritten: false,
@@ -631,8 +631,7 @@ export function restoreJournalState(
     }
   }
   let complete = configRestored && profileRestored;
-  if (complete) {
-    options.beforeRemove?.();
+  if (complete && !options.deferRemoval) {
     try { publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => removeJournal(hooks)); }
     catch { complete = false; }
   }
