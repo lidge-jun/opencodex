@@ -247,6 +247,21 @@ describe("Codex catalog restore", () => {
     expect(JSON.parse(result.stdout)).toEqual([true, false, false, true, true]);
   });
 
+  test("disabling a retained reviewer clears its root stamp from the downloaded catalog", () => {
+    const result = runScript(codexHome, opencodexHome, `
+      import { loadConfig } from "./src/config";
+      import { projectHubDiscoveries } from "./src/server/catalog-download";
+      const cfg = { ...loadConfig(), runtimeRole: "hub", providers: { vendor: {} },
+        autoReviewOverride: { enabled: true, model: "vendor/reviewer" } };
+      const initial = projectHubDiscoveries({ models: [{ slug: "gpt-5", visibility: "list" },
+        { slug: "vendor/reviewer", visibility: "list" }] }, cfg);
+      const next = projectHubDiscoveries(initial, { ...cfg, providers: { vendor: { disabled: true } } });
+      console.log(JSON.stringify([initial.models[0].auto_review_model_override, next.models[0].auto_review_model_override ?? null]));
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(["vendor/reviewer", null]);
+  });
+
   test("hub preserves an enabled physical combo provider", () => {
     const projected = runScript(codexHome, opencodexHome, `
       import { loadConfig } from "./src/config";
@@ -410,7 +425,7 @@ describe("Codex catalog restore", () => {
     expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual([{ slug: "gpt-5" }]);
   });
 
-  test.each(["sync", "async"])("%s external-provider restore cleans only the marker-owned catalog", mode => {
+  test.each([["sync", false], ["async", false], ["sync", true], ["async", true]] as const)("%s external-provider restore respects catalog adoption (%s)", (mode, adopted) => {
     const path = join(codexHome, "opencodex-catalog.json");
     const custom = join(codexHome, "external.json");
     const configPath = join(codexHome, "config.toml");
@@ -424,17 +439,32 @@ describe("Codex catalog restore", () => {
       if (!restoreNativeCodex({ stopping: true }).success) throw Error("hub stop failed");
     `);
     expect(stop.status, stop.stderr).toBe(0);
-    const external = 'model_provider = "vendor"\nmodel_catalog_json = "external.json"\n';
+    const owned = join(codexHome, "old-journal-owned.json");
+    writeFileSync(owned, bytes);
+    writeFileSync(configPath, 'model_catalog_json = "old-journal-owned.json"\n');
+    const injected = runScript(codexHome, opencodexHome, `
+      import { loadConfig, saveConfig } from "./src/config";
+      import { injectCodexConfig } from "./src/codex/inject";
+      import { readCodexCatalogPath } from "./src/codex/paths";
+      const cfg = { ...loadConfig(), hostname: "100.64.0.10", unauthenticatedLoopbackListener: { enabled: true, port: 10102 } };
+      saveConfig(cfg);
+      const injected = await injectCodexConfig(cfg.port, cfg, { catalogPath: readCodexCatalogPath() });
+      if (!injected.success) throw Error(injected.message);
+      if (!require("./src/codex/journal").journaledInjectedCatalogPath()?.endsWith("old-journal-owned.json")) throw Error("missing custom injection journal");
+    `);
+    expect(injected.status, injected.stderr).toBe(0);
+    const external = `model_provider = "vendor"\nmodel_catalog_json = "${adopted ? "opencodex-catalog.json" : "external.json"}"\n`;
     writeFileSync(configPath, external);
     const restored = runScript(codexHome, opencodexHome, `
       import { restoreNativeCodex, restoreNativeCodexAsync } from "./src/codex/inject";
       const result = await ${mode === "sync" ? "restoreNativeCodex" : "restoreNativeCodexAsync"}();
-      if (!result.success || result.externalProvider !== "vendor" || result.artifacts.catalog.removed !== 1) throw Error(JSON.stringify(result));
+      if (!result.success || result.externalProvider !== "vendor" || result.artifacts.catalog.removed !== ${adopted ? 1 : 2}) throw Error(JSON.stringify(result));
     `);
     expect(restored.status, restored.stderr).toBe(0);
     expect(existsSync(path + ".preserved-hub")).toBe(false);
-    expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual([]);
+    expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual(adopted ? [{ slug: "mock/route" }] : []);
     expect(readFileSync(custom, "utf8")).toBe(bytes);
+    expect(JSON.parse(readFileSync(owned, "utf8")).models).toEqual([]);
     expect(readFileSync(configPath, "utf8")).toBe(external);
   });
 

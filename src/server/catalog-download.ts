@@ -14,7 +14,8 @@ import { CODEX_CUSTOM_MODEL_CATALOG_KIND, catalogBackupPathFor, filterSupportedN
 import { BUILT_IN_NATIVE_OPENAI_MODELS } from "../codex/catalog/native-models";
 import { configuredProviderModelIds } from "../codex/catalog/provider-models";
 import { routedSlug, slugEquivalenceKey } from "../providers/slug-codec";
-import { isRoutedCatalogEntry } from "../codex/catalog/auto-review";
+import { finalizeAutoReviewModelOverride, isRoutedCatalogEntry } from "../codex/catalog/auto-review";
+import { readConfiguredAutoReviewModel } from "../codex/catalog/parsing";
 /**
  * Shared serialization for the model catalog, used by both the management route
  * (`GET /api/catalog`) and the least-privilege data-plane route
@@ -115,7 +116,8 @@ export function catalogProjectionKey(config: OcxConfig): string {
     config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), Object.keys(config.providers).sort().map(name => [name, selectedProviderModels(name, config.providers[name]!), initialModelSelectionPending(config.providers[name])]), enabledComboSlugs(config), preservesPhysicalComboProvider(config), staticPhysicalComboSlugs(config),
     [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
-    customModelKeys(config), reserveSelectors(config), backedUpNativeSlugs(config), config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
+    customModelKeys(config), reserveSelectors(config), backedUpNativeSlugs(config), config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1,
+    config.autoReviewOverride, readConfiguredAutoReviewModel(), Object.entries(config.providers).map(([name, provider]) => [name, provider.autoReviewModel, provider.autoReviewModelOverrides])]);
 }
 
 export { catalogEtag };
@@ -232,7 +234,15 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
       }
       visibleRows = restoreAccountHiddenBareNatives(rows, replacements, exclusions);
     }
-    return { ...catalog, models: omitDisabledNativeCatalogEntries(visibleRows, config) };
+    const projected = omitDisabledNativeCatalogEntries(visibleRows, config);
+    const models = projected.map(row => ({ ...row }));
+    finalizeAutoReviewModelOverride(models, catalog?.models, config);
+    for (const [index, row] of models.entries()) {
+      if (row.auto_review_model_override === null && !Object.hasOwn(projected[index]!, "auto_review_model_override")) {
+        delete row.auto_review_model_override;
+      }
+    }
+    return { ...catalog, models };
   }
   // A download has no fresh per-account entitlement snapshot. Keep existing gated rows,
   // but leave materialization of missing gated rows to normal catalog sync.

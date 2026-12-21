@@ -56,6 +56,7 @@ import {
   getCodexHome,
   defaultCodexCatalogPathForConfig,
   hasUnboundCodexCatalog,
+  readCodexCatalogBinding,
   sameCodexCatalogPath,
   tomlString,
 } from "../paths";
@@ -271,16 +272,32 @@ export function finishApprovedProviderRestore(result: CodexNativeRestoreResult, 
 function externalProviderRestoreResult(activeProvider: string, options: RestoreConfigOptions & { revalidateDesiredState?: boolean }): CodexNativeRestoreResult {
   const message = `External Codex provider ${tomlString(activeProvider)} preserved; no native restore was needed.`;
   const marker = defaultCodexCatalogPathForConfig(activeCodexConfigPath()) + ".preserved-hub";
-  const catalog = !options.stopping && existsSync(marker)
-    ? restoreCodexCatalogArtifact(options.revalidateDesiredState === true, null, undefined, options, true)
-    : undefined;
-  if (catalog?.state !== "failed") guardedRestoreWrite(options, () => cleanExternalProviderJournal());
+  let catalog: CodexRestoreCatalogResult | undefined;
+  let journalFailure: string | undefined;
+  if (options.stopping || !existsSync(marker)) {
+    guardedRestoreWrite(options, () => cleanExternalProviderJournal());
+  } else {
+    try {
+      const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, held => {
+        beginCodexWriteSection(held);
+        if (currentExternalCodexModelProvider() !== activeProvider) throw new Error("Codex provider changed during restore.");
+        catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, null, undefined, options, true);
+        if (catalog.state !== "failed" && !existsSync(marker)) guardedRestoreWrite(options, () =>
+          publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => removeJournal(hooks)));
+      });
+      if (!locked.ok) journalFailure = configWriteLockFailureMessage(locked);
+    } catch (error) {
+      if (error instanceof CodexHomeOwnerRefusal || error instanceof StopRestoreOwnershipError) throw error;
+      journalFailure = error instanceof Error ? error.message : String(error);
+    }
+  }
   return {
-    success: catalog?.state !== "failed",
-    message: catalog ? `${message} ${catalog.message}` : message,
+    success: !journalFailure && catalog?.state !== "failed",
+    message: [message, catalog?.message, journalFailure].filter(Boolean).join(" "),
     externalProvider: activeProvider,
     artifacts: {
-      config: { state: "skipped", changed: false, action: "external-provider-preserved", message },
+      config: journalFailure ? { state: "failed", changed: false, action: "failed", message: journalFailure, retryable: true }
+        : { state: "skipped", changed: false, action: "external-provider-preserved", message },
       catalog: catalog ?? { state: "skipped", changed: false, removed: 0, kept: 0, path: null, message },
       history: { state: "skipped", changed: false, rows: 0, files: 0, ejectedRows: 0, message },
     },
@@ -665,6 +682,21 @@ function restoreCodexCatalogArtifact(
       }
       if (revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) return null;
       if (!options.stopping && existsSync(preserved)) {
+        if (markerOnly) {
+          const configPath = activeCodexConfigPath();
+          const binding = readCodexCatalogBinding(configPath);
+          if (!binding && !hasUnboundCodexCatalog(configPath)) throw new Error("Cannot verify the external provider's catalog binding.");
+          const custom = journaledInjectedCatalogPath();
+          if (custom && !sameCodexCatalogPath(configPath, custom, defaultPath)
+              && (!binding || !sameCodexCatalogPath(configPath, custom, binding))) {
+            additional = restoreCodexCatalogWithPermit(permit, owningCodexHome, custom, true);
+            progress = { changed: additional.removed > 0, removed: additional.removed, kept: additional.kept };
+          }
+          if (binding && sameCodexCatalogPath(configPath, binding, defaultPath)) {
+            removePreservationMarker(preserved);
+            return additional ?? "adopted";
+          }
+        }
         const defaultSelected = journaledCatalogPath && sameCodexCatalogPath(activeCodexConfigPath(), journaledCatalogPath, defaultPath);
         if (!defaultSelected) {
           const marker = lstatSync(preserved);
@@ -691,6 +723,9 @@ function restoreCodexCatalogArtifact(
         message: `Codex catalog could not be restored: ${restored.reason}.`,
       };
     }
+    if (restored.value === "adopted") {
+      return { state: "skipped", ...progress, path: DEFAULT_CATALOG_PATH, message: "External provider adopted the preserved catalog." };
+    }
     if (restored.value === "superseded") {
       return { state: "skipped", ...progress, path: DEFAULT_CATALOG_PATH,
         message: "Preserved catalog version no longer matches; left the current default catalog alone." };
@@ -706,6 +741,7 @@ function restoreCodexCatalogArtifact(
     }
     return { state: "ok", changed: restored.value.removed > 0, ...restored.value, message: "Codex catalog restored." };
   } catch (error) {
+    if (error instanceof CodexHomeOwnerRefusal || error instanceof StopRestoreOwnershipError) throw error;
     return {
       state: "failed", ...progress, path: DEFAULT_CATALOG_PATH,
       message: error instanceof Error ? error.message : String(error),
