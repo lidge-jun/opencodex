@@ -190,11 +190,15 @@ export const MINIMAX_MODELS_BEFORE_M31 = [
   "MiniMax-M2",
 ];
 export const MINIMAX_MODELS_BEFORE_M4 = [MINIMAX_M31_FLASH, ...MINIMAX_MODELS_BEFORE_M31];
-export const MINIMAX_MODELS = [MINIMAX_M31_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
+/** DeepSeek-Flash, served by MiniMax on the Token Plan / Coding Plan (M Plan). */
+export const MINIMAX_DEEPSEEK_FLASH = "DeepSeek-Flash";
+/** The MiniMax roster before DeepSeek-Flash was added. */
+export const MINIMAX_MODELS_BEFORE_DEEPSEEK_FLASH = [MINIMAX_M31_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
+export const MINIMAX_MODELS = [MINIMAX_M31_FLASH, MINIMAX_DEEPSEEK_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
 /** Models that honour reasoning_split and answer with structured reasoning_details. */
 export const MINIMAX_REASONING_SPLIT_MODELS = MINIMAX_MODELS_BEFORE_M31;
 export const MINIMAX_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
-  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH || id === MINIMAX_M4 ? 1_000_000 : 204_800]),
+  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH || id === MINIMAX_M4 || id === MINIMAX_DEEPSEEK_FLASH ? 1_000_000 : 204_800]),
 );
 /** MiniMax's OpenAI-compatible M3 endpoints accept image_url; keep video off Codex's input enum. */
 export const MINIMAX_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
