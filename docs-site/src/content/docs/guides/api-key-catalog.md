@@ -381,6 +381,8 @@ models while filtering out image, video, speech, embedding and rerank entries. V
 default to OpenAI Responses for Codex and tool-calling compatibility; other models route through
 OpenAI Chat Completions, and explicit per-model `modelAdapters` entries still override the default.
 
+On upgrade, a saved CometAPI row on the canonical destination with the previous `gpt-6.1-sol` default moves to `gpt-6.2-sol` when its saved model list includes the new default. Other defaults and custom destinations remain unchanged.
+
 **[NodeHelix](https://nodehelix.io)** is a pay-as-you-go AI inference gateway operated by PT
 Trifidia Cipta Korpora with prepaid IDR billing via QRIS and Virtual Account. Create an
 [API key](https://nodehelix.io/dashboard/ai) (`nh_sk_` prefix), then select **NodeHelix** in

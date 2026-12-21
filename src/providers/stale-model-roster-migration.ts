@@ -340,5 +340,16 @@ export function projectStaleModelRosters(
     );
   }
 
+  const cometapi = config.providers?.cometapi;
+  const cometapiRegistry = PROVIDER_REGISTRY.find(row => row.id === "cometapi");
+  if (cometapi && cometapiRegistry?.defaultModel === "gpt-6.2-sol"
+    && cometapi.adapter === cometapiRegistry.adapter
+    && servesRoster(cometapi.baseUrl, ["https://api.cometapi.com/v1"])
+    && cometapi.defaultModel === "gpt-6.1-sol" && cometapi.models?.includes("gpt-6.2-sol")) {
+    cometapi.defaultModel = "gpt-6.2-sol";
+    changed = true;
+    warnings.push('updated the saved "cometapi" default from gpt-6.1-sol to gpt-6.2-sol.');
+  }
+
   return { config, changed, warnings };
 }

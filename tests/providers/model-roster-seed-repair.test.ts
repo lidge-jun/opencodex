@@ -21,6 +21,25 @@ import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 const PREVIEW = "MiniMax-M3.1-Flash";
 
+describe("CometAPI default upgrade", () => {
+  const configFor = (defaultModel = "gpt-6.1-sol", baseUrl = "https://api.cometapi.com/v1", models = ["gpt-6.1-sol", "gpt-6.2-sol"]) => ({ providers: { cometapi: {
+    adapter: "openai-chat", baseUrl, defaultModel, models,
+  } } } as unknown as OcxConfig);
+
+  test("updates the old default once when the new model is available", () => {
+    const first = projectStartupConfigRepairs(configFor());
+    expect(first.changed).toBe(true);
+    expect(first.config.providers.cometapi!.defaultModel).toBe("gpt-6.2-sol");
+    expect(projectStartupConfigRepairs(structuredClone(first.config)).changed).toBe(false);
+  });
+
+  test("leaves new and customized defaults, custom destinations and missing targets alone", () => {
+    for (const config of [configFor("gpt-6.2-sol"), configFor("custom"), configFor("gpt-6.1-sol", "https://example.com/v1"), configFor("gpt-6.1-sol", "https://api.cometapi.com/v1", ["gpt-6.1-sol"])]) {
+      expect(projectStartupConfigRepairs(config).changed).toBe(false);
+    }
+  });
+});
+
 describe("DeepSeek Pro saved roster refresh", () => {
   const before = ["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"];
   const configFor = (models = before, baseUrl = "https://api.deepseek.com") => ({ providers: { deepseek: {
