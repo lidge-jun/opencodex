@@ -67,6 +67,11 @@ function toAnthropicContentPart(p: OcxContentPart): unknown {
       ...(p.filename !== undefined ? { title: p.filename } : {}),
     };
   }
+  // Only tool-result audio reaches this wire: the input media guard refuses it in user content.
+  // Messages has no audio block, so say that the clip was not delivered.
+  if (p.type === "audio") {
+    return { type: "text", text: `${p.text} (not delivered: this model cannot receive audio)` };
+  }
   return { type: "text", text: p.text };
 }
 
