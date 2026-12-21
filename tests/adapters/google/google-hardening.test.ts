@@ -774,7 +774,7 @@ describe("google provider hardening", () => {
     const vertex = PROVIDER_REGISTRY.find(entry => entry.id === "google-vertex");
 
     expect(google?.defaultModel).toBe("gemini-3.6-flash");
-    expect(google?.models).toEqual(["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"]);
+    expect(google?.models).toEqual(["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"]);
     expect(google?.modelContextWindows?.["gemini-helium"]).toBe(1_048_576);
     expect(google?.modelInputModalities?.["gemini-helium"]).toEqual(["text", "image"]);
     expect(google?.modelReasoningEfforts?.["gemini-helium"]).toEqual(["minimal", "low", "medium", "high", "xhigh"]);

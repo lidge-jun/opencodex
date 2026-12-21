@@ -124,10 +124,11 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
     defaultReasoningEfforts: NEURALWATT_MODEL_HINTS.modelDefaultReasoningEfforts,
     destinationBaseUrls: ["https://api.neuralwatt.com/v1"],
   },
-  ...([
-    ["meta-model", META_MUSE_MODELS_BEFORE_EMBER],
-    ["meta-muse", META_MODEL_API_MODELS_BEFORE_EMBER],
-  ] as const).map(([provider, from]) => ({
+  // Both direct Meta providers shipped the two Spark tiers, then Spark plus Wonder, before Ember.
+  ...(["meta-model", "meta-muse"] as const).flatMap(provider => [
+    META_MUSE_MODELS_BEFORE_EMBER,
+    META_MODEL_API_MODELS_BEFORE_EMBER,
+  ].map(from => ({
     provider,
     from,
     to: META_MODEL_API_MODELS,
@@ -140,7 +141,7 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
     // A Custom row may keep this id pointed at another gateway; only api.meta.ai publishes
     // the roster `to` describes.
     destinationBaseUrls: ["https://api.meta.ai/v1"],
-  })),
+  }))),
   {
     provider: "deepseek",
     from: ["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"],

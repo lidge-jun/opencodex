@@ -165,6 +165,15 @@ describe("stale model roster migration", () => {
   });
 
   test("adds Ember to an untouched saved Meta Muse seed that already carried Wonder", () => {
+    for (const provider of ["meta-model", "meta-muse"]) {
+      const saved = { providers: { [provider]: {
+        adapter: "openai-responses",
+        models: [...META_MODEL_API_MODELS_BEFORE_EMBER],
+      } } } as unknown as OcxConfig;
+      const repaired = projectStartupConfigRepairs(saved);
+      expect(repaired.changed, provider).toBe(true);
+      expect(repaired.config.providers![provider]!.models, provider).toEqual(META_MODEL_API_MODELS);
+    }
     const config = { providers: { "meta-muse": {
       adapter: "openai-responses",
       models: [...META_MODEL_API_MODELS_BEFORE_EMBER],
