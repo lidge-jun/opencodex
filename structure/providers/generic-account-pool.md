@@ -29,12 +29,12 @@ moving the persisted selection. Kiro capacity retains wait/refusal semantics. Co
 are excluded. `tests/oauth/generic-session-affinity.test.ts` and
 `tests/server/server-generic-oauth-affinity.test.ts` exercise these boundaries with synthetic accounts.
 
-`src/types/provider.ts` declares the optional `sessionAffinity` mode; omission keeps existing behavior.
+`src/types/provider.ts` declares the optional `sessionAffinity` mode; omission keeps existing behavior. The OAuth provider table lives in `src/oauth/provider-table.ts` and remains exported from `src/oauth/index.ts`.
 
 ## Combo sibling probes
 
 Antigravity sibling discovery passes its root/cache authority through `src/oauth/index.ts` to
-generic refresh dispatch. After the account lock is acquired and newer credentials are adopted,
+generic refresh dispatch. `src/oauth/refresh-intent.ts` owns refresh intent and file-lock operations; `src/oauth/store.ts` preserves their public exports. `src/oauth/refresh-lock.ts` owns locked refresh execution, re-exported by the OAuth runtime. After the account lock is acquired and newer credentials are adopted,
 stale discovery stops before the token request without marking the account for reauthentication.
 A rotation already dispatched still persists its result under the existing credential CAS.
 An independent consumer sharing a discovery-cancelled flight releases its waiter permit before

@@ -3,6 +3,7 @@ import { captureConfigGeneration, type GenerationContext } from "../lib/state-st
 import { isCodexAccountGenerationLive } from "./account-store";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { invalidateRetainedNativeMainLogin } from "./native-main-credentials";
+import { generationAlreadyReconciled, generationWriterIsStale } from "../lib/generation-fence";
 import type { CodexAccountCredentialRecord } from "../types";
 
 /**
@@ -50,7 +51,7 @@ export function markAccountNeedsReauth(
   writerGeneration = captureConfigGeneration(),
   credentialGeneration?: number,
 ): void {
-  if (writerGeneration < lastReconciledGeneration && !liveAccountIds.has(id)) return;
+  if (generationWriterIsStale(writerGeneration, lastReconciledGeneration, () => liveAccountIds.has(id))) return;
   if (id === MAIN_CODEX_ACCOUNT_ID) invalidateRetainedNativeMainLogin("revocation");
   setDecisionAccountUsable(id === "__main__" ? "codex-main" : "codex", id, false, credentialGeneration);
   // An account-wide mark supersedes a generation-scoped one: it is the stronger claim.
@@ -64,7 +65,7 @@ export function markAccountNeedsReauth(
 }
 
 export function reconcileCodexReauthState(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   let removed = 0;
   for (const id of [...reauthAccounts.keys()]) {
     if (context.codexAccountIds.has(id)) continue;
