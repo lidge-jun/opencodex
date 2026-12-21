@@ -701,6 +701,7 @@
     "codex-quota-parser-parity.test.ts": "codex-integration",
     "codex-quota-prime.test.ts": "codex-integration",
     "codex-quota-rejection.test.ts": "codex-integration",
+    "pool-window-diagnostic.test.ts": "codex-integration",
     "codex-refresh.test.ts": "codex-integration",
     "codex-reset-credit-auto-redeem.test.ts": "codex-integration",
     "codex-reset-credit-operation-ledger.test.ts": "codex-integration",

@@ -1631,6 +1631,8 @@ headroom, and a credits-only response cannot clear a request cooldown. For the m
 
 `ocx account history openai <pool-account-id> [--limit 1-200] [--json]` reads stored observations without contacting the provider. The output separates actual observation time, WHAM or response-header source, window family and usage percentage. At most 200 observations per account are retained for 30 days, with global storage bounds.
 
+`ocx account history openai --pool-windows [--json]` reads a read-only pool-wide diagnostic backed by `GET /api/codex-auth/quota/pool-windows`. It includes only selectable accounts with a fresh (at most 30 minutes old) current-credential shared five-hour window whose duration is exactly 18,000 seconds and whose weekly headroom is known. Stale, missing, weekly-blocked, weekly-unverified, unsupported or ambiguous, and excluded rows are reported separately. For comparable accounts it shows the implied window start (reset minus five hours) and cyclic phase gaps, then a separately labelled hypothetical target gap of `300 / N` minutes for at least two accounts. The diagnostic treats provider activation semantics as unverified, does not propose an activation time, and never refreshes, warms up, schedules, starts or spends quota. A change to account membership or credential generation during the read fails safely so evidence from different generations is never combined.
+
 When the same pool account keeps reporting two different seven-day windows (for example 100% used
 with a reset in a few hours, then 24% used with a reset next week), the account row carries
 `weeklyQuotaConflicts` with each window's usage, reset, source and last observation time. The

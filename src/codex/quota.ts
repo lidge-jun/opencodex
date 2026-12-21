@@ -14,7 +14,7 @@ import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { getObservedMainQuotaIdentityKey, mainDecisionQuotaWriterGeneration, isMainQuotaWriterLive, type MainQuotaWriter } from "./main-account-cache";
 import { observeMainHardLockOverrideReading, type MainHardLockResetEvidence } from "./main-account-hard-lock-override";
 
-import { CodexQuotaHistory, QUOTA_HISTORY_LIMITS, type QuotaHistoryWindow } from "./quota-history";
+import { CodexQuotaHistory, QUOTA_HISTORY_LIMITS, type QuotaHistoryWindow, type ReadonlyQuotaHistorySample } from "./quota-history";
 import { isPoolQuotaWriterLive, poolQuotaHistoryIdentity, poolQuotaHistoryIdentityOf } from "./account-store";
 import type { CodexAccountCredentialRecord } from "../types";
 import { detectWeeklyWindowConflicts, type WeeklyWindowConflict } from "./quota-window-conflict";
@@ -1624,4 +1624,19 @@ export function getAccountWeeklyQuotaConflicts(
   const identity = poolQuotaHistoryIdentityOf(record);
   if (!identity || !record) return [];
   return detectWeeklyWindowConflicts(quotaHistory.peekSamples(accountId, identity), record.generation, now);
+}
+
+/**
+ * Cached raw history for a caller's captured credential record, without pruning or clearing.
+ * An absent or mismatched publication identity returns no evidence; the caller still filters
+ * samples by its captured credential generation.
+ */
+export function peekAccountQuotaHistory(
+  accountId: string,
+  record: CodexAccountCredentialRecord | null | undefined,
+): readonly ReadonlyQuotaHistorySample[] {
+  hydrateAccountQuotasFromDisk();
+  const identity = poolQuotaHistoryIdentityOf(record);
+  if (!identity || !record) return [];
+  return quotaHistory.peekSamples(accountId, identity);
 }
