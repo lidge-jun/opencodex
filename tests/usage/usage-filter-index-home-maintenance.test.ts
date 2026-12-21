@@ -30,7 +30,8 @@ import { createUsageSummaryAccumulator, type UsageSummaryFilterInput } from "../
 import { linkStorePath } from "../../src/link/paths";
 import { writeLinkStore } from "../../src/link/store";
 import { homeServesKeyedPassiveUsage, startUsageIndexMaintenance } from "../../src/server/usage-index-maintenance";
-import { refreshUsageFilterIndexForHome } from "../../src/usage/filter-index";
+import { refreshUsageFilterIndexForHome, setUsageFilterIndexTestHooksForTests } from "../../src/usage/filter-index";
+import { awaitHomeUsageFilterIndexWork } from "../../src/usage/filter-index-home-work";
 import { scanUsageLedgerShared } from "../../src/usage/shared-ledger-scan";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 import type { OcxConfig } from "../../src/types/config";
@@ -362,5 +363,78 @@ describe("shared streaming pass", () => {
     const ok = scanUsageLedgerShared(entry => healthy.add(entry));
     await expect(failing).rejects.toThrow("joiner failed");
     expect((await ok).parsedRows).toBe(8);
+  });
+});
+
+describe("Home filter index maintenance lifecycle (review round 1)", () => {
+  test("the startup gate covers the home that is current when the first inspection runs", async () => {
+    const startupHome = testDir;
+    const laterHome = mkdtempSync(join(tmpdir(), "ocx-usage-index-home-later-"));
+    try {
+      const maintenance = startUsageIndexMaintenance({ servesKeyedPassiveUsage: () => false });
+      // The home moves before the first tick; that tick inspects and rebuilds the later home.
+      testDir = laterHome;
+      process.env.OPENCODEX_HOME = laterHome;
+      writeLedger(48);
+      await buildStaleSchemaIndex();
+      try {
+        const { value: results, scans } = await withScanProbe(passiveKeyedReads);
+        expect(scans.filter(scan => scan.passive)).toEqual([]);
+        expect(await maintenance.firstRun).toBe("refreshed");
+        for (const [index, key] of KEYS.entries()) {
+          expect(results[index]!.filterIndex).toBeDefined();
+          await expectOracle(results[index]!, { apiKeyId: key });
+        }
+      } finally {
+        maintenance.stop();
+      }
+    } finally {
+      testDir = startupHome;
+      process.env.OPENCODEX_HOME = startupHome;
+      rmSync(laterHome, { recursive: true, force: true });
+    }
+  });
+
+  test("stop aborts a rebuild the loop started before it publishes", async () => {
+    writeLedger(48);
+    await buildStaleSchemaIndex();
+    let reachedStaging!: () => void;
+    const staging = new Promise<void>(resolve => { reachedStaging = resolve; });
+    let resumeStaging!: () => void;
+    const resume = new Promise<void>(resolve => { resumeStaging = resolve; });
+    setUsageFilterIndexTestHooksForTests({
+      afterStagingRegistered: async () => {
+        reachedStaging();
+        await resume;
+      },
+    });
+    const maintenance = startUsageIndexMaintenance({ servesKeyedPassiveUsage: () => false });
+    await staging;
+    maintenance.stop();
+    resumeStaging();
+    expect(await maintenance.firstRun).toBe("stopped");
+    // The aborted flight is still tracked until it unwinds; wait for it, then check nothing published.
+    // (Opening a stale schema for write already recreated it empty, so the offset is the evidence.)
+    await awaitHomeUsageFilterIndexWork();
+    expect(indexedOffset()).toBe(0);
+
+    // An empty or far-behind projection makes every keyed passive read fold the same suffix; they
+    // share one pass instead of one each.
+    const { value: results, scans } = await withScanProbe(passiveKeyedReads);
+    expect(scans).toHaveLength(1);
+    for (const [index, key] of KEYS.entries()) await expectOracle(results[index]!, { apiKeyId: key });
+  });
+
+  test("keyed passive reads over a far-behind projection share one suffix pass", async () => {
+    writeLedger(24);
+    await getFilteredUsageAggregate({ apiKeyId: "warm" });
+    resetUsageAggregateCacheForTests();
+    const boundary = indexedOffset();
+    const appended = Array.from({ length: 24 }, (_, index) => syntheticRow(200 + index));
+    appendFileSync(join(testDir, "usage.jsonl"), appended.map(row => `${JSON.stringify(row)}\n`).join(""));
+
+    const { value: results, scans } = await withScanProbe(passiveKeyedReads);
+    expect(scans).toEqual([{ passive: true, start: boundary }]);
+    for (const [index, key] of KEYS.entries()) await expectOracle(results[index]!, { apiKeyId: key });
   });
 });

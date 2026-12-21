@@ -15,8 +15,13 @@
 import { getConfigDir } from "../config/paths";
 import { usageFilterIndexPath } from "./filter-index-contract";
 
-/** Settled-to-undefined work, keyed by the projection path it targets. */
-const pending = new Map<Promise<void>, string>();
+/**
+ * Settled-to-undefined work, keyed by the projection path it targets. `CURRENT_HOME` marks work that
+ * acts on whichever home is current when it runs (the maintenance startup gate), so it gates the
+ * current home's reads rather than the home that was current when it was scheduled.
+ */
+const CURRENT_HOME = Symbol("current-home");
+const pending = new Map<Promise<void>, string | typeof CURRENT_HOME>();
 
 /**
  * Bound on successive rounds a passive read waits through. A dashboard that keeps appending
@@ -29,10 +34,13 @@ function currentIndexPath(): string {
   return usageFilterIndexPath(getConfigDir());
 }
 
-/** Register Home work against the projection at `path`; it is forgotten once it settles. */
-export function trackHomeUsageFilterIndexWork(path: string, work: Promise<unknown>): void {
+/**
+ * Register Home work against the projection at `path`, or against whichever home is current when
+ * `path` is null; it is forgotten once it settles.
+ */
+export function trackHomeUsageFilterIndexWork(path: string | null, work: Promise<unknown>): void {
   const settled = work.then(() => undefined, () => undefined);
-  pending.set(settled, path);
+  pending.set(settled, path ?? CURRENT_HOME);
   // Registered before any waiter's continuation, so a woken waiter never sees settled work.
   void settled.then(() => { pending.delete(settled); });
 }
@@ -40,7 +48,7 @@ export function trackHomeUsageFilterIndexWork(path: string, work: Promise<unknow
 /** Whether Home work on the current home's projection is in flight or scheduled. */
 export function homeUsageFilterIndexWorkPending(): boolean {
   const path = currentIndexPath();
-  for (const target of pending.values()) if (target === path) return true;
+  for (const target of pending.values()) if (target === path || target === CURRENT_HOME) return true;
   return false;
 }
 
@@ -52,7 +60,9 @@ export async function awaitHomeUsageFilterIndexWork(): Promise<boolean> {
   const path = currentIndexPath();
   let waited = false;
   for (let round = 0; round < MAX_WAIT_ROUNDS; round += 1) {
-    const work = [...pending].filter(([, target]) => target === path).map(([settled]) => settled);
+    const work = [...pending]
+      .filter(([, target]) => target === path || target === CURRENT_HOME)
+      .map(([settled]) => settled);
     if (work.length === 0) return waited;
     waited = true;
     await Promise.all(work);

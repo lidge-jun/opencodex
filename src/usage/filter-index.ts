@@ -470,6 +470,7 @@ async function ingest(
   startAtBytes: number,
   expected: { identityKey: string; digest: string } | null,
   onBatch?: () => void,
+  signal?: AbortSignal,
 ): Promise<IngestResult> {
   const insertRow = db.prepare(
     "INSERT OR REPLACE INTO usage_rows (generation, byte_offset, timestamp, api_key_id, client, surface, admission_kind, unattributable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -546,6 +547,7 @@ async function ingest(
     try {
       scan = await scanUsageLedgerCooperatively({
         startAtBytes,
+        ...(signal ? { signal } : {}),
         ...(expected
           ? { expectedIdentityKey: expected.identityKey, expectedProcessedThroughDigest: expected.digest }
           : {}),
@@ -791,13 +793,14 @@ async function rebuild(
   dir: string,
   path: string,
   prior: IndexMeta,
+  signal?: AbortSignal,
 ): Promise<UsageFilterIndexSnapshot | null> {
   const staging = randomUUID();
   beginStaging(db, path, staging);
   let published = false;
   try {
     await testHooks?.afterStagingRegistered?.({ dbPath: path, generation: staging });
-    const result = await ingest(db, staging, 0, null, () => heartbeatLease(db, staging));
+    const result = await ingest(db, staging, 0, null, () => heartbeatLease(db, staging), signal);
     const next: IndexMeta = {
       schemaVersion: USAGE_FILTER_INDEX_SCHEMA_VERSION,
       generation: staging,
@@ -819,6 +822,8 @@ async function rebuild(
     // The ledger this ingest read is the live home's; publishing it under another home would
     // mix two installations.
     assertHomeUnchanged(dir);
+    // A stopped Home maintenance never publishes after its owner released it.
+    signal?.throwIfAborted();
     if (!publish(db, { generation: prior.generation, indexedOffset: prior.indexedOffset }, next)) {
       return null;
     }
@@ -840,11 +845,12 @@ async function append(
   dir: string,
   path: string,
   meta: IndexMeta,
+  signal?: AbortSignal,
 ): Promise<UsageFilterIndexSnapshot | null> {
   const result = await ingest(db, meta.generation, meta.indexedOffset, {
     identityKey: usageLogIdentityKey(meta.revision),
     digest: meta.digest,
-  });
+  }, undefined, signal);
   const next: IndexMeta = {
     ...meta,
     revision: result.scan.revision,
@@ -865,6 +871,7 @@ async function append(
     publishedGeneration: meta.generation,
   });
   assertHomeUnchanged(dir);
+  signal?.throwIfAborted();
   if (!publish(db, { generation: meta.generation, indexedOffset: meta.indexedOffset }, next)) {
     return null;
   }
@@ -884,6 +891,7 @@ async function refreshOnce(
   db: Database,
   dir: string,
   path: string,
+  signal?: AbortSignal,
 ): Promise<UsageFilterIndexSnapshot | null> {
   assertHomeUnchanged(dir);
   const meta = readMeta(db);
@@ -892,33 +900,33 @@ async function refreshOnce(
   if (meta.schemaVersion !== USAGE_FILTER_INDEX_SCHEMA_VERSION
     || !meta.generation
     || usageLogIdentityKey(meta.revision) !== usageLogIdentityKey(revision)) {
-    return rebuildOrRetry(db, dir, path, meta);
+    return rebuildOrRetry(db, dir, path, meta, signal);
   }
   if (revision === null) return snapshotFrom(meta, 0, ingestPassesFor(path));
   // Growth is measured against the physical size the snapshot recorded, not the processed
   // boundary: a torn suffix leaves the file larger than the boundary without being new content,
   // and treating that as growth would let a same-size rewrite masquerade as an append.
   const recordedSize = meta.revision?.size ?? 0;
-  if (revision.size < recordedSize) return rebuildOrRetry(db, dir, path, meta);
+  if (revision.size < recordedSize) return rebuildOrRetry(db, dir, path, meta, signal);
   // A projection from before the torn suffix was recorded may still count a line the writer has
   // since finished, and an idle ledger would keep that warning forever. Only a rebuild can tell;
   // it runs once, and a projection without diagnostics keeps its rows.
   if (meta.tornSuffix === "unknown" && (meta.invalidRows > 0 || meta.oversizedRows > 0)) {
-    return rebuildOrRetry(db, dir, path, meta);
+    return rebuildOrRetry(db, dir, path, meta, signal);
   }
   if (revision.size === recordedSize) {
     if (meta.revision && usageLogRevisionKey(meta.revision) === usageLogRevisionKey(revision)) {
       return snapshotFrom(meta, 0, ingestPassesFor(path));
     }
-    return rebuildOrRetry(db, dir, path, meta);
+    return rebuildOrRetry(db, dir, path, meta, signal);
   }
   try {
-    return await append(db, dir, path, meta);
+    return await append(db, dir, path, meta, signal);
   } catch (error) {
     // The append suffix failed the boundary digest: the ledger was rewritten under the
     // projection, so the answer is a full rebuild, not another attempt at the same suffix.
     if (error instanceof UsageLedgerRebuildRequiredError) {
-      return rebuildOrRetry(db, dir, path, meta);
+      return rebuildOrRetry(db, dir, path, meta, signal);
     }
     throw error;
   }
@@ -929,9 +937,10 @@ async function rebuildOrRetry(
   dir: string,
   path: string,
   meta: IndexMeta,
+  signal?: AbortSignal,
 ): Promise<UsageFilterIndexSnapshot | null> {
   try {
-    return await rebuild(db, dir, path, meta);
+    return await rebuild(db, dir, path, meta, signal);
   } catch (error) {
     if (error instanceof UsageLedgerRebuildRequiredError) return null;
     throw error;
@@ -942,11 +951,12 @@ async function refreshWithRetry(
   db: Database,
   dir: string,
   path: string,
+  signal?: AbortSignal,
 ): Promise<UsageFilterIndexSnapshot> {
   let lastError: unknown;
   for (let attempt = 0; attempt < MAX_REFRESH_ATTEMPTS; attempt += 1) {
     try {
-      const snapshot = await refreshOnce(db, dir, path);
+      const snapshot = await refreshOnce(db, dir, path, signal);
       if (snapshot) return snapshot;
     } catch (error) {
       if (error instanceof UsageLedgerRebuildRequiredError) {
@@ -971,16 +981,17 @@ async function refreshWithRetry(
 async function refreshUsageFilterIndex(
   dir: string,
   path: string,
+  signal?: AbortSignal,
 ): Promise<UsageFilterIndexSnapshot> {
   if (ingestFlight?.path === path) return ingestFlight.promise;
   const promise = (async () => {
     const db = openIndexForWrite(dir, path);
     try {
       if (rebuildRequestedPaths.delete(path)) {
-        const rebuilt = await rebuild(db, dir, path, readMeta(db));
-        return rebuilt ?? await refreshWithRetry(db, dir, path);
+        const rebuilt = await rebuild(db, dir, path, readMeta(db), signal);
+        return rebuilt ?? await refreshWithRetry(db, dir, path, signal);
       }
-      return await refreshWithRetry(db, dir, path);
+      return await refreshWithRetry(db, dir, path, signal);
     } finally {
       // A reader in another process can still pin the WAL; then this checkpoint is partial (SQLite
       // reports that as a result row, not an error) and a later writer's TRUNCATE empties it once
@@ -1727,13 +1738,17 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
 
 /**
  * The Home's own refresh of its projection, for its maintenance loop: rebuilds a stale or missing
- * projection and appends a lagging one. Joins a refresh already in flight. Refuses to run inside a
- * passive read, which must never write (#6959).
+ * projection and appends a lagging one. Joins a refresh already in flight, which keeps running for
+ * its own caller; `signal` aborts only a refresh this call started, before it publishes. Refuses to
+ * run inside a passive read, which must never write (#6959).
  */
-export async function refreshUsageFilterIndexForHome(): Promise<UsageFilterIndexSnapshot> {
+export async function refreshUsageFilterIndexForHome(
+  options: { signal?: AbortSignal } = {},
+): Promise<UsageFilterIndexSnapshot> {
   if (isPassiveRead()) throw new Error("a passive read cannot refresh the usage filter index");
+  options.signal?.throwIfAborted();
   const dir = getConfigDir();
-  return refreshUsageFilterIndex(dir, usageFilterIndexPath(dir));
+  return refreshUsageFilterIndex(dir, usageFilterIndexPath(dir), options.signal);
 }
 
 /** Discard the projection on the next refresh; used when an offset no longer frames a row. */

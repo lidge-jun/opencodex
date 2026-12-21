@@ -609,11 +609,11 @@ async function foldLedgerSuffix(
       processedThroughDigest: from.digest,
     };
   }
-  return scanUsageLedgerCooperatively({
+  // Every keyed read over one projection snapshot folds the same suffix; they share one pass.
+  return scanUsageLedgerShared(entry => accumulator.add(entry), {
     startAtBytes: from.bytes,
     expectedIdentityKey: from.identityKey,
     expectedProcessedThroughDigest: from.digest,
-    onEntry: entry => accumulator.add(entry),
   });
 }
 

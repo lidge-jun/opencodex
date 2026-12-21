@@ -21,9 +21,7 @@
  * the rebuild instead of starting its own pass. Every timer is unref'd and the projection module
  * loads only inside a tick.
  */
-import { getConfigDir } from "../config/paths";
 import type { OcxConfig } from "../types";
-import { usageFilterIndexPath } from "../usage/filter-index-contract";
 import { trackHomeUsageFilterIndexWork } from "../usage/filter-index-home-work";
 import type { UsageFilterIndexHealth } from "../usage/filter-index";
 
@@ -44,6 +42,10 @@ export interface UsageIndexMaintenanceOptions {
 export interface UsageIndexMaintenance {
   /** Settles with the outcome of the startup inspection (or `stopped`). */
   readonly firstRun: Promise<UsageIndexMaintenanceOutcome>;
+  /**
+   * Stops the timers and aborts a refresh this loop started, before it publishes. A refresh an
+   * active read started and this loop only joined keeps running for that read.
+   */
   stop(): void;
 }
 
@@ -82,6 +84,7 @@ function warnOnce(error: unknown): void {
 export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions): UsageIndexMaintenance {
   const maxLagBytes = options.maxLagBytes ?? USAGE_INDEX_MAINTENANCE_MAX_LAG_BYTES;
   let stopped = false;
+  const abort = new AbortController();
   let running: Promise<UsageIndexMaintenanceOutcome> | null = null;
 
   const inspectAndRefresh = async (): Promise<UsageIndexMaintenanceOutcome> => {
@@ -92,7 +95,7 @@ export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions
       && await options.servesKeyedPassiveUsage();
     if (stopped) return "stopped";
     if (!usageIndexNeedsMaintenance(health, { servesKeyedPassiveUsage, maxLagBytes })) return "skipped";
-    await refreshUsageFilterIndexForHome();
+    await refreshUsageFilterIndexForHome({ signal: abort.signal });
     return "refreshed";
   };
 
@@ -101,6 +104,7 @@ export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions
     if (running) return running;
     const run = inspectAndRefresh()
       .catch((error: unknown): UsageIndexMaintenanceOutcome => {
+        if (stopped) return "stopped";
         warnOnce(error);
         return "failed";
       })
@@ -111,7 +115,8 @@ export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions
 
   let settleFirstRun!: (outcome: UsageIndexMaintenanceOutcome) => void;
   const firstRun = new Promise<UsageIndexMaintenanceOutcome>(resolve => { settleFirstRun = resolve; });
-  trackHomeUsageFilterIndexWork(usageFilterIndexPath(getConfigDir()), firstRun);
+  // The first inspection acts on whichever home is current when it runs, so the gate does too.
+  trackHomeUsageFilterIndexWork(null, firstRun);
   const startupTimer = setTimeout(() => { void runOnce().then(settleFirstRun); }, options.startupDelayMs ?? 0);
   startupTimer.unref?.();
   const interval = setInterval(() => { void runOnce(); }, options.intervalMs ?? USAGE_INDEX_MAINTENANCE_INTERVAL_MS);
@@ -121,6 +126,7 @@ export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions
     firstRun,
     stop() {
       stopped = true;
+      abort.abort();
       clearTimeout(startupTimer);
       clearInterval(interval);
       // Releases the startup gate if the first inspection never ran; a settled promise ignores it.
