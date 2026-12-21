@@ -358,7 +358,7 @@ DeepSeek. Create an API key via the
 [CometAPI quickstart](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main),
 then select **CometAPI** in `ocx init` or the dashboard's **Add provider** picker, or run
 `ocx provider add cometapi` and supply the key directly or as `${COMETAPI_API_KEY}`. The preset
-targets `https://api.cometapi.com/v1` with `gpt-6.2-sol` as the default model. `GET /v1/models`
+targets `https://api.cometapi.com/v1` with `gpt-6.1-sol` as the default model. `GET /v1/models`
 rejects missing or invalid keys with `401` for login validation, and live discovery keeps chat
 models while filtering out image, video, speech, embedding and rerank entries. Verified GPT models
 default to OpenAI Responses for Codex and tool-calling compatibility; other models route through

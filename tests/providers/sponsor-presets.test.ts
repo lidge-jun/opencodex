@@ -24,7 +24,7 @@ describe("sponsor presets", () => {
     });
     const entry = PROVIDER_REGISTRY.find(candidate => candidate.id === "cometapi");
     expect(entry?.liveModels).toBe(true);
-    expect(entry?.defaultModel).toBe("gpt-6.2-sol");
+    expect(entry?.defaultModel).toBe("gpt-6.1-sol");
     expect(entry?.preserveCustomDestination).toBe(true);
   });
 

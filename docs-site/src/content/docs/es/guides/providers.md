@@ -525,7 +525,7 @@ seguir el preajuste.
 es un patrocinador Standard; el enlace conserva sus parámetros de campaña. Selecciona **CometAPI** en
 **Añadir proveedor** o `ocx init`, o ejecuta `ocx provider add cometapi` e introduce una clave API de
 CometAPI (o `${COMETAPI_API_KEY}`). El preajuste apunta a `https://api.cometapi.com/v1` con
-`gpt-6.2-sol` como modelo predeterminado. El descubrimiento en vivo de `/v1/models` valida la clave
+`gpt-6.1-sol` como modelo predeterminado. El descubrimiento en vivo de `/v1/models` valida la clave
 (`401` ante claves ausentes o inválidas) y muestra los modelos de chat disponibles para tu clave,
 descartando entradas de imagen, vídeo, voz, embeddings y rerank. Los modelos GPT verificados
 (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`,
