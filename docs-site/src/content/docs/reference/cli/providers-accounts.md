@@ -513,7 +513,7 @@ Only fields named by `supported` may be written; null is not false, and an inert
 policy is not active pooling. Threshold zero and `enabled:false` are independent.
 Use `--enabled on|off`, `--threshold 0..100`, `--strategy`, `--sticky 1..100`, and
 `--quota-window` only where supported. OpenAI does not support pool enabled/window
-writes; `reset-first` is for OpenAI and generic OAuth pools (never Anthropic), `reset-near-weighted` is for Codex and Anthropic only, `least-loaded` Kiro-only, and Anthropic windows
+writes; `reset-first` is for OpenAI and generic OAuth pools (never Anthropic), `reset-near-weighted` is for Codex and Anthropic only, `preserve-long-quota` is Codex-only, `least-loaded` Kiro-only, and Anthropic windows
 are `five-hour`, `weekly`, `max-utilization`. Omitted fields stay unchanged.
 Read DTO fields such as routes, per-account concurrency or Anthropic `nativeMessages`
 do not imply a setter in this command; use only the listed CLI options. A save that
@@ -776,7 +776,7 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first>]  Pool placement strategy; least-loaded is Kiro-only.
+strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first|preserve-long-quota>]  Pool placement strategy; least-loaded is Kiro-only.
 sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
@@ -1228,9 +1228,12 @@ desktop composer or promise to fix client-side quota gating.
 
 ### `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 
-Reads or sets one Codex pool account's selection order: **higher is used earlier**, the default is
-`0`, and the range is `-100` through `100`. Only the `openai` Codex pool is ordered, so other
-providers exit 1. `main` targets the Codex Desktop login, which is ordered like any other pool
+Reads or sets one pool account's selection order: **higher is used earlier**, the default is
+`0`, and the range is `-100` through `100`. The `openai` Codex pool and the Anthropic OAuth pools
+(`anthropic`, `anthropic2`) are ordered; other providers exit 1. The paragraphs below describe the
+Codex pool. For an Anthropic pool the command takes an account id or alias, and, while the pool is enabled, the order applies
+to new sessions and recovery picks: a session already bound to an account, a manual selection, and
+a strict model route are unaffected, and no pin is released. `main` targets the Codex Desktop login, which is ordered like any other pool
 account. `ocx account priority openai main last` lowers only that entry; use
 `preserve-signed-in` above to reserve its matching ordinary pool entries too.
 

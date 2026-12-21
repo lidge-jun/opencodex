@@ -1440,6 +1440,16 @@ Account-list DTOs include `autoSwitchThresholdOverride` (integer/null), `autoSwi
 
 HTTP: 400 invalid/unsupported; 404 missing account; `oauth_mutation_busy` on lock contention.
 
+## Anthropic account selection order
+
+`PUT /api/oauth/accounts/priority`
+
+Anthropic OAuth only; `{ provider: "anthropic", accountId, priority }` accepts an integer -100–100 (higher is used earlier) or null to reset to the default 0. It is the same value contract as `PUT /api/codex-auth/accounts/priority`. The response is `{ ok, provider, accountId, priority }` with the stored value. The order survives restart and is removed with the account.
+
+Account-list DTOs include the normalized `priority`. A new session or a recovery pick uses the highest order tier that still has an account under its usage threshold; the pool strategy chooses inside that tier. Sessions already bound to an account, a manual selection, a strict model route, and a disabled pool are unaffected.
+
+HTTP: 400 invalid/unsupported; 404 missing account.
+
 ### Forced Claude Code subagent model
 
 The Subagents page offers **Force all subagents onto one model**, off by default. Select an exposed roster-style id, such as `combo/tev-auto`, then enable the switch. The roster is offered first; unavailable saved roster entries cannot be force targets.

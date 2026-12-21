@@ -1557,6 +1557,7 @@ export const ko: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "양수 출력 토큰 수가 보고되지 않았습니다.",
   "logs.detail.reason.invalid_duration": "요청 소요 시간이 유효하지 않습니다.",
   "logs.detail.reason.price_unmatched": "매칭되는 가격을 찾지 못했습니다.",
+  "logs.detail.reason.pricing_inputs_missing": "보고된 총계에 비용을 추정하는 데 필요한 입력 및 출력 토큰 세부 정보가 없습니다.",
   "logs.detail.reason.invalid_cache_breakdown": "캐시 토큰 상세가 전체 입력 토큰과 모순됩니다.",
   "logs.detail.reason.invalid_usage": "usage에 유효하지 않은 토큰 값이 있습니다.",
   "logs.detail.reason.combo_attempt_unavailable": "하나 이상의 업스트림 시도 비용을 계산할 수 없습니다.",
@@ -2562,6 +2563,9 @@ export const ko: Record<TKey, string> = {
 
   "accountPool.strategy": "로테이션 전략",
   "accountPool.strategyDesc": "OpenCodex가 새 작업/바인딩 없는 작업에 계정을 배정하는 방식입니다.",
+  "accountPool.strategyPreserveLongQuota": "장기 할당량 보존",
+  "accountPool.strategyHintPreserveLongQuota": "단기 한도만 있다고 확인된 계정, 주간 한도, 월간 한도 순으로 우선합니다. 같은 그룹에서는 가장 긴 한도의 초기화가 가까운 계정을 선택합니다. 알 수 없는 한도는 예비로 사용합니다. 연결된 작업의 어피니티 정책은 유지되며 독립 모델 한도는 사용량 순서를 따릅니다.",
+  "accountPool.preserveBelowThreshold": "사용률 {threshold}% 미만 또는 미확인 우선, 없으면 사용률이 가장 낮은 계정 선택",
   "accountPool.strategyResetFirst": "가장 가까운 초기화 우선",
   "accountPool.strategyResetNearWeighted": "가장 가까운 초기화에 가중치",
   "accountPool.strategyHintResetFirst": "사용량 임계값 미만인 계정 중 다음 5시간·주간 초기화가 가장 가까운 계정을 고릅니다. 연결된 작업은 설정된 어피니티 정책을 따릅니다. 독립 모델 한도에는 사용량 순서를 적용합니다.",

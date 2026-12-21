@@ -1530,6 +1530,7 @@ export const zh: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "未上报正数输出 token。",
   "logs.detail.reason.invalid_duration": "请求耗时无效。",
   "logs.detail.reason.price_unmatched": "未找到匹配的价格。",
+  "logs.detail.reason.pricing_inputs_missing": "上报的总数缺少估算费用所需的输入和输出 token 明细。",
   "logs.detail.reason.invalid_cache_breakdown": "缓存 token 明细与输入 token 总数冲突。",
   "logs.detail.reason.invalid_usage": "Usage 包含无效的 token 值。",
   "logs.detail.reason.combo_attempt_unavailable": "至少一次上游尝试无法计价。",
@@ -2535,6 +2536,9 @@ export const zh: Record<TKey, string> = {
 
   "accountPool.strategy": "轮换策略",
   "accountPool.strategyDesc": "OpenCodex 如何为新建/未绑定任务分配账号。",
+  "accountPool.strategyPreserveLongQuota": "保留长期额度",
+  "accountPool.strategyHintPreserveLongQuota": "优先使用已确认仅有短期额度的账号，然后是周额度、月额度。同组内优先选择最长窗口最早重置的账号。窗口未知的账号作为备用。已绑定任务保留亲和策略；独立模型额度按用量排序。",
+  "accountPool.preserveBelowThreshold": "优先选择使用率低于{threshold}%或尚未读取的账号，否则选使用率最低的",
   "accountPool.strategyResetFirst": "额度即将刷新优先",
   "accountPool.strategyResetNearWeighted": "按最近的额度重置加权",
   "accountPool.strategyHintResetFirst": "在低于用量阈值的账号中，优先选择下次5小时或周额度重置最早的账号。已绑定任务遵循配置的亲和策略。独立模型额度按用量排序。",

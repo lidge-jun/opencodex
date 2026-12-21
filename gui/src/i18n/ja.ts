@@ -1459,6 +1459,7 @@ export const ja: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "正の出力トークン数が報告されませんでした。",
   "logs.detail.reason.invalid_duration": "リクエストの所要時間が有効ではありません。",
   "logs.detail.reason.price_unmatched": "一致する価格が見つかりませんでした。",
+  "logs.detail.reason.pricing_inputs_missing": "報告された合計には、費用を推定するために必要な入力トークンと出力トークンの内訳がありません。",
   "logs.detail.reason.invalid_cache_breakdown": "キャッシュトークンの詳細が合計入力トークンと矛盾しています。",
   "logs.detail.reason.invalid_usage": "使用量に無効なトークン値が含まれています。",
   "logs.detail.reason.combo_attempt_unavailable": "少なくとも 1 回の上流への試行の料金を算出できませんでした。",
@@ -3095,6 +3096,9 @@ export const ja: Record<TKey, string> = {
 
   "accountPool.strategy": "ローテーション戦略",
   "accountPool.strategyDesc": "OpenCodex が新規/未紐付けタスクへアカウントを割り当てる方法です。",
+  "accountPool.strategyPreserveLongQuota": "長期クォータを温存",
+  "accountPool.strategyHintPreserveLongQuota": "短期枠のみと確認できたアカウント、週次枠、月次枠の順に優先します。同じグループでは最長枠のリセットが近い順です。不明な枠は予備扱いです。紐付け済みタスクのアフィニティ方針を維持し、独立モデル枠は使用率順に扱います。",
+  "accountPool.preserveBelowThreshold": "使用率{threshold}%未満または未取得を優先、なければ使用率が最低のアカウント",
   "accountPool.strategyResetFirst": "リセットが近い順",
   "accountPool.strategyResetNearWeighted": "最も近いリセットを重み付け",
   "accountPool.strategyHintResetFirst": "使用率のしきい値未満から、次の5時間枠または週次枠のリセットが最も近いアカウントを選びます。紐付け済みタスクは設定されたアフィニティ方針に従います。独立したモデル枠は使用率順です。",

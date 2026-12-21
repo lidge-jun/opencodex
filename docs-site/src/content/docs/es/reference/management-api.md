@@ -836,6 +836,18 @@ Los DTO de la lista de cuentas incluyen `autoSwitchThresholdOverride` (entero/nu
 
 HTTP: 400 inválido/no soportado; 404 Cuenta perdida `oauth_mutation_busy` en la contención de bloqueo.
 
+<a id="anthropic-account-selection-order"></a>
+
+## Orden de selección de cuentas de Anthropic
+
+`PUT /api/oauth/accounts/priority`
+
+Solo OAuth de Anthropic; `{ provider: "anthropic", accountId, priority }` acepta un entero de -100 a 100 (un valor más alto se usa antes) o null para volver al valor predeterminado 0. Es el mismo contrato de valores que `PUT /api/codex-auth/accounts/priority`. La respuesta es `{ ok, provider, accountId, priority }` con el valor almacenado. El orden sobrevive al reinicio y se elimina con la cuenta.
+
+Los DTO de la lista de cuentas incluyen el `priority` normalizado. Una sesión nueva o una recuperación usa el nivel de orden más alto que aún tenga una cuenta por debajo de su umbral de uso; la estrategia del grupo elige dentro de ese nivel. Las sesiones ya vinculadas a una cuenta, una selección manual, una ruta de modelo estricta y un grupo desactivado no se ven afectados.
+
+HTTP: 400 no válido o no compatible; 404 cuenta inexistente.
+
 <a id="forced-claude-code-subagent-model"></a>
 
 ### Modelo de subagente forzado Claude Code

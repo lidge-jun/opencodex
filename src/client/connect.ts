@@ -41,6 +41,7 @@ import {
 import { ConfigWriteContentChanged } from "../codex/config-write-lock";
 import { readCodexHomeJournal } from "../codex/codex-home-owner";
 import { DEFAULT_CATALOG_PATH, getCodexHome } from "../codex/paths";
+import type { RestoreRuntimeSelection } from "../codex/runtime";
 import {
   readServiceApiTokenState,
   readTokenBackupState,
@@ -109,7 +110,7 @@ import { hubStateCachePath } from "./hub-state";
 import { ClientLinkStateError, clearClientLinkState, readChildLinkMarker, readClientLinkState } from "./link-state";
 import { isLinkPort } from "../link/ports";
 import { assertRouteIntentPort, clientSyncRuntimeGuard, ClientSyncRuntimeError } from "./sync-runtime";
-import { prepareConnectedRouteIntent, initialConnectRouteIntent, connectedRouteSelectedClients, applyConnectedRouteIntent } from "../integrations/route-intent-connected";
+import { prepareConnectedRouteIntent, initialConnectRouteIntent, connectedRouteSelectedClients, applyConnectedRouteIntent, type PreparedConnectedRouteIntent } from "../integrations/route-intent-connected";
 import { clearRouteIntentReceipt, clearRouteIntentUnappliedProof, readRouteIntentReceiptStrict, writeRouteIntentUnappliedProof } from "../integrations/route-intent-state";
 import type { RouteIntentReceipt } from "../integrations/route-intent-contract";
 import { clearHomeRouteIntentRecord } from "./link-home";
@@ -192,6 +193,19 @@ function restoreCatalogSnapshot(snapshot: CatalogSnapshot, writtenFingerprint: s
     return true;
   } catch {
     return false;
+  }
+}
+
+// A concurrent publisher may already depend on the new runtime. Undo only while
+// the pre-publication catalog is still in place (or enrollment put it back).
+function restoreCatalogSelection(prior: ReturnType<typeof catalogAfterState>, restore: RestoreRuntimeSelection): void {
+  try {
+    const current = catalogAfterState();
+    if (prior.kind === "absent" ? current.kind !== "absent"
+      : current.kind !== "file" || current.fingerprint !== prior.fingerprint) return;
+    restore(); // A newer runtime selection wins its own compare-and-swap.
+  } catch {
+    console.warn("Warning: could not restore the previous Codex runtime selection. Check 'ocx doctor' before retrying.");
   }
 }
 
@@ -672,6 +686,7 @@ async function connectClientUnlocked(
   let pendingConnectFingerprint: string | null = null;
   let priorCatalog: CatalogSnapshot | null = null;
   let writtenCatalogFingerprint: string | null = null;
+  let restoreSelection: RestoreRuntimeSelection | undefined;
   let injectionCommitted = false;
   let restoreNativeIntent = false;
   let committed = false;
@@ -789,7 +804,7 @@ async function connectClientUnlocked(
     // exits on an unknown reasoning level before making a single request, while connect
     // reports success. Refusing here leaves the previous catalog in place untouched, rather
     // than writing one and restoring it afterwards.
-    assertClientCatalogCompatible(catalog.body, deps.catalogCompatibility);
+    restoreSelection = assertClientCatalogCompatible(catalog.body, deps.catalogCompatibility);
     writtenCatalogFingerprint = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
       assertActiveConnectingState(persisted.fingerprint);
       mkdirSync(dirname(DEFAULT_CATALOG_PATH), { recursive: true });
@@ -940,6 +955,7 @@ async function connectClientUnlocked(
     }
     return connection;
   } catch (error) {
+    if (committed) throw error;
     const rollbackFailures: string[] = [];
     if (injectionCommitted) {
       try {
@@ -972,8 +988,9 @@ async function connectClientUnlocked(
             rollbackFailures.push(`Standalone native switches were not restored, so the enrollment token was kept. Repair the config or ${nativeIntentOriginalsPath()}, then run ocx disconnect to finish the rollback.`);
           }
         }
-        if (priorCatalog && writtenCatalogFingerprint && !restoreCatalogSnapshot(priorCatalog, writtenCatalogFingerprint)) {
-          rollbackFailures.push("catalog rollback did not match the written artifact");
+        if (priorCatalog && writtenCatalogFingerprint) {
+          if (restoreCatalogSnapshot(priorCatalog, writtenCatalogFingerprint)) writtenCatalogFingerprint = null;
+          else rollbackFailures.push("catalog rollback did not match the written artifact");
         }
         if (pendingConnectFingerprint && !nativeRestoreFailed) {
           const removed = removeServiceApiTokenFileIfOwned(pendingConnectFingerprint);
@@ -983,6 +1000,7 @@ async function connectClientUnlocked(
         }
       }), deps.lifecycleLockDeps);
     } catch { rollbackFailures.push("client cleanup ownership unavailable"); }
+    if (restoreSelection && priorCatalog && !writtenCatalogFingerprint) restoreCatalogSelection(priorCatalog, restoreSelection);
     let remoteCleanup: string | null = null;
     if (issued && cleanupCredential && managementUrl) {
       remoteCleanup = await cleanupIssuedKey(managementUrl, cleanupCredential, issued.id, deps);
@@ -1101,26 +1119,41 @@ async function syncConnectedClientUnlocked(
   // Same gate as connect (#4207): a sync must never replace a catalog the local CLI can parse
   // with one it cannot. Refusing leaves the connection and the existing catalog exactly as
   // they were, which is the known-good state.
-  if (downloaded) assertClientCatalogCompatible(downloaded.body, deps.catalogCompatibility);
-  const routeIntent = await prepareConnectedRouteIntent(initial.connection, initial.token.token, deps.linkHome, () => {
-    initial.assertRuntimeCurrent(); assertClientConnectionUnchanged(initial.connection);
-  });
-  const next = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
-    initial.assertRuntimeCurrent();
-    assertClientConnectionUnchanged(initial.connection);
-    const token = readServiceApiTokenState();
-    if (token.kind !== "present" || token.fingerprint !== initial.token.fingerprint) throw new Error("client_token_changed");
-    if (!downloaded) validLocalCatalog();
-    else atomicWriteFile(DEFAULT_CATALOG_PATH, downloaded.body);
-    const updated = {
-      ...initial.connection,
-      selectedClients: [...connectedRouteSelectedClients(routeIntent, initial.connection.selectedClients)],
-      ...(downloaded ? { catalogFingerprint: createHash("sha256").update(downloaded.body).digest("base64url"),
-        catalogSyncedAt: (deps.now ?? (() => new Date()))().toISOString() } : {}),
-    };
-    commitClientConnection(updated);
-    return updated;
-  }), deps.lifecycleLockDeps);
+  let restoreSelection = downloaded && assertClientCatalogCompatible(downloaded.body, deps.catalogCompatibility);
+  let prior: ReturnType<typeof catalogAfterState> | undefined;
+  if (restoreSelection) {
+    try { prior = catalogAfterState(); } catch { /* unverified prior catalog cannot authorize undo */ }
+  }
+  let routeIntent: PreparedConnectedRouteIntent | undefined;
+  let next: OcxClientConnectionConfig;
+  try {
+    routeIntent = await prepareConnectedRouteIntent(initial.connection, initial.token.token, deps.linkHome, () => {
+      initial.assertRuntimeCurrent(); assertClientConnectionUnchanged(initial.connection);
+    });
+    next = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
+      initial.assertRuntimeCurrent();
+      assertClientConnectionUnchanged(initial.connection);
+      const token = readServiceApiTokenState();
+      if (token.kind !== "present" || token.fingerprint !== initial.token.fingerprint) throw new Error("client_token_changed");
+      if (!downloaded) validLocalCatalog();
+      else {
+        atomicWriteFile(DEFAULT_CATALOG_PATH, downloaded.body);
+        // Sync retains these bytes even if committing the connection later fails.
+        restoreSelection = undefined;
+      }
+      const updated = {
+        ...initial.connection,
+        selectedClients: [...connectedRouteSelectedClients(routeIntent, initial.connection.selectedClients)],
+        ...(downloaded ? { catalogFingerprint: createHash("sha256").update(downloaded.body).digest("base64url"),
+          catalogSyncedAt: (deps.now ?? (() => new Date()))().toISOString() } : {}),
+      };
+      commitClientConnection(updated);
+      return updated;
+    }), deps.lifecycleLockDeps);
+  } catch (error) {
+    if (restoreSelection && prior) restoreCatalogSelection(prior, restoreSelection);
+    throw error;
+  }
   // Read-only: injection invokes this while N/C are held. Acquiring L here would invert C→L.
   const beforeClientWrite = () => {
     initial.assertRuntimeCurrent();

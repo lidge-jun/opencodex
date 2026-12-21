@@ -66,11 +66,27 @@ serving record proves the switch. xAI refuses it before inference with HTTP 400
 `{"code":"invalid-argument","error":"Could not decrypt the provided encrypted_content..."}` and
 `x-should-retry: false`. The veto keeps that request from being resent, so the client receives the
 original 400. The passthrough remembers up to 256 distinct reasoning digests for five minutes per
-thread and serving identity. A client-initiated follow-up omits only matching fragments and their
-item IDs. If the observation or its union with a live selection cannot fit, the entire observation
-is skipped. Existing entries keep their expiry. A veto cannot create or renew a blanket rejection.
-A compaction-blob refusal, another status or another wording records nothing. Coverage comes from
-`tests/responses/responses-xai-ciphertext-veto-memo.test.ts`.
+thread and serving identity. Because xAI does not name the failing ciphertext, the observation
+fingerprints every reasoning `encrypted_content` in the rejected outbound request. A client-initiated
+follow-up omits matching items and their item IDs, which can include a valid ciphertext that accompanied the refused one. If the observation or its union with a live selection cannot fit, the entire observation
+is skipped. A fitting veto extends the shared deadline of the combined selection. A veto cannot
+create or renew a blanket rejection.
+An opaque compaction-blob decode refusal, another status or another wording records nothing. Custom gateway native compact and
+routed compact use the same memo: native compact records it from the untouched buffered refusal
+using the send's own outbound body and bound scope, then applies the selective reader after final
+route binding to a fresh per-attempt body copy; routed compact records it in
+`src/server/responses/adapter-dispatch.ts`. If applying a rejection memo leaves no readable
+continuation, including a blanket memo or a compact whose only remaining history was a refused item
+and an opaque compaction checkpoint, compaction returns HTTP 400 `context_length_exceeded` with
+advice to resume on the original provider or start from a readable summary. Both native and routed
+compaction apply the resolved destination policy: empty messages, `compaction_trigger`,
+`additional_tools`, and `configuration_update` do not count as readable history; reasoning
+`content` counts only when the resolved destination preserves it while reasoning items are not
+dropped; and a compaction checkpoint counts only when it decodes to readable summary text or the
+destination decodes the native blob without a serving-identity strip. An opaque checkpoint that
+projects to `OPAQUE_COMPACTION_NOTE` never counts as history. Routed compaction then sends its
+synthetic prompt without counting it as readable conversation history. Coverage comes from `tests/responses/responses-xai-ciphertext-veto-memo.test.ts` and
+`tests/responses/responses-xai-compact-ciphertext-veto.test.ts`.
 
 ### Reasoning-model sampling parameters
 
