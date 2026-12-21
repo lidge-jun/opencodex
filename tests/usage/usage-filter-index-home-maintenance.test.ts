@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -30,8 +30,8 @@ import { createUsageSummaryAccumulator, type UsageSummaryFilterInput } from "../
 import { linkStorePath } from "../../src/link/paths";
 import { writeLinkStore } from "../../src/link/store";
 import { homeServesKeyedPassiveUsage, startUsageIndexMaintenance } from "../../src/server/usage-index-maintenance";
-import { refreshUsageFilterIndexForHome, setUsageFilterIndexTestHooksForTests } from "../../src/usage/filter-index";
-import { awaitHomeUsageFilterIndexWork } from "../../src/usage/filter-index-home-work";
+import { inspectUsageFilterIndexHealth, refreshUsageFilterIndexForHome, setUsageFilterIndexTestHooksForTests } from "../../src/usage/filter-index";
+import { awaitHomeUsageFilterIndexWork, homeUsageFilterIndexWorkPending } from "../../src/usage/filter-index-home-work";
 import { scanUsageLedgerShared } from "../../src/usage/shared-ledger-scan";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 import type { OcxConfig } from "../../src/types/config";
@@ -436,5 +436,106 @@ describe("Home filter index maintenance lifecycle (review round 1)", () => {
     const { value: results, scans } = await withScanProbe(passiveKeyedReads);
     expect(scans).toEqual([{ passive: true, start: boundary }]);
     for (const [index, key] of KEYS.entries()) await expectOracle(results[index]!, { apiKeyId: key });
+  });
+});
+
+describe("Home filter index maintenance (PR review findings)", () => {
+  function pauseAtStaging() {
+    let reached!: () => void;
+    const staging = new Promise<void>(resolve => { reached = resolve; });
+    let resume!: () => void;
+    const resumed = new Promise<void>(resolve => { resume = resolve; });
+    setUsageFilterIndexTestHooksForTests({
+      afterStagingRegistered: async () => {
+        reached();
+        await resumed;
+      },
+    });
+    return { staging, resume };
+  }
+
+  test("an active read that joined a stopped maintenance rebuild falls back to the ledger", async () => {
+    writeLedger(48);
+    await buildStaleSchemaIndex();
+    const pause = pauseAtStaging();
+    const maintenance = startUsageIndexMaintenance({ servesKeyedPassiveUsage: () => false });
+    await pause.staging;
+    const active = getFilteredUsageAggregate({ apiKeyId: "k-2" });
+    maintenance.stop();
+    pause.resume();
+    const result = await active;
+    expect(result.filterIndex).toBeUndefined();
+    await expectOracle(result, { apiKeyId: "k-2" });
+    await maintenance.drain();
+    expect(indexedOffset()).toBe(0);
+  });
+
+  test("the final lifecycle release waits for an aborted rebuild to unwind", async () => {
+    writeLedger(48);
+    await buildStaleSchemaIndex();
+    const pause = pauseAtStaging();
+    const lease = acquireServerBackgroundLifecycle(() => {}, { providers: {} } as unknown as OcxConfig);
+    await pause.staging;
+    let released = false;
+    const release = lease.release().then(() => { released = true; });
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(released).toBe(false);
+    pause.resume();
+    await release;
+    expect(homeUsageFilterIndexWorkPending()).toBe(false);
+    expect(indexedOffset()).toBe(0);
+  });
+
+  async function expectRepairedByMaintenance(reason: string): Promise<void> {
+    expect(inspectUsageFilterIndexHealth()).toMatchObject({ state: "stale", reason });
+    const maintenance = startUsageIndexMaintenance({ servesKeyedPassiveUsage: () => false });
+    try {
+      expect(await maintenance.firstRun).toBe("refreshed");
+    } finally {
+      maintenance.stop();
+    }
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "current", lagBytes: 0 });
+    const { value, scans } = await withScanProbe(() =>
+      runPassiveRead(() => getFilteredUsageAggregate({ apiKeyId: "k-3" })));
+    expect(scans).toEqual([]);
+    expect(value.filterIndex).toBeDefined();
+    await expectOracle(value, { apiKeyId: "k-3" });
+  }
+
+  async function buildCurrentIndex(): Promise<void> {
+    writeLedger(48);
+    await getFilteredUsageAggregate({ apiKeyId: "warm" });
+    resetUsageAggregateCacheForTests();
+    resetUsageReadCacheForTests();
+  }
+
+  test("a published generation that lost its rows is stale and rebuilt", async () => {
+    await buildCurrentIndex();
+    const db = new Database(indexPath());
+    db.exec("DELETE FROM usage_attributions; DELETE FROM usage_rows; PRAGMA wal_checkpoint(TRUNCATE);");
+    db.close();
+    await expectRepairedByMaintenance("rows_missing");
+  });
+
+  test("a same-size rewrite of the ledger is stale and rebuilt", async () => {
+    await buildCurrentIndex();
+    const ledger = join(testDir, "usage.jsonl");
+    const original = readFileSync(ledger, "utf8");
+    const rewritten = original.replace('"inputTokens":1', '"inputTokens":2');
+    expect(Buffer.byteLength(rewritten)).toBe(Buffer.byteLength(original));
+    writeFileSync(ledger, rewritten);
+    // Same inode and size; only the revision (mtime/ctime) moves.
+    const later = new Date(statSync(ledger).mtimeMs + 2_000);
+    utimesSync(ledger, later, later);
+    resetUsageReadCacheForTests();
+    await expectRepairedByMaintenance("ledger_replaced");
+  });
+
+  test("a projection missing one of its tables is stale and repaired", async () => {
+    await buildCurrentIndex();
+    const db = new Database(indexPath());
+    db.exec("DROP TABLE usage_attributions; PRAGMA wal_checkpoint(TRUNCATE);");
+    db.close();
+    await expectRepairedByMaintenance("schema");
   });
 });

@@ -80,6 +80,8 @@ export type ServerBackgroundLifecycleLease = {
 const owners: LeaseOwner[] = [];
 let processLoops: ProcessLoops | null = null;
 let cleanupInProgress = false;
+/** The stopped index maintenance unwinding; the final release waits for it. */
+let usageIndexMaintenanceDrain: Promise<void> | null = null;
 let telemetryLoopGeneration = 0;
 let stopTelemetryLoop: (() => void) | null = null;
 let stopProfileLoop: (() => void) | null = null;
@@ -239,6 +241,7 @@ function stopProcessLoops(): void {
   loops?.memoryWatchdog.stop();
   loops?.stateStoreSweeper.stop();
   loops?.usageIndexMaintenance.stop();
+  if (loops) usageIndexMaintenanceDrain = loops.usageIndexMaintenance.drain();
   stopStorageCleanupScheduler();
   stopQuotaResetPoller();
   stopCatalogAutoRefresh();
@@ -351,7 +354,11 @@ export function acquireServerBackgroundLifecycle(
     const outcome = releaseOwnerSynchronously(owner);
     if (outcome !== "last") return Promise.resolve();
     cleanupInProgress = true;
-    return stopStoragePolicyWorker().finally(() => { cleanupInProgress = false; });
+    // An aborted index rebuild closes its SQLite handle within one ledger chunk; wait for it so the
+    // config directory is free once shutdown reports complete.
+    const drain = usageIndexMaintenanceDrain ?? Promise.resolve();
+    usageIndexMaintenanceDrain = null;
+    return Promise.all([stopStoragePolicyWorker(), drain]).then(() => {}).finally(() => { cleanupInProgress = false; });
   }
   return {
     revokeClientFanout() { owner.fanoutRevoked = true; },

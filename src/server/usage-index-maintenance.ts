@@ -47,6 +47,11 @@ export interface UsageIndexMaintenance {
    * active read started and this loop only joined keeps running for that read.
    */
   stop(): void;
+  /**
+   * Settles once the loop's own work has unwound after `stop`: an aborted refresh has discarded
+   * its staging and closed its handle. A joined refresh is not waited for.
+   */
+  drain(): Promise<void>;
 }
 
 export function usageIndexNeedsMaintenance(
@@ -95,7 +100,11 @@ export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions
       && await options.servesKeyedPassiveUsage();
     if (stopped) return "stopped";
     if (!usageIndexNeedsMaintenance(health, { servesKeyedPassiveUsage, maxLagBytes })) return "skipped";
-    await refreshUsageFilterIndexForHome({ signal: abort.signal });
+    await refreshUsageFilterIndexForHome({
+      signal: abort.signal,
+      // The cursor still matches the ledger, so only an explicit rebuild discards the rowless generation.
+      rebuild: health.state === "stale" && health.reason === "rows_missing",
+    });
     return "refreshed";
   };
 
@@ -131,6 +140,9 @@ export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions
       clearInterval(interval);
       // Releases the startup gate if the first inspection never ran; a settled promise ignores it.
       settleFirstRun("stopped");
+    },
+    async drain() {
+      await running;
     },
   };
 }
