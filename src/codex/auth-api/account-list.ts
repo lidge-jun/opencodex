@@ -4,7 +4,7 @@ import { codexCreditsDtoField, hasCodexCreditsObservation, pruneCodexCredits } f
 import type { CodexCredits } from "../credits";
 import { codexAccountLogLabel } from "../account-label";
 import { codexAccountRecordFromSnapshot, loadCodexAccountRecordSnapshot, poolQuotaHistoryIdentity, poolQuotaHistoryIdentityOf, getCodexAccountCredential, getValidCodexToken, isCodexAccountGenerationLive, readCodexAccountRecord } from "../account-store";
-import { getAccountQuota, getAccountWeeklyQuotaConflicts, isCodexQuotaExhausted, setAccountQuotaFromParsed, withoutRetiredCodexQuota } from "../quota";
+import { getAccountQuota, getAccountWeeklyQuotaConflicts, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, isCodexQuotaExhausted, setAccountQuotaFromParsed, withoutRetiredCodexQuota } from "../quota";
 import type { StoredAccountQuota } from "../quota";
 import { ConfigMutationLockError, mutatePersistedConfig } from "../../config";
 import { reconcileMainCodexAccountRuntimeState } from "../account-lifecycle";
@@ -55,6 +55,7 @@ export function quotaForPlan<T extends Omit<StoredAccountQuota, "updatedAt"> | S
     ...(quotaWindows.shortPercent !== undefined ? { shortPercent: quotaWindows.shortPercent } : {}),
     ...(quotaWindows.shortResetAt !== undefined ? { shortResetAt: quotaWindows.shortResetAt } : {}),
     ...(quotaWindows.shortWindowSeconds !== undefined ? { shortWindowSeconds: quotaWindows.shortWindowSeconds } : {}),
+    ...(quotaWindows.shortWindowAbsent === true ? { shortWindowAbsent: true } : {}),
     ...(quotaWindows.customWindows !== undefined ? { customWindows: quotaWindows.customWindows } : {}),
     ...(quotaWindows.resetCredits !== undefined ? { resetCredits: quotaWindows.resetCredits } : {}),
     ...("updatedAt" in quotaWindows ? { updatedAt: quotaWindows.updatedAt } : {}),
@@ -84,10 +85,14 @@ export function mainQuotaWithCarriedResetCredits(
   const carried = parsed.resetCredits === undefined
     ? mainResetCreditsForCurrentIdentity()
     : undefined;
+  const stored = getAccountQuota(MAIN_CODEX_ACCOUNT_ID);
+  const { shortWindowAbsent, ...display } = parsed;
   return {
-    ...parsed,
+    ...display,
+    // A newer accepted quota observation can retract the proof before the next Main WHAM read.
+    ...(shortWindowAbsent === true && hasCurrentMainShortWindowAbsence() ? { shortWindowAbsent: true } : {}),
     ...(carried !== undefined ? { resetCredits: carried } : {}),
-    updatedAt: getAccountQuota(MAIN_CODEX_ACCOUNT_ID)?.updatedAt ?? Date.now(),
+    updatedAt: stored?.updatedAt ?? Date.now(),
   };
 }
 
@@ -155,6 +160,11 @@ export function poolAccountDto(
   const duplicateMain = configuredCodexMainDuplicate(config, account.id);
   const record = storeRecord !== undefined ? storeRecord : readPoolRecordOnce(account.id);
   const weeklyQuotaConflicts = getAccountWeeklyQuotaConflicts(account.id, record);
+  const displayQuota = quota ? { ...quota } : null;
+  const currentQuota = displayQuota?.shortWindowAbsent === true ? getAccountQuota(account.id) : null;
+  if (displayQuota?.shortWindowAbsent === true && (!quotaResult.quota || !currentQuota
+    || !hasCurrentPoolShortWindowAbsence(quotaResult.quota, record)
+    || !hasCurrentPoolShortWindowAbsence(currentQuota, record))) delete displayQuota.shortWindowAbsent;
   return {
     id: account.id,
     slotId: account.id,
@@ -171,7 +181,7 @@ export function poolAccountDto(
     autoSwitchThresholdOverride: getCodexAccountAutoSwitchThresholdOverride(config, account.id),
     creditsAfterLimit: codexAccountUsesCreditsAfterLimit(config, account.id),
     useRemainingQuota: codexAccountUsesRemainingQuota(config, account.id),
-    quota: quota ? { ...quota } : null,
+    quota: displayQuota,
     ...(weeklyQuotaConflicts.length > 0 ? { weeklyQuotaConflicts } : {}),
     ...codexCreditsDtoField(config, account.id, poolQuotaHistoryIdentityOf(record) ?? null),
     needsReauth: needsReauth || health.status === "reauth_required",
