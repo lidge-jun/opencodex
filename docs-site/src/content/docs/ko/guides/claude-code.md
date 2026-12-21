@@ -604,12 +604,14 @@ Persistent를 요청하는 두 가지 방법을 제공합니다.
 - **메인 세션:** `/model`에서 `· Persistent` 행을 고르거나, 기본 id에 `--persistent` 접미사를 붙여
   입력합니다(예: `ocx-claude-native--gpt-6.3-astra--persistent`). 이 행은 네이티브 모델에만 표시되며,
   라우팅 모델은 접미사가 붙은 id를 직접 입력해 선택합니다. 프록시는 접미사를 떼고 기본 모델로
-  라우팅합니다. Persistent를 지원하지 않는 경로의 접미사는 해석하지 않습니다.
+  라우팅합니다. 전체 id가 실제 모델(`claudeCode.modelMap` 항목, 또는 카탈로그나 공급자가 나열한
+  모델)을 가리키거나 기본 경로가 Persistent를 지원하지 않으면 접미사를 해석하지 않고 그대로 라우팅합니다.
 - **생성된 서브에이전트:** `claudeCode.subagentEffort`를 `persistent`로 설정합니다.
 
-어느 방법이든 요청은 Codex Persistent effort로 전송되며 `/effort` 설정을 대신합니다. 네이티브 모델에서는
-Codex CLI와 같이 카탈로그의 persistent-mode 지침과 작업 예산 지침도 시스템 프롬프트 뒤에 붙입니다.
-24시간 기한은 12시간마다 갱신됩니다.
+어느 방법이든 요청은 Codex Persistent effort로 전송되며 `/effort` 설정을 대신합니다. 확정된 경로가
+네이티브 모델이면 Codex CLI와 같이 카탈로그의 persistent-mode 지침과 작업 예산 지침도 시스템 프롬프트
+뒤에 추가하고, `count_tokens`도 이를 포함해 셉니다. 24시간 기한은 12시간마다 갱신됩니다. Persistent를
+지원하지 않는 경로에는 둘 다 추가하지 않습니다.
 
 ## 입력 변환(Messages → Responses)
 

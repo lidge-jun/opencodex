@@ -189,8 +189,8 @@
       "path": "catalog-effort-clamp.md",
       "tier": 2,
       "title": "Effort-clamp observations",
-      "scope": "Persisted effort-clamp observation identity and idempotent sync notices.",
-      "documents": ["src/codex/runtime.ts", "src/codex/catalog/effort.ts"]
+      "scope": "Persisted effort-clamp observation identity and idempotent sync notices; Claude Code Persistent selection and instruction texts.",
+      "documents": ["src/codex/runtime.ts", "src/codex/catalog/effort.ts", "src/claude/persistent-mode.ts"]
     },
     {
       "path": "catalog-routed-ownership.md",

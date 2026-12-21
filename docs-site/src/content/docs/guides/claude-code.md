@@ -1139,12 +1139,15 @@ entry lists `persistent`.
 - **Main session:** pick the `· Persistent` row in `/model`, or type the base id with a
   `--persistent` suffix, such as `ocx-claude-native--gpt-6.3-astra--persistent`. The row is listed for
   native models only; a routed opt-in model is selected by typing its suffixed id. The proxy strips
-  the suffix and routes the base model. A suffix on a route without Persistent is not decoded.
+  the suffix and routes the base model. The suffix is not decoded when the full id names a real
+  model (a `claudeCode.modelMap` entry, or a model the catalog or provider lists), or when the base
+  route cannot run Persistent; such an id routes as written.
 - **Generated subagents:** set `claudeCode.subagentEffort` to `persistent`.
 
 Either way the request is sent with Codex's Persistent effort and replaces the `/effort` setting.
-On a native model OpenCodex also appends the catalog's persistent-mode and turn-budget instructions
-to the system prompt, as the Codex CLI does. Their 24-hour deadline renews every 12 hours.
+When the settled route is a native model, OpenCodex also adds the catalog's persistent-mode and
+turn-budget instructions after the system prompt, as the Codex CLI does, and `count_tokens` counts
+them. Their 24-hour deadline renews every 12 hours. A route without Persistent gets neither.
 
 ## Inbound translation (Messages → Responses)
 

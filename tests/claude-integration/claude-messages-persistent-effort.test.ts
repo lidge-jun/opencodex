@@ -101,12 +101,12 @@ test("a --persistent selector on an opted-in routed model sends Codex Persistent
   }
 });
 
-test("a --persistent selector on native gpt-6.3-astra carries the Codex Persistent instructions", async () => {
-  const capture: { body?: Record<string, any> } = {};
+function serveResponsesCapture() {
+  const bodies: Array<Record<string, any>> = [];
   const upstream = serveUpstream({
     port: 0,
     async fetch(req) {
-      capture.body = await req.json() as Record<string, any>;
+      bodies.push(await req.json() as Record<string, any>);
       const frames = [
         `event: response.created\ndata: ${JSON.stringify({ response: { id: "resp_1", status: "in_progress" } })}\n\n`,
         `event: response.output_text.delta\ndata: ${JSON.stringify({ delta: "ok" })}\n\n`,
@@ -128,24 +128,58 @@ test("a --persistent selector on native gpt-6.3-astra carries the Codex Persiste
     defaultProvider: "native",
     providers: { native: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" } },
   } as OcxConfig);
+  return { upstream, bodies };
+}
+
+test("native gpt-6.3-astra Persistent carries the Codex instructions whether the selector or the effort asks for it", async () => {
+  const { upstream, bodies } = serveResponsesCapture();
   const server = startServer(0);
   try {
-    const response = await postMessages(server.url.toString(), {
-      model: "native/gpt-6.3-astra--persistent",
-      max_tokens: 1024,
-      system: [{ type: "text", text: "Keep answers brief." }],
-      thinking: { type: "adaptive" },
-      output_config: { effort: "high" },
-      messages: [{ role: "user", content: "hi" }],
+    for (const [model, effort] of [["native/gpt-6.3-astra--persistent", "high"], ["native/gpt-6.3-astra", "persistent"]]) {
+      const response = await postMessages(server.url.toString(), {
+        model,
+        max_tokens: 1024,
+        system: [{ type: "text", text: "Keep answers brief." }],
+        thinking: { type: "adaptive" },
+        output_config: { effort },
+        messages: [{ role: "user", content: "hi" }],
+      });
+      const text = await response.text();
+      expect(response.status, text).toBe(200);
+    }
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      expect(body.model).toBe("gpt-6.3-astra");
+      expect(body.reasoning?.effort).toBe("disabled");
+      const texts = body.input.slice(0, 3).map((item: any) => item.content[0].text);
+      expect(texts[0]).toBe("Keep answers brief.");
+      expect(texts[1]).toStartWith("<persistent_mode>");
+      expect(texts[2]).toContain("The task deadline is ");
+    }
+    expect(bodies[1]!.input.slice(0, 3)).toEqual(bodies[0]!.input.slice(0, 3));
+  } finally {
+    globalThis.fetch = originalFetch;
+    await server.stop(true);
+    upstream.stop(true);
+  }
+});
+
+test("count_tokens counts the Persistent instructions a native Persistent turn will carry", async () => {
+  const { upstream } = serveResponsesCapture();
+  const server = startServer(0);
+  const count = async (model: string): Promise<number> => {
+    const response = await fetch(new URL("/v1/messages/count_tokens", server.url), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": "placeholder", "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model, system: "Keep answers brief.", messages: [{ role: "user", content: "hi" }] }),
     });
     const text = await response.text();
     expect(response.status, text).toBe(200);
-    expect(capture.body?.model).toBe("gpt-6.3-astra");
-    expect(capture.body?.reasoning?.effort).toBe("disabled");
-    const developer = JSON.stringify(capture.body?.input?.[0]);
-    expect(developer).toContain("Keep answers brief.");
-    expect(developer).toContain("<persistent_mode>");
-    expect(developer).toContain("The task deadline is ");
+    return (JSON.parse(text) as { input_tokens: number }).input_tokens;
+  };
+  try {
+    const plain = await count("native/gpt-6.3-astra");
+    expect(await count("native/gpt-6.3-astra--persistent")).toBeGreaterThan(plain + 1000);
   } finally {
     globalThis.fetch = originalFetch;
     await server.stop(true);
