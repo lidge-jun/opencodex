@@ -1617,6 +1617,10 @@ requests on preferred providers; `modelOpenRouterRouting` replaces it for exact 
 useful for prompt-cache affinity because cache support, retention, hit rates, and pricing vary by
 inference provider.
 
+The OpenRouter preset forwards the caller's `prompt_cache_key` to the canonical Chat Completions
+endpoint by default. OpenRouter can use the key for [sticky routing](https://openrouter.ai/docs/guides/best-practices/prompt-caching#provider-sticky-routing)
+across turns. Set `providers.openrouter.promptCacheKey` to `false` to opt out.
+
 Provider names are OpenRouter slugs. `allowFallbacks: false` fails closed; `true` allows another
 eligible provider after the ordered list. `only` is always an allowlist.
 
