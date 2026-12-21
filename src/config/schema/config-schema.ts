@@ -130,6 +130,23 @@ export function salvageUltraFastAccountIds(value: unknown): string[] | undefined
     .map(item => item.trim()).filter(Boolean))];
 }
 
+/** Recover each replay guard independently, including the other window on the same account. */
+function salvageQuotaActivationHolds(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const result: Record<string, { fiveHour?: number; weekly?: number }> = {};
+  for (const [id, raw] of Object.entries(value)) {
+    if (!isValidCodexAccountId(id) || !raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const row: (typeof result)[string] = {};
+    for (const key of ["fiveHour", "weekly"] as const) {
+      if (!Object.hasOwn(raw, key)) continue;
+      const until = (raw as Record<string, unknown>)[key];
+      if (typeof until === "number" && Number.isSafeInteger(until) && until > 0) row[key] = until;
+    }
+    if (row.weekly || row.fiveHour) result[id] = row;
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
 export const configSchema = z.object({
   // Malformed hand edits disable only this opt-in. Candidate writes reject them.
   subscriptionReserve: subscriptionReserveSchema.optional().catch(undefined),
@@ -428,10 +445,7 @@ export const configSchema = z.object({
   codexPool: codexPoolSchema.optional().catch(undefined),
   codexQuotaAutoRefresh: codexQuotaAutoRefreshSchema.optional().catch(undefined),
   // Keep operational state separate from the strict map of user choices, including across rollback.
-  codexQuotaActivationHolds: z.record(z.string().refine(isValidCodexAccountId), z.object({
-    fiveHour: z.number().int().positive().optional(),
-    weekly: z.number().int().positive().optional(),
-  }).strict()).optional().catch(undefined),
+  codexQuotaActivationHolds: z.unknown().optional().transform(salvageQuotaActivationHolds),
   codexAccountNamespaces: codexAccountNamespacesSchema.optional(),
   // Selection order is a preference, not a safety control like pause: a malformed
   // map degrades to "no ordering" rather than failing the parse, so a hand-edited

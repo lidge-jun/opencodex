@@ -2,12 +2,11 @@ import { observeSignedInCodexIdentity } from "./signed-in-identity";
 import { observeMainCodexCollisionIdentity } from "./collision-identity";
 import { existsSync, readFileSync } from "node:fs";
 import {
-  deleteConfigTopLevelKey,
   getConfigPath,
   saveConfigPreservingClaudeCode,
   withConfigMutationLockSync,
 } from "../config";
-import { captureConfigTopLevelRollback } from "../config/rebase-provenance";
+import { captureConfigTopLevelRollback, deleteConfigObjectChildKey } from "../config/rebase-provenance";
 import { removeCodexAccountCredential } from "./account-store";
 import { clearAccountNeedsReauth } from "./account-runtime-state";
 import { readMainAuth } from "./auth-collision";
@@ -228,18 +227,9 @@ export function deleteCodexAccount(runtimeConfig: OcxConfig, accountId: string):
     forgetCodexAccountPriority(runtimeConfig, accountId);
     forgetCodexAccountAutoSwitchThreshold(runtimeConfig, accountId);
     setCodexAccountUseRemainingQuota(runtimeConfig, accountId, false);
-    if (runtimeConfig.codexQuotaAutoRefresh?.[accountId]) {
-      const retained = { ...runtimeConfig.codexQuotaAutoRefresh };
-      delete retained[accountId];
-      if (Object.keys(retained).length > 0) runtimeConfig.codexQuotaAutoRefresh = retained;
-      else deleteConfigTopLevelKey(runtimeConfig, "codexQuotaAutoRefresh");
-    }
-    if (runtimeConfig.codexQuotaActivationHolds?.[accountId]) {
-      const holds = { ...runtimeConfig.codexQuotaActivationHolds };
-      delete holds[accountId];
-      if (Object.keys(holds).length > 0) runtimeConfig.codexQuotaActivationHolds = holds;
-      else deleteConfigTopLevelKey(runtimeConfig, "codexQuotaActivationHolds");
-    }
+    // A worker can add a hold on disk after this snapshot, for either this account or a sibling.
+    deleteConfigObjectChildKey(runtimeConfig, "codexQuotaAutoRefresh", accountId);
+    deleteConfigObjectChildKey(runtimeConfig, "codexQuotaActivationHolds", accountId);
     clearCodexAccountPin(runtimeConfig, accountId);
     if (runtimeConfig.activeCodexAccountId === accountId) runtimeConfig.activeCodexAccountId = undefined;
 

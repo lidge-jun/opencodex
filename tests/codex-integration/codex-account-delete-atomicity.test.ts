@@ -88,6 +88,26 @@ afterEach(() => {
 });
 
 describe("Codex account delete persistence ordering", () => {
+  test.each([true, false])("removes only this account's quota state across a concurrent save (had hold %p)", hadHold => {
+    const live = seededConfig();
+    const row = { weekly: true, nextWeeklyResetAt: 1_800_000_000_000 };
+    if (hadHold) live.codexQuotaAutoRefresh = { [ACCOUNT_ID]: row };
+    else delete live.codexQuotaActivationHolds;
+    saveConfig(live);
+    configModule.armClaudeCodeBaseline(live);
+    const other = { fiveHour: 1_801_000_000_000 };
+    const otherPolicy = { fiveHour: true, nextFiveHourResetAt: other.fiveHour };
+    const disk = loadConfig();
+    disk.codexQuotaAutoRefresh = { [ACCOUNT_ID]: row, sibling: otherPolicy };
+    disk.codexQuotaActivationHolds = { [ACCOUNT_ID]: { weekly: row.nextWeeklyResetAt }, sibling: other };
+    saveConfig(disk);
+    expect(deleteCodexAccount(live, ACCOUNT_ID)).toBe(true);
+    for (const state of [live, loadConfig()]) {
+      expect(state.codexQuotaActivationHolds).toEqual({ sibling: other });
+      expect(state.codexQuotaAutoRefresh).toEqual({ sibling: otherPolicy });
+    }
+  });
+
   test.each([
     [undefined, false], [undefined, true], [65, false], [65, true],
   ] as const)("failed deletion preserves later threshold edits (override=%s, prior reset=%s)", (threshold, priorReset) => {

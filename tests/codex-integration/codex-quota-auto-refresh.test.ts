@@ -1042,6 +1042,23 @@ describe("Codex quota window auto refresh", () => {
     expect(rejected?.status).toBe(409);
   });
 
+  test("malformed sibling holds cannot reauthorize an uncertain start", async () => {
+    const { cfg, now, first, publish, zero, calls, deps } = idleFixture();
+    const weekly = zero(now).weeklyResetAt;
+    const fiveHour = now + 18_000_000;
+    const raw = { ...cfg, codexQuotaActivationHolds: {
+      "pool-a": { weekly, fiveHour: -1 }, "pool-b": { fiveHour, weekly: "invalid" },
+      "pool-c": null, constructor: { weekly }, __main__: { weekly }, "pool-d": { weekly: 0.5 },
+    } };
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(raw));
+    const parsed = loadConfig();
+    expect(parsed.codexQuotaActivationHolds).toEqual({ "pool-a": { weekly }, "pool-b": { fiveHour } });
+    publish(first, zero(first));
+    publish(now, zero(now));
+    await runCodexQuotaAutoRefresh(parsed, now, deps);
+    expect(calls.warm).toBe(0);
+  });
+
   test("degrades reserved quota-map keys with a warning and rejects them at write boundaries", () => {
     const raw = '{"providers":{"openai":{"adapter":"openai-responses",'
       + '"baseUrl":"https://chatgpt.com/backend-api/codex","authMode":"forward"}},'
