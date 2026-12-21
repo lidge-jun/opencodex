@@ -111,6 +111,8 @@ ocx models --provider anthropic --json
 ocx models live --provider ark --json
 ```
 
+En el modo Codex Pool, `ocx provider quota --json` excluye de la cobertura de cinco horas a una plaza nueva que contribuye cuando su observación de cuota actual confirma que no tiene límite corto. Las plazas en pausa siguen contando como cobertura faltante. Una cuota de cinco horas desconocida o ilegible sigue contando como cobertura faltante cuando el grupo informa una ventana de cinco horas.
+
 `--jsonl` escribe solo proveedores configurados, un objeto JSON por línea, y omite el resumen `registryCount` de `--json`. Cada objeto tiene los mismos campos que un elemento en la matriz `configured`. Utilícelo para scripts que procesan un objeto de proveedor configurado por línea. `--json` y `--jsonl` no se pueden combinar.
 
 Cada fila configurada también incluye `active`. Es `false` cuando este dispositivo está enlazado con un Home (como Remote Link Child o cliente en modo Hub): la fila describe configuración local que queda sustituida por los proveedores del Home y no atiende solicitudes mientras el enlace esté conectado. Es `true` cuando la fila sí atiende solicitudes, incluso si no se puede leer el estado del enlace. Las filas nunca contienen credenciales: `baseUrl` elimina las credenciales incluidas en la autoridad de la URL y oculta valores de consulta con nombres de credenciales, como `key` o `token`, conservando parámetros normales como `api-version`.
