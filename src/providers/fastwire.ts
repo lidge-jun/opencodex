@@ -268,13 +268,9 @@ export function resolveFastPolicy(
 /**
  * Fold a caller's service tier onto a canonical fast marker.
  *
- * `ultrafast` is recognised as INTENT even though no shipped catalog advertises it and
- * `DEFAULT_SERVICE_TIER_FAST_WIRE` has no wire mapping for it. That asymmetry is
- * deliberate: a caller who sends `ultrafast` (which #3429's reporter did, via their own
- * catalog edit) was previously folded to `undefined`, which made `fastIntent` false and
- * recorded `fastOutcome: "not-requested"` — the log asserting the user asked for nothing.
- * Recognising the intent without a wire mapping lands the attempt on `unknown` instead,
- * which is the truth: the tier was requested, and we cannot confirm it was honored.
+ * Ultrafast is distinct from priority (#3429). The native picker can offer it even though
+ * the default Fast wire has no mapping for it: the adapter forwards the caller's tier.
+ * Recognising the intent alone does not establish transmission or scheduling.
  */
 export function canonicalFastTierMarker(callerTier: string | undefined): "priority" | "ultrafast" | undefined {
   const folded = callerTier?.trim().toLowerCase();
@@ -390,8 +386,15 @@ export function createAdapterTierMetadata(
   const fastIntent = context.demandDecision === "force-fast"
     || (context.demandDecision === "inherit" && callerFastFamilyIntent);
 
+  // The adapter sent Ultrafast verbatim. An untrusted echo can neither confirm nor deny it.
+  const forwardedUltrafast = context.responseTierAuthoritative === false
+    && context.demandDecision === "inherit" && decision.kind === "forward-caller"
+    && context.capability === true && context.eligibility === "eligible" && !context.upstreamDeclinedFast
+    && callerMarker === "ultrafast" && wireKind === "service-tier" && wireValue === "ultrafast";
   if (!fastIntent) {
     outcome.fastOutcome = "not-requested";
+  } else if (forwardedUltrafast) {
+    outcome.fastOutcome = "unknown";
   } else if (!effectiveFastRequested || context.eligibility !== "eligible" || wireValue === null) {
     outcome.fastOutcome = "downgraded";
     // An upstream that refused the fast wire earlier in this request is a decline, not a
@@ -507,8 +510,8 @@ export function decideTier(
     if (typeof value === "string" && value.length > 0) return { kind: "set", value };
     // A canonical marker with NO wire mapping is not a reason to drop the tier.
     //
-    // `ultrafast` is recognised as intent but deliberately unmapped, because no wire
-    // advertises it. Dropping here would have made recognition strictly worse than not
+    // The default Fast wire deliberately leaves `ultrafast` unmapped.
+    // Dropping here would have made recognition strictly worse than not
     // recognising it at all: before, `ultrafast` was a foreign tier and
     // `foreignCallerTiers: "verbatim"` forwarded it untouched. Falling through keeps that
     // behavior, so an operator-supplied tier still reaches the provider.

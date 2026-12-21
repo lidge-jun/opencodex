@@ -349,6 +349,10 @@ Dashboard sections have direct links: `#dashboard` opens Overview, and `#dashboa
 on. **Logs** works the same way with `#logs` and `#logs/debug`. An older `#providers/workspace`
 bookmark now lands on `#providers`.
 
+When native Codex forwards Ultrafast and the response tier is not authoritative, **Logs** shows
+the reported tier with `unknown`. A `default` echo alone does not tell you whether the request
+ran at Standard or Ultrafast speed.
+
 Cost values in **Logs** and **Usage** are API list-price equivalents calculated from reported tokens.
 An OpenAI Ultrafast request uses the published Ultrafast multiple of the Standard rate for its
 model and request date, in place of the Priority premium. An authoritative tier in the upstream

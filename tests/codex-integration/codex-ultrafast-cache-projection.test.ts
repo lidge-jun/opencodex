@@ -4,6 +4,9 @@ import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/co
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
 import { handleResponses } from "../../src/server/responses";
+import { addFinalRequestLog, type RequestLogContext, type RequestLogEntry } from "../../src/server/request-log";
+import { normalizeUsageEntryForTest } from "../../src/usage/log";
+import { modelTitle } from "../../gui/src/pages/logs-model-title";
 import { cachedCodexDaybreakModelOptions, cachedCodexUltraFastModelsByAccount, memoizeRuntimeVersionForTests,
   resetCodexModelEntitlementCacheForTests, resolveCodexEntitlementClientVersion, resolveCodexModelEntitlements,
   seedCodexModelEntitlementsForTests, ultraFastEntitlementClientVersion } from "../../src/codex/model-entitlements";
@@ -84,9 +87,10 @@ test("caller version churn preserves the runtime Daybreak projection", async () 
   expect(cachedCodexUltraFastModelsByAccount(cfg).get(entry.accountId)).toEqual([model]);
 });
 
-test("an upstream completed response echoing default leaves Ultra Fast eligibility and the next dispatch intact", async () => {
+test.each([false, true])("a default echo leaves forwarded Ultrafast unconfirmed and the next dispatch intact (stream=%s)", async stream => {
   credential("pool-a");
   const cfg = config(["pool-a"]);
+  cfg.ultraFastTier = true;
   cfg.activeCodexAccountId = "pool-a";
   cfg.ultraFastAccountIds = ["pool-a"];
   setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
@@ -107,14 +111,16 @@ test("an upstream completed response echoing default leaves Ultra Fast eligibili
   }) as typeof fetch;
   try {
     const dispatch = async () => {
+      const log: RequestLogContext = { model: "", provider: "" };
       const response = await handleResponses(new Request("http://localhost/v1/responses", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model, service_tier: "ultrafast", stream: false, input: "hello" }),
-      }), cfg, { model: "", provider: "" }, {});
+        body: JSON.stringify({ model, service_tier: "ultrafast", stream, input: "hello" }),
+      }), cfg, log, {});
       expect(response.status).toBe(200);
       await response.text();
+      return log;
     };
-    await dispatch();
+    const first = await dispatch();
     expect(cachedCodexUltraFastModelsByAccount(cfg).get("pool-a")).toEqual([model]);
     await dispatch();
     expect(cachedCodexUltraFastModelsByAccount(cfg).get("pool-a")).toEqual([model]);
@@ -122,6 +128,20 @@ test("an upstream completed response echoing default leaves Ultra Fast eligibili
       { tier: "ultrafast", authorization: "Bearer access-pool-a" },
       { tier: "ultrafast", authorization: "Bearer access-pool-a" },
     ]);
+    let entry: RequestLogEntry | undefined;
+    addFinalRequestLog("ultrafast-echo", Date.now(), first, 200, undefined, value => { entry = value; });
+    const row = normalizeUsageEntryForTest(JSON.parse(JSON.stringify(entry)));
+    expect(row.tierOutcome).toEqual(first.activeAttempt?.tierOutcome);
+    expect(row.attempts?.[0]?.tierOutcome).toEqual(row.tierOutcome);
+    expect(row.tierOutcome).toMatchObject({
+      wireKind: "service-tier", wireValue: "ultrafast", responseServiceTier: "default",
+      responseTierAuthoritative: false, fastOutcome: "unknown", confirmation: "unknown",
+    });
+    expect(row.tierOutcome?.canonical).toBeUndefined();
+    expect(row.tierOutcome?.fastDowngradeReason).toBeUndefined();
+    const title = modelTitle(row, ((key: string) => key.split(".").pop()!) as never);
+    expect(title).toContain("responseTier=default (unknown)");
+    expect(title).not.toContain("wire-unavailable");
   } finally {
     globalThis.fetch = originalFetch;
     releaseSpend();

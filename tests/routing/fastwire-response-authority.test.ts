@@ -131,6 +131,32 @@ describe("response-tier authority on the final Responses route", () => {
   });
 });
 
+describe("Ultrafast passthrough evidence", () => {
+  function observe(authority: boolean | undefined, wire: string | null, declined = false) {
+    const tracker = createAdapterTierMetadata({
+      capability: true, eligibility: "eligible", demandDecision: "inherit", callerTier: "ultrafast",
+      fastWire: { kind: "service-tier", canonicalToWire: { priority: "priority" }, foreignCallerTiers: "verbatim" },
+      responseTierAuthoritative: authority, upstreamDeclinedFast: declined,
+    }, { kind: "forward-caller" }, wire === null ? null : "service-tier", wire)!;
+    tracker.observeResponseServiceTier("default");
+    return tracker.outcome;
+  }
+
+  test.each([true, undefined])("a trusted default echo stays a downgrade (authority=%s)", authority => {
+    expect(observe(authority, "ultrafast")).toMatchObject({
+      responseServiceTier: "default", fastOutcome: "downgraded", confirmation: "downgraded",
+    });
+  });
+
+  test("missing or different wires and prior refusals still downgrade", () => {
+    expect(observe(false, null)).toMatchObject({
+      fastDowngradeReason: "wire-unavailable", callerTierDropped: true, confirmation: "downgraded",
+    });
+    expect(observe(false, "priority").confirmation).toBe("downgraded");
+    expect(observe(false, "ultrafast", true).fastDowngradeReason).toBe("response-declined");
+  });
+});
+
 describe("response-tier authority configuration", () => {
   test("canonical Codex stays non-authoritative, while an undeclared forward relay keeps legacy authority", () => {
     expect(responseTierAuthorityForProvider({ ...gateway, authMode: "forward" })).toBeUndefined();
