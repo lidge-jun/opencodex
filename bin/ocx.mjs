@@ -965,13 +965,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
         const prevBake = process.env.OCX_BAKE_PORT;
         process.env.OCX_BAKE_PORT = String(bakePort);
         try {
-          const restoreBaseEnv = mutationChildEnvironment();
-          const restoreEnv = restoreBaseEnv;
           const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceRefreshArgs(), {
             stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
-            timeout: process.platform === "win32" ? 150_000 : 60_000,
             windowsHide: true,
-            env: restoreEnv,
+            env: mutationChildEnvironment(),
           });
           if (service.status !== 0) return fail("service-restore-failed");
           if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return fail("runtime-authority-refused");

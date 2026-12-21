@@ -822,11 +822,9 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       const prevBake = process.env.OCX_BAKE_PORT;
       process.env.OCX_BAKE_PORT = String(capturedListen.port);
       try {
-        const restoreBaseEnv = mutation.controlEnvironment({ ...process.env, OCX_BAKE_PORT: String(capturedListen.port) });
-        const restoreEnv = restoreBaseEnv;
         const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
-          stdio: updateChildStdio(), timeout: process.platform === "win32" ? 150_000 : 60_000, windowsHide: true,
-          env: restoreEnv,
+          stdio: updateChildStdio(), windowsHide: true,
+          env: mutation.controlEnvironment({ ...process.env, OCX_BAKE_PORT: String(capturedListen.port) }),
         });
         if (service.status !== 0) return { ok: false, reason: "service-restore-failed" };
         if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return { ok: false, reason: "runtime-authority-refused" };
@@ -889,11 +887,9 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         if (!homePolicy.authorizeMutation("runtime")) return;
         if (!homePolicy.serviceAllowed) { await startProxyDirectly(); return; }
         if (!homePolicy.authorizeMutation("service")) { if (homePolicy.authorizeMutation("runtime")) await startProxyDirectly(); return; }
-        const recoveryBaseEnv = mutation.controlEnvironment({ ...process.env, OCX_BAKE_PORT: String(capturedListen.port) });
-        const recoveryEnv = recoveryBaseEnv;
         const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
-          stdio: updateChildStdio(), timeout: process.platform === "win32" ? 150_000 : 60_000, windowsHide: true,
-          env: recoveryEnv,
+          stdio: updateChildStdio(), windowsHide: true,
+          env: mutation.controlEnvironment({ ...process.env, OCX_BAKE_PORT: String(capturedListen.port) }),
         });
         if (!homePolicy.authorizeMutation("runtime")) return;
         if (!homePolicy.serviceAllowed) { await startProxyDirectly(); return; }
