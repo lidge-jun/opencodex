@@ -1,6 +1,7 @@
 import type { OcxConfig } from "../../types";
 import type { NormalizedComboTarget } from "../../combos/types";
 import { targetKey } from "../../combos";
+import { copyComboPickQuotaBinding } from "../../combos/resolve";
 import { routeComboTargetModel, type RouteResult } from "../../router";
 import { comboCodexAccountBindingForTarget, type ComboCodexAccountBinding } from "../../combos/target-provider";
 
@@ -29,7 +30,10 @@ export function withComboTargetBinding<
   if (pick === null || pick === undefined || typeof pick === "string") return pick;
   const bindable = pick as BindableComboPick;
   const binding = bindable.codexAccountBinding ?? bindings.get(targetKey(bindable.target));
-  return (binding ? { ...bindable, codexAccountBinding: binding } : bindable) as T;
+  if (!binding) return pick;
+  const decorated = { ...bindable, codexAccountBinding: binding };
+  copyComboPickQuotaBinding(bindable, decorated);
+  return decorated as T;
 }
 
 /** Selection view that keeps admitted accounts while still seeing live namespace existence. */

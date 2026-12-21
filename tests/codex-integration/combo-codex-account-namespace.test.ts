@@ -23,7 +23,8 @@ import { routeModel } from "../../src/router";
 import { handleResponses } from "../../src/server/responses";
 import { clearRequestLogsForTests, getRequestLogEntries, type RequestLogContext } from "../../src/server/request-log";
 import { responseWithDeferredRequestLog } from "../../src/server/relay";
-import { admittedBindingSelectionConfig, captureComboTargetBindings } from "../../src/server/responses/combo-target-binding";
+import { admittedBindingSelectionConfig, captureComboTargetBindings, withComboTargetBinding } from "../../src/server/responses/combo-target-binding";
+import { comboPickQuotaBinding } from "../../src/combos/resolve";
 import { readUsageEntries } from "../../src/usage/log";
 import type { OcxConfig } from "../../src/types";
 import { responsesSuccess } from "../helpers/combo-failover-upstream";
@@ -497,6 +498,17 @@ describe("combo target Codex account namespace dispatch", () => {
       { account: "fixture-account-a", model: MODEL },
       { account: "fixture-account-b", model: MODEL },
     ]);
+  });
+
+  test("account decoration preserves private quota evidence", () => {
+    const config = baseConfig({ combos: { dual: { quotaOnlyFallback: true, targets: [{ provider: NS_A, model: MODEL }] } } });
+    const pick = pickComboTarget(config, "dual")!;
+    const evidence = comboPickQuotaBinding(pick);
+    expect(evidence).toBeDefined();
+    const decorated = withComboTargetBinding(captureComboTargetBindings(config.codexAccountNamespaces, [pick.target]), pick);
+    expect(decorated.codexAccountBinding?.accountId).toBe(ACCOUNT_A);
+    expect(comboPickQuotaBinding(decorated)).toBe(evidence);
+    expect(JSON.stringify(decorated)).not.toContain(evidence!);
   });
 
   test("stale and paused bindings refuse before any upstream send", async () => {
