@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, rmdirSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
+import { atomicWriteFileNoFollowUnclaimed } from "../../config/atomic-write";
 import { restoreApprovedCodexProviders } from "../provider-routing";
 import { beginCodexWriteSection, cleanExternalProviderJournal, publishCodexArtifact } from "./config-write-section";
 import { assertCodexHomeOwner, codexHomeIsAbsent, codexHomeOwnerBlocksCompensation, CodexHomeOwnerRefusal, type CodexHomeOwnerRefusalReason } from "../codex-home-owner";
@@ -401,6 +402,18 @@ interface PendingCatalogRestore {
   progress?: CodexRestoreConfigResult["restoredJournalCatalog"];
 }
 
+/** Compared under catalog serialization so another Hub publication cannot replace the file mid-restore. */
+function catalogVersion(path: string): string | undefined {
+  const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return file?.isFile() ? [file.dev, file.ino, file.birthtimeNs, file.ctimeNs, file.mtimeNs, file.size].join("/") : undefined;
+}
+
+function removePreservationMarker(path: string): void {
+  // Older builds wrote an empty directory without version evidence.
+  if (lstatSync(path).isDirectory()) rmdirSync(path);
+  else unlinkSync(path);
+}
+
 function pendingCatalogRestore(options: RestoreConfigOptions): PendingCatalogRestore | undefined {
   const configPath = activeCodexConfigPath();
   const defaultPath = defaultCodexCatalogPathForConfig(configPath);
@@ -636,16 +649,26 @@ function restoreCodexCatalogArtifact(
       if (options.stopping && loadConfig().runtimeRole === "hub" && journaledCatalogPath) {
         const path = activeCodexConfigPath();
         if (hasUnboundCodexCatalog(path) && sameCodexCatalogPath(path, journaledCatalogPath, defaultCodexCatalogPathForConfig(path))) {
-          mkdirSync(preserved, { recursive: true, mode: 0o700 });
+          if (lstatSync(preserved, { throwIfNoEntry: false })?.isDirectory()) rmdirSync(preserved);
+          atomicWriteFileNoFollowUnclaimed(preserved, catalogVersion(defaultPath) ?? "absent");
           return "hub" as const;
         }
       }
       if (revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) return null;
       if (!options.stopping && existsSync(preserved)) {
+        const defaultSelected = journaledCatalogPath && sameCodexCatalogPath(activeCodexConfigPath(), journaledCatalogPath, defaultPath);
+        if (!defaultSelected) {
+          const marker = lstatSync(preserved);
+          const version = catalogVersion(defaultPath);
+          if (!version || !marker.isFile() || marker.size > 256 || readFileSync(preserved, "utf8") !== version) {
+            removePreservationMarker(preserved);
+            return additional ?? "superseded";
+          }
+        }
         const result = restoreCodexCatalogWithPermit(permit, owningCodexHome, defaultPath, true);
         progress = { changed: progress.changed || result.removed > 0,
           removed: progress.removed + result.removed, kept: progress.kept + result.kept };
-        rmdirSync(preserved);
+        removePreservationMarker(preserved);
         return additional ? { ...result, removed: result.removed + additional.removed, kept: result.kept + additional.kept } : result;
       }
       const result = restoreCodexCatalogWithPermit(permit, owningCodexHome, journaledCatalogPath);
@@ -657,6 +680,10 @@ function restoreCodexCatalogArtifact(
         state: "failed", ...progress, path: DEFAULT_CATALOG_PATH,
         message: `Codex catalog could not be restored: ${restored.reason}.`,
       };
+    }
+    if (restored.value === "superseded") {
+      return { state: "skipped", ...progress, path: DEFAULT_CATALOG_PATH,
+        message: "Preserved catalog version no longer matches; left the current default catalog alone." };
     }
     if (restored.value === "hub" || restored.value === null) {
       return {

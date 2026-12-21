@@ -162,7 +162,8 @@ describe("Codex catalog restore", () => {
       expect(restored.status).toBe(0);
       expect(realpathSync(JSON.parse(restored.stdout).path)).toBe(realpathSync(catalogPath));
       expect(JSON.parse(readFileSync(binding, "utf8")).models).toEqual(models);
-      expect(JSON.parse(readFileSync(catalogPath, "utf8")).models).toEqual([models[0]]);
+      expect(JSON.parse(restored.stdout).state).toBe("skipped");
+      expect(JSON.parse(readFileSync(catalogPath, "utf8")).models).toEqual(models);
     });
   }
 
@@ -255,8 +256,14 @@ describe("Codex catalog restore", () => {
   test.each(["sync", "async"])("%s explicit restore retries both a journal-owned custom catalog and the preserved default", mode => {
     const path = join(codexHome, "custom.json");
     const preserved = join(codexHome, "opencodex-catalog.json");
-    mkdirSync(preserved + ".preserved-hub");
     writeFileSync(preserved, JSON.stringify({ models: [{ slug: "mock/previous" }] }));
+    const stop = runScript(codexHome, opencodexHome, `
+      import { loadConfig, saveConfig } from "./src/config";
+      import { restoreNativeCodex } from "./src/codex/inject";
+      saveConfig({ ...loadConfig(), runtimeRole: "hub" });
+      if (!restoreNativeCodex({ stopping: true }).success) throw Error("hub stop failed");
+    `);
+    expect(stop.status, stop.stderr).toBe(0);
     const configPath = join(codexHome, "config.toml");
     const binding = 'model_catalog_json = "custom.json"';
     writeFileSync(configPath, binding + "\n");
