@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   NativeMainBusyError,
   resetCodexQuotaAutoRefreshForTests,
   runCodexQuotaAutoRefresh,
-  type CodexQuotaAutoRefreshWindows,
 } from "../../src/codex/quota-auto-refresh";
 import { clearAccountQuota, type StoredAccountQuota } from "../../src/codex/quota";
 import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
@@ -45,15 +44,6 @@ function quota(): StoredAccountQuota {
   return { shortWindowSeconds: 5 * 60 * 60, shortResetAt: RESET_SECONDS, weeklyResetAt: RESET_SECONDS, updatedAt: NOW };
 }
 
-function recordMarkers(cfg: OcxConfig, accountId: string, completed: CodexQuotaAutoRefreshWindows): boolean {
-  cfg.codexQuotaAutoRefresh = { ...cfg.codexQuotaAutoRefresh, [accountId]: {
-    ...cfg.codexQuotaAutoRefresh?.[accountId],
-    ...(completed.fiveHour !== undefined ? { lastFiveHourResetAt: completed.fiveHour } : {}),
-    ...(completed.weekly !== undefined ? { lastWeeklyResetAt: completed.weekly } : {}),
-  } };
-  return true;
-}
-
 beforeEach(() => {
   previousHome = process.env.OPENCODEX_HOME;
   testHome = mkdtempSync(join(tmpdir(), "ocx-quota-generation-"));
@@ -61,6 +51,7 @@ beforeEach(() => {
   clearAccountQuota();
   resetCodexQuotaAutoRefreshForTests();
   writePoolCredential("generation-one");
+  writeFileSync(join(testHome, "config.json"), JSON.stringify(config()));
 });
 
 afterEach(() => {
@@ -78,7 +69,6 @@ describe("quota auto-refresh retry evidence follows the credential", () => {
     const deps = {
       getQuota: () => quota(),
       warmAccount: async () => { attempts++; if (attempts === 1) throw new Error("fixture failure"); },
-      persistCompleted: recordMarkers,
     };
     await runCodexQuotaAutoRefresh(cfg, NOW, deps);
     expect(attempts).toBe(1);
@@ -106,7 +96,6 @@ describe("quota auto-refresh retry evidence follows the credential", () => {
           throw new Error("fixture failure from the old credential");
         }
       },
-      persistCompleted: recordMarkers,
     };
     await runCodexQuotaAutoRefresh(cfg, NOW, deps);
     expect(cfg.codexQuotaAutoRefresh?.["pool-a"]?.lastFiveHourResetAt).toBeUndefined();
@@ -126,7 +115,6 @@ describe("quota auto-refresh retry evidence follows the credential", () => {
         if (outcome === "busy") throw new NativeMainBusyError();
         if (outcome === "fail") throw new Error("fixture upstream failure");
       },
-      persistCompleted: recordMarkers,
     };
     await runCodexQuotaAutoRefresh(cfg, NOW, deps);
     await runCodexQuotaAutoRefresh(cfg, NOW + 60_000 - 1, deps);

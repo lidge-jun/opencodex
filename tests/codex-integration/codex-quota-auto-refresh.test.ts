@@ -21,7 +21,7 @@ import { handleManagementAPI, type ManagementApiDeps } from "../../src/server/ma
 import { loadConfig, readConfigDiagnostics, validateConfigCandidate } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import { startupHealthFixture } from "../helpers/startup-health";
-import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth, isAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
 
@@ -134,6 +134,277 @@ afterEach(async () => {
 });
 
 describe("Codex quota window auto refresh", () => {
+  function idleFixture(flags: {weekly?: boolean; fiveHour?: boolean} = { weekly: true }) {
+    const cfg = config();
+    const now = Date.now() - 1000;
+    const week = 7 * 86_400_000;
+    const first = now - 6 * 60_000;
+    const retained = now + 16 * 3600_000;
+    cfg.codexQuotaAutoRefresh = { "pool-a": { ...flags, nextWeeklyResetAt: retained, lastWeeklyResetAt: now - 4 * 86_400_000 } };
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(cfg));
+    writePoolCredential();
+    const record = readCodexAccountRecord("pool-a")!;
+    const writer = capturePoolQuotaWriter("pool-a", { ...record.credential!, generation: record.generation })!;
+    function publish(at: number, raw: Omit<StoredAccountQuota, "updatedAt">, source: "wham" | "response-header" = "wham") {
+      setAccountQuotaFromParsed("pool-a", raw, undefined, undefined, raw, { writer, observedAt: at, source, raw });
+    }
+    const zero = (at: number) => ({ weeklyPercent: 0, weeklyResetAt: at + week });
+    const calls = { warm: 0, refresh: 0 };
+    const deps = {
+      warmAccount: async () => { calls.warm++; },
+      refreshQuota: async () => { calls.refresh++; },
+    };
+    return { cfg, now, week, first, retained, publish, zero, calls, deps };
+  }
+
+  test("sliding unused weekly quota starts once before the stale deadline without a new probe", async () => {
+    const {cfg, now, week, first, retained, publish, zero, calls, deps} = idleFixture();
+    publish(first, zero(first));
+    await runCodexQuotaAutoRefresh(cfg, first, deps);
+    expect(calls).toEqual({ warm: 0, refresh: 0 });
+    publish(now, zero(now));
+    await runCodexQuotaAutoRefresh(cfg, now, deps);
+    expect(calls).toEqual({ warm: 1, refresh: 0 });
+    const after = loadConfig();
+    expect(after.codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(now + week);
+    resetCodexQuotaAutoRefreshForTests();
+    await runCodexQuotaAutoRefresh(after, now + 60_000, deps);
+    await runCodexQuotaAutoRefresh(after, retained, deps);
+    expect(calls).toEqual({ warm: 1, refresh: 0 });
+    await runCodexQuotaAutoRefresh(after, now + week, deps);
+    expect(calls.warm).toBe(2);
+  });
+
+  test("traffic after a sliding clock replaces the obsolete deadline without another warmup", async () => {
+    const {cfg, now, week, first, retained, publish, zero, calls, deps} = idleFixture();
+    publish(first - 60_000, zero(first - 60_000));
+    publish(first, zero(first));
+    const active = now + week - 25_000;
+    publish(now - 25_000, {weeklyPercent: 0, weeklyResetAt: active}, "response-header");
+    publish(now, {weeklyPercent: 1, weeklyResetAt: active}, "response-header");
+    await runCodexQuotaAutoRefresh(cfg, now, deps);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(active);
+    resetCodexQuotaAutoRefreshForTests();
+    await runCodexQuotaAutoRefresh(loadConfig(), retained, deps);
+    expect(calls).toEqual({ warm: 0, refresh: 0 });
+  });
+
+  test("a fixed zero-percent clock does not establish idle quota", async () => {
+    const {cfg, now, first, publish, zero, calls, deps} = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(first));
+    await runCodexQuotaAutoRefresh(cfg, now, deps);
+    expect(calls).toEqual({ warm: 0, refresh: 0 });
+  });
+
+  test("active header with a matching passive sample corrects an old reservation", async () => {
+    const { cfg, now, week, retained, publish, calls, deps } = idleFixture();
+    const row = { weeklyPercent: 1, weeklyResetAt: now + week - 60_000 };
+    publish(now - 50_000, row, "response-header");
+    publish(now, row);
+    await runCodexQuotaAutoRefresh(cfg, now, deps);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(row.weeklyResetAt);
+    await runCodexQuotaAutoRefresh(cfg, retained, deps);
+    expect(calls.warm).toBe(0);
+  });
+
+  test("an idle five-hour window and a due weekly window coalesce, including across a restart", async () => {
+    const { cfg, now, first, retained, publish, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+    const short = (at: number) => ({
+      shortPercent: 0, shortWindowSeconds: 18_000, shortResetAt: at + 18_000_000,
+      weeklyResetAt: now, weeklyPercent: 1,
+    });
+    publish(first, short(first));
+    publish(now, short(now));
+    await runCodexQuotaAutoRefresh(cfg, now, deps);
+    expect(calls).toEqual({ warm: 1, refresh: 0 });
+    const after = loadConfig();
+    expect(after.codexQuotaAutoRefresh?.["pool-a"]).toMatchObject({
+      lastFiveHourResetAt: now, lastWeeklyResetAt: now, nextFiveHourResetAt: now + 18_000_000,
+    });
+    resetCodexQuotaAutoRefreshForTests();
+    await runCodexQuotaAutoRefresh(after, Math.min(retained, now + 60_000), deps);
+    expect(calls.warm).toBe(1);
+  });
+
+  test("fresh success headers rearm the idle window at the server's clock", async () => {
+    const { cfg, now, week, first, publish, zero, deps } = idleFixture();
+    const reset = now + week + 850;
+    publish(first, zero(first));
+    publish(now, zero(now));
+    await runCodexQuotaAutoRefresh(cfg, now, {
+      ...deps, warmAccount: async () => publish(now + 1, { weeklyPercent: 1, weeklyResetAt: reset }, "response-header"),
+    });
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(reset);
+  });
+
+  test("a missed idle reservation cannot block a sibling at its real deadline", async () => {
+    const { cfg, now, first, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+    const row = (at: number) => ({ ...zero(at), shortPercent: 20, shortWindowSeconds: 18_000, shortResetAt: now + 60_000 });
+    publish(first, row(first));
+    publish(now, row(now));
+    await runCodexQuotaAutoRefresh(cfg, now, { ...deps, warmAccount: async () => { throw new Error("fixture"); } });
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.idleWeeklyAttempt?.at).toBe(now);
+    await runCodexQuotaAutoRefresh(cfg, now + 60_000, deps);
+    expect(calls.warm).toBe(1);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.lastFiveHourResetAt).toBe(now + 60_000);
+  });
+
+  test("ordinary use during preparation cancels only the idle start", async () => {
+    const { cfg, now, week, first, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+    const row = (at: number) => ({ ...zero(at), shortPercent: 15, shortWindowSeconds: 18_000, shortResetAt: now });
+    publish(first, row(first));
+    publish(now, row(now));
+    let reads = 0;
+    await runCodexQuotaAutoRefresh(cfg, now, { ...deps, clock: () => {
+      if (++reads === 3) publish(now + 1, { ...row(now), weeklyPercent: 1, weeklyResetAt: now + week }, "response-header");
+      return now + (reads >= 3 ? 1 : 0);
+    } });
+    expect(calls.warm).toBe(1);
+    const saved = loadConfig().codexQuotaAutoRefresh?.["pool-a"];
+    expect(saved?.lastFiveHourResetAt).toBe(now);
+    expect(saved?.idleWeeklyAttempt).toBeUndefined();
+    expect(saved?.lastWeeklyResetAt).toBe(now - 4 * 86_400_000);
+  });
+
+  test("an unpersistable or revoked idle start sends nothing", async () => {
+    const { cfg, now, first, publish, zero, calls, deps } = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    const disk = structuredClone(cfg);
+    disk.codexQuotaAutoRefresh!["pool-a"]!.weekly = false;
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(disk));
+    await runCodexQuotaAutoRefresh(cfg, now, deps);
+    expect(calls.warm).toBe(0);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.weekly).toBe(false);
+    writeFileSync(join(testHome, "config.json"), "{");
+    await runCodexQuotaAutoRefresh(cfg, now + 1, deps);
+    expect(calls.warm).toBe(0);
+  });
+
+  test("ignore stale evidence and never infer a short window from a weekly clock", async () => {
+    const { cfg, now, first, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+    publish(first, zero(first));
+    publish(now, zero(now));
+    await runCodexQuotaAutoRefresh(cfg, now + 6 * 60_000, deps);
+    expect(calls.warm).toBe(0);
+    cfg.codexQuotaAutoRefresh!["pool-a"]!.weekly = false;
+    await runCodexQuotaAutoRefresh(cfg, now, deps);
+    expect(calls.warm).toBe(0);
+  });
+
+  test("replacement credentials cannot consume a previous generation's idle evidence", async () => {
+    const { cfg, now, first, publish, zero, calls, deps } = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    writePoolCredential("another-fixture");
+    await runCodexQuotaAutoRefresh(cfg, now, deps);
+    expect(calls.warm).toBe(0);
+  });
+
+  test("a missing post-send snapshot does not restore the old future reset", async () => {
+    const { cfg, now, week, first, retained, publish, zero, calls, deps } = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    let missing = false;
+    await runCodexQuotaAutoRefresh(cfg, now, {
+      ...deps,
+      getQuota: id => missing ? null : getAccountQuota(id),
+      warmAccount: async () => { calls.warm++; missing = true; },
+    });
+    const after = loadConfig();
+    expect(after.codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(now + week);
+    resetCodexQuotaAutoRefreshForTests();
+    await runCodexQuotaAutoRefresh(after, retained, { ...deps, getQuota: () => null });
+    expect(calls).toEqual({ warm: 1, refresh: 0 });
+  });
+
+  test("new rolling samples cannot repeat a successful start after a restart", async () => {
+    const { cfg, now, week, first, publish, zero, calls, deps } = idleFixture();
+    const original = now - 25 * 60_000;
+    publish(original - 6 * 60_000, zero(original - 6 * 60_000));
+    publish(original, zero(original));
+    await runCodexQuotaAutoRefresh(cfg, original, deps);
+    expect(calls.warm).toBe(1);
+    resetCodexQuotaAutoRefreshForTests();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    await runCodexQuotaAutoRefresh(loadConfig(), now, deps);
+    expect(calls).toEqual({ warm: 1, refresh: 0 });
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(original + week);
+  });
+
+  test("an idle decision expiring during preparation is not sent or marked", async () => {
+    const { cfg, now, first, publish, zero, calls, deps } = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    let reads = 0;
+    await runCodexQuotaAutoRefresh(cfg, now, { ...deps, clock: () => ++reads < 3 ? now : now + 6 * 60_000 });
+    expect(calls.warm).toBe(0);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.idleWeeklyAttempt).toBeUndefined();
+  });
+
+  test("early activation uses the stored account's ordinary warmup and returned weekly reset", async () => {
+    const { cfg, now, week, first, publish, zero } = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    const serverReset = Math.floor((now + week + 5_000) / 1000);
+    let calls = 0;
+    globalThis.fetch = Object.assign(async () => {
+      calls++;
+      return new Response('data: {"type":"response.completed"}\n\n', { headers: {
+        "content-type": "text/event-stream",
+        "x-codex-primary-used-percent": "0",
+        "x-codex-primary-window-minutes": "10080",
+        "x-codex-primary-reset-at": String(serverReset),
+      } });
+    }, { preconnect: previousFetch.preconnect });
+    await runCodexQuotaAutoRefresh(cfg, now, { refreshQuota: async () => { throw new Error("unexpected probe"); } });
+    expect(calls).toBe(1);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(serverReset * 1000);
+  });
+
+  test.each([false, true])("disk revocation during token preparation filters the due sibling (weekly %p)", async weekly => {
+    const { cfg, now, first, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+    const row = (at: number) => ({ ...zero(at), shortPercent: 20, shortWindowSeconds: 18_000, shortResetAt: now });
+    publish(first, row(first));
+    publish(now, row(now));
+    let reads = 0;
+    await runCodexQuotaAutoRefresh(cfg, now, { ...deps, clock: () => {
+      if (++reads === 3) {
+        const updated = loadConfig();
+        const setting = updated.codexQuotaAutoRefresh!["pool-a"]!;
+        setting.weekly = weekly;
+        delete setting.fiveHour;
+        writeFileSync(join(testHome, "config.json"), JSON.stringify(updated));
+      }
+      return now;
+    } });
+    expect(calls.warm).toBe(weekly ? 1 : 0);
+    const result = loadConfig().codexQuotaAutoRefresh!["pool-a"]!;
+    expect(result.lastFiveHourResetAt).toBeUndefined();
+    expect(result.fiveHour).toBeUndefined();
+    expect(result.weekly).toBe(weekly);
+  });
+
+  test("a due-only pool start sees a new active window during token preparation", async () => {
+    const {cfg, now, week, publish, calls, deps} = idleFixture();
+    cfg.codexQuotaAutoRefresh!["pool-a"]!.nextWeeklyResetAt = now;
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(cfg));
+    publish(now - 60_000, {weeklyPercent: 100, weeklyResetAt: now});
+    let reads = 0;
+    await runCodexQuotaAutoRefresh(cfg, now, { ...deps, clock: () => {
+      if (++reads === 3) {
+        const active = {weeklyPercent: 1, weeklyResetAt: now + week};
+        publish(now, active, "response-header");
+        publish(now + 1, active, "response-header");
+      }
+      return reads >= 3 ? now + 2 : now;
+    } });
+    expect(calls.warm).toBe(0);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(now + week);
+  });
+
   test("pending validation suppresses scheduled inference and completion markers", async () => {
     const cfg = config();
     saveCodexAccountCredential("pool-a", {
@@ -341,6 +612,7 @@ describe("Codex quota window auto refresh", () => {
 
   test("regression: inference 401 quarantines a time-valid bearer and stops retries", async () => {
     const cfg = config();
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(cfg));
     writePoolCredential();
     setAccountQuotaFromParsed("pool-a", quota());
     const request = spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 401 }));
@@ -356,6 +628,7 @@ describe("Codex quota window auto refresh", () => {
 
   test.each([200, 401])("regression: late HTTP %i cannot publish quota or quarantine replacement credentials", async status => {
     const cfg = config();
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(cfg));
     writePoolCredential();
     setAccountQuotaFromParsed("pool-a", quota({ shortPercent: 90 }));
     globalThis.fetch = Object.assign(async () => {

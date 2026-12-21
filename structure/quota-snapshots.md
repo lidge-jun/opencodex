@@ -4,6 +4,9 @@
 quotas for restart recovery. The Codex snapshot also carries bounded observation history
 and separately identity-bound main-policy evidence; provider snapshots include Kiro's
 identity-bound exhaustion verdicts. Their existing hydration and expiry rules govern readers.
+The [opt-in activation worker](providers/openai-tiers.md#public-provider-contract) peeks at the newest
+two added-account observations without pruning history. It requires the current identity and generation
+and does not change displayed usage, credit policy or the main account's evidence.
 Codex reset timestamps retain their seconds-or-milliseconds representation only when normalization
 lands inside JavaScript Date's supported range. Ingestion and hydration discard an unrepresentable
 reset as unknown while preserving the associated percentage and policy decision.
