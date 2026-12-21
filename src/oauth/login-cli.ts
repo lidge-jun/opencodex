@@ -408,8 +408,12 @@ export function keyLoginRowForCommit(
   ) {
     merged.baseUrl = existing.baseUrl;
     merged.adapter = existing.adapter;
-    // The alias row's own endpoint paths go with its URL: a per-model Responses override on a
-    // Chat alias still needs the saved `responsesPath` (CodeRabbit on #9990).
+  }
+  // A saved row's endpoint paths go with its destination: a retained per-model Responses
+  // override still needs the saved `responsesPath`. Only when the saved row and the new row point
+  // at the same endpoint, so a custom path never follows a key login onto a different host.
+  if (existing && typeof existing.baseUrl === "string" && typeof merged.baseUrl === "string"
+    && normalizedProviderEndpoint(existing.baseUrl) === normalizedProviderEndpoint(merged.baseUrl)) {
     if (existing.responsesPath !== undefined) merged.responsesPath = existing.responsesPath;
     if (existing.chatCompletionsPath !== undefined) merged.chatCompletionsPath = existing.chatCompletionsPath;
   }

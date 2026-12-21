@@ -76,6 +76,14 @@ describe("key login preserves a custom destination and disabled state", () => {
   });
 
   test("a key rotation on a destination alias keeps the alias row's saved endpoint paths", () => {
+    // Canonical rows keep their hand-edited paths too; a different host never inherits them.
+    const canonical = { ...providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS.subq!, "sk-old"),
+      responsesPath: "/custom-responses", modelAdapters: { "subq-savant-1.4": "openai-chat" } };
+    const rotated = keyLoginRowForCommit("subq", providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS.subq!, "sk-new"), canonical);
+    expect(rotated).toMatchObject({ responsesPath: "/custom-responses", modelAdapters: { "subq-savant-1.4": "openai-chat" }, apiKey: "sk-new" });
+    const elsewhere = { ...canonical, baseUrl: "https://relay.example.test/v1" };
+    expect(keyLoginRowForCommit("umans", providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS.umans, "sk-new"), elsewhere).responsesPath)
+      .toBeUndefined();
     const existing: OcxProviderConfig = {
       adapter: "openai-chat",
       baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
