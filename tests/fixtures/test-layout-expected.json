@@ -1370,5 +1370,6 @@
   "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows",
   "cli-agy-task.test.ts": "cli",
   "agy-delegation-config.test.ts": "config",
-  "provider-header-env-refs.test.ts": "providers"
+  "provider-header-env-refs.test.ts": "providers",
+  "generation-fence.test.ts": "lib"
 }

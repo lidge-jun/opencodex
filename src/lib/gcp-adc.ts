@@ -25,6 +25,7 @@ import { readFileSync } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
 import { GCP_CREDENTIAL_MARKER_PREFIX, providerKeychainEntry } from "../providers/api-key-resolve";
 import { vertexAmbientKeyIsCurrent, type VertexAmbientKeyAuthority } from "../providers/vertex-environment-authority";
+import { generationAlreadyReconciled, generationWriterMayCommit } from "./generation-fence";
 export { isGcpCredentialMaterial } from "./gcp-credential-input";
 import {
   captureConfigGeneration,
@@ -163,7 +164,7 @@ export function sweepExpiredGcpAdcTokens(now = Date.now()): number {
 }
 
 export function reconcileGcpAdcTokens(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   // The periodic sweep registration has no request context, so no marker is active here: markers
   // travel per-request via getVertexAccessToken(options.markerAccount), and a marker-token cache
   // entry whose account no longer resolves is simply pruned by this sweep when it expires.
@@ -488,7 +489,7 @@ export async function getVertexAccessTokenWithAuthority(options?: { signal?: Abo
         throw new Error("Google OAuth token response has no access_token");
       }
       const expiresAtMs = Date.now() + Math.max(0, token.expires_in * 1000);
-      if (writerGeneration >= lastReconciledGeneration || liveSources.has(source)) {
+      if (generationWriterMayCommit(writerGeneration, lastReconciledGeneration, () => liveSources.has(source))) {
         tokenCache.set(source, { token: token.access_token, expiresAtMs, generation: expected.generation });
         sweepExpiredOnWrite(Date.now());
       }
