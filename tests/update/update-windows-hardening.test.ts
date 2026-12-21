@@ -209,6 +209,7 @@ describe("Windows service refresh unattended UAC safety", () => {
     expect(windowsRepairAllowsUac({ CI: "true" }, true)).toBe(false);
     expect(windowsRepairAllowsUac({ SSH_CONNECTION: "1.2.3.4 5555 5.6.7.8 22" }, true)).toBe(false);
     expect(windowsRepairAllowsUac({ SSH_CLIENT: "1" }, true)).toBe(false);
+    expect(windowsRepairAllowsUac({ SSH_CLIENT: "" }, true)).toBe(false);
     expect(windowsRepairAllowsUac({ CI: "anything" }, true)).toBe(false);
     expect(windowsRepairAllowsUac({ SSH_TTY: "/dev/pts/0" }, true)).toBe(false);
   });

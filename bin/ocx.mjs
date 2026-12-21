@@ -742,7 +742,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         });
         if (!homePolicy.authorizeMutation("runtime")) return "refused";
       }
-      if (svc.status !== 0 && process.platform === "win32" && (process.env.OCX_UPDATE_NO_UAC === "1" || process.env.CI || process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY)) {
+      if (svc.status !== 0 && process.platform === "win32" && (process.env.OCX_UPDATE_NO_UAC === "1" || process.env.CI || process.env.SSH_CONNECTION !== undefined || process.env.SSH_CLIENT !== undefined || process.env.SSH_TTY !== undefined)) {
         console.warn("Service refresh failed without UAC. Run 'ocx service repair' from an elevated terminal (Run as administrator).");
       }
       let fallbackReason = "service refresh failed";

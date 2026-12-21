@@ -1317,7 +1317,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
         const svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
           env: svcEnv,
-          stdio: svcStdio,
+          stdio: svcStdio === "pipe" ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"],
           encoding: svcStdio === "pipe" ? "utf8" : undefined,
           windowsHide: true,
         });
@@ -1334,7 +1334,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
             serviceViable = false;
           }
         }
-        if (!serviceRefreshed && process.platform === "win32" && (process.env.OCX_UPDATE_NO_UAC === "1" || process.env.CI || process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY)) {
+        if (!serviceRefreshed && process.platform === "win32" && (process.env.OCX_UPDATE_NO_UAC === "1" || process.env.CI || process.env.SSH_CONNECTION !== undefined || process.env.SSH_CLIENT !== undefined || process.env.SSH_TTY !== undefined)) {
           console.warn("⚠️  Service refresh failed without UAC. Run 'ocx service repair' from an elevated terminal (Run as administrator).");
         }
         if (!serviceRefreshed || !serviceViable) {

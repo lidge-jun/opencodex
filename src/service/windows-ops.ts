@@ -852,7 +852,7 @@ export function windowsRepairAllowsUac(
   env: NodeJS.ProcessEnv = process.env,
   _stdinIsTTY?: boolean,
 ): boolean {
-  return !(env.OCX_UPDATE_NO_UAC === "1" || env.CI || env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY);
+  return !(env.OCX_UPDATE_NO_UAC === "1" || env.CI || env.SSH_CONNECTION !== undefined || env.SSH_CLIENT !== undefined || env.SSH_TTY !== undefined);
 }
 
 /**
