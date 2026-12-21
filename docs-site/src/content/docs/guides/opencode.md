@@ -299,7 +299,7 @@ tool result stays in the client history when a later response is retried.
 
 If this happens repeatedly, inspect the network path between OCX and ChatGPT. You can also
 select HTTP/SSE for the canonical `openai` provider. Merge this field into the existing `openai`
-provider in `~/.opencodex/config.json` (OCX's configuration, not OpenCode's) and restart the proxy:
+provider in `~/.opencodex/config.json` (or `$OPENCODEX_HOME/config.json` when `OPENCODEX_HOME` is set; this is OCX's configuration, not OpenCode's) and restart the proxy:
 
 ```json
 {
@@ -323,7 +323,7 @@ flowing when the connection failed.
 
 ### Reproduce with the native client
 
-The opt-in regression harness runs an installed OpenCode binary against an actual OCX listener
+From a source checkout with dependencies installed (`bun install`) and the Bun CLI available, the opt-in regression harness runs an installed OpenCode binary against an actual OCX listener
 and a controllable local WebSocket server. It covers interrupted text, incomplete tool arguments,
 a completed harmless tool followed by a failed response, cancellation, and active streaming with
 missing pongs. The upstream model is a deterministic fixture; no real account is used.

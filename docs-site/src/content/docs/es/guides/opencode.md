@@ -210,8 +210,6 @@ El proveedor `opencodex` generado reúne todos los proveedores enrutados en un s
 
 Cada valor se emite sin cambios tanto en el bloque `provider.opencodex` (`options`) como en `providers.opencodex` (`settings`). Desactivar `headerTimeout` elimina la protección de opencode frente a un proxy bloqueado para todos los modelos enrutados a través de él; por eso conviene usar un valor explícito amplio (por ejemplo, `1800000` para treinta minutos), salvo que quieras expresamente quitar el límite. Un valor mal formado se descarta y opencode conserva su valor nativo predeterminado, en lugar de fallar al cargar.
 
-<a id="requirements"></a>
-
 ## Flujos de GPT interrumpidos
 
 Un error `upstream_reset` que contiene `codex websocket stopped answering after the response started`
@@ -231,7 +229,7 @@ completada permanece en el historial del cliente cuando se reintenta una respues
 
 Si ocurre con frecuencia, revisa la ruta de red entre OCX y ChatGPT. También puedes usar HTTP/SSE
 para el proveedor canónico `openai`. Añade este campo al proveedor `openai` existente en
-`~/.opencodex/config.json` (la configuración de OCX, no la de OpenCode) y reinicia el proxy:
+`~/.opencodex/config.json` (o `$OPENCODEX_HOME/config.json` si defines `OPENCODEX_HOME`; es la configuración de OCX, no la de OpenCode) y reinicia el proxy:
 
 ```json
 {
@@ -255,7 +253,7 @@ llegando datos cuando falló la conexión.
 
 ### Reproducir con el cliente nativo
 
-El arnés de regresión opcional ejecuta un binario de OpenCode instalado contra un listener real de
+Desde una copia del código fuente con las dependencias instaladas (`bun install`) y la CLI de Bun disponible, el arnés de regresión opcional ejecuta un binario de OpenCode instalado contra un listener real de
 OCX y un servidor WebSocket local controlable. Cubre texto interrumpido, argumentos de herramienta
 incompletos, una herramienta inofensiva completada seguida de una respuesta fallida, la cancelación
 y un flujo activo sin pongs. El modelo remoto es un fixture determinista; no se usa ninguna cuenta real.
@@ -268,6 +266,8 @@ OCX_TEST_OPENCODE_BIN=/absolute/path/to/opencode \
 Define `OCX_TEST_STREAM_AUDIT` con un directorio para conservar la salida nativa, los hashes de
 las solicitudes y los tiempos. Los casos del control usan temporizadores reales, así que la ejecución
 opcional completa tarda varios minutos.
+
+<a id="requirements"></a>
 
 ## Requisitos
 
