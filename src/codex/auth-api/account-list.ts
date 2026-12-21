@@ -161,8 +161,10 @@ export function poolAccountDto(
   const record = storeRecord !== undefined ? storeRecord : readPoolRecordOnce(account.id);
   const weeklyQuotaConflicts = getAccountWeeklyQuotaConflicts(account.id, record);
   const displayQuota = quota ? { ...quota } : null;
-  if (displayQuota?.shortWindowAbsent === true && quotaResult.quota
-    && !hasCurrentPoolShortWindowAbsence(quotaResult.quota, record)) delete displayQuota.shortWindowAbsent;
+  const currentQuota = displayQuota?.shortWindowAbsent === true ? getAccountQuota(account.id) : null;
+  if (displayQuota?.shortWindowAbsent === true && (!quotaResult.quota || !currentQuota
+    || !hasCurrentPoolShortWindowAbsence(quotaResult.quota, record)
+    || !hasCurrentPoolShortWindowAbsence(currentQuota, record))) delete displayQuota.shortWindowAbsent;
   return {
     id: account.id,
     slotId: account.id,

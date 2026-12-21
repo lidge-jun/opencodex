@@ -6,6 +6,8 @@ import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredent
 import { clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
 import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
 import type { WhamUsageResponse } from "../../src/codex/quota-types";
+import { listCodexAuthAccountsSnapshot } from "../../src/codex/auth-api/account-list";
+import { fetchChatGptForwardQuota } from "../../src/providers/quota/vendor-probes-oauth";
 import { handleProviderRuntimeCommand } from "../../src/cli/provider-runtime";
 import { getDefaultConfig } from "../../src/config";
 import { runPassiveRead } from "../../src/lib/passive-read";
@@ -198,3 +200,37 @@ test.each(["weekly header", "short declared without usage", "WHAM proof due for 
     }
   },
 );
+
+
+test.each([
+  { label: "unknown topology", rate: {} },
+  { label: "unreadable short window", rate: { allowed: true, primary_window: { limit_window_seconds: 18000 } } },
+])("empty WHAM response retracts pool absence: $label", async ({ rate }) => {
+  const config = configForPool();
+  const first = wham({ ...dual, secondary_window: mainWeek }, { ...weeklyOnly, primary_window: teamWeek });
+  try { await fetchProviderQuotaReports(config, true); } finally { first.mockRestore(); }
+  const next = wham({ ...dual, secondary_window: mainWeek }, rate);
+  try {
+    const report = (await fetchProviderQuotaReports(config, true)).reports[0];
+    expect(report?.aggregation).toMatchObject({ fiveHour: { includedAccounts: 1, excludedAccounts: 1, incomplete: true } });
+  } finally { next.mockRestore(); }
+});
+
+test("provider report revalidates a captured pool absence after a short header", async () => {
+  const config = configForPool();
+  const upstream = wham({ ...dual, secondary_window: mainWeek }, { ...weeklyOnly, primary_window: teamWeek });
+  try {
+    const snapshot = await listCodexAuthAccountsSnapshot(config, true);
+    expect(snapshot.accounts.find(a => a.id === "team-seat")?.quota?.shortWindowAbsent).toBe(true);
+    const record = readCodexAccountRecord("team-seat");
+    if (!record?.credential) throw new Error("missing fixture credential");
+    const writer = capturePoolQuotaWriter("team-seat", { ...record.credential, generation: record.generation });
+    if (!writer) throw new Error("missing writer");
+    applyAccountQuotaFromUpstreamHeaders("team-seat", new Headers({
+      "x-codex-primary-window-minutes": "300", "x-codex-primary-used-percent": "25",
+    }), undefined, undefined, { poolWriter: writer, poolResponse: true });
+    const result = await fetchChatGptForwardQuota(config, "openai", config.providers!.openai!, false, Promise.resolve(snapshot));
+    if (!result || typeof result !== "object" || !("aggregation" in result)) throw new Error("missing report");
+    expect(result.aggregation).toMatchObject({ fiveHour: { includedAccounts: 1, excludedAccounts: 1, incomplete: true } });
+  } finally { upstream.mockRestore(); }
+});

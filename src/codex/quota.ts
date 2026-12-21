@@ -463,7 +463,20 @@ export function setAccountQuotaFromParsed(
     && wham.dispatchSequence < revokedSequence;
   quota = withoutInvalidResetTimes(withoutRetiredCodexQuota(quota));
   policyQuota = withoutInvalidResetTimes(withoutRetiredCodexQuota(policyQuota));
-  if (!quota || (!snapshotHasUsage(quota) && !snapshotHasCredits(quota))) return acceptedTopology;
+  if (!quota || (!snapshotHasUsage(quota) && !snapshotHasCredits(quota))) {
+    // A complete WHAM read with no usable figures still supersedes absence proof.
+    // Keep the last usable usage without retaining its topology assertion.
+    if (wham && mayRevokeTopology && !isMain) {
+      hydrateAccountQuotasFromDisk();
+      const previous = accountQuota.get(accountId);
+      if (previous?.shortWindowAbsent === true) {
+        const { shortWindowAbsent: _absent, ...retained } = previous;
+        accountQuota.set(accountId, retained);
+        schedulePersistAccountQuotas();
+      }
+    }
+    return acceptedTopology;
+  }
   hydrateAccountQuotasFromDisk();
   const legacyExisting = accountQuota.get(accountId);
   const updatedAt = Date.now();
