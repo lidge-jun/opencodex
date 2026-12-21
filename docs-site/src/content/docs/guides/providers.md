@@ -874,6 +874,21 @@ OpenAI Chat Completions, OpenAI Responses and Anthropic Messages, varying by mod
 saved with the earlier `https://runapi.co/v1` base URL keeps that endpoint; change its base URL
 to `https://runapi.host/v1` to follow the preset.
 
+### CometAPI
+
+[CometAPI](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main)
+is a Standard sponsor; the link keeps its campaign parameters. Select **CometAPI** in
+**Add provider** or `ocx init`, or run `ocx provider add cometapi` and enter a CometAPI API key
+(or `${COMETAPI_API_KEY}`). The preset targets `https://api.cometapi.com/v1` with `gpt-6.2-sol`
+as the default model. Live `/v1/models` discovery validates the key (`401` on missing or invalid
+keys) and lists chat models available to your key while filtering out image, video, speech,
+embedding and rerank entries. Verified GPT models (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`,
+`gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-astra`, `gpt-6-luna`, `gpt-5.6-sol`,
+`gpt-5.6-terra`, `gpt-5.4`) default to OpenAI Responses for Codex and tool-calling compatibility;
+other models use OpenAI Chat Completions, and explicit per-model `modelAdapters` overrides still
+take precedence. CometAPI is a pay-as-you-go multi-model gateway to 480+ models including GPT,
+Claude, Gemini, Grok and DeepSeek.
+
 ## 4. Local providers
 
 Point opencodex at a local OpenAI-compatible server — usually with a blank key:

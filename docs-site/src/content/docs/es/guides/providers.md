@@ -519,6 +519,22 @@ y Anthropic Messages, según el modelo. Un proveedor guardado con la URL base an
 `https://runapi.co/v1` conserva ese punto final; cambia su URL base a `https://runapi.host/v1` para
 seguir el preajuste.
 
+### CometAPI
+
+[CometAPI](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main)
+es un patrocinador Standard; el enlace conserva sus parámetros de campaña. Selecciona **CometAPI** en
+**Añadir proveedor** o `ocx init`, o ejecuta `ocx provider add cometapi` e introduce una clave API de
+CometAPI (o `${COMETAPI_API_KEY}`). El preajuste apunta a `https://api.cometapi.com/v1` con
+`gpt-6.2-sol` como modelo predeterminado. El descubrimiento en vivo de `/v1/models` valida la clave
+(`401` ante claves ausentes o inválidas) y muestra los modelos de chat disponibles para tu clave,
+descartando entradas de imagen, vídeo, voz, embeddings y rerank. Los modelos GPT verificados
+(`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`,
+`gpt-6-astra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.4`) usan OpenAI Responses de
+forma predeterminada para compatibilidad con Codex y llamadas a herramientas; el resto usa Chat
+Completions de OpenAI y las anulaciones explícitas de `modelAdapters` siguen teniendo prioridad.
+CometAPI es una pasarela multimodelo de pago por uso con más de 480 modelos, incluidos GPT, Claude,
+Gemini, Grok y DeepSeek.
+
 ## 4. Proveedores locales
 
 Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una clave en blanco:

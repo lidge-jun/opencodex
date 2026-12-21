@@ -100,6 +100,7 @@
   "abliteratedllm-provider.test.ts": "providers",
   "modapi-provider.test.ts": "providers",
   "nodecode-provider.test.ts": "providers",
+  "cometapi-provider.test.ts": "providers",
   "free-directory-llmtr.test.ts": "providers",
   "free-directory-runcrate.test.ts": "providers",
   "jembatanai-provider.test.ts": "providers",

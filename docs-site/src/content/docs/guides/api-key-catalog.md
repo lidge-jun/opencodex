@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 121 built-in presets: 97 key-based, 18 OAuth, five local, and one default
+opencodex ships 122 built-in presets: 98 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -126,6 +126,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
 | ModAPI | `https://modapi.ai/v1` |
 | Nodecode | `https://api.nodecode.ai/v1` |
+| CometAPI | `https://api.cometapi.com/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -329,6 +330,19 @@ window, 131,072 max output tokens, text and image input, tool calling, and `reas
 across `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. Nodecode's
 [terms](https://nodecode.ai/terms) and [privacy policy](https://nodecode.ai/privacy) apply to
 requests sent to this service.
+
+**[CometAPI](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main)**
+([sponsor](https://github.com/lidge-jun/opencodex/blob/dev/SPONSORS.md)) is a pay-as-you-go
+multi-model API gateway with one key for 480+ models including GPT, Claude, Gemini, Grok and
+DeepSeek. Create an API key via the
+[CometAPI quickstart](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main),
+then select **CometAPI** in `ocx init` or the dashboard's **Add provider** picker, or run
+`ocx provider add cometapi` and supply the key directly or as `${COMETAPI_API_KEY}`. The preset
+targets `https://api.cometapi.com/v1` with `gpt-6.2-sol` as the default model. `GET /v1/models`
+rejects missing or invalid keys with `401` for login validation, and live discovery keeps chat
+models while filtering out image, video, speech, embedding and rerank entries. Verified GPT models
+default to OpenAI Responses for Codex and tool-calling compatibility; other models route through
+OpenAI Chat Completions, and explicit per-model `modelAdapters` entries still override the default.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values
