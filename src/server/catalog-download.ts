@@ -3,6 +3,9 @@ import { hasComboRoutedOriginMarker, hasOcxComboAuthorship } from "../codex/cata
 import { visibleAccountReplacementNatives, restoreAccountHiddenBareNatives } from "../codex/catalog/account-replacement-visibility";
 import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omission";
 import { initialModelSelectionPending } from "../providers/initial-model-selection";
+import { projectAntigravitySelectedModels } from "../providers/antigravity-effort-families";
+import { discoveredAntigravityFamilyRows } from "../providers/antigravity-models";
+import { effectiveGoogleMode } from "../providers/registry";
 import { configuredProviderModelIds } from "../codex/catalog/provider-models";
 import { routedSlug, slugEquivalenceKey } from "../providers/slug-codec";
 import { isRoutedCatalogEntry } from "../codex/catalog/auto-review";
@@ -33,6 +36,12 @@ import { resolveMultiAgentMode } from "../config/multi-agent-surface";
 import { trustedAccountBoundNativeCatalogSlug, visibleCodexAccountSelectors } from "../codex/catalog/account-models";
 import { discoveredNativeModelsGeneration } from "../codex/catalog/discovered-natives";
 
+function selectedProviderModels(name: string, provider: OcxConfig["providers"][string]): string[] {
+  const selected = provider.selectedModels ?? [];
+  if (!selected.length || effectiveGoogleMode(name, provider) !== "cloud-code-assist") return selected;
+  return projectAntigravitySelectedModels(name, selected, discoveredAntigravityFamilyRows(name, provider.baseUrl));
+}
+
 function disabledProviderNames(config: OcxConfig): string[] {
   return Object.keys(config.providers).filter(name => config.providers[name]?.disabled === true).sort();
 }
@@ -62,7 +71,7 @@ function enabledComboSlugs(config: OcxConfig): string[] {
 export function catalogProjectionKey(config: OcxConfig): string {
   if (config.runtimeRole !== "hub") return "persisted";
   return JSON.stringify(["hub", discoveredNativeModelsGeneration(), nativeContextLimits(config),
-    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), Object.keys(config.providers).sort().map(name => [name, config.providers[name]!.selectedModels, initialModelSelectionPending(config.providers[name])]), enabledComboSlugs(config), preservesPhysicalComboProvider(config), staticPhysicalComboSlugs(config),
+    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), Object.keys(config.providers).sort().map(name => [name, selectedProviderModels(name, config.providers[name]!), initialModelSelectionPending(config.providers[name])]), enabledComboSlugs(config), preservesPhysicalComboProvider(config), staticPhysicalComboSlugs(config),
     [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
     config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
@@ -125,7 +134,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const disabledProviders = new Set(disabledProviderNames(config));
   const selectedByProvider = new Map(Object.entries(config.providers).flatMap(([name, provider]) =>
     provider.selectedModels?.length
-      ? [[name, new Set(provider.selectedModels.map(id => slugEquivalenceKey(routedSlug(name, id))))] as const] : []));
+      ? [[name, new Set(selectedProviderModels(name, provider).map(id => slugEquivalenceKey(routedSlug(name, id))))] as const] : []));
   const physicalCombo = preservesPhysicalComboProvider(config);
   const staticSlugs = staticPhysicalComboSlugs(config);
   const physicalRoster = staticSlugs && new Set(staticSlugs);

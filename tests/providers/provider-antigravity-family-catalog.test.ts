@@ -11,6 +11,7 @@ import { projectAntigravitySelectedModels } from "../../src/providers/antigravit
 import { reconcileSuccessfulModelDiscoveries } from "../../src/providers/new-model-policy";
 import { listManagementModelRows } from "../../src/server/management/model-rows";
 import type { OcxConfig } from "../../src/types";
+import { catalogProjectionKey, projectHubDiscoveries } from "../../src/server/catalog-download";
 
 const originalHome = process.env.OPENCODEX_HOME;
 let testHome: string;
@@ -105,5 +106,11 @@ test("policy off, suffix selections and retained defaults stay grouped through m
     policy: { nativeBackfillSlugs: [], unsupportedNativeEntries: "drop", warningPolicy: "suppress" },
   });
   expect(merged.map(entry => entry.slug)).toEqual([`${provider}/${base}`]);
+  cfg.runtimeRole = "hub";
+  const discoveredKey = catalogProjectionKey(cfg);
+  expect(projectHubDiscoveries({ models: merged }, cfg)?.models.map(row => row.slug)).toContain(`${provider}/${base}`);
+  clearModelCache(provider);
+  expect(catalogProjectionKey(cfg)).not.toBe(discoveredKey);
+  expect(projectHubDiscoveries({ models: merged }, cfg)?.models.map(row => row.slug)).not.toContain(`${provider}/${base}`);
   expect(resolveAntigravityEffortWireModel(`${base}-high`, "low", baseUrl)).toEqual({ wireModelId: `${base}-high` });
 });
