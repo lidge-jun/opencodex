@@ -1,4 +1,8 @@
 import { MuseLoginError, museLoginErrorMessage } from "./meta-muse-errors";
+import { oauthConfig, OAUTH_PROVIDERS, type OAuthProviderDef } from "./provider-table";
+export { OAUTH_PROVIDERS, type OAuthProviderDef };
+import { DEPRECATED_OAUTH_PROVIDER_ALIASES } from "./deprecated-provider-aliases";
+export { DEPRECATED_OAUTH_PROVIDER_ALIASES };
 import type { KiroOAuthMetadata, OAuthController, OAuthCredentials } from "./types";
 import { mapFill } from "../providers/resolved-model-policy-merge";
 import { initializeProviderModelSelection } from "../providers/initial-model-selection";
@@ -6,7 +10,7 @@ import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
 import { getDefaultConfig, initializePersistedConfigIfMissing, loadConfig, mutatePersistedConfig, observeInitialConfigState, saveConfig } from "../config";
 import { resolveProviderApiKey } from "../providers/key-store";
 import { projectEmail } from "../lib/privacy";
-import { KiroTokenRefreshError, environmentKiroRoutingMetadata, loginKiro, refreshKiroToken, settleKiroLoginTransaction } from "./kiro";
+import { KiroTokenRefreshError, environmentKiroRoutingMetadata, settleKiroLoginTransaction } from "./kiro";
 import { KiroUserIdentityUnavailableError } from "./kiro-account-identity";
 import { precheckOAuthReauthIdentity } from "./reauth-precheck";
 import {
@@ -32,33 +36,23 @@ import {
   type OAuthRefreshIntent,
   type AuthStore,
 } from "./store";
-import { loginXai, refreshXaiToken, XAI_LOCAL_CLI_DETACH_WARNING, XaiTokenRequestError } from "./xai";
+import { XAI_LOCAL_CLI_DETACH_WARNING, XaiTokenRequestError } from "./xai";
 import { ANTHROPIC_OAUTH_BETA, AnthropicTokenError } from "./anthropic";
 import { isAnthropicOAuthInstance, anthropicInstanceRowShapeMatches } from "../providers/anthropic-instance";
 import { captureModelsOAuthTarget, guardModelsOAuthRequest, mayResolveModelsOAuth } from "./model-discovery-auth";
-import { anthropicOAuthDefinition, assertAnthropicInstanceLoginConfig, AnthropicInstanceCollisionError,
+import { assertAnthropicInstanceLoginConfig, AnthropicInstanceCollisionError,
   clearAnthropicRefreshIntentBestEffort, clearAnthropicRefreshIntentForKnownFailure,
   resumeAnthropicRefreshIntentCleanup, clearObservedAnthropicRefreshIntent } from "./anthropic-oauth-definitions";
-import { loginKimi, refreshKimiToken } from "./kimi";
-import { loginNous, NousTokenError, refreshNousToken, clearNousRefreshIntent, RefreshIntentIOError } from "./nous";
-import { ChatGptTokenRequestError, ChatGptTokenError, loginChatGPT, refreshChatGPTToken, type ChatGPTLoginFlow } from "./chatgpt";
-import { loginAntigravity, refreshAntigravityToken } from "./google-antigravity";
+import { NousTokenError, clearNousRefreshIntent, RefreshIntentIOError } from "./nous";
+import { ChatGptTokenRequestError, ChatGptTokenError, type ChatGPTLoginFlow } from "./chatgpt";
 import { AntigravityProjectDiscoveryError } from "./antigravity-discovery-diagnostics";
-import { loginCursor, refreshCursorToken } from "./cursor";
-import { loginZed, refreshZedToken } from "./zed";
-import { assertDevinCliAdoptionOwnership, loginDevin, refreshDevinToken } from "./devin";
+import { assertDevinCliAdoptionOwnership } from "./devin";
 import { validateDevinApiBaseUrl } from "./devin/api-base";
-import { loginGithubCopilot, refreshGithubCopilotToken, validateCopilotApiBaseUrl } from "./github-copilot";
-import { loginM365Copilot, refreshM365CopilotToken } from "./m365-copilot";
+import { validateCopilotApiBaseUrl } from "./github-copilot";
 import { M365BrowserUnavailableError } from "./m365-copilot-browser";
-import { loginCommandCode, refreshCommandCodeToken } from "./command-code";
-import { loginMetaMuse, refreshMetaMuseToken } from "./meta-muse";
-import { loginWorkBuddy, refreshWorkBuddyToken } from "./workbuddy";
 import { WORKBUDDY_CONFIG_URL, workBuddyHeaders } from "../providers/workbuddy";
-import { DSH_ACCOUNT_AUTH, DshProfileUnavailableError, publicDshLoginErrorMessage } from "./dsh";
-import { loginOrcaRouter, orcaRouterInferenceBaseUrl, refreshOrcaRouterKey } from "./orcarouter";
+import { DshProfileUnavailableError, publicDshLoginErrorMessage } from "./dsh";
 import { ANTIGRAVITY_DISCOVERY_UA } from "../adapters/google-antigravity-wire";
-import { deriveOAuthDefaultModel, deriveOAuthProviderConfig } from "../providers/derive";
 import { isOAuthCredentialSiblingOf, oauthCredentialSlot } from "./credential-siblings";
 import { observeOAuthRefresh } from "./refresh-outcomes";
 import { apiKeyPoolEntryId, sanitizeApiKeyValue } from "../providers/api-keys";
@@ -225,201 +219,6 @@ export interface LoginFlowLifecycle {
   /** Runs after background credential/config persistence settles, before status becomes done. */
   onSettled?: () => void | Promise<void>;
 }
-
-export interface OAuthProviderDef {
-  login(ctrl: OAuthController, opts?: LoginOpts, providerConfig?: OcxProviderConfig): Promise<OAuthCredentials>;
-  refresh(
-    refreshToken: string,
-    signal?: AbortSignal,
-    credential?: OAuthCredentials,
-    /** Store row being refreshed; passed by the generic lock only. */
-    accountId?: string,
-  ): Promise<OAuthCredentials>;
-  /** provider entry written into config.json on first login. */
-  providerConfig: OcxProviderConfig;
-  /** Resolve login-owned config from the latest disk state (for configurable OAuth origins). */
-  resolveProviderConfig?: (config: OcxConfig) => OcxProviderConfig;
-  defaultModel: string;
-  /**
-   * Built-in proactive-refresh policy, risk-tiered by the provider's ToS exposure (devlog
-   * 260703_oauth-multi-account-refresh-and-tos). A user's per-provider `config.providers[x].refreshPolicy`
-   * overrides this. Default when unset here: "lazy-only".
-   */
-  defaultRefreshPolicy?: RefreshPolicy;
-  /** Provider-hosted page that DISPLAYS the code; its presence enables `codeMode`. */
-  codeRedirectUri?: string;
-  /** Has an RFC 8628 device grant besides its browser login; `flow: "device"` selects it. */
-  deviceLogin?: true;
-}
-
-function oauthConfig(id: string): OcxProviderConfig {
-  const config = deriveOAuthProviderConfig(id);
-  if (!config) throw new Error(`OAuth provider missing from registry: ${id}`);
-  return config;
-}
-
-function oauthDefaultModel(id: string): string {
-  const model = deriveOAuthDefaultModel(id);
-  if (!model) throw new Error(`OAuth provider missing default model in registry: ${id}`);
-  return model;
-}
-
-export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
-  "m365-copilot": {
-    login: loginM365Copilot, refresh: refreshM365CopilotToken,
-    providerConfig: oauthConfig("m365-copilot"), defaultModel: oauthDefaultModel("m365-copilot"),
-    defaultRefreshPolicy: "lazy-only",
-  },
-  "workbuddy-ai": {
-    login: loginWorkBuddy, refresh: refreshWorkBuddyToken,
-    providerConfig: oauthConfig("workbuddy-ai"), defaultModel: oauthDefaultModel("workbuddy-ai"),
-    defaultRefreshPolicy: "lazy-only",
-  },
-  "dsh-account": {
-    ...DSH_ACCOUNT_AUTH,
-    providerConfig: oauthConfig("dsh-account"),
-    defaultModel: oauthDefaultModel("dsh-account"),
-  },
-  "command-code": {
-    // Add-account/reauth must not reimport the current local CLI credential.
-    login: (ctrl, opts) => loginCommandCode(ctrl, { importLocal: opts?.forceLogin ? "off" : "fallback" }),
-    refresh: refreshCommandCodeToken,
-    providerConfig: oauthConfig("command-code"),
-    defaultModel: oauthDefaultModel("command-code"),
-    defaultRefreshPolicy: "disabled",
-  },
-  "orcarouter-oauth": {
-    login: (ctrl, _opts, providerConfig) => loginOrcaRouter(ctrl, {
-      baseUrl: process.env.ORCAROUTER_API_BASE_URL
-        ?? process.env.ORCAROUTER_BASE_URL
-        ?? providerConfig?.baseUrl,
-      authBaseUrl: process.env.ORCAROUTER_AUTH_BASE_URL,
-    }),
-    refresh: refreshOrcaRouterKey,
-    providerConfig: oauthConfig("orcarouter-oauth"),
-    resolveProviderConfig: config => ({
-      ...oauthConfig("orcarouter-oauth"),
-      baseUrl: orcaRouterInferenceBaseUrl(
-        process.env.ORCAROUTER_API_BASE_URL
-          ?? process.env.ORCAROUTER_BASE_URL
-          ?? config.providers["orcarouter-oauth"]?.baseUrl,
-      ),
-    }),
-    defaultModel: oauthDefaultModel("orcarouter-oauth"),
-    // The credential is a durable API key. There is no refresh endpoint.
-    defaultRefreshPolicy: "disabled",
-  },
-  xai: {
-    // forceLogin skips the local grok-cli import so a SECOND account can be chosen in the browser.
-    login: (ctrl, opts) => loginXai(ctrl, { importLocal: opts?.forceLogin ? "off" : "fallback", device: opts?.flow === "device" }),
-    deviceLogin: true,
-    refresh: refreshXaiToken,
-    providerConfig: oauthConfig("xai"),
-    defaultModel: oauthDefaultModel("xai"),
-  },
-  anthropic: anthropicOAuthDefinition("anthropic"),
-  anthropic2: anthropicOAuthDefinition("anthropic2"),
-  kimi: {
-    login: (ctrl) => loginKimi(ctrl),
-    refresh: refreshKimiToken,
-    providerConfig: oauthConfig("kimi"),
-    defaultModel: oauthDefaultModel("kimi"),
-  },
-  "meta-muse": {
-    // Add-account/reauth must not reimport the credential already on disk; it starts the
-    // device grant instead, the same mapping command-code uses above.
-    login: (ctrl, opts) => loginMetaMuse(ctrl, {}, { importLocal: opts?.forceLogin ? "off" : "fallback" }),
-    refresh: refreshMetaMuseToken,
-    providerConfig: oauthConfig("meta-muse"),
-    defaultModel: oauthDefaultModel("meta-muse"),
-    // Static API key that Meta scopes to its own CLI. Never generate unattended traffic
-    // on it — same posture as anthropic, for the same reason: the vendor restricts use
-    // outside its own client, so every exchange stays attributable to a user action.
-    defaultRefreshPolicy: "disabled",
-  },
-  nous: {
-    // Nous Portal device-grant login (RFC 8628) against portal.nousresearch.com.
-    // The access token is the per-request inference JWT (scope inference:invoke).
-    // Refresh tokens are single-use and rotated server-side on every refresh:
-    // keep background refresh lazy-only (the default) so concurrent refreshes
-    // cannot trip the Portal's token-reuse revocation.
-    login: (ctrl) => loginNous(ctrl),
-    refresh: (rt, signal) => refreshNousToken(rt, signal),
-    providerConfig: oauthConfig("nous"),
-    defaultModel: oauthDefaultModel("nous"),
-    // Single-use rotating refresh tokens must never be background-refreshed
-    // proactively: concurrent refreshes would trip the Portal's reuse
-    // revocation. Anchor the lazy-only default explicitly so it cannot be
-    // silently overridden to proactive.
-    defaultRefreshPolicy: "lazy-only",
-  },
-  kiro: {
-    login: (ctrl, opts) => loginKiro(ctrl, { forceLogin: opts?.forceLogin }),
-    refresh: (rt, signal, credential) => refreshKiroToken(rt, signal, credential),
-    providerConfig: oauthConfig("kiro"),
-    defaultModel: oauthDefaultModel("kiro"),
-  },
-  "google-antigravity": {
-    login: (ctrl, opts) => loginAntigravity(ctrl, { forceAccountSelect: opts?.forceLogin === true }),
-    refresh: refreshAntigravityToken,
-    providerConfig: oauthConfig("google-antigravity"),
-    defaultModel: oauthDefaultModel("google-antigravity"),
-  },
-  cursor: {
-    login: (ctrl, opts) => loginCursor(ctrl, undefined, { forceLogin: opts?.forceLogin }),
-    refresh: refreshCursorToken,
-    providerConfig: oauthConfig("cursor"),
-    defaultModel: oauthDefaultModel("cursor"),
-  },
-  zed: {
-    login: ctrl => loginZed(ctrl),
-    refresh: refreshZedToken,
-    providerConfig: oauthConfig("zed"),
-    defaultModel: oauthDefaultModel("zed"),
-    defaultRefreshPolicy: "disabled",
-  },
-  devin: {
-    // Import-first: adopts a signed-in Devin CLI credential when one exists and
-    // only then falls back to the Auth0 browser flow. forceLogin skips the
-    // import so reauth/add-account can reach a different account than the CLI's.
-    login: (ctrl, opts) => loginDevin(ctrl, opts),
-    refresh: refreshDevinToken,
-    providerConfig: oauthConfig("devin"),
-    defaultModel: oauthDefaultModel("devin"),
-    defaultRefreshPolicy: "disabled",
-  },
-  "github-copilot": {
-    login: (ctrl) => loginGithubCopilot(ctrl),
-    refresh: (rt, signal) => refreshGithubCopilotToken(rt, signal),
-    providerConfig: oauthConfig("github-copilot"),
-    defaultModel: oauthDefaultModel("github-copilot"),
-    // Unofficial Copilot bridge — keep proactive traffic lazy-only (no background guardian spam).
-    defaultRefreshPolicy: "lazy-only",
-  },
-  chatgpt: {
-    login: (ctrl, opts) => loginChatGPT(ctrl, { forceLogin: opts?.forceLogin, flow: opts?.flow }),
-    refresh: (rt, signal) => refreshChatGPTToken(rt, { signal }),
-    providerConfig: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" as const },
-    defaultModel: "gpt-5.6-luna",
-  },
-};
-
-/**
- * Removed provider ids that still name a live successor.
- *
- * `devin-cli` was merged into `devin` (import-first login absorbed the CLI
- * credential import; devlog/_fin/260913_devin_provider_merge). The id can
- * still arrive here from a saved config row or a stored credential slot that
- * the startup migration has not rekeyed yet, and from a user typing the old
- * name at `ocx login`. It is deliberately NOT an OAUTH_PROVIDERS entry:
- * keeping one would re-expose it as a separate dashboard/login row, and its
- * `oauthConfig("devin-cli")` would throw at module load once the registry row
- * is gone. The alias map covers the paths that must keep working — refresh
- * policy resolution below, and the login-cli dispatch that warns and reroutes.
- */
-export const DEPRECATED_OAUTH_PROVIDER_ALIASES: Record<string, string> = {
-  "devin-cli": "devin",
-};
 
 export function isOAuthProvider(name: string): boolean {
   return name in OAUTH_PROVIDERS;

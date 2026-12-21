@@ -4,7 +4,6 @@
     "src/codex/auth-api/account-list.ts",
     "src/oauth/anthropic-model-quota.ts",
     "src/oauth/anthropic-routing.ts",
-    "src/oauth/devin.ts",
     "src/oauth/health.ts",
     "src/oauth/index.ts",
     "src/providers/kiro-account-state-disk.ts",
