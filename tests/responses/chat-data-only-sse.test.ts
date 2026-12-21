@@ -106,3 +106,15 @@ test("data-only [DONE] without a terminal Responses frame fails closed", async (
   expect(raw).toContain("upstream stream ended before a terminal frame (truncated response)");
   expect(raw).not.toContain("data: [DONE]");
 });
+
+test("a data-only terminal without its response object does not complete the chat stream", async () => {
+  const raw = await translate([
+    dataOnly({ type: "response.output_text.delta", delta: "partial" }),
+    dataOnly({ type: "response.completed" }),
+    DONE,
+  ]);
+  expect(raw).toContain('"content":"partial"');
+  expect(raw).not.toContain('"finish_reason":"stop"');
+  expect(raw).toContain("upstream stream ended before a terminal frame (truncated response)");
+  expect(raw).not.toContain("data: [DONE]");
+});

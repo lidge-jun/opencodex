@@ -265,6 +265,8 @@ export function ownedChatErrorResponse(status: number, message: string, type?: s
   return response;
 }
 
+const INFERRED_TERMINAL_EVENTS = new Set(["response.completed", "response.incomplete", "response.failed"]);
+
 /** How a Responses `response.failed` error object becomes a streamed Chat failure. */
 export function chatCompletionsFailedResponse(error: Rec, retryable?: unknown, sourceStatus?: number, proxyErrorContext?: object): { message: string; details: ChatCompletionsStreamFailure } {
   const message = typeof error.message === "string" ? error.message : "upstream request failed";
@@ -916,8 +918,11 @@ export function responsesSseToChatCompletionsSse(
             if (!isRec(data)) continue;
             // Responses-compatible gateways may omit the optional SSE event field
             // while retaining the event name in the JSON payload's required type.
+            const inferred = !record.event;
             const eventName = record.event || (typeof data.type === "string" ? data.type : "");
             if (!eventName || terminated) continue;
+            // An inferred terminal must carry its response object; otherwise EOF fails closed.
+            if (inferred && INFERRED_TERMINAL_EVENTS.has(eventName) && !isRec(data.response)) continue;
             handleFrame(eventName, data);
           }
         } catch (err) {
