@@ -150,6 +150,8 @@ Cada tecla combinada es una identificación que coincide con `[A-Za-z0-9][A-Za-z
 
 La configuración de cuotas, la privacidad y la semántica de grupos desconocidos se describen en [Señales de cupos de asesoramiento para JEV](/es/guides/combos/#advisory-quota-signals-for-jev). Las notas de perfiles confiables y los niveles de costo relativos se describen en [Perfiles de modelo del operador y niveles de costo para JEV](/es/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev). La configuración omitida sobrevive a las actualizaciones/cambio de nombre de JEV API; `null` borra, `false` desactiva las señales o la confianza en perfiles sin borrar niveles, y cambiar a otra estrategia elimina la configuración exclusiva de JEV. Los metadatos `costTier` del destino permanecen con el destino.
 
+Al reenviar un destino, incluye su `modelProfile` para conservar la nota; omitirlo elimina la nota y `modelProfile: null` causa un error de validación.
+
 ```json
 {
   "defaultProvider": "openai",
