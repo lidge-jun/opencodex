@@ -2,6 +2,8 @@
 //! Keep the sockets nonblocking after the HTTP upgrade so the reaper can
 //! interrupt a frame even when the peer never makes room for another byte.
 
+#[cfg(test)]
+use super::tests::blocked;
 use super::{Leg, SocketShared};
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -40,6 +42,8 @@ fn wait(socket: &TcpStream, events: i16, left: Duration) -> io::Result<()> {
         // SAFETY: WSAGetLastError takes no arguments and reads this thread's error.
         return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
     }
+    #[cfg(test)]
+    blocked::polled(fd.revents & POLLWRNORM != 0);
     Ok(())
 }
 
@@ -82,15 +86,23 @@ impl Write for FrameWriter<'_> {
         let chunk = &buf[..buf.len().min(64 * 1024)];
         let start = Instant::now();
         loop {
-            match self.socket.write(chunk) {
+            #[cfg(test)]
+            let (result, events) = match blocked::gate(self.socket, start) {
+                Some(blocked::WaitFor::Peer) => (Err(io::ErrorKind::WouldBlock.into()), POLLRDNORM),
+                Some(blocked::WaitFor::Writable) => {
+                    (Err(io::ErrorKind::WouldBlock.into()), POLLWRNORM)
+                }
+                None => (self.socket.write(chunk), POLLWRNORM),
+            };
+            #[cfg(not(test))]
+            let (result, events) = (self.socket.write(chunk), POLLWRNORM);
+            match result {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    #[cfg(test)]
-                    super::tests::blocked::backpressure();
                     let left = self.stall.saturating_sub(start.elapsed());
                     if left.is_zero() {
                         return Err(io::ErrorKind::TimedOut.into());
                     }
-                    wait(self.socket, POLLWRNORM, left)?;
+                    wait(self.socket, events, left)?;
                     if start.elapsed() >= self.stall {
                         return Err(io::ErrorKind::TimedOut.into());
                     }

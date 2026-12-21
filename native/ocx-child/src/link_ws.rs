@@ -1643,6 +1643,8 @@ mod tests {
     }
 
     pub(super) fn data_locked() {
+        #[cfg(windows)]
+        blocked::on_data();
         if let Some(tx) = lock(&DATA_LOCKED).take() {
             let _ = tx.send(());
         }
@@ -1675,10 +1677,12 @@ mod tests {
 
     fn wait_all_released() {
         let (m, cv) = registry();
-        let mut r = lock(m);
-        while r.open != 0 || r.setting_up != 0 {
-            r = cv.wait(r).unwrap_or_else(|e| e.into_inner());
-        }
+        let (r, _) = cv
+            .wait_timeout_while(lock(m), blocked::TEST_BOUND, |r| {
+                r.open != 0 || r.setting_up != 0
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!((r.open, r.setting_up), (0, 0), "registry leases still held");
     }
 
     fn test_limits() -> Limits {
@@ -2470,22 +2474,19 @@ mod tests {
         };
         let s = session(home_port, limits, "", &[]);
         let home = homes.recv().unwrap();
-        let mut writer = home.stream.try_clone().unwrap();
-        let flood = thread::spawn(move || {
-            let message = server_frame(1, &vec![b'z'; MIB]);
-            for _ in 0..64 {
-                if writer.write_all(&message).is_err() {
-                    return;
-                }
-            }
-        });
+        let (tx, started) = mpsc::channel();
+        blocked::stall_next(tx);
+        let size = if cfg!(windows) { KIB } else { MIB };
+        #[cfg(windows)]
+        let begin = Instant::now();
+        let flood = blocked::flood(&home.stream, move || server_frame(1, &vec![b'z'; size]));
+        started
+            .recv_timeout(blocked::TEST_BOUND)
+            .expect("no complete input frame");
         // Codex never reads: the write toward it stalls, the operation bound shuts both legs down.
-        assert!(s.worker.join().unwrap().is_ok());
-        // The flood is this test's own writer and may be blocked on a socket the Child has already shut down;
-        // shutting our end wakes it at once (otherwise it waits for the kernel to drop the orphaned connection).
-        let _ = home.stream.shutdown(Shutdown::Both);
-        let _ = flood.join();
-        drop(s.codex);
+        blocked::finish_flood(s, home, flood);
+        #[cfg(windows)]
+        assert!(begin.elapsed() >= limits.stall);
         wait_all_released();
     }
 
@@ -2497,25 +2498,14 @@ mod tests {
         let mut s = session(home_port, test_limits(), "", &[]);
         let mut home = homes.recv().unwrap();
         // The Home stops reading; Codex floods until the worker blocks writing to the Home.
-        let mut codex_writer = s.codex.try_clone().unwrap();
-        let flood = thread::spawn(move || {
-            let message = client_frame(1, &vec![b'q'; MIB]);
-            for _ in 0..64 {
-                if codex_writer.write_all(&message).is_err() {
-                    return;
-                }
-            }
-        });
+        s.codex.set_read_timeout(Some(blocked::TEST_BOUND)).unwrap();
+        let flood = blocked::flood(&s.codex, || client_frame(1, &vec![b'q'; MIB]));
         home.stream
             .write_all(&server_frame(8, &close_payload(Some(4000), "home")))
             .unwrap();
         let events = read_events(&mut s.codex, Role::FromServer, &s.codex_leftover, 1);
         assert_eq!(events, vec![FrameEvent::Close(Some(4000), "home".into())]);
-        assert!(s.worker.join().unwrap().is_ok());
-        // The flood is this test's own writer and may be blocked on a socket the Child has already shut down;
-        // shutting our end wakes it at once (otherwise it waits for the kernel to drop the orphaned connection).
-        let _ = s.codex.shutdown(Shutdown::Both);
-        let _ = flood.join();
+        blocked::finish_flood(s, home, flood);
         wait_all_released();
     }
 
