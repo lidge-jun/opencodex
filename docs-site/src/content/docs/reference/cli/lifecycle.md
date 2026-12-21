@@ -1958,3 +1958,5 @@ On macOS, `ocx service status` distinguishes a loaded Desktop login item from a 
 These commands are local and do not require a running proxy. See
 [custom provider routing](/guides/codex-integration/#opt-in-a-custom-provider-to-managed-local-routing)
 for eligibility, restore behavior and transport preservation.
+
+For Windows update permissions, unattended service repair and PATH warnings, see [update troubleshooting](/troubleshooting/update-failed/).
