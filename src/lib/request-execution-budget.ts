@@ -428,6 +428,12 @@ export type PhysicalSendReporter = ((sends: number) => void) & {
   recover?: (send: Parameters<PhysicalSendRecovery>[0], admission: RetryRecoveryAdmission, inputEstimateTokens?: number) => Promise<boolean>;
 };
 export type PhysicalSendRecovery = (send: (dispatch: () => void) => Promise<void>, inputEstimateTokens?: number) => Promise<boolean>;
+function usageRecorder(
+  owner: ReturnType<NonNullable<RequestSendObserver["beginReporter"]>> | undefined,
+  ordinal: number | undefined,
+): RecordPhysicalSendUsage | undefined {
+  if (ordinal !== undefined && owner) return usage => owner.recordUsage?.(ordinal, usage);
+}
 const activePhysicalReporters = new AsyncLocalStorage<{
   reporter: PhysicalSendReporter;
   recoveryAdmission?: RetryRecoveryAdmission;
@@ -601,11 +607,7 @@ export function createPhysicalSendReporter(
   report.recordUsage = (usage) => {
     if (currentOrdinal !== undefined) producer?.recordUsage?.(currentOrdinal, usage);
   };
-  report.captureUsageRecorder = () => {
-    const ordinal = currentOrdinal;
-    const owner = producer;
-    if (ordinal !== undefined && owner) return usage => owner.recordUsage?.(ordinal, usage);
-  };
+  report.captureUsageRecorder = () => usageRecorder(producer, currentOrdinal);
   report.close = () => {
     if (closed) return;
     try { if (producer) record(started - reported); }
@@ -867,6 +869,7 @@ function createRequestExecutionBudgetWithLedger(
           if (executing) throw new Error("Dispatch permit executor already active");
           executing = true;
           const binding: PhysicalSendReporter = () => {};
+          binding.captureUsageRecorder = () => usageRecorder(producer, physicalOrdinal);
           binding.bind = (target: SpendScopes & { targetKey?: string }) => {
             if (physicalOrdinal !== undefined && producer) return producer.rebindTarget(target, physicalOrdinal);
             selectedTarget = target;
