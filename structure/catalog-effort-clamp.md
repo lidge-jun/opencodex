@@ -51,8 +51,8 @@ fields are copied, and the runtime compatibility clamp removes the level on olde
 Claude Code has no Persistent effort, so `src/claude/persistent-mode.ts` gives the Claude ingress
 two ways to ask for it: a `<selector>--persistent` model id and `persistent` in the generated-agent
 effort directive. The suffix is decoded only when the full id names no real model (a model-map
-entry, a Desktop alias, a catalog row, or a model its provider lists) and the base route can run
-Persistent by the same rule as `supportsPersistent`. Discovery lists the sibling only for readable
+entry, a Desktop alias, a catalog row, or a model a provider lists) and the router's destination
+for the base (`previewRouteModel`) can run Persistent by the same rule as `supportsPersistent`. Discovery lists the sibling only for readable
 native ids that the catalog pins with Persistent. After `src/server/claude-messages.ts` settles the
 route, a translated turn whose effort is Persistent on a canonical ChatGPT native model receives the
 pinned `persistent_instructions` and turn-budget developer messages after its leading developer
