@@ -40,7 +40,7 @@ import {
   planMessagesAntigravityDirect,
   type MessagesDirectPlan,
 } from "./messages-antigravity-direct";
-import { AnthropicRequestError, applyClassifierEffortOverride, callerCacheRetention, DesktopModelMappingUnavailableError, extractOcxEffortDirective, extractOcxRouteDirective, nativeAnthropicProjection, resolveClaudeClassifierRoute, resolveInboundModel, type ClaudeCacheKeySource } from "../claude/inbound";
+import { AnthropicRequestError, applyClassifierEffortOverride, callerCacheRetention, DesktopModelMappingUnavailableError, effortFromOutputConfig, extractOcxEffortDirective, extractOcxRouteDirective, nativeAnthropicProjection, resolveClaudeClassifierRoute, resolveInboundModel, type ClaudeCacheKeySource } from "../claude/inbound";
 import { nativeReasoningTag, type NativeReasoningOwner } from "../responses/reasoning-replay-cache";
 import { isKnownDesktop3pModelId, resolveDesktop3pAlias } from "../claude/desktop-3p";
 import { recoverDesktop3pAliasIfNeeded } from "../claude/desktop-3p-startup";
@@ -49,6 +49,8 @@ import { resolveAlias, claudeCodeNativeAlias, legacyAliasForNative } from "../cl
 import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationKey, observeWeeklyHeaders, SUBSCRIPTION_PRIORITY_HEADER } from "../claude/subscription-reserve";
 import { recordDesktopRequest } from "../claude/desktop-health";
 import { stripOneMillionMarker } from "../claude/context-windows";
+import { applyPersistentModeToSystem, decodeClaudePersistentSelector } from "../claude/persistent-mode";
+import { PERSISTENT_REASONING_EFFORT } from "../reasoning-effort";
 import { captureAdmissionPolicy } from "./capture-admission-policy";
 import type { CapturedAdmissionPolicy } from "../types/admission-policy";
 import { captureClaudeInbound } from "../claude/inbound-debug";
@@ -803,6 +805,13 @@ async function handleClaudeMessagesWithBudget(
       if (routeOverride && typeof anthropicBody.model === "string") {
         anthropicBody.model = stripOneMillionMarker(routeOverride);
         effortOverride = extractOcxEffortDirective(anthropicBody);
+      }
+    }
+    if (isRec(anthropicBody) && typeof anthropicBody.model === "string") {
+      const persistentBase = decodeClaudePersistentSelector(anthropicBody.model, config, cc);
+      if (persistentBase) {
+        anthropicBody.model = persistentBase;
+        effortOverride ??= PERSISTENT_REASONING_EFFORT;
       }
     }
     if (isRec(anthropicBody) && typeof anthropicBody.model === "string") {
@@ -1877,9 +1886,16 @@ async function handleClaudeCountTokensInner(
     await recoverDesktop3pAliasIfNeeded(model, config, cc);
     // ocx-route override (devlog 072): keep count_tokens consistent with messages.
     const countRoute = extractOcxRouteDirective(raw);
+    let countEffort: string | null = null;
     if (countRoute) {
       model = stripOneMillionMarker(countRoute);
       raw.model = model;
+      countEffort = extractOcxEffortDirective(raw);
+    }
+    const countPersistentBase = decodeClaudePersistentSelector(model, config, cc);
+    if (countPersistentBase) {
+      model = countPersistentBase;
+      countEffort ??= PERSISTENT_REASONING_EFFORT;
     }
     model = decodeNativeClaudePickerAlias(model, cc);
     raw.model = model;
@@ -1900,6 +1916,10 @@ async function handleClaudeCountTokensInner(
     }
     // A thread delta would undercount; refuse it exactly as the translated Messages path does.
     if (carriesMessageThread(raw)) return messageThreadUnsupportedResponse();
+    const thinkingDisabled = isRec(raw.thinking) && raw.thinking.type === "disabled" && countEffort === null;
+    if (!thinkingDisabled && (countEffort ?? effortFromOutputConfig(raw.output_config)) === PERSISTENT_REASONING_EFFORT) {
+      applyPersistentModeToSystem(raw, resolvedModel, config, Date.now());
+    }
     // PF-08: an eligible managed-key route counts the body the native lane would send.
     const nativeCountBody = (await import("./messages-native")).nativeMessagesCountBody(
       config, cc, raw, { fastRow: countFastRow !== null }, captureAnthropicClientIdentity(req.headers),
