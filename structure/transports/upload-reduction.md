@@ -15,6 +15,19 @@ Previously sent input items must match every field of the adapter-prepared input
 positions from acknowledged output use output-to-input normalization for provider-issued
 item IDs, status, selected turn metadata and empty content fields. Ciphertext, call IDs,
 nonempty content and tool arguments remain exact.
+For inline image, audio and video parts in messages and tool results, including
+computer screenshots, the comparison key replaces only base64 payloads larger than
+4 KiB. The shared data URL parser checks the encoding and media type. Bare audio
+requires a supported explicit format and the exact base64 spelling accepted by the
+audio parser. Other strings, the original URL header, format, detail and part order
+stay literal. The replacement starts with `#` outside JSON string quotes, so a
+caller-supplied string cannot impersonate it. It contains the encoded byte length
+and a full HMAC-SHA-256 under a random process-local key. Media equality relies on
+the MAC. A payload change, a different header or a different caller prevents reuse.
+The input size check discounts only the net bytes saved by these replacements.
+Completion charges the actual comparison keys, including acknowledged output,
+against both retention limits. The full frame, dispatch counters and retry data
+keep the original bytes. Disabling incremental uploads clears the key and prefixes.
 Existing stateful lanes, native controls and warmup frames retain their own ownership.
 Unknown, failed or incomplete completions cannot seed a future delta.
 Before any response activity, an unambiguous `previous_response_not_found` refusal of a
@@ -51,15 +64,19 @@ cover retained comparison keys only: each in-flight exchange also holds its full
 for cache-miss recovery until it settles, outside the caps. That text is bounded by the inbound
 body limit, not the WS frame limit, because only the delta has to fit a frame.
 Disabling the feature clears comparison state.
-The oversized-create shortcut is process-wide: while any socket holds a prefix
-(`codexWsIncrementalHasRetainedState()`), an eligible oversized create from any caller or
-thread acquires its socket and is planned first; if it is still oversized, that socket is
-disposed and the request uses HTTP/SSE. A cold process sends it to HTTP/SSE directly. A cold oversized create uses existing HTTP/SSE;
-the WS frame limit applies to the actual delta frame, not its omitted full reference.
-Integration points: `src/server/responses/ws-upstream.ts` builds delta frames, owns the
-oversized-create fallback, and estimates the prepared full create when recovery invokes its
+Even a cold create waits for the selected socket's handshake before the size decision.
+The [connection's message limit](responses-wire-shapes.md) applies to the frame about to
+leave. A fitting delta can omit a much larger full create. A cache miss checks that full
+create separately before dispatch. Ordinary creates that exceed the limit use HTTP/SSE
+without first uploading the oversized frame. Native steering checks a continuation
+after restoring pinned settings and omitting the client-only `stream` field. The
+exchange validates that wire text before the channel reserves replay space and sends
+the same text after pacing. A size refusal leaves the continuation slot available.
+
+Integration points: `src/server/responses/ws-upstream.ts` builds delta frames
+and estimates the prepared full create when recovery invokes its
 admission callback; `src/server/responses/codex-ws-request.ts` carries the request ID;
-`src/server/responses/codex-ws-exchange.ts` records dispatch and seeds completed prefixes;
+`src/server/responses/codex-ws-exchange.ts` checks frame sizes, handles HTTP fallback, records dispatch and seeds completed prefixes;
 `src/server/responses/codex-ws-session.ts` and `src/server/responses/codex-ws-pool.ts` hold
 socket lifetime and retention limits;
 `src/server/responses/fetch-helpers.ts` keeps the explicit-proxy WS path and history slimming;
