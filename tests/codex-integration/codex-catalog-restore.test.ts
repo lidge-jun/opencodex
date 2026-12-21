@@ -191,9 +191,9 @@ describe("Codex catalog restore", () => {
     const projected = runScript(codexHome, opencodexHome, `
       import { loadConfig } from "./src/config";
       import { projectHubDiscoveries, catalogProjectionKey } from "./src/server/catalog-download";
-      const config = { ...loadConfig(), runtimeRole: "hub", providers: { vendor: {} },
+      const config = { ...loadConfig(), runtimeRole: "hub", providers: { vendor: {}, "opencode-go": {} },
         combos: { saved: { targets: [{ provider: "vendor", model: "a/b" }] } } };
-      const catalog = { models: [{ slug: "vendor/a-b" }, { slug: "vendor/c" },
+      const catalog = { models: [{ slug: "vendor/a-b" }, { slug: "vendor/c" }, { slug: "opencode-go/hy3-preview" },
         { slug: "combo/saved", opencodex_routed_origin: "combo-v1" }] };
       const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
       const selected = { ...config, providers: { vendor: { selectedModels: ["a/b"] } } };
@@ -368,11 +368,24 @@ describe("Codex catalog restore", () => {
       const failed = await restore({ removeProviderTable: true });
       if (failed.success || !failed.message.includes("catalog")) throw Error("expected failed custom cleanup");
       writeFileSync(target, saved);
+      if ("${mode}" === "sync") {
+        const journal = await import("./src/codex/journal");
+        const { spyOn } = await import("bun:test");
+        const removal = spyOn(journal, "removeJournal").mockImplementation(() => { throw Error("journal retirement fixture"); });
+        try {
+          const partial = await restore({ removeProviderTable: true });
+          const { CODEX_CONFIG_PATH } = await import("./src/codex/paths");
+          if (partial.success || !partial.message.includes("journal retirement fixture") ||
+              !partial.artifacts.config.changed || !partial.artifacts.catalog.changed ||
+              readFileSync(CODEX_CONFIG_PATH, "utf8").trim() !== 'model_catalog_json = "custom.json"' ||
+              JSON.parse(readFileSync(target, "utf8")).models.some(row => row.slug === "mock/first")) throw Error(JSON.stringify(partial));
+        } finally { removal.mockRestore(); }
+      }
       const result = await restore({ removeProviderTable: true });
       console.log(JSON.stringify(result.artifacts.catalog));
     `);
     expect(stopped.status, stopped.stderr).toBe(0);
-    expect(JSON.parse(stopped.stdout).removed).toBe(2);
+    expect(JSON.parse(stopped.stdout).removed).toBe(mode === "sync" ? 1 : 2);
     expect(JSON.parse(readFileSync(preserved, "utf8")).models).toEqual([]);
     expect(readFileSync(configPath, "utf8").trim()).toBe(binding);
     expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual([{ slug: "gpt-5" }]);

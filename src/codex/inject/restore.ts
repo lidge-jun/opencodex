@@ -486,6 +486,9 @@ function restoreCodexConfigInline(
         finishPendingCatalog(cleanup, options, held, result);
         result.restoredJournalCatalog = cleanup.progress;
       } catch (error) {
+        // Once the catalog is published, restoring the old config would point it at
+        // a cleaned catalog. Keep the matching config and journal for an explicit retry.
+        if (cleanup.progress) return pendingCatalogFailure(error, cleanup, result.changed);
         outcome = pendingCatalogFailure(error, cleanup, false);
       }
     }

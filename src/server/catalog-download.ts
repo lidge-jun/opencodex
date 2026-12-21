@@ -7,7 +7,7 @@ import { projectAntigravitySelectedModels } from "../providers/antigravity-effor
 import { discoveredAntigravityFamilyRows } from "../providers/antigravity-models";
 import { effectiveGoogleMode } from "../providers/registry";
 import { statSync } from "node:fs";
-import { CODEX_CUSTOM_MODEL_CATALOG_KIND, catalogBackupPathFor, filterSupportedNativeSlugs, isDefaultCatalogPath, legacyCatalogBackupPath, readCatalogBackup, readCodexCatalogPath } from "../codex/catalog/parsing";
+import { CODEX_CUSTOM_MODEL_CATALOG_KIND, catalogBackupPathFor, filterSupportedNativeSlugs, isDefaultCatalogPath, isRoutedModelCompatibilityExcluded, legacyCatalogBackupPath, readCatalogBackup, readCodexCatalogPath } from "../codex/catalog/parsing";
 import { BUILT_IN_NATIVE_OPENAI_MODELS } from "../codex/catalog/native-models";
 import { configuredProviderModelIds } from "../codex/catalog/provider-models";
 import { routedSlug, slugEquivalenceKey } from "../providers/slug-codec";
@@ -173,6 +173,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const baselineNatives = backedUpNativeSlugs(config);
   const retained = (catalog.models ?? []).flatMap(entry => {
     const slug = String(entry.slug);
+    if (isRoutedModelCompatibilityExcluded(slug)) return [];
     if (entry.opencodex_catalog_kind === CODEX_CUSTOM_MODEL_CATALOG_KIND && !custom.has(slugEquivalenceKey(slug))) return [];
     const physicalComboRow = physicalCombo && slug.startsWith("combo/") && !hasComboRoutedOriginMarker(entry)
       && (!physicalRoster || physicalRoster.has(slug));
