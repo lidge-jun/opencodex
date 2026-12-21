@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { claudeTranscriptCapacity, createTranscriptAdmission, projectHasTranscriptCapacity } from "../../src/adapters/claude-cli/transcript-capacity";
+import {
+  claimClaudeSession, clearClaudeCliSessionsForTests, getClaudeContinuityHistory, getClaudeSessionHistory,
+  keepClaudeFallbackHistory, keepClaudeSession,
+} from "../../src/adapters/claude-cli/session-pool";
 import { Readable, Writable } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -424,6 +432,219 @@ describe("claude-cli runTurn fails closed before any spawn", () => {
     expect(args).toContain("--strict-mcp-config");
     expect(events.some(event => event.type === "error")).toBe(false);
     expect(events.some(event => event.type === "done")).toBe(true);
+  });
+});
+
+describe("claude-cli transcript storage", () => {
+  test("a late stateless write cannot displace a peer after the new session is claimed", async () => {
+    const signal = new AbortController().signal;
+    const owner = { key: "thread", signal }, peer = { key: "peer", signal };
+    const options = { maxKeptSessions: 1 };
+    const fingerprint = { modelId: "test", effort: "", thinkingKey: "", systemKey: "", toolsKey: "", envKey: "" };
+    const old = { fingerprint, expectedHashes: ["old"] };
+    const checkpoint = { fingerprint, expectedHashes: ["peer"] };
+    try {
+      keepClaudeSession(owner, {
+        sessionId: "updated", fingerprint, expectedHashes: [],
+        workspace: { dir: "unused", promptFile: "unused", remove: async () => {} },
+      }, options);
+      const latest = getClaudeSessionHistory(owner);
+      expect(claimClaudeSession(owner, fingerprint, [{ role: "user", content: "go", timestamp: 1 }])).toBeDefined();
+      keepClaudeFallbackHistory(peer, checkpoint, options, { observedSession: undefined });
+      keepClaudeFallbackHistory(owner, old, options, { observedSession: old });
+      expect(getClaudeContinuityHistory(peer)).toBe(checkpoint);
+      expect(getClaudeContinuityHistory(owner)).toBe(latest);
+      // A new stateless turn that actually observed the detached prefix can still commit.
+      const next = { fingerprint, expectedHashes: ["next"] };
+      keepClaudeFallbackHistory(owner, next, options, { observedSession: latest });
+      expect(getClaudeContinuityHistory(owner)).toBe(next);
+    } finally {
+      await clearClaudeCliSessionsForTests();
+    }
+  });
+
+  test("an evicted prefix keeps the original deadline and never acquires a second timer", async () => {
+    const owner = { key: "original", signal: new AbortController().signal };
+    const other = { key: "replacement", signal: new AbortController().signal };
+    const timers = new Map<object, () => void>();
+    const options = {
+      maxKeptSessions: 1,
+      setTimeout: ((fire: () => void) => {
+        const ticket = {};
+        timers.set(ticket, fire);
+        return ticket;
+      }) as unknown as typeof setTimeout,
+      clearTimeout: ((ticket: object) => timers.delete(ticket)) as unknown as typeof clearTimeout,
+    };
+    const session = {
+      sessionId: "test",
+      fingerprint: { modelId: "test", effort: "", thinkingKey: "", systemKey: "", toolsKey: "", envKey: "" },
+      expectedHashes: ["prefix"],
+      workspace: { dir: "unused", promptFile: "unused", remove: async () => {} },
+    };
+    try {
+      keepClaudeSession(owner, session, options);
+      const original = getClaudeSessionHistory(owner);
+      const [timer, expire] = [...timers][0]!;
+      keepClaudeSession(other, session, options);
+      expect(getClaudeSessionHistory(owner)).toBeUndefined();
+      expect(getClaudeContinuityHistory(owner)).toBe(original);
+      expect(timers.size).toBe(2);
+      expect(timers.delete(timer)).toBe(true);
+      expire();
+      expect(getClaudeContinuityHistory(owner)).toBeUndefined();
+      expect(getClaudeSessionHistory(other)).toBeDefined();
+    } finally {
+      await clearClaudeCliSessionsForTests();
+    }
+    expect(timers.size).toBe(0);
+  });
+
+  test("a busy inventory keeps timed-out slots until drain and admits a later retry", async () => {
+    let release!: (value: boolean) => void;
+    const stalled = new Promise<boolean>(resolve => { release = resolve; });
+    const checked: string[] = [];
+    const admit = createTranscriptAdmission(async path => {
+      checked.push(path);
+      return path === "next" ? true : stalled;
+    }, 10);
+    const pending = ["one", "two", "three", "four"].map(path => admit(path));
+    try {
+      expect(await admit("next")).toBe("busy");
+      expect(await Promise.all(pending)).toEqual([false, false, false, false]);
+      expect(admit("one")).toBe(pending[0]!);
+      expect(await admit("next")).toBe("busy");
+      expect(checked).toHaveLength(4);
+    } finally {
+      release(true);
+    }
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(await admit("next")).toBe(true);
+    expect(checked).toHaveLength(5);
+  });
+
+  test("a stalled inventory expires once and does not queue replacement work before draining", async () => {
+    let release!: (value: boolean) => void;
+    const stalled = new Promise<boolean>(resolve => { release = resolve; });
+    const probes: AbortSignal[] = [];
+    const admit = createTranscriptAdmission(async (_path, signal) => {
+      probes.push(signal);
+      return probes.length === 1 ? stalled : true;
+    }, 10);
+    const first = admit("fixture");
+    expect(admit("fixture")).toBe(first);
+    expect(await first).toBe(false);
+    expect(probes[0]?.aborted).toBe(true);
+    expect(admit("fixture")).toBe(first);
+    expect(probes).toHaveLength(1);
+    release(true);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(await first).toBe(false);
+    expect(await admit("fixture")).toBe(true);
+    expect(probes).toHaveLength(2);
+  });
+
+  test("aborting one owner releases its wait without starting a runner or cancelling a peer", async () => {
+    let started!: () => void;
+    let finish!: (allowed: boolean) => void;
+    const waiting = new Promise<void>(resolve => { started = resolve; });
+    const pending = new Promise<boolean>(resolve => { finish = resolve; });
+    let checks = 0;
+    const admit = createTranscriptAdmission(async () => { checks++; started(); return pending; });
+    const controller = new AbortController();
+    const owner = new AbortController();
+    let launches = 0;
+    const adapter = createClaudeCliAdapter(provider(), {
+      usageAdmission: async () => ({ state: "ok" }),
+      transcriptCapacity: () => admit("fixture"),
+      which: () => { launches++; return undefined; },
+    });
+    const events: AdapterEvent[] = [];
+    const turn = adapter.runTurn!(parsed({ _acpResumeOwner: { key: "storage", signal: owner.signal } }),
+      incoming(controller.signal), e => events.push(e));
+    await waiting;
+    const peer = admit("fixture");
+    controller.abort();
+    await turn;
+    expect(events).toEqual([expect.objectContaining({ type: "error", retryable: false })]);
+    expect(launches).toBe(0);
+    finish(true);
+    expect(await peer).toBe(true);
+    expect(checks).toBe(1);
+    owner.abort();
+  });
+
+  test("coalesces only overlapping checks and respects the child configuration root", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-cli-project-"));
+    const previous = process.env.CLAUDE_CONFIG_DIR;
+    try {
+      process.env.CLAUDE_CONFIG_DIR = root;
+      const first = claudeTranscriptCapacity();
+      const project = process.cwd().replace(/[^a-zA-Z0-9]/g, "-");
+      if (project.length <= 200) expect(claudeTranscriptCapacity()).toBe(first);
+      expect(await first).toBe(project.length <= 200);
+      if (project.length <= 200) {
+        const directory = join(root, "projects", project);
+        mkdirSync(directory, { recursive: true });
+        mkdirSync(join(directory, "invalid.jsonl"));
+        expect(await claudeTranscriptCapacity()).toBe(false);
+        process.env.CLAUDE_CONFIG_DIR = join(root, "other");
+        expect(await claudeTranscriptCapacity()).toBe(true);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = previous;
+      removeTreeWithRetry(root);
+    }
+  });
+
+  test("bounds the project check by bytes and directory entries without touching other history", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-cli-capacity-"));
+    try {
+      const project = join(root, "project");
+      const limits = { bytes: 17, entries: 20 };
+      expect(await projectHasTranscriptCapacity(project, limits)).toBe(true);
+      mkdirSync(project);
+      writeFileSync(join(root, "other.jsonl"), "other history outside this project");
+      for (let n = 0; n < 16; n++) writeFileSync(join(project, n + ".jsonl"), "x");
+      expect(await projectHasTranscriptCapacity(project, limits)).toBe(true);
+      writeFileSync(join(project, "last.jsonl"), "y");
+      expect(await projectHasTranscriptCapacity(project, limits)).toBe(false);
+      expect(await projectHasTranscriptCapacity(project, { bytes: 18, entries: 17 })).toBe(false);
+      expect(await projectHasTranscriptCapacity(project, { bytes: 18, entries: 18 })).toBe(true);
+      expect(await projectHasTranscriptCapacity(join(project, "last.jsonl"))).toBe(false);
+      mkdirSync(join(project, "not-a-file.jsonl"));
+      expect(await projectHasTranscriptCapacity(project)).toBe(false);
+      expect(readFileSync(join(project, "last.jsonl"), "utf8")).toBe("y");
+      expect(readFileSync(join(root, "other.jsonl"), "utf8")).toBe("other history outside this project");
+    } finally {
+      removeTreeWithRetry(root);
+    }
+  });
+
+  test("an owned turn replays once without persistence when storage is full", async () => {
+    const launches: string[][] = [];
+    const terminal = enc.encode('{"type":"result","subtype":"success","is_error":false,"result":"ok"}\n');
+    const adapter = createClaudeCliAdapter(provider(), {
+      which: () => "/usr/bin/claude",
+      usageAdmission: async () => ({ state: "ok" }),
+      transcriptCapacity: async () => false,
+      spawn: (_command, args) => {
+        launches.push([...args]);
+        return fakeChild([terminal]) as unknown as ChildProcess;
+      },
+    });
+    const controller = new AbortController();
+    try {
+      const events = await run(adapter, parsed({ _acpResumeOwner: { key: "storage-test", signal: controller.signal } }));
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).toContain("--no-session-persistence");
+      expect(launches[0]!.some(flag => /^--(session-id|resume)=/.test(flag))).toBe(false);
+      expect(events.filter(e => e.type === "done")).toHaveLength(1);
+      expect(events.some(e => e.type === "error")).toBe(false);
+    } finally {
+      controller.abort();
+    }
   });
 });
 

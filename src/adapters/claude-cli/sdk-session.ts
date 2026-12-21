@@ -39,11 +39,15 @@ import type { CodeBuddyToolBridge } from "../codebuddy/tool-bridge";
 import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import {
   claimClaudeSession,
+  getClaudeReplayHistories,
+  keepClaudeFallbackHistory,
+  matchesClaudeSession,
   keepClaudeSession,
   scheduleWorkspaceRemovalOnClose,
   sha256Hex,
   type ClaudeResumeOwner,
   type ClaudeSessionFingerprint,
+  type ClaudeSessionHistory,
   type ClaudeSessionPoolOptions,
   type ClaudeSessionWorkspace,
   type LiveClaudeHandle,
@@ -52,6 +56,7 @@ import { trackClaudeChild } from "./shutdown";
 import {
   buildStableClaudeConversationInput,
   buildStableClaudeDeltaInput,
+  planClaudeReplay,
   hashCanonicalClaudeMessage,
 } from "./stable-replay";
 import {
@@ -716,6 +721,29 @@ function buildSynthesizedAssistantMessage(
   return { role: "assistant", content, timestamp: 0 };
 }
 
+/** Persistent and stateless turns must agree on the assistant message a client replays. */
+function createHistoryRecorder(messages: readonly OcxMessage[]) {
+  const entries: SynthesizedAssistantEntry[] = [];
+  let call: Extract<SynthesizedAssistantEntry, { type: "toolCall" }> | undefined;
+  return {
+    observe(event: AdapterEvent): void {
+      if (event.type === "text_delta") {
+        const last = entries.at(-1);
+        if (last?.type === "text") last.text += event.text;
+        else entries.push({ type: "text", text: event.text });
+      } else if (event.type === "tool_call_start") {
+        call = { type: "toolCall", id: event.id, name: event.name, argParts: [] };
+      } else if (event.type === "tool_call_delta" && call) {
+        call.argParts.push(event.arguments);
+      } else if (event.type === "tool_call_end" && call) {
+        entries.push(call);
+        call = undefined;
+      }
+    },
+    hashes: () => [...messages.map(hashCanonicalClaudeMessage), hashCanonicalClaudeMessage(buildSynthesizedAssistantMessage(entries))],
+  };
+}
+
 function enrichFreshUserFrame(line: string, sessionId: string, uuid: string): string {
   try {
     const parsed = JSON.parse(line) as Record<string, unknown>;
@@ -731,13 +759,119 @@ function enrichFreshUserFrame(line: string, sessionId: string, uuid: string): st
   return line;
 }
 
+function sessionFingerprint(input: PersistentClaudeTurnInput, binary: string): ClaudeSessionFingerprint {
+  const { parsed, bridge, stagedSystemPrompt } = input;
+  return {
+    modelId: parsed.modelId,
+    effort: input.effort ?? "",
+    thinkingKey: JSON.stringify({
+      thinkingEnabled: parsed.options.thinkingEnabled ?? null,
+      hideThinkingSummary: parsed.options.hideThinkingSummary ?? null,
+    }),
+    systemKey: sha256Hex(stagedSystemPrompt),
+    toolsKey: sha256Hex(JSON.stringify({
+      tools: bridge.tools,
+      emitted: [...bridge.emittedNameMap],
+      requireToolCall: bridge.requireToolCall,
+      toolChoice: parsed.options.toolChoice ?? null,
+    })),
+    envKey: sha256Hex(JSON.stringify({
+      binary,
+      configDir: process.env.CLAUDE_CONFIG_DIR?.trim() ?? "",
+      autoCompactWindow: input.autoCompactWindow ?? null,
+    })),
+  };
+}
+
+function replayOptions({ provider, parsed, toolBridge }: PersistentClaudeTurnInput) {
+  const vendorNameByWire = toolBridge?.projectHistoryToolNames
+    ? new Map([...toolBridge.emittedNameMap].map(([emitted, wire]) => [wire, emitted]))
+    : undefined;
+
+  const explicitWindow = modelRecordValue(provider.modelContextWindows, parsed.modelId);
+  const suffixed1m = explicitWindow === undefined && /\[1m\]$/i.test(parsed.modelId) ? 1_000_000 : undefined;
+  const baseModelId = modelIdWithoutBracketSuffix(parsed.modelId);
+  const baseWindow = explicitWindow === undefined && suffixed1m === undefined && baseModelId !== parsed.modelId
+    ? modelRecordValue(provider.modelContextWindows, baseModelId)
+    : undefined;
+  const historyCharLimit = projectedHistoryCharLimit(
+    explicitWindow ?? suffixed1m ?? baseWindow ?? provider.contextWindow,
+  );
+  return { vendorNameByWire, historyCharLimit };
+}
+
+/** Protect prior history on fresh replay and record even the first owned stateless success. */
+export function prepareClaudeReplay(
+  input: PersistentClaudeTurnInput,
+  beforeCheck: readonly (ClaudeSessionHistory | undefined)[] = [],
+  canPersist = false,
+): { matched?: ClaudeSessionHistory; observe?: (event: AdapterEvent) => void } {
+  const { provider, parsed, owner, deps } = input;
+  const current = getClaudeReplayHistories(owner);
+  const [, session, detached] = current;
+  const observedSession = session ?? detached;
+  const resumable = canPersist ? session : undefined;
+  const candidates = new Set([...current, ...beforeCheck]);
+  candidates.delete(undefined);
+  candidates.delete(resumable);
+  // Leave the ordinary persistent path to claimClaudeSession's single prefix check.
+  if (canPersist && !candidates.size) return {};
+  const profile = resolveProfileByBaseUrl(CLAUDE_CLI_PROFILES, provider.baseUrl);
+  const binary = profile && resolveCodingAgentBinary(profile, deps.which);
+  if (!binary) return {};
+  const fingerprint = sessionFingerprint(input, binary);
+  const messages = parsed.context.messages.filter(message => message.role !== "developer");
+  let matched: ClaudeSessionHistory | undefined;
+  if (resumable && matchesClaudeSession(owner, fingerprint, messages, resumable)) return {};
+  for (const candidate of candidates) {
+    if (matchesClaudeSession(owner, fingerprint, messages, candidate)) {
+      matched = candidate;
+      break;
+    }
+  }
+  if (canPersist) return { matched };
+  const recorder = createHistoryRecorder(messages);
+  return {
+    matched,
+    observe(event) {
+      recorder.observe(event);
+      if (event.type !== "done" || input.incoming.abortSignal?.aborted || owner.signal.aborted) return;
+      try {
+        const history = Object.freeze({
+          fingerprint: Object.freeze(fingerprint),
+          expectedHashes: Object.freeze(recorder.hashes()),
+        });
+        keepClaudeFallbackHistory(owner, history, deps, { observedSession });
+      } catch { /* As with a persistent turn, never suppress a completed response if hashing fails. */ }
+    },
+  };
+}
+
+/** A fresh persistent session uses the same bounded replay as a stateless turn. */
+export function refuseLossyClaudeReplay(input: PersistentClaudeTurnInput, busy = false): boolean {
+  try {
+    const { vendorNameByWire, historyCharLimit } = replayOptions(input);
+    if (!planClaudeReplay(input.parsed, { vendorNameByWire, maxHistoryChars: historyCharLimit }).omitted) return false;
+  } catch {
+    input.emit({ type: "error", status: 502, errorType: "upstream_error", message: "Claude replay could not be prepared.", retryable: false });
+    return true;
+  }
+  input.emit(busy
+    ? { type: "error", status: 503, errorType: "server_error", code: "claude_transcript_check_busy",
+        message: "Claude session storage checks are busy. Retry shortly to keep the session history.", retryable: true }
+    : { type: "error", status: 413, errorType: "invalid_request_error", code: "context_length_exceeded",
+        message: "Claude session continuity is unavailable and replay would omit history. Restore storage or compact the conversation.",
+        retryable: false });
+  return true;
+}
+
 /**
  * Run one owned-conversation Claude CLI turn using persistent stream-json sessions with live
  * process reuse, `--resume=<session_id>` continuation, strict prefix/config validation, and
  * GOAT2 stream-json control/diagnostics parity.
  */
 export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput): Promise<void> {
-  const { provider, parsed, incoming, emit, owner, bridge, toolBridge, stagedSystemPrompt, deps } = input;
+  const { provider, parsed, incoming, emit, owner, toolBridge, stagedSystemPrompt, deps } = input;
   const spawnFn = deps.spawn ?? nodeSpawn;
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
@@ -780,57 +914,15 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
     return;
   }
 
-  const fingerprint: ClaudeSessionFingerprint = {
-    modelId: parsed.modelId,
-    effort: input.effort ?? "",
-    thinkingKey: JSON.stringify({
-      thinkingEnabled: parsed.options.thinkingEnabled ?? null,
-      hideThinkingSummary: parsed.options.hideThinkingSummary ?? null,
-    }),
-    systemKey: sha256Hex(stagedSystemPrompt),
-    toolsKey: sha256Hex(JSON.stringify({
-      tools: bridge.tools,
-      emitted: [...bridge.emittedNameMap],
-      requireToolCall: bridge.requireToolCall,
-      toolChoice: parsed.options.toolChoice ?? null,
-    })),
-    envKey: sha256Hex(JSON.stringify({
-      binary,
-      configDir: process.env.CLAUDE_CONFIG_DIR?.trim() ?? "",
-      autoCompactWindow: input.autoCompactWindow ?? null,
-    })),
-  };
-
+  const fingerprint = sessionFingerprint(input, binary);
   const nonDeveloperMessages = parsed.context.messages.filter(m => m.role !== "developer");
-  let claimed = claimClaudeSession<LiveClaudeProcess>(owner, fingerprint, nonDeveloperMessages);
-  if (claimed?.reaping) {
-    try {
-      await claimed.reaping;
-    } catch {
-      if (claimed.reapingLive) {
-        scheduleWorkspaceRemovalOnClose(claimed.reapingLive, claimed.workspace);
-      }
-      claimed = undefined;
-    }
-  }
+  const claimed = claimClaudeSession<LiveClaudeProcess>(owner, fingerprint, nonDeveloperMessages);
 
   const wireToolNames = toolBridge?.acceptWireToolNames
     ? new Set(toolBridge.emittedNameMap.values())
     : undefined;
   const allowedToolNames = toolBridge ? new Set(toolBridge.emittedNameMap.keys()) : undefined;
-  const vendorNameByWire = toolBridge?.projectHistoryToolNames
-    ? new Map([...toolBridge.emittedNameMap].map(([emitted, wire]) => [wire, emitted]))
-    : undefined;
-
-  const explicitWindow = modelRecordValue(provider.modelContextWindows, parsed.modelId);
-  const suffixed1m = explicitWindow === undefined && /\[1m\]$/i.test(parsed.modelId) ? 1_000_000 : undefined;
-  const baseModelId = modelIdWithoutBracketSuffix(parsed.modelId);
-  const baseWindow = explicitWindow === undefined && suffixed1m === undefined && baseModelId !== parsed.modelId
-    ? modelRecordValue(provider.modelContextWindows, baseModelId)
-    : undefined;
-  const historyCharLimit = projectedHistoryCharLimit(
-    explicitWindow ?? suffixed1m ?? baseWindow ?? provider.contextWindow,
-  );
+  const { vendorNameByWire, historyCharLimit } = replayOptions(input);
 
   let sendOrdinal = 0;
 
@@ -844,6 +936,8 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
   ): Promise<{ retryResume?: true; retryFresh?: true }> => {
     let workspace: ClaudeSessionWorkspace;
     if (mode.kind === "fresh") {
+      // Claiming the session retained its original prefix and deadline for retries.
+      if (claimed && refuseLossyClaudeReplay(input)) return {};
       const staged = await createSessionWorkspace(stagedSystemPrompt, toolBridge, writeToolBridgeFile);
       if (!staged.ok) {
         emit(staged.error);
@@ -1051,6 +1145,16 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
     }
   };
 
+  if (claimed?.reaping) {
+    try {
+      await claimed.reaping;
+    } catch {
+      if (claimed.reapingLive) scheduleWorkspaceRemovalOnClose(claimed.reapingLive, claimed.workspace);
+      await attemptTurn({ kind: "fresh" }, false, false);
+      return;
+    }
+  }
+
   if (claimed?.live && claimed.live.isAlive()) {
     const liveOutcome = await attemptTurn(
       {
@@ -1168,8 +1272,7 @@ async function executeTurnOnProcess(ctx: {
   let timedOut = false;
   let deferredResultDone: Extract<AdapterEvent, { type: "done" }> | undefined;
 
-  const emittedEntries: SynthesizedAssistantEntry[] = [];
-  let activeEmittedCall: Extract<SynthesizedAssistantEntry, { type: "toolCall" }> | undefined;
+  const recorder = createHistoryRecorder(ctx.nonDeveloperMessages);
 
   const diagnostics = createClaudeTurnDiagnosticsState();
   const state: StreamParseState = {
@@ -1199,18 +1302,7 @@ async function executeTurnOnProcess(ctx: {
     ) {
       emittedClientOutput = true;
     }
-    if (event.type === "text_delta") {
-      const last = emittedEntries.at(-1);
-      if (last && last.type === "text") last.text += event.text;
-      else emittedEntries.push({ type: "text", text: event.text });
-    } else if (event.type === "tool_call_start") {
-      activeEmittedCall = { type: "toolCall", id: event.id, name: event.name, argParts: [] };
-    } else if (event.type === "tool_call_delta" && activeEmittedCall) {
-      activeEmittedCall.argParts.push(event.arguments);
-    } else if (event.type === "tool_call_end" && activeEmittedCall) {
-      emittedEntries.push(activeEmittedCall);
-      activeEmittedCall = undefined;
-    }
+    recorder.observe(event);
     if (event.type === "error" && cliOutputError !== undefined) {
       try {
         ctx.onCliOutputError?.(cliOutputError, rateLimitResetAt);
@@ -1586,17 +1678,12 @@ async function executeTurnOnProcess(ctx: {
   // through `session-pool.ts` and awaited before the next `--resume`.
   if (turnOutcome === "done" && !incoming.abortSignal?.aborted) {
     try {
-      const assistantMessage = buildSynthesizedAssistantMessage(emittedEntries);
-      const expectedHashes = [
-        ...ctx.nonDeveloperMessages.map(hashCanonicalClaudeMessage),
-        hashCanonicalClaudeMessage(assistantMessage),
-      ];
       keepClaudeSession(
         ctx.owner,
         {
           sessionId,
           fingerprint: ctx.fingerprint,
-          expectedHashes,
+          expectedHashes: recorder.hashes(),
           workspace,
           live: liveProc,
         },
@@ -1620,17 +1707,12 @@ async function executeTurnOnProcess(ctx: {
       return { keepWorkspace: true, keepLive: false };
     }
     try {
-      const assistantMessage = buildSynthesizedAssistantMessage(emittedEntries);
-      const expectedHashes = [
-        ...ctx.nonDeveloperMessages.map(hashCanonicalClaudeMessage),
-        hashCanonicalClaudeMessage(assistantMessage),
-      ];
       keepClaudeSession(
         ctx.owner,
         {
           sessionId,
           fingerprint: ctx.fingerprint,
-          expectedHashes,
+          expectedHashes: recorder.hashes(),
           workspace,
         },
         ctx.poolOptions,
