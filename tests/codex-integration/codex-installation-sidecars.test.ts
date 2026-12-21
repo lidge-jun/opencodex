@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 
 import { createHmac } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tryAcquireTransientProbe, transientProbeDiagnostics, clearPoolRecoveryState } from "../../src/routing/probe-lease";
+import { tryAcquireCodexQuotaProbeLease, releaseCodexQuotaProbeLease } from "../../src/codex/routing/probe-lease";
 import { unspentManualPreference } from "../../src/codex/routing/active-account";
 import { POOL_KEY_CODEX } from "../../src/codex/pool-rotation";
 import * as authContextModule from "../../src/codex/auth-context";
@@ -317,7 +318,7 @@ test("late pool search quota refusal cannot cool down a reauthenticated account"
 });
 
 for (const kind of ["pool", "main-pool"] as const) {
-  test.each(["refresh", "new cooldown", "replacement"])(
+  test.each(["refresh", "default cooldown", "new cooldown", "replacement"])(
     `${kind} search quota trial settles only its own cooldown after %s`, async event => {
       const id = kind === "pool" ? "sidecar-a" : MAIN_CODEX_ACCOUNT_ID;
       const cfg = config(kind, false);
@@ -325,6 +326,15 @@ for (const kind of ["pool", "main-pool"] as const) {
       if (kind === "pool") cfg.codexPool = { ...cfg.codexPool, poolOnly: true };
       const resetAt = Date.now() + 3_600_000;
       recordCodexUpstreamOutcome(cfg, id, 429, { now: Date.now() - CODEX_QUOTA_PROBE_INTERVAL_MS - 1_000, resetAt });
+      if (event === "default cooldown") {
+        const priorProbe = Date.now() - CODEX_QUOTA_PROBE_INTERVAL_MS - 500;
+        recordCodexUpstreamOutcome(cfg, id, 429, { now: priorProbe - CODEX_QUOTA_PROBE_INTERVAL_MS - 1, resetAt });
+        const lease = tryAcquireCodexQuotaProbeLease(id, priorProbe);
+        expect(lease).toBeTruthy();
+        releaseCodexQuotaProbeLease(id, lease!, priorProbe);
+        recordCodexUpstreamOutcome(cfg, id, 429);
+        expect(getCodexUpstreamHealth(id)?.cooldownSource).toBe("default");
+      }
       let sawLease = false;
       globalThis.fetch = (async () => {
         sawLease = !!getCodexUpstreamHealth(id)?.probeLeaseId;
@@ -346,7 +356,7 @@ for (const kind of ["pool", "main-pool"] as const) {
       });
       expect((await handleSearch(request, cfg, { model: "", provider: "" })).status).toBe(200);
       expect(sawLease).toBe(true);
-      expect(!!getCodexUpstreamHealth(id)?.cooldownUntil).toBe(event !== "refresh");
+      expect(!!getCodexUpstreamHealth(id)?.cooldownUntil).toBe(event === "replacement" || event === "new cooldown");
       expect(getCodexUpstreamHealth(id)?.probeLeaseId).toBeUndefined();
     },
   );

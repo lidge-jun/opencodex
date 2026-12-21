@@ -698,10 +698,11 @@ export function createCodexAuthDispatchGuard(
 
 function assertMainAccountPolicy(
   config: Pick<OcxConfig, "codexMainAccountHardLock" | "codexMainAccountHardLockThresholds" | "creditCodexAccountIds" | "codexUseRemainingQuotaAccountIds"> | undefined,
+  mode: "dispatch" | "preview" = "dispatch",
 ): void {
   if (config) {
     const status = getMainAccountHardLockStatus(config);
-    signalMainHardLockRecheck(status);
+    if (mode === "dispatch") signalMainHardLockRecheck(status);
     if (status.state === "blocked") throw new CodexMainAccountHardLockError(status.resetAt, status.thresholds, {
       windows: status.windows.filter(window => window.state === "blocked"),
       mode: providerCodexAccountMode("openai", (config as Partial<OcxConfig>).providers?.openai) === "pool" ? "pool" : "direct", recheck: "not-needed",
@@ -712,7 +713,7 @@ function assertMainAccountPolicy(
   }
   // Only an admitted request is opencodex's own use of the main account. Counting a refused one
   // would hide outside usage from the warning exactly while the lock is holding.
-  noteMainAccountActivity();
+  if (mode === "dispatch") noteMainAccountActivity();
 }
 
 /** Constant-time digest comparison so bearer bytes never drive branch timing. */
@@ -1419,7 +1420,7 @@ async function resolveCodexAuthContextUnannotated(
     if (options.verifyPoolHardLockOnly) {
       if (!poolOnlyApplies && !nativeMainReadsForbidden && !policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID)) {
         const selected = previewCodexHardLockSelection(affinityKey ?? null, config, Date.now(), quotaScope, selectionOptions, lineage);
-        if (selected === null || selected === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy);
+        if (selected === null || selected === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy, "preview");
       }
       throw new CodexPoolAuthenticationError("Pool selection did not prove a hard-lock refusal");
     }

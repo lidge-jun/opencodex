@@ -181,9 +181,9 @@ describe("hard lock: Codex web search in a routed session", () => {
     expect(hosts).toEqual(["api.exa.ai"]);
   });
 
-  test("a released lock cannot authorize fallback while Search handles an earlier refusal", async () => {
+  test.each([false, true])("a released lock cannot authorize fallback while Search handles an earlier refusal (OpenAI allowed: %s)", async openAiAllowed => {
     const cfg = config({ apiKeys: [{ id: "principal-a", name: "scoped", key: "ocx_data_" + "s".repeat(40),
-      createdAt: "2026-01-01T00:00:00.000Z", allowedProviders: ["gateway", "exa"] }] } as Partial<OcxConfig>);
+      createdAt: "2026-01-01T00:00:00.000Z", allowedProviders: openAiAllowed ? ["gateway", "exa", "openai"] : ["gateway", "exa"] }] } as Partial<OcxConfig>);
     expect(await userTurn(cfg, "gateway/routed-a")).toBe(200);
     const resolve = sidecar.resolveFirstUsableOpenAiSidecar;
     const hook = spyOn(sidecar, "resolveFirstUsableOpenAiSidecar").mockImplementation(async (...args) => {
@@ -195,7 +195,7 @@ describe("hard lock: Codex web search in a routed session", () => {
     });
     try {
       hosts = [];
-      expect((await search(cfg)).status).toBe(403);
+      expect((await search(cfg)).status).toBe(openAiAllowed ? 429 : 403);
       expect(hosts).toEqual([]);
     } finally { hook.mockRestore(); }
   });

@@ -40,14 +40,15 @@ export async function hardLockSearchAlternative(
   if (accountQualified || resolveAlphaSearchSidecar(config).status !== "ready") return undefined;
   const provenance = captureSessionProvenance(req, config, { ...(admission ? { admission } : {}) } as HandleResponsesOptions, body);
   if (sessionSelectionFor(provenance, config, "own").kind !== "routed") return undefined;
+  const now = Date.now();
+  const status = getMainAccountHardLockStatus(config, now);
+  if (status.state !== "blocked") return undefined;
   if (verifyCurrentLock) {
-    const now = Date.now();
-    const status = getMainAccountHardLockStatus(config, now);
     const confirmed = status.windows.some(window => {
       const observed = getMainPolicyWindowObservedAt(window.period);
       return window.state === "blocked" && observed !== undefined && observed <= now && now - observed < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS;
     });
-    if (status.state !== "blocked" || !confirmed || mainCreditsRefusalReadNeeded(config, now)) return undefined;
+    if (!confirmed || mainCreditsRefusalReadNeeded(config, now)) return undefined;
   }
   return handleAlphaSearchSidecarFallback(body, config, req.signal, logCtx, admission);
 }

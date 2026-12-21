@@ -250,14 +250,14 @@ export function settleCodexQuotaRecoveryProbe(
 export function settleSearchQuotaProbe(accountId: string, leaseId: string, scope?: CodexQuotaScope): void {
   const health = scope ? scopedHealthFor(accountId, scope) : getAccountHealth(accountId);
   if (health?.probeLeaseId !== leaseId) return;
-  settleCooldownRecoveryLease({ accountId, leaseId, scope, cooldownGeneration: health.probeLeaseGeneration ?? 0 }, true, Date.now());
+  settleCooldownRecoveryLease({ accountId, leaseId, scope, cooldownGeneration: health.probeLeaseGeneration ?? 0 }, true, Date.now(), "search");
 }
 
-function settleCooldownRecoveryLease(claim: CooldownRecoveryLease, recovered: boolean, now: number): boolean {
+function settleCooldownRecoveryLease(claim: CooldownRecoveryLease, recovered: boolean, now: number, source: "background" | "search" = "background"): boolean {
   const health = claim.scope ? scopedHealthFor(claim.accountId, claim.scope) : getAccountHealth(claim.accountId);
   if (!health || health.probeLeaseId !== claim.leaseId) return false;
   const fenced = (claim.scope === undefined || claim.scope === "shared")
-    && health.cooldownSource === "reset-derived"
+    && (health.cooldownSource === "reset-derived" || (source === "search" && health.cooldownSource === "default"))
     && (health.cooldownGeneration ?? 0) === claim.cooldownGeneration
     && (health.probeLeaseGeneration ?? 0) === claim.cooldownGeneration;
   if (!recovered || !fenced) {
