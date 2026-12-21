@@ -13,12 +13,12 @@ opencodex ships 121 built-in presets: 97 key-based, 18 OAuth, five local, and on
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
-**[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (affiliate)** provides subscription model access through a workspace
+**[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (affiliate)** provides subscription model access through a workspace
 API key. To use it:
 
 1. Choose a Go plan on the provider website, then create an API key in the workspace that has
    access to that plan. See the [official API setup guide](https://open-design.ai/help/cloud-api/).
-2. In the opencodex dashboard, open **Add provider**, find **OpenDesign Go**, and enter that
+2. In the opencodex dashboard, open **Add provider**, find **OpenDesign Router**, and enter that
    workspace key. The preset uses the `openai-chat` adapter and
    `https://amr-link.open-design.ai/v1`.
 3. Load the models available to the key and select a discovered model, for example
@@ -71,7 +71,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | --- | --- |
 | **OpenAI (API key)** | `https://api.openai.com/v1` |
 | **Anthropic (API key)** | `https://api.anthropic.com` |
-| OpenDesign Go | `https://amr-link.open-design.ai/v1` |
+| OpenDesign Router | `https://amr-link.open-design.ai/v1` |
 | **OpenRouter** | `https://openrouter.ai/api/v1` |
 | **Cline** | `https://api.cline.bot/api/v1` |
 | **ClinePass** | `https://api.cline.bot/api/v1` |
